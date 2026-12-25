@@ -270,13 +270,13 @@ impl Tree {
 
     /// That of the co that the files of `checkout` pin, committed or not.
     fn in_files(checkout: &Path) -> Result<Tree, Refusal> {
-        let (pin, settings) = (checkout.join(PIN), checkout.join(SETTINGS));
+        let pin = checkout.join(PIN);
         let unread = |e| Refusal::new(format!("{}: {e}", pin.display()));
         let pinned = Pin::of(&fs::read_to_string(&pin).map_err(unread)?).map_err(Refusal::of)?;
         let Some(pinned) = pinned else {
             return Err(Refusal::new(format!("{} pins no commit", pin.display())));
         };
-        let hash = ["git", "hash-object", "--", &settings.display().to_string()].map(str::to_owned);
+        let hash = ["git", "hash-object", "--", SETTINGS].map(str::to_owned);
         let id = System::default()
             .run(&Command::new(hash, GIT).cwd(checkout))
             .and_then(Done::checked)

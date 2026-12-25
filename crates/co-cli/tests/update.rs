@@ -1622,7 +1622,8 @@ fn only(checkout: &Checkout, env: &Env, only: Only) -> Result<String, Refusal> {
     Ok(String::from_utf8(out).expect("text"))
 }
 
-/// Break: name it by the pinned commit alone, or by the settings of the last commit.
+/// Break: name it by the pinned commit alone, by the settings of the last commit, or ask git for a path that is relative
+/// to another folder.
 #[test]
 fn a_checkout_s_program_is_named_as_an_update_names_it() {
     let checkout = Checkout::open();
@@ -1636,6 +1637,16 @@ fn a_checkout_s_program_is_named_as_an_update_names_it() {
     assert_eq!(checkout.fetch(&rev, &server, 0).result, Ok(()));
     let named = name().expect("a name");
     assert_eq!(named, format!("{}\n", checkout.current()));
+
+    let done = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["update", "name", "main"])
+        .current_dir(checkout.root.parent().expect("its folder"))
+        .env_clear()
+        .envs(&checkout.env.0)
+        .output()
+        .expect("co");
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert_eq!(String::from_utf8_lossy(&done.stdout), named, "{said}");
 
     fs::write(checkout.root.join("build").join("company.toml"), "two").expect("the settings");
     assert_ne!(name().expect("a name"), named);

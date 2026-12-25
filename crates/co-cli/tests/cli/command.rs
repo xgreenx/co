@@ -726,6 +726,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "slack --door slack.sock",
                 "slack key",
                 "update",
+                "update name .",
+                "update fetch 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
                 "commands",
                 "settings",
                 "settings acts folder",
