@@ -11,6 +11,7 @@
 )]
 
 pub mod answers;
+pub mod at_rest;
 pub mod block;
 pub mod by_itself;
 pub mod change;
@@ -24,6 +25,7 @@ pub mod free;
 pub mod holds;
 pub mod last_row;
 pub mod learned;
+pub mod leave;
 mod lines;
 pub mod link;
 pub mod live;

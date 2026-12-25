@@ -3,8 +3,9 @@
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io;
+use std::mem;
 use std::os::fd::AsFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -17,11 +18,14 @@ use signal_hook::iterator::Signals;
 
 use crate::entry::{End, Entry};
 use crate::lanes::{Lane, Places};
-use crate::runs::{GRACE, Runs, RunsError, Standing};
+use crate::runs::{GRACE, Over, Runs, RunsError, Standing};
 use crate::tree::Files;
 
 /// The exit code by which a repository's script says that it ran nothing: sysexits' `EX_TEMPFAIL`.
 const NOT_NOW: i32 = 75;
+
+/// The exit code by which the script of another machine says that this run may never go there: sysexits' `EX_NOPERM`.
+const NEVER: i32 = 77;
 
 /// The variable that tells a repository's script which of its lane's places the run has.
 const PLACE: &str = "CO_RUN_PLACE";
@@ -35,6 +39,12 @@ pub trait Stop {
     fn holds(&self) -> bool;
     /// Waits until it may have been lifted.
     fn lifted(&self) -> Result<(), Refusal>;
+}
+
+/// Hears of the changes in a folder.
+pub trait Follow {
+    /// Waits until `come` holds, asked once `folder` is followed and again after each change in it.
+    fn until(&self, folder: &Path, come: impl Fn() -> Result<bool, RunsError>) -> Result<(), Refusal>;
 }
 
 /// The ends of the runs a waiting one is behind. Each is waited for in a thread of its own, which ends with the process.
@@ -56,7 +66,7 @@ impl Ends {
         }
     }
 
-    /// Waits until one of `ahead` is gone from its lane.
+    /// Waits until one of `ahead` is gone from its lane. The end of another one, watched for an earlier look, is passed over.
     fn next(&mut self, ahead: &[(u64, Lane)]) -> Result<(), TurnError> {
         for &(id, lane) in ahead {
             if self.watched.insert(id) {
@@ -65,9 +75,11 @@ impl Ends {
             }
         }
         // This value holds a sender itself, so an end always comes.
-        if let Ok((id, gone)) = self.heard.recv() {
+        while let Ok((id, gone)) = self.heard.recv() {
             self.watched.remove(&id);
-            gone?;
+            if ahead.iter().any(|(watched, _)| *watched == id) {
+                return Ok(gone?);
+            }
         }
         Ok(())
     }
@@ -88,9 +100,9 @@ pub enum TurnError {
     /// What it started past its time lives on.
     #[error("what the run started goes on past its time: {0}")]
     Left(io::Error),
-    /// The stop's end cannot be heard.
+    /// The stop's end, or the other machine's answer, cannot be heard.
     #[error("{0}")]
-    Stop(Refusal),
+    Unheard(Refusal),
 }
 
 impl Refuses for TurnError {}
@@ -130,24 +142,37 @@ impl Turn {
     }
 
     /// Waits for the run's turn: until its lane has one of its `places` for it and no stop holds. False when somebody
-    /// took it out meanwhile.
-    pub fn wait(&mut self, places: Places, stop: &impl Stop, clock: &impl Clock) -> Result<bool, TurnError> {
+    /// took it out meanwhile. A run for another machine alone, which that one did not start, first waits until it may
+    /// answer.
+    pub fn wait(
+        &mut self,
+        places: Places,
+        stop: &impl Stop,
+        news: &impl Follow,
+        clock: &impl Clock,
+    ) -> Result<bool, TurnError> {
+        if let Some(shut) = self.entry.shut.take() {
+            news.until(self.runs.folder(), || self.runs.answers(&shut))
+                .map_err(TurnError::Unheard)?;
+            self.runs.write(&self.entry)?;
+        }
         let places = places.of(self.lane());
         let mut ends = Ends::of(self.runs.clone());
+        let mut over = Over::default();
         loop {
             if self.runs.taken_out(self.entry.id)?.is_some() {
                 return Ok(false);
             }
-            if let Standing::Behind(ahead) = self.runs.standing(&self.entry, places)? {
+            if let Standing::Behind(ahead) = self.runs.standing(&self.entry, places, &mut over)? {
                 ends.next(&ahead)?;
                 continue;
             }
             if stop.holds() {
-                stop.lifted().map_err(TurnError::Stop)?;
+                stop.lifted().map_err(TurnError::Unheard)?;
                 continue;
             }
             let order = self.runs.order()?;
-            if let Standing::First(place) = self.runs.standing(&self.entry, places)?
+            if let Standing::First(place) = self.runs.standing(&self.entry, places, &mut over)?
                 && !stop.holds()
                 && self.runs.taken_out(self.entry.id)?.is_none()
             {
@@ -162,18 +187,31 @@ impl Turn {
     }
 
     /// Runs the command, through `script` where its repository has one for the lane, and records how it ended. Gives
-    /// back a run that the other machine did not take: it waits in its lane here next, with its number.
+    /// back a run that the other machine did not take, with its number: it waits in its lane here next, or for that
+    /// machine where it goes nowhere else.
     pub fn run(mut self, script: Option<PathBuf>, clock: &impl Clock) -> Result<Option<Turn>, TurnError> {
         let away = self.lane() == Lane::Away;
+        // Looked up before the script asks: what ends there meanwhile is news already.
+        let tried = match away && self.entry.what.server.is_some() {
+            true => Some(self.runs.shut(self.entry.id, clock.now().into())?),
+            false => None,
+        };
         let end = if self.entry.what.command.is_empty() {
             self.hold()
         } else if away && script.is_none() {
-            End::Refused
+            End::Unstarted("its repository has no script for another machine".to_owned())
         } else {
             self.command(script)
         };
-        if away && matches!(end, End::Refused | End::Unstarted(_)) {
-            return self.back().map(Some);
+        match end {
+            End::Refused if let Some(tried) = tried => {
+                self.entry.shut = Some(self.runs.refused(tried, clock.now().into())?);
+                return self.anew().map(Some);
+            }
+            End::Refused | End::Unstarted(_) if away && self.entry.what.server.is_none() => {
+                return self.back().map(Some);
+            }
+            _ => {}
         }
         let forced = matches!(end, End::Over(_)) && !self.cut();
         self.end(end, clock)?;
@@ -186,11 +224,18 @@ impl Turn {
 
     fn back(mut self) -> Result<Turn, TurnError> {
         self.entry.what.lane = Lane::of(&self.entry.what.command);
+        self.anew()
+    }
+
+    /// The run as one that waits.
+    fn anew(mut self) -> Result<Turn, TurnError> {
         self.entry.started = None;
         self.entry.place = None;
         // The next turn takes it anew, and would wait for itself.
         self.build = None;
-        self.lock = self.runs.moved(&self.entry)?;
+        let old = mem::replace(&mut self.lock, self.runs.moved(&self.entry)?);
+        // Closing it frees nobody: it is this process's standard input too.
+        old.unlock().map_err(TurnError::Lock)?;
         Ok(self)
     }
 
@@ -241,6 +286,7 @@ impl Turn {
     fn command(&mut self, script: Option<PathBuf>) -> End {
         let what = &self.entry.what;
         let scripted = script.is_some();
+        let away = what.lane == Lane::Away;
         let mut command = match (script, &what.tree) {
             (Some(script), Some(tree)) => {
                 let mut command = Command::new(script);
@@ -294,6 +340,9 @@ impl Turn {
         match child.wait() {
             Ok(status) if status.success() => End::Passed,
             Ok(status) if scripted && status.code() == Some(NOT_NOW) => End::Refused,
+            Ok(status) if away && status.code() == Some(NEVER) => {
+                End::Unstarted("the other machine does not take it, and its output says why".to_owned())
+            }
             Ok(status) => End::Failed(status.code()),
             Err(error) => End::Unstarted(error.to_string()),
         }

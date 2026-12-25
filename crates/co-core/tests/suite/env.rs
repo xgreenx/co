@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command as Spawn;
 use std::time::Duration;
@@ -97,6 +98,38 @@ fn a_company_shim_is_never_the_real_tool() {
         "none on this PATH"
     );
     assert_eq!(env.real().0.get(OsStr::new("PATH")), Some(&bin.into_os_string()));
+}
+
+/// Breaks: take a file that nobody may run; read a relative folder from this process's own; look a
+/// name with a folder in it up; read this process's PATH.
+#[test]
+fn a_bare_name_starts_the_program_its_own_path_names_first() {
+    let dir = tempfile::tempdir().expect("a folder");
+    for (folder, says) in [("first", "first"), ("second", "second"), ("near", "near")] {
+        let folder = dir.path().join(folder);
+        fs::create_dir(&folder).expect("a folder");
+        let program = folder.join("told-by-path");
+        program.script(&format!("#!/bin/sh\necho {says}\n")).expect("a program");
+    }
+    let unfit = dir.path().join("first/told-by-path");
+    fs::set_permissions(&unfit, fs::Permissions::from_mode(0o644)).expect("its mode");
+    let [first, second] = ["first", "second"].map(|folder| dir.path().join(folder));
+    let near = PathBuf::from("near");
+    fs::create_dir(second.join("near")).expect("a folder");
+    let below = second.join("near/told-by-path");
+    below.script("#!/bin/sh\necho below\n").expect("a program");
+    for (name, folders, says) in [
+        ("told-by-path", [&first, &second], "second\n"),
+        ("told-by-path", [&near, &second], "near\n"),
+        ("near/told-by-path", [&first, &second], "near\n"),
+    ] {
+        let path = env::join_paths(folders).expect("a PATH");
+        let command = Command::new([name.to_owned()], Duration::from_secs(20))
+            .cwd(dir.path())
+            .env(Env(BTreeMap::from([(OsString::from("PATH"), path)])));
+        let done = System::default().run(&command).expect("a run");
+        assert_eq!(String::from_utf8_lossy(&done.stdout), says);
+    }
 }
 
 #[test]

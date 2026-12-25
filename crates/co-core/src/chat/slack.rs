@@ -7,15 +7,22 @@ use std::str::FromStr;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::SlackPlace;
-use crate::ChatMessage;
-
 /// A text that is no id of Slack's.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{text:?} is no {what}")]
 pub struct SlackIdError {
     text: String,
     what: &'static str,
+}
+
+impl SlackIdError {
+    /// `text` is not what `what` says it should be.
+    pub fn of(text: impl Into<String>, what: &'static str) -> SlackIdError {
+        SlackIdError {
+            text: text.into(),
+            what,
+        }
+    }
 }
 
 /// Whether `text` is an id that starts with one of `kinds`: capital letters and digits.
@@ -36,14 +43,6 @@ pub struct SlackPerson {
     user: String,
 }
 
-/// A channel, or a message to several people at once.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct SlackChannel {
-    workspace: SlackWorkspace,
-    channel: String,
-}
-
 /// Where messages follow one another: a channel, a message to several people at once, or one to the application alone.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -60,75 +59,12 @@ pub struct SlackTime {
     micros: u32,
 }
 
-/// The link that Slack's "Copy link" gives of a message. It names the workspace by its address, not by its id.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct SlackLink {
-    conversation: String,
-    time: SlackTime,
-}
-
-impl SlackLink {
-    /// The message, were it one of `workspace`.
-    pub fn in_workspace(&self, workspace: &SlackWorkspace) -> ChatMessage {
-        ChatMessage::Slack {
-            conversation: SlackConversation {
-                workspace: workspace.clone(),
-                id: self.conversation.clone(),
-            },
-            time: self.time,
-        }
-    }
-}
-
-impl FromStr for SlackLink {
-    type Err = SlackIdError;
-
-    fn from_str(text: &str) -> Result<SlackLink, SlackIdError> {
-        let read = || {
-            let (host, path) = text.strip_prefix("https://")?.split_once("/archives/")?;
-            let (id, message) = path.split_once("/p")?;
-            let digits = message.split_once('?').map_or(message, |(digits, _)| digits);
-            let (seconds, micros) = digits.split_at_checked(digits.len().checked_sub(6)?)?;
-            let is_slack = host.ends_with(".slack.com") && is_id(id, &['C', 'G', 'D']);
-            is_slack.then_some(SlackLink {
-                conversation: id.to_owned(),
-                time: format!("{seconds}.{micros}").parse().ok()?,
-            })
-        };
-        read().ok_or_else(|| SlackIdError {
-            text: text.to_owned(),
-            what: "link to a message in Slack, such as https://acme.slack.com/archives/C0EXAMPLE/p1760000000000100",
-        })
-    }
-}
-
-impl fmt::Display for SlackLink {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let SlackTime { seconds, micros } = self.time;
-        write!(
-            f,
-            "https://app.slack.com/archives/{}/p{seconds}{micros:06}",
-            self.conversation
-        )
-    }
-}
-
-impl TryFrom<String> for SlackLink {
-    type Error = SlackIdError;
-
-    fn try_from(text: String) -> Result<SlackLink, SlackIdError> {
-        text.parse()
-    }
-}
-
-impl From<SlackLink> for String {
-    fn from(link: SlackLink) -> String {
-        link.to_string()
-    }
-}
-
 impl SlackConversation {
+    /// The conversation `id` of `workspace`.
+    pub fn of(workspace: &SlackWorkspace, id: &str) -> Result<SlackConversation, SlackIdError> {
+        format!("{workspace}/{id}").parse()
+    }
+
     /// Its workspace.
     pub fn workspace(&self) -> &SlackWorkspace {
         &self.workspace
@@ -137,17 +73,6 @@ impl SlackConversation {
     /// Its id in Slack's calls.
     pub fn id(&self) -> &str {
         &self.id
-    }
-
-    /// What kind of place it is.
-    pub fn place(&self) -> SlackPlace {
-        match self.id.starts_with('D') {
-            true => SlackPlace::Direct,
-            false => SlackPlace::Channel(SlackChannel {
-                workspace: self.workspace.clone(),
-                channel: self.id.clone(),
-            }),
-        }
     }
 }
 
@@ -177,23 +102,8 @@ impl SlackPerson {
     }
 }
 
-impl SlackChannel {
-    /// Its workspace.
-    pub fn workspace(&self) -> &SlackWorkspace {
-        &self.workspace
-    }
-
-    /// Its id in Slack's calls.
-    pub fn channel(&self) -> &str {
-        &self.channel
-    }
-}
-
 crate::checked_text!(SlackWorkspace, |text| is_id(text, &['T', 'E']), SlackIdError, |text| {
-    SlackIdError {
-        text,
-        what: "workspace of Slack, such as T0EXAMPLE",
-    }
+    SlackIdError::of(text, "workspace of Slack, such as T0EXAMPLE")
 });
 
 impl FromStr for SlackPerson {
@@ -205,27 +115,7 @@ impl FromStr for SlackPerson {
                 workspace: workspace.parse()?,
                 user: user.to_owned(),
             }),
-            _ => Err(SlackIdError {
-                text: text.to_owned(),
-                what: "person in Slack, such as T0EXAMPLE/U0EXAMPLE",
-            }),
-        }
-    }
-}
-
-impl FromStr for SlackChannel {
-    type Err = SlackIdError;
-
-    fn from_str(text: &str) -> Result<SlackChannel, SlackIdError> {
-        match text.split_once('/') {
-            Some((workspace, channel)) if is_id(channel, &['C', 'G']) => Ok(SlackChannel {
-                workspace: workspace.parse()?,
-                channel: channel.to_owned(),
-            }),
-            _ => Err(SlackIdError {
-                text: text.to_owned(),
-                what: "channel of Slack, such as T0EXAMPLE/C0EXAMPLE",
-            }),
+            _ => Err(SlackIdError::of(text, "person in Slack, such as T0EXAMPLE/U0EXAMPLE")),
         }
     }
 }
@@ -239,10 +129,10 @@ impl FromStr for SlackConversation {
                 workspace: workspace.parse()?,
                 id: id.to_owned(),
             }),
-            _ => Err(SlackIdError {
-                text: text.to_owned(),
-                what: "conversation in Slack, such as T0EXAMPLE/C0EXAMPLE",
-            }),
+            _ => Err(SlackIdError::of(
+                text,
+                "conversation in Slack, such as T0EXAMPLE/C0EXAMPLE",
+            )),
         }
     }
 }
@@ -259,10 +149,10 @@ impl FromStr for SlackTime {
             .and_then(|(seconds, micros)| Some((seconds.parse().ok()?, micros.parse().ok()?)));
         match read {
             Some((seconds, micros)) => Ok(SlackTime { seconds, micros }),
-            None => Err(SlackIdError {
-                text: text.to_owned(),
-                what: "time of a message in Slack, such as 1760000000.000100",
-            }),
+            None => Err(SlackIdError::of(
+                text,
+                "time of a message in Slack, such as 1760000000.000100",
+            )),
         }
     }
 }
@@ -289,12 +179,4 @@ impl fmt::Display for SlackPerson {
     }
 }
 
-impl fmt::Display for SlackChannel {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.workspace, self.channel)
-    }
-}
-
 crate::as_text!(SlackPerson);
-
-crate::as_text!(SlackChannel);

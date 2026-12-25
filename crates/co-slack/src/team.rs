@@ -1,12 +1,12 @@
 //! The team behind its one door, as the application sees it: words go in as a task, and news of that task comes back.
 
+use crate::place::SlackPlace;
+use crate::settings::{SlackGrant, SlackRight, SlackSettings, SlackStanding};
 use crate::words::ChatWords;
 use std::fmt;
 use std::sync::Arc;
 
-use co_core::{
-    ChatMessage, ChatPerson, PullRequestRef, SlackGrant, SlackPlace, SlackRight, SlackSettings, SlackStanding, TaskId,
-};
+use co_core::{ChatMessage, ChatPerson, PullRequestRef, TaskId};
 use co_reader::Shelf;
 use serde::{Deserialize, Serialize};
 

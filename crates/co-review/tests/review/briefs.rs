@@ -3,10 +3,11 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{DecisionId, Limit, Never, StaffLimits};
+use co_core::{Limit, Never, StaffLimits};
 use co_fixtures::member_name;
-use co_review::plan::{HandFile, Planned};
+use co_review::plan::{Freed, HandFile, Planned};
 use co_review::take::{Taker, Takes};
+use co_store::Plan;
 use co_store::roster::{Roster, Session};
 use co_store::task::{Task, Tasks};
 
@@ -22,6 +23,20 @@ fn planned(before: &str, after: &str) -> Planned {
         file: HandFile::Plan,
         before: before.to_owned(),
         after: after.to_owned(),
+    }
+}
+
+/// The offer of a task's free row.
+trait Frees {
+    /// The offer of the row `line` of its plan to `roster`.
+    fn free(&self, line: &str, roster: &Roster, limits: &StaffLimits) -> Result<Freed, String>;
+}
+
+impl Frees for Task {
+    fn free(&self, line: &str, roster: &Roster, limits: &StaffLimits) -> Result<Freed, String> {
+        let rows = Plan::from(format!("{OWNED}{line}\n").as_str()).open_rows();
+        let row = rows.into_iter().next_back().ok_or("no row")?;
+        Freed::of(row, self, roster, &BTreeSet::new(), limits).ok_or_else(|| "the row is not free".to_owned())
     }
 }
 
@@ -113,10 +128,7 @@ fn a_free_row_naming_no_repo_of_a_multi_repo_task_is_told_to_its_writer_and_offe
     let roster = Roster::of(desk.store())?;
     let row = "| C. ring | free (developer) | `build/co/cli.py` |";
     let written = format!("{OWNED}{row}\n");
-    let freed = planned(OWNED, &written).freed(&task, &roster, BTreeSet::new, &StaffLimits::default());
-    let [one] = freed.as_slice() else {
-        return Err(format!("{} rows freed, not one", freed.len()).into());
-    };
+    let one = task.free(row, &roster, &StaffLimits::default())?;
     let takers = one.takers.as_ref().map_err(ToString::to_string)?;
     assert!(takers.iter().any(|member| member.name == "dev-9"), "{takers:?}");
 
@@ -134,9 +146,8 @@ fn a_free_row_naming_no_repo_of_a_multi_repo_task_is_told_to_its_writer_and_offe
     Ok(())
 }
 
-/// A freed row is offered only to members co take accepts. Breaks: drop `take_refusal`, and an architect and a member of
-/// another harness are offered a developer's row; read the recent asks on a write that frees nothing, and each such write
-/// reads the ledger.
+/// A freed row is offered only to members co take accepts. Break: drop `take_refusal`, and an architect and a member of
+/// another harness are offered a developer's row.
 #[test]
 fn a_freed_row_goes_to_the_members_co_take_accepts() -> Outcome {
     let desk = Desk::open()?;
@@ -151,21 +162,9 @@ fn a_freed_row_goes_to_the_members_co_take_accepts() -> Outcome {
     let task = desk.store().load(&desk.task)?;
     let roster = Roster::of(desk.store())?;
     let row = "| C. ring | free (developer) | `build/co/cli.py` |";
-    let asked = || BTreeSet::from(["P-0007".parse::<DecisionId>().unwrap_or_else(|e| panic!("{e}"))]);
-    let freed = planned(OWNED, &format!("{OWNED}{row}\n")).freed(&task, &roster, asked, &StaffLimits::default());
-    let [one] = freed.as_slice() else {
-        return Err(format!("{} rows freed, not one", freed.len()).into());
-    };
+    let one = task.free(row, &roster, &StaffLimits::default())?;
     let takers: Vec<&str> = one.takers.iter().flatten().map(|m| m.name.as_str()).collect();
     assert_eq!(takers, ["dev-a", "dev-b"]);
-    assert!(one.asks.is_empty(), "the row cites no decision");
-    let none = planned(OWNED, OWNED).freed(
-        &task,
-        &roster,
-        || panic!("read with no row freed"),
-        &StaffLimits::default(),
-    );
-    assert!(none.is_empty());
     Ok(())
 }
 
@@ -231,29 +230,6 @@ fn a_write_names_both_lines_of_the_rows_that_share_a_name() -> Outcome {
     Ok(())
 }
 
-/// Two free rows of one name are offered to nobody; once one is renamed, both are offered, and an edit after that offers
-/// neither again.
-#[test]
-fn renaming_one_of_two_free_rows_of_a_name_offers_both() -> Outcome {
-    let desk = Desk::open()?;
-    desk.hire("dev-a", "developer", "claude")?;
-    let (task, roster) = (desk.store().load(&desk.task)?, Roster::of(desk.store())?);
-    let freed = |before: &str, after: &str| {
-        let freed = planned(before, after).freed(&task, &roster, BTreeSet::new, &StaffLimits::default());
-        freed.into_iter().map(|one| one.row.label).collect::<Vec<_>>()
-    };
-    let head = "| task | owner | state |\n|---|---|---|\n";
-    let shared = format!("{head}| PR 1 one | free (developer) | open |\n| PR 2 two | free (developer) | open |\n");
-    let renamed = shared.replace("PR 2", "PR2");
-    assert_eq!(freed(head, &shared), Vec::<String>::new());
-    assert_eq!(freed(&shared, &renamed), ["PR 1 one", "PR2 two"]);
-    assert_eq!(
-        freed(&renamed, &renamed.replace("one", "one, edited")),
-        Vec::<String>::new()
-    );
-    Ok(())
-}
-
 /// A freed row of a repository a member never works on is offered to the others of its role, the member named with its
 /// limit, and a take of it is refused with the same words.
 ///
@@ -273,10 +249,7 @@ fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -
         }],
     };
     let line = "| C. ring | free (developer) | `build/co/cli.py` |";
-    let freed = planned(OWNED, &format!("{OWNED}{line}\n")).freed(&task, &roster, BTreeSet::new, &limits);
-    let [one] = freed.as_slice() else {
-        return Err(format!("{} rows freed, not one", freed.len()).into());
-    };
+    let one = task.free(line, &roster, &limits)?;
     let takers: Vec<&str> = one.takers.iter().flatten().map(|m| m.name.as_str()).collect();
     let words = format!("dev-b takes nothing on {} (a test)", task.repos[0]);
     assert_eq!(takers, ["dev-a"]);
@@ -293,6 +266,7 @@ fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -
         member,
         session: &session,
         limits: &limits,
+        staff: None,
     };
     let refused = task.take_refusal(&taker, &one.row).ok_or("a refusal")?;
     assert!(refused.to_string().contains(&words), "{refused}");
@@ -318,10 +292,7 @@ fn a_freed_row_never_reaches_a_member_that_is_off() -> Outcome {
         }],
     };
     let line = "| C. ring | free (developer) | `build/co/cli.py` |";
-    let freed = planned(OWNED, &format!("{OWNED}{line}\n")).freed(&task, &roster, BTreeSet::new, &limits);
-    let [one] = freed.as_slice() else {
-        return Err(format!("{} rows freed, not one", freed.len()).into());
-    };
+    let one = task.free(line, &roster, &limits)?;
     let takers: Vec<&str> = one.takers.iter().flatten().map(|m| m.name.as_str()).collect();
     assert_eq!((takers, one.passed_over.len()), (vec!["dev-a"], 0));
     let member = roster.member("dev-b").ok_or("dev-b is hired")?;
@@ -339,6 +310,7 @@ fn a_freed_row_never_reaches_a_member_that_is_off() -> Outcome {
                 member,
                 session: &session,
                 limits: &limits,
+                staff: None,
             },
             &one.row,
         )

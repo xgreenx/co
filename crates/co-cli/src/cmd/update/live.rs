@@ -22,6 +22,8 @@ use super::web::{Page, WEB, Web};
 use super::{CompanyDaemon, FOLDER};
 use crate::Context;
 use crate::cmd::msg::Print as _;
+use crate::cmd::settings::Setting;
+use crate::main_head::MainHead;
 
 /// How long one call of git or gh may take.
 const CALL: Duration = Duration::from_secs(60);
@@ -136,7 +138,7 @@ impl Live<'_> {
         let ours = ours.ok_or_else(|| Refusal::new("the main checkout's origin is no repository on GitHub"))?;
         let Some(request) = self.asked(&ours, &next)? else {
             let branch = next.branch();
-            if self.tip("origin", &branch)?.is_none() {
+            if self.tip(&self.address()?, &branch)?.is_none() {
                 self.push(&head, &next)?;
             }
             let link = self.requests.open(&ours, &branch, &next.title(), &next.body())?;
@@ -158,7 +160,7 @@ impl Live<'_> {
     /// The open request that a run before made for one of the commits of `next`, the newest first: it goes in before a
     /// newer commit gets its own. Refused where the newest commit's was closed.
     fn asked(&self, ours: &Repo, next: &Next) -> Result<Option<PullRequest>, Refusal> {
-        let pushed = self.git(&["ls-remote", "origin", &format!("refs/heads/{BRANCH}*")])?;
+        let pushed = self.git(&["ls-remote", &self.address()?, &format!("refs/heads/{BRANCH}*")])?;
         let mut closed = None;
         for one in &next.brings {
             let branch = branch(&one.commit);
@@ -188,7 +190,12 @@ impl Live<'_> {
 
     /// The commit of origin's main after a fetch now, and the page that it names.
     fn fetched(&self) -> Result<(Sha, Commit), Refusal> {
-        self.git(&["fetch", "--quiet", "origin", "refs/heads/main"])?;
+        self.git(&[
+            "fetch",
+            "--quiet",
+            &self.address()?,
+            "+refs/heads/main:refs/remotes/origin/main",
+        ])?;
         let head = self.commit(ORIGIN_MAIN)?;
         let page = self.page_at(&head)?;
         Ok((head, page))
@@ -262,7 +269,7 @@ impl Live<'_> {
         self.git(&[
             "push",
             "--quiet",
-            "origin",
+            &self.address()?,
             &format!("{commit}:refs/heads/{}", next.branch()),
         ])
         .map(drop)
@@ -324,6 +331,11 @@ impl Live<'_> {
         .transpose()
     }
 
+    /// Where the main checkout's pushes and fetches go: the company's address, checked against its settings.
+    fn address(&self) -> Result<String, Refusal> {
+        MainHead::address(&self.main, self.env)
+    }
+
     fn git(&self, args: &[&str]) -> Result<String, Refusal> {
         self.fed(args, "")
     }
@@ -341,11 +353,13 @@ impl Live<'_> {
     }
 }
 
-/// Whether a change of `file` reaches more than the page: the version of `co`, or settings and acts beside it.
+/// Whether a change of `file` reaches more than the page: the version of `co`, its acts, or settings that a service reads
+/// only at its start. A table that is not among the settings counts as one of those.
 fn more_than_page(file: &str) -> bool {
-    let settings = file
-        .strip_prefix("build/")
-        .is_some_and(|name| !name.contains('/') && name.ends_with(".toml"));
+    let settings = file.strip_prefix("build/").is_some_and(|name| {
+        let known = Setting::ALL.into_iter().find(|setting| setting.file() == name);
+        known.map_or(!name.contains('/') && name.ends_with(".toml"), Setting::at_start)
+    });
     let holds = |folder: &str| file.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
     file != WEB && (settings || holds(FOLDER) || holds(ACTS))
 }

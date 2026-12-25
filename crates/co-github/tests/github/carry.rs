@@ -14,10 +14,10 @@ use co_core::{Decision, Home, Sha, Verdict, Whole as _};
 use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Read, Repo, TRUNK, Together};
 use co_fixtures::pr;
 use co_fixtures::tasks::{URL, commit_id, pull, subject};
-use co_github::carry::{FRESH, KEPT_COMPARES};
+use co_github::carry::{FRESH, KEPT_COMPARES, STANDS};
 use co_github::{
     Base, COMPARE_FILES, Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, KeptCarry, Known, Lines,
-    Merged, Tips,
+    Merged, News, Tips,
 };
 use tempfile::TempDir;
 
@@ -50,7 +50,7 @@ impl Case {
         };
         case.write(GATE_PY, &ten());
         case.write("test", &[name.to_owned()]);
-        case.fork = case.commit("start");
+        case.fork = case.path().commit_all("start");
         case.git(&["checkout", "-q", "-b", "feature"]);
         case
     }
@@ -69,12 +69,6 @@ impl Case {
         fs::write(at, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).expect("a file");
     }
 
-    fn commit(&self, message: &str) -> String {
-        self.git(&["add", "-A"]);
-        self.git(&["commit", "-q", "-m", message]);
-        self.git(&["rev-parse", "HEAD"])
-    }
-
     fn on(&self, branch: &str) {
         self.git(&["checkout", "-q", branch]);
     }
@@ -85,20 +79,20 @@ impl Case {
         let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
         lines[at - 1] = line.to_owned();
         self.write(path, &lines);
-        self.commit(message)
+        self.path().commit_all(message)
     }
 
     /// Commits a README line on trunk.
     fn main_moves(&self, line: &str) -> String {
         self.on(TRUNK);
         self.write("README.md", &[line.to_owned()]);
-        self.commit(line)
+        self.path().commit_all(line)
     }
 
     /// Merges trunk into feature; on a conflict, `gate.py` is resolved to ten lines with `resolve`'s put in.
     fn merge_base(&self, resolve: &[(usize, &str)]) -> String {
         if self.merges(TRUNK) {
-            return self.git(&["rev-parse", "HEAD"]);
+            return self.path().head();
         }
         let mut lines = ten();
         for (at, line) in resolve {
@@ -117,7 +111,7 @@ impl Case {
         self.write(GATE_PY, lines);
         self.git(&["add", "-A"]);
         self.git(&["-c", "core.editor=true", "merge", "--continue"]);
-        self.git(&["rev-parse", "HEAD"])
+        self.path().head()
     }
 
     /// The PR's head is `sha`, based on trunk.
@@ -223,10 +217,10 @@ mod carries {
         let (mut case, _) = case("a_merge_of_a_branch_outside_the_base_voids");
         case.git(&["checkout", "-q", "-b", "other", &case.fork]);
         case.write("README.md", &lines(&["another branch"]));
-        case.commit("other");
+        case.path().commit_all("other");
         case.on("feature");
         case.git(&["merge", "-q", "--no-edit", "other"]);
-        let b = case.git(&["rev-parse", "HEAD"]);
+        let b = case.path().head();
         case.head(&b);
         assert_eq!(case.carried(&b), Vec::<String>::new());
     }
@@ -298,7 +292,7 @@ mod restacked {
         let case = Case::new(name);
         case.git(&["checkout", "-q", "-b", "stack", &case.fork]);
         case.write("stack.txt", &lines(&["the base PR's file"]));
-        let s = case.commit("the base PR");
+        let s = case.path().commit_all("the base PR");
         case.on("feature");
         case.git(&["merge", "-q", "--ff-only", "stack"]);
         let a = case.change(GATE_PY, 3, "x = 1", "the PR's line");
@@ -340,7 +334,7 @@ mod restacked {
         pr.case.write(GATE_PY, &changed);
         pr.case.git(&["add", "-A"]);
         pr.case.git(&["-c", "core.editor=true", "commit", "-q", "--no-edit"]);
-        let b = pr.case.git(&["rev-parse", "HEAD"]);
+        let b = pr.case.path().head();
         pr.moved(&b);
         assert!(!pr.case.kept(&b, &pr.given()));
     }
@@ -602,7 +596,7 @@ mod landed {
         case.git(&["checkout", "-q", "-b", "below"]);
         case.change(GATE_PY, 1, "the other PR's line", "the PR below");
         case.write(OTHER, &lines(&["its file"]));
-        case.commit("its file");
+        case.path().commit_all("its file");
         case.on("feature");
         case.git(&["merge", "-q", "--ff-only", "below"]);
         let a = case.change(GATE_PY, 9, "x = 1", "the PR's line");
@@ -627,7 +621,7 @@ mod landed {
             self.case.on(TRUNK);
             self.case.git(&["merge", "-q", "--squash", "below"]);
             edit(&self.case);
-            let landed = self.case.commit("the PR below, as one commit");
+            let landed = self.case.path().commit_all("the PR below, as one commit");
             let head = self.case.git(&["rev-parse", "below"]);
             self.case.github.landed.push(Merged {
                 number: 6,
@@ -640,7 +634,7 @@ mod landed {
         /// Trunk merged into the PR, and whether the verdict at A counts there.
         fn kept(&mut self) -> bool {
             assert!(self.case.merges(TRUNK), "a clean merge");
-            let b = self.case.git(&["rev-parse", "HEAD"]);
+            let b = self.case.path().head();
             self.head(&b);
             self.case.kept(&b, &verdict(&self.a, Some(&self.read_on)))
         }
@@ -662,9 +656,9 @@ mod landed {
         let mut pair = pair("an_open_pr_below_keeps_nothing_until_it_lands");
         pair.case.on("below");
         pair.case.write("more.txt", &lines(&["not read yet"]));
-        pair.case.commit("the PR below goes on");
+        pair.case.path().commit_all("the PR below goes on");
         assert!(pair.case.merges("below"));
-        let b = pair.case.git(&["rev-parse", "HEAD"]);
+        let b = pair.case.path().head();
         pair.head(&b);
         assert!(!pair.case.kept(&b, &verdict(&pair.a, Some(&pair.read_on))));
         pair.lands(|_| {});
@@ -686,9 +680,9 @@ mod landed {
         let mut pair = pair("an_open_pr_between_keeps_nothing");
         pair.case.git(&["checkout", "-q", "-b", "between", "below"]);
         pair.case.write("between.txt", &lines(&["in an open PR alone"]));
-        let between = pair.case.commit("the PR between");
+        let between = pair.case.path().commit_all("the PR between");
         assert!(pair.case.merges("between"));
-        pair.a = pair.case.git(&["rev-parse", "HEAD"]);
+        pair.a = pair.case.path().head();
         pair.read_on = between;
         pair.lands(|_| {});
         assert!(!pair.kept());
@@ -748,7 +742,7 @@ mod landed {
         let mut pair = pair("a_head_without_what_landed_keeps_nothing");
         pair.case.main_moves("main moved");
         assert!(pair.case.merges(TRUNK));
-        let b = pair.case.git(&["rev-parse", "HEAD"]);
+        let b = pair.case.path().head();
         pair.lands(|_| {});
         pair.head(&b);
         assert!(!pair.case.kept(&b, &verdict(&pair.a, Some(&pair.read_on))));
@@ -778,7 +772,7 @@ mod landed {
     fn a_file_of_the_pr_with_no_patch_keeps_nothing() {
         let mut pair = pair("a_file_of_the_pr_with_no_patch_keeps_nothing");
         fs::write(pair.case.path().join("logo.png"), [0, 159, 146, 150]).expect("a file");
-        pair.a = pair.case.commit("the PR's picture");
+        pair.a = pair.case.path().commit_all("the PR's picture");
         pair.lands(|_| {});
         assert!(!pair.kept());
     }
@@ -821,9 +815,9 @@ mod placed {
         let mut case = Case::new("a_push_that_puts_the_prs_line_elsewhere_carries_nothing");
         let with = |at: usize| [&ten()[..at], &["assert ok".to_owned()], &ten()[at..]].concat();
         case.write(GATE_PY, &with(2));
-        let a = case.commit("the PR adds a line");
+        let a = case.path().commit_all("the PR adds a line");
         case.write(GATE_PY, &with(8));
-        let c = case.commit("the line moves");
+        let c = case.path().commit_all("the line moves");
         let fork = case.fork.clone();
         case.based(&c, &fork);
         assert!(!case.kept(&c, &verdict(&a, Some(&fork))));
@@ -840,13 +834,13 @@ mod placed {
         let mut case = Case::new("a_push_that_moves_the_line_to_a_twin_stanza_carries_nothing");
         case.on(TRUNK);
         case.write(GATE_PY, &stanzas([false, false]));
-        let trunk = case.commit("two stanzas");
+        let trunk = case.path().commit_all("two stanzas");
         case.on("feature");
         case.git(&["merge", "-q", "--ff-only", TRUNK]);
         case.write(GATE_PY, &stanzas([true, false]));
-        let a = case.commit("the PR's setting");
+        let a = case.path().commit_all("the PR's setting");
         case.write(GATE_PY, &stanzas([false, true]));
-        let c = case.commit("the setting moves");
+        let c = case.path().commit_all("the setting moves");
         case.based(&c, &trunk);
         assert!(!case.kept(&c, &verdict(&a, Some(&trunk))));
     }
@@ -858,18 +852,18 @@ mod placed {
         let mut case = Case::new("a_merge_of_main_that_moves_the_line_to_a_twin_stanza_carries_nothing");
         case.on(TRUNK);
         case.write(GATE_PY, &stanzas([false, false]));
-        let trunk = case.commit("two stanzas");
+        let trunk = case.path().commit_all("two stanzas");
         case.on("feature");
         case.git(&["merge", "-q", "--ff-only", TRUNK]);
         case.write(GATE_PY, &stanzas([true, false]));
-        let a = case.commit("the PR's setting");
+        let a = case.path().commit_all("the PR's setting");
         let tip = case.main_moves("main moved");
         case.on("feature");
         case.git(&["merge", "-q", "--no-edit", "--no-commit", TRUNK]);
         case.write(GATE_PY, &stanzas([false, true]));
         case.git(&["add", "-A"]);
         case.git(&["-c", "core.editor=true", "commit", "-q", "--no-edit"]);
-        let b = case.git(&["rev-parse", "HEAD"]);
+        let b = case.path().head();
         case.based(&b, &tip);
         assert_eq!(case.carried(&b), Vec::<String>::new());
         assert!(!case.kept(&b, &verdict(&a, Some(&trunk))));
@@ -882,7 +876,7 @@ mod placed {
 fn a_pr_line_the_resolution_moves_elsewhere_in_its_file_voids() {
     let mut case = Case::new("a_pr_line_the_resolution_moves_elsewhere_in_its_file_voids");
     case.write(GATE_PY, &[&ten()[..5], &["assert ok".to_owned()], &ten()[5..]].concat());
-    case.commit("the PR adds a line");
+    case.path().commit_all("the PR adds a line");
     case.on(TRUNK);
     case.change(GATE_PY, 5, "line 5 on main", "main edits next to it");
     assert!(!case.merges(TRUNK));
@@ -929,11 +923,11 @@ mod files {
         let case = Case::new(name);
         case.on(TRUNK);
         fs::write(case.path().join("test"), content).expect("a file");
-        case.commit("the file");
+        case.path().commit_all("the file");
         case.on("feature");
         case.git(&["merge", "-q", "--ff-only", TRUNK]);
         case.git(&["mv", "test", "moved"]);
-        let a = case.commit("the PR moves the file");
+        let a = case.path().commit_all("the PR moves the file");
         (case, a)
     }
 
@@ -956,12 +950,12 @@ mod files {
         let tip = case.git(&["rev-parse", TRUNK]);
         let given = verdict(&a, Some(&tip));
         case.git(&["commit", "-q", "--allow-empty", "-m", "a push that changes nothing"]);
-        let same = case.git(&["rev-parse", "HEAD"]);
+        let same = case.path().head();
         case.based(&same, &tip);
         assert!(case.kept(&same, &given));
         binary[9] = 0;
         fs::write(case.path().join("moved"), &binary).expect("a file");
-        let edited = case.commit("a push that edits the file");
+        let edited = case.path().commit_all("a push that edits the file");
         case.based(&edited, &tip);
         let compare = case.github.compare(&repo(REPO), TRUNK, &edited).expect("a compare");
         let file = &compare.files[0];
@@ -1005,7 +999,7 @@ mod files {
         case.git(&["merge", "-q", "--no-edit", "--no-commit", TRUNK]);
         case.git(&["mv", "test", "renamed"]);
         case.git(&["-c", "core.editor=true", "commit", "-q", "--no-edit"]);
-        let b = case.git(&["rev-parse", "HEAD"]);
+        let b = case.path().head();
         case.head(&b);
         assert_eq!(case.carried(&b), Vec::<String>::new());
     }
@@ -1173,6 +1167,158 @@ fn a_pr_with_no_base_named_is_not_read() {
     carry
         .kept(&pull(URL), &commit_id(&"d".repeat(40)), &given)
         .expect_err("no base is named");
+}
+
+/// What a long-running process keeps of GitHub's answers while events tell it what moved.
+mod announced {
+    use super::*;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    /// A kept carry whose time a test sets.
+    struct Kept {
+        github: Arc<FakeGitHub>,
+        carry: KeptCarry,
+        time: Arc<Mutex<Duration>>,
+    }
+
+    impl Kept {
+        fn of(github: FakeGitHub, cache: &TempDir) -> Kept {
+            let github = Arc::new(github);
+            let time = Arc::new(Mutex::new(Duration::ZERO));
+            let clock = time.clone();
+            let clock = Box::new(move || *clock.lock().expect("no panic"));
+            Kept {
+                carry: KeptCarry::new(github.clone(), Known::new(cache.path()), clock),
+                github,
+                time,
+            }
+        }
+
+        fn at(&self, time: Duration) {
+            *self.time.lock().expect("no panic") = time;
+        }
+
+        fn hear(&self, news: News<'_>) {
+            self.carry.hear(&repo(REPO), news);
+        }
+
+        /// Whether the PR's base is at `tip`, and how often GitHub was asked for a base so far.
+        fn based_on(&self, tip: &str) -> (bool, usize) {
+            let given = verdict(&"b".repeat(40), Some(&tip.repeat(40)));
+            let on = self.carry.lend(|carry| carry.on_base(&pull(URL), &given));
+            (on.expect("GitHub answers"), self.github.pulls())
+        }
+    }
+
+    /// A PR on a base branch whose tip GitHub names as a commit of `f`s, and that holds no other commit.
+    fn one_pr() -> FakeGitHub {
+        let mut github = FakeGitHub::new();
+        github.add(URL, &"d".repeat(40), &[GATE_PY]);
+        github.prs.get_mut(URL).expect("the PR").base_sha = Some(commit_id(&"f".repeat(40)));
+        github
+    }
+
+    /// Break: let `Announced::follows` be true for a repository no event named, or false for each.
+    #[test]
+    fn a_base_stands_an_hour_where_events_come_and_a_minute_elsewhere() {
+        let cache = TempDir::new().expect("a folder");
+        let kept = Kept::of(one_pr(), &cache);
+        assert_eq!(kept.based_on("f"), (true, 1));
+        kept.at(FRESH);
+        kept.hear(News::Other);
+        assert_eq!(
+            kept.based_on("f"),
+            (true, 2),
+            "nobody would have told of a change before"
+        );
+        kept.at(FRESH + STANDS - SECOND);
+        kept.hear(News::Push(TRUNK));
+        assert_eq!(kept.based_on("f"), (true, 2), "a push to the base moves no PR's base");
+        kept.at(FRESH + STANDS);
+        assert_eq!(kept.based_on("f"), (true, 3));
+    }
+
+    /// Break: let `Announced::moved` or `Announced::contradicts` be false.
+    #[test]
+    fn an_event_of_the_pr_has_its_base_read_until_the_answer_agrees() {
+        let cache = TempDir::new().expect("a folder");
+        let kept = Kept::of(one_pr(), &cache);
+        let names = |tip: &str| {
+            let base = Base {
+                branch: TRUNK.to_owned(),
+                tip: commit_id(&tip.repeat(40)),
+            };
+            kept.hear(News::PullRequest(pull(URL).number, Some(&base)));
+        };
+        kept.hear(News::Other);
+        assert_eq!(kept.based_on("f"), (true, 1));
+        names("f");
+        kept.at(SECOND);
+        assert_eq!(kept.based_on("f"), (true, 2), "the event moved it");
+        kept.at(SECOND + FRESH);
+        assert_eq!(kept.based_on("f"), (true, 2), "the answer agrees with the event");
+        names("e");
+        kept.at(2 * SECOND + FRESH);
+        assert_eq!(kept.based_on("f"), (true, 3));
+        kept.at(2 * (SECOND + FRESH));
+        assert_eq!(kept.based_on("f"), (true, 4), "the event named another base");
+    }
+
+    /// Break: leave `KeptCarry::missed` empty.
+    #[test]
+    fn a_missed_event_ends_what_stood_by_the_events() {
+        let cache = TempDir::new().expect("a folder");
+        let kept = Kept::of(one_pr(), &cache);
+        kept.hear(News::Other);
+        assert_eq!(kept.based_on("f"), (true, 1));
+        kept.at(FRESH);
+        assert_eq!(kept.based_on("f"), (true, 1));
+        kept.carry.missed();
+        kept.hear(News::Other);
+        assert_eq!(
+            kept.based_on("f"),
+            (true, 2),
+            "what came before the next event does not count"
+        );
+    }
+
+    /// A merge of a branch that is not in the base carries nothing, until a push brings it there. Break: keep the no
+    /// through `Announced::pushed`, or keep none.
+    #[test]
+    fn a_commit_outside_the_base_is_looked_for_again_after_a_push() {
+        let mut case = Case::new("a_commit_outside_the_base_is_looked_for_again_after_a_push");
+        case.git(&["checkout", "-q", "-b", "other", &case.fork]);
+        case.write("README.md", &["another branch".to_owned()]);
+        let other = case.path().commit_all("other");
+        case.on("feature");
+        case.write("feature", &["the PR's own".to_owned()]);
+        case.path().commit_all("the PR");
+        case.git(&["merge", "-q", "--no-edit", "other"]);
+        let merge = case.path().head();
+        case.head(&merge);
+        let kept = Kept::of(case.github, &case.cache);
+        let asked = || {
+            let heads = kept.carry.lend(|carry| carry.heads(&pull(URL), &commit_id(&merge)));
+            assert!(heads.expect("GitHub answers").is_empty());
+            let outside = Asked::Contains(REPO.to_owned(), other.clone(), format!("refs/heads/{TRUNK}"));
+            kept.github.count(&outside)
+        };
+        kept.hear(News::Other);
+        assert_eq!(asked(), 1);
+        kept.at(FRESH);
+        kept.hear(News::Push("feature"));
+        assert_eq!(asked(), 1);
+        kept.at(2 * FRESH);
+        kept.hear(News::Push(TRUNK));
+        kept.at(2 * FRESH + SECOND);
+        assert_eq!(asked(), 2);
+        // GitHub may not know the push yet when it says no a second later: that no is asked for once more, and then stands.
+        kept.at(3 * FRESH + 2 * SECOND);
+        assert_eq!(asked(), 3);
+        kept.at(4 * FRESH + 3 * SECOND);
+        assert_eq!(asked(), 3);
+    }
 }
 
 mod compares {

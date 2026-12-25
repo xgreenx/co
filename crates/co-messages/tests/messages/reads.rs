@@ -2,7 +2,6 @@
 //! of its mail, what it may not read, what of it and of the lessons it owes holds its forward steps, and that the staff
 //! is read with the mailroom's lock let go.
 
-use std::collections::BTreeSet;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -52,10 +51,9 @@ fn directory() -> Directory {
         roles: [("developer".to_owned(), [ME, OTHER].map(str::to_owned).into())].into(),
         aliases: Default::default(),
         former: Default::default(),
-        staff: [ME, LEAD, OTHER]
-            .map(str::to_owned)
-            .into_iter()
-            .collect::<BTreeSet<_>>(),
+        staff: [(ME, "developer"), (LEAD, "team-lead"), (OTHER, "developer")]
+            .map(|(member, role)| (member.to_owned(), role.to_owned()))
+            .into(),
         ..Directory::default()
     }
 }

@@ -18,9 +18,10 @@ pub use act::doers::{AppSignIn, Doers};
 pub use act::form::{FormError, NotAWorkflow, StartForm, WorkflowRef};
 pub use act::program::{Programs, Runnable};
 pub use act::{
-    Act, ActError, Acting, Before, HeldBack, NotAWorkflowFile, Rules, RunApproval, Seen, WaitsOn, WorkflowFile,
+    Act, ActError, Acting, Before, HeldBack, NotAWorkflowFile, Rules, RunApproval, Seen, TakenBack, WaitsOn,
+    WorkflowFile,
 };
-pub use carry::{Carries, Carry, CarryError, KeptCarry, Known, Lines, NoCarry};
+pub use carry::{Carries, Carry, CarryError, KeptCarry, Known, Lines, News, NoCarry};
 pub use co_core::Conclusion;
 pub use github::actions::{
     ActionsRun, Annotation, AnnotationLevel, Issue, IssueText, JobAttempt, Landed, RunEvent, RunStand, RunStatus,

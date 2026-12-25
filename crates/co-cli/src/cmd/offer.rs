@@ -1,4 +1,4 @@
-//! Which members an offer of a free plan row reaches, for the command that frees one and for the daemon.
+//! Which members the daemon's offer of a free plan row reaches.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -12,13 +12,11 @@ use co_messages::messages::record::Wake;
 use co_review::company::Company;
 use co_review::plan::Freed;
 use co_staff::card::RECENT_ASK;
-use co_store::Row;
 use co_store::called::{self, called};
 use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, Store};
-use co_store::task::Task;
 use co_watch::duty::Tell;
-use co_watch::resolved::{Offer, Offering};
+use co_watch::resolved::{Offer, Offering, Vacancy};
 use co_watch::ring::{Cuts, Processes as _};
 use jiff::{SignedDuration, Timestamp};
 
@@ -108,7 +106,7 @@ impl<'m> Idle<'m> {
     }
 }
 
-/// The daemon's offers of the rows that wait no more.
+/// The daemon's offers of the rows that somebody can take now.
 pub struct LiveOffers {
     /// The company over the daemon's mailroom.
     pub looks: LiveLooks,
@@ -123,36 +121,61 @@ pub struct LiveOffers {
 }
 
 impl Offering for LiveOffers {
-    fn offer(&self, task: &Task, row: &Row) -> Result<Offer, Refusal> {
+    fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
         let store = self.store.reading();
         let roster = Roster::of(&**store)?;
         let asked = store.recent_asks(Timestamp::now()).unwrap_or_else(|error| {
             tracing::warn!(%error, "co daemon: an offer carries no mark of the owner's asks");
             BTreeSet::new()
         });
-        let Some(freed) = Freed::of(row.clone(), task, &roster, &asked, &self.build.limits()?) else {
-            return Ok(Offer::Nobody);
-        };
-        let takers = match &freed.takers {
-            Ok(takers) if !takers.is_empty() => takers,
-            _ => return Ok(Offer::Nobody),
-        };
+        let limits = self.build.limits()?;
         let company = self.looks.company();
         let idle = Idle::of(&company, &roster, &self.machine)?;
+        let freed = |one: &Vacancy<'_>| Freed::of(one.row.clone(), one.task, &roster, &asked, &limits);
+        let offer = |one| freed(one).map_or(Offer::Nobody(None), |freed| self.offer(one, &freed, &idle));
+        Ok(rows.iter().map(offer).collect())
+    }
+}
+
+impl LiveOffers {
+    /// The offer of `one` to those of its takers that `idle` lets hear it.
+    fn offer(&self, one: &Vacancy<'_>, freed: &Freed, idle: &Idle<'_>) -> Offer {
+        let takers = match &freed.takers {
+            Err(why) => return Offer::Nobody(Some(format!("`co take` refuses it to anyone: {why}"))),
+            Ok(takers) if takers.is_empty() => {
+                let over: Vec<String> = freed.passed_over.iter().map(ToString::to_string).collect();
+                return Offer::Nobody((!over.is_empty()).then(|| format!("It passes over {}.", over.join("; "))));
+            }
+            Ok(takers) => takers,
+        };
+        // Whoever let the row go goes on with it first, while they can: the others find it free in `co take`. One who
+        // had it and did not let it go lost it to a lead, who meant it for somebody else.
+        let left = one.task.row_lefts.get(one.row.id()).map(|left| left.name.as_str());
+        let lost = one.had.filter(|had| left != Some(*had));
+        let others: Vec<&Member> = takers
+            .iter()
+            .filter(|member| Some(member.name.as_str()) != lost)
+            .collect();
+        if let ([], Some(lost)) = (&others[..], lost) {
+            return Offer::Nobody(Some(format!("Only {lost} could, from whom it was taken.")));
+        }
+        let resting: Vec<&Member> = others.into_iter().filter(|member| idle.hears(member)).collect();
+        let first: Vec<&Member> = resting
+            .iter()
+            .copied()
+            .filter(|member| Some(member.name.as_str()) == left)
+            .collect();
+        let hearing = if first.is_empty() { resting } else { first };
+        if hearing.is_empty() {
+            return Offer::AtWork;
+        }
         let text = Offered {
-            task: &task.id,
-            freed: &freed,
+            task: &one.task.id,
+            freed,
             co: &self.co,
         }
         .to_string();
-        let tells: Vec<Tell> = takers
-            .iter()
-            .filter(|member| idle.hears(member))
-            .map(|member| Tell::notice(&member.session, text.clone(), Wake::Now))
-            .collect();
-        Ok(match tells.is_empty() {
-            true => Offer::AtWork,
-            false => Offer::Told(tells),
-        })
+        let tell = |member: &Member| Tell::notice(&member.session, text.clone(), Wake::Now);
+        Offer::Told(hearing.into_iter().map(tell).collect())
     }
 }

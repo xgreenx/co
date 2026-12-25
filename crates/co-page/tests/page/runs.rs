@@ -84,6 +84,7 @@ fn run(id: u64, task: &str, state: State, started: Option<At>, ended: Option<At>
         front: None,
         alone: false,
         mac: None,
+        server: None,
         part: None,
     };
     let entry = Entry {
@@ -94,6 +95,7 @@ fn run(id: u64, task: &str, state: State, started: Option<At>, ended: Option<At>
         process: None,
         started,
         place: None,
+        shut: None,
         ended,
         end,
     };

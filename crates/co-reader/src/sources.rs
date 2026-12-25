@@ -6,10 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{
-    Approvals, At, Command, CommandRunner, Env, OneLine as _, PrState, PullRequestRef, Sha, SlackLevel, SlackSource,
-    pattern,
-};
+use crate::source::{SlackLevel, SlackSource};
+use co_core::{Approvals, At, Command, CommandRunner, Env, OneLine as _, PrState, PullRequestRef, Sha, pattern};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 

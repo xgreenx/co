@@ -10,11 +10,11 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
-use co_core::{Acts, Build, Config, MainRow, Refusal, SlackSettings};
+use co_core::{Acts, Build, Config, MainRow, Refusal};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
 use co_github::Runnable as _;
-use co_ledger::{Guide, Projects};
+use co_ledger::{Consent, Guide, Projects};
 use co_memory::config::MemoryToml;
 use co_messages::button::Buttons;
 use co_messages::queue::QueueCheck;
@@ -24,6 +24,7 @@ use co_review::scope::Scopes;
 use co_review::sets::Questions;
 use co_run::Lanes;
 use co_shown::{PageList, PageLook};
+use co_slack::SlackSettings;
 use co_staff::servers::WakeServers;
 use co_watch::alertwatch::AlertSource;
 use co_watch::checks::Check;
@@ -143,6 +144,8 @@ pub enum Setting {
     Buttons,
     /// The company's own checks.
     Checks,
+    /// The lists whose new entries need a yes.
+    Consents,
     /// The workflows whose runs deploy something.
     Deploys,
     /// What may go from the machine's disk.
@@ -195,7 +198,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 32] = [
+    pub const ALL: [Setting; 33] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -204,6 +207,7 @@ impl Setting {
         Setting::Budget,
         Setting::Buttons,
         Setting::Checks,
+        Setting::Consents,
         Setting::Deploys,
         Setting::Disk,
         Setting::Docker,
@@ -241,6 +245,7 @@ impl Setting {
             Setting::Budget => "budget.toml",
             Setting::Buttons => "buttons.toml",
             Setting::Checks => "checks.toml",
+            Setting::Consents => "consents.toml",
             Setting::Deploys => "deploys.toml",
             Setting::Disk => "disk.toml",
             Setting::Docker => "docker.toml",
@@ -275,6 +280,7 @@ impl Setting {
             self,
             Setting::Asks
                 | Setting::Buttons
+                | Setting::Consents
                 | Setting::Disk
                 | Setting::Harness
                 | Setting::Lanes
@@ -341,6 +347,7 @@ impl Setting {
             Setting::Budget => drop(Budget::of(build)?),
             Setting::Buttons => drop(Buttons::of(build)?),
             Setting::Checks => drop(Check::all(build)?),
+            Setting::Consents => Consent::check(build, &Config::load(build)?.routing)?,
             Setting::Deploys => drop(DeployRow::all(build)?),
             Setting::Disk => drop(DiskRules::of(build)?),
             Setting::Docker => drop(DockerRules::of(build)?),

@@ -140,7 +140,6 @@ impl Desk {
             pause: PauseNotices {
                 room,
                 staff: company.staff(),
-                store: Arc::clone(company.store().reading()),
                 clock: clock.clone(),
                 turn: Mutex::default(),
             },

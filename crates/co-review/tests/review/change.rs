@@ -205,7 +205,7 @@ fn a_merge_of_the_base_into_the_pr_s_files_stays_in_the_diff() -> Outcome {
     command(&path).args(["merge", "-q", "--no-edit", "side"]).output()?;
     path.put("a.txt", "two\nfrom main\n")?;
     path.run(&["commit", "-qam", "merge main, both lines kept"]);
-    let merged = path.run(&["rev-parse", "HEAD"]);
+    let merged = path.head();
     let diff = String::from_utf8(c.checkout().tree_diff(&c.head, &merged)?)?;
     assert!(diff.contains("+from main"), "{diff}");
     Ok(())
@@ -435,7 +435,7 @@ fn a_merge_git_cannot_make_leaves_the_step_whole() -> Outcome {
     path.put("e.txt", &lines("the PR", "one"))?;
     let read = path.commit_all("the PR");
     path.run(&["merge", "-q", "--no-edit", &tip]);
-    let head = path.run(&["rev-parse", "HEAD"]);
+    let head = path.head();
     let since = SinceRead {
         role: &"developer".into(),
         since: &commit_id(&read),

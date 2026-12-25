@@ -4,6 +4,7 @@
 mod advance;
 mod answers;
 mod assign;
+mod at_rest;
 mod block;
 mod briefs;
 mod busy;
@@ -18,6 +19,7 @@ mod free;
 mod handover;
 mod last_row;
 mod learned;
+mod leave;
 mod left;
 mod link;
 mod merge;

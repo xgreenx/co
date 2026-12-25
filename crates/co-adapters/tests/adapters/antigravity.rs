@@ -1,5 +1,5 @@
 //! Google's Antigravity CLI as a company member: one headless `agy` per summon. A missing sign-in and a lost
-//! conversation are heard through what agy 1.5.29 printed (`tests/antigravity/RECORDING.md`); a turn's own lines are
+//! conversation are heard through what agy 1.5.30 printed (`tests/antigravity/RECORDING.md`); a turn's own lines are
 //! built from the fields of agy's stream-json reference.
 
 use std::fs;
@@ -382,11 +382,9 @@ fn a_conversation_agy_no_longer_has_is_heard_lost() {
 }
 
 #[test]
-fn an_agy_with_no_sign_in_halts_the_member_on_the_owners_step() {
+fn an_agy_that_asks_for_a_sign_in_is_heard_signed_out() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
-    let home = installed.root.path().join("state");
-    adapter.setup(&card(), &home).expect("the setup");
 
     let got = adapter.hear(&[
         (Output::Stdout, "signed-out.stdout"),
@@ -397,13 +395,38 @@ fn an_agy_with_no_sign_in_halts_the_member_on_the_owners_step() {
         got,
         [
             Got::Ended(Ended::Failed("authentication failed or timed out".to_owned())),
-            Got::Halt(format!(
-                "antigravity's sign-in is missing: the member needs `antigravity login` with its own HOME={}, which \
-                 {OWNER} runs in a terminal",
-                home.display()
-            )),
+            Got::SignedOut,
         ]
     );
+}
+
+/// Break: take each exit 1 for a missing sign-in.
+#[test]
+fn only_a_status_that_finds_no_sign_in_names_the_owners_step() {
+    let installed = Installed::new();
+    let home = installed.root.path().join("state");
+    let asks = |script: &str| {
+        installed
+            .executable()
+            .script(&format!("#!/bin/sh\n{script}\n"))
+            .expect("the executable");
+        installed.adapter().signed_in(&card(), &home)
+    };
+    let recorded = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/antigravity/status.stderr");
+
+    asks(r#"[ "$*" = "login --status" ]"#).expect("a sign-in");
+    let missing = asks(&format!("cat '{recorded}' >&2; exit 1")).expect_err("no sign-in");
+    let broke = asks("echo 'Error: deadline exceeded' >&2; exit 1").expect_err("no answer");
+
+    assert_eq!(
+        missing.to_string(),
+        format!(
+            "antigravity's sign-in is missing: the member needs `antigravity login` with its own HOME={}, which {OWNER} \
+             runs in a terminal",
+            home.display()
+        )
+    );
+    assert!(matches!(broke, AdapterError::Run { .. }), "{broke:?}");
 }
 
 #[test]

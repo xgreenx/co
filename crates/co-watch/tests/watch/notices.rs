@@ -13,7 +13,7 @@ use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
     Assigned, At, Body, Build, Clock as _, Command, CommandRunner, CompanyRoles, Config, Decision, Done, Env, Home,
     Limit, MANAGER, MainRow, MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo,
-    Routing, RunError, RunRef, StaffLimits, Unassigned, Verdict,
+    Routing, RunError, RunRef, Sha, StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
@@ -21,9 +21,9 @@ use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{
-    ActionsRun, Activity, Asked, Association, Ci, Compare, Conclusion, GitHubReview, Head, Issue, IssueText, Known,
-    Login, Note, PostId, ReviewState, RollupState, RunEvent, RunStand, RunStatus, SearchHit, SearchKind, Settlement,
-    Title,
+    ActionsRun, Activity, Asked, Association, CheckStands, Ci, Compare, Conclusion, GitHubReview, Head, HeadCheck,
+    Issue, IssueText, Known, Login, Note, Outcome, PostId, ReviewState, RollupState, RunEvent, RunStand, RunStatus,
+    SearchHit, SearchKind, Settlement, Title,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
@@ -199,6 +199,10 @@ impl Settles for NoParks {
         false
     }
 
+    fn lined(&self, _: &PullRequestRef, _: &Sha) -> bool {
+        false
+    }
+
     fn waited(&self) -> Vec<PullRequestRef> {
         Vec::new()
     }
@@ -276,6 +280,7 @@ pub(crate) struct Ground {
     claude: Prints,
     pub(crate) mains: Vec<MainRow>,
     roles: CompanyRoles,
+    build: Build,
 }
 
 impl Ground {
@@ -293,6 +298,7 @@ impl Ground {
             claude: Prints::default(),
             mains: Vec::new(),
             roles: Build::compiled().roles().expect("the roles"),
+            build: Build::compiled(),
         }
     }
 }
@@ -357,11 +363,9 @@ impl Worker {
                 staff,
                 limits: on.limits.clone(),
                 checks: Arc::new(HeadChecks::of(Arc::clone(&on.github), Arc::new(Room::opening()))),
-                merges: Config::load(&Build::compiled())
-                    .expect("the build's tables")
-                    .approvals
-                    .merge,
+                config: Config::load(&Build::compiled()).expect("the build's tables"),
                 roles: on.roles.clone(),
+                build: on.build.clone(),
                 reach: Arc::clone(&on.reach),
                 known: Known::home(&on.home),
                 clock: Arc::new(on.clock.clone()),
@@ -434,6 +438,7 @@ fn event_as(kind: Kind, number: Option<u64>, going: bool) -> Box<RawValue> {
         change: None,
         branch: None,
         workflow: None,
+        base: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -451,6 +456,7 @@ fn changed(number: u64, change: PrChange, head: &str) -> Box<RawValue> {
         change: Some(change),
         branch: None,
         workflow: None,
+        base: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -471,6 +477,7 @@ fn outside(by: By, id: u64) -> Box<RawValue> {
         change: None,
         branch: None,
         workflow: None,
+        base: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -488,6 +495,7 @@ pub(crate) fn run_ended(sha: &str) -> Box<RawValue> {
         change: None,
         branch: None,
         workflow: None,
+        base: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -1470,7 +1478,8 @@ fn a_push_tells_each_reviewer_it_left_behind_how_to_read_what_changed_once() {
     again.event(Kind::PullRequest, Some(9));
     again.event(Kind::CheckSuite, Some(9));
     let passed = format!("{}: {URL}: CI passed at 0123456", watched.task);
-    assert_eq!(again.next(), ("local_developer".to_owned(), passed.clone(), Wake::Ride));
+    let left = format!("{passed}. Left: its reviews; no approve counts at this head.");
+    assert_eq!(again.next(), ("local_developer".to_owned(), left, Wake::Ride));
     for (reviewer, wake) in [("local_architect", Wake::Now), ("local_peer", Wake::Ride)] {
         let waited = format!("{passed}, past your verdict");
         assert_eq!(again.next(), (reviewer.to_owned(), waited, wake));
@@ -1480,7 +1489,11 @@ fn a_push_tells_each_reviewer_it_left_behind_how_to_read_what_changed_once() {
 /// Break: tell the reviewers of a draft, or of a PR its task records as merged, that CI passed.
 #[test]
 fn passed_ci_of_a_draft_or_a_merged_pr_is_told_to_no_reviewer() {
-    for (draft, state) in [(true, PrState::Open), (false, PrState::Merged)] {
+    let ready = format!("`gh pr ready {URL}` when it is done.");
+    for (draft, state, left) in [
+        (true, PrState::Open, ready.as_str()),
+        (false, PrState::Merged, "CI passed at 0123456"),
+    ] {
         let github = FakeGitHub {
             ci: [(
                 URL.to_owned(),
@@ -1503,7 +1516,8 @@ fn passed_ci_of_a_draft_or_a_merged_pr_is_told_to_no_reviewer() {
         watched.event(Kind::CheckSuite, Some(9));
         watched.event(Kind::PullRequestReview, Some(9));
 
-        assert_eq!(watched.next().0, "local_developer");
+        let (to, text, _) = watched.next();
+        assert_eq!((to.as_str(), text.ends_with(left)), ("local_developer", true), "{text}");
         assert_eq!(watched.next(), watched.reviewed());
     }
 }
@@ -1525,6 +1539,46 @@ fn a_label_and_a_push_nobody_waits_for_read_no_state() {
     watched.event(Kind::IssueComment, Some(9));
     assert_eq!(watched.next(), watched.commented("bo", 3));
     assert_eq!(watched.ground.github.batched(Batch::Settlements), [] as [String; 0]);
+}
+
+/// A push that adds a licence tells the author what to ask, and the next one with the same licence tells nothing.
+/// Breaks: drop the questions a push brings; tell each push anew.
+#[test]
+fn a_push_that_adds_what_needs_a_yes_tells_its_author_once_how_to_ask() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    let table = TempDir::new().expect("a build folder");
+    let row = format!(
+        "[[file]]\nrepo = \"{REPO}\"\npath = \"licences.toml\"\nlist = \"accepted\"\ntopic = \"product\"\nask = \"May we carry\"\n\
+         yes = \"it joins.\"\nno = \"it goes.\"\nundo = \"The line goes.\"\n"
+    );
+    fs::write(table.path().join("consents.toml"), row).expect("the table");
+    let mut github = open_at(HEAD);
+    github.add(URL, HEAD, &["licences.toml"]);
+    for (at, text) in [
+        ("refs/pull/9/head", "accepted = [\"MIT\", \"Zlib\"]"),
+        ("HEAD", "accepted = [\"MIT\"]"),
+    ] {
+        github
+            .texts
+            .insert((REPO.into(), "licences.toml".into(), at.into()), text.into());
+    }
+    let ground = Ground {
+        build: Build::at(table.path()),
+        ..Ground::of(&folder, github)
+    };
+    let watched = Watched::on(ground, folder, task);
+
+    for _ in 0..2 {
+        assert_eq!(watched.ask(&changed(9, PrChange::Pushed, HEAD)), Reply::Answer(()));
+    }
+    watched.event(Kind::PullRequestReview, Some(9));
+
+    let (to, text, wake) = watched.next();
+    assert_eq!((to.as_str(), wake), ("local_developer", Wake::Now));
+    let told = format!("{}: {URL} adds Zlib to licences.toml, which needs a yes", watched.task);
+    assert!(text.starts_with(&told), "{text}");
+    assert_eq!(watched.next(), watched.reviewed());
 }
 
 /// GitHub delivers a push again after a later one was judged. Break: take the head from the delivery, and the reviewer
@@ -2061,6 +2115,7 @@ fn a_pr_that_is_linked_or_waits_on_no_review_of_the_owner_s_tells_no_lead() {
         change: None,
         branch: None,
         workflow: None,
+        base: None,
     };
     let taken = watched.ask(&to_raw_value(&event).expect("an event's JSON"));
     assert_eq!(taken, Reply::Answer(()));
@@ -3039,18 +3094,126 @@ fn red_ci_with_no_check_named_says_so() {
     assert_eq!(watched.next(), watched.to_developer(red));
 }
 
-#[test]
-fn passed_ci_is_told_in_a_riding_notice() {
-    let github = FakeGitHub {
-        ci: [(URL.to_owned(), ci(RollupState::Success, &[]))].into(),
-        ..FakeGitHub::new()
+/// PR 9, whose checks passed, at [`HEAD`]; a draft where `draft` says so.
+fn passed_ci(draft: bool) -> FakeGitHub {
+    let passed = Ci {
+        draft,
+        ..ci(RollupState::Success, &[])
     };
-    let watched = Watched::of(github);
+    FakeGitHub {
+        ci: [(URL.to_owned(), passed)].into(),
+        ..open_at(HEAD)
+    }
+}
 
+/// `decision` of `member` on PR 9 at [`HEAD`], which needs a developer and the team lead.
+fn decided(folder: &TaskFolder, task: &str, (member, role): (&str, &str), decision: Decision) {
+    let required = ["developer", "team-lead"].map(|role| vec![role.to_owned()]).to_vec();
+    let verdict = Verdict {
+        required,
+        sha: Some(commit_id(HEAD)),
+        ..verdict_of(role, decision)
+    };
+    folder
+        .append(task, &session(member), verdict.into(), None)
+        .expect("a verdict");
+}
+
+const PEER: (&str, &str) = ("local_peer", "developer");
+const LEAD: (&str, &str) = ("local_team-lead", "team-lead");
+
+/// Breaks: leave the draft out of `with_left`; count a `changes` as no verdict, and a review is asked for in its place;
+/// take a missing approve for none, and the merge line comes too early; shorten the line's commit.
+#[test]
+fn passed_ci_names_the_one_step_that_is_left() {
+    use Decision::{Approve, Changes};
+    let line = format!(
+        "co msg send dry-team-lead --merge {URL} --sha {} --body-file -`.",
+        commit_id(HEAD)
+    );
+    let ready = format!("It is a draft: `gh pr ready {URL}` when it is done.");
+    let cases = [
+        (true, vec![(PEER, Approve), (LEAD, Approve)], ready.as_str()),
+        (false, vec![], "Left: its reviews; no approve counts at this head."),
+        (false, vec![(PEER, Approve)], "Left: an approve of team-lead."),
+        (
+            false,
+            vec![(PEER, Approve), (LEAD, Changes)],
+            "Left: the changes that dry-team-lead asked for.",
+        ),
+        (false, vec![(PEER, Approve), (LEAD, Approve)], line.as_str()),
+    ];
+    for (draft, verdicts, left) in cases {
+        let watched = Watched::with(passed_ci(draft), false, |folder, task| {
+            for (by, decision) in verdicts {
+                decided(folder, &task.id, by, decision);
+            }
+        });
+
+        watched.event(Kind::CheckSuite, Some(9));
+
+        let (to, text, wake) = watched.next();
+        assert_eq!((to.as_str(), wake), ("local_developer", Wake::Ride));
+        let passed = format!("{}: {URL}: CI passed at 0123456. ", watched.task);
+        assert!(text.starts_with(&passed) && text.ends_with(left), "{text}");
+    }
+}
+
+/// A head on which one check of an app passed and that no workflow runs on tells that CI passed once its wait for the
+/// first workflow ends, with no event after that check's; and so does the next daemon, where the first ended before.
+/// Break: look again at the next event alone; let the kept answer stand; or keep nothing of the wait over a restart.
+#[test]
+fn passed_ci_of_a_head_without_a_workflow_is_told_with_no_further_event() {
+    for restarted in [false, true] {
+        let now = Stopped.now();
+        let waits = Ci {
+            running: vec![Ci::FIRST_WORKFLOW.to_owned()],
+            checks: vec![HeadCheck {
+                name: "DCO".to_owned(),
+                stands: CheckStands::Ended {
+                    outcome: Some(Outcome::Passed),
+                    started: None,
+                    ended: Some((now - SignedDuration::from_secs(59)).into()),
+                },
+            }],
+            ..ci(RollupState::Pending, &[])
+        };
+        let watched = Watched::of(FakeGitHub {
+            ci_first: Some([(URL.to_owned(), waits)].into()),
+            ..passed_ci(false)
+        });
+        watched.event(Kind::CheckSuite, Some(9));
+        // Told of once the worker is done with the check's event.
+        watched.event(Kind::PullRequestReview, Some(9));
+        assert_eq!(watched.next(), watched.reviewed(), "CI is told to nobody yet");
+
+        let (to, text, _) = if restarted {
+            watched.again().next()
+        } else {
+            watched.ground.clock.pass(SignedDuration::from_secs(1));
+            watched.next()
+        };
+        let passed = format!("{}: {URL}: CI passed at 0123456", watched.task);
+        assert_eq!(to, "local_developer");
+        assert!(text.starts_with(&passed), "{text}");
+    }
+}
+
+/// Break: tell by the whole text alone, and the next daemon tells the head's CI again once what is left changed.
+#[test]
+fn passed_ci_is_told_once_though_less_is_left_by_then() {
+    let watched = Watched::with(passed_ci(false), false, |folder, task| {
+        decided(folder, &task.id, PEER, Decision::Approve);
+    });
     watched.event(Kind::CheckSuite, Some(9));
+    assert!(watched.next().1.ends_with("an approve of team-lead."));
+    decided(&watched.folder, &watched.task, LEAD, Decision::Approve);
 
-    let passed = format!("{}: {URL}: CI passed at 0123456", watched.task);
-    assert_eq!(watched.next(), ("local_developer".to_owned(), passed, Wake::Ride));
+    let again = watched.again();
+    again.event(Kind::CheckSuite, Some(9));
+    again.event(Kind::PullRequestReview, Some(9));
+
+    assert_eq!(again.next(), watched.reviewed());
 }
 
 /// Each read of a PR's checks takes from GitHub's hourly limit. Break: take every event of a run as news of CI, and the
@@ -3928,6 +4091,7 @@ impl Merges for Watched {
             change: None,
             branch: None,
             workflow: None,
+            base: None,
         };
         let event = to_raw_value(&event).expect("an event's JSON");
         assert_eq!(self.notices.asked(&event), Reply::Answer(()));

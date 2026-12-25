@@ -2,6 +2,7 @@
 
 mod label;
 mod owner;
+mod state;
 mod waits;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -16,6 +17,7 @@ use regex::{Captures, Regex};
 pub use label::{Label, unmarked};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
+pub use state::RowState;
 pub use waits::{Need, Needed, Outside, Stands, Wait, Waits, What};
 
 use crate::task::Take;
@@ -267,6 +269,17 @@ impl Row {
     pub fn taker(&self) -> Option<&str> {
         match self.cell()? {
             OwnerCell::Took { by, .. } => Some(by),
+            _ => None,
+        }
+    }
+
+    /// The member it named before the take that its owner cell reads as.
+    pub fn taken_from(&self) -> Option<&str> {
+        match self.cell()? {
+            OwnerCell::Took { was, .. } => match OwnerCell::try_from(was) {
+                Ok(OwnerCell::Wish(name)) => Some(name),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -744,28 +757,6 @@ impl Plan {
                         .collect();
                     format!("{id}: {}", lines.join(", "))
                 })
-            })
-            .collect()
-    }
-
-    /// The open rows here that read `free (<role>)` where the same row in `before` was not free for that role. A row
-    /// is matched by its id, so editing a free row's text frees nothing. A row whose id another row here shares is left
-    /// out, and one whose id `before` held twice was left out until now, so it counts as freed.
-    pub fn freed_since(&self, before: &Plan) -> Vec<Row> {
-        let old = before.rows();
-        let twice = old.iter().map(Row::id).collect::<Counts<'_>>().twice();
-        let was: HashMap<&str, Option<&str>> = old
-            .iter()
-            .filter(|r| !twice.contains(r.id()))
-            .map(|r| (r.id(), r.free_for()))
-            .collect();
-        let rows = self.rows();
-        let Counts(ids) = rows.iter().map(Row::id).collect();
-        self.open_rows()
-            .into_iter()
-            .filter(|r| {
-                r.free_for()
-                    .is_some_and(|role| ids.get(r.id()) == Some(&1) && was.get(r.id()).copied().flatten() != Some(role))
             })
             .collect()
     }

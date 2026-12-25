@@ -217,9 +217,9 @@ pub enum Heard {
     /// The turn ended as the member finished it, and the CLI named its conversation only then: the launcher keeps
     /// it, as for [`Heard::Started`].
     Finished(Conversation),
-    /// The CLI cannot run until a person acts, such as signing it in: the launcher stops it, tells the managers once,
-    /// and summons the member no more until a person restarts the launcher.
-    Halt(AdapterError),
+    /// The CLI says that it holds no sign-in. It can say so of one that stands, when its check ran out of time: the
+    /// launcher asks [`Adapter::signed_in`].
+    SignedOut,
     /// A line the adapter cannot read, for the launcher's log.
     Unread(String),
 }
@@ -313,16 +313,20 @@ pub trait Adapter: Send {
     fn env(&self) -> Vec<(&'static str, String)>;
 
     /// The files written under the CLI's `home` before each summon: its settings and the card. A file the CLI's own
-    /// sign-in writes too is rebuilt on what the sign-in left there. An error halts the member as
-    /// [`Heard::Halt`] does.
+    /// sign-in writes too is rebuilt on what the sign-in left there. A missing sign-in and a command that gave no
+    /// answer count as a failed summon; any other error halts the member.
     fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError>;
+
+    /// Whether the CLI's `home` holds a sign-in, by the CLI's own status: [`AdapterError::SignIn`] with the owner's step
+    /// where it holds none, another error where the status gave no answer.
+    fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError>;
 
     /// The folder under the CLI's home it reads skills from.
     fn skills(&self) -> PathBuf;
 
     /// The process that carries `prompt` for the member `card` names: resuming `conversation` when there is one,
     /// else on a new one, which it names in a line `heard` reads as [`Heard::Started`] or [`Heard::Finished`]. An error
-    /// halts the member as [`Heard::Halt`] does.
+    /// counts as one of `setup` does.
     fn turn(&mut self, card: &Card, conversation: Option<&Conversation>, prompt: &str) -> Result<Turn, AdapterError>;
 
     /// What one line the CLI printed on `from` means; none for a line that means nothing to the launcher.

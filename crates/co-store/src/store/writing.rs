@@ -197,6 +197,7 @@ impl Store {
                 index: Mutex::default(),
                 guarded: OnceLock::new(),
                 identity: OnceLock::new(),
+                plans: Mutex::default(),
             }),
             ..self
         }
@@ -253,7 +254,17 @@ impl Store {
         let decided = decide(&mut write)?;
         let current = write.message_log()?;
         let folders = write.folders();
-        write.land()?;
+        match write.land() {
+            Ok(()) => {}
+            // The files stay as written, and HEAD may hold them: readers and the publisher hear of them as of any write.
+            Err(error @ StoreError::MayStand { .. }) => {
+                self.journal_folders(&folders);
+                drop(writing);
+                self.publish_after();
+                return Err(error.into());
+            }
+            Err(error) => return Err(error.into()),
+        }
         self.journal_folders(&folders);
         self.rotate(current.as_deref().unwrap_or_default());
         writing.release();
@@ -335,24 +346,22 @@ impl Store {
         })
     }
 
-    /// Whether the last commit holds each of these files as given.
-    pub(crate) fn committed(&self, files: &[(String, Vec<u8>)]) -> bool {
+    /// Whether the last commit holds each of these files as given; an error where git can't say.
+    pub(crate) fn committed(&self, files: &[(String, Vec<u8>)]) -> Result<bool, StoreError> {
         if !self.git || files.is_empty() {
-            return false;
+            return Ok(false);
         }
         let mut args = vec!["ls-tree", "-z", "HEAD", "--"];
         args.extend(files.iter().map(|(path, _)| path.as_str()));
-        let Ok(listed) = self.run(&args, None) else {
-            return false;
-        };
+        let listed = self.run(&args, None)?;
         let held: BTreeMap<&str, Blob> = listed
             .split('\0')
             .filter_map(|entry| entry.split_once('\t'))
             .filter_map(|(meta, path)| Some((path, Blob::from(meta.split_whitespace().nth(2)?))))
             .collect();
-        files
+        Ok(files
             .iter()
-            .all(|(path, data)| held.get(path.as_str()) == Some(&Blob::of(Some(data))))
+            .all(|(path, data)| held.get(path.as_str()) == Some(&Blob::of(Some(data)))))
     }
 
     /// Renames the message log to an older one once it passed [`ROTATE_AT`], in a commit of its own. The write that
@@ -394,7 +403,7 @@ impl Store {
         let Err(error) = renamed else {
             return;
         };
-        if self.committed(&[(older, data.to_vec())]) {
+        if matches!(self.committed(&[(older, data.to_vec())]), Ok(true)) {
             return;
         }
         if matches!((file.try_exists(), log.try_exists()), (Ok(true), Ok(false)))
@@ -406,14 +415,16 @@ impl Store {
         tracing::warn!(log = %current, %error, "co-store: a later write renames the log");
     }
 
-    /// Starts the publisher when origin's branch lacks commits, and says what waits once the oldest of it waited a
-    /// minute.
+    /// Starts the publisher when origin's branch lacks commits, or where that can't be told, and says what waits once
+    /// the oldest of it waited a minute.
     fn publish_after(&self) {
-        let Ok(Some(waiting)) = self.unpublished() else {
-            return;
-        };
-        if waiting.age(self.now()) > UNPUBLISHED {
-            tracing::warn!(commits = waiting.count, since = %waiting.since, "co-store: commits wait for co publish");
+        match self.unpublished() {
+            Ok(None) => return,
+            Ok(Some(waiting)) if waiting.age(self.now()) > UNPUBLISHED => {
+                tracing::warn!(commits = waiting.count, since = %waiting.since, "co-store: commits wait for co publish");
+            }
+            Ok(Some(_)) => {}
+            Err(error) => tracing::warn!(%error, "co-store: what waits for co publish is unknown"),
         }
         if let Some(publish) = &self.publish {
             publish.start();

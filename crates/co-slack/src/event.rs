@@ -1,13 +1,12 @@
 //! What Slack pushes, read as somebody's message to the application.
 
-use co_core::{
-    ChatMessage, ChatPerson, SlackConversation, SlackIdError, SlackPerson, SlackPlace, SlackTime, SlackWorkspace,
-};
+use co_core::{ChatMessage, ChatPerson, SlackConversation, SlackIdError, SlackPerson, SlackTime, SlackWorkspace};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use crate::book::Noted;
 use crate::call::SlackSelf;
+use crate::place::SlackPlace;
 use crate::record::{ChatRecord, ChatStep};
 use crate::say::Spot;
 
@@ -176,7 +175,7 @@ impl Heard {
         };
         let conversation: SlackConversation = format!("{team_id}/{channel}").parse()?;
         let direct = event.channel_type.as_deref() == Some("im");
-        match (event.kind.as_str(), conversation.place()) {
+        match (event.kind.as_str(), SlackPlace::from(conversation.clone())) {
             ("app_mention", SlackPlace::Channel(_)) => {}
             ("message", SlackPlace::Direct) if direct => {}
             _ => return Err(Ignored::Other),
@@ -193,7 +192,7 @@ impl Event {
     /// Whether it is a message to the application that is `own`, in `conversation`.
     pub(crate) fn is_to(&self, own: &SlackSelf, conversation: &SlackConversation) -> bool {
         let mentions = |text: &String| text.contains(&own.mention());
-        conversation.place() == SlackPlace::Direct || self.text.as_ref().is_some_and(mentions)
+        SlackPlace::from(conversation.clone()) == SlackPlace::Direct || self.text.as_ref().is_some_and(mentions)
     }
 
     /// Whether the application that is `own` posted it with `mark`.

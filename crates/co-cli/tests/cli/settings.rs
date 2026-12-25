@@ -178,8 +178,7 @@ fn an_update_writes_the_missing_settings_of_its_own_program() -> Outcome {
     fs::create_dir_all(root.join("build/rust"))?;
     fs::write(root.join("build/rust/lib.rs"), "one")?;
     fs::write(root.join("build/company.toml"), settings("office"))?;
-    root.run(&["add", "build"]);
-    root.run(&["commit", "-q", "-m", "one"]);
+    root.commit_paths(&["build"], "one");
     root.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
 
     let ran = Command::new(installed.program()?)

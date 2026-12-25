@@ -11,19 +11,19 @@ pub(crate) enum Got {
     Started(String),
     Ended(Ended),
     Finished(String),
-    Halt(String),
+    SignedOut,
     Unread(String),
     Lost,
 }
 
 impl Got {
-    /// `heard`, with an error as its text.
+    /// `heard`, comparable.
     pub(crate) fn of(heard: Heard) -> Got {
         match heard {
             Heard::Started(conversation) => Got::Started(conversation.0),
             Heard::Ended(ended) => Got::Ended(ended),
             Heard::Finished(conversation) => Got::Finished(conversation.0),
-            Heard::Halt(error) => Got::Halt(error.to_string()),
+            Heard::SignedOut => Got::SignedOut,
             Heard::Unread(line) => Got::Unread(line),
             Heard::Lost => Got::Lost,
         }

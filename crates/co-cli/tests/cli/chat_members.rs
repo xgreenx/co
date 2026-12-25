@@ -6,12 +6,12 @@ use std::time::Instant;
 
 use co_cli::cmd::slack::members::{ChatTaskName, DropRoute, ForgetRoute, Members, Said, SayRoute};
 use co_cli::cmd::slack::tasks::ChatTasks;
-use co_core::{ChatTaskId, KeptBack, PrLinked, Released, SlackLink};
+use co_core::{ChatTaskId, KeptBack, PrLinked, Released};
 use co_fixtures::tasks::{URL, step};
 use co_messages::answer::Answer;
 use co_messages::envelope::Asking;
 use co_messages::messages::room::Part;
-use co_slack::{Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind};
+use co_slack::{Handover, News, NewsId, NewsKind, SlackLink, TaskNews, TaskNewsKind};
 use co_store::task::Step;
 
 use crate::chat_tasks::{ADA, LEAD, MANAGER, Office, Outcome, message, words};

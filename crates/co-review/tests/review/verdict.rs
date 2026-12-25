@@ -1801,7 +1801,7 @@ fn every_path_prints_as_the_tree_names_it() -> Outcome {
         assert!(added.success(), "{}", String::from_utf8_lossy(path));
     }
     clone.path.run(&["commit", "-qm", "paths the copy cannot hold"]);
-    let head = clone.path.run(&["rev-parse", "HEAD"]);
+    let head = clone.path.head();
     clone.heads.push(head);
     let printed = clone.diff("peer", false, None)?;
     for path in [".claude/x.md", "CLAUDE.md", "review-config/y.md", "A.txt"] {

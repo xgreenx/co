@@ -145,12 +145,11 @@ impl Desk {
         changes.apply(said)
     }
 
-    /// Tells the members what `said` did to the task's pause; each notice's text and who got it.
-    fn tell(&self, said: &Said) -> Vec<(String, Vec<String>)> {
+    /// Tells the members what `said` did to the task's pause: the notice's text and who got it, none for no notice.
+    fn tell(&self, said: &Said) -> Option<(String, Vec<String>)> {
         let notices = PauseNotices {
             room: Arc::clone(&self.room),
             staff: Arc::clone(self.tasks.shared().reading()) as Arc<_>,
-            store: Arc::clone(self.tasks.shared().reading()),
             clock: Arc::new(Stopped),
             turn: Mutex::new(()),
         };
@@ -160,7 +159,7 @@ impl Desk {
             line.message().expect("a message").text
         };
         let to = |sent: &SentTo| sent.to.iter().map(|to| to.session.to_string()).collect();
-        sent.iter().map(|sent| (logged(sent), to(sent))).collect()
+        sent.map(|sent| (logged(&sent), to(&sent)))
     }
 
     /// A lead of the task moves it, by a command.
@@ -379,49 +378,38 @@ fn a_closed_task_changes_no_more() {
     assert_eq!(log(&desk).expect("the log"), before);
 }
 
-/// Break: ask the log for nobody, and each try tells everybody again; or tell the leads no rows, and those freed during
-/// the pause are offered to nobody.
+/// Break: ask the log for nobody, and each try tells everybody again.
 #[test]
-fn a_pause_and_its_end_are_told_once_and_the_leads_hear_the_free_rows() {
+fn a_pause_and_its_end_are_told_once() {
     let desk = Desk::open();
-    let leads = ["local_manager", "local_team-lead"];
-    let others = [
+    let members = [
         "local_architect",
         "local_developer",
+        "local_manager",
         "local_peer",
         "local_security-auditor",
-    ];
-    let plan =
-        "| Row | Owner | State |\n|---|---|---|\n| Cart | free (developer) | open |\n| Till | dry-peer | open |\n";
-    fs::write(desk.tasks.root().join(desk.task.to_string()).join("plan.md"), plan).expect("a plan");
+        "local_team-lead",
+    ]
+    .map(String::from);
     let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
 
     let paused = say(1, desk.pause(true));
     desk.apply(&paused).expect("the pause");
-    let told = desk.tell(&paused);
-    let [(text, to_leads), (same, to_others)] = told.as_slice() else {
-        panic!("two notices: {told:?}");
-    };
-    assert!(text.contains("T-0001 (W-0001)") && text == same, "{told:?}");
-    assert_eq!(
-        (to_leads.as_slice(), to_others.as_slice()),
-        (&leads.map(String::from)[..], &others.map(String::from)[..])
-    );
-    assert_eq!(desk.tell(&paused), []);
+    let (text, to) = desk.tell(&paused).expect("a notice");
+    assert!(text.contains("T-0001 (W-0001)"), "{text}");
+    assert_eq!(to, members);
+    assert_eq!(desk.tell(&paused), None);
 
     let ended = say(2, desk.pause(false));
     desk.apply(&ended).expect("the end of the pause");
-    let told = desk.tell(&ended);
-    let [(to_the_leads, _), (to_the_others, _)] = told.as_slice() else {
-        panic!("two notices: {told:?}");
-    };
-    assert!(to_the_leads.contains("Free in it: Cart."), "{to_the_leads}");
-    assert!(!to_the_others.contains("Cart"), "{to_the_others}");
-    assert_eq!(desk.tell(&ended), []);
+    let (text, to) = desk.tell(&ended).expect("a notice");
+    assert!(text.contains("go on (W-0002)"), "{text}");
+    assert_eq!(to, members);
+    assert_eq!(desk.tell(&ended), None);
 
     let moved = say(3, desk.orbit(Orbit::Next));
     desk.apply(&moved).expect("the move");
-    assert_eq!(desk.tell(&moved), []);
+    assert_eq!(desk.tell(&moved), None);
 }
 
 /// Break: keep it from the log as nothing new, and a file somebody set by hand slows the builds on; or take the word

@@ -11,11 +11,11 @@ use std::time::Duration;
 use co_cli::cmd::slack::merged::{Merged, SETTINGS};
 use co_cli::cmd::slack::shelf::{LACKING, PERIOD, Pages, ShelfSources, TellsShelf, ToldPages};
 use co_core::daemon::Serves as _;
-use co_core::{At, Clock, Env, PrState, Refusal, SlackLevel, Whole as _};
+use co_core::{At, Clock, Env, PrState, Refusal, Whole as _};
 use co_fixtures::github::{FakeGitHub, Repo as _};
 use co_fixtures::tasks::AT;
 use co_github::{Association, FetchLogin, Headline, Login, Mirrors, Source};
-use co_reader::Page;
+use co_reader::{Page, SlackLevel};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -166,7 +166,7 @@ impl Company {
         fs::create_dir_all(&at)?;
         at.init("main");
         commits(&at, "docs/fees.md", "A fee is paid once.")?;
-        Ok(at.run(&["rev-parse", "HEAD"]))
+        Ok(at.head())
     }
 
     /// The commit of each source, the pull requests and the pages it tells of now.
@@ -191,8 +191,7 @@ pub(crate) fn commits(root: &Path, path: &str, text: &str) -> Result<(), Box<dyn
     let file = root.join(path);
     fs::create_dir_all(file.parent().ok_or("a file in a folder")?)?;
     fs::write(file, text)?;
-    root.run(&["add", path]);
-    root.run(&["commit", "-q", "-m", path]);
+    root.commit_paths(&[path], path);
     Ok(())
 }
 
@@ -237,10 +236,7 @@ fn a_merge_in_a_source_is_told_once_the_shelf_is_old() -> Result<(), Box<dyn Err
     company.clock.on(LACKING);
     assert_eq!(company.told()?[0], [format!("acme/shop {before}")]);
     company.clock.on(PERIOD - LACKING);
-    assert_eq!(
-        company.told()?[0],
-        [format!("acme/shop {}", shop.run(&["rev-parse", "HEAD"]))]
-    );
+    assert_eq!(company.told()?[0], [format!("acme/shop {}", shop.head())]);
     Ok(())
 }
 

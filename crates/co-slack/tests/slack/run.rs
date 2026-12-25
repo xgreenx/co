@@ -111,25 +111,32 @@ fn since_in(place: &str, thread: Option<&str>, last: &str) -> &'static str {
         .leak()
 }
 
-/// Has `desk` hear a task at `time`, and answer it or not.
-fn hear(desk: &Desk, time: &str, is_answered: bool) {
-    hear_in(desk, "C0SHOP", time, is_answered);
+/// The application before the start of a test.
+trait HeardBefore {
+    /// It heard a task at `time`, and answered it or not.
+    fn heard_at(&self, time: &str, is_answered: bool) {
+        self.heard_in("C0SHOP", time, is_answered);
+    }
+
+    /// It heard a task at `time` in `place`, and answered it or not.
+    fn heard_in(&self, place: &str, time: &str, is_answered: bool);
 }
 
-/// Has `desk` hear a task at `time` in `place`, and answer it or not.
-fn hear_in(desk: &Desk, place: &str, time: &str, is_answered: bool) {
-    let time = time.parse().expect("a time");
-    let before = Heard {
-        conversation: format!("T0EXAMPLE/{place}").parse().expect("a place"),
-        time,
-        thread: time,
-        ..heard("U0ADA", "Task: paint", 0)
-    };
-    let now = Timestamp::now().into();
-    let answer = is_answered.then(|| heard("U0BOT", "", 0).message());
-    desk.book().take(&before, now).expect("taken");
-    let done = ChatStep::Done { answer };
-    desk.book().step(&before.message(), done, now).expect("a step");
+impl HeardBefore for Attendant<&Office, &Office> {
+    fn heard_in(&self, place: &str, time: &str, is_answered: bool) {
+        let time = time.parse().expect("a time");
+        let before = Heard {
+            conversation: format!("T0EXAMPLE/{place}").parse().expect("a place"),
+            time,
+            thread: time,
+            ..heard("U0ADA", "Task: paint", 0)
+        };
+        let now = Timestamp::now().into();
+        let answer = is_answered.then(|| heard("U0BOT", "", 0).message());
+        self.book().take(&before, now).expect("taken");
+        let done = ChatStep::Done { answer };
+        self.book().step(&before.message(), done, now).expect("a step");
+    }
 }
 
 /// Break: look through the channels alone.
@@ -141,7 +148,7 @@ fn what_was_said_in_the_meantime_is_heard_in_channel_and_thread() {
         (since(Some(&first), &first), &[said(&third, &first)]),
     ]);
     let desk = slack.desk(Office::that_reads(Ask::Task));
-    hear(&desk, &first, true);
+    desk.heard_at(&first, true);
     slack.start(&desk);
     let threads = [slack.post(), slack.post()].map(|post| post.thread_ts);
     assert_eq!(threads, [Some(second), Some(first)]);
@@ -162,9 +169,9 @@ fn a_limit_of_slacks_makes_nothing_be_looked_through_twice() {
     ]);
     let desk = slack.desk(Office::that_reads(Ask::Task));
     for time in &times {
-        hear(&desk, time, true);
+        desk.heard_at(time, true);
     }
-    hear(&desk, &silent, false);
+    desk.heard_at(&silent, false);
     slack.start(&desk);
     let (mut looks, mut posts) = (0, Vec::new());
     while posts.len() < times.len() {
@@ -191,8 +198,8 @@ fn a_place_the_application_may_not_read_holds_no_other_up() {
         (since(Some(&second), &second), &[EMPTY]),
     ]);
     let desk = slack.desk(Office::that_reads(Ask::Task));
-    hear_in(&desk, "C0GROUP", &first, true);
-    hear(&desk, &second, true);
+    desk.heard_in("C0GROUP", &first, true);
+    desk.heard_at(&second, true);
     slack.start(&desk);
     let (mut looks, mut posts) = (Vec::new(), Vec::new());
     while looks.len() < 4 || posts.is_empty() {
@@ -230,7 +237,7 @@ fn a_token_that_expired_drops_nothing_that_was_missed() {
     ];
     let slack = slack(&[(since(None, &first), &answers), (since(Some(&first), &first), &[EMPTY])]);
     let desk = slack.desk(Office::that_reads(Ask::Task));
-    hear(&desk, &first, true);
+    desk.heard_at(&first, true);
     slack.start(&desk);
     assert_eq!(slack.post().thread_ts, Some(second));
 }
@@ -242,7 +249,7 @@ fn what_is_pushed_is_heard_while_the_rest_waits() {
     let first = ago(60);
     let slack = slack(&[(since(None, &first), &[BUSY])]);
     let desk = slack.desk(Office::that_reads(Ask::Task));
-    hear(&desk, &first, true);
+    desk.heard_at(&first, true);
     slack.start(&desk);
     let mut socket = slack.socket();
     socket.send(mention(1)).expect("sent");

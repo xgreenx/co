@@ -10,6 +10,7 @@ mod journal;
 mod live;
 mod logs;
 mod mark;
+mod plans;
 mod query;
 mod settle;
 mod snapshot;
@@ -48,6 +49,7 @@ use files::Blob;
 use files::OnDisk;
 use git::Git;
 use logs::Number;
+use plans::Plans;
 
 /// The folder of the message log, outside every task.
 pub const MESSAGES: &str = "messages";
@@ -254,6 +256,17 @@ pub enum StoreError {
     /// git failed or ran past its deadline.
     #[error(transparent)]
     Git(#[from] RunError),
+    /// git failed during the commit, and what HEAD holds could not be read: the write may stand, and its files stay as
+    /// written. Whoever tries it again reads first.
+    #[error(
+        "the write may stand, so read before writing it again: git failed ({failed}) and HEAD did not read ({unread})"
+    )]
+    MayStand {
+        /// How the commit failed.
+        failed: Box<StoreError>,
+        /// How the read of HEAD failed.
+        unread: Box<StoreError>,
+    },
     /// A git-backed store's checkout has its folder and no commit on the branch.
     #[error("{} has a task store and no commit on its branch, {HEADS}: {source}", checkout.display())]
     NoCommit {
@@ -352,6 +365,8 @@ pub struct ReadStore {
     guarded: OnceLock<()>,
     /// Who its commits are by, from the user's own git settings.
     identity: OnceLock<Vec<(&'static str, String)>>,
+    /// Every plan, as the last ask for one found it.
+    plans: Mutex<Arc<Plans>>,
 }
 
 impl fmt::Debug for ReadStore {
@@ -381,6 +396,7 @@ impl ReadStore {
             index: Mutex::default(),
             guarded: OnceLock::new(),
             identity: OnceLock::new(),
+            plans: Mutex::default(),
         }
     }
 

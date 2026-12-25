@@ -15,8 +15,8 @@ use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Compare, FileDiff,
     Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, Headline, HeldBack, Issue, IssueText, JobAttempt, Landed,
     LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note, PR_FILES, PinState,
-    PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement, Tips, Touched,
-    WorkflowRun,
+    PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement, TakenBack, Tips,
+    Touched, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -111,7 +111,7 @@ pub struct FakeGitHub {
     /// Each merge asked for: the PR's link, the head and the method.
     pub merged: Mutex<Vec<(String, String, MergeMethod)>>,
     /// The merged PR that each PR takes back and nothing else, both by their links.
-    pub reverts: BTreeMap<String, String>,
+    pub reverts: BTreeMap<String, (String, At)>,
     /// Each PR's state by its link.
     pub states: BTreeMap<String, PrState>,
     /// Each PR's opener and whether it is a bot; a PR not here is the App's.
@@ -315,11 +315,21 @@ pub trait Repo {
         self.git(args).unwrap_or_else(|e| panic!("{e}")).trim().to_owned()
     }
 
+    /// Commits what `paths` hold here, files gone from them too, as `subject`.
+    fn commit_paths(&self, paths: &[&str], subject: &str) {
+        self.run(&[&["add"], paths].concat());
+        self.run(&["commit", "-q", "-m", subject]);
+    }
+
+    /// The commit its head is at.
+    fn head(&self) -> String {
+        self.run(&["rev-parse", "HEAD"])
+    }
+
     /// Commits every file here with `message`; the new commit.
     fn commit_all(&self, message: &str) -> String {
-        self.run(&["add", "-A"]);
-        self.run(&["commit", "-q", "-m", message]);
-        self.run(&["rev-parse", "HEAD"])
+        self.commit_paths(&["."], message);
+        self.head()
     }
 
     /// Makes this folder, files it holds included, a repository on `branch` with no commit, as `git init` does; its
@@ -662,9 +672,12 @@ impl Acting for FakeGitHub {
         })
     }
 
-    fn takes_back(&self, act: &Act, undone: &PullRequestRef) -> std::result::Result<(), ActError> {
+    fn takes_back(&self, act: &Act, back: &TakenBack<'_>) -> std::result::Result<(), ActError> {
+        let fits = |(undone, merged): &(String, At)| {
+            *undone == back.undone.to_string() && back.said.is_none_or(|said| said >= *merged)
+        };
         match act {
-            Act::Merge { pr, .. } if self.reverts.get(&pr.to_string()) == Some(&undone.to_string()) => Ok(()),
+            Act::Merge { pr, .. } if self.reverts.get(&pr.to_string()).is_some_and(fits) => Ok(()),
             _ => Err(ActError::Stands("it is more than a revert".to_owned())),
         }
     }

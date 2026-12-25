@@ -9,7 +9,7 @@ use co_core::PullRequestRef;
 use co_fixtures::Suite;
 use co_fixtures::github::{Answer, Repo as _, ScriptedGh};
 use co_fixtures::store::command;
-use co_github::{FetchLogin, Merging, Mirrors, Source};
+use co_github::{FetchLogin, Merging, Mirrors, Source, TakenBack};
 
 use crate::{repo, sha};
 
@@ -21,9 +21,7 @@ fn a_merge_is_clean_or_conflicts_or_fails() {
     at.init("main");
     let commit = |file: &str, text: &str| {
         fs::write(at.join(file), text).expect("a file");
-        at.run(&["add", "-A"]);
-        at.run(&["commit", "-q", "-m", file]);
-        at.run(&["rev-parse", "HEAD"])
+        at.commit_all(file)
     };
     let start = commit("a.txt", "one\n");
     let ours = commit("a.txt", "ours\n");
@@ -58,9 +56,7 @@ fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
         for (file, text) in files {
             fs::write(at.join(file), text).expect("a file");
         }
-        at.run(&["add", "-A"]);
-        at.run(&["commit", "-q", "-m", "a step"]);
-        at.run(&["rev-parse", "HEAD"])
+        at.commit_all("a step")
     };
     // A merge of `theirs` into `ours` that leaves `files` so.
     let merged = |ours: &str, theirs: &str, files: &[(&str, &str)]| {
@@ -136,11 +132,14 @@ struct Undone {
     landed: String,
     /// Its own newest commit.
     head: String,
+    /// How many it has.
+    commits: usize,
 }
 
 /// Breaks, each in turn: compare the files that differ and not what is in them; try the revert on the merge's own commit,
 /// not on the base as it stands; take a request for merged that isn't; begin each merge one commit before its last; begin
-/// it where the request left its base; or take the copies of another merge for its own.
+/// it where the request left its base; take the copies of another merge for its own; take back the last of its commits
+/// where they were pushed as they are; or take a word older than the merge for one on its revert.
 #[test]
 fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
     let suite = Suite::open().expect("a folder");
@@ -150,18 +149,19 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
         for (file, text) in files {
             fs::write(at.join(file), text).expect("a file");
         }
-        at.run(&["add", "-A"]);
-        at.run(&["commit", "-q", "-m", &format!("{files:?}")]);
-        at.run(&["rev-parse", "HEAD"])
+        at.commit_all(&format!("{files:?}"))
     };
     let on = |start: &str| at.run(&["checkout", "-q", "--detach", start]);
-    let good = ["a", "b", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n"]
-        .map(|name| (format!("{name}.txt"), format!("{name}\n")));
+    let good = [
+        "a", "b", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p",
+    ]
+    .map(|name| (format!("{name}.txt"), format!("{name}\n")));
     let good = good.each_ref().map(|(file, text)| (file.as_str(), text.as_str()));
     let start = commit(&good);
     let of = |landed: &str, head: &str| Undone {
         landed: landed.to_owned(),
         head: head.to_owned(),
+        commits: 1,
     };
     let squashed = commit(&[("a.txt", "bad\n"), ("b.txt", "bad\n")]);
     let squashed = of(&squashed, &squashed);
@@ -170,7 +170,7 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
     let side = commit(&[("d.txt", "bad\n")]);
     at.run(&["checkout", "-q", "main"]);
     at.run(&["merge", "-q", "--no-ff", "-m", "a merge", &side]);
-    let joined = of(&at.run(&["rev-parse", "HEAD"]), &side);
+    let joined = of(&at.head(), &side);
 
     // Two commits that land as two.
     on(&start);
@@ -181,7 +181,7 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
         let mut copied = command(&at);
         let copied = copied.args(["cherry-pick", own]).env("GIT_COMMITTER_DATE", moment);
         assert!(copied.output().expect("git runs").status.success(), "{own}");
-        at.run(&["rev-parse", "HEAD"])
+        at.head()
     };
     let rebased = of(&land(&format!("{start}..{two}"), "2026-05-04T10:00:00Z"), &two);
 
@@ -213,6 +213,14 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
     commit(&[("c.txt", "between\n")]);
     land(&lower, "2026-05-04T11:00:00Z");
     let above = of(&land(&above, "2026-05-04T12:00:00Z"), &above);
+
+    // Two commits pushed as they are.
+    commit(&[("o.txt", "bad\n")]);
+    let pushed = commit(&[("p.txt", "bad\n")]);
+    let pushed = Undone {
+        commits: 2,
+        ..of(&pushed, &pushed)
+    };
     let tip = commit(&[("c.txt", "more\n")]);
 
     let whole = commit(&[("a.txt", "a\n"), ("b.txt", "b\n")]);
@@ -234,6 +242,7 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
     let its_own = on_the_tip(&[("h.txt", "h\n"), ("i.txt", "i\n")]);
     let and_another_s = on_the_tip(&[("f.txt", "f\n"), ("h.txt", "h\n"), ("i.txt", "i\n")]);
     let upper_alone = on_the_tip(&[("l.txt", "l\n")]);
+    let last_pushed = on_the_tip(&[("p.txt", "p\n")]);
     let both_rebased = on_the_tip(&[("m.txt", "m\n"), ("n.txt", "n\n")]);
     let and_the_lower = on_the_tip(&[("j.txt", "j\n"), ("k.txt", "k\n"), ("l.txt", "l\n")]);
     at.run(&["branch", "-f", "main", &tip]);
@@ -291,9 +300,14 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
         ("of one on another", &upper_alone, undone, &upper, true, true),
         ("the one below with it", &and_the_lower, undone, &upper, true, false),
         ("the one below, rebased", &both_rebased, undone, &above, true, false),
+        ("the last one pushed", &last_pushed, undone, &pushed, true, false),
     ];
-    for (why, head, undone, of, merged, takes_back) in cases {
-        let Undone { landed, head: theirs } = of;
+    let look = |head: &str, undone: &str, of: &Undone, merged: bool, said: Option<&str>| {
+        let Undone {
+            landed,
+            head: theirs,
+            commits,
+        } = of;
         let to = [
             format!("+{head}:refs/pull/12/head"),
             format!("+{theirs}:refs/pull/11/head"),
@@ -301,15 +315,26 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
         at.run(&["push", "-q", &origin.display().to_string(), &to[0], &to[1]]);
         let state = if merged { "closed" } else { "open" };
         let script = ScriptedGh::new(&[Answer::ok(format!(
-            r#"{{"state":"{state}","merged":{merged},"merged_by":null,"merge_commit_sha":"{landed}",
+            r#"{{"state":"{state}","merged":{merged},"merged_by":null,"merge_commit_sha":"{landed}","commits":{commits},
+                "merged_at":"2026-05-04T13:00:00Z",
                 "head":{{"sha":"{theirs}","repo":{SITE}}},"base":{{"ref":"main"}},"mergeable_state":"unknown","draft":false,
                 "node_id":"PR_11"}}"#
         ))]);
-        let undone = undone.parse().expect("a pull request");
-        let found = mirrors.takes_back(&script.gh(), (&request, &sha(head)), "main", &undone);
-        let found = found.expect("git answers");
+        let back = TakenBack {
+            undone: &undone.parse().expect("a pull request"),
+            said: said.map(|at| at.parse().expect("a moment")),
+        };
+        let found = mirrors.takes_back(&script.gh(), (&request, &sha(head)), "main", back);
+        found.expect("git answers")
+    };
+    for (why, head, undone, of, merged, takes_back) in cases {
+        let found = look(head, undone, of, merged, None);
         assert_eq!(found.is_none(), takes_back, "{why}: {found:?}");
     }
+    let said = |at: &str| look(&whole, undone, &squashed, true, Some(at));
+    assert_eq!(said("2026-05-04T13:00:01+00:00"), None);
+    let older = said("2026-05-04T12:59:59+00:00").expect("a reason");
+    assert!(older.contains("older than the merge"), "{older}");
 }
 
 /// Break: list what a merge brought in from its other side, or read any number for a request's.
@@ -323,7 +348,7 @@ fn the_landings_are_the_base_s_own_commits_with_their_requests() {
     work.init("main");
     let commit = |subject: &str| work.run(&["commit", "-q", "--allow-empty", "-m", subject]);
     commit("The start");
-    let start = work.run(&["rev-parse", "HEAD"]);
+    let start = work.head();
     commit("Squashed (#10)");
     work.run(&["checkout", "-q", "-b", "side"]);
     commit("On the side (#99)");
