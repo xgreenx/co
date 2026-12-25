@@ -10,11 +10,12 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use clap::{Args, Subcommand};
-use co_core::{At, Clock, MANAGER, Refusal, Repo, ShortSha as _, System, SystemClock, TEAM_LEAD, TaskId};
+use co_command::names::Names;
+use co_core::{At, Clock, MANAGER, Refusal, Repo, Sha, ShortSha as _, System, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
 use co_run::{
-    End, Entry, Files, Follow, GRACE, Goes, Lane, Lanes, Out, Parts, Place, Places, Runs, RunsError, Seen, State, Stop,
-    Turn, What,
+    Away, End, Entry, Files, Follow, GITHUB, GRACE, Goes, Lane, Lanes, Out, Parts, Place, Places, Runs, RunsError,
+    Search, Seen, State, Stop, Turn, What,
 };
 use co_store::Plan;
 use co_store::called::called;
@@ -328,13 +329,18 @@ impl<'c, 'e> Queue<'c, 'e> {
         said.map(Some).map_err(Refusal::from)
     }
 
-    /// Whether the other machine takes `what`, by its repository's script; a run that stays here is asked nothing.
-    fn goes(&self, what: &What) -> Result<Goes, Refusal> {
-        let script = match what.lane {
-            Lane::Away => self.script(what.repo.as_ref(), Lane::Away)?,
-            Lane::Short | Lane::Main => None,
+    /// Where `what` runs, by the settings of what may leave. Without them the script finds out at the run's turn.
+    fn goes(&self, what: &What, lanes: &Lanes) -> Goes {
+        let Some(leaves) = lanes.leaving().filter(|_| what.lane == Lane::Away) else {
+            return Goes::There;
         };
-        Ok(script.map_or(Goes::There, |script| Goes::ask(&script, what, &System::default())))
+        let away = Away {
+            leaves,
+            github: GITHUB,
+            search: self,
+            runner: &System::default(),
+        };
+        away.goes(what, SystemClock.now().into())
     }
 
     /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.
@@ -344,6 +350,18 @@ impl<'c, 'e> Queue<'c, 'e> {
             return Ok(None);
         };
         Ok(Some(self.company.main_checkout()?.join(script)))
+    }
+}
+
+impl Search for Queue<'_, '_> {
+    fn finds(&self, clone: &Path, base: &Sha, commit: &Sha) -> Result<Option<String>, String> {
+        let company = self.company;
+        let home = company.home().map_err(|error| error.to_string())?;
+        let names = Names::of(company.build(), home, company.env().clone()).map_err(|error| error.to_string())?;
+        // A remote of no clone, so that only `base` counts as sent.
+        let push = format!("refs/heads/changes {commit} refs/heads/changes {base}\n");
+        let finds = names.push(clone, "away", &push).map_err(|error| error.to_string())?;
+        Ok((!finds.is_empty()).then(|| finds.to_string()))
     }
 }
 
@@ -447,7 +465,7 @@ impl AddArgs {
                 Told(said).to_string()
             }
         };
-        let here = match queue.goes(&what)? {
+        let here = match queue.goes(&what, &lanes) {
             Goes::There => String::new(),
             Goes::Here(why) if what.server.is_some() => format!("it waits for the other machine: {why}\n"),
             Goes::Here(why) => format!("it runs on this machine: {why}\n"),

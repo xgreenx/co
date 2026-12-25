@@ -1,0 +1,864 @@
+//! Which run may leave: clones with a GitHub of the test's own, a folder that shows what was pushed there.
+
+use std::error::Error;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use co_core::{At, Build, CommandRunner, Done, RunError, Sha, System};
+use co_run::{Away, Goes, Job, Lane, Lanes, Search, Stays, What};
+use tempfile::TempDir;
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+const SETTINGS: &str = r#"
+programs = ["cargo test"]
+
+[leaves]
+programs = ["cargo test", "cargo check", "cargo clippy", "forge test", "npx playwright test"]
+unpushed = ["acme/tool"]
+unseen = ["private-", "fix-sec"]
+front = ["next", "pin"]
+threads = 4
+pins = ["pnpm-lock.yaml"]
+"#;
+const TEST: [&str; 6] = ["cargo", "test", "--workspace", "--test", "cli", "layers"];
+/// A line over code that macOS alone compiles.
+const MAC: &str = "#[cfg(target_os = \"macos\")]\n";
+const LONG_AGO: &str = "2000-01-01T00:00:00+00:00";
+const LATER: &str = "2100-01-01T00:00:00+00:00";
+
+/// A search that finds one word.
+struct Finds;
+
+impl Search for Finds {
+    fn finds(&self, clone: &Path, base: &Sha, commit: &Sha) -> Result<Option<String>, String> {
+        let changes = Command::new("git")
+            .arg("-C")
+            .arg(clone)
+            .args(["diff", "--no-ext-diff", "--no-color", base.as_str(), commit.as_str()])
+            .output()
+            .map_err(|error| error.to_string())?;
+        let found = String::from_utf8_lossy(&changes.stdout).contains("our-secret-name");
+        Ok(found.then(|| "kept.txt:1: our-secret-name\n".to_owned()))
+    }
+}
+
+/// A search that does not run.
+struct Broken;
+
+impl Search for Broken {
+    fn finds(&self, _: &Path, _: &Sha, _: &Sha) -> Result<Option<String>, String> {
+        Err("no words".to_owned())
+    }
+}
+
+/// A network on which git says this of GitHub.
+struct Says(&'static str);
+
+impl CommandRunner for Says {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        if !command.argv().iter().any(|word| word == "ls-remote") {
+            return System::default().run(command);
+        }
+        Ok(Done {
+            program: "git".to_owned(),
+            code: Some(128),
+            signal: None,
+            stdout: Vec::new(),
+            stderr: self.0.as_bytes().to_vec(),
+        })
+    }
+}
+
+/// A clone, and the GitHub that shows its first commit.
+struct Bench {
+    folder: TempDir,
+    clone: PathBuf,
+    lanes: Lanes,
+}
+
+impl Bench {
+    fn open() -> Outcome<Bench> {
+        Bench::with(SETTINGS)
+    }
+
+    fn with(settings: &str) -> Outcome<Bench> {
+        let folder = tempfile::tempdir()?;
+        fs::write(folder.path().join("lanes.toml"), settings)?;
+        let bench = Bench {
+            clone: folder.path().join("clone"),
+            lanes: Lanes::of(&Build::at(folder.path()))?,
+            folder,
+        };
+        fs::create_dir(&bench.clone)?;
+        bench.git(&["init", "-q", "-b", "main"])?;
+        for (key, value) in [
+            ("user.name", "Lin"),
+            ("user.email", "lin@example.com"),
+            ("commit.gpgsign", "false"),
+            // Settings of a member's own, by which git writes otherwise for a person.
+            ("color.ui", "always"),
+            ("diff.external", "/usr/bin/true"),
+        ] {
+            bench.git(&["config", key, value])?;
+        }
+        bench.commit(&[("kept.txt", "committed\n")])?;
+        bench.git(&["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+        let github = bench.shown().display().to_string();
+        bench.git(&["clone", "-q", "--bare", ".", &github])?;
+        Ok(bench)
+    }
+
+    fn shown(&self) -> PathBuf {
+        self.folder.path().join("github/acme/tool")
+    }
+
+    fn git_in(folder: &Path, words: &[&str]) -> Outcome<String> {
+        let done = Command::new("git").arg("-C").arg(folder).args(words).output()?;
+        if !done.status.success() {
+            return Err(format!("git {words:?}: {}", String::from_utf8_lossy(&done.stderr)).into());
+        }
+        Ok(String::from_utf8(done.stdout)?.trim().to_owned())
+    }
+
+    fn git(&self, words: &[&str]) -> Outcome<String> {
+        Bench::git_in(&self.clone, words)
+    }
+
+    fn put(&self, file: &str, text: impl AsRef<[u8]>) -> Outcome {
+        let path = self.clone.join(file);
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        Ok(fs::write(path, text)?)
+    }
+
+    /// Commits these files.
+    fn commit(&self, files: &[(&str, &str)]) -> Outcome<Sha> {
+        for (file, text) in files {
+            self.put(file, text)?;
+            self.git(&["add", file])?;
+        }
+        self.git(&["commit", "-q", "--no-verify", "-m", "more"])?;
+        self.head()
+    }
+
+    fn head(&self) -> Outcome<Sha> {
+        Ok(self.git(&["rev-parse", "HEAD"])?.parse()?)
+    }
+
+    /// Pushes the clone's commit to `branch`.
+    fn push(&self, branch: &str) -> Outcome {
+        let to = self.shown().display().to_string();
+        self.git(&["push", "-q", "--no-verify", &to, &format!("HEAD:refs/heads/{branch}")])?;
+        Ok(())
+    }
+
+    /// `HEAD` is what the clone has of `main`.
+    fn fetched(&self) -> Outcome {
+        self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]).map(drop)
+    }
+
+    /// The tree of the clone's files with this one, as the queue writes it, and git knows the file.
+    fn edited(&self, file: &str, text: impl AsRef<[u8]>) -> Outcome<Sha> {
+        self.put(file, text)?;
+        self.git(&["add", file])?;
+        Ok(self.git(&["write-tree"])?.parse()?)
+    }
+
+    /// The same, where git does not know the file.
+    fn loose(&self, file: &str, text: &str) -> Outcome<Sha> {
+        let index = self.git(&["write-tree"])?;
+        let tree = self.edited(file, text)?;
+        self.git(&["read-tree", &index])?;
+        Ok(tree)
+    }
+
+    /// A run of `command` on the clone's commit.
+    fn run(&self, command: &[&str]) -> Outcome<What> {
+        Ok(What {
+            owner: "dev-1".to_owned(),
+            task: None,
+            row: None,
+            repo: Some("acme/tool".parse()?),
+            clone: self.clone.clone(),
+            folder: PathBuf::new(),
+            commit: Some(self.head()?),
+            tree: Some(self.git(&["rev-parse", "HEAD^{tree}"])?.parse()?),
+            command: command.iter().map(|word| (*word).to_owned()).collect(),
+            lane: Lane::Away,
+            front: None,
+            alone: false,
+            mac: None,
+            server: None,
+            part: None,
+        })
+    }
+
+    /// A run of tests on the files `tree`.
+    fn of(&self, tree: Sha) -> Outcome<What> {
+        Ok(What {
+            tree: Some(tree),
+            ..self.run(&TEST)?
+        })
+    }
+
+    fn asks<T>(&self, search: &dyn Search, runner: &dyn CommandRunner, ask: impl FnOnce(&Away<'_>) -> T) -> Outcome<T> {
+        let github = format!("file://{}", self.folder.path().join("github").display());
+        Ok(ask(&Away {
+            leaves: self.lanes.leaving().ok_or("nothing leaves")?,
+            github: &github,
+            search,
+            runner,
+        }))
+    }
+
+    fn since(&self, what: &What, added: &str) -> Outcome<Result<Job, Stays>> {
+        let added: At = added.parse()?;
+        self.asks(&Finds, &System::default(), |away| away.job(what, added))
+    }
+
+    fn job(&self, what: &What) -> Outcome<Job> {
+        Ok(self.since(what, LATER)??)
+    }
+
+    fn goes(&self, what: &What) -> Outcome<Goes> {
+        let added: At = LATER.parse()?;
+        self.asks(&Finds, &System::default(), |away| away.goes(what, added))
+    }
+
+    /// `what` stays, and `why` is part of the reason.
+    fn stays(&self, why: &str, what: &What) -> Outcome<Stays> {
+        self.stays_since(why, what, LATER)
+    }
+
+    fn stays_since(&self, why: &str, what: &What, added: &str) -> Outcome<Stays> {
+        let stays = self
+            .since(what, added)?
+            .err()
+            .ok_or_else(|| format!("it goes: {why}: {what:?}"))?;
+        assert!(stays.to_string().contains(why), "{why}: {stays}");
+        Ok(stays)
+    }
+}
+
+#[test]
+fn a_run_of_a_commit_that_github_shows_goes_as_it_is() -> Outcome {
+    let bench = Bench::open()?;
+    let what = bench.run(&TEST)?;
+    let job = bench.job(&what)?;
+    assert_eq!(Some(&job.commit), what.commit.as_ref());
+    assert_eq!((job.repo.as_str(), &job.command), ("acme/tool", &what.command));
+    assert_eq!(bench.goes(&what)?, Goes::There);
+    Ok(())
+}
+
+/// Breaks: leave out the check of `mac`, of `front`, or of the words; or keep every run in front.
+#[test]
+fn a_run_for_this_machine_and_words_that_a_shell_reads_stay() -> Outcome {
+    let bench = Bench::open()?;
+    let what = bench.run(&TEST)?;
+    let mac = Some("it asks launchd".to_owned());
+    bench.stays("for this machine", &What { mac, ..what.clone() })?;
+    let front = |front: &str| What {
+        front: Some(front.to_owned()),
+        ..what.clone()
+    };
+    for reason in ["logs", "measurement"] {
+        bench.stays("needs this machine", &front(reason))?;
+    }
+    for reason in ["next", "pin"] {
+        bench.job(&front(reason))?;
+    }
+    for word in [
+        "/opt/a/b",
+        "--manifest-path=/opt/a",
+        "../other",
+        "$HOME",
+        "a b",
+        "x;y",
+        "~/x",
+        "-L/opt/a/b",
+        "-Lb/c",
+        "x:/opt/a",
+        "x,/opt/a",
+        "",
+        "a\nb",
+        "ä",
+    ] {
+        bench.stays("plain words", &bench.run(&["cargo", "test", word])?)?;
+    }
+    for word in ["a/b", "crates/co-run", "--test=a/b", "a::b", "co_run@0.1.0"] {
+        bench.job(&bench.run(&["cargo", "test", word])?)?;
+    }
+    let quoted = bench.stays(
+        "each word by itself",
+        &bench.run(&["cargo", "test", "--test store numbers"])?,
+    )?;
+    assert!(matches!(quoted, Stays::Amiss(_)));
+    Ok(())
+}
+
+/// Break: leave out the check of the program.
+#[test]
+fn a_command_that_is_asked_for_more_than_its_text_stays() -> Outcome {
+    let bench = Bench::open()?;
+    for command in [
+        &["cargo", "build", "--release"][..],
+        &["all-tests"],
+        &["cargo"],
+        &["npx", "playwright", "install"],
+        &["npx", "x", "test"],
+    ] {
+        bench.stays("does not answer", &bench.run(command)?)?;
+    }
+    Ok(())
+}
+
+/// Break: take each error of the call for GitHub's no.
+#[test]
+fn a_hidden_repository_never_goes_and_a_lost_network_passes() -> Outcome {
+    let bench = Bench::open()?;
+    let what = bench.run(&TEST)?;
+    let added: At = LATER.parse()?;
+    let said = |says| bench.asks(&Finds, &Says(says), |away| away.job(&what, added));
+    let hidden = said("fatal: could not read Username for 'https://github.com': terminal prompts disabled")?;
+    assert!(matches!(hidden, Err(Stays::Here(why)) if why.contains("no stranger")));
+    let lost = said("fatal: unable to access 'https://github.com/': Could not resolve host")?;
+    assert!(matches!(lost, Err(Stays::Shut(why)) if why.contains("does not answer")));
+    Ok(())
+}
+
+/// Break: leave the scheme open, or let git read the clone's word for GitHub's address.
+#[test]
+fn github_is_asked_by_its_address_s_scheme_alone() -> Outcome {
+    let bench = Bench::open()?;
+    let ran = bench.folder.path().join("ran");
+    let other = bench.folder.path().join("other");
+    Bench::git_in(
+        bench.folder.path(),
+        &["clone", "-q", &bench.shown().display().to_string(), "other"],
+    )?;
+    let words = [
+        "-c",
+        "user.name=Lin",
+        "-c",
+        "user.email=lin@example.com",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "next",
+    ];
+    Bench::git_in(&other, &words)?;
+    Bench::git_in(&other, &["push", "-q", "--no-verify", "origin", "HEAD:main"])?;
+    let github = format!("file://{}", bench.folder.path().join("github").display());
+    bench.git(&[
+        "config",
+        &format!("url.ext::sh -c touch% {} #.insteadOf", ran.display()),
+        &github,
+    ])?;
+    bench.git(&["config", "protocol.ext.allow", "always"])?;
+    let shut = bench.stays("does not hand out its main", &bench.run(&TEST)?)?;
+    assert!(matches!(shut, Stays::Shut(_)));
+    assert!(!ran.exists());
+    Ok(())
+}
+
+/// Break: leave out the fetch, and the clone's newest commit of `main` counts as the run's own change.
+#[test]
+fn a_clone_behind_main_still_sends_its_run_from_the_main_it_has() -> Outcome {
+    let bench = Bench::open()?;
+    let has = bench.commit(&[("src/disk.rs", &format!("{MAC}fn file_of() {{}}\n"))])?;
+    bench.push("main")?;
+    bench.fetched()?;
+    let other = bench.folder.path().join("other");
+    Bench::git_in(
+        bench.folder.path(),
+        &["clone", "-q", &bench.shown().display().to_string(), "other"],
+    )?;
+    let words = [
+        "-c",
+        "user.name=Lin",
+        "-c",
+        "user.email=lin@example.com",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "next",
+    ];
+    Bench::git_in(&other, &words)?;
+    Bench::git_in(&other, &["push", "-q", "--no-verify", "origin", "HEAD:main"])?;
+    let refs = bench.git(&["for-each-ref"])?;
+    let what = What {
+        tree: Some(bench.edited("kept.txt", "edited\n")?),
+        ..bench.run(&["cargo", "check"])?
+    };
+    let goes = bench.job(&what)?.commit;
+    assert_eq!(bench.git(&["rev-parse", &format!("{goes}^")])?, has.as_str());
+    assert_eq!(bench.git(&["for-each-ref"])?, refs);
+    Ok(())
+}
+
+/// Breaks: end each run with one answer; or give an ordinary one the answer that ends it.
+#[test]
+fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
+    let bench = Bench::open()?;
+    let what = bench.run(&TEST)?;
+    let alone = |what: &What| What {
+        server: Some("its code is another's".to_owned()),
+        ..what.clone()
+    };
+    let loose = bench.of(bench.loose("loose.txt", "new\n")?)?;
+    assert_eq!(
+        bench.goes(&loose)?,
+        Goes::Not("git does not know loose.txt: git add".to_owned())
+    );
+    let logs = What {
+        front: Some("logs".to_owned()),
+        ..what.clone()
+    };
+    assert!(matches!(bench.goes(&logs)?, Goes::Here(_)));
+    assert!(matches!(bench.goes(&alone(&logs))?, Goes::Not(_)));
+    let none = What {
+        repo: Some("acme/none".parse()?),
+        ..alone(&what)
+    };
+    assert!(matches!(bench.goes(&none)?, Goes::Here(_)), "it waits for GitHub");
+    let local = bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
+    bench.git(&["checkout", "-q", "--detach", local.as_str()])?;
+    bench.git(&["branch", "-q", "-f", "main", "HEAD^"])?;
+    let Goes::Not(why) = bench.goes(&bench.run(&TEST)?)? else {
+        return Err("a commit on no branch goes".into());
+    };
+    assert!(
+        why.contains("no branch holds it: --mac unpublished") && why.contains("else git switch -c"),
+        "{why}"
+    );
+    Ok(())
+}
+
+/// Breaks: leave out the names a run picks tests by; count a function that is no test; keep a test of such a file here; let a
+/// check of it go; leave out the files of a module; or count what `cfg!` alone tells apart.
+#[test]
+fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
+    let bench = Bench::open()?;
+    bench.commit(&[
+        ("tests/main.rs", &format!("{MAC}mod launch;\nmod plain;\n")),
+        ("tests/launch.rs", "fn starts() {}\n"),
+        ("tests/plain.rs", "fn adds() {}\n"),
+        ("tests/power.rs", &format!("{MAC}#[test]\nfn a_lid_closes() {{}}\n")),
+    ])?;
+    bench.commit(&[
+        ("src/lib.rs", &format!("{MAC}mod kernel;\n")),
+        ("src/kernel.rs", "fn file() {}\n"),
+        ("src/disk.rs", &format!("{MAC}fn file_of() {{}}\n")),
+        (
+            "src/asks.rs",
+            "fn asks() -> bool {\n    cfg!(target_os = \"macos\")\n}\n",
+        ),
+    ])?;
+    for command in [
+        &["cargo", "test"][..],
+        &["cargo", "test", "--test", "launch", "adds"],
+        &["cargo", "test", "file"],
+        &["cargo", "test", "-p=launch", "--test=launch", "adds"],
+    ] {
+        bench.job(&bench.run(command)?)?;
+    }
+    for name in ["launch", "launch::starts", "lid"] {
+        bench.stays(
+            "picks tests for macOS",
+            &bench.run(&["cargo", "test", "--workspace", name])?,
+        )?;
+    }
+    for verb in ["check", "clippy"] {
+        bench.stays("a change in src/disk.rs", &bench.run(&["cargo", verb])?)?;
+    }
+    bench.fetched()?;
+    bench.push("main")?;
+    bench.job(&bench.run(&["cargo", "check"])?)?;
+    Ok(())
+}
+
+/// A check after each change of `text` stays where the change says so.
+fn checks(text: &str, changes: &[(&str, &str, bool)]) -> Outcome<Bench> {
+    let bench = Bench::open()?;
+    bench.commit(&[("src/lib.rs", text), ("src/kernel.rs", "fn file() {}\n")])?;
+    bench.push("main")?;
+    bench.fetched()?;
+    for (before, after, stays) in changes {
+        assert!(text.contains(before), "{before}");
+        bench.commit(&[("src/lib.rs", &text.replace(before, after))])?;
+        let what = bench.run(&["cargo", "check"])?;
+        match stays {
+            true => drop(bench.stays("a change in src/lib.rs", &what)?),
+            false => drop(
+                bench
+                    .job(&what)
+                    .map_err(|why| format!("{before:?} to {after:?}: {why}"))?,
+            ),
+        }
+    }
+    bench.commit(&[("src/lib.rs", text), ("src/kernel.rs", "fn file() { }\n")])?;
+    Ok(bench)
+}
+
+/// Breaks: ask whether the file holds such code; end an item at its arguments; leave out a module's own file; or leave out
+/// what the change takes out.
+#[test]
+fn a_check_stays_where_the_changed_lines_are_for_macos() -> Outcome {
+    let text = format!(
+        "fn one() {{}}\n\n{MAC}#[allow(dead_code)]\nfn two(\n    a: u8,\n) -> u8 {{\n    a\n}}\n\n\
+         #[cfg(not(target_os = \"macos\"))]\nfn three() {{}}\n\nfn five() -> bool {{\n    cfg!(target_os = \"macos\")\n}}\n\n\
+         {MAC}mod kernel;\n\nfn four() {{}}\n"
+    );
+    let module = format!("{MAC}mod kernel;\n\n");
+    let allowed = format!("{MAC}#[allow");
+    let bench = checks(
+        &text,
+        &[
+            ("one() {}", "one() { }", false),
+            ("four() {}", "four() { }", false),
+            ("three() {}", "three() { }", false),
+            ("    cfg!", "    !cfg!", false),
+            ("    a\n", "    a + 1\n", true),
+            ("a: u8", "a: u16", true),
+            ("mod kernel", "pub mod kernel", true),
+            ("    a\n", "", true),
+            (&module, "", true),
+            (&allowed, "#[allow", true),
+            ("fn one() {}\n\n", "", false),
+        ],
+    )?;
+    bench.stays("a change in src/kernel.rs", &bench.run(&["cargo", "clippy"])?)?;
+    Ok(())
+}
+
+/// Breaks: ask for the changed lines alone; or leave out an item's arguments and fields, the end of its arguments, an import,
+/// an attribute over one line or many, or what the change takes out.
+#[test]
+fn a_check_stays_where_code_for_macos_names_what_changes_beside_it() -> Outcome {
+    let text = format!(
+        "use std::fs;\nuse std::path::{{\n    Path,\n    PathBuf,\n}};\n\npub const fn helper(\n    a: u32,\n) -> u32 {{\n    \
+         let own = a;\n    own\n}}\n\n#[derive(\n    Clone,\n    Debug,\n)]\n#[repr(C)]\nstruct Entry {{\n    size: u64,\n}}\n\n\
+         #[must_use]\nfn other() {{}}\n\n{MAC}fn mac(path: &Path, own: Entry) {{\n    fs::read(helper(1));\n}}\n"
+    );
+    checks(
+        &text,
+        &[
+            ("const fn helper", "fn helper", true),
+            ("    a: u32,\n", "    a: u32,\n    b: u32,\n", true),
+            (") -> u32 {", ") -> u64 {", true),
+            ("    size: u64", "    large: u64", true),
+            ("use std::fs;\n", "", true),
+            ("    Path,\n", "", true),
+            ("    PathBuf,\n", "", false),
+            ("    Debug,\n", "", true),
+            ("#[repr(C)]\n", "", true),
+            ("#[must_use]\n", "", false),
+            ("let own = a", "let own = a + 1", false),
+            ("fn other() {}", "fn others() {}", false),
+        ],
+    )
+    .map(drop)
+}
+
+/// Breaks: refuse it as a new file; or leave out a file of such a folder that git knows.
+#[test]
+fn what_browser_tests_left_behind_does_not_go() -> Outcome {
+    let bench = Bench::open()?;
+    let left = bench.edited("kept.txt", "edited\n")?;
+    let tree = bench.loose("web/test-results/.last-run.json", "{}\n")?;
+    let goes = bench.job(&bench.of(tree)?)?.commit;
+    assert_eq!(bench.git(&["rev-parse", &format!("{goes}^{{tree}}")])?, left.as_str());
+    let known = bench.edited("web/test-results/kept.md", "kept\n")?;
+    let goes = bench.job(&bench.of(known)?)?.commit;
+    let files = bench.git(&["ls-tree", "-r", "--name-only", goes.as_str()])?;
+    assert!(files.contains("web/test-results/kept.md"), "{files}");
+    Ok(())
+}
+
+/// Break: let git read a replacement.
+#[test]
+fn the_files_are_the_commit_s_own() -> Outcome {
+    let bench = Bench::open()?;
+    let what = bench.run(&TEST)?;
+    let published = what.commit.clone().ok_or("no commit")?;
+    let other = bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
+    bench.git(&["replace", published.as_str(), other.as_str()])?;
+    assert_eq!(bench.job(&what)?.commit, published);
+    Ok(())
+}
+
+/// Breaks: take a commit of the clone's own for a public one, or the clone's word for what GitHub has.
+#[test]
+fn changes_go_on_the_newest_commit_that_github_shows() -> Outcome {
+    let bench = Bench::open()?;
+    let first = bench.head()?;
+    let local = bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
+    bench.fetched()?;
+    let tree = bench.edited("kept.txt", "edited\n")?;
+    let index = fs::read(bench.clone.join(".git/index"))?;
+    let goes = bench.job(&bench.of(tree.clone())?)?.commit;
+    let made = bench.git(&["rev-parse", &format!("{goes}^"), &format!("{goes}^{{tree}}")])?;
+    assert_eq!(made, format!("{first}\n{tree}"));
+    assert_eq!(bench.head()?, local);
+    assert_eq!(fs::read(bench.clone.join(".git/index"))?, index);
+    assert_eq!(bench.git(&["for-each-ref", "--contains", goes.as_str()])?, "");
+    bench.push("main")?;
+    assert_eq!(bench.job(&bench.run(&TEST)?)?.commit, local);
+    bench.git(&["checkout", "-q", "--orphan", "other"])?;
+    bench.commit(&[("src/other.rs", "fn other() {}\n")])?;
+    bench.stays("no commit that it stands on", &bench.run(&TEST)?)?;
+    Ok(())
+}
+
+/// Breaks: leave out the search, the check of the text, the one of the mode, or the one of a file git does not know.
+#[test]
+fn changes_that_the_search_stops_or_cannot_read_stay() -> Outcome {
+    let bench = Bench::open()?;
+    let named = bench.of(bench.edited("kept.txt", "our-secret-name\n")?)?;
+    bench.stays("stops its changes: kept.txt:1", &named)?;
+    for held in [&b"a\0b\n"[..], b"\xff\xfe\n"] {
+        bench.stays("does not read", &bench.of(bench.edited("kept.txt", held)?)?)?;
+    }
+    bench.git(&["reset", "-q", "--hard"])?;
+    let first = bench.head()?;
+    let commit = bench.commit(&[("src/added.rs", "fn added() {}\n")])?;
+    let added = bench.run(&TEST)?;
+    // The clone stands on another commit by now, and git knew the file.
+    bench.git(&["checkout", "-q", "-b", "next", first.as_str()])?;
+    bench.job(&added)?;
+    bench.git(&["reset", "-q", "--hard", commit.as_str()])?;
+    symlink("kept.txt", bench.clone.join("link"))?;
+    bench.git(&["add", "link"])?;
+    let linked = bench.git(&["write-tree"])?.parse()?;
+    bench.stays("does not read", &bench.of(linked)?)?;
+    Ok(())
+}
+
+/// Break: take a search without an answer for one that found nothing.
+#[test]
+fn a_search_that_does_not_run_keeps_the_changes_here() -> Outcome {
+    let bench = Bench::open()?;
+    let what = bench.of(bench.edited("kept.txt", "edited\n")?)?;
+    let added: At = LATER.parse()?;
+    let stays = bench.asks(&Broken, &System::default(), |away| away.job(&what, added))?;
+    assert!(matches!(stays, Err(Stays::Shut(why)) if why.contains("did not run: no words")));
+    Ok(())
+}
+
+/// Breaks: leave out the branch the clone stands on, the one it left, or how old that is.
+#[test]
+fn a_branch_that_nobody_may_see_yet_stays() -> Outcome {
+    let bench = Bench::open()?;
+    bench.git(&["checkout", "-q", "-b", "fix-sec/one"])?;
+    let what = bench.of(bench.edited("kept.txt", "edited\n")?)?;
+    bench.stays("the branch fix-sec/one", &what)?;
+    bench.git(&["checkout", "-q", "-f", "main"])?;
+    bench.stays_since("the branch fix-sec/one", &what, LONG_AGO)?;
+    bench.job(&bench.run(&TEST)?)?;
+    Ok(())
+}
+
+/// Breaks: let a commit go that no branch holds; ask the clone's own branches alone; leave out the branch of a rebase that goes
+/// on; or let a file go that such a branch alone holds, or a commit fetched from one.
+#[test]
+fn what_github_does_not_show_and_nobody_released_stays() -> Outcome {
+    let bench = Bench::open()?;
+    let shown = bench.head()?;
+    let fix = bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
+    bench.git(&["reset", "-q", "--hard", "HEAD^"])?;
+    bench.git(&["checkout", "-q", "--detach", fix.as_str()])?;
+    bench.stays("no branch holds it", &bench.run(&TEST)?)?;
+    bench.git(&["update-ref", "refs/remotes/dev/fix-sec-one", fix.as_str()])?;
+    bench.stays("dev/fix-sec-one yet, and its commit holds", &bench.run(&TEST)?)?;
+    bench.git(&["checkout", "-q", "-b", "work", "main"])?;
+    bench.commit(&[("src/other.rs", "fn other() {}\n")])?;
+    bench.job(&bench.run(&TEST)?)?;
+    bench.git(&["checkout", "-q", fix.as_str(), "--", "src/plain.rs"])?;
+    let taken = bench.git(&["write-tree"])?.parse()?;
+    bench.stays(
+        "dev/fix-sec-one yet, and src/plain.rs is as it is there",
+        &bench.of(taken)?,
+    )?;
+    bench.git(&["commit", "-q", "--no-verify", "-m", "taken over"])?;
+    bench.stays("src/plain.rs is as it is there", &bench.run(&TEST)?)?;
+    bench.git(&["reset", "-q", "--hard", "HEAD^"])?;
+    let what = bench.run(&TEST)?;
+    bench.job(&what)?;
+    let fetched = |commit: &Sha| {
+        let line = format!("{commit}\t\tbranch 'fix-sec-two' of ../other\n");
+        fs::write(bench.clone.join(".git/FETCH_HEAD"), line)
+    };
+    fetched(&bench.head()?)?;
+    bench.stays("the branch fix-sec-two yet", &what)?;
+    fetched(&shown)?;
+    bench.job(&what)?;
+    for rebase in ["rebase-merge", "rebase-apply"] {
+        let state = bench.clone.join(".git").join(rebase);
+        fs::create_dir(&state)?;
+        fs::write(state.join("head-name"), "refs/heads/private-two\n")?;
+        bench.stays("the branch refs/heads/private-two yet", &what)?;
+        fs::remove_dir_all(&state)?;
+    }
+    Ok(())
+}
+
+/// Breaks: ask only for a new file whether git knows it; or let git put a file through a filter on its way.
+#[test]
+fn a_file_goes_as_the_search_read_it() -> Outcome {
+    let bench = Bench::open()?;
+    let what = bench.of(bench.edited("kept.txt", "edited\n")?)?;
+    bench.job(&what)?;
+    bench.git(&["rm", "-q", "--cached", "kept.txt"])?;
+    bench.stays("git does not know kept.txt", &what)?;
+    bench.git(&["reset", "-q", "--hard"])?;
+    bench.git(&["config", "filter.other.smudge", "tr a-z A-Z"])?;
+    bench.put(".git/info/attributes", "kept.txt filter=other\n")?;
+    bench.stays("writes kept.txt otherwise than it holds it", &bench.run(&TEST)?)?;
+    Ok(())
+}
+
+/// Breaks: ask no other branch; ask only those above the commit; or count one that holds public commits alone.
+#[test]
+fn a_commit_that_holds_work_of_such_a_branch_stays() -> Outcome {
+    let bench = Bench::open()?;
+    bench.git(&["branch", "private-idle"])?;
+    bench.git(&["checkout", "-q", "-b", "private-two"])?;
+    bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
+    bench.git(&["checkout", "-q", "--detach"])?;
+    bench.stays("holds work of it", &bench.run(&TEST)?)?;
+    bench.git(&["checkout", "-q", "-b", "above"])?;
+    bench.commit(&[("src/plain.rs", "fn more() {}\n")])?;
+    bench.stays("private-two yet, and its commit holds", &bench.run(&TEST)?)?;
+    bench.git(&["checkout", "-q", "-b", "merges", "main"])?;
+    bench.commit(&[("src/other.rs", "fn other() {}\n")])?;
+    bench.git(&["merge", "-q", "--no-verify", "-m", "both", "private-two"])?;
+    bench.stays("private-two yet, and its commit holds", &bench.run(&TEST)?)?;
+    bench.git(&["checkout", "-q", "main"])?;
+    bench.job(&bench.run(&TEST)?)?;
+    Ok(())
+}
+
+/// Break: ask of its changes only what is asked of the others'.
+#[test]
+fn a_repository_whose_changes_may_not_go_sends_its_pushed_commits_alone() -> Outcome {
+    let bench = Bench::with(&SETTINGS.replace("unpushed = [\"acme/tool\"]\n", ""))?;
+    bench.job(&bench.run(&TEST)?)?;
+    bench.stays("no pushed commit", &bench.of(bench.edited("kept.txt", "edited\n")?)?)?;
+    Ok(())
+}
+
+/// Break: take the first public commit on the branch's own line, and all that came with the merge counts as a change.
+#[test]
+fn after_a_merge_the_changes_are_those_of_the_branch() -> Outcome {
+    let bench = Bench::open()?;
+    bench.git(&["checkout", "-q", "-b", "work"])?;
+    bench.commit(&[("work.txt", "work\n")])?;
+    bench.git(&["checkout", "-q", "main"])?;
+    let shown = bench.commit(&[("picture", "\0\u{1}")])?;
+    bench.push("main")?;
+    bench.git(&["checkout", "-q", "work"])?;
+    bench.git(&["merge", "-q", "--no-verify", "-m", "main", "main"])?;
+    let goes = bench.job(&bench.run(&TEST)?)?.commit;
+    assert_eq!(bench.git(&["rev-parse", &format!("{goes}^")])?, shown.as_str());
+    let changed = bench.git(&["diff-tree", "-r", "--name-only", shown.as_str(), goes.as_str()])?;
+    assert_eq!(changed, "work.txt");
+    Ok(())
+}
+
+/// Breaks: leave the folder out, or take any name for one.
+#[test]
+fn a_run_of_a_folder_goes_with_it() -> Outcome {
+    let bench = Bench::open()?;
+    let within = |folder: &str| -> Outcome<What> {
+        Ok(What {
+            folder: folder.into(),
+            ..bench.run(&["forge", "test"])?
+        })
+    };
+    assert_eq!(
+        bench.job(&within("solidity")?)?.command,
+        ["env", "-C", "solidity", "forge", "test"]
+    );
+    for folder in ["../other", "a b"] {
+        bench.stays("not the folder", &within(folder)?)?;
+    }
+    Ok(())
+}
+
+/// Breaks: leave out the submodules, or the files that name packages; or compare with the `main` that the clone has.
+#[test]
+fn a_commit_that_names_other_packages_than_main_stays() -> Outcome {
+    let bench = Bench::open()?;
+    let entry = format!("160000,{},lib", bench.head()?);
+    bench.git(&["update-index", "--add", "--cacheinfo", &entry])?;
+    bench.commit(&[])?;
+    bench.push("topic")?;
+    bench.stays("other packages or submodules", &bench.run(&TEST)?)?;
+    bench.push("main")?;
+    bench.job(&bench.run(&TEST)?)?;
+    let pinned = bench.edited("web/pnpm-lock.yaml", "new\n")?;
+    bench.stays("other packages or submodules", &bench.of(pinned)?)?;
+    Ok(())
+}
+
+/// Breaks: ask of a name what is asked of other words; or take any word behind any option for a name.
+#[test]
+fn the_name_of_a_browser_test_goes_as_one_word() -> Outcome {
+    let bench = Bench::open()?;
+    let browsers = |words: &[&str]| bench.run(&[&["npx", "playwright", "test"], words].concat());
+    for name in [
+        "a card opens|a card closes",
+        "it's (his|hers) $",
+        "^x; touch y",
+        "and/or",
+    ] {
+        let behind = format!("--grep={name}");
+        for words in [
+            &["-g", name][..],
+            &["--grep", name],
+            &["--grep-invert", name],
+            &[&behind],
+        ] {
+            let what = browsers(words)?;
+            assert_eq!(bench.job(&what)?.command, what.command);
+        }
+    }
+    for words in [
+        &["-g", "/opt/a"][..],
+        &["-g", "in /opt/a"],
+        &["-g", "~/x"],
+        &["-g", "a\nb"],
+        &["--project", "a b"],
+        &["a b"],
+    ] {
+        bench.stays("plain words", &browsers(words)?)?;
+    }
+    bench.stays("plain words", &bench.run(&["cargo", "test", "-g", "a b"])?)?;
+    Ok(())
+}
+
+/// Break: take any number, as `--workers=24`.
+#[test]
+fn a_browser_run_asks_for_no_more_workers_than_a_place_has_threads() -> Outcome {
+    let bench = Bench::open()?;
+    let browsers = |words: &[&str]| bench.run(&[&["npx", "playwright", "test"], words].concat());
+    for words in [
+        &["--workers=5"][..],
+        &["--workers", "5"],
+        &["-j", "5"],
+        &["-j5"],
+        &["--workers=99999999999999999999"],
+    ] {
+        let stays = bench.stays("write --workers=4 or fewer", &browsers(words)?)?;
+        assert!(matches!(stays, Stays::Amiss(_)));
+    }
+    bench.job(&browsers(&["--workers=4"])?)?;
+    bench.job(&browsers(&["--retries", "5"])?)?;
+    bench.job(&bench.run(&["cargo", "test", "-j", "5"])?)?;
+    Ok(())
+}
