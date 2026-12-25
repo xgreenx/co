@@ -971,7 +971,10 @@ mod solved {
             false => case.resolved(&without(&[3, 4, 5, 6])),
         };
         case.based(&b, &tip);
-        assert!(!case.kept(&b, &verdict(&a, Some(&case.fork))), "no check is left, and the approve stands");
+        assert!(
+            !case.kept(&b, &verdict(&a, Some(&case.fork))),
+            "no check is left, and the approve stands"
+        );
     }
 
     /// Both add lines at one place. Those of the PR stand before main's or after them, never among them or around
