@@ -172,6 +172,8 @@ struct Rule {
     whole: bool,
     /// Whether it closes a folder with all that is in it.
     folder: bool,
+    /// Whether `path` stands for others, which the disk was not asked for.
+    assumed: bool,
 }
 
 /// One part of a rule's path.
@@ -423,6 +425,7 @@ impl Rule {
             stem,
             whole,
             folder: is_folder,
+            assumed: false,
         }))
     }
 
@@ -514,10 +517,9 @@ impl Rule {
         })
     }
 
-    /// Whether `name` may stand right in a folder that this rule closes: one that is not on the disk stands for others.
+    /// Whether `name` may stand right in a folder that this rule closes.
     fn holds(&self, name: &str, disk: &Disk) -> bool {
-        self.whole && disk.lacks(self.path.clone())
-            || disk.closed(&self.path.join(name)).is_none_or(|found| !found.is_empty())
+        self.assumed || disk.closed(&self.path.join(name)).is_none_or(|found| !found.is_empty())
     }
 
     /// This rule for `path` alone, with no star left.
@@ -572,7 +574,13 @@ impl Rule {
                     .collect::<PathBuf>()
             });
             let rests = rests.filter(|rest| !rest.as_os_str().is_empty());
-            rests.map(|rest| (folder.clone(), self.at(folder.join(rest))))
+            rests.map(|rest| {
+                let assumed = Rule {
+                    assumed: true,
+                    ..self.at(folder.join(rest))
+                };
+                (folder.clone(), assumed)
+            })
         });
         below.collect()
     }
