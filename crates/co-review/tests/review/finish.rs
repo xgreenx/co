@@ -4,20 +4,21 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::slice;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 
 use co_core::{Body, Decision, Finished, MetSaid, PartEnd, PrLinked, PrRow, PrSettled, PrState, Verdict};
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_ledger::Signature;
-use co_ledger::gripes::{End, Gripe, Gripes, Minutes, Named, Naming, Standing, Which};
+use co_ledger::gripes::{End, Gripe, Gripes, Mend, Minutes, Named, Naming, Standing, Which};
 use co_review::company::CompanyError;
 use co_review::finish::{Closed, Done, Finish, How, LiveLook, MetAnswer, Part, Proof};
 use co_review::hindsight::{RedRun, RowRuns, RunsOf, TellsRuns};
+use co_store::order::Subtask;
 use co_store::page::Page;
 use co_store::task::{Task, Tasks as _};
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::fixture::{Desk, Outcome, Refused, approve};
 
@@ -717,12 +718,15 @@ fn a_fault_near_a_gripe_ends_nothing_until_its_member_says_which_it_is() -> Outc
     Ok(())
 }
 
-/// Breaks: a gripe of its own for each row's waits; one that was ended stays so though rows wait again.
+/// Breaks: a gripe of its own for each row's waits; one whose mend is done stays over though rows wait again; one that
+/// the manager ended with a no opens at the next row.
 #[test]
 fn co_counts_what_the_runs_of_every_row_waited_on_one_gripe() -> Outcome {
-    let desk = desk(&["| A. one | dev-row | | open |", "| B. two | dev-row | | open |"])?;
-    desk.co("dev-row").take(desk.id(), "A")?;
-    desk.co("dev-row").take(desk.id(), "B")?;
+    let rows = ["A. one", "B. two", "C. three"].map(|row| format!("| {row} | dev-row | | open |"));
+    let desk = desk(&rows.each_ref().map(String::as_str))?;
+    for row in ["A", "B", "C"] {
+        desk.co("dev-row").take(desk.id(), row)?;
+    }
     let page = [Proof::Link("https://example.org/run/7".into())];
     let end = |row: &str| {
         let done = Done {
@@ -734,25 +738,88 @@ fn co_counts_what_the_runs_of_every_row_waited_on_one_gripe() -> Outcome {
         };
         desk.ends("dev-row", row, How::Done(done))
     };
+    let answered = |end: End| -> Outcome {
+        let signature = Signature {
+            by: "manager",
+            at: desk.store().now().into(),
+        };
+        let waits = gripes(&desk)?.remove(0).id;
+        let (_, line) = Gripes::of(desk.store())?.end(waits, end, signature, &desk.config().approvals)?;
+        Ok(desk.store().write(|write| write.add_rows(&[line], "gripe ended"))?)
+    };
     end("A")?;
-    let waits = gripes(&desk)?.remove(0);
-    let no = End::No {
-        reason: "one more machine came".into(),
-    };
-    let signature = Signature {
-        by: "manager",
-        at: desk.store().now().into(),
-    };
-    let (_, line) = Gripes::of(desk.store())?.end(waits.id, no, signature, &desk.config().approvals)?;
-    desk.store().write(|write| write.add_rows(&[line], "gripe ended"))?;
+    let mend: Subtask = format!("{}/A", desk.id()).parse()?;
+    answered(End::Subtask { subtask: mend })?;
     end("B")?;
-    let gripes = gripes(&desk)?;
-    assert_eq!(gripes.len(), 1);
-    assert_eq!(gripes[0].minutes(), Minutes(20));
+    let opened = gripes(&desk)?;
+    assert_eq!((opened.len(), opened[0].minutes()), (1, Minutes(20)));
+    let standing = opened[0].standing(|subtask| Mend::of(desk.store(), subtask))?;
+    assert_eq!(standing, Standing::Open);
+
+    let reason = "one more machine came".to_owned();
+    answered(End::No { reason })?;
+    end("C")?;
+    let held = gripes(&desk)?;
+    assert_eq!((held.len(), held[0].minutes()), (1, Minutes(20)));
+    Ok(())
+}
+
+/// The queue as [`Red`] has it, with the command and what it was asked for.
+#[derive(Debug, Default)]
+struct Asked {
+    command: String,
+    since: Mutex<Vec<(Timestamp, Timestamp)>>,
+}
+
+impl TellsRuns for Asked {
+    fn runs(&self, of: RunsOf<'_>) -> RowRuns {
+        let mut since = self.since.lock().expect("one thread");
+        since.push((of.since, of.rowless_since));
+        let run = RedRun {
+            command: self.command.clone(),
+            took: SignedDuration::from_mins(1),
+        };
+        RowRuns {
+            red: vec![run; 5],
+            ..RowRuns::default()
+        }
+    }
+}
+
+/// Breaks: ask for the runs that name no row from the take on, and the second of two rows counts those of the first
+/// again; store a command with a credential in it.
+#[test]
+fn a_row_counts_no_run_of_the_row_before_and_stores_no_credential() -> Outcome {
+    let desk = desk(&["| A. one | dev-row | | open |", "| B. two | dev-row | | open |"])?;
+    desk.co("dev-row").take(desk.id(), "A")?;
+    desk.co("dev-row").take(desk.id(), "B")?;
+    let runs = Asked {
+        command: format!("cargo test --token ghp_{}", "a1B2".repeat(9)),
+        ..Asked::default()
+    };
+    for row in ["A", "B"] {
+        let done = Done {
+            results: &[Proof::Link("https://example.org/run/7".into())],
+            seen: Some(&LOOK.parse()?),
+            parts: &["1=done".parse()?],
+            met: &["1=once the runner had no disk left".parse()?],
+            runs: Some(&runs),
+        };
+        desk.ends("dev-row", row, How::Done(done))?;
+    }
+    let task = desk.task()?;
+    let mut ends = task.events.iter().filter_map(|event| match &event.body {
+        Body::Finished(end) => Some((Timestamp::from(event.at), end)),
+        _ => None,
+    });
+    let (first, end) = ends.next().ok_or("no end")?;
     assert_eq!(
-        gripes[0].standing(|_| unreachable!("no subtask mends it"))?,
-        Standing::Open
+        end.met[0].what,
+        "`a command that holds a credential` ended red 5 times: 5 min"
     );
+    let since = runs.since.lock().expect("one thread");
+    assert_eq!(since[0].0, since[0].1);
+    assert_eq!(since[1].1, first);
     Ok(())
 }
 

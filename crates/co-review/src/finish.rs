@@ -18,7 +18,7 @@ use co_store::{Plan, Row, Wait, Waits};
 use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError, not_one};
-use crate::hindsight::{Met, RedRun, RowRuns, RunsOf, TellsRuns, Work};
+use crate::hindsight::{Met, RedRun, RowRuns, RunsOf, TellsRuns, What, Work};
 use crate::plan::{HandFile, LastPlanned, Planned};
 
 mod fault;
@@ -654,11 +654,16 @@ impl Company<'_> {
         };
         let staff = self.staff()?;
         let own = self.member_of(task, &staff).unwrap_or(&self.session.id);
+        let since = Timestamp::from(take.at);
+        let last = task.events.iter().rev().find(|event| {
+            matches!(&event.body, Body::Finished(end) if end.row != row.id()) && task.member_id(&event.session) == own
+        });
         Ok(runs.runs(RunsOf {
             owner: task.name_of(own, &staff),
             task: &task.id,
             row: row.id(),
-            since: take.at.into(),
+            since,
+            rowless_since: last.map_or(since, |end| since.max(end.at.into())),
         }))
     }
 
@@ -670,14 +675,24 @@ impl Company<'_> {
             return Vec::new();
         }
         let prs: Vec<PullRequestRef> = results.iter().filter_map(|result| result.parse().ok()).collect();
+        // The command goes into the task's log, which is pushed.
+        let secret = |command: &str| self.config.approvals.secret(command).is_some();
         let work = Work {
-            events: &ending.task.events,
+            task: ending.task,
             owner: own,
             prs: &prs,
             red,
             now,
         };
-        work.met()
+        let mut met = work.met();
+        for Met { what, .. } in &mut met {
+            if let What::Again { command, .. } = what
+                && secret(command)
+            {
+                *command = "a command that holds a credential".to_owned();
+            }
+        }
+        met
     }
 
     /// The one row of `plan` that `words` name.

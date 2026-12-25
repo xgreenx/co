@@ -1,9 +1,10 @@
 //! What the end of a row asks its owner about: the reviews and the red runs that took long, the dearest first.
 
-use co_core::{At, Body, Decision, Event, Verdict};
+use co_core::{At, Body, Decision, Event, PrSettled, PrState, Verdict};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
-use co_review::hindsight::{Met, RedRun, Work};
+use co_review::hindsight::{Met, RedRun, RunsOf, Work};
+use co_store::task::Task;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::fixture::approve;
@@ -45,8 +46,14 @@ fn red(command: &str, times: usize, minutes: i64) -> Vec<RedRun> {
 
 /// What is told of a row that leaves [`ONE`] and ends 100 minutes after its take.
 fn told(events: &[Event], red: &[RedRun]) -> Vec<String> {
+    // Eve's second conversation joined under her session.
+    let task = Task {
+        events: events.to_vec(),
+        aliases: [("local_eve-again".to_owned(), "local_eve".to_owned())].into(),
+        ..Task::default()
+    };
     let work = Work {
-        events,
+        task: &task,
         owner: OWNER,
         prs: &[pull(ONE)],
         red,
@@ -71,7 +78,8 @@ fn a_round_counts_from_the_first_no_to_the_yes() {
     assert!(told(&short, &[]).is_empty());
 }
 
-/// Break: count any reviewer's yes as the end, and a no that stands is not told.
+/// Breaks: count any reviewer's yes as the end, and a no that stands is not told; end a no that came after the settling
+/// before it began; tell a member's conversations apart; or its positions not, and a yes in one ends a no in another.
 #[test]
 fn a_no_ends_with_the_yes_of_its_own_reviewer() {
     let events = [
@@ -79,6 +87,48 @@ fn a_no_ends_with_the_yes_of_its_own_reviewer() {
         says("bob", ONE, Decision::Approve, 12),
     ];
     assert_eq!(told(&events, &[]), [format!("ada asked for changes on {ONE}: 90 min")]);
+
+    let settled = Event {
+        at: At::from(minute(15)),
+        session: "co-watch".to_owned(),
+        body: Body::from(PrSettled {
+            url: pull(ONE),
+            state: PrState::Merged,
+        }),
+    };
+    let late = [
+        says("ada", ONE, Decision::Approve, 10),
+        settled,
+        says("ada", ONE, Decision::Changes, 30),
+    ];
+    assert_eq!(told(&late, &[]), [format!("ada took a yes on {ONE} back: 0 min")]);
+
+    let joined = [
+        says("eve", ONE, Decision::Changes, 10),
+        says("eve-again", ONE, Decision::Approve, 12),
+    ];
+    assert!(told(&joined, &[]).is_empty());
+
+    let mut other = says("ada", ONE, Decision::Approve, 12);
+    if let Body::Verdict(verdict) = &mut other.body {
+        verdict.role = "architect".parse().expect("a role");
+    }
+    let seats = [says("ada", ONE, Decision::Changes, 10), other];
+    assert_eq!(told(&seats, &[]), [format!("ada asked for changes on {ONE}: 90 min")]);
+}
+
+/// Break: take a run without a row in from the take on, and two rows held together both count it.
+#[test]
+fn a_run_that_names_no_row_is_of_the_first_row_that_ends_after_it() {
+    let of = RunsOf {
+        owner: "dev-row",
+        task: "T-0001",
+        row: "B",
+        since: minute(10),
+        rowless_since: minute(20),
+    };
+    assert!(of.takes_in(Some("B"), minute(10)) && of.takes_in(None, minute(20)));
+    assert!(!of.takes_in(Some("A"), minute(30)) && !of.takes_in(None, minute(19)));
 }
 
 /// Break: take a no after a yes for a round, and a short one is not told.

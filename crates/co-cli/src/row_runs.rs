@@ -23,7 +23,7 @@ impl QueueRuns {
             let what = &entry.what;
             what.owner == of.owner
                 && what.task.as_ref().is_some_and(|task| task.as_str() == of.task)
-                && what.row.as_deref().is_none_or(|row| row == of.row)
+                && of.takes_in(what.row.as_deref(), entry.added.into())
         });
         Ok(RowRuns {
             red: own.iter().filter_map(QueueRuns::red_whole).collect(),

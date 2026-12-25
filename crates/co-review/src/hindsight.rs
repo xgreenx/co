@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use co_core::{Body, Decision, Event, PullRequestRef, Subject};
+use co_core::{Body, Decision, PullRequestRef, RoleKey, Subject};
+use co_store::task::Task;
 use jiff::{SignedDuration, Timestamp};
 
 /// How long a round or the red runs of a row take before they are asked about.
@@ -35,6 +36,19 @@ pub struct RunsOf<'a> {
     pub row: &'a str,
     /// When its owner took it.
     pub since: Timestamp,
+    /// From when on a run that names no row is one of this row: the take, or the owner's last end of another row of the
+    /// task, so that two rows held together do not both count it.
+    pub rowless_since: Timestamp,
+}
+
+impl RunsOf<'_> {
+    /// Whether a run for the row named `row`, or for none, that was added at `added` is one of this row.
+    pub fn takes_in(&self, row: Option<&str>, added: Timestamp) -> bool {
+        match row {
+            Some(row) => row == self.row && added >= self.since,
+            None => added >= self.rowless_since,
+        }
+    }
 }
 
 /// What the runs for a row came to.
@@ -109,6 +123,9 @@ impl fmt::Display for Met {
     }
 }
 
+/// A reviewer's seat at a pull request: the member and its position.
+type Place<'a> = (&'a PullRequestRef, &'a str, &'a RoleKey);
+
 /// A reviewer's no that has no yes after it yet.
 struct Open {
     since: Timestamp,
@@ -119,9 +136,9 @@ struct Open {
 /// The records of a row's work, as its owner ends it.
 #[derive(Clone, Copy, Debug)]
 pub struct Work<'w> {
-    /// The events of its task.
-    pub events: &'w [Event],
-    /// The owner's session.
+    /// Its task.
+    pub task: &'w Task,
+    /// The owner's member id.
     pub owner: &'w str,
     /// The pull requests it leaves.
     pub prs: &'w [PullRequestRef],
@@ -144,18 +161,14 @@ impl Work<'_> {
 
     fn reviews(self) -> Vec<Met> {
         let Work {
-            events,
-            owner,
-            prs,
-            now,
-            ..
+            task, owner, prs, now, ..
         } = self;
         let mut met = Vec::new();
-        // Each reviewer's last word on each pull request: none after a yes.
-        let mut said: BTreeMap<(&PullRequestRef, &str), Option<Open>> = BTreeMap::new();
+        // Each reviewer's last word on each pull request, by member and position: none after a yes.
+        let mut said: BTreeMap<Place<'_>, Option<Open>> = BTreeMap::new();
         let mut names: BTreeMap<&str, &str> = BTreeMap::new();
         let mut settled: BTreeMap<&PullRequestRef, Timestamp> = BTreeMap::new();
-        for event in events {
+        for event in &task.events {
             let at = Timestamp::from(event.at);
             if let Body::PrSettled(end) = &event.body {
                 settled.insert(&end.url, at);
@@ -164,13 +177,12 @@ impl Work<'_> {
             let Subject::PullRequest(pr) = &verdict.subject else {
                 continue;
             };
-            if event.session == owner || !prs.contains(pr) || verdict.beside.is_some() {
+            let member = task.member_id(&event.session);
+            if member == owner || !prs.contains(pr) || verdict.beside.is_some() {
                 continue;
             }
-            if !verdict.name.is_empty() {
-                names.insert(&event.session, &verdict.name);
-            }
-            let place = (pr, event.session.as_str());
+            names.insert(member, task.reviewer(member, verdict));
+            let place = (pr, member, &verdict.role);
             match verdict.decision {
                 Decision::Changes => {
                     let after_yes = matches!(said.get(&place), Some(None));
@@ -232,14 +244,10 @@ impl Work<'_> {
 
 impl Open {
     /// What it came to once its reviewer said yes, or its row ended, at `until`; none where it is not worth a question.
-    fn ended(
-        self,
-        (pr, session): (&PullRequestRef, &str),
-        names: &BTreeMap<&str, &str>,
-        until: Timestamp,
-    ) -> Option<Met> {
-        let took = until.duration_since(self.since);
-        let by = names.get(session).copied().unwrap_or(session).to_owned();
+    fn ended(self, (pr, member, _): Place<'_>, names: &BTreeMap<&str, &str>, until: Timestamp) -> Option<Met> {
+        // A no on a request that is settled ends as it begins.
+        let took = until.max(self.since).duration_since(self.since);
+        let by = names.get(member).copied().unwrap_or(member).to_owned();
         let pr = pr.clone();
         let what = match self.after_yes {
             true => What::TakenBack { pr, by },

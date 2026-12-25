@@ -1,7 +1,7 @@
 //! What the end of a row puts on the list of gripes: the faults its owner names, and the time its runs waited.
 
 use co_core::{At, MetEnd, MetSaid, Refusal};
-use co_ledger::gripes::{GripeError, Gripes, Mend, Minutes, Named, Naming, Which};
+use co_ledger::gripes::{End, GripeError, Gripes, Mend, Minutes, Named, Naming, Standing, Which};
 use co_ledger::notes::Notes;
 use co_store::order::Subtask;
 use co_store::roster::Directory;
@@ -117,7 +117,8 @@ impl Company<'_> {
         .into())
     }
 
-    /// Counts the time that a row's runs `waited` for their turn, on the one gripe that `co` keeps of it.
+    /// Counts the time that a row's runs `waited` for their turn, on the one gripe that `co` keeps of it. A no or a
+    /// decision that ended it holds; after a mend that is done it opens again.
     pub(crate) fn count_waits(&self, write: &mut Write<'_>, waited: SignedDuration) -> Result<(), CompanyError> {
         let Some(minutes) = minutes(waited) else {
             return Ok(());
@@ -127,6 +128,12 @@ impl Company<'_> {
             let first = gripe.named.first();
             first.is_some_and(|first| first.by == CO && first.text == WAITS)
         });
+        if let Some(gripe) = own
+            && let Standing::Ended(End::No { .. } | End::Decision { .. }) =
+                gripe.standing(|subtask| Mend::of(write, subtask))?
+        {
+            return Ok(());
+        }
         let naming = Naming {
             at: At::from(write.now()),
             by: CO.to_owned(),
