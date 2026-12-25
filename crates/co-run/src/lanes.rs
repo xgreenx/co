@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::away::Leaves;
 use crate::copies::{Building, Copies};
 use crate::entry::What;
+use crate::quiet::{Quiet, Quietly};
 use crate::runs::Runs;
 
 /// The file's name in the build folder.
@@ -43,6 +44,9 @@ pub struct Lanes {
     /// How the runs over a copy build.
     #[serde(default)]
     copies: Building,
+    /// How a run goes while the machine is kept quiet.
+    #[serde(default)]
+    quiet: Quietly,
     #[serde(default)]
     repo: BTreeMap<Repo, RepoRun>,
 }
@@ -512,6 +516,11 @@ impl Lanes {
     pub fn copies(&self, repo: &Repo, lane: Lane, runs: &Runs) -> Option<Copies> {
         let copied = lane != Lane::Away && self.repo.get(repo)?.copy;
         copied.then(|| Copies::of(runs, repo, self.copies.clone()))
+    }
+
+    /// How runs go quietly while `file` stands.
+    pub fn quiet(&self, file: Option<PathBuf>) -> Quiet {
+        Quiet::new(file, self.quiet.clone())
     }
 
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.

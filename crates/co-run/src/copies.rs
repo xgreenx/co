@@ -15,6 +15,7 @@ use toml::{Table, Value};
 
 use crate::entry::What;
 use crate::lanes::Lane;
+use crate::room::{Output, Room, RoomError};
 use crate::runs::Runs;
 use crate::tree::DEADLINE;
 
@@ -45,6 +46,9 @@ pub(crate) struct Building {
     /// Settings of cargo, as its `config.toml` has them.
     #[serde(default)]
     cargo: Table,
+    /// What the build output leaves of the disk.
+    #[serde(default)]
+    room: Room,
 }
 
 /// Why a copy does not hold the files of a run.
@@ -61,6 +65,9 @@ pub enum CopyError {
         /// Why.
         source: io::Error,
     },
+    /// The disk has no room for the run.
+    #[error(transparent)]
+    Room(#[from] RoomError),
     /// The settings for cargo are none.
     #[error("the settings of cargo in `[copies]`: {0}")]
     Cargo(#[from] NotToml),
@@ -92,6 +99,7 @@ pub(crate) struct Copy {
     jobs: Option<NonZeroUsize>,
     nice: u8,
     building: Building,
+    output: Output,
 }
 
 impl Copies {
@@ -113,6 +121,7 @@ impl Copies {
         let half = |jobs: NonZeroUsize| NonZeroUsize::new(jobs.get() / 2).unwrap_or(NonZeroUsize::MIN);
         Copy {
             files: folder.join("files").join(self.repo.to_string()),
+            output: self.building.room.output(&folder, lane, beside),
             place: folder,
             jobs: self.building.jobs.map(|jobs| if beside { half(jobs) } else { jobs }),
             nice: if beside { NICE_BESIDE } else { NICE },
@@ -124,6 +133,7 @@ impl Copies {
 impl Copy {
     /// Lays the files of `what` and gives the command that runs `words` over them.
     pub(crate) fn command(&self, what: &What, tree: &Sha, words: &[String]) -> Result<process::Command, CopyError> {
+        self.output.make_room()?;
         self.lay(&what.clone, tree)?;
         self.set_cargo()?;
         let mut command = process::Command::new("nice");
@@ -136,6 +146,11 @@ impl Copy {
         }
         command.current_dir(self.files.join(&what.folder));
         Ok(command)
+    }
+
+    /// Its build output.
+    pub(crate) fn into_output(self) -> Output {
+        self.output
     }
 
     fn is_callers(name: &OsStr) -> bool {
@@ -222,7 +237,7 @@ impl Copy {
         let mut cargo = self.building.cargo.clone();
         let build = cargo.entry("build").or_insert_with(|| Value::Table(Table::new()));
         if let Value::Table(build) = build {
-            let target = self.place.join("target").to_string_lossy().into_owned();
+            let target = self.output.folder().to_string_lossy().into_owned();
             build.insert("target-dir".to_owned(), Value::String(target));
             if let Some(jobs) = self.jobs {
                 let jobs = i64::try_from(jobs.get()).unwrap_or(i64::MAX);

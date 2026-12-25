@@ -14,9 +14,10 @@ use co_command::names::Names;
 use co_core::{At, Clock, MANAGER, Refusal, Repo, Sha, ShortSha as _, System, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
 use co_run::{
-    Away, End, Entry, Files, Follow, GITHUB, GRACE, Goes, Lane, Lanes, Out, Parts, Place, Places, Runs, RunsError,
-    Search, Seen, Starts, State, Stop, Turn, What,
+    Away, End, Entry, Files, Follow, GITHUB, GRACE, Goes, Lane, Lanes, Out, Parts, Place, Places, Quiet, Runs,
+    RunsError, Search, Seen, Starts, State, Stop, Turn, What,
 };
+use co_shown::PageFile;
 use co_store::Plan;
 use co_store::called::called;
 use co_store::roster::{CLAUDE, Directory, FOLDER, Roster};
@@ -347,7 +348,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     fn starts(&self, repo: Option<&Repo>, lane: Lane) -> Result<Starts, Refusal> {
         let lanes = Lanes::of(self.company.build())?;
         if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
-            return Ok(Starts::Copy(copies));
+            return Ok(Starts::Copy(Box::new(copies)));
         }
         Ok(self.script(repo, lane)?.map_or(Starts::Folder, Starts::Script))
     }
@@ -554,6 +555,7 @@ impl fmt::Display for Listed<'_> {
             added,
             started,
             place,
+            quiet,
             shut,
             ended,
             ..
@@ -564,6 +566,9 @@ impl fmt::Display for Listed<'_> {
         write!(f, "{id} {} {minutes} min, {} lane", self.seen.state, what.lane)?;
         if let Some(place) = place.filter(|place| *place > 1) {
             write!(f, ", place {place}")?;
+        }
+        if *quiet {
+            f.write_str(", quiet")?;
         }
         if shut.is_some() {
             f.write_str(", until the other machine answers another run or a new one is added")?;
@@ -677,19 +682,20 @@ impl TurnArgs {
             serde_json::from_str(&self.entry).map_err(|error| Refusal::new(format!("co run turn: no run: {error}")))?;
         let what = entry.what.clone();
         // A hold goes alone, so it needs no settings, and starts where they do not read.
-        let (places, least) = if what.command.is_empty() {
-            (Places::default(), None)
+        let (places, least, quiet) = if what.command.is_empty() {
+            (Places::default(), None, Quiet::default())
         } else {
             let lanes = Lanes::of(queue.company.build())?;
             lanes.admits(&what.command)?;
-            (lanes.places(), lanes.programs_need_gb())
+            let quiet = lanes.quiet(PageFile::quiet(queue.company.build())?);
+            (lanes.places(), lanes.programs_need_gb(), quiet)
         };
         let stop = StaffHold {
             store: Arc::clone(queue.company.reader()?),
             what: what.clone(),
             said: Cell::new(false),
         };
-        let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?;
+        let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?.heeding(quiet);
         while turn.wait(places, &stop, &Changes, &SystemClock)? {
             match queue.github(&what) {
                 Ok(Some(Said::Answered(answer))) => {

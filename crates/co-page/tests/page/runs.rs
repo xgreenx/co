@@ -96,6 +96,7 @@ fn run(id: u64, task: &str, state: State, started: Option<At>, ended: Option<At>
         process: None,
         started,
         place: None,
+        quiet: false,
         shut: None,
         ended,
         end,

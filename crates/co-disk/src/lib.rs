@@ -17,7 +17,6 @@ mod log;
 mod look;
 mod rules;
 mod run;
-mod size;
 mod users;
 
 pub use log::{Gone, Kept, Ran, RunLog};
