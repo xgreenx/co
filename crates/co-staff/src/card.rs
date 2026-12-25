@@ -215,8 +215,9 @@ impl<'m> Card<'m> {
             );
         }
         let wait = format!(
-            "Run `{co} msg wait` as a background command, with no `--timeout`: it exits on a message, while a member's \
-             notice rides with the next one. When it exits, "
+            "Run `{co} msg wait` as a background command, with no `--timeout`, if none of yours runs yet (one outlives \
+             a cleared conversation): it exits on a message, while a member's notice rides with the next one. When it \
+             exits, "
         );
         let run = match self.member.harness == CLAUDE {
             true => format!(
