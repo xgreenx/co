@@ -45,6 +45,7 @@ pub mod request;
 pub mod resolved;
 pub mod ring;
 pub mod ringing;
+pub mod rowfree;
 pub mod runends;
 pub mod runqueue;
 pub mod runwatch;

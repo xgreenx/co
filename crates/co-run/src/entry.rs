@@ -83,7 +83,7 @@ pub struct Shut {
     pub at: At,
     /// The number of the last run that was added by then.
     pub newest: u64,
-    /// The others that were there or on their way then.
+    /// The others that were there or on their way since it began.
     pub others: Vec<u64>,
 }
 

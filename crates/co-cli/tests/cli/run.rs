@@ -171,7 +171,8 @@ fn a_program_the_settings_do_not_list_is_refused_and_not_queued() {
     assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");
 }
 
-/// Breaks: queue the run for this machine; or leave the harness of the clone's owner out of account.
+/// Breaks: queue the run for this machine; or leave the harness of the clone's owner out of account, or that of one who
+/// left the staff.
 #[test]
 fn a_run_for_another_machine_alone_is_never_queued_for_this_one() {
     let case = Case::new();
@@ -186,7 +187,19 @@ fn a_run_for_another_machine_alone_is_never_queued_for_this_one() {
         harness: "codex".to_owned(),
     });
     let work = Home::at(case.home.path()).work();
-    for (folder, runs) in [("joan/clone", false), ("joanna/clone", true), ("ada/clone", true)] {
+    let gone = Change::Fired {
+        at: at(),
+        name: "joan".to_owned(),
+    };
+    for (folder, runs, left) in [
+        ("joan/clone", false, None),
+        ("joanna/clone", true, None),
+        ("ada/clone", true, None),
+        ("joan/other", false, Some(gone)),
+    ] {
+        if let Some(gone) = left {
+            case.staff(gone);
+        }
         let folder = work.join(folder);
         fs::create_dir_all(&folder).expect("a folder");
         folder.init("main");
@@ -248,6 +261,7 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
     assert_eq!(case.journal(), "");
 }
 
+/// Break: say that the run waits before the line on GitHub, and who reads the last line alone takes it for refused.
 #[test]
 fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
     let case = Case::new();
@@ -268,7 +282,14 @@ fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
     fs::write(case.path("clone/engine.rs"), "fn main() { }\n").expect("a change");
     let named = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
     let said = case.passes("ada", &named);
-    assert!(said.contains("GitHub has not tested these files"), "{said}");
+    assert!(
+        said.starts_with("GitHub has not tested these files, so this run does"),
+        "{said}"
+    );
+    assert!(
+        said.lines().last().is_some_and(|line| line.starts_with("run 2 waits")),
+        "{said}"
+    );
     case.ended(2);
     assert_eq!(case.journal(), "cargo test\ncargo test -p engine a_name\n");
 }

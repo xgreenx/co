@@ -438,6 +438,29 @@ fn a_row_of_a_paused_task_is_told_when_the_task_goes_on() {
     assert_eq!(offer, "T-0001 Free is free");
 }
 
+/// The owner's word that a task goes on reaches its members alone. Break: tell nobody of a row that names somebody else;
+/// or tell the members a second time.
+#[test]
+fn a_member_named_on_a_row_of_another_task_hears_that_it_goes_on() {
+    let rows = [
+        "| Theirs | dry-other | | open |",
+        "| Parked | dry-other | | parked (a yes) |",
+        "| Ours | dry-developer | | open |",
+    ];
+    let desk = Desk::waits(&rows);
+    desk.hire("local_other", "dry-other", "developer");
+    let word: co_core::WordId = "W-0001".parse().unwrap();
+    let manager = session("local_manager");
+    desk.tasks.append(TASK, &manager, Paused { word }.into(), None).unwrap();
+    assert_eq!(desk.heard(), []);
+    desk.tasks
+        .append(TASK, &manager, Resumed { word }.into(), None)
+        .unwrap();
+    let text = "T-0001 goes on, and its row `Theirs` is yours to begin.\nTheirs";
+    assert_eq!(desk.heard(), [told("local_other", text)]);
+    assert_eq!(desk.heard(), []);
+}
+
 /// A row that ended, was opened again and ended again is a new end each time.
 /// Break: count an end by the row's name alone.
 #[test]

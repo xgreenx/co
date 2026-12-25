@@ -152,10 +152,14 @@ impl LiveOffers {
         // had it and did not let it go lost it to a lead, who meant it for somebody else.
         let left = one.task.row_lefts.get(one.row.id()).map(|left| left.name.as_str());
         let lost = one.had.filter(|had| left != Some(*had));
-        let resting: Vec<&Member> = takers
+        let others: Vec<&Member> = takers
             .iter()
-            .filter(|member| Some(member.name.as_str()) != lost && idle.hears(member))
+            .filter(|member| Some(member.name.as_str()) != lost)
             .collect();
+        if let ([], Some(lost)) = (&others[..], lost) {
+            return Offer::Nobody(Some(format!("Only {lost} could, from whom it was taken.")));
+        }
+        let resting: Vec<&Member> = others.into_iter().filter(|member| idle.hears(member)).collect();
         let first: Vec<&Member> = resting
             .iter()
             .copied()

@@ -40,6 +40,7 @@ mod request;
 mod resolved;
 mod ring;
 mod ringer;
+mod rowfree;
 mod runends;
 mod runqueue;
 mod runs;
