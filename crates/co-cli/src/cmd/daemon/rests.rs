@@ -1,20 +1,18 @@
 //! What a member whose turn ends left with nobody, as the daemon answers it.
 
-use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
-use co_core::{CompanyRoles, MANAGER, Refusal, TEAM_LEAD, TaskId, Whole as _};
+use co_core::{CompanyRoles, MANAGER, Refusal, TEAM_LEAD, Whole as _};
 use co_messages::answer::Identify;
 use co_messages::messages::room::Room;
 use co_review::at_rest::{AtRest, GivenRest, Heard, RestRoute, Unheld};
-use co_review::free::FreeRow;
 use co_store::roster::{Member, Roster};
 use co_store::store::Store;
 use jiff::Timestamp;
 use serde_json::value::RawValue;
 
-use super::own_runs::OwnRuns;
+use super::moving::Moving;
 use super::pressing::LiveLooks;
 use crate::cmd::msg::asking::asks;
 
@@ -26,8 +24,8 @@ pub struct Rests {
     pub store: Arc<Store>,
     /// The messages and the questions.
     pub room: Arc<Room>,
-    /// The members' runs.
-    pub runs: Arc<OwnRuns>,
+    /// What moves the members' rows on.
+    pub moving: Moving,
     /// Which member asks.
     pub identify: Arc<dyn Identify>,
     /// What each member heard.
@@ -62,31 +60,6 @@ impl Rests {
         Ok(to.map(|to| Unheld { id: sent.id, to }))
     }
 
-    /// The tasks whose rows of `member` something moves on: a run of its own that waits or goes on, or an open question
-    /// it asked. None where a run of its own names no task, which may be for any of them.
-    fn moved(&self, member: &Member) -> Result<Option<BTreeSet<TaskId>>, Refusal> {
-        let queued = self.runs.queued(member)?;
-        let Some(mut moved) = queued.into_iter().collect::<Option<BTreeSet<TaskId>>>() else {
-            return Ok(None);
-        };
-        self.room.read(|mailroom| {
-            let open = mailroom.questions().open().map(|open| &open.question);
-            let asked = open.filter(|question| question.asker == member.session);
-            moved.extend(asked.map(|question| question.about.task.clone()));
-        });
-        Ok(Some(moved))
-    }
-
-    /// The rows of `member` that nothing moves on.
-    fn rows(&self, member: &Member, roster: &Roster) -> Result<Vec<FreeRow>, Refusal> {
-        let Some(moved) = self.moved(member)? else {
-            return Ok(Vec::new());
-        };
-        // Whoever owes it an answer to an ask since its take moves the row on.
-        let asked = self.room.read(|mailroom| mailroom.awaits(&member.session));
-        Ok(self.looks.company().standing_still(member, roster, &moved, asked)?)
-    }
-
     /// What the member that `caller` asks for left with nobody and did not hear of yet.
     fn rest(&self, caller: &Caller) -> Result<Option<GivenRest>, Refusal> {
         let asking = self.identify.asking(caller)?;
@@ -94,7 +67,8 @@ impl Rests {
         let Some(member) = roster.by_session(asking.member.as_str()) else {
             return Ok(None);
         };
-        let rows = self.rows(member, &roster).unwrap_or_else(|error| {
+        let still = |moves| Ok::<_, Refusal>(self.looks.company().standing_still(member, &roster, &moves)?);
+        let rows = self.moving.of(member).and_then(still).unwrap_or_else(|error| {
             tracing::warn!(%error, member = member.name, "what a member's rows wait for was not read");
             Vec::new()
         });

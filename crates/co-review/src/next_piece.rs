@@ -4,13 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use co_core::daemon::Route;
-use co_core::{Body, PieceNamed, TaskId};
+use co_core::{Body, PieceNamed};
 use co_store::roster::Member;
 use co_store::task::Tasks as _;
 use co_store::{Label, Row};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use crate::at_rest::Moves;
 use crate::company::{Company, CompanyError};
 use crate::decided::WholeTask;
 use crate::free::FreeRow;
@@ -88,8 +89,8 @@ pub struct Looking<'a> {
     pub member: &'a Member,
     /// When it asks.
     pub ask: PieceAsk,
-    /// The tasks for which a test run of the member stands in the queue: its rows there wait for the answer.
-    pub queued: &'a BTreeSet<TaskId>,
+    /// What moves its own rows on without it.
+    pub moves: &'a Moves,
     /// The pieces that other members are about to hear of.
     pub on_the_way: &'a OnTheWay,
     /// Now.
@@ -211,7 +212,7 @@ impl Company<'_> {
         let Looking {
             member,
             ask,
-            queued,
+            moves,
             on_the_way,
             now,
         } = *looking;
@@ -226,7 +227,10 @@ impl Company<'_> {
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
         let mine: Vec<&Named<'_>> = named.iter().filter(|one| one.member == member.session).collect();
         let mut own = board.to_start(member);
-        own.retain(|piece| !queued.iter().any(|task| task.as_str() == piece.task));
+        own.retain(|piece| {
+            let take = board.take(piece).filter(|take| take.name == member.name);
+            !moves.on(piece, take.map(|take| take.at))
+        });
         let mut free = board.free(member, &limits, self.sharing(&roster, now));
         if ask == PieceAsk::KeptGoing {
             let last = mine.last();

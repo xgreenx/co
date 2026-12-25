@@ -7,7 +7,7 @@ use std::time::Duration;
 use co_core::{QuestionId, TaskId};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
-use co_review::at_rest::{AtRest, Heard, Unheld};
+use co_review::at_rest::{AtRest, Heard, Moves, Unheld};
 use co_review::free::FreeRow;
 use co_store::raised::{Answer, Stands};
 use co_store::roster::Roster;
@@ -21,7 +21,11 @@ impl Desk {
     fn standing(&self, name: &str, moved: &BTreeSet<TaskId>) -> Outcome<Vec<FreeRow>> {
         let roster = Roster::of(self.store())?;
         let member = roster.by_session(&format!("local_{name}")).ok_or("no member")?;
-        Ok(self.co(name).standing_still(member, &roster, moved, None)?)
+        let moves = Moves {
+            tasks: moved.clone(),
+            ..Moves::default()
+        };
+        Ok(self.co(name).standing_still(member, &roster, &moves)?)
     }
 }
 
@@ -72,7 +76,11 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
     let take = desk.store().load(&desk.task)?.row_takes["A"].at;
     let second = Duration::from_secs(1);
     for (asked, rows) in [(take - second, 1), (take + second, 0)] {
-        let still = desk.co("dev-row").standing_still(member, &roster, &none, Some(asked))?;
+        let moves = Moves {
+            asked: Some(asked),
+            ..Moves::default()
+        };
+        let still = desk.co("dev-row").standing_still(member, &roster, &moves)?;
         assert_eq!(still.len(), rows, "an ask of {asked}, the row taken at {take}");
     }
 

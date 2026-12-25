@@ -6,6 +6,7 @@ pub mod fresh;
 mod givesback;
 pub mod hearing;
 pub mod managers;
+pub mod moving;
 mod needing;
 pub mod news;
 pub mod now;
