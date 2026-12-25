@@ -1202,6 +1202,30 @@ fn an_offer_skips_a_member_a_person_stopped() {
     assert_eq!(offers.next(), [("dev-c".to_owned(), case.offer("", "C", row))]);
 }
 
+/// Break: leave the small rows out of the offer, or name them without their take lines or the sum.
+#[test]
+fn an_offer_ends_with_the_small_rows_for_the_same_pull_request() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-ring", "developer");
+    let head = "| row | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
+    let small = "| B | free (developer) | a.rs | | 1 | open |\n";
+    case.plan(&format!("{head}{small}"));
+    case.commit_plan();
+    let mut offers = case.offers();
+    let row = "| A | free (developer) | a.rs | | 2 | open |";
+    case.plan(&format!("{head}{row}\n{small}"));
+    case.commit_plan();
+    let co = case.home.path().join(&*CHECKOUT).join("bin/co");
+    let beside = format!(
+        "{}\nSmall free rows for the same pull request, 3 points with this one: `{} take {} B`.",
+        case.offer("", "A", row),
+        co.display(),
+        case.task
+    );
+    assert_eq!(offers.next(), [("dev-ring".to_owned(), beside)]);
+}
+
 /// A freed row reaches every developer but the one at work with a row to work on; one whose request waits for its
 /// reviews hears it, and so does one at rest, whatever it has open. Breaks: offer every developer, and dev-row hears row
 /// D; count an open request as work, and dev-pr hears nothing; ask nobody who is at rest, and dev-rest hears nothing;
