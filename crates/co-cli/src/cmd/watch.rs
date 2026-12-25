@@ -76,7 +76,7 @@ impl Company<'_> {
         if self.copy_folder().is_none() {
             return daemon::ask::<NextRoute>(self.daemon()?, &(), NEXT).map_err(|error| refused(error.to_string()));
         }
-        let ledger = Ledger::of(self.reader()?).map_err(|error| refused(error.to_string()))?;
+        let ledger = Ledger::of(&**self.reader()?).map_err(|error| refused(error.to_string()))?;
         let reads = Reads {
             ledger: Some(&ledger),
             store: self.reader()?,
