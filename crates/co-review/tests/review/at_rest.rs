@@ -82,8 +82,8 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
     Ok(())
 }
 
-/// Breaks: count what a member left as said once it was looked up, and an answer that came too late is lost; name a
-/// message a second time; name a row again before its hour is over, or never again.
+/// Breaks: let an answer that reached its member count as unsaid; name a message a second time; name a row again before
+/// its hour is over, or never again.
 #[test]
 fn what_a_member_left_is_said_until_it_reached_the_member() -> Outcome {
     let desk = Desk::open()?;
