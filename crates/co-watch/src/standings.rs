@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::{MergeTable, PrState, PullRequestRef, Repo, Ruling, Sha, Verdict, Whole as _};
-use co_github::{ByPr, Ci, GitHub, GitHubError, KeptCarry, MergeStatus, Tips};
+use co_github::{ByPr, Ci, FileDiff, GitHub, GitHubError, KeptCarry, MergeStatus, Tips};
 use co_messages::messages::room::{Part, Room};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{
@@ -32,6 +32,8 @@ pub(crate) const PERIOD: Duration = Duration::from_secs(5 * 60);
 /// How soon GitHub is asked again for a merge state it was working out, whose end it does not announce, and after a read
 /// that failed.
 const SOON: Duration = Duration::from_secs(15);
+/// How long a request's list of files stands at one head: a new base changes it there too.
+const LISTED: Duration = Duration::from_secs(60 * 60);
 /// The shortest time from the start of one look to the next, so that a burst of events is read once.
 const REST: Duration = Duration::from_secs(2);
 
@@ -97,6 +99,33 @@ pub struct Standing {
     pub ci: Option<Ci>,
     /// Its merge, once its reviews are in.
     pub merge: Option<Merge>,
+    listed: Option<Arc<Listed>>,
+}
+
+/// The files a request changes at a head.
+#[derive(Debug)]
+struct Listed {
+    head: Sha,
+    /// When they are asked again.
+    until: Timestamp,
+    /// Each path, old ones too; none where GitHub did not tell all.
+    paths: Option<Vec<String>>,
+}
+
+impl Standing {
+    /// The path of each file it changes at its head, and the old path of each it renames; none where they are not read
+    /// yet, or GitHub did not tell all.
+    pub fn files(&self) -> Option<&[String]> {
+        let (ci, listed) = (self.ci.as_ref()?, self.listed.as_ref()?);
+        (listed.head == ci.head).then_some(listed.paths.as_deref()).flatten()
+    }
+
+    /// The head its files are to be listed at now; none for a draft, or where a list stands.
+    fn unlisted(&self, now: Timestamp) -> Option<&Sha> {
+        let ci = self.ci.as_ref().filter(|ci| !ci.draft)?;
+        let stands = |listed: &Arc<Listed>| listed.head == ci.head && now < listed.until;
+        (!self.listed.as_ref().is_some_and(stands)).then_some(&ci.head)
+    }
 }
 
 /// The merge of a request whose reviews are in.
@@ -212,6 +241,7 @@ impl Told {
             let standing = Standing {
                 ci: checks.remove(&pr),
                 merge: merges.remove(&pr),
+                listed: last.of(&pr).and_then(|standing| standing.listed.clone()),
             };
             (pr, standing)
         };
@@ -626,7 +656,7 @@ impl OpenRequests {
         Arc::clone(&self.told.lock().whole())
     }
 
-    /// How many looks took the place of the one before. Each wakes the room, so whoever works something out of
+    /// How many times what is told changed: with each look, and once files are listed. Each wakes the room, so whoever works something out of
     /// [`OpenRequests::told`] waits there for this to move.
     pub fn looked(&self) -> u64 {
         self.looked.load(Ordering::SeqCst)
@@ -644,6 +674,7 @@ impl OpenRequests {
                     Ok(Err(error)) => tracing::warn!(%error, "co_watch::standings: the look failed"),
                     Err(_) => tracing::error!("co_watch::standings: the look panicked"),
                 }
+                self.list(&looks, seen);
                 self.room.wait(began + REST, |_| None::<()>);
                 self.room.wait(Instant::now() + self.told().rest(), |_| {
                     (self.changes() != seen).then_some(())
@@ -672,9 +703,7 @@ impl OpenRequests {
         let told = looks.carry.lend(|carry| Told::read(&outside, carry, &last, &moved));
         match told {
             Ok(told) => {
-                *self.told.lock().whole() = Arc::new(told);
-                self.looked.fetch_add(1, Ordering::SeqCst);
-                self.room.wake();
+                self.tell(told);
                 Ok(())
             }
             Err(error) => {
@@ -684,8 +713,44 @@ impl OpenRequests {
         }
     }
 
+    /// Lists the files of each request whose list does not stand, one after the other, until something came after
+    /// `seen`: the next look goes first, and the rest are listed after it.
+    pub fn list(&self, looks: &RequestSources, seen: [u64; 2]) {
+        let mut told = Told::clone(&self.told());
+        let mut read = false;
+        for (pr, standing) in &mut told.requests {
+            let Some(head) = standing.unlisted(looks.store.now()).cloned() else {
+                continue;
+            };
+            let files = looks.github.whole_files(pr).inspect_err(|error| {
+                tracing::warn!(%error, %pr, "co_watch::standings::OpenRequests::list: GitHub did not list its files");
+            });
+            let long = if files.is_ok() { LISTED } else { PERIOD };
+            let files = files.ok().flatten();
+            standing.listed = Some(Arc::new(Listed {
+                head,
+                until: looks.store.now() + long,
+                paths: files.map(|files| files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect()),
+            }));
+            read = true;
+            if self.changes() != seen {
+                break;
+            }
+        }
+        if read {
+            self.tell(told);
+        }
+    }
+
+    /// Puts `told` in the place of what was told, and wakes who waits for it.
+    fn tell(&self, told: Told) {
+        *self.told.lock().whole() = Arc::new(told);
+        self.looked.fetch_add(1, Ordering::SeqCst);
+        self.room.wake();
+    }
+
     /// How many events and changes of the store came so far.
-    fn changes(&self) -> [u64; 2] {
+    pub fn changes(&self) -> [u64; 2] {
         [self.heard.load(Ordering::SeqCst), self.room.moves(Part::Store)]
     }
 }

@@ -1198,6 +1198,59 @@ fn a_task_is_read_anew_only_once_it_moved() {
     assert!(read(&desk, HEAD, &told, &none).0, "a verdict came");
 }
 
+/// The files of a request are told after a look, at its head alone, and read once while they stand. Breaks, each in
+/// turn: list them at each look; tell the ones of an older head; list a draft's.
+#[test]
+fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
+    let desk = Desk::open();
+    let cache = TempDir::new().expect("a folder");
+    let looks = |ci: Ci, files: &[&str]| {
+        let mut github = github(ci);
+        github.files = [(URL.to_owned(), files.iter().map(|path| (*path).to_owned()).collect())].into();
+        let github = Arc::new(github);
+        let reading = github.clone();
+        RequestSources {
+            store: Arc::clone(desk.folder.shared().reading()),
+            merge: desk.config.approvals.merge.clone(),
+            github: github.clone(),
+            carry: Arc::new(KeptCarry::new(github, Known::new(cache.path()), Carry::monotonic())),
+            checks: Box::new(move |prs| reading.checks(prs)),
+        }
+    };
+    let standings = OpenRequests::of(room(cache.path()));
+    let kept = KeptFiles::default();
+    let look = |looks: &RequestSources| standings.look(looks, &kept).expect("a look");
+    let files = || {
+        let told = standings.told();
+        let files = told.of(&pull(URL)).expect("the request").files();
+        files.map(<[String]>::to_vec)
+    };
+    let draft = Ci {
+        draft: true,
+        ..ci(HEAD, RollupState::Success, &[])
+    };
+    let drafted = looks(draft, &["a.rs"]);
+    look(&drafted);
+    standings.list(&drafted, standings.changes());
+    assert_eq!(files(), None, "a draft");
+
+    let first = looks(ci(HEAD, RollupState::Success, &[]), &["a.rs"]);
+    look(&first);
+    assert_eq!(files(), None, "not listed yet");
+    standings.list(&first, standings.changes());
+    assert_eq!(files(), Some(vec!["a.rs".to_owned()]));
+    let same = looks(ci(HEAD, RollupState::Failure, &["Tests"]), &["b.rs"]);
+    look(&same);
+    standings.list(&same, standings.changes());
+    assert_eq!(files(), Some(vec!["a.rs".to_owned()]), "the list stands");
+
+    let pushed = looks(ci(MERGED, RollupState::Success, &[]), &["b.rs"]);
+    look(&pushed);
+    assert_eq!(files(), None, "another head");
+    standings.list(&pushed, standings.changes());
+    assert_eq!(files(), Some(vec!["b.rs".to_owned()]));
+}
+
 /// An event of GitHub has the thread look again. Break: leave the event out of what it waits for.
 #[test]
 fn an_event_has_the_thread_look_again() {
