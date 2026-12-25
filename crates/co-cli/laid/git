@@ -8,7 +8,7 @@ export GIT_ALLOW_PROTOCOL
 unset GIT_TRACE_REDACT
 
 # reads <git's words>: whether they are a read, of options that start no program and write no file in any command here.
-# Letters written together, such as `-nO`, may hold one that does.
+# Any other letters written together, such as `-nO`, may hold one that does.
 reads() {
   case "${1-}" in
   blame | cat-file | diff | for-each-ref | grep | log | ls-files | ls-tree | merge-base | rev-list | rev-parse | show | status) ;;
@@ -19,11 +19,11 @@ reads() {
     case "$word" in
     --) return 0 ;;
     -[0-9] | -[0-9][0-9] | -[0-9][0-9][0-9] | -[nU][0-9] | -[nU][0-9][0-9] | -[ABC][0-9] | -[ABC][0-9][0-9]) ;;
-    -A | -B | -E | -F | -L | -b | -c | -d | -e | -h | -i | -l | -m | -n | -o | -p | -q | -r | -s | -t | -v | -w | -z) ;;
-    -uall | -uno) ;;
-    --all | --branch | --branches | --cached | --count | --decorate | --exclude-standard | --first-parent | --follow | --graph | \
+    -A | -B | -E | -F | -L | -M | -b | -c | -d | -e | -h | -i | -l | -m | -n | -o | -p | -q | -r | -s | -t | -v | -w | -z) ;;
+    -iE | -lE | -ln | -nE | -niE | -sb | -uall | -uno) ;;
+    --all | --branch | --branches | --cached | --check | --count | --decorate | --exclude-standard | --first-parent | --follow | --graph | \
       --ignore-case | --is-ancestor | --left-right | --merges | --name-only | --name-status | --no-color | --no-merges | \
-      --no-patch | --numstat | --oneline | --others | --patch | --porcelain | --quiet | --remotes | --reverse | \
+      --no-patch | --not | --numstat | --oneline | --others | --patch | --porcelain | --quiet | --remotes | --reverse | \
       --short | --shortstat | --staged | --stat | --tags | --verify) ;;
     --abbrev-ref | --absolute-git-dir | --git-common-dir | --git-dir | --git-path | --is-inside-work-tree | --show-toplevel) ;;
     --after=* | --author=* | --before=* | --date=* | --diff-filter=* | --format=* | --grep=* | --max-count=* | \

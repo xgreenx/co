@@ -137,9 +137,9 @@ fn reads_of_the_list_alone_go_past_co() -> Outcome {
         "status",
     ];
     let options = "-1 -20 -300 -n5 -n50 -U0 -U10 -A2 -A20 -B2 -C2 -C20 -A -B -E -F -L -b -c -d -e -h -i -l -m -n -o -p \
-                   -q -r -s -t -v -w -z -uall -uno --all --branch --branches --cached --count --decorate \
+                   -q -r -s -t -v -w -z -M -iE -lE -ln -nE -niE -sb -uall -uno --all --branch --branches --cached --check --count --decorate \
                    --exclude-standard --first-parent --follow --graph --ignore-case --is-ancestor --left-right --merges \
-                   --name-only --name-status --no-color --no-merges --no-patch --numstat --oneline --others --patch \
+                   --name-only --name-status --no-color --no-merges --no-patch --not --numstat --oneline --others --patch \
                    --porcelain --quiet --remotes --reverse --short --shortstat --staged --stat --tags --verify \
                    --abbrev-ref --absolute-git-dir --git-common-dir --git-dir --git-path --is-inside-work-tree \
                    --show-toplevel --after=1 --author=a --before=1 --date=iso --diff-filter=A --format=%h --grep=a \
