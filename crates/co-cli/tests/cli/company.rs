@@ -483,6 +483,8 @@ impl Case {
             "https://example.org/left",
             "--seen",
             "the page there: it opens",
+            "--part",
+            "1=done",
         ];
         self.co(key, &[&["finish", &self.task, row][..], &left].concat(), "")
     }
