@@ -7,12 +7,12 @@ use std::fmt;
 use co_core::{DecisionId, StaffLimits};
 use co_store::roster::{Member, Roster, Session};
 use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks as _};
+use co_store::task::Task;
 use co_store::{Label, OwnerCell, Row};
 use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError};
-use crate::last_row::Board;
+use crate::last_row::{Board, Open};
 use crate::take::{Taker, Takes as _};
 
 /// A row of an open task that a member can start.
@@ -108,24 +108,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The rows that `co take` gives `member` now, that wait for nothing and have points: the free ones before those that name another
-    /// member; of each, those citing a decision of `asked` first, then in the order of the company's list of tasks, each
-    /// task's as [`Task::by_row_orbit`] has them.
+    /// member; of each, in the one order of [`co_store::order::Orders::placed_all`]. As long as no order was written, those
+    /// citing a decision of `asked` come first.
     pub fn free_rows(&self, member: &Member, asked: &BTreeSet<DecisionId>) -> Result<FreeRows, CompanyError> {
         let limits = self.build.limits()?;
         let store = self.store.as_ref();
         let snapshot = store.snapshot()?;
-        let listing = snapshot.tasks()?;
-        let told = self.questions_of(&listing.tasks)?;
+        let open = Open::of(&snapshot)?;
+        let told = self.questions_of(open.tasks())?;
         let roster = Roster::of(store)?;
-        let board = Board::of(
-            self.crew(&roster),
-            listing,
-            |id| snapshot.planned(id),
-            store.now(),
-            &told,
-        )?;
+        let board = Board::of(self.crew(&roster), open, |id| snapshot.planned(id), store.now(), &told)?;
         let mut rows = board.free(member, &limits, self.sharing(&roster, store.now()));
-        rows.sort_by_key(|free| (free.meant_for().is_some(), !asked.iter().any(|id| free.row.cites(*id))));
+        let recent = |free: &FreeRow| !board.ordered && asked.iter().any(|id| free.row.cites(*id));
+        rows.sort_by_key(|free| (free.meant_for().is_some(), !recent(free)));
         Ok(FreeRows(rows))
     }
 }

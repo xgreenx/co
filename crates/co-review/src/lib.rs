@@ -38,6 +38,7 @@ pub mod new_features;
 pub mod news;
 pub mod next_piece;
 pub mod offer;
+pub mod order;
 pub mod outside;
 pub mod passed_on;
 pub mod plain;

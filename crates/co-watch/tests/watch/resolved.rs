@@ -325,6 +325,56 @@ fn the_rows_that_come_free_at_once_are_offered_by_their_orbit() {
     assert_eq!(texts, ["T-0001 Second is free", "T-0001 First is free"]);
 }
 
+/// Breaks: offer the rows as the plan has them, or the tasks by their numbers; or read the place a task or a row was given
+/// before.
+#[test]
+fn the_rows_that_come_free_at_once_are_offered_by_the_board_and_the_order_in_the_task() {
+    let desk = Desk::waits(&["| Old | free (developer) | | open |"]);
+    let second = desk.tasks.staffed().id;
+    let till = |state: &str| {
+        let head = "| task | owner | after | state | points |\n|---|---|---|---|---|\n";
+        let plan = format!("{head}| Till | free (developer) | | {state} | 1 |\n");
+        fs::write(desk.store.root().join(&second).join("plan.md"), plan).unwrap();
+    };
+    till("held (next week)");
+    assert_eq!(desk.heard(), []);
+    let placed = Moved {
+        to: Orbit::Now,
+        word: None,
+    };
+    desk.tasks.append(TASK, &session(MANAGER), placed.into(), None).unwrap();
+    let moved = RowMoved {
+        row: "First".to_owned(),
+        to: Some(Orbit::Now),
+        word: None,
+    };
+    desk.tasks.append(TASK, &session(MANAGER), moved.into(), None).unwrap();
+    let folder = desk.store.root().join("order");
+    fs::create_dir_all(&folder).unwrap();
+    let line = |kind: &str, keys: &str| {
+        format!(r#"{{"v":1,"kind":{kind},"at":"2026-12-18T10:00:00+00:00","by":"{MANAGER}","base":0,"keys":[{keys}]}}"#)
+            + "\n"
+    };
+    let board = line(r#""tasks""#, &format!(r#""{second}","{TASK}""#));
+    let rows = line(
+        &format!(r#""subtasks","of":"{TASK}""#),
+        &format!(r#""{TASK}/Second","{TASK}/First""#),
+    );
+    fs::write(folder.join("events.jsonl"), board + &rows).unwrap();
+    desk.after(&[
+        "| First | free (developer) | | open |",
+        "| Second | free (developer) | | open |",
+    ]);
+    till("open");
+    let texts: Vec<String> = desk.heard().into_iter().map(|(_, _, text)| text).collect();
+    let order = [
+        format!("{second} Till is free"),
+        format!("{TASK} Second is free"),
+        format!("{TASK} First is free"),
+    ];
+    assert_eq!(texts, order);
+}
+
 /// Breaks: tell it at each pass; tell it of a task that has an open row; or never again once it was told.
 #[test]
 fn a_task_without_an_open_row_is_told_to_its_lead_once() {

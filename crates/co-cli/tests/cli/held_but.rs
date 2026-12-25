@@ -126,6 +126,13 @@ impl Case {
         ran.err
     }
 
+    /// The same for arguments that `co` does not take.
+    #[track_caller]
+    pub(crate) fn misused(&self, name: &str, args: &[&str]) {
+        let ran = self.run(name, args);
+        assert_eq!(ran.code, Some(2), "{name}: co {args:?}\n{}{}", ran.out, ran.err);
+    }
+
     /// Has the task's lead write its plan with the rows `Fee`, `Page` and `Docs`, each free.
     pub(crate) fn plans(&self) {
         let file = |name: &str, text: &str| {

@@ -29,6 +29,7 @@ pub mod cmd {
     pub mod msg;
     pub mod note;
     pub mod offer;
+    pub mod order;
     pub mod page;
     pub mod prs;
     pub mod question;

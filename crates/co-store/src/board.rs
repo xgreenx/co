@@ -15,6 +15,7 @@ use co_github::github::{ByPr, GitHub};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use crate::order::{Base, OrderError, Orders};
 use crate::raised::{RaisedId, Stands, TaskQuestions, TellsQuestions};
 use crate::roster::{Roster, RosterError, Seating};
 use crate::store::{ReadStore, StoreError};
@@ -260,6 +261,9 @@ pub enum BoardError {
     /// The staff log reads as no roster.
     #[error(transparent)]
     Roster(#[from] RosterError),
+    /// The orders of the work do not read.
+    #[error(transparent)]
+    Order(#[from] OrderError),
     /// The store's git did not say what is unpublished.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -273,20 +277,30 @@ pub enum BoardError {
 
 impl Refuses for BoardError {}
 
-/// The store's tasks in the order `co task list` prints them: the open ones by orbit, then the closed ones by id.
+/// The store's tasks in the order `co task list` prints them: the open ones as [`Orders::by_task`] has them, then the
+/// closed ones by id.
 struct Lineup {
     /// Each task that loads.
     tasks: Vec<Arc<Task>>,
     /// Each task whose log does not load, with why.
     broken: BTreeMap<String, String>,
+    /// Whether the manager wrote an order of the tasks.
+    ordered: bool,
+    /// The place of each open task in it, from 1.
+    places: BTreeMap<String, usize>,
 }
 
 impl Lineup {
     /// The tasks of `store`, read without its lock.
     fn of(store: &ReadStore) -> Result<Lineup, BoardError> {
         let mut listing = store.tasks()?;
-        listing.tasks.sort_by(|a, b| a.by_orbit(b));
+        let orders = Orders::of(store)?;
+        listing.tasks.sort_by(|a, b| orders.by_task(a, b));
+        let ordered = orders.tasks.base != Base::default();
+        let open = listing.tasks.iter().filter(|task| ordered && task.open());
         Ok(Lineup {
+            places: open.map(|task| task.id.clone()).zip(1..).collect(),
+            ordered,
             tasks: listing.tasks,
             broken: listing.broken,
         })
@@ -393,7 +407,8 @@ impl Links {
     }
 }
 
-/// `co task list`'s table: each task's orbit, id, step and title, the open ones by orbit, then the closed ones;
+/// `co task list`'s table: each task's place in the order of the tasks, or its orbit before the first order, then its id,
+/// step and title, the open ones in that order, then the closed ones;
 /// under an open task how many of the owner's decisions hold, with their page, and each PR merged or closed, else whose
 /// move it waits on; each task whose log does not load; and the store's commits origin does not have yet, with the
 /// log of the `co publish` that pushes them.
@@ -414,11 +429,15 @@ impl Table {
         let links = Links::of(github, open);
         let mut table = String::new();
         for task in &lineup.tasks {
-            let orbit = task
-                .place()
-                .map_or_else(|| "-".to_owned(), |place| place.orbit.to_string());
+            let place = match lineup.places.get(&task.id) {
+                Some(place) => place.to_string(),
+                None if lineup.ordered => "-".to_owned(),
+                None => task
+                    .place()
+                    .map_or_else(|| "-".to_owned(), |place| place.orbit.to_string()),
+            };
             let step = task.step().to_string();
-            table += &format!("{orbit:<5}  {}  {step:<13}  {}\n", task.id, task.title);
+            table += &format!("{place:<5}  {}  {step:<13}  {}\n", task.id, task.title);
             if !task.open() {
                 continue;
             }

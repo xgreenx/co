@@ -508,6 +508,7 @@ impl Case {
 
     /// The daemon's duty over this case's store and home, which has seen the plan as it stands.
     fn offers(&self) -> Offers {
+        git(self.folder.root(), &["init", "-q", "-b", "tasks"]);
         let build = Build::compiled();
         let daemon = Daemon::at(&build, Home::at(self.home.path()), Some(self.folder.root().to_owned()));
         let daemon = daemon.expect("a daemon");
@@ -1311,23 +1312,6 @@ fn a_ledger_that_does_not_read_marks_no_offer_and_still_offers_the_row() {
     let row = "| C. ring | free (developer) | `build/co/cli.py`, P-0001 | 5 |";
     case.plan(&format!("{POINTED}{row}\n"));
     assert_eq!(offers.next(), [("dev-ring".to_owned(), case.offer("", "C", row))]);
-}
-
-/// Break: leave the orbit out of the offer, and a member offered two rows cannot tell which is wanted sooner.
-#[test]
-fn an_offer_names_the_orbit_its_row_was_placed_on() {
-    let case = Case::new();
-    case.daemon();
-    case.hire("dev-ring", "developer");
-    let mut offers = case.offers();
-    let row = "| C. ring | free (developer) | `build/co/cli.py` | 5 |";
-    case.plan(&format!("{POINTED}{row}\n"));
-    let moved = case.co("manager", &["task", "move", &format!("{}/C", case.task), "later"], "");
-    assert_eq!(moved.code, Some(0), "{}", moved.err);
-    let offer = case
-        .offer("", "C", row)
-        .replace("developer: run", "developer, wanted later: run");
-    assert_eq!(offers.next(), [("dev-ring".to_owned(), offer)]);
 }
 
 /// test_an_offer_skips_a_member_a_person_stopped. Break: drop the stop from the filter, and dev-a gets row C while a

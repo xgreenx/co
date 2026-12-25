@@ -58,7 +58,7 @@ pub struct Looking<'a> {
     pub member: &'a Member,
     /// When it asks.
     pub ask: PieceAsk,
-    /// The owner's recent asks: a row that cites one comes first.
+    /// The owner's recent asks: a row that cites one comes first, as long as no order was written.
     pub asked: &'a BTreeSet<DecisionId>,
     /// The tasks for which a test run of the member stands in the queue: its rows there wait for the answer.
     pub queued: &'a BTreeSet<TaskId>,
@@ -197,8 +197,10 @@ impl Company<'_> {
         own.retain(|piece| !queued.iter().any(|task| task.as_str() == piece.task));
         let mut free = board.free(member, &limits, self.sharing(&roster, now));
         let recent = |piece: &FreeRow| !asked.iter().any(|id| piece.row.cites(*id));
-        own.sort_by_key(recent);
-        free.sort_by_key(recent);
+        if !board.ordered {
+            own.sort_by_key(recent);
+            free.sort_by_key(recent);
+        }
         if ask == PieceAsk::KeptGoing {
             let last = mine.last();
             if last.is_none_or(|last| own.iter().chain(&free).any(|piece| last.is(piece))) {

@@ -12,6 +12,7 @@ use co_core::{Body, FileStamp, Finished, MANAGER, PrState, Refusal, TaskId};
 use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
+use co_store::order::{OrderError, Orders};
 use co_store::raised::{Answer, TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Hold, Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
@@ -158,6 +159,9 @@ pub enum ResolvedError {
     /// The tasks or a plan did not read.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The orders of the work did not read.
+    #[error(transparent)]
+    Order(#[from] OrderError),
     /// The roster did not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
@@ -175,6 +179,8 @@ pub enum ResolvedError {
 /// The open tasks and their plans as one pass reads them.
 struct Look {
     tasks: Vec<Arc<Task>>,
+    /// The orders their work is offered in.
+    orders: Orders,
     roster: Roster,
     waits: Waits,
     /// The open tasks' questions, with their answers.
@@ -196,6 +202,7 @@ impl Look {
         let waits = Waits::with(&tasks, |id| store.text(id, TaskFile::Plan), now, &questions, &needs)?;
         Ok(Look {
             parked: needs.into_iter().map(|need| waits.alone(need)).collect(),
+            orders: Orders::of(store)?,
             roster: Roster::of(store)?,
             tasks,
             waits,
@@ -522,10 +529,9 @@ impl Look {
             return Ok(tells);
         }
         // The first offer is the one that a member at rest reads first.
-        free.sort_by(|one: &Vacancy<'_>, other| {
-            let rows = || one.task.by_row_orbit(one.row, other.row);
-            one.task.by_orbit(other.task).then_with(rows)
-        });
+        let open = self.open().map(|task| (task, self.rows(task).cloned().collect()));
+        let places = self.orders.places(open);
+        free.sort_by_cached_key(|one: &Vacancy<'_>| places.of(&one.task.id, one.row));
         for (one, offer) in free.iter().zip(offers.offers(&free)?) {
             let (task, id) = (one.task, one.row.id());
             match offer {

@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use co_core::{Build, CompanySession, DecisionId, Orbit, Presence, Refusal};
+use co_core::{Build, CompanySession, DecisionId, Presence, Refusal};
 use co_ledger::LogError;
 use co_ledger::decisions::Ledger;
 use co_messages::messages::record::Wake;
@@ -17,6 +17,7 @@ use co_review::plan::Freed;
 use co_staff::card::RECENT_ASK;
 use co_store::Row;
 use co_store::called::{self, called};
+use co_store::order::Orders;
 use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, Store};
 use co_watch::duty::Tell;
@@ -49,8 +50,6 @@ pub struct Offered<'a> {
     pub task: &'a str,
     /// The row, and who takes it.
     pub freed: &'a Freed,
-    /// The orbit the row was placed on; none where nobody placed it.
-    pub orbit: Option<Orbit>,
     /// The small free rows that a take gives with it.
     pub beside: &'a [Row],
     /// The `co` a take line names.
@@ -64,10 +63,9 @@ impl fmt::Display for Offered<'_> {
             let asks: Vec<String> = self.freed.asks.iter().map(ToString::to_string).collect();
             write!(f, "{RECENT_ASK} ({}): ", asks.join(", "))?;
         }
-        let orbit = self.orbit.map(|orbit| format!(", wanted {orbit}")).unwrap_or_default();
         write!(
             f,
-            "{task} row {} is free for a {}{orbit}: run `{} take {task} {}`.\n{}",
+            "{task} row {} is free for a {}: run `{} take {task} {}`.\n{}",
             row.id(),
             called(&self.freed.free_for),
             self.co.display(),
@@ -169,8 +167,10 @@ impl Offering for LiveOffers {
         };
         let freed = |one: &Vacancy<'_>| Freed::of(one.row.clone(), one.task, &roster, &asked, &limits);
         let mut offers: Vec<(usize, Option<Freed>)> = rows.iter().map(freed).enumerate().collect();
-        // Fewer members may rest than rows are free: those the owner asked for lately go out first.
-        offers.sort_by_key(|(_, freed)| freed.as_ref().is_none_or(|freed| freed.asks.is_empty()));
+        // Fewer members may rest than rows are free: before the first order, those the owner asked for lately go out first.
+        if !Orders::of(&**store).map_err(Refusal::of)?.stand() {
+            offers.sort_by_key(|(_, freed)| freed.as_ref().is_none_or(|freed| freed.asks.is_empty()));
+        }
         let offer = |(at, freed): (usize, Option<Freed>)| {
             let offer = match (rows.get(at), freed) {
                 (Some(one), Some(freed)) => self.offer(one, &freed, &mut round, &mut company),
@@ -286,7 +286,6 @@ impl LiveOffers {
         let text = Offered {
             task: &one.task.id,
             freed,
-            orbit: one.task.row_place(one.row).map(|place| place.orbit),
             beside: &beside,
             co: &self.co,
         }

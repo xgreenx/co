@@ -19,6 +19,7 @@ use co_fixtures::tasks::{commit_id, pull};
 use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, BoardError, Boards, Form, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
 use co_store::log::LogRow as _;
+use co_store::order::{Base, Change as Order, Stamp};
 use co_store::page::Page;
 use co_store::publish::LOG;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
@@ -671,7 +672,8 @@ fn the_board_lists_every_task_at_its_step() -> Outcome {
     Ok(())
 }
 
-/// The board and the table list the open tasks by orbit, never by id, each with its place.
+/// The board and the table list the open tasks by orbit, never by id, each with its place, and by the manager's order once
+/// there is one. Break: go by the orbits after it too.
 #[test]
 fn the_board_lists_open_tasks_by_orbit() -> Outcome {
     let folder = Folder::open()?;
@@ -702,6 +704,28 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
     let table = Table::of(&folder.store, &FakeGitHub::new(), Path::new(LOG), &BTreeMap::new())?.to_string();
     let orbits: Vec<&str> = table.lines().take(3).map(|line| &line[..5]).collect();
     assert_eq!(orbits, ["now  ", "later", "-    "]);
+
+    let written = Stamp {
+        at: at("10:00"),
+        by: "local_manager".to_owned(),
+        base: Base::default(),
+    };
+    let order = Order::Tasks {
+        written,
+        keys: vec![ids[1].parse()?, ids[0].parse()?, ids[2].parse()?],
+    };
+    folder.store.write(|write| write.add_rows(&[order], "order"))?;
+    let table = Table::of(&folder.store, &FakeGitHub::new(), Path::new(LOG), &BTreeMap::new())?.to_string();
+    let lines = table.lines().take(3).map(|line| line.split_whitespace().take(2));
+    let places: Vec<String> = lines.map(|words| words.collect::<Vec<_>>().join(" ")).collect();
+    assert_eq!(
+        places,
+        [
+            format!("1 {}", ids[1]),
+            format!("2 {}", ids[0]),
+            format!("3 {}", ids[2])
+        ]
+    );
     Ok(())
 }
 
