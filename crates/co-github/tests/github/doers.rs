@@ -504,7 +504,7 @@ fn a_draft_that_a_rule_holds_back_is_marked_ready_and_not_merged() {
 /// draft at the start, and it merges.
 #[test]
 fn a_pull_request_made_a_draft_since_the_look_stays_one() {
-    for answers in [&[open(), draft()][..], &[open(), open(), draft()]] {
+    for answers in [&[open(), draft()][..], &[open(), open(), passed(), draft()]] {
         let script = ScriptedGh::new(answers);
         let company = Company::new(script.gh());
         let (doers, owner) = (company.doers(), doer("owner"));
