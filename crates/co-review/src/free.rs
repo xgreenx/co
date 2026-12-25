@@ -108,8 +108,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The rows that `co take` gives `member` now, that wait for nothing and have points: the free ones before those that name another
-    /// member; of each, those citing a decision of `asked` first, then in the order of the company's list of tasks, each
-    /// task's as [`co_store::order::Orders::by_row`] has them.
+    /// member; of each, in the one order of [`co_store::order::Orders::placed_all`]. As long as no order was written, those
+    /// citing a decision of `asked` come first.
     pub fn free_rows(&self, member: &Member, asked: &BTreeSet<DecisionId>) -> Result<FreeRows, CompanyError> {
         let limits = self.build.limits()?;
         let store = self.store.as_ref();
@@ -119,7 +119,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let roster = Roster::of(store)?;
         let board = Board::of(self.crew(&roster), open, |id| snapshot.planned(id), store.now(), &told)?;
         let mut rows = board.free(member, &limits, self.sharing(&roster, store.now()));
-        rows.sort_by_key(|free| (free.meant_for().is_some(), !asked.iter().any(|id| free.row.cites(*id))));
+        let recent = |free: &FreeRow| !board.ordered && asked.iter().any(|id| free.row.cites(*id));
+        rows.sort_by_key(|free| (free.meant_for().is_some(), !recent(free)));
         Ok(FreeRows(rows))
     }
 }

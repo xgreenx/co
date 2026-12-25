@@ -7,7 +7,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::{Body, Event, LastRows, StaffLimits, TaskId};
-use co_store::order::Orders;
+use co_store::order::{Orders, Places};
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Hold, Member, Roster};
 use co_store::store::{ReadStore, StoreError};
@@ -181,7 +181,10 @@ pub(crate) struct Board<'r> {
     tasks: Vec<OpenTask<'r>>,
     /// What their rows wait for.
     pub(crate) waits: Waits,
-    orders: Orders,
+    /// The place of each row in the one order they are offered in.
+    pub(crate) places: Places,
+    /// Whether that order was ever written.
+    pub(crate) ordered: bool,
     allowance: u8,
     hold: Option<&'r Hold>,
 }
@@ -214,10 +217,13 @@ impl<'r> Board<'r> {
             let owners = rows.iter().map(sole).collect();
             OpenTask { task, rows, owners }
         };
+        let tasks: Vec<OpenTask<'_>> = open.map(read).collect();
+        let places = orders.places(tasks.iter().map(|open| (&*open.task, open.rows.clone())));
         Ok(Board {
-            tasks: open.map(read).collect(),
+            tasks,
             waits,
-            orders,
+            ordered: orders.stand(),
+            places,
             allowance,
             hold,
         })
@@ -241,11 +247,9 @@ impl<'r> Board<'r> {
                     task: open.task.id.clone(),
                     row: row.clone(),
                 });
-            let mut free: Vec<FreeRow> = free.collect();
-            free.sort_by(|one, other| self.orders.by_row(&open.task, &one.row, &other.row));
-            free
+            free.collect::<Vec<FreeRow>>()
         };
-        self.tasks.iter().flat_map(of).collect()
+        self.in_order(self.tasks.iter().flat_map(of))
     }
 
     /// What `member` has in work, nothing of a paused task or under the owner's hold: a row with an open pull request, a held one and one that waits
@@ -277,7 +281,6 @@ impl<'r> Board<'r> {
             let share = open.share(member, self);
             let mut ready = if share.to_start() > 0 { share.ready } else { Vec::new() };
             ready.retain(|row| self.goes_on(&open.task, row));
-            ready.sort_by(|one, other| self.orders.by_row(&open.task, one, other));
             let rows = ready.into_iter().map(|row| FreeRow {
                 task: open.task.id.clone(),
                 row: row.clone(),
@@ -285,7 +288,14 @@ impl<'r> Board<'r> {
             rows.collect::<Vec<_>>()
         };
         let going = self.tasks.iter().filter(|open| open.task.paused.is_none());
-        going.flat_map(of).collect()
+        self.in_order(going.flat_map(of))
+    }
+
+    /// `rows` in the one order they are offered in.
+    fn in_order(&self, rows: impl Iterator<Item = FreeRow>) -> Vec<FreeRow> {
+        let mut rows: Vec<FreeRow> = rows.collect();
+        rows.sort_by_cached_key(|one| self.places.of(&one.task, &one.row));
+        rows
     }
 
     /// The take that wrote the owner cell of `one`; none where the plan names its owner itself.

@@ -1,24 +1,44 @@
-//! The manager places a task or a row of its plan on an orbit, and a refusal writes nothing.
+//! The manager puts a task or a row of its plan first or last, and a refusal writes nothing.
 
 use std::fs;
 use std::path::Path;
 use std::thread;
 
-use co_core::{Orbit, StepTaken};
+use co_core::{StepTaken, TaskId};
+use co_review::order::Sequence;
 use co_review::plan::HandFile;
+use co_store::order::{Base, End, Subtask};
 use co_store::task::Tasks;
 
 use crate::fixture::{Desk, Outcome, Refused};
 
-/// Break: write another orbit than the one named.
+/// The keys of an order, each with ` new` where no list names it.
+fn keys(order: &Sequence) -> Vec<String> {
+    let mark = |new: bool| if new { " new" } else { "" };
+    order
+        .lines
+        .iter()
+        .map(|(key, new, _)| format!("{key}{}", mark(*new)))
+        .collect()
+}
+
+/// Breaks: put a task at the other end; or name a new task when another goes first.
 #[test]
-fn the_manager_places_a_task() -> Outcome {
+fn a_task_goes_first_or_last_and_a_new_one_stays_new() -> Outcome {
     let desk = Desk::open()?;
-    for to in [Orbit::Next, Orbit::Now] {
-        desk.co("manager").place(&desk.task, to)?;
-        let place = desk.store().load(&desk.task)?.place();
-        assert_eq!(place.map(|place| place.orbit), Some(to));
-    }
+    let second = desk.open_task("Another")?;
+    let board = || desk.co("manager").board_order().map(|order| keys(&order));
+    let (first, second) = (desk.id().clone(), second.parse::<TaskId>()?);
+    desk.co("manager").place(&second, End::First)?;
+    assert_eq!(board()?, [second.to_string(), first.to_string()]);
+    let third = desk.open_task("One more")?;
+    desk.co("manager").place(&first, End::First)?;
+    assert_eq!(
+        board()?,
+        [first.to_string(), second.to_string(), format!("{third} new")]
+    );
+    desk.co("manager").place(&first, End::Last)?;
+    assert_eq!(board()?, [second.to_string(), third, first.to_string()]);
     Ok(())
 }
 
@@ -26,9 +46,9 @@ fn the_manager_places_a_task() -> Outcome {
 #[test]
 fn a_member_who_is_no_manager_places_nothing() -> Outcome {
     let desk = Desk::open()?;
-    let refused = desk.co("developer").place(&desk.task, Orbit::Now).refused();
-    assert_eq!(refused, "the manager places the tasks");
-    assert_eq!(desk.store().load(&desk.task)?.moved, None);
+    let refused = desk.co("developer").place(desk.id(), End::First).refused();
+    assert_eq!(refused, "the manager orders the work");
+    assert_eq!(desk.co("manager").board_order()?.base, Base::default());
     Ok(())
 }
 
@@ -43,12 +63,12 @@ fn a_closed_task_is_not_placed() -> Outcome {
         note: "stopped: test".into(),
     };
     desk.write_as("manager", done)?;
-    let refused = desk.co("manager").place(&desk.task, Orbit::Now).refused();
+    let refused = desk.co("manager").place(desk.id(), End::First).refused();
     assert_eq!(
         refused,
-        format!("{} is closed; only an open task has an orbit", desk.task)
+        format!("{} is closed; only an open task has an order", desk.task)
     );
-    assert_eq!(desk.store().load(&desk.task)?.moved, None);
+    assert_eq!(desk.co("manager").board_order()?.base, Base::default());
     Ok(())
 }
 
@@ -63,18 +83,29 @@ fn the_manager_alone_places_an_open_row() -> Outcome {
     let desk = Desk::open()?;
     let plan = menu("| Oven. bake | free (developer) | done |\n");
     fs::write(desk.path("plan.md"), &plan)?;
-    let place = |key: &str, row: &str| desk.co(key).place_row(&desk.task, row, Orbit::Later);
+    let place = |key: &str, row: &str| desk.co(key).place_row(&menu_row(&desk, row), End::Last);
 
-    assert_eq!(place("team-lead", "Menu").refused(), "the manager places the rows");
+    assert_eq!(place("team-lead", "Menu").refused(), "the manager orders the work");
     for row in ["Oven", "Till"] {
         let refused = place("manager", row).refused();
         assert_eq!(refused, format!("{} has no open row {row}", desk.task));
     }
-    assert!(desk.store().load(&desk.task)?.row_places.is_empty());
+    assert_eq!(desk.co("manager").row_order(desk.id())?.base, Base::default());
 
-    let places = place("manager", "Menu")?.row_places;
-    assert_eq!(places.get("Menu").map(|place| place.orbit), Some(Orbit::Later));
+    place("manager", "Menu")?;
+    assert_eq!(
+        keys(&desk.co("manager").row_order(desk.id())?),
+        [format!("{}/Menu", desk.task)]
+    );
     Ok(())
+}
+
+/// The row `row` of the desk's task.
+fn menu_row(desk: &Desk, row: &str) -> Subtask {
+    Subtask {
+        task: desk.id().clone(),
+        row: row.to_owned(),
+    }
 }
 
 /// A lead writes the plan while the manager moves a row: each write waits for the other, and neither is lost. Break:
@@ -85,7 +116,6 @@ fn a_move_and_an_edit_of_the_plan_at_once_both_stand() -> Outcome {
     let desk = Desk::open()?;
     desk.co("team-lead")
         .plan(&desk.rewrite(HandFile::Plan, &menu(""), None))?;
-    let before = desk.store().load(&desk.task)?.events.len();
     let edits = |root: &Path, task: &str| {
         let desk = Desk::beside(root, task).expect("a desk");
         (0..TIMES).try_for_each(|n| {
@@ -96,9 +126,9 @@ fn a_move_and_an_edit_of_the_plan_at_once_both_stand() -> Outcome {
     };
     let moves = || {
         (0..TIMES).try_for_each(|n| {
-            let to = if n % 2 == 0 { Orbit::Now } else { Orbit::Later };
-            let moved = desk.co("manager").place_row(&desk.task, "Menu", to);
-            moved.map(drop).map_err(|error| error.to_string())
+            let to = if n % 2 == 0 { End::First } else { End::Last };
+            let moved = desk.co("manager").place_row(&menu_row(&desk, "Menu"), to);
+            moved.map_err(|error| error.to_string())
         })
     };
     let (root, id) = (desk.store().root(), desk.task.as_str());
@@ -108,10 +138,8 @@ fn a_move_and_an_edit_of_the_plan_at_once_both_stand() -> Outcome {
         (edited.join().expect("the edits ran"), moved)
     });
     assert_eq!((edited, moved), (Ok(()), Ok(())));
-    let task = desk.store().load(&desk.task)?;
-    let moves = task.events.iter().skip(before);
-    let moves = moves.filter(|event| matches!(event.body, co_core::Body::RowMoved(_)));
-    assert_eq!(moves.count(), TIMES);
+    let written = desk.store().text_at("order/events.jsonl")?;
+    assert_eq!(written.lines().count(), TIMES);
     assert!(desk.file("plan.md").contains(&format!("Edit{}. more", TIMES - 1)));
     Ok(())
 }

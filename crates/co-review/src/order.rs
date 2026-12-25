@@ -1,15 +1,18 @@
 //! The orders by which work is offered, as members read them and the manager writes them: the tasks on the board among
 //! each other, and the rows inside each.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::num::NonZeroUsize;
+use std::sync::Arc;
 
 use co_core::{MANAGER, Refusal, TaskId};
 use co_store::called::called;
-use co_store::order::{Base, Change, End, Listed, Orders, Placed, Stamp, Subtask};
+use co_store::order::{Base, Change, End, Listed, OrderError, Orders, Placed, SetRow, Stamp, Subtask};
 use co_store::roster::Directory;
-use co_store::store::{ReadStore, StoreError, Write};
+use co_store::store::{ReadStore, Write};
 use co_store::task::{Task, TaskFile, Tasks};
-use co_store::{Label, Plan, Points, Row};
+use co_store::{Label, Plan, Row};
 
 use crate::company::{Company, CompanyError};
 
@@ -18,16 +21,44 @@ use crate::company::{Company, CompanyError};
 pub struct Sequence {
     /// Which one it is.
     pub base: Base,
-    /// Its lines: the key, whether no order names it yet, and what it is.
-    pub lines: Vec<(String, bool, String)>,
+    /// Its lines: the key, how it came to its place, and what it is.
+    pub lines: Vec<(String, By, String)>,
+}
+
+/// How a thing came to its place in an order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    /// The orders name it.
+    Named,
+    /// No order names it yet, so it stands last.
+    New,
+    /// It was set to this place among all rows.
+    Set,
+}
+
+impl From<bool> for By {
+    /// Whether it is new.
+    fn from(new: bool) -> By {
+        if new { By::New } else { By::Named }
+    }
+}
+
+impl fmt::Display for By {
+    /// The mark behind its key.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            By::Named => "",
+            By::New => " new",
+            By::Set => " set",
+        })
+    }
 }
 
 impl fmt::Display for Sequence {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "base {}", self.base)?;
-        for (key, new, about) in &self.lines {
-            let new = if *new { " new" } else { "" };
-            writeln!(f, "{key}{new}  {about}")?;
+        for (key, by, about) in &self.lines {
+            writeln!(f, "{key}{by}  {about}")?;
         }
         Ok(())
     }
@@ -70,44 +101,6 @@ impl<K: ToString> From<(Base, Listed<K>)> for Set {
     }
 }
 
-/// How much work the rows of a plan are, open and done.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Sum {
-    /// The points of the open rows.
-    pub open: u32,
-    /// The points of the done rows.
-    pub done: u32,
-    /// How many open rows have no points.
-    pub without: usize,
-}
-
-impl From<&Plan> for Sum {
-    fn from(plan: &Plan) -> Sum {
-        let mut sum = Sum::default();
-        let points = |row: &Row| row.points.map(|points: Points| u32::from(u8::from(points)));
-        for row in plan.rows() {
-            match (row.unfinished(), row.done(), points(&row)) {
-                (true, _, Some(points)) => sum.open += points,
-                (true, _, None) => sum.without += 1,
-                (_, true, Some(points)) => sum.done += points,
-                _ => {}
-            }
-        }
-        sum
-    }
-}
-
-impl fmt::Display for Sum {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} points open, {} done", self.open, self.done)?;
-        match self.without {
-            0 => Ok(()),
-            1 => f.write_str(", 1 row without points"),
-            rows => write!(f, ", {rows} rows without points"),
-        }
-    }
-}
-
 /// The open task `id` with its plan; refused for a closed one.
 struct Epic {
     task: Task,
@@ -130,7 +123,7 @@ impl Epic {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The board: every open task in its order, with its title and the points of its rows.
+    /// The board: every open task in its order, with its title.
     pub fn board_order(&self) -> Result<Sequence, CompanyError> {
         let store = self.store.as_ref();
         let (orders, listing) = (Orders::of(store)?, store.tasks()?);
@@ -138,12 +131,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let lines = placed.into_iter().map(|Placed { key, new }| {
             let title = listing.iter().find(|task| task.id == key.as_str());
             let title = title.map(|task| task.title.clone()).unwrap_or_default();
-            let plan = Plan::from(store.text(key.as_str(), TaskFile::Plan)?.as_str());
-            Ok((key.to_string(), new, format!("{title} ({})", Sum::from(&plan))))
+            (key.to_string(), new.into(), title)
         });
         Ok(Sequence {
             base: orders.tasks.base,
-            lines: lines.collect::<Result<_, StoreError>>()?,
+            lines: lines.collect(),
         })
     }
 
@@ -154,19 +146,65 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let rows = epic.plan.rows();
         let lines = epic.placed(&orders, task).into_iter().map(|Placed { key, new }| {
             let row = rows.iter().find(|row| row.unfinished() && row.id() == key.row);
-            let about = row.map(|row| {
-                let points = match row.points {
-                    Some(points) => format!("{points} points"),
-                    None => "no points".to_owned(),
-                };
-                format!("{points}, {}: {}", row.owner, Label::from(row.label.as_str()).name)
-            });
-            (key.to_string(), new, about.unwrap_or_default())
+            (key.to_string(), new.into(), row.map(about).unwrap_or_default())
         });
         Ok(Sequence {
             base: orders.of_task(task).base,
             lines: lines.collect(),
         })
+    }
+
+    /// The open rows of all tasks in the one order they are offered in, each with its place, its points and its sentence.
+    pub fn whole_order(&self) -> Result<Sequence, CompanyError> {
+        let store = self.store.as_ref();
+        let (orders, work) = (Orders::of(store)?, Work::of(store)?);
+        let mut abouts: HashMap<String, String> = HashMap::new();
+        for (task, rows) in &work.0 {
+            for row in rows.iter().filter(|row| row.unfinished()) {
+                let key = format!("{}/{}", task.id, row.id());
+                abouts.entry(key).or_insert_with(|| about(row));
+            }
+        }
+        let lines = work.placed(&orders).into_iter().zip(1..).map(|(one, place)| {
+            let by = match orders.set.holds(&one.key) {
+                true => By::Set,
+                false => one.new.into(),
+            };
+            let key = one.key.to_string();
+            let about = abouts.remove(&key).unwrap_or_default();
+            (key, by, format!("{place}. {about}"))
+        });
+        Ok(Sequence {
+            base: orders.set.base,
+            lines: lines.collect(),
+        })
+    }
+}
+
+/// The points of `row`, its owner cell and its sentence.
+fn about(row: &Row) -> String {
+    let points = match row.points {
+        Some(points) => format!("{points} points"),
+        None => "no points".to_owned(),
+    };
+    format!("{points}, {}: {}", row.owner, Label::from(row.label.as_str()).name)
+}
+
+/// Every open task with the rows of its plan.
+struct Work(Vec<(Arc<Task>, Vec<Row>)>);
+
+impl Work {
+    fn of(tasks: &impl Tasks) -> Result<Work, CompanyError> {
+        let open = tasks.tasks()?.tasks.into_iter().filter(|task| task.open());
+        let planned = open.map(|task| {
+            let rows = Plan::from(tasks.text(&task.id, TaskFile::Plan)?.as_str()).rows();
+            Ok((task, rows))
+        });
+        Ok(Work(planned.collect::<Result<_, CompanyError>>()?))
+    }
+
+    fn placed(&self, orders: &Orders) -> Vec<Placed<Subtask>> {
+        orders.placed_all(self.0.iter().map(|(task, rows)| (&**task, rows.clone())))
     }
 }
 
@@ -220,6 +258,52 @@ impl Company<'_> {
                 return Err(Refusal::new(format!("{task} has no open row {}", subtask.row)).into());
             }
             self.write_rows(write, task, orders.of_task(task).base, to.of(subtask, placed))
+        })
+    }
+
+    /// Sets an open row to `place` among all open rows, the first one being 1, whatever the place of its task, made from
+    /// `base`; past their end, it is the last. The row set later to a place stands before one set there earlier. Refused for
+    /// a caller who is no manager, for another base and for a row that is not open.
+    pub fn set_place(&mut self, key: &Subtask, place: NonZeroUsize, base: Base) -> Result<Set, CompanyError> {
+        self.sets(key, base, |orders, all| Ok(orders.set.put(key, place.get() - 1, all)))
+    }
+
+    /// Takes the place of its own back from an open row, which goes where the other orders put it; refused as
+    /// [`Company::set_place`] is, and for a row that has none.
+    pub fn unset_place(&mut self, key: &Subtask, base: Base) -> Result<Set, CompanyError> {
+        self.sets(key, base, |orders, all| match orders.set.holds(key) {
+            true => Ok(orders.set.without(key, all)),
+            false => Err(Refusal::new(format!("{key} has no place of its own")).into()),
+        })
+    }
+
+    fn sets(
+        &mut self,
+        key: &Subtask,
+        base: Base,
+        list: impl FnOnce(&Orders, &[Placed<Subtask>]) -> Result<Vec<SetRow>, CompanyError>,
+    ) -> Result<Set, CompanyError> {
+        self.manages()?;
+        let store = self.store;
+        store.write(|write| {
+            let orders = Orders::of(write)?;
+            let stands = orders.set.base;
+            if base != stands {
+                return Err(OrderError::Moved { read: base, stands }.into());
+            }
+            Epic::of(write, &key.task)?;
+            let all = Work::of(write)?.placed(&orders);
+            if !all.iter().any(|one| one.key == *key) {
+                return Err(Refusal::new(format!("{} has no open row {}", key.task, key.row)).into());
+            }
+            let keys = list(&orders, &all)?;
+            let written = self.stamp(write, base);
+            write.add_rows(&[Change::Set { written, keys }], "order")?;
+            Ok(Set {
+                base: Orders::of(write)?.set.base,
+                left_out: Vec::new(),
+                new: Vec::new(),
+            })
         })
     }
 

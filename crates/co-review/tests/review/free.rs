@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{DecisionId, Moved, Orbit, PrLinked, PrRow};
+use co_core::{DecisionId, Moved, Orbit, PrLinked, PrRow, RowMoved};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::company::Took;
@@ -165,14 +165,19 @@ fn the_rows_the_owner_asked_for_lately_come_first_then_the_company_s_order() -> 
     Ok(())
 }
 
-/// Break: leave the rows of a task as the plan has them.
+/// Before the first order of a task, the places that moves gave its rows hold. Break: leave them as the plan has them.
 #[test]
 fn a_row_moved_to_an_orbit_is_listed_by_it() -> Outcome {
     let desk = desk()?;
     let rows = ["Last. one", "Plain. two", "First. three"].map(|label| (label, "developer", "any", "open"));
     desk.frees(&desk.task, &rows)?;
     for (row, to) in [("Last", Orbit::Later), ("First", Orbit::Now)] {
-        desk.co("manager").place_row(&desk.task, row, to)?;
+        let moved = RowMoved {
+            row: row.to_owned(),
+            to: Some(to),
+            word: None,
+        };
+        desk.write_as("manager", moved)?;
     }
     let list = desk.free_to("dev-a", &[])?;
     let at = ["First`", "Plain`", "Last`"].map(|row| list.find(row));

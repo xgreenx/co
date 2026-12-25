@@ -1,7 +1,8 @@
-//! The orders by which work is offered: of the tasks among each other, and of the rows inside each. One log outside every
-//! task, `order/events.jsonl`: each line holds a whole list, and the newest one of its kind and task stands.
+//! The orders by which work is offered: of the tasks among each other, of the rows inside each, and the rows that stand at
+//! a place of their own among all. One log outside every task, `order/events.jsonl`: each line holds a whole list, and the
+//! newest one of its kind and task stands.
 
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
@@ -9,14 +10,14 @@ use std::iter;
 use std::num::ParseIntError;
 use std::str::FromStr;
 
-use co_core::{At, Refuses, StoreJson, TaskId, json_lines};
+use co_core::{At, Body, Orbit, Refuses, RowMoved, StoreJson, TaskId, json_lines};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::log::LogRow;
-use crate::plan::Row;
+use crate::plan::{Plan, Row};
 use crate::store::StoreError;
-use crate::task::{Task, Tasks};
+use crate::task::{Task, TaskFile, Tasks};
 
 /// The version of the log's lines.
 const VERSION: u32 = 1;
@@ -96,6 +97,24 @@ pub enum Change {
         /// Every row it places, the first one first.
         keys: Vec<Subtask>,
     },
+    /// The rows that stand at a place of their own among all open rows, whatever the place of their task.
+    Set {
+        /// Who wrote it, when and from which one.
+        #[serde(flatten)]
+        written: Stamp,
+        /// Each of them, the one set last at the end.
+        keys: Vec<SetRow>,
+    },
+}
+
+/// A row that stands at a place of its own among all open rows. The place is one more than those of `ahead` that are open,
+/// so the row moves up as they end, and no other order moves it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetRow {
+    /// The row.
+    pub key: Subtask,
+    /// The open rows before it when it was set.
+    pub ahead: Vec<Subtask>,
 }
 
 /// Who wrote an order, when and from which one.
@@ -199,7 +218,7 @@ impl FromStr for Base {
 }
 
 /// The newest order of one kind.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Order<K> {
     /// How many were written.
     pub base: Base,
@@ -232,6 +251,16 @@ pub enum End {
     First,
     /// Behind all else, what is new included.
     Last,
+}
+
+impl From<Orbit> for End {
+    /// The end nearest to an orbit: only what is wanted now goes first.
+    fn from(orbit: Orbit) -> End {
+        match orbit {
+            Orbit::Now => End::First,
+            Orbit::Next | Orbit::Later => End::Last,
+        }
+    }
 }
 
 impl End {
@@ -315,13 +344,98 @@ impl<K: Clone + Eq + Hash + ToString> Order<K> {
     }
 }
 
-/// The orders by which work is offered: the tasks among each other, and the rows of each.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// The rows set to a place of their own.
+#[derive(Clone, Debug, Default)]
+pub struct SetRows {
+    /// How many such lists were written.
+    pub base: Base,
+    /// The rows of the newest, ended ones too.
+    rows: Vec<SetRow>,
+}
+
+impl SetRows {
+    /// The list with `row` in it, of what is open in `all`; without `row` it is taken out.
+    fn with(&self, key: &Subtask, row: Option<SetRow>, all: &[Placed<Subtask>]) -> Vec<SetRow> {
+        let open = |set: &&SetRow| all.iter().any(|one| one.key == set.key);
+        let rest = self.rows.iter().filter(open).filter(|set| set.key != *key).cloned();
+        rest.chain(row).collect()
+    }
+
+    /// Whether `key` is set.
+    pub fn holds(&self, key: &Subtask) -> bool {
+        self.rows.iter().any(|set| set.key == *key)
+    }
+
+    /// The list that puts `key` at `place`, counted from 0, of the open rows `all`; past their end, it is the last.
+    pub fn put(&self, key: &Subtask, place: usize, all: &[Placed<Subtask>]) -> Vec<SetRow> {
+        let others = all.iter().filter(|one| one.key != *key);
+        let row = SetRow {
+            key: key.clone(),
+            ahead: others.take(place).map(|one| one.key.clone()).collect(),
+        };
+        self.with(key, Some(row), all)
+    }
+
+    /// The list without `key`, of the open rows `all`.
+    pub fn without(&self, key: &Subtask, all: &[Placed<Subtask>]) -> Vec<SetRow> {
+        self.with(key, None, all)
+    }
+
+    /// `rows` with each open set one at its place, and the others round them in their order. Of two at one place, the one
+    /// set later stands first.
+    fn weave(&self, rows: Vec<Placed<Subtask>>) -> Vec<Placed<Subtask>> {
+        let open: HashSet<&Subtask> = rows.iter().map(|one| &one.key).collect();
+        let stands = self.rows.iter().enumerate().filter(|(_, set)| open.contains(&set.key));
+        let mut set: Vec<(usize, Reverse<usize>, &Subtask)> = stands
+            .map(|(at, set)| {
+                let ahead = set.ahead.iter().filter(|key| open.contains(key)).count();
+                (ahead, Reverse(at), &set.key)
+            })
+            .collect();
+        set.sort_unstable();
+        let mut set = set.into_iter().peekable();
+        let mut rest = rows.iter().filter(|one| !self.holds(&one.key));
+        let mut woven = Vec::with_capacity(rows.len());
+        loop {
+            let due = set.next_if(|(place, ..)| *place <= woven.len());
+            let next = match due {
+                Some((.., key)) => Some(key),
+                None => rest.next().map(|one| &one.key).or_else(|| set.next().map(|(.., key)| key)),
+            };
+            let Some(key) = next else { break };
+            woven.push(key.clone());
+        }
+        let new: HashSet<Subtask> = rows.iter().filter(|one| one.new).map(|one| one.key.clone()).collect();
+        let placed = woven.into_iter().map(|key| Placed {
+            new: new.contains(&key),
+            key,
+        });
+        placed.collect()
+    }
+}
+
+/// The place of each open row among all of them.
+#[derive(Clone, Debug, Default)]
+pub struct Places(HashMap<String, usize>);
+
+impl Places {
+    /// The place of `row` of `task`; behind all others for one that has none.
+    pub fn of(&self, task: &str, row: &Row) -> usize {
+        let place = self.0.get(&format!("{task}/{}", row.id()));
+        place.copied().unwrap_or(usize::MAX)
+    }
+}
+
+/// The orders by which work is offered: the tasks among each other, the rows of each, and the rows set to a place of their
+/// own among all.
+#[derive(Clone, Debug, Default)]
 pub struct Orders {
     /// The tasks'.
     pub tasks: Order<TaskId>,
     /// The rows' of each task that has one.
     rows: HashMap<TaskId, Order<Subtask>>,
+    /// The rows set to a place of their own.
+    pub set: SetRows,
 }
 
 impl FromStr for Orders {
@@ -344,6 +458,10 @@ impl FromStr for Orders {
                     let next = orders.of_task(&of).next(keys);
                     orders.rows.insert(of, next);
                 }
+                Change::Set { keys: rows, .. } => {
+                    let base = Base(orders.set.base.0 + 1);
+                    orders.set = SetRows { base, rows };
+                }
             }
         }
         Ok(orders)
@@ -354,6 +472,29 @@ impl Orders {
     /// The orders `tasks` records, a write included.
     pub fn of(tasks: &(impl Tasks + ?Sized)) -> Result<Orders, OrderError> {
         Change::log_text(tasks)?.parse()
+    }
+
+    /// Whether one was ever written.
+    pub fn stand(&self) -> bool {
+        self.tasks.stands() || !self.rows.is_empty() || self.set.base != Base::default()
+    }
+
+    /// The open rows of `tasks`, each task with its plan's rows, in the one order they are offered in: the tasks in
+    /// theirs, in each its rows in theirs, and each set row at its own place.
+    pub fn placed_all<'t>(&self, tasks: impl IntoIterator<Item = (&'t Task, Vec<Row>)>) -> Vec<Placed<Subtask>> {
+        let mut open: Vec<(&Task, Vec<Row>)> = tasks.into_iter().filter(|(task, _)| task.open()).collect();
+        open.sort_by(|(one, _), (other, _)| self.by_task(one, other));
+        let rows = open.into_iter().filter_map(|(task, rows)| {
+            let id = task.id.parse().ok()?;
+            Some(self.placed_rows(task, &id, rows))
+        });
+        self.set.weave(rows.flatten().collect())
+    }
+
+    /// The place of each row of [`Orders::placed_all`].
+    pub fn places<'t>(&self, tasks: impl IntoIterator<Item = (&'t Task, Vec<Row>)>) -> Places {
+        let placed = self.placed_all(tasks).into_iter();
+        Places(placed.map(|one| one.key.to_string()).zip(0..).collect())
     }
 
     /// The order of the rows of `task`.
@@ -392,6 +533,53 @@ impl Orders {
         place(one).cmp(&place(other))
     }
 
+    /// The order that `body`, a move of `task` or of a row of it to an orbit, makes of the one that stands, written as
+    /// `written` says but from its own base; none for any other line, and before the first order, which the orbits
+    /// themselves give.
+    pub fn moved(
+        &self,
+        tasks: &impl Tasks,
+        task: &Task,
+        body: &Body,
+        written: Stamp,
+    ) -> Result<Option<Change>, StoreError> {
+        let Ok(id) = task.id.parse::<TaskId>() else {
+            return Ok(None);
+        };
+        Ok(match body {
+            Body::Moved(moved) if self.tasks.stands() => {
+                let placed = self.placed_tasks(tasks.tasks()?.iter());
+                Some(Change::Tasks {
+                    written: Stamp {
+                        base: self.tasks.base,
+                        ..written
+                    },
+                    keys: End::from(moved.to).of(&id, placed),
+                })
+            }
+            Body::RowMoved(moved) if self.of_task(&id).stands() => {
+                let RowMoved { row, to: Some(to), .. } = &**moved else {
+                    return Ok(None);
+                };
+                let plan = Plan::from(tasks.text(&task.id, TaskFile::Plan)?.as_str());
+                let placed = self.placed_rows(task, &id, plan.rows());
+                let subtask = Subtask {
+                    task: id.clone(),
+                    row: row.clone(),
+                };
+                Some(Change::Subtasks {
+                    written: Stamp {
+                        base: self.of_task(&id).base,
+                        ..written
+                    },
+                    keys: End::from(*to).of(&subtask, placed),
+                    of: id,
+                })
+            }
+            _ => None,
+        })
+    }
+
     /// The open ones of `tasks`, in their order.
     pub fn placed_tasks<'t>(&self, tasks: impl IntoIterator<Item = &'t Task>) -> Vec<Placed<TaskId>> {
         let mut open: Vec<&Task> = tasks.into_iter().filter(|task| task.open()).collect();
@@ -409,11 +597,14 @@ impl Orders {
         let mut open: Vec<Row> = rows.into_iter().filter(Row::unfinished).collect();
         open.sort_by(|one, other| self.by_row(task, one, other));
         let order = self.of_task(id);
-        let subtasks = open.iter().map(|row| Subtask {
-            task: id.clone(),
-            row: row.id().to_owned(),
-        });
-        subtasks
+        let mut named = HashSet::new();
+        // A label of marks alone names no row, and two rows can share a name.
+        let names = open.iter().map(Row::id).filter(|name| !name.is_empty() && named.insert(*name));
+        names
+            .map(|name| Subtask {
+                task: id.clone(),
+                row: name.to_owned(),
+            })
             .map(|key| Placed {
                 new: order.is_new(&key),
                 key,

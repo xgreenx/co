@@ -721,7 +721,7 @@ impl Company<'_> {
                         && !on_offer.contains(&(task.id.clone(), row.id().to_owned()))
                 });
                 let mut free: Vec<Row> = free.cloned().collect();
-                free.sort_by(|one, other| task.by_row_orbit(one, other));
+                free.sort_by_cached_key(|row| board.places.of(&task.id, row));
                 let group = Group {
                     task: &task,
                     first: &row,

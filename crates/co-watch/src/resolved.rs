@@ -496,10 +496,9 @@ impl Look {
             return Ok(tells);
         }
         // The first offer is the one that a member at rest reads first.
-        free.sort_by(|one: &Vacancy<'_>, other| {
-            let rows = || self.orders.by_row(one.task, one.row, other.row);
-            self.orders.by_task(one.task, other.task).then_with(rows)
-        });
+        let open = self.open().map(|task| (task, self.rows(task).cloned().collect()));
+        let places = self.orders.places(open);
+        free.sort_by_cached_key(|one: &Vacancy<'_>| places.of(&one.task.id, one.row));
         for (one, offer) in free.iter().zip(offers.offers(&free)?) {
             let (task, id) = (one.task, one.row.id());
             match offer {

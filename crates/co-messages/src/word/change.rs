@@ -9,6 +9,7 @@ use co_core::{
 };
 use co_github::NoCarry;
 use co_ledger::decisions::RowName;
+use co_store::order::{Base, OrderError, Orders, Stamp};
 use co_store::roster::{Change, Hold, Proof, Quieted, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, Task, TaskFile, Tasks as _};
@@ -96,6 +97,9 @@ pub enum NotChanged {
     /// The staff log does not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
+    /// The orders of the work do not read.
+    #[error(transparent)]
+    Order(#[from] OrderError),
     /// A line of the staff log was not written.
     #[error("the staff log's line: {0}")]
     Line(#[from] serde_json::Error),
@@ -122,6 +126,7 @@ impl NotChanged {
             | NotChanged::Word(NotSaid::Gone(_)) => false,
             NotChanged::Word(_)
             | NotChanged::Roster(_)
+            | NotChanged::Order(_)
             | NotChanged::Line(_)
             | NotChanged::Task(_)
             | NotChanged::Mailroom(_)
@@ -353,6 +358,15 @@ impl Changes<'_> {
                 routing: self.routing,
                 carry: &mut NoCarry,
             };
+            let written = Stamp {
+                at: write.now().into(),
+                by: OWNER_WORD.to_owned(),
+                base: Base::default(),
+            };
+            let orders = Orders::of(write)?;
+            if let Some(moved) = orders.moved(write, &task, &body, written)? {
+                write.add_rows(&[moved], "order")?;
+            }
             Ok::<_, NotChanged>((write.append(&task.id, body, writer, None)?, row))
         })?;
         let task = Box::new(task);
