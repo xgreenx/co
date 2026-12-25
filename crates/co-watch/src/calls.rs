@@ -41,6 +41,9 @@ const EVERY: Duration = Duration::from_secs(60 * 60);
 /// The shortest sleep: a moment that is past stays so while the passes fail, and they never run without a rest.
 const PAUSE: Duration = Duration::from_secs(60);
 
+/// How long after a read that GitHub refused, or answered with an old commit, it is asked again.
+const AGAIN: Duration = Duration::from_secs(5 * 60);
+
 /// The duty: one pass at each change of a task and each event of a request.
 pub struct Calls<G, A> {
     /// The staff, whose tasks and roster the pass reads.
@@ -306,12 +309,18 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         if due.is_empty() {
             return Ok(());
         }
+        let mut unread = false;
         for (pr, head) in self.github.heads(&due)? {
             let ready = head.state == PrState::Open && !head.draft;
-            let files = match ready {
+            let files = match ready.then(|| self.github.whole_files(&pr)).transpose() {
                 // A list cut short names no file for sure: the reviews every request needs stand then.
-                true => self.github.whole_files(&pr)?.unwrap_or_default(),
-                false => Vec::new(),
+                Ok(files) => files.flatten().unwrap_or_default(),
+                Err(error) => {
+                    // The others are called all the same; the next pass reads this one again.
+                    tracing::warn!(%error, %pr, "co_watch::calls: its files did not read");
+                    unread = true;
+                    continue;
+                }
             };
             let live = Live {
                 sha: head.sha,
@@ -322,7 +331,16 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             };
             looked.insert(pr, live);
         }
+        if unread {
+            self.again(now);
+        }
         Ok(())
+    }
+
+    /// Has the next pass come [`AGAIN`] after `now` at the latest: no event tells that GitHub answers again.
+    fn again(&mut self, now: Timestamp) {
+        let then = now + AGAIN;
+        self.looked.next = Some(self.looked.next.map_or(then, |next| next.min(then)));
     }
 
     /// The open seats of `task`'s request `open` at `live`'s commit: each group its route names there that no verdict
@@ -412,29 +430,39 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     }
 
     /// Whether nothing at `pr`'s newest commit keeps a second read: its checks passed, or it runs none.
-    fn passed(&mut self, pr: &PullRequestRef, now: Timestamp) -> Result<bool, GitHubError> {
+    fn passed(&mut self, pr: &PullRequestRef, now: Timestamp) -> bool {
         let known = self.looked.live.get(pr).and_then(|live| live.passed);
         if let Some(passed) = known {
-            return Ok(passed);
+            return passed;
         }
-        let read = self.github.checks(slice::from_ref(pr))?;
-        let Some((ci, live)) = read.get(pr).zip(self.looked.live.get_mut(pr)) else {
-            return Ok(false);
+        let read = match self.github.checks(slice::from_ref(pr)) {
+            Ok(read) => read,
+            Err(error) => {
+                tracing::warn!(%error, %pr, "co_watch::calls: its checks did not read");
+                self.again(now);
+                return false;
+            }
         };
+        let Some((ci, live)) = read.get(pr).zip(self.looked.live.get_mut(pr)) else {
+            return false;
+        };
+        if ci.head != live.sha {
+            // One of the two answers is old.
+            self.again(now);
+            return false;
+        }
         if let Some(settles) = ci.settles().map(Timestamp::from).filter(|settles| *settles > now) {
             // No event tells that a head stays without checks: the next pass reads it again.
             self.looked.next = Some(self.looked.next.map_or(settles, |next| next.min(settles)));
-            return Ok(false);
+            return false;
         }
-        let checks = ci.required_checks();
-        let passed = ci.head == live.sha
-            && match checks {
-                RequiredChecks::Passed => true,
-                RequiredChecks::Absent(_) => ci.running.is_empty(),
-                RequiredChecks::Failed(_) | RequiredChecks::Untested(_) | RequiredChecks::Running(_) => false,
-            };
+        let passed = match ci.required_checks() {
+            RequiredChecks::Passed => true,
+            RequiredChecks::Absent(_) => ci.running.is_empty(),
+            RequiredChecks::Failed(_) | RequiredChecks::Untested(_) | RequiredChecks::Running(_) => false,
+        };
         live.passed = Some(passed);
-        Ok(passed)
+        passed
     }
 
     /// The sessions of the members that the rows of `open` name beside its author.
@@ -562,8 +590,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             let holds = self.sends.room.held(&members.directory, slice::from_ref(&open.pr));
             holds.is_empty()
         });
-        self.look(&open, now)?;
         self.looked.next = None;
+        self.look(&open, now)?;
         let (vacant, unknown) = self.vacancies(&open);
 
         let mut rows = None;
@@ -609,7 +637,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                         stand.insert(call.text.clone());
                         Some(call)
                     }
-                    None if seat.last.is_some() && !self.passed(&one.pr, now)? => None,
+                    None if seat.last.is_some() && !self.passed(&one.pr, now) => None,
                     None => {
                         let busy = out.iter().map(|call| call.to.clone()).collect();
                         let reader = self.reader(&round, seat, &busy, &given);
