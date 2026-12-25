@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex, TryLockError};
 use std::time::Instant;
 
 use co_core::daemon::Caller;
-use co_core::{Build, Callers, CompanySession, FileStamp, Pid, Refusal, Repo, RoleNames, TaskId, Whole as _};
+use co_core::{Build, CompanySession, FileStamp, Pid, Refusal, Repo, RoleNames, TaskId, Whole as _};
 use co_store::index::Index;
-use co_store::roster::{Directory, FOLDER as ROSTER, Roster, Session};
+use co_store::roster::{Callers, Directory, FOLDER as ROSTER, Roster, Session};
 use co_store::store::{CURRENT, ReadStore};
 use co_store::task::{Task, Tasks};
 use co_sys::Process;

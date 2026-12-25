@@ -1,0 +1,45 @@
+[Unit]
+Description=One job in a machine of its own
+CollectMode=inactive-or-failed
+
+[Service]
+Slice=build.slice
+ExecStart=/usr/bin/python3 -sEB /usr/local/lib/build-server/host/job.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=35min
+KillMode=control-group
+# A user made for this job; its files go with it.
+DynamicUser=yes
+SupplementaryGroups=kvm
+PrivateTmp=yes
+PrivateNetwork=yes
+PrivateIPC=yes
+RestrictAddressFamilies=AF_UNIX
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# qemu narrows itself further with seccomp.
+SystemCallFilter=@system-service seccomp
+MemoryMax=13G
+MemorySwapMax=0
+TasksMax=256
+# A job writes 3 GB at most today; ten of these fit on the disk beside the images.
+LimitFSIZE=40G
+LimitCORE=0

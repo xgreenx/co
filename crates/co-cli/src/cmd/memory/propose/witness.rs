@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use co_core::OneLine as _;
-use co_ledger::notes::{Event, Needed, Place, Quotation, Shown};
+use co_ledger::notes::{Event, Place, Quotation, Shown};
 use co_reader::Screen;
 use co_session::session::SessionId;
 use co_session::transcript::Transcript;
@@ -94,23 +94,20 @@ impl Stood {
         self.0.get(&asked).ok_or_else(|| asked.field().absent())
     }
 
-    /// When a note is needed, its event's line found and the event seen there.
-    pub fn needed(&self, when: When) -> Result<Needed, Wrong> {
-        let (event, seen) = match when {
-            When::Topic { topic, .. } => return Ok(Needed::Topic(topic)),
-            When::Event { event, seen } => (event, seen),
-        };
+    /// The event a note is needed at, its line found and the event seen there.
+    pub fn event(&self, when: When) -> Result<Event, Wrong> {
+        let When { event, seen } = when;
         if seen.is_none() {
-            return Ok(Needed::Event(event));
+            return Ok(event);
         }
         let found = self.at(Asked::Seen)?;
         if let Some(missed) = &found.missed {
             return Err(Field::Seen.wrong(format!("the event does not happen at this line: {missed}")));
         }
-        Ok(Needed::Event(Event {
+        Ok(Event {
             seen: Shown::At(found.place.clone()),
             ..event
-        }))
+        })
     }
 }
 
