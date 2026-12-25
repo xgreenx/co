@@ -3848,6 +3848,29 @@ fn a_version_that_fails_its_trial_gets_no_request() {
     assert!(versions.requests.lock().whole().is_empty());
 }
 
+/// A script may say why it fails on its standard output. Breaks: tell a failed command's standard error alone; tell all
+/// that it said.
+#[test]
+fn a_trial_s_command_that_fails_tells_its_last_lines() {
+    let versions = Versions::open("trial = [[\"/bin/sh\", \"-c\", \"seq 100; echo FAILED: no base; exit 3\"]]\n");
+
+    let stopped = versions.go("0.3.0").expect_err("the trial").to_string();
+
+    assert!(stopped.contains("/bin/sh exited 3: 82\n"), "{stopped}");
+    assert!(stopped.contains("\n100\nFAILED: no base"), "{stopped}");
+}
+
+/// Break: leave the copy's origin/main as the clone made it.
+#[test]
+fn a_trial_finds_origin_s_newest_main_where_the_main_checkout_is_behind() {
+    let versions = Versions::open(
+        "trial = [[\"/bin/sh\", \"-c\", \"test $(git rev-parse origin/main) = $(git rev-parse HEAD^)\"]]\n",
+    );
+    versions.committed("later", "a merge that the main checkout has not");
+
+    versions.go("0.3.0").expect("a request");
+}
+
 /// Break: merge the request at whatever head it has.
 #[test]
 fn a_request_that_moved_after_its_trial_is_not_merged() {

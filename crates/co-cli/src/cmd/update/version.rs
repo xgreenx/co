@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use clap::Args;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::{
-    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, PullRequestRef, Refusal, Replace as _, Sha,
-    ShortSha as _, System, SystemClock,
+    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, ORIGIN_MAIN, PullRequestRef, Refusal,
+    Replace as _, Sha, ShortSha as _, System, SystemClock,
 };
 use co_github::Commit;
 use co_messages::queue::QueueCheck;
@@ -423,6 +423,10 @@ impl Way<'_> {
         there
             .git(&["checkout", "--quiet", "--detach", next.on.as_str()])
             .at(Stage::Pin)?;
+        // The clone took the main checkout's own branch for origin's main, and that one may be behind.
+        there
+            .git(&["update-ref", ORIGIN_MAIN, next.on.as_str()])
+            .at(Stage::Pin)?;
         fs::create_dir_all(&bin).at(Stage::Pin)?;
         let laid = bin.join(CURRENT);
         match &next.made {
@@ -637,7 +641,30 @@ impl Way<'_> {
             env.0.insert(name.into(), value.clone());
         }
         let run = Command::new(command.iter().cloned(), TRIED).cwd(folder).env(env);
-        Ok(System::default().run(&run).and_then(Done::checked)?)
+        let done = System::default().run(&run)?;
+        if done.succeeded() {
+            return Ok(done);
+        }
+        // A script says why it fails on either output.
+        let said = format!("{}\n{}", String::from_utf8_lossy(&done.stdout), done.said());
+        let ended = done
+            .code
+            .map_or("ended by a signal".to_owned(), |code| format!("exited {code}"));
+        Err(Refusal::new(format!("{} {ended}: {}", done.program, Tail(&said))))
+    }
+}
+
+/// The last lines of what a command said.
+pub(crate) struct Tail<'a>(pub(crate) &'a str);
+
+impl Tail<'_> {
+    const LINES: usize = 20;
+}
+
+impl fmt::Display for Tail<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let lines: Vec<&str> = self.0.lines().filter(|line| !line.trim().is_empty()).collect();
+        f.write_str(&lines[lines.len().saturating_sub(Self::LINES)..].join("\n"))
     }
 }
 

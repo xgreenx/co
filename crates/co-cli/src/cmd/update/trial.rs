@@ -18,6 +18,7 @@ use co_store::roster::{self, Change};
 use jiff::Timestamp;
 use rustix::process::{Pid, Signal, kill_process};
 
+use super::version::Tail;
 use crate::unwound::Unwound;
 
 /// Its folder under the home folder: short, for the address of the daemon's socket lies below it.
@@ -30,6 +31,10 @@ const CALL: Duration = Duration::from_secs(120);
 const START: Duration = Duration::from_secs(120);
 /// How long either may take to end once told.
 const END: Duration = Duration::from_secs(10);
+
+/// The two that run beside the steps.
+const DAEMON: [&str; 1] = ["daemon"];
+const RINGER: [&str; 2] = ["msg", "ring"];
 
 /// The task that the manager opens first.
 const TASK: &str = "T-0001";
@@ -62,7 +67,7 @@ impl Tries for Trial {
         place.lay().map_err(at)?;
         place
             .steps()
-            .map_err(|why| Refusal::new(format!("{why}\nits folder stays: {}", folder.display())))?;
+            .map_err(|why| Refusal::new(format!("{why}\n{}its folder stays: {}", place.logs(), folder.display())))?;
         fs::remove_dir_all(&folder).map_err(at)
     }
 }
@@ -150,6 +155,22 @@ impl Place {
         Ok(())
     }
 
+    /// The last lines of its daemon and its ringer, each line named by its log.
+    fn logs(&self) -> String {
+        let of = |args: &[&str]| {
+            let name = Place::log(args);
+            let text = fs::read(self.folder.join(&name)).unwrap_or_default();
+            let text = Tail(&String::from_utf8_lossy(&text)).to_string();
+            text.lines().map(|line| format!("{name}: {line}\n")).collect::<String>()
+        };
+        [of(&DAEMON), of(&RINGER)].concat()
+    }
+
+    /// The file of the log of `co <args>` in its folder.
+    fn log(args: &[&str]) -> String {
+        format!("{}.log", args.join("-"))
+    }
+
     /// The whole environment of its processes: nothing of the caller's.
     fn env(&self) -> Env {
         let path = format!("{}:{TOOLS}", self.file("bin"));
@@ -206,7 +227,7 @@ impl Place {
     }
 
     fn daemon(&self) -> Result<Running<'_>, Refusal> {
-        let mut daemon = Running::start(self, &["daemon"])?;
+        let mut daemon = Running::start(self, &DAEMON)?;
         daemon.until(&["co daemon: serving on "])?;
         Ok(daemon)
     }
@@ -285,7 +306,7 @@ impl Place {
 
     /// The ringer sees the message of a member that no wake reaches.
     fn ringer(&self) -> Result<(), Refusal> {
-        let mut ringer = Running::start(self, &["msg", "ring"])?;
+        let mut ringer = Running::start(self, &RINGER)?;
         self.asked(Who::Second)?;
         ringer.until(&["no wake reaches this member", Who::Second.name()])
     }
@@ -406,7 +427,7 @@ impl<'a> Running<'a> {
             says: says.clone(),
             name: name.clone(),
         };
-        let mut kept = File::create(place.folder.join(format!("{}.log", args.join("-")))).map_err(failed)?;
+        let mut kept = File::create(place.folder.join(Place::log(args))).map_err(failed)?;
         thread::spawn(move || {
             for line in log
                 .into_iter()
