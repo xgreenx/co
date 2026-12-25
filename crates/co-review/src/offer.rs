@@ -142,9 +142,9 @@ impl Read<'_> {
         Ok(Details {
             task: Some(task),
             step: format!("Ready since {at}."),
-            why: format!("Its checks: {checks}. {pr}"),
+            why: format!("Every review it needs approved it. Its checks: {checks}. {pr}"),
             act: vec!["Press the button.".to_owned()],
-            because: "Every review it needs had approved it by then, and nobody had put it on hold.".to_owned(),
+            because: "Nothing else is missing for the merge, and nobody had put it on hold by then.".to_owned(),
             choices: vec![
                 choice("yes", shown.does().unwrap_or("It merges."))?,
                 choice("no", "It isn't merged and stays as it is. Tell us what to change.")?,
