@@ -113,7 +113,7 @@ impl Stumbles {
                 stumbles,
             };
             if let Err(error) = daemon::ask::<StumbleRoute>(daemon, &stumbled, DEADLINE) {
-                tracing::warn!(%error, "co web: nobody is told that the page stumbled");
+                tracing::warn!(%error, "co web: nobody was told of these faults");
             }
         }
         Ok(Answer::Taken)

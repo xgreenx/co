@@ -119,7 +119,6 @@ fn what_does_not_fit_is_refused_whole() {
         r#"{{"stumbles":[{}]}}"#,
         [r#"{"kind":"picture","times":1}"#; 21].join(",")
     );
-    let long = format!("{PICTURE}{}", " ".repeat(5000));
     let bad = "400 Bad Request";
     let own = headers();
     for (headers, body, status) in [
@@ -144,7 +143,6 @@ fn what_does_not_fit_is_refused_whole() {
         ),
         (&own, r#"{"stumbles":[]}"#.to_owned(), bad),
         (&own, many, bad),
-        (&own, long, bad),
         (&format!("{own}Content-Encoding: gzip\r\n"), PICTURE.to_owned(), bad),
         (&cookie(), PICTURE.to_owned(), "403 Forbidden"),
         (&JSON.to_owned(), PICTURE.to_owned(), "403 Forbidden"),
@@ -154,6 +152,15 @@ fn what_does_not_fit_is_refused_whole() {
         assert_eq!(answer.status, format!("HTTP/1.1 {status}"), "{headers}{body}");
         assert_eq!(answer.body, "", "{body}");
     }
+    // Its body never comes: a server that waits for it gives no answer.
+    let long = format!(
+        "POST /stumble HTTP/1.1\r\n{OWNER}{own}Origin: https://page.test\r\nSec-Fetch-Site: same-origin\r\n\
+         Content-Length: 5000\r\n\r\n"
+    );
+    assert_eq!(
+        installed.page(company.clone()).send(&long).status,
+        format!("HTTP/1.1 {bad}")
+    );
     let elsewhere = format!(
         "POST /stumble HTTP/1.1\r\n{OWNER}{own}Origin: https://stranger.test\r\nSec-Fetch-Site: cross-site\r\n\
          Content-Length: {}\r\n\r\n{PICTURE}",

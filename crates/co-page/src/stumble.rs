@@ -209,7 +209,7 @@ impl fmt::Display for Stumble {
                 times
             }
         };
-        write!(f, ", {times} times")
+        write!(f, " ×{times}")
     }
 }
 
