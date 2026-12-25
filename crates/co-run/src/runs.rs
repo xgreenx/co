@@ -431,6 +431,15 @@ impl Runs {
         Ok(Shut { at, newest, others })
     }
 
+    /// `tried` as one that ended at `at`: a run that was added meanwhile is one of the others.
+    pub(crate) fn refused(&self, tried: Shut, at: At) -> Result<Shut, RunsError> {
+        let ids = self.ids()?;
+        let mut others = tried.others;
+        others.extend(ids.iter().filter(|id| **id > tried.newest));
+        let newest = ids.last().copied().unwrap_or(tried.newest);
+        Ok(Shut { at, newest, others })
+    }
+
     /// Whether the other machine may answer since that try: a run was added, or one of the others ended there.
     pub(crate) fn answers(&self, shut: &Shut) -> Result<bool, RunsError> {
         let newer = self.ids()?.last().is_some_and(|last| *last > shut.newest);

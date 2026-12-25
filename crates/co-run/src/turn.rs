@@ -15,7 +15,7 @@ use rustix::process::{Signal, getpgrp, kill_process_group};
 use signal_hook::consts::SIGTERM;
 use signal_hook::iterator::Signals;
 
-use crate::entry::{End, Entry, Shut};
+use crate::entry::{End, Entry};
 use crate::lanes::{Lane, Places};
 use crate::runs::{GRACE, Runs, RunsError, Standing};
 use crate::tree::Files;
@@ -188,7 +188,7 @@ impl Turn {
     pub fn run(mut self, script: Option<PathBuf>, clock: &impl Clock) -> Result<Option<Turn>, TurnError> {
         let away = self.lane() == Lane::Away;
         // Looked up before the script asks: what ends there meanwhile is news already.
-        let shut = match away && self.entry.what.server.is_some() {
+        let tried = match away && self.entry.what.server.is_some() {
             true => Some(self.runs.shut(self.entry.id, clock.now().into())?),
             false => None,
         };
@@ -200,12 +200,13 @@ impl Turn {
             self.command(script)
         };
         match end {
-            End::Refused if shut.is_some() => {
-                let at = clock.now().into();
-                self.entry.shut = shut.map(|shut| Shut { at, ..shut });
+            End::Refused if let Some(tried) = tried => {
+                self.entry.shut = Some(self.runs.refused(tried, clock.now().into())?);
                 return self.anew().map(Some);
             }
-            End::Refused | End::Unstarted(_) if away && shut.is_none() => return self.back().map(Some),
+            End::Refused | End::Unstarted(_) if away && self.entry.what.server.is_none() => {
+                return self.back().map(Some);
+            }
             _ => {}
         }
         let forced = matches!(end, End::Over(_)) && !self.cut();
