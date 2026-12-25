@@ -111,8 +111,9 @@ pub(crate) enum FetchError {
         /// The one the pin holds.
         pinned: String,
     },
-    /// GitHub showed no signed record that this repository's release built the file of the pinned commit.
-    #[error("no signed record says that {WORKFLOW} built the program of {commit}: {why}")]
+    /// GitHub did not prove by a signed record that [`WORKFLOW`] built the file of the pinned commit: it has none, one of
+    /// something else, or gave no answer.
+    #[error("GitHub did not prove that {WORKFLOW} built the program of {commit}: {why}")]
     Unsigned {
         /// The pinned commit.
         commit: Commit,

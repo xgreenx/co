@@ -28,7 +28,8 @@ pub enum Step {
     Fetch,
     /// The program GitHub built has another checksum than the pin holds, fetched twice.
     Checksum,
-    /// GitHub showed no signed record of what built the program.
+    /// GitHub did not prove by a signed record what built the program: it has none, one of something else, or gave no
+    /// answer.
     Record,
     /// The disk has under the free space a build needs.
     Disk,
@@ -88,8 +89,9 @@ impl fmt::Display for Failed {
             ),
             Step::Record => write!(
                 f,
-                "co update: GitHub shows no signed record of what built the program fetched for {tree}, so it was not \
-                 installed and never ran"
+                "co update: GitHub did not prove what built the program fetched for {tree}, so it was not installed and \
+                 never ran: it has no signed record of it, one of something else, or gave no answer, as the log says; \
+                 the next update tries again"
             ),
             Step::Checksum => write!(
                 f,
