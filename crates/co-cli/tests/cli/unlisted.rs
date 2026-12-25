@@ -1,0 +1,127 @@
+//! The stop hook's look at what a reply asks of the owner, with an `sh` script standing in for the judge's claude and a
+//! scripted daemon for the owner's list.
+
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::fs;
+
+use crate::msg::Scripted;
+use co_cli::cmd::hook::lines::Lines;
+use co_cli::cmd::hook::unlisted::{FILE, Outcome, Unjudged, Unlisted, Went};
+use co_core::{Build, Env, Home, MANAGER};
+use co_fixtures::Program;
+use co_messages::awaited::Item;
+use tempfile::TempDir;
+
+/// The conversation the replies end the turns of.
+const CONVERSATION: &str = "0f1e2d3c-1111-4222-8333-444455556666";
+/// What the reply asks of the owner.
+const ASKED: &str = "Which of the two should deliver, the mill or the farm?";
+
+/// A member's home, and a build folder that says whose turns are held.
+struct Desk {
+    root: TempDir,
+}
+
+impl Desk {
+    /// The desk of a member of `role`, where managers are held.
+    fn of(role: &str) -> Result<Desk, Box<dyn Error>> {
+        let root = tempfile::tempdir()?;
+        fs::write(root.path().join(FILE), format!("holds = [\"{MANAGER}\"]\n"))?;
+        root.path()
+            .join("claude")
+            .script("#!/bin/sh\ncat > \"$HOME/stdin\"\ncat \"$HOME/printed\"\n")?;
+        let desk = Desk { root };
+        Lines::of(&desk.home()).renew(CONVERSATION, Some(role))?;
+        Ok(desk)
+    }
+
+    fn home(&self) -> Home {
+        Home::at(self.root.path())
+    }
+
+    fn unlisted(&self, reply: &str) -> Result<Option<Unlisted>, Box<dyn Error>> {
+        let build = Build::at(self.root.path());
+        Ok(Unlisted::of(
+            &build,
+            self.home(),
+            CONVERSATION.parse()?,
+            reply.to_owned(),
+        )?)
+    }
+
+    /// How a turn that ends with `reply` goes where the judge prints `answer`.
+    fn ends(&self, reply: &str, answer: &str) -> Result<Outcome, Box<dyn Error>> {
+        let printed = format!(r#"{{"type":"result","is_error":false,"result":"{answer}","total_cost_usd":0.01}}"#);
+        fs::write(self.root.path().join("printed"), printed)?;
+        Ok(self.judged(reply)??)
+    }
+
+    fn judged(&self, reply: &str) -> Result<Result<Outcome, Unjudged>, Box<dyn Error>> {
+        let daemon = Scripted::new().then(&Vec::<Item>::new());
+        let path = format!("{}:/bin:/usr/bin", self.root.path().display());
+        let env = Env(BTreeMap::from([
+            ("HOME".into(), self.root.path().into()),
+            ("PATH".into(), path.into()),
+        ]));
+        let unlisted = self.unlisted(reply)?.ok_or("a manager is held")?;
+        Ok(unlisted.judged(&daemon, &env, &self.root.path().join("room")))
+    }
+}
+
+/// Break: forget what the turn was held on; the judge reads "Noted." alone and the question is lost.
+#[test]
+fn a_question_holds_the_turn_until_the_list_covers_it_and_a_short_reply_does_not_end_it() -> Result<(), Box<dyn Error>>
+{
+    let desk = Desk::of(MANAGER)?;
+    let ask = format!("ASK: {ASKED}");
+
+    let held = desk.ends(&format!("The page is live. {ASKED}"), &ask)?;
+    assert_eq!((held.went, held.sentences), (Went::Held, vec![ASKED.to_owned()]));
+
+    let still = desk.ends("Noted.", &ask)?;
+    assert_eq!((still.went, still.sentences), (Went::Held, vec![ASKED.to_owned()]));
+    let read = fs::read_to_string(desk.root.path().join("stdin"))?;
+    assert!(read.contains(&format!("<reply>\n{ASKED}\nNoted.\n</reply>")), "{read}");
+
+    let ended = desk.ends("It stands on your list as 12.", "NONE")?;
+    assert_eq!((ended.went, ended.sentences), (Went::Ended, Vec::new()));
+    Ok(())
+}
+
+/// A wrong stop never traps the turn. Break: judge the same reply again.
+#[test]
+fn the_same_reply_again_ends_the_turn_and_asks_no_judge() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::of(MANAGER)?;
+    let ask = format!("ASK: {ASKED}");
+    assert_eq!(desk.ends(ASKED, &ask)?.went, Went::Held);
+
+    let again = desk.ends(ASKED, &ask)?;
+    assert_eq!((again.went, again.spent), (Went::Repeated, None));
+
+    let next = desk.ends("All is done.", "NONE")?;
+    assert_eq!(next.went, Went::Ended);
+    let read = fs::read_to_string(desk.root.path().join("stdin"))?;
+    assert!(!read.contains(ASKED), "{read}");
+    Ok(())
+}
+
+#[test]
+fn a_judge_that_fails_holds_nobody() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::of(MANAGER)?;
+    fs::write(desk.root.path().join("printed"), "no result")?;
+
+    assert!(matches!(desk.judged(ASKED)?, Err(Unjudged::Judge(_))));
+    Ok(())
+}
+
+/// Break: hold every role.
+#[test]
+fn only_a_role_the_table_names_is_held() -> Result<(), Box<dyn Error>> {
+    assert!(Desk::of(MANAGER)?.unlisted(ASKED)?.is_some());
+    assert!(Desk::of("developer")?.unlisted(ASKED)?.is_none());
+    let desk = Desk::of(MANAGER)?;
+    fs::remove_file(desk.root.path().join(FILE))?;
+    assert!(desk.unlisted(ASKED)?.is_none());
+    Ok(())
+}

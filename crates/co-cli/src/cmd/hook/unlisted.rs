@@ -4,12 +4,12 @@
 use std::fmt;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use co_core::daemon::{Daemon, Unanswered, ask};
-use co_core::{Build, ConfigError, Home, Refusal, System};
+use co_core::{Build, ConfigError, Env, Home, Refusal, System};
 use co_messages::awaited::{Item, ListRoute};
-use co_staff::agent::AgentError;
+use co_staff::agent::{AgentError, Spent};
 use co_staff::judge::{Judged, Verdict};
 use co_sys::{OwnFolder as _, PlainFile as _};
 use jiff::Timestamp;
@@ -30,6 +30,20 @@ pub const FILE: &str = "asks.toml";
 pub struct AsksToml {
     /// The roles whose turn is held until what they ask of the owner stands on the owner's list.
     holds: Vec<String>,
+}
+
+impl Unjudged {
+    /// What the judge spent before it failed; none where it did not run or printed no result.
+    fn spent(&self) -> Option<&Spent> {
+        match self {
+            Unjudged::Judge(error) => error.spent(),
+            Unjudged::Table(_)
+            | Unjudged::Refused(_)
+            | Unjudged::Held(_)
+            | Unjudged::List(_)
+            | Unjudged::Room { .. } => None,
+        }
+    }
 }
 
 impl AsksToml {
@@ -114,16 +128,27 @@ pub struct JudgedReply {
 }
 
 /// A reply whose turn may be held.
-pub(crate) struct Unlisted {
+pub struct Unlisted {
     lines: Lines,
     conversation: Conversation,
     reply: String,
     home: Home,
 }
 
+/// What a judged reply comes to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outcome {
+    /// How its turn goes.
+    pub went: Went,
+    /// The sentences that stand on no item.
+    pub sentences: Vec<String>,
+    /// What the judge spent; none where it was not asked.
+    pub spent: Option<Spent>,
+}
+
 impl Unlisted {
     /// `reply`, the last words of `conversation`'s turn, where `build` holds its member's role; none elsewhere.
-    pub(crate) fn of(
+    pub fn of(
         build: &Build,
         home: Home,
         conversation: Conversation,
@@ -141,49 +166,60 @@ impl Unlisted {
 
     /// What the turn goes on with; none when it ends. A failure ends it, with its line in the log.
     pub(crate) fn asked(&self, ctx: &Context<'_>, daemon: &dyn Daemon) -> Option<String> {
-        let judged = self.judged(ctx, daemon);
-        let (line, sentences) = match judged {
-            Ok((went, sentences, usd)) => (self.line(ctx, went, sentences.len(), usd), sentences),
+        let outcome = ctx
+            .company
+            .state_dir()
+            .map_err(Unjudged::from)
+            .and_then(|state| self.judged(daemon, ctx.company.env(), &state.join(ROOM)));
+        let (went, sentences, spent) = match &outcome {
+            Ok(outcome) => (outcome.went, outcome.sentences.as_slice(), outcome.spent.as_ref()),
             Err(error) => {
                 tracing::warn!(%error, "co hook stop: the reply was not judged");
-                let usd = match &error {
-                    Unjudged::Judge(error) => error.spent().map_or(0.0, |spent| spent.tokens.usd),
-                    _ => 0.0,
-                };
-                (self.line(ctx, Went::Failed, 0, usd), Vec::new())
+                (Went::Failed, [].as_slice(), error.spent())
             }
         };
-        let held = line.went == Went::Held;
+        if let Some(Err(error)) = spent.map(|spent| ctx.company.add_job(&spent.job(ctx.company.now()))) {
+            tracing::warn!(%error, "co hook stop: `co usage` does not count this judge");
+        }
+        let line = JudgedReply {
+            at: ctx.company.now(),
+            went,
+            sentences: sentences.len(),
+            usd: spent.map_or(0.0, |spent| spent.tokens.usd),
+        };
         if let Err(error) = self.log(ctx, &line) {
             tracing::warn!(%error, "co hook stop: the judged reply is not in the log");
         }
-        held.then(|| Open(&sentences).to_string())
+        (went == Went::Held).then(|| Open(sentences).to_string())
     }
 
-    fn judged(&self, ctx: &Context<'_>, daemon: &dyn Daemon) -> Result<(Went, Vec<String>, f64), Unjudged> {
+    /// The judge's word on the reply and on what the turn was held on before, against the list `daemon` holds. The
+    /// judge runs in the folder `room` for the caller whose environment is `parent`. The same reply again ends the turn
+    /// unjudged, so no reply holds it twice.
+    pub fn judged(&self, daemon: &dyn Daemon, parent: &Env, room: &Path) -> Result<Outcome, Unjudged> {
         let before = self.lines.held_on(&self.conversation)?;
         let mut mark = DefaultHasher::new();
         self.reply.hash(&mut mark);
         let reply = mark.finish();
         if before.reply == reply {
-            self.lines.hold_on(
-                &self.conversation,
-                &HeldOn {
-                    reply,
-                    sentences: Vec::new(),
-                },
-            )?;
-            let went = match before.sentences.is_empty() {
-                true => Went::Ended,
-                false => Went::Repeated,
+            let nothing = HeldOn {
+                reply,
+                sentences: Vec::new(),
             };
-            return Ok((went, before.sentences, 0.0));
+            self.lines.hold_on(&self.conversation, &nothing)?;
+            return Ok(Outcome {
+                went: match before.sentences.is_empty() {
+                    true => Went::Ended,
+                    false => Went::Repeated,
+                },
+                sentences: before.sentences,
+                spent: None,
+            });
         }
         let items: Vec<Item> = ask::<ListRoute>(daemon, &(), DEADLINE).map_err(Unjudged::List)?;
         let open: Vec<(u32, &str)> = items.iter().map(|item| (item.n, item.what.as_str())).collect();
-        let room = ctx.company.state_dir()?.join(ROOM);
         room.make_own().map_err(|source| Unjudged::Room {
-            path: room.clone(),
+            path: room.to_owned(),
             source,
         })?;
         let whole = before.sentences.iter().map(String::as_str).chain([self.reply.as_str()]);
@@ -191,27 +227,20 @@ impl Unlisted {
             reply: &whole.collect::<Vec<_>>().join("\n"),
             open: &open,
         };
-        let Verdict { asked, spent } = judged.verdict(&System::default(), &self.home, ctx.company.env(), &room)?;
-        ctx.company.add_job(&spent.job(ctx.company.now()))?;
+        let Verdict { asked, spent } = judged.verdict(&System::default(), &self.home, parent, room)?;
         let held = HeldOn {
             reply,
             sentences: asked,
         };
         self.lines.hold_on(&self.conversation, &held)?;
-        let went = match held.sentences.is_empty() {
-            true => Went::Ended,
-            false => Went::Held,
-        };
-        Ok((went, held.sentences, spent.tokens.usd))
-    }
-
-    fn line(&self, ctx: &Context<'_>, went: Went, sentences: usize, usd: f64) -> JudgedReply {
-        JudgedReply {
-            at: ctx.company.now(),
-            went,
-            sentences,
-            usd,
-        }
+        Ok(Outcome {
+            went: match held.sentences.is_empty() {
+                true => Went::Ended,
+                false => Went::Held,
+            },
+            sentences: held.sentences,
+            spent: Some(spent),
+        })
     }
 
     fn log(&self, ctx: &Context<'_>, line: &JudgedReply) -> Result<(), Refusal> {
