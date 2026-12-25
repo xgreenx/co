@@ -31,7 +31,9 @@ use co_store::roster::FOLDER;
 use co_store::task::{Carries, Judge, KeptFiles, NoCarry, NoReviews, Said};
 use co_watch::conflicts::{Conflict, ConflictsTold, Request};
 use co_watch::duty::Records;
-use co_watch::next::{Halted, Move, Next, NextError, NextRoute, Nexts, Reads, Unbuilt, Unknown, Unread, Unsaid};
+use co_watch::next::{
+    Halted, Move, Next, NextError, NextRoute, Nexts, Reads, Unbuilt, Unconfirmed, Unknown, Unread, Unsaid,
+};
 use tempfile::TempDir;
 
 /// The head a merge of main made on top of [`HEAD`].
@@ -286,6 +288,12 @@ fn every() -> Next {
             id: "P-0007".parse().expect("a decision"),
             settles: "Pictures open in place".to_owned(),
         }],
+        unconfirmed: vec![Unconfirmed {
+            task: "T-0071".to_owned(),
+            id: "P-0008".parse().expect("a decision"),
+            settles: "Be brief".to_owned(),
+            by: Some("lead-1".to_owned()),
+        }],
         unread: vec![
             Unread {
                 task: "T-0071".to_owned(),
@@ -330,6 +338,8 @@ fn the_report_prints_a_line_each() {
          learned: T-0073: say what you learned (co memory learned T-0073 <N-… or nothing>)\n\
          what to build: T-0071: P-0007: Pictures open in place: co decision work P-0007 --feature <none or names>, \
          or --features <file>\n\
+         confirm: T-0071: P-0008: Be brief: said to ask for nothing by lead-1; co decision confirm P-0008, or co \
+         decision work P-0008 --features <file>\n\
          nobody builds: T-0071: Talk, Files: give each a row that names it\n\
          held: T-0071: dev-4 holds https://github.com/o/r/pull/6 since 2026-12-17T10:00:00+00:00: it drops a store\n\
          CI red: https://github.com/o/r/pull/9\n\
@@ -366,6 +376,7 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
         held: Vec::new(),
         unbuilt: Vec::new(),
         unsaid: Vec::new(),
+        unconfirmed: Vec::new(),
         red: Vec::new(),
         unread: Vec::new(),
         taken: Vec::new(),
@@ -438,7 +449,8 @@ fn a_head_that_only_merged_main_shows_no_review_move() {
     assert_eq!(uncarried.moves.len(), 1, "{uncarried}");
 }
 
-/// Breaks: show them to every member, or count a feature that an open row names or a decision that says what it asks.
+/// Breaks: show them to every member, count a feature that an open row names or a decision that says what it asks, or
+/// leave out the manager's "nothing" that waits for the lead to confirm it.
 #[test]
 fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
     let desk = Desk::open();
@@ -472,8 +484,16 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
         id: "P-0001".parse().expect("a decision"),
         settles: "Pictures open".to_owned(),
     };
+    let unconfirmed = Unconfirmed {
+        task: desk.task.clone(),
+        id: "P-0002".parse().expect("a decision"),
+        settles: "Pictures open".to_owned(),
+        by: None,
+    };
     assert_eq!((lead.unbuilt, lead.unsaid), (vec![unbuilt], vec![unsaid]));
+    assert_eq!(lead.unconfirmed, [unconfirmed]);
     assert_eq!((other.unbuilt, other.unsaid), (Vec::new(), Vec::new()));
+    assert_eq!(other.unconfirmed, []);
 }
 
 /// CI red at the head of a move's PR shows; passed at the head, and a red of jobs GitHub never started for the

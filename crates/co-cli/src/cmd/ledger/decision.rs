@@ -3,6 +3,7 @@
 //! touches.
 
 mod asked;
+mod confirm;
 mod flags;
 mod listed;
 mod show;
@@ -34,6 +35,7 @@ use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
 
 pub use asked::Asked;
+pub use confirm::DecisionConfirm;
 pub use flags::{FlagError, ForRows, ReachFlags, Replaces, Until, Whom};
 pub use listed::DecisionList;
 pub use show::DecisionShow;
@@ -54,6 +56,9 @@ pub enum DecisionCommand {
     Fix(DecisionFix),
     /// Manager or the task's lead: say what a recorded decision asks to be built; the last word counts.
     Work(DecisionWork),
+    /// The second person, the task's lead for a manager's word or a manager for the lead's: confirm that a decision
+    /// asks for nothing to be built.
+    Confirm(DecisionConfirm),
     /// Manager: say for whom recorded decisions hold and what ends them; the last word counts.
     Sort(DecisionSort),
     /// Manager: end a decision whose event happened, or that fell away.
@@ -585,8 +590,8 @@ impl Recorded {
         let outgoing = Outgoing {
             address: lead.to_owned(),
             text: format!(
-                "{id} is recorded as asking for nothing to be built: {settles}. If it does: `co decision work {id} \
-                 --features <file>`"
+                "{id} is recorded as asking for nothing to be built: {settles}. Confirm it: `co decision confirm {id}`. \
+                 Where it asks for something: `co decision work {id} --features <file>`"
             ),
             kind: Kind::Notice,
             no_deadline: false,
