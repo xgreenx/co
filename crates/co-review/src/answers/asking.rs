@@ -28,6 +28,8 @@ mod early;
 mod pick;
 mod reviewing;
 
+pub use early::AskedTask;
+
 /// A pull request at the head its change is asked about, on the task that links it.
 #[derive(Clone, Copy, Debug)]
 pub struct AskedAt<'a> {
