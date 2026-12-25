@@ -56,6 +56,10 @@ impl Acting for Ready {
     fn seen(&self, _: &Act, _: &Before, _: Option<&str>) -> Seen {
         unreachable!("nobody presses")
     }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<Seen> {
+        None
+    }
 }
 
 impl Secrets for Ready {

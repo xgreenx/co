@@ -664,6 +664,10 @@ impl Acting for FakeGitHub {
             },
         }
     }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<Seen> {
+        None
+    }
 }
 
 impl GitHub for FakeGitHub {

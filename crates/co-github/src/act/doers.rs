@@ -188,7 +188,36 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         on.before(self.github, self.again, empty)
     }
 
+    /// A start that did nothing waits where what stopped it can pass.
     fn start(&self, act: &Act, doer: &Doer, before: &Before) -> Seen {
+        match self.started(act, doer, before) {
+            seen @ Seen::NotDone { .. } => self.waits(act, before).unwrap_or(seen),
+            seen => seen,
+        }
+    }
+
+    fn waits(&self, act: &Act, before: &Before) -> Option<Seen> {
+        let (on, why) = act.on_github()?.waits(self.github, before)?;
+        Some(Seen::Waits { on, why })
+    }
+
+    fn seen(&self, act: &Act, before: &Before, link: Option<&str>) -> Seen {
+        let Some(on) = act.on_github() else {
+            return Seen::Unknown {
+                why: ActError::NoStart.to_string(),
+                until: None,
+            };
+        };
+        match on.stood(self.github, before, link) {
+            Ok(stood) => self.told(stood, before),
+            Err(e) => self.unread(&e),
+        }
+    }
+}
+
+impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
+    /// Has `doer` start `act` once, then reads what became of it.
+    fn started(&self, act: &Act, doer: &Doer, before: &Before) -> Seen {
         let not_done = |why: String| Seen::NotDone { why };
         let Some(on) = act.on_github() else {
             return not_done(ActError::NoStart.to_string());
@@ -225,19 +254,6 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
             // The run is there, though GitHub didn't say how it stands.
             (Err(_), Ended::Took { link: Some(link) }) => Seen::Runs { link, waits: false },
             (Err(e), _) => self.unread(&e),
-        }
-    }
-
-    fn seen(&self, act: &Act, before: &Before, link: Option<&str>) -> Seen {
-        let Some(on) = act.on_github() else {
-            return Seen::Unknown {
-                why: ActError::NoStart.to_string(),
-                until: None,
-            };
-        };
-        match on.stood(self.github, before, link) {
-            Ok(stood) => self.told(stood, before),
-            Err(e) => self.unread(&e),
         }
     }
 }

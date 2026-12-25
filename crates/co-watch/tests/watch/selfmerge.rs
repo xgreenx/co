@@ -114,6 +114,10 @@ impl Acting for Merges {
     fn seen(&self, _: &Act, _: &Before, _: Option<&str>) -> Seen {
         self.world().seen.clone()
     }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<Seen> {
+        None
+    }
 }
 
 fn before(draft: bool) -> Before {

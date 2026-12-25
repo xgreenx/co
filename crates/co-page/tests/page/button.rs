@@ -103,6 +103,10 @@ impl Acting for Nobody {
     fn seen(&self, _: &Act, _: &Before, _: Option<&str>) -> Seen {
         panic!("nobody presses")
     }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<Seen> {
+        None
+    }
 }
 
 impl Staff for Nobody {

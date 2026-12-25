@@ -12,7 +12,7 @@ use co_core::{Approvals, At, Build, Config, Doer, Repo};
 use co_fixtures::Program;
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, Gh, MergeMethod, Programs, Seen};
+use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, Gh, MergeMethod, Programs, Seen, WaitsOn};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -266,9 +266,65 @@ fn the_owners_press_asks_github_past_a_rule() {
             );
         }
     }
-    let script = ScriptedGh::new(&[mergeable("dirty")]);
-    let refused = Company::new(script.gh()).doers().before(&act, &owner, true);
-    assert!(matches!(refused, Err(ActError::Stands(_))), "{refused:?}");
+}
+
+/// A conflict, a rule that binds the owner's account too, and a GitHub that hasn't worked it out all pass. Breaks, each in
+/// turn: end the press there, and the owner has to press again; let the merge that nobody pressed wait too; go on waiting
+/// once it merges, for another commit or a closed request.
+#[test]
+fn the_owners_press_waits_for_what_can_pass() {
+    let (act, owner) = (merge(), doer("owner"));
+    for (state, for_what) in [
+        ("dirty", WaitsOn::Conflict),
+        ("unknown", WaitsOn::Github),
+        ("blocked", WaitsOn::Rule),
+        ("behind", WaitsOn::Rule),
+    ] {
+        let held = || mergeable(state);
+        let refusal = Answer::failed("gh: Repository rule violations found (HTTP 405)");
+        let answers = match for_what {
+            WaitsOn::Rule => vec![held(), held(), held(), refusal, held(), held()],
+            WaitsOn::Conflict | WaitsOn::Github => vec![held()],
+        };
+        let script = ScriptedGh::new(&answers);
+        let company = Company::new(script.gh());
+        let before = company.doers().before(&act, &owner, true).expect("the press is taken");
+        let seen = company.doers().start(&act, &owner, &before);
+        assert!(
+            matches!(seen, Seen::Waits { on, .. } if on == for_what),
+            "{state}: {seen:?}"
+        );
+        assert_eq!(script.writes(), usize::from(for_what == WaitsOn::Rule), "{state}");
+
+        let script = ScriptedGh::new(&[held()]);
+        let company = Company::new(script.gh());
+        let nobodys = company.doers().before(&act, &owner, false);
+        assert!(matches!(nobodys, Err(ActError::Stands(_))), "{state}: {nobodys:?}");
+    }
+    let pressed = Before {
+        pressed: true,
+        ..before(&OWNER_LOGIN)
+    };
+    let other = pull(&"b".repeat(40), "main", None);
+    let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
+    for (why, answer) in [("it merges", open()), ("another commit", other), ("it merged", merged)] {
+        let script = ScriptedGh::new(&[answer]);
+        let company = Company::new(script.gh());
+        assert_eq!(company.doers().waits(&act, &pressed), None, "{why}");
+    }
+    let script = ScriptedGh::new(&[Answer::failed("gh: Bad gateway (HTTP 502)")]);
+    let company = Company::new(script.gh());
+    let silent = company.doers().waits(&act, &pressed);
+    assert!(
+        matches!(
+            silent,
+            Some(Seen::Waits {
+                on: WaitsOn::Github,
+                ..
+            })
+        ),
+        "{silent:?}"
+    );
 }
 
 /// Break: refuse a draft, and the owner's press on one does nothing; or merge it as it stands, which GitHub refuses.

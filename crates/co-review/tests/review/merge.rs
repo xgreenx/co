@@ -131,6 +131,10 @@ impl Acting for Answers {
             .pop_front()
             .expect("one look more than the test gave")
     }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<Seen> {
+        None
+    }
 }
 
 /// Holds PR 9 while its doer takes the last look at it.
@@ -158,6 +162,10 @@ impl Acting for HeldAtTheLook<'_> {
 
     fn seen(&self, act: &Act, _: &Before, _: Option<&str>) -> Seen {
         panic!("a held PR was looked for: {act:?}")
+    }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<Seen> {
+        None
     }
 }
 

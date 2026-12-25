@@ -151,6 +151,8 @@ pub(crate) struct World {
     starts: Mutex<Vec<Seen>>,
     reads: Mutex<Vec<Seen>>,
     started: Mutex<Vec<(Act, bool)>>,
+    /// What still holds back a press that waits.
+    waits: Mutex<Option<Seen>>,
     room: Mutex<Option<Arc<Room>>>,
 }
 
@@ -202,6 +204,10 @@ impl Acting for World {
 
     fn seen(&self, _: &Act, _: &Before, _: Option<&str>) -> Seen {
         self.reads.lock().expect("the answers").remove(0)
+    }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<Seen> {
+        self.waits.lock().expect("what holds it back").clone()
     }
 }
 

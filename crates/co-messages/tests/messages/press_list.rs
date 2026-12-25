@@ -178,6 +178,10 @@ impl Acting for World {
             .cloned()
             .unwrap_or_else(|| not_done("It is open."))
     }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<Seen> {
+        None
+    }
 }
 
 /// A company whose owner's list holds the items 1 to 4, each with a button.

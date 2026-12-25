@@ -84,4 +84,8 @@ impl Acting for CompanyDoers {
     fn seen(&self, act: &Act, before: &Before, link: Option<&str>) -> Seen {
         self.doers().seen(act, before, link)
     }
+
+    fn waits(&self, act: &Act, before: &Before) -> Option<Seen> {
+        self.doers().waits(act, before)
+    }
 }
