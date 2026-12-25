@@ -145,13 +145,15 @@ impl CalledSends {
         let positions = Turn::positions(slice::from_ref(&seat.group));
         Ok(Some(Refusal::new(match &seat.call {
             Standing::Called { name, since } => {
-                let id = to.iter().find_map(|member| {
+                let id = seat.readers.iter().find_map(|member| {
                     self.sending.room.read(|mailroom| {
                         let asked = mailroom.inbox(member).review_asked(&pr, &followed.author);
                         asked.map(|sent| sent.id)
                     })
                 });
-                let about = id.map_or_else(String::new, |id| format!(" A question about it goes with `--re {id}`."));
+                let about = id.map_or_else(String::new, |id| {
+                    format!(" A question about it: `co msg send {name} --re {id}`.")
+                });
                 format!("`co` called {name} for the {positions} seat of {pr} at {since}: ask nobody by hand.{about}")
             }
             Standing::Waits => format!(

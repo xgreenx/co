@@ -181,7 +181,7 @@ impl Open {
                 let same = looked.vacant.get(pr).is_some_and(|(then, ..)| *then == events);
                 open.push(Open {
                     pr: pr.clone(),
-                    task: task.id.to_string(),
+                    task: task.id.clone(),
                     title: task.title.clone(),
                     rows: task.rows_of(pr).to_vec(),
                     author: author.to_owned(),
@@ -212,7 +212,6 @@ struct Round<'a> {
 /// Whom a seat is called for.
 struct Reader {
     to: String,
-    name: String,
     /// Whether nobody can fill the seat, and `to` is who says what happens with it.
     nobody: bool,
 }
@@ -245,7 +244,7 @@ impl fmt::Display for Words<'_> {
         }
         let again = matches!(&self.vacant.last, Some((last, _)) if *last == self.reader.to);
         let (what, since) = match again {
-            true => ("your review again: its checks passed past your verdict", " --since"),
+            true => ("your review again, at a commit newer than your verdict", " --since"),
             false => ("your review", ""),
         };
         write!(
@@ -471,10 +470,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     /// least loaded member at rest, and with nobody at rest the least loaded one. `busy` hold another seat of the
     /// request, and `given` were called in this pass.
     fn reader(&self, round: &Round<'_>, vacant: &Vacant, busy: &BTreeSet<String>, given: &BTreeSet<String>) -> Reader {
-        let directory = &round.members.directory;
         let reader = |to: &str, nobody: bool| Reader {
             to: to.to_owned(),
-            name: directory.label(to).to_owned(),
             nobody,
         };
         let lead = round.open.lead.as_deref().unwrap_or(MANAGER);
