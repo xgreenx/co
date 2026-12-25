@@ -108,6 +108,21 @@ fn now() -> At {
     NOW.parse().expect("a moment")
 }
 
+/// Break: send each run's end as a message of its own.
+#[test]
+fn the_runs_of_a_member_that_ended_by_one_pass_are_one_message() {
+    let case = Case::new();
+    let places = [case.add(ADA), case.add(ADA)];
+    assert_eq!(case.told(), []);
+    for (place, end) in places.into_iter().zip([End::Passed, End::Failed(Some(101))]) {
+        case.end(place, end);
+    }
+    let [(ada, text)] = case.told().try_into().expect("one message");
+    let each = [case.notice(1, "passed"), case.notice(2, "failed, exit code 101")].concat();
+    let each: Vec<String> = each.into_iter().map(|(_, text)| text).collect();
+    assert_eq!((ada.as_str(), text), ("local_ada", each.join("\n\n")));
+}
+
 /// Break, for the mark: leave it where it stands at a pass.
 #[test]
 fn a_member_hears_once_how_its_run_ended() {

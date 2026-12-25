@@ -258,7 +258,12 @@ impl From<SignInError> for Refusal {
     fn from(error: SignInError) -> Refusal {
         match error {
             SignInError::Door(error) => error.into(),
-            other => Refusal::of(other),
+            other => {
+                if let SignInError::Passkey(error) = &other {
+                    tracing::info!(%error, "co_messages::door: a passkey was not accepted");
+                }
+                Refusal::of(other)
+            }
         }
     }
 }
@@ -270,7 +275,7 @@ pub enum SignInError {
     #[error(transparent)]
     Door(#[from] DoorError),
     /// The passkey does not count.
-    #[error(transparent)]
+    #[error("your passkey wasn't accepted. Try again")]
     Passkey(#[from] PasskeyError),
     /// The proof is not the owner's.
     #[error("that is on no list here")]
@@ -280,7 +285,7 @@ pub enum SignInError {
     Listed(u32),
     /// Nobody opened the page for new proofs, or the browser came over the internet.
     #[error(
-        "new proofs are taken only for ten minutes after a {} opened the page for them, and never over the internet",
+        "to add a way to sign in, ask the {} first. It then works for ten minutes, and not over the internet",
         called(MANAGER)
     )]
     NotJoining,

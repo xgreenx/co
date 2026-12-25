@@ -1,0 +1,1 @@
+- **A member set to off keeps no row.** Its rows are free again at the next pass, within the hour, as those of a member who left. One that stands a day at a question in its window keeps them, and the lead of each one's task hears it once.

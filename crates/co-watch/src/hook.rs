@@ -9,6 +9,7 @@ mod arrivals;
 mod counts;
 mod delivery;
 mod left;
+mod linked;
 mod listener;
 mod logged;
 mod notices;
@@ -26,8 +27,8 @@ pub use arrivals::{Arrivals, Misses};
 pub use delivery::{Delivery, Kind, NotADelivery, Unwatched};
 pub use listener::{BODIES, BODY_MAX, CONNECTIONS, Deadlines, Listener, PORT};
 pub use notices::{
-    Full, GitHubPorts, GitHubSettlements, Ledgers, Notices, Notify, RoomNotices, Settles, TaskSettles, Unlinked,
-    WorkerReads,
+    Approves, Full, GitHubPorts, GitHubSettlements, Ledgers, Notices, Notify, RoomNotices, Settles, TaskSettles,
+    Unlinked, WorkerReads,
 };
 pub use reach::{Reach, Wakeable};
 pub use refused::Status;

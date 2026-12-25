@@ -1,10 +1,12 @@
 //! `daemon`: the server that answers co's requests on the company store's socket, one handler per route.
 
+pub mod closedplaces;
 pub mod deciding;
 mod givesback;
 pub mod hearing;
 pub mod managers;
 pub mod now;
+pub mod own_runs;
 pub mod parts;
 pub mod pieces;
 pub mod present;
@@ -65,6 +67,7 @@ use co_sys::ThisThread;
 use co_usage::{Places, Tally};
 use co_watch::alertwatch::{DailyLine, Kubectl, SiteAlerts};
 use co_watch::approved::Approved;
+use co_watch::authorless::Authorless;
 use co_watch::checks::Checks;
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
@@ -109,10 +112,11 @@ use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
 use super::slack::released::ReleasedTasks;
 use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
+use closedplaces::ClosedPlaces;
 use hearing::StoreHearing;
 use now::Now;
 use parts::Parts;
-use present::Present;
+use present::{AtLimits, Present};
 use pressing::Tended;
 use routes::{Followed, Routes};
 use spent::TallySpending;
@@ -973,6 +977,13 @@ impl Daemon {
         };
         running.start(&duties, approved).map_err(started)?;
         running.start(&duties, DrillWatch::of(&self.home)).map_err(started)?;
+        let closed = ClosedPlaces {
+            main: self.main.clone(),
+            home: self.home.clone(),
+            state: self.home.state_dir(&self.id),
+            walk: None,
+        };
+        running.start(&duties, closed).map_err(started)?;
         if !deploys.is_empty() {
             let deploys = Deploys {
                 rows: deploys,
@@ -1009,7 +1020,10 @@ impl Daemon {
         let rowfree = Rowfree {
             store: Arc::clone(self.store.reading()),
             sends: duties.sends.clone(),
-            attendance: Present(self.standings(room, self.limits()?)),
+            attendance: AtLimits {
+                present: Present(self.standings(room, self.limits()?)),
+                machine: Machine::of(self.home.clone(), Arc::clone(&kept), Arc::new(SystemClock)),
+            },
             gives: self.looks(room, &self.github()),
             runs: Queue::home(&self.home).map_err(|error| Refusal::new(format!("co daemon: {error}")))?,
             work: self.home.work(),
@@ -1017,6 +1031,14 @@ impl Daemon {
             co: self.home.co(),
         };
         running.start(&duties, rowfree).map_err(started)?;
+        let authorless = Authorless {
+            staff: Arc::clone(&kept),
+            sends: duties.sends.clone(),
+            limits: self.limits()?,
+            github: self.github(),
+            known: self.known.clone(),
+        };
+        running.start(&duties, authorless).map_err(started)?;
         let leadless = Leadless {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(room),

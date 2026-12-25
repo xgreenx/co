@@ -56,6 +56,11 @@ impl<'r> RowState<'r> {
         }
     }
 
+    /// Whether whoever its owner cell names can begin it now.
+    pub fn ready(&self) -> bool {
+        matches!(self, RowState::Ready(_))
+    }
+
     /// How `row` ended, by its own cells alone; none where it has not.
     pub fn ended(row: &Row) -> Option<RowState<'static>> {
         // Behind `done` the plan often writes how it went, which leaves nothing to do.

@@ -103,6 +103,21 @@ checked_text!(
     SiteError::Header
 );
 
+impl SiteName {
+    /// The name without its port.
+    pub fn name(&self) -> &str {
+        self.0.split_once(':').map_or(&self.0, |(name, _)| name)
+    }
+
+    /// The origin of a page at this host, as a browser names it. Browsers hold plain `http` to a `localhost` name as safe
+    /// as `https` elsewhere, since such a request never leaves the machine.
+    pub fn origin(&self) -> String {
+        let name = self.name().to_ascii_lowercase();
+        let here = name == "localhost" || name.ends_with(".localhost");
+        format!("{}://{}", if here { "http" } else { "https" }, self.0)
+    }
+}
+
 impl Deref for SiteName {
     type Target = str;
 

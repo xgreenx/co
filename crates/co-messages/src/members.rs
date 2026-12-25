@@ -307,6 +307,11 @@ impl Identify for Walk {
         // The chain just read is the caller's only while its pid still holds the version its audit token named: a pid
         // that another process took since the connect holds another.
         if Process(caller.pid).version() != Some(caller.pid_version) {
+            if !cfg!(target_os = "macos") {
+                return Err(Refusal::new(
+                    "the daemon can't tell off a Mac which session asks, so it answers no command here: run co on a Mac",
+                ));
+            }
             return Err(Refusal::new(format!(
                 "the asking process {} ended before the daemon named it: ask again",
                 caller.pid

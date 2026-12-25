@@ -619,7 +619,8 @@ impl RunArgs {
         let session: CompanySession = member.session.parse().map_err(|e| refused(&e))?;
         let name: MemberName = member.name.parse().map_err(|e| refused(&e))?;
         let config = HarnessToml::of(&build).map_err(|e| refused(&e))?;
-        let work = home.path().join(&config.member(&name).map_err(|e| refused(&e))?.work);
+        let row = config.member(&name).map_err(|e| refused(&e))?;
+        let work = home.path().join(&row.work);
         let folder = home.launchers().join(name.as_str());
         let install = config
             .install(vendor, home.path(), folder.clone())
@@ -628,7 +629,7 @@ impl RunArgs {
         let main = company.main_checkout()?;
         let pin = MainHead::of(company.env(), &main).pin()?;
         let co = home.co().display().to_string();
-        let text = Card::of(member, &build).map_err(|e| refused(&e))?.text(&pin, &co, true);
+        let text = row.card(Card::of(member, &build).map_err(|e| refused(&e))?.text(&pin, &co, true));
         let skills = home.claude_skills();
         let mail = DaemonMail(company.daemon()?);
         let doorbell = Doorbell::of(home);

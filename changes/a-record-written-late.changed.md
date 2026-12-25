@@ -1,0 +1,1 @@
+- **A session that starts is seen at once, also where its record is looked at before it is written:** `co` could miss it until the session's next change.

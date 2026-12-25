@@ -15,7 +15,7 @@ use co_messages::door::{
     SignOut, SignOutRoute, SignedOut, SignsOut, StartRoute, Stood, Through, Trip,
 };
 use co_messages::msg::press::routes::{ChallengeRoute, FromBrowser, PressRoute};
-use co_messages::word::{FileRoom, FileRoomRoute};
+use co_messages::word::{FileRoom, FileRoomRoute, SpeakerRoute};
 use co_watch::request::{RequestError, RequestHead};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -346,6 +346,19 @@ impl Door<'_> {
             Ok(FileRoom::Free) => None,
             Ok(FileRoom::Full) => Some(Answer::Without(NoAnswer::NoRoom)),
             Ok(FileRoom::Stranger) => Some(Answer::Forbidden),
+            Err(reason) => Some(Answer::Without(reason)),
+        })
+    }
+
+    /// What a browser that speaks into the microphone gets in place of being heard; none for the one that holds a pass.
+    pub(crate) fn speaks(&self) -> Result<Option<Answer>, RequestError> {
+        let pass = match self.press_pass()? {
+            Ok(pass) => pass,
+            Err(answer) => return Ok(Some(answer)),
+        };
+        Ok(match self.ask::<SpeakerRoute, _>(pass) {
+            Ok(true) => None,
+            Ok(false) => Some(Answer::Forbidden),
             Err(reason) => Some(Answer::Without(reason)),
         })
     }

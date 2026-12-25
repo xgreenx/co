@@ -1,0 +1,1 @@
+- The hook reads a command over several lines as one, with the heredoc at its end, and an apostrophe in a comment opens no quote.

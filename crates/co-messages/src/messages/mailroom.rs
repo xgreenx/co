@@ -25,6 +25,7 @@ use jiff::civil::Date;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use super::by_id::ById;
 use super::ended::{EndedBy, EndedItem};
 use super::inbox::{Ask, Inbox};
 use super::lately::Lately;
@@ -335,7 +336,7 @@ impl Mailroom {
                 Record::Sent(sent) if sent.id < MessageId::DAEMON => {
                     return Err(MailroomError::BelowFloor { id: sent.id });
                 }
-                Record::Sent(sent) if self.index.sent.contains_key(&sent.id) || !ids.insert(sent.id) => {
+                Record::Sent(sent) if self.index.sent.holds(sent.id) || !ids.insert(sent.id) => {
                     return Err(MailroomError::Taken { id: sent.id });
                 }
                 _ => {}
@@ -485,7 +486,7 @@ impl Mailroom {
     /// Message `id`'s line, where the log holds it, read once the mailroom's lock is let go: what `co msg show`
     /// shows. No write changes a byte of it, so the read needs no lock.
     pub fn line(&self, id: MessageId) -> Option<Line> {
-        let at = *self.index.sent.get(&id)?;
+        let at = *self.index.sent.get(id)?;
         let path = match at.part {
             Part::History => self.own.path.with_file_name(HISTORY),
             Part::Own => self.own.path.clone(),
@@ -527,7 +528,7 @@ impl Mailroom {
 
     /// Whether the log holds the message `id`.
     pub fn holds(&self, id: MessageId) -> bool {
-        self.index.sent.contains_key(&id)
+        self.index.sent.holds(id)
     }
 
     /// Whether an ask waits for `pr` to merge or close: one parked until then, or an open merge line naming it.
@@ -633,10 +634,12 @@ impl Mailroom {
     /// What [`Room::settle`](super::room::Room::settle) appends as GitHub read `pr` settled as `how` says at `at`: the
     /// settle when an ask is parked until `pr`, which returns it to its member's queue, or when it closed with an open
     /// merge line naming it, which that ends; the merge, which answers each such line; and the notice that tells each
-    /// line's author. Nothing when no ask waits on `pr`.
+    /// line's author, of the newest line alone. Nothing when no ask waits on `pr`.
     pub(crate) fn settling(&self, pr: &PullRequestRef, at: At, how: Settling) -> Vec<Record> {
         let closed = how == Settling::Closed;
-        let lines: Vec<&MergeLine> = self.merge_lines(pr).collect();
+        let lines: BTreeMap<&str, &MergeLine> = self.merge_lines(pr).map(|line| (line.by.as_str(), line)).collect();
+        let mut lines: Vec<&MergeLine> = lines.into_values().collect();
+        lines.sort_by_key(|line| line.id);
         let mut records = Vec::new();
         if self.index.waiting.contains_key(&Until::Settled(pr.clone())) || closed && !lines.is_empty() {
             let pr = pr.clone();
@@ -1301,7 +1304,7 @@ struct Index {
     /// How many records are folded, of every kind: each append and each read mark moves it.
     records: u64,
     /// Every message's id, and where its line sits in the log.
-    sent: HashMap<MessageId, LineAt>,
+    sent: ById<LineAt>,
     /// The highest message id logged.
     highest: Option<MessageId>,
     /// Every message's moment and id by its sender and its recipients.
@@ -1328,7 +1331,7 @@ impl Index {
                 self.lately.add(sent);
                 self.places += 1;
                 let place = self.places;
-                self.sent.insert(sent.id, at);
+                self.sent.put(sent.id, at);
                 self.traffic.add(sent);
                 self.files.extend(sent.files.iter().map(|file| file.sum.clone()));
                 if let Some(reply) = sent.reply {

@@ -1,11 +1,11 @@
 //! A signed delivery's body, read only for the repository, the number and the head commit its kind names. Every
-//! other field is skipped unread, but for who wrote a comment or a review, the branch a push went to and the file of a
-//! run's workflow, so no title, body or login leaves the listener.
+//! other field is skipped unread, but for who wrote a comment or a review, the branch a push went to, what a pull
+//! request merges into and the file of a run's workflow, so no title, body or login leaves the listener.
 
 use crate::event::{By, GitHubEvent, OutsidePost, PrChange};
 use crate::hook::delivery::{Delivery, Kind};
 use co_core::{Repo, Sha};
-use co_github::{Conclusion, PostId, WrittenBy};
+use co_github::{Base, Conclusion, PostId, WrittenBy};
 use serde::Deserialize;
 
 /// The fields of a delivery's JSON body the listener reads.
@@ -39,6 +39,8 @@ enum Action {
     Reopened,
     /// A pull request's branch was pushed to.
     Synchronize,
+    /// A draft was made ready.
+    ReadyForReview,
     /// Any other, such as `created`.
     #[serde(other)]
     Other,
@@ -49,6 +51,7 @@ impl From<Action> for PrChange {
         match action {
             Action::Closed | Action::Reopened => PrChange::State,
             Action::Synchronize => PrChange::Pushed,
+            Action::ReadyForReview => PrChange::Ready,
             Action::Completed | Action::Other => PrChange::Aside,
         }
     }
@@ -83,6 +86,24 @@ impl Wrote {
 struct PullRequest {
     number: u64,
     head: Commit,
+    base: Option<MergesInto>,
+}
+
+/// The branch a pull request merges into, and the commit GitHub compares it with.
+#[derive(Deserialize)]
+struct MergesInto {
+    #[serde(rename = "ref")]
+    branch: String,
+    sha: Sha,
+}
+
+impl From<MergesInto> for Base {
+    fn from(into: MergesInto) -> Base {
+        Base {
+            branch: into.branch,
+            tip: into.sha,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -134,7 +155,7 @@ impl Suite {
 impl Payload {
     /// The event this delivery names for the daemon, or none when the body lacks the repository or the object its
     /// kind carries.
-    pub(crate) fn event(self, delivery: Delivery, kind: Kind) -> Option<GitHubEvent> {
+    pub(crate) fn event(mut self, delivery: Delivery, kind: Kind) -> Option<GitHubEvent> {
         let Repository {
             full_name: repo,
             private,
@@ -157,6 +178,7 @@ impl Payload {
         let branch = self.moved.filter(|_| kind == Kind::Push);
         let branch = branch.and_then(|moved| moved.strip_prefix("refs/heads/").map(str::to_owned));
         let workflow = self.workflow_run.as_ref().and_then(Suite::file);
+        let base = self.pull_request.as_mut().and_then(|pr| pr.base.take()).map(Base::from);
         let (number, head) = match kind {
             Kind::PullRequest | Kind::PullRequestReview | Kind::PullRequestReviewComment => {
                 self.pull_request.map(|pr| (Some(pr.number), Some(pr.head.sha)))?
@@ -178,6 +200,7 @@ impl Payload {
             change,
             branch,
             workflow,
+            base,
         })
     }
 }

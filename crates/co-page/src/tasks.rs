@@ -45,12 +45,14 @@ impl Route for TasksRoute {
 }
 
 /// The open tasks.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Standing {
     /// They, by orbit, those without a place last.
     pub tasks: Vec<OpenTask>,
     /// How many tasks are missing or lack a part, as a file of theirs or the log of the owner's decisions cannot be read.
     pub unread: usize,
+    /// Those tasks, the missing ones first.
+    pub unread_in: Vec<TaskId>,
 }
 
 /// An open task. A text the page may not show is none.
@@ -146,7 +148,7 @@ impl Serves for OpenTasks {
         // The questions have a lock of their own, so they are read before the staff is taken again.
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.questions.of(&ids)?;
-        let (heads, unread, places) = self.staff.read(|index, _| {
+        let (heads, missing, places, stand) = self.staff.read(|index, _| {
             let mut open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
             open.sort_by(|a, b| a.by_orbit(b));
             let heads: Vec<Head> = open
@@ -155,8 +157,12 @@ impl Serves for OpenTasks {
                 .collect();
             (
                 heads,
-                reader.unread(index).count(),
+                reader.unread(index).filter_map(|id| id.parse().ok()).collect(),
                 projects.map(|projects| Places::of(index, projects)),
+                index
+                    .tasks()
+                    .map(|task| (task.id.clone(), task.open()))
+                    .collect::<Vec<_>>(),
             )
         })?;
         // The files are read once the staff is free again.
@@ -169,7 +175,7 @@ impl Serves for OpenTasks {
         let ledger = Ledger::of(&*self.store)
             .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
             .ok();
-        let moment = Moment::at(&*self.store, self.store.now().to_zoned(TimeZone::UTC).date());
+        let moment = Moment::at(&*self.store, self.store.now().to_zoned(TimeZone::UTC).date()).knowing(stand);
         let standing = ledger
             .as_ref()
             .map(|ledger| ledger.standing_by_task(&moment))
@@ -182,10 +188,12 @@ impl Serves for OpenTasks {
             self.open_task(head, decided, &reader)
         });
         let read: Vec<(OpenTask, bool)> = read.collect();
-        let lacking = read.iter().filter(|(_, whole)| !whole).count();
+        let mut unread_in: Vec<TaskId> = missing;
+        unread_in.extend(read.iter().filter(|(_, whole)| !whole).map(|(task, _)| task.id.clone()));
         Ok(Standing {
             tasks: read.into_iter().map(|(task, _)| task).collect(),
-            unread: unread + lacking,
+            unread: unread_in.len(),
+            unread_in,
         })
     }
 }

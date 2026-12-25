@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
-use co_core::{FileStamp, Pid, SessionRecord, SessionRecords, Sessions};
+use co_core::{FileStamp, Pid, SessionRecord, SessionRecords};
 use co_messages::messages::room::{Part, Room};
 
 use crate::kernel::Kernel;
@@ -226,15 +226,14 @@ impl Follower {
         moved.then_some(file.part)
     }
 
-    /// Looks at each record in the folder, those known alone while it does not list; whether a live session is not as it
-    /// was.
+    /// Looks at each record in the folder, one not written yet too, and those known alone while it does not list;
+    /// whether a live session is not as it was.
     fn look_at_sessions(&mut self) -> bool {
-        let records = self.records.all().unwrap_or_else(|error| {
+        let mut pids = self.records.pids().unwrap_or_else(|error| {
             tracing::warn!(%error, "co_watch::moves: a new session is not seen");
-            Sessions::default()
+            Vec::new()
         });
-        let pids = records.0.into_iter().filter_map(|record| record.pid);
-        let pids: Vec<i32> = pids.chain(self.sessions.keys().copied()).collect();
+        pids.extend(self.sessions.keys());
         pids.into_iter()
             .fold(false, |moved, pid| self.look_at_session(pid) | moved)
     }
@@ -245,7 +244,12 @@ impl Follower {
         if let Err(error) = self.kernel.follow(&file) {
             tracing::debug!(%error, "co_watch::moves: the session's record is not there now");
         }
-        let mut stands = self.session(pid);
+        let record = self.records.record(Pid(pid));
+        // Claude Code empties a record before it writes it anew. That write is heard too, and so is the process's end.
+        if record.is_none() && file.exists() {
+            return false;
+        }
+        let mut stands = record.as_ref().and_then(Session::of);
         let known = self.sessions.get(&pid);
         if let Some(session) = &stands
             && known.is_none_or(|known| known.started != session.started)

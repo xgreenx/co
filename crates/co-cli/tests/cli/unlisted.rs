@@ -8,9 +8,10 @@ use std::fs;
 use crate::msg::Scripted;
 use co_cli::cmd::hook::lines::Lines;
 use co_cli::cmd::hook::unlisted::{FILE, Outcome, Unjudged, Unlisted, Went};
-use co_core::{Build, Env, Home, MANAGER};
+use co_core::{Build, Env, Home, MANAGER, TEAM_LEAD};
 use co_fixtures::Program;
 use co_messages::awaited::Item;
+use co_messages::question::Mine;
 use tempfile::TempDir;
 
 /// The conversation the replies end the turns of.
@@ -24,10 +25,13 @@ struct Desk {
 }
 
 impl Desk {
-    /// The desk of a member of `role`, where managers are held.
+    /// The desk of a member of `role`, where managers and team leads are held.
     fn of(role: &str) -> Result<Desk, Box<dyn Error>> {
         let root = tempfile::tempdir()?;
-        fs::write(root.path().join(FILE), format!("holds = [\"{MANAGER}\"]\n"))?;
+        fs::write(
+            root.path().join(FILE),
+            format!("holds = [\"{MANAGER}\", \"{TEAM_LEAD}\"]\n"),
+        )?;
         root.path()
             .join("claude")
             .script("#!/bin/sh\ncat > \"$HOME/stdin\"\ncat \"$HOME/printed\"\n")?;
@@ -54,11 +58,12 @@ impl Desk {
     fn ends(&self, reply: &str, answer: &str) -> Result<Outcome, Box<dyn Error>> {
         let printed = format!(r#"{{"type":"result","is_error":false,"result":"{answer}","total_cost_usd":0.01}}"#);
         fs::write(self.root.path().join("printed"), printed)?;
-        Ok(self.judged(reply)??)
+        Ok(self.judged(reply, &[])??)
     }
 
-    fn judged(&self, reply: &str) -> Result<Result<Outcome, Unjudged>, Box<dyn Error>> {
-        let daemon = Scripted::new().then(&Vec::<Item>::new());
+    /// The look at `reply`, by a member that has asked `mine`.
+    fn judged(&self, reply: &str, mine: &[Mine]) -> Result<Result<Outcome, Unjudged>, Box<dyn Error>> {
+        let daemon = Scripted::new().then(&Vec::<Item>::new()).then(&mine);
         let path = format!("{}:/bin:/usr/bin", self.root.path().display());
         let env = Env(BTreeMap::from([
             ("HOME".into(), self.root.path().into()),
@@ -125,12 +130,40 @@ fn a_question_that_stays_off_the_list_holds_three_replies_in_a_row() -> Result<(
     Ok(())
 }
 
+/// Breaks: leave the lead's own questions out of what the judge reads, or tell a lead to put it on the list, which is a
+/// manager's alone.
+#[test]
+fn a_lead_is_told_to_ask_and_what_it_asked_counts_as_listed() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::of(TEAM_LEAD)?;
+    let held = desk.ends(ASKED, &format!("ASK: {ASKED}"))?;
+    let unlisted = desk.unlisted(ASKED)?.ok_or("a lead is held")?;
+    let told = unlisted.goes_on(held.went, &held.sentences).ok_or("the turn goes on")?;
+    assert!(told.contains(&format!("> {ASKED}\n")), "{told}");
+    assert!(
+        told.contains("`co ask <task>") && !told.contains("co wait add"),
+        "{told}"
+    );
+
+    let asked = Mine {
+        id: "Q-0007".parse()?,
+        what: ASKED.to_owned(),
+    };
+    fs::write(
+        desk.root.path().join("printed"),
+        r#"{"type":"result","is_error":false,"result":"NONE","total_cost_usd":0.01}"#,
+    )?;
+    assert_eq!(desk.judged("I asked it.", &[asked])??.went, Went::Ended);
+    let read = fs::read_to_string(desk.root.path().join("stdin"))?;
+    assert!(read.contains(&format!("<list>\nQ-0007: {ASKED}\n</list>")), "{read}");
+    Ok(())
+}
+
 #[test]
 fn a_judge_that_fails_holds_nobody() -> Result<(), Box<dyn Error>> {
     let desk = Desk::of(MANAGER)?;
     fs::write(desk.root.path().join("printed"), "no result")?;
 
-    assert!(matches!(desk.judged(ASKED)?, Err(Unjudged::Judge(_))));
+    assert!(matches!(desk.judged(ASKED, &[])?, Err(Unjudged::Judge(_))));
     Ok(())
 }
 

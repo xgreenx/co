@@ -5,14 +5,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::fs;
 use std::path::PathBuf;
+use std::slice;
 use std::str::FromStr;
+use std::time::Duration;
 
 use co_core::{
     Build, Command, CommandRunner, Config, ConfigError, Done, Home, LONGEST_TEXT, ProviderId, Repo, RunError, TaskId,
     Way,
 };
 use co_fixtures::logs::Warnings;
-use co_shown::{Held, Line, PageFile, PageList, PageScreen, Passage, Shows, Site, Stored};
+use co_shown::{Held, Line, PageFile, PageList, PageScreen, Passage, Shows, Site, SiteName, Speech, Stored};
 
 /// The pull request a task of the sample's list links.
 const LINKED: &str = "https://github.com/acme/site/pull/41";
@@ -155,8 +157,8 @@ fn a_record_names_a_listed_pull_request_by_repository_and_number() {
     }
     let (shop, site): (Repo, Repo) = (id("acme/shop"), id("acme/site"));
     for text in ["#70", "PR70", "PRs 69 and 70", "pull requests 69, 70", "70"] {
-        assert!(screen.names([text], std::slice::from_ref(&shop)), "{text}");
-        assert!(!screen.names([text], std::slice::from_ref(&site)), "{text}");
+        assert!(screen.names([text], slice::from_ref(&shop)), "{text}");
+        assert!(!screen.names([text], slice::from_ref(&site)), "{text}");
     }
 }
 
@@ -206,8 +208,8 @@ fn a_text_names_a_linked_pull_request_in_each_spelling() {
         "PRs 40 and 41",
         "pull requests 40, 41",
     ] {
-        assert!(screen.names([text], std::slice::from_ref(&site)), "{text}");
-        assert!(!screen.names([text], std::slice::from_ref(&shop)), "{text}");
+        assert!(screen.names([text], slice::from_ref(&site)), "{text}");
+        assert!(!screen.names([text], slice::from_ref(&shop)), "{text}");
     }
 }
 
@@ -336,6 +338,74 @@ fn a_text_that_says_who_somebody_is_stays_out() {
     }
 }
 
+/// Break: leave the start of a text, or a sign that is no space, out of what may stand before a word.
+#[test]
+fn a_shape_starts_where_a_word_does() {
+    let screen = screen();
+    let shapes = [
+        ("x:some_body", Held::Handle),
+        ("some_body.x", Held::Handle),
+        ("x.example/some_body", Held::Handle),
+        ("some_body.x.example", Held::Handle),
+        ("ec2-8-8-8-8", Held::Ip),
+    ];
+    for (shape, kind) in shapes {
+        for before in ["", " ", "—", "…", "\n", "(", "-", ".", "«", "💡"] {
+            let text = format!("{before}{shape}");
+            assert_eq!(Passage::of(&text, &[], &screen, &[]), Err(kind), "{text:?}");
+        }
+    }
+    // Behind a letter, a digit or a `_` these are the end of another word.
+    for shape in ["x:some_body", "x.example/some_body", "ec2-8-8-8-8"] {
+        for before in ["a", "é", "7", "_"] {
+            let text = format!("{before}{shape}");
+            assert!(Passage::of(&text, &[], &screen, &[]).is_ok(), "{text:?}");
+        }
+    }
+}
+
+/// Break: keep an answer under the text alone, without its repositories; read what was said of a record for its text; or
+/// keep the answers of the last list.
+#[test]
+fn a_judge_says_the_same_again_and_another_list_judges_anew() {
+    let screen = screen();
+    let shop: Repo = "acme/shop".parse().expect("a repo");
+    let site: Repo = "acme/site".parse().expect("a repo");
+    let texts = [
+        "#70 is in.",
+        "T-0008",
+        "x:some_body",
+        "T-0004",
+        "Prices",
+        "All is well.",
+    ];
+    let judged = |screen: &PageScreen| {
+        let each = texts.iter().flat_map(|text| {
+            [&[][..], slice::from_ref(&shop), slice::from_ref(&site)]
+                .map(|repos| (screen.names([*text], repos), Line::of(text, screen, repos)))
+        });
+        (
+            each.collect::<Vec<_>>(),
+            screen.names(["T-0004", "Prices"], &[]),
+            screen.names(["T-0004Prices"], &[]),
+        )
+    };
+    let first = judged(&screen);
+    assert_eq!(judged(&screen), first);
+    assert_eq!(
+        judged(&screen_of(&stored())),
+        first,
+        "as a judge that was asked nothing yet"
+    );
+    assert!(
+        first.1 && !first.2,
+        "a row is named by its task and its word, in two texts"
+    );
+    // A list whose tasks are gone hides them whole.
+    let anew = screen_of(&BTreeMap::new());
+    assert!(!screen.names(["T-0004"], &[]) && anew.names(["T-0004"], &[]));
+}
+
 /// Break: count each time a text is asked for.
 #[test]
 fn a_held_text_is_counted_once_by_its_kind_and_never_logged() {
@@ -430,6 +500,60 @@ fn the_quiet_file_is_the_one_the_settings_name() {
     }
 }
 
+/// Break: take a path as written, and a program named from no folder is looked up wherever `co page` started.
+#[test]
+fn the_page_s_speech_program_is_named_by_full_paths_and_its_sum() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let build = Build::at(folder.path());
+    let read = |speech: &str| {
+        fs::write(folder.path().join("page.toml"), format!("unnamed = []\n{speech}")).expect("the file");
+        Speech::of(&build)
+    };
+    let sum = "a".repeat(64);
+    let speech = |program: &str, model: &str, sandbox: &str| {
+        read(&format!(
+            "[speech]\nprogram = {program:?}\nsum = {sum:?}\nmodel = {model:?}\nsandbox = {sandbox:?}\nsandbox_sum = {sum:?}\n"
+        ))
+    };
+    assert_eq!(read("").expect("the settings read"), None);
+    let named = speech("/opt/speech", "/opt/model.gguf", "/opt/speech.sb").expect("the settings read");
+    let named = named.expect("a program");
+    assert_eq!(
+        (
+            named.program.to_str(),
+            named.sum.to_string(),
+            named.model.to_str(),
+            named.sandbox.to_str(),
+            named.sandbox_sum.to_string()
+        ),
+        (
+            Some("/opt/speech"),
+            sum.clone(),
+            Some("/opt/model.gguf"),
+            Some("/opt/speech.sb"),
+            sum.clone()
+        )
+    );
+    assert_eq!(named.idle, Speech::IDLE);
+    let idle = read(&format!(
+        "[speech]\nprogram = \"/opt/speech\"\nsum = {sum:?}\nmodel = \"/m\"\nsandbox = \"/s\"\nsandbox_sum = {sum:?}\nidle = \"5s\"\n"
+    ));
+    assert_eq!(
+        idle.expect("the settings read").map(|speech| speech.idle),
+        Some(Duration::from_secs(5))
+    );
+    for refused in [
+        speech("speech", "/opt/model.gguf", "/opt/speech.sb"),
+        speech("/opt/speech", "model.gguf", "/opt/speech.sb"),
+        speech("/opt/speech", "/opt/model.gguf", "speech.sb"),
+        read(&format!(
+            "[speech]\nprogram = \"/opt/speech\"\nsum = \"abc\"\nmodel = \"/m\"\nsandbox = \"/s\"\nsandbox_sum = {sum:?}\n"
+        )),
+    ] {
+        assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
+    }
+}
+
 /// Break: read a login, a host or a header's name as it comes, and a page opens to whoever sends none.
 #[test]
 fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
@@ -470,6 +594,24 @@ fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
         read("[site]\nhost = \"mac.example\"\n"),
     ] {
         assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
+    }
+}
+
+/// Breaks, each in turn: name `https` for a `localhost` name, and its owner can't sign in there; or `http` for a host that
+/// only begins or ends like one, and what the owner sends goes over the network unsealed.
+#[test]
+fn a_page_on_this_machine_alone_goes_without_https() {
+    let origin = |host: &str| host.parse::<SiteName>().expect("a host").origin();
+    for here in ["localhost", "localhost:8444", "co.localhost:8444", "Co.LocalHost"] {
+        assert_eq!(origin(here), format!("http://{here}"));
+    }
+    for away in [
+        "mac.example:8444",
+        "localhost.example",
+        "notlocalhost",
+        "127.0.0.1:8444",
+    ] {
+        assert_eq!(origin(away), format!("https://{away}"));
     }
 }
 

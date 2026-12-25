@@ -181,7 +181,7 @@ fn a_folder_in_use_stays() {
         open: vec![open],
         ..Users::default()
     };
-    home.stays_beside(&Ok(runs), "engine uses it (process 7)");
+    home.stays_beside(&Ok(runs), "engine is using it (process 7)");
     for mounted in [target.join("debug"), target.parent().expect("the clone").to_owned()] {
         let mounts = Users {
             mounted: vec![mounted],
@@ -191,7 +191,7 @@ fn a_folder_in_use_stays() {
     }
     home.stays_beside(
         &Err(UsersError::NoFiles),
-        "nobody knows who uses it: lsof named no open file",
+        "we can't tell who uses it: lsof named no open file",
     );
 }
 
@@ -201,7 +201,7 @@ fn a_folder_with_a_tracked_file_stays() {
     home.git(&["add", "--force", "target/debug/engine"]);
     home.commit();
     home.push();
-    home.stays("git tracks a file in it");
+    home.stays("it has a file that is part of the code");
 }
 
 /// Break: judge a clone by its place alone, and the builds of whoever's code is there go.
@@ -209,7 +209,7 @@ fn a_folder_with_a_tracked_file_stays() {
 fn a_clone_the_settings_do_not_name_keeps_its_build_folder() {
     let mut home = Home::new();
     home.rules.repos = vec!["acme/brakes".parse().expect("a repository")];
-    home.stays("the settings do not name acme/engine");
+    home.stays("we don't know its repository acme/engine, so it stays");
 }
 
 /// Break: compare one way only, and a folder above a kept one goes with it.
@@ -218,7 +218,7 @@ fn what_the_settings_keep_stays_with_all_above_and_below_it() {
     for keep in ["work/ada", TARGET, "work/ada/engine/target/debug/deps"] {
         let mut home = Home::new();
         home.rules.keep = vec![keep.into()];
-        home.stays("the settings keep it");
+        home.stays("it is marked to be kept");
     }
 }
 
@@ -228,7 +228,7 @@ fn a_link_leads_nowhere() {
     let home = Home::new();
     fs::rename(home.path(TARGET), home.path("elsewhere")).expect("it moves");
     symlink(home.path("elsewhere"), home.path(TARGET)).expect("a link");
-    home.stays("a link leads to it, or it stands outside the home");
+    home.stays("it belongs to another place");
 
     let home = Home::new();
     let before = home.kind(KindName::Builds).bytes();
@@ -290,7 +290,7 @@ fn packages_go_only_where_a_committed_lockfile_installs_them_again() {
     );
 
     home.git(&["add", "web/package-lock.json", ".gitignore"]);
-    stays("no committed lockfile installs the same again");
+    stays("we couldn't install exactly the same again");
     home.commit();
     // git lists the inner lockfile between the two of `web`.
     home.write("work/ada/engine/web/bun.lock", "{}");
@@ -312,8 +312,8 @@ fn packages_go_only_where_a_committed_lockfile_installs_them_again() {
         ..Users::default()
     };
     let packages = home.look(&Ok(users)).kinds.swap_remove(2);
-    assert_eq!(packages.stays[0].why, "node uses it (process 7)");
+    assert_eq!(packages.stays[0].why, "node is using it (process 7)");
 
     home.write("work/ada/engine/web/package-lock.json", "{ }");
-    stays("no committed lockfile installs the same again");
+    stays("we couldn't install exactly the same again");
 }

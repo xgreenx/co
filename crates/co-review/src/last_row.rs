@@ -157,17 +157,19 @@ impl<'r> Board<'r> {
         })
     }
 
-    /// The rows of [`FreeRow::among`] that wait for nothing.
+    /// The rows of [`FreeRow::among`] that wait for nothing, those of each task as [`Task::by_row_orbit`] has them.
     pub(crate) fn free(&self, member: &Member, limits: &StaffLimits, staff: Option<&Roster>) -> Vec<FreeRow> {
         let of = |open: &OpenTask<'_>| {
             let rows = FreeRow::among(member, &open.rows, &open.task, limits, staff);
             let free = rows
-                .filter(|row| matches!(self.waits.state(&open.task.id, row), RowState::Ready(_)))
+                .filter(|row| self.waits.state(&open.task.id, row).ready())
                 .map(|row| FreeRow {
                     task: open.task.id.clone(),
                     row: row.clone(),
                 });
-            free.collect::<Vec<_>>()
+            let mut free: Vec<FreeRow> = free.collect();
+            free.sort_by(|one, other| open.task.by_row_orbit(&one.row, &other.row));
+            free
         };
         self.tasks.iter().flat_map(of).collect()
     }

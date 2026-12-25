@@ -15,6 +15,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
@@ -307,6 +308,9 @@ pub struct Task {
     pub resolutions: IndexMap<String, Recorded<Resolved>>,
     /// Where its last move placed it, which counts while it is open.
     pub moved: Option<Place>,
+    /// Where its last move placed each plan row, by row id; a row that the plan has no more, or as closed, stands there
+    /// no longer.
+    pub row_places: IndexMap<String, Place>,
     /// The owner's pause that stands; none while it goes on.
     pub paused: Option<Pause>,
     /// The last setting of whether its pull requests merge without the owner; none before the first.
@@ -362,6 +366,7 @@ impl Task {
         };
         let mut task = Task {
             id: id.to_owned(),
+            events: Vec::with_capacity(events.len()),
             ..Task::default()
         };
         for (number, event) in (1..).zip(events) {
@@ -370,7 +375,14 @@ impl Task {
         Ok(task)
     }
 
-    pub(crate) fn apply(&mut self, event: Event) -> Result<(), StepError> {
+    pub(crate) fn apply(&mut self, mut event: Event) -> Result<(), StepError> {
+        // Most verdicts of a task name the groups of the one before: they hold them together.
+        if let Body::Verdict(verdict) = &mut event.body
+            && let Some(before) = self.verdicts().next_back()
+            && before.body.required == verdict.required
+        {
+            verdict.required = Arc::clone(&before.body.required);
+        }
         let session = event.session.clone();
         match &event.body {
             Body::Created(created) => {
@@ -428,7 +440,7 @@ impl Task {
             Body::Left(left) => {
                 let row = Row::id_of(&left.row).to_owned();
                 self.row_takes.shift_remove(&row);
-                self.row_lefts.insert(row, left.clone());
+                self.row_lefts.insert(row, (**left).clone());
             }
             Body::Unassigned(unassigned) => {
                 let member = &unassigned.member;
@@ -525,6 +537,17 @@ impl Task {
                 });
             }
             Body::Unplaced(_) => self.moved = None,
+            Body::RowMoved(moved) => {
+                let row = Row::id_of(&moved.row).to_owned();
+                match moved.to {
+                    Some(orbit) => {
+                        self.row_places.insert(row, Place { orbit, since: event.at });
+                    }
+                    None => {
+                        self.row_places.shift_remove(&row);
+                    }
+                }
+            }
             Body::Paused(paused) => {
                 self.paused.get_or_insert(Pause {
                     since: event.at,
@@ -541,7 +564,7 @@ impl Task {
                 self.telling = Some(Telling::KeptBack);
                 self.kept_by = kept.auditor.clone().or(self.kept_by.take());
             }
-            Body::Chatted(chatted) => self.chatted = Some(chatted.clone()),
+            Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
             // A grant, a window, what they ran, what its leads or a member heard and an old landing order stay in `events`; the
@@ -647,6 +670,21 @@ impl Task {
     pub fn by_orbit(&self, other: &Task) -> Ordering {
         let key = |task: &Task| (!task.open(), task.place().is_none(), task.place());
         key(self).cmp(&key(other)).then_with(|| self.id.cmp(&other.id))
+    }
+
+    /// Where a move placed `row`; none where it stands as the plan has it, and none once it is closed.
+    pub fn row_place(&self, row: &Row) -> Option<Place> {
+        self.row_places.get(row.id()).copied().filter(|_| row.unfinished())
+    }
+
+    /// The order in which its rows are taken: by orbit, on each the longest placed first. One that nobody placed comes
+    /// after those placed on the first orbit. Rows that tie keep the plan's order in a stable sort.
+    pub fn by_row_orbit(&self, one: &Row, other: &Row) -> Ordering {
+        let key = |row: &Row| {
+            let place = self.row_place(row);
+            (place.map_or(Orbit::Now, |place| place.orbit), place.is_none(), place)
+        };
+        key(one).cmp(&key(other))
     }
 
     /// Each PR of it that neither merged nor closed.

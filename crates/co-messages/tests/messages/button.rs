@@ -109,7 +109,7 @@ fn the_facts_say_every_part_of_an_act() {
         "The shop gets it.",
     ];
     assert_eq!(texts(&shown), expected);
-    let unknown = "Nobody wrote down what this does.";
+    let unknown = "We have no description of what this does. Ask before you press.";
     let expected = ["acme/site", "release.yml", "main", HEAD, "a", unknown];
     assert_eq!(texts(&alone(start("env", "a"))), expected);
 }

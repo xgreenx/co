@@ -7,7 +7,7 @@ use std::sync::Arc;
 use co_core::daemon::{Route, Serves};
 use co_core::{
     Assigned, At, Body, Created, Decision, Event, MemberName, Moved, Orbit, PrLinked, PrSettled, PrState,
-    PullRequestRef, Refusal, Repo, Resolved, StepTaken, Taken, TaskId, Verdict,
+    PullRequestRef, Refusal, Repo, Resolved, RowMoved, StepTaken, Taken, TaskId, Verdict,
 };
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
@@ -112,6 +112,13 @@ pub enum Did {
     Moved {
         /// The orbit.
         to: Orbit,
+    },
+    /// Placed a row of its plan on an orbit.
+    RowMoved {
+        /// The row's id.
+        row: Option<Line>,
+        /// The orbit; none where it stands as the plan has it again.
+        to: Option<Orbit>,
     },
     /// Raised a blocker.
     Blocked {
@@ -233,17 +240,19 @@ impl Reader {
     /// new one does not build before somebody says whether it holds a text.
     fn did<'e>(&self, body: &'e Body, repos: &[Repo]) -> Option<(Did, Vec<Cow<'e, str>>)> {
         Some(match body {
-            Body::Created(Created { title, repos: named }) => {
+            Body::Created(created) => {
+                let Created { title, repos: named } = &**created;
                 let texts = named.iter().map(String::as_str).chain([title.as_str()]);
                 (Did::Created, texts.map(Cow::from).collect())
             }
-            Body::Assigned(Assigned {
-                role: _,
-                member,
-                name,
-                repo,
-                reviews: _,
-            }) => {
+            Body::Assigned(assigned) => {
+                let Assigned {
+                    role: _,
+                    member,
+                    name,
+                    repo,
+                    reviews: _,
+                } = &**assigned;
                 let to = self.member(member).or_else(|| name.parse().ok());
                 (
                     Did::Assigned { to },
@@ -254,10 +263,12 @@ impl Reader {
                         .collect(),
                 )
             }
-            Body::PrLinked(PrLinked { url, author: _ }) => {
+            Body::PrLinked(linked) => {
+                let PrLinked { url, author: _ } = &**linked;
                 (Did::Linked { pr: url.clone() }, vec![Cow::Owned(url.to_string())])
             }
-            Body::PrSettled(PrSettled { url, state }) => {
+            Body::PrSettled(settled) => {
+                let PrSettled { url, state } = &**settled;
                 let (pr, state) = (url.clone(), *state);
                 (Did::Settled { pr, state }, vec![Cow::Owned(url.to_string())])
             }
@@ -279,7 +290,7 @@ impl Reader {
                     since_bytes: _,
                     unled: _,
                     beside: _,
-                } = verdict;
+                } = &**verdict;
                 let did = Did::Judged {
                     pr: subject.pull_request().cloned(),
                     decision: *decision,
@@ -289,13 +300,14 @@ impl Reader {
                 let subject = Cow::Owned(subject.to_string());
                 (did, texts.map(|text| text.into()).chain([subject]).collect())
             }
-            Body::Taken(Taken {
-                role: _,
-                member: _,
-                name: _,
-                row,
-                repos: named,
-            }) => {
+            Body::Taken(taken) => {
+                let Taken {
+                    role: _,
+                    member: _,
+                    name: _,
+                    row,
+                    repos: named,
+                } = &**taken;
                 let texts = [row].into_iter().chain(named).map(Cow::from).collect();
                 (
                     Did::Taken {
@@ -304,20 +316,35 @@ impl Reader {
                     texts,
                 )
             }
-            Body::StepTaken(StepTaken { step, note }) => (
-                Did::Stepped {
+            Body::StepTaken(taken) => {
+                let StepTaken { step, note } = &**taken;
+                let did = Did::Stepped {
                     step: self.line(step, repos),
-                },
-                vec![step.into(), note.into()],
-            ),
-            Body::Moved(Moved { to, word: _ }) => (Did::Moved { to: *to }, Vec::new()),
+                };
+                (did, vec![step.into(), note.into()])
+            }
+            Body::Moved(moved) => {
+                let Moved { to, word: _ } = &**moved;
+                (Did::Moved { to: *to }, Vec::new())
+            }
+            Body::RowMoved(moved) => {
+                let RowMoved { row, to, word: _ } = &**moved;
+                let did = Did::RowMoved {
+                    row: self.line(row, repos),
+                    to: *to,
+                };
+                (did, vec![row.into()])
+            }
             Body::Blocker(blocker) => (
                 Did::Blocked {
                     to: self.line(&blocker.to, repos),
                 },
                 blocker.texts().map(Cow::from).collect(),
             ),
-            Body::Resolved(Resolved { blocker, decision }) => (Did::Resolved, vec![blocker.into(), decision.into()]),
+            Body::Resolved(resolved) => {
+                let Resolved { blocker, decision } = &**resolved;
+                (Did::Resolved, vec![blocker.into(), decision.into()])
+            }
             Body::Unassigned(_)
             | Body::Paused(_)
             | Body::Resumed(_)

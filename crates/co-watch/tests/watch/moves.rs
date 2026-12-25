@@ -186,6 +186,40 @@ fn a_session_moves_the_staff_as_it_starts_turns_and_is_killed() {
     drop(moves);
 }
 
+/// Claude Code makes the record's file and then writes it. The store's write says that the follower saw it empty. Break:
+/// take the sessions from the records that read alone.
+#[test]
+fn a_session_whose_record_is_seen_before_it_is_written_moves_the_staff() {
+    let company = Company::open();
+    let moves = company.follow();
+    let session = process();
+    let record = company.home.path().join(format!("sessions/{}.json", session.id()));
+    fs::write(record, "").expect("an empty record");
+    company.write("T-0002");
+    company.moved(Part::Store, 0);
+    company.record(&session, "idle", 1);
+    company.moved(Part::Staff, 0);
+    end(session);
+    drop(moves);
+}
+
+/// The store's write says that the follower saw the record empty. Break: take a session whose record does not read for one
+/// that ended.
+#[test]
+fn a_record_emptied_to_be_written_anew_moves_nothing() {
+    let company = Company::open();
+    let session = process();
+    company.record(&session, "busy", 1);
+    let moves = company.follow();
+    let record = company.home.path().join(format!("sessions/{}.json", session.id()));
+    fs::write(record, "").expect("an empty record");
+    company.write("T-0002");
+    company.moved(Part::Store, 0);
+    drop(moves);
+    assert_eq!(company.room.moves(Part::Staff), 0);
+    end(session);
+}
+
 /// The store's write after the record's is what says that the follower heard both.
 #[test]
 fn a_record_written_again_in_the_same_state_moves_nothing() {

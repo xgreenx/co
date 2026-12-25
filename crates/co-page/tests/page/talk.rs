@@ -23,7 +23,7 @@ use co_messages::messages::room::{Part, Room};
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::question::About;
 use co_messages::send::Sending;
-use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Worded, Words};
+use co_messages::word::{Came, Company, Form, Word, WordMail, Worded, Words, WorkNotices};
 use co_page::talk::{Ask, Entry, Settled, Stands, Talk, TalkRoute, TaskTalk, What, WordReader};
 use co_page::waits::{OwnerWaits, WaitingItem};
 use co_shown::Line;
@@ -138,7 +138,7 @@ impl Said {
             room: Arc::clone(&room),
             staff: page.days.staff.clone(),
             limits,
-            pause: PauseNotices {
+            notices: WorkNotices {
                 room,
                 staff: page.days.staff.clone(),
                 clock: Arc::new(SystemClock),

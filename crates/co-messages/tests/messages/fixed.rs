@@ -50,7 +50,7 @@ fn says(shown: &Shown) -> &str {
 }
 
 /// What it says of an act that no entry covers.
-const UNKNOWN: &str = "Nobody wrote down what this does.";
+const UNKNOWN: &str = "We have no description of what this does. Ask before you press.";
 
 fn commit(sha: &str) -> Answer {
     Answer::ok(format!(r#"{{"sha": "{sha}"}}"#))
@@ -229,7 +229,7 @@ fn a_run_older_than_its_branch_says_so() {
     assert_eq!(shown([commit(HEAD), shared(HEAD)]), Vec::<String>::new());
     let behind = shown([commit(LATER), shared(HEAD)]);
     assert!(
-        matches!(behind.as_slice(), [note] if note.contains(LATER)),
+        matches!(behind.as_slice(), [note] if note.contains(&LATER[..7])),
         "{behind:?}"
     );
 }

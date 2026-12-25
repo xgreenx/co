@@ -1,5 +1,7 @@
 //! The order of the runs that wait, in which the parts of one measurement let others go between them.
 
+use std::collections::BTreeMap;
+
 use jiff::{SignedDuration, Timestamp};
 
 use crate::entry::{Entry, State};
@@ -61,9 +63,35 @@ impl Parts {
         (entry.what.front.is_none() || self.further(entry), entry.id)
     }
 
+    /// Those of `waiting` in the order of their turns on another machine, whose places are apart from each other: a free one
+    /// goes to a run with a reason to go in front, then to the member with the fewest runs `going` there, then by number.
+    pub fn fair<'e>(
+        &self,
+        going: impl IntoIterator<Item = &'e Entry>,
+        waiting: impl IntoIterator<Item = &'e Entry>,
+    ) -> Vec<&'e Entry> {
+        let mut has: BTreeMap<&str, usize> = BTreeMap::new();
+        for entry in going {
+            *has.entry(&entry.what.owner).or_default() += 1;
+        }
+        let mut turns: Vec<_> = waiting.into_iter().map(|entry| (self.place(entry), entry)).collect();
+        turns.sort_unstable_by_key(|(place, _)| *place);
+        // Each of a member's runs counts for its next one, as if it went already.
+        let mut turns: Vec<_> = turns
+            .into_iter()
+            .map(|((behind, id), entry)| {
+                let has = has.entry(&entry.what.owner).or_default();
+                *has += 1;
+                ((behind, *has, id), entry)
+            })
+            .collect();
+        turns.sort_unstable_by_key(|(turn, _)| *turn);
+        turns.into_iter().map(|(_, entry)| entry).collect()
+    }
+
     /// Whether an earlier run of its owner that goes alone was not over [`GAP`] before `entry` was added. That moment is
     /// fixed, so two runs that wait never each find the other ahead.
-    fn further(&self, entry: &Entry) -> bool {
+    pub(crate) fn further(&self, entry: &Entry) -> bool {
         let since = Timestamp::from(entry.added).checked_sub(GAP).unwrap_or(Timestamp::MIN);
         let earlier = |run: &Alone| {
             run.owner == entry.what.owner && run.id < entry.id && run.over.is_none_or(|over| over > since)

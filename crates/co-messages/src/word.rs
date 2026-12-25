@@ -5,6 +5,7 @@ use std::fmt;
 
 use co_core::daemon::Route;
 use co_core::{At, Hex as _, Lenient, MANAGER, MemberName, Orbit, Refuses, TaskId, Way, WordId};
+use co_ledger::decisions::RowName;
 use co_store::called::called;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
@@ -22,8 +23,8 @@ mod tell;
 pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use mail::WordMail;
-pub use said::{Answered, Came, Company, FileRooms, LONGEST, NotSaid, Words};
-pub use tell::PauseNotices;
+pub use said::{Answered, Came, Company, FileRooms, LONGEST, NotSaid, Speakers, Words};
+pub use tell::WorkNotices;
 
 /// What the owner says with a form of the page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +95,15 @@ pub enum Word {
         /// Its new orbit.
         to: Orbit,
     },
+    /// Says how soon a row of a task's plan is wanted.
+    RowOrbit {
+        /// The task.
+        task: TaskId,
+        /// The row.
+        row: RowName,
+        /// Its new orbit.
+        to: Orbit,
+    },
     /// Stops all work.
     Stop,
     /// Lets all work go on after a stop.
@@ -149,6 +159,7 @@ impl Word {
             | Word::Assign { .. }
             | Word::Free { .. }
             | Word::Orbit { .. }
+            | Word::RowOrbit { .. }
             | Word::Stop
             | Word::GoOn
             | Word::Later { .. }
@@ -166,6 +177,7 @@ impl Word {
             | Word::Assign { task, .. }
             | Word::Free { task, .. }
             | Word::Orbit { task, .. }
+            | Word::RowOrbit { task, .. }
             | Word::Pause { task, .. } => Some(task),
             Word::Answer { .. }
             | Word::AskBack { .. }
@@ -183,9 +195,12 @@ impl Word {
     /// Whether the owner can take it back: it changed a record alone, which held something else before.
     pub fn undoable(&self) -> bool {
         match self {
-            Word::Free { .. } | Word::Orbit { .. } | Word::Later { .. } | Word::Pause { .. } | Word::Quiet { .. } => {
-                true
-            }
+            Word::Free { .. }
+            | Word::Orbit { .. }
+            | Word::RowOrbit { .. }
+            | Word::Later { .. }
+            | Word::Pause { .. }
+            | Word::Quiet { .. } => true,
             Word::Answer { .. }
             | Word::AskBack { .. }
             | Word::Task { .. }
@@ -209,19 +224,20 @@ impl Word {
     fn sentence(&self, about: &str, files: usize) -> String {
         let written = |text| Written { text, files };
         match self {
-            Word::Answer { item, text, .. } => format!("Item {item}, “{about}”: {}", written(text)),
-            Word::AskBack { item, text, .. } => format!("Item {item}, “{about}”, asks back: {}", written(text)),
+            Word::Answer { text, .. } => format!("“{about}”: {}", written(text)),
+            Word::AskBack { text, .. } => format!("“{about}”, asks back: {}", written(text)),
             Word::Task { text } => format!("A new task: {}", written(text)),
             Word::Line { to, text } => format!("To {}: {}", called(to.as_str()), written(text)),
             Word::About { task, text } => format!("About {task}: {}", written(text)),
             Word::Staff { role, more: true } => format!("One more {:#}.", called(role.as_str())),
-            Word::Staff { role, more: false } => format!("One {:#} fewer.", called(role.as_str())),
-            Word::Assign { member, task } => format!("{} goes to {task}.", called(member.as_str())),
-            Word::Free { task, on: true } => format!("In {task} only critical requests need me."),
-            Word::Free { task, on: false } => format!("I see every request of {task} first."),
-            Word::Orbit { task, to } => format!("{task} goes to {}.", Place(*to)),
+            Word::Staff { role, more: false } => format!("Remove one {:#}.", called(role.as_str())),
+            Word::Assign { member, task } => format!("Move {} to {task}.", called(member.as_str())),
+            Word::Free { task, on: true } => format!("In {task}, ask me only about critical pull requests."),
+            Word::Free { task, on: false } => format!("In {task}, ask me before every merge."),
+            Word::Orbit { task, to } => format!("Move {task} to {}.", Place(*to)),
+            Word::RowOrbit { task, row, to } => format!("Move {row} of {task} to {}.", Place(*to)),
             Word::Stop => "Stop all work.".to_owned(),
-            Word::GoOn => "Go on with all work.".to_owned(),
+            Word::GoOn => "Let all work go on.".to_owned(),
             Word::Later { item, until } => {
                 format!(
                     "Item {item} comes back on {}.",
@@ -229,10 +245,10 @@ impl Word {
                 )
             }
             Word::Pause { task, on: true } => format!("Nobody starts anything new in {task}."),
-            Word::Pause { task, on: false } => format!("{task} goes on."),
+            Word::Pause { task, on: false } => format!("Continue {task}."),
             Word::Quiet { on: true } => "This Mac builds one thing at a time, slowly.".to_owned(),
             Word::Quiet { on: false } => "This Mac builds at full speed.".to_owned(),
-            Word::Undo { word } => format!("Take back {word}: {about}"),
+            Word::Undo { .. } => format!("Undo: {about}"),
         }
     }
 }
@@ -453,6 +469,16 @@ impl Route for FileRoomRoute {
     const NAME: &'static str = "word.file_room";
     type Ask = Through<Pass>;
     type Answer = FileRoom;
+}
+
+/// `word.speaker`: whether the browser with this pass may speak into the page's microphone, which only a signed-in
+/// browser may.
+pub struct SpeakerRoute;
+
+impl Route for SpeakerRoute {
+    const NAME: &'static str = "word.speaker";
+    type Ask = Through<Pass>;
+    type Answer = bool;
 }
 
 /// `word.answer_room`: whether a member may store one more file for an answer now, by the room the owner's own files

@@ -23,7 +23,7 @@ fn edge() -> Edge {
 
 fn verdict(line: &str) -> Verdict {
     match Event::from_json(line).expect("a line").expect("a known kind").body {
-        Body::Verdict(v) => v,
+        Body::Verdict(v) => *v,
         other => panic!("not a verdict: {other:?}"),
     }
 }

@@ -803,9 +803,11 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "co-fixtures",
+ "jiff",
  "regex",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",

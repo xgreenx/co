@@ -1,0 +1,1 @@
+- **`co task new` beside a `CO_STORE` folder** takes the commit of `main` that the clone holds and fetches nothing. In a fresh clone of `co` with the sample company it was refused, since `origin` is not the sample's repository.

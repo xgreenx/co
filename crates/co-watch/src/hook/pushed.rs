@@ -1,5 +1,5 @@
 //! A push to a pull request its reviewers judged: which of their verdicts it left behind, the command that prints each
-//! one what changed since its own, and the word that the new head's CI passed.
+//! one what changed since its own, once the new head's CI passed or the head runs none.
 
 use co_core::{Body, PullRequestRef, Sha, ShortSha as _};
 use co_store::task::{Carries, Task};
@@ -72,23 +72,34 @@ impl<'p> Pushed<'p> {
         Ok(&reviewers - &counted)
     }
 
-    /// The notice to a reviewer: the head and, ready to run in a clone, the command that prints the change since its
-    /// own verdict with `co`.
-    pub(crate) fn text(&self, co: &Path) -> String {
+    /// The notice to a reviewer that the PR moved on to a head without checks.
+    pub(crate) fn unchecked(&self, co: &Path) -> String {
         let Pushed { task, url, head } = self;
         format!(
-            "{}: {url} is at {}, past your verdict. What changed since, from a clone: `git fetch origin {head} && {} pr \
-             diff {url} --since`",
+            "{}: {url} is at {}, past your verdict. {}",
             task.id,
             head.short_sha(),
-            co.display()
+            self.since(co)
         )
     }
 
     /// The notice to a reviewer that CI passed at the head, where its verdict is still to come.
-    pub(crate) fn passed(&self) -> String {
+    pub(crate) fn passed(&self, co: &Path) -> String {
         let Pushed { task, url, head } = self;
-        let short = head.short_sha();
-        format!("{}: {url}: CI passed at {short}, past your verdict", task.id)
+        format!(
+            "{}: {url}: CI passed at {}, past your verdict. {}",
+            task.id,
+            head.short_sha(),
+            self.since(co)
+        )
+    }
+
+    /// Ready to run in a clone, the command that prints the change since the reviewer's own verdict with `co`.
+    fn since(&self, co: &Path) -> String {
+        let Pushed { url, head, .. } = self;
+        format!(
+            "What changed since, from a clone: `git fetch origin {head} && {} pr diff {url} --since`",
+            co.display()
+        )
     }
 }

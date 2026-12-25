@@ -1,6 +1,6 @@
 //! The server of the owner's page. A proxy on this machine opens each connection to its Unix socket; it answers with the
 //! page's files, gives a browser that is signed in what the daemon answers a closed
-//! list of routes that only read, and hands the daemon what that browser presses.
+//! list of routes that only read, hands the daemon what that browser presses, and writes down what the page stumbled over.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -13,6 +13,7 @@
 )]
 
 mod answer;
+mod body;
 mod copies;
 mod door;
 mod follow;
@@ -21,7 +22,8 @@ pub mod sample;
 mod served;
 mod server;
 mod site;
-mod text;
+mod speech;
+mod stumble;
 mod web_page;
 
 pub use door::AtDoor;

@@ -28,7 +28,7 @@ fn waiting() -> TaskFolder {
     let folder = TaskFolder::open();
     let task = folder.staffed();
     let review = Verdict {
-        required: vec![vec!["security-auditor".to_owned()]],
+        required: vec![vec!["security-auditor".to_owned()]].into(),
         ..verdict_of("developer", Decision::Approve)
     };
     folder

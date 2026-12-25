@@ -1,6 +1,6 @@
 //! What became of the tasks from the chat, as the store tells it, for the threads they were given in.
 
-use co_core::{At, Body, PrState, StepTaken, TaskId};
+use co_core::{At, Body, PrState, TaskId};
 use co_review::step::STOPPED;
 use co_slack::{TaskNews, TaskNewsKind};
 use co_store::task::{Step, Task, Telling};
@@ -26,8 +26,8 @@ impl Happened {
         let kinds = task.events.iter().filter_map(|written| {
             let kind = match &written.body {
                 Body::Chatted(_) => TaskNewsKind::Opened { id: id.clone() },
-                Body::StepTaken(StepTaken { step, note }) if *step == Step::Done.to_string() => {
-                    match note.starts_with(STOPPED) {
+                Body::StepTaken(taken) if taken.step == Step::Done.to_string() => {
+                    match taken.note.starts_with(STOPPED) {
                         true => TaskNewsKind::Dropped,
                         false => TaskNewsKind::Done,
                     }
