@@ -1072,6 +1072,91 @@ fn a_rule_with_a_star_holds_for_what_find_hands_on_too() -> Outcome {
     Ok(())
 }
 
+/// Breaks: look for what a `**` leads to in one folder alone; leave the names with a dot in front out of a rule's star; or
+/// take a rule's star for the name of a folder where the line has a star too.
+#[test]
+fn what_a_rule_with_a_star_closes_is_found_at_any_depth() -> Outcome {
+    let desk = Desk::open(
+        r#"{"permissions":{"deny":["Read(~/work/*/box/**)","Read(~/deep/**/seal)","Read(~/lab/*/keys/*.json)"]}}"#,
+    )?;
+    for file in [
+        "work/.hid/box/.a",
+        "work/open/a.rs",
+        "deep/a/b/c/seal",
+        "deep/x/a.rs",
+        "lab/one/keys/a.json",
+    ] {
+        let file = desk.home.path().join(file);
+        fs::create_dir_all(file.parent().expect("a folder"))?;
+        fs::write(file, "made up")?;
+    }
+    for line in [
+        "find ~/work -type d | xargs grep -r key",
+        "find ~/work -name .hid | xargs grep -r key",
+        "find ~/work -name .a | xargs cat",
+        "find ~/deep -name b | xargs grep -r key",
+        "find ~/deep -maxdepth 1 -type d | xargs -I{} cp -R {} /tmp/there",
+        "grep -r key ~/deep/a",
+        "grep -r key ~/deep/*/b",
+        "cp -R ~/deep/*/b /tmp/there",
+        "cd ~/deep && grep -r key */b",
+        "grep -r key ~/lab/*/keys",
+        "cp -R ~/lab/*/keys /tmp/there",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "grep -r key ~/work/open",
+        "grep -r key ~/deep/x",
+        "grep -r key ~/deep/x*/src",
+        "cp -R ~/lab/t*/keys /tmp/there",
+        "grep -r --exclude=seal key ~/deep/a",
+        "find ~/deep/x -type d | xargs grep -r key",
+        "find ~/deep -name x | xargs grep -r key",
+        "find ~/deep -name '*.rs' | xargs grep -n key",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    Ok(())
+}
+
+/// Breaks: take a disk that has too many names to say for one that holds nothing closed; or refuse what goes into no
+/// folder, or leaves the closed name out.
+#[test]
+fn where_the_disk_has_too_many_names_a_closed_folder_may_lie_at_any_depth() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)","Read(~/work/**/seal)"]}}"#)?;
+    let many = desk.home.path().join("work/a/many");
+    fs::create_dir_all(&many)?;
+    for name in 0..=40_000 {
+        fs::write(many.join(name.to_string()), "")?;
+    }
+    for line in [
+        "find ~/work -type d | xargs grep -r key",
+        "find ~/work -maxdepth 2 -type d | xargs -I{} cp -R {} /tmp/there",
+        "find ~/work/* -type d | xargs grep -r key",
+        "find ~ -name .box | xargs grep -r key",
+        "find ~/work -name b | xargs grep -r key",
+        "find ~/work -type d -not -path '*/.box/*' | xargs grep -r key",
+        "find ~/work -type d | xargs grep -r --exclude-dir=.box --exclude=seal key",
+        "grep -r key ~/work/a",
+        "grep -r --exclude=seal key ~/work/a",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "find ~/work -type f -name '*.rs' | xargs grep -n key",
+        "find ~/work -name '*.rs' | xargs grep -n key",
+        "find ~/work -type f -name '*.rs' | xargs grep -rn key",
+        "find ~/work -type d | xargs ls -d",
+        "find ~/work -type d -not -path '*/.box*' | xargs grep -r --exclude-dir=.box --exclude=seal key",
+        "grep -r --exclude-dir=.box --exclude=seal key ~/work/a",
+        "find ~/other -type d | xargs grep -r key",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    Ok(())
+}
+
 /// Break: let a search pass that names the files it reads, and it reads such a file in the closed folder.
 #[test]
 fn a_search_from_above_a_folder_closed_by_name_is_stopped_whatever_files_it_names() -> Outcome {
