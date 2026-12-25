@@ -10,6 +10,7 @@ use std::time::Duration;
 use co_core::{Command, CommandRunner as _, Done, PrState, PullRequestRef, Repo, RunError, Sha};
 use co_sys::OwnFolder as _;
 
+use crate::act::TakenBack;
 use crate::github::Result;
 use crate::github::actions::Landed;
 use crate::github::ancestry::{Ancestry, Fork};
@@ -132,20 +133,30 @@ impl Mirrors {
         Ok(mends.then_some(head))
     }
 
-    /// Why merging `head`, the newest commit of `pr`, into `base` is more than taking back the merge of `undone`, as
-    /// `github` and the copy show the two. None where it leaves the very files that git's own revert of that merge does.
+    /// Why merging `head`, the newest commit of `pr`, into `base` is more than `back`, as `github` and the copy show the
+    /// two. None where it leaves the very files that git's own revert of that merge does.
     pub fn takes_back(
         &self,
         github: &Gh,
         (pr, head): (&PullRequestRef, &Sha),
         base: &str,
-        undone: &PullRequestRef,
+        TakenBack { undone, said }: TakenBack<'_>,
     ) -> Result<Option<String>> {
         let pull = github.pulled(undone)?;
         let here = pull.merged && undone.repo == pr.repo && pull.base.name == base;
         let Some(landed) = pull.merge_commit_sha.filter(|_| here) else {
             return Ok(Some(format!("{undone} is not merged into {base} of {}", pr.repo)));
         };
+        if said.is_some_and(|said| pull.merged_at.is_none_or(|merged| said < merged)) {
+            return Ok(Some(format!(
+                "the word for it is older than the merge of {undone}, and links that request alone"
+            )));
+        }
+        if landed == pull.head.sha && pull.commits != 1 {
+            return Ok(Some(format!(
+                "the commits of {undone} were pushed to {base} as they are, and where they begin is not known"
+            )));
+        }
         let mirror = self.of(&pr.repo);
         mirror.fetch(
             &BTreeSet::from([base.to_owned()]),

@@ -1,7 +1,7 @@
 //! GitHub's REST answers, each read into the fields co takes from it. A field GitHub leaves null or out where it has
 //! nothing to say is an `Option`; an answer without any other field is refused.
 
-use co_core::{Conclusion, PrState, Repo, Sha};
+use co_core::{At, Conclusion, PrState, Repo, Sha};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -91,6 +91,12 @@ pub(crate) struct Pulled {
     /// The commit it was merged by; of an open one it is a merge that GitHub tried.
     #[serde(default)]
     pub(crate) merge_commit_sha: Option<Sha>,
+    /// When it was merged.
+    #[serde(default)]
+    pub(crate) merged_at: Option<At>,
+    /// How many commits it has.
+    #[serde(default)]
+    pub(crate) commits: usize,
     /// What GitHub says of its merge.
     pub(crate) mergeable_state: MergeableState,
     pub(crate) draft: bool,
