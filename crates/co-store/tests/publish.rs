@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::Stdio;
@@ -243,6 +244,65 @@ fn a_push_writes_the_commit_graph_with_its_changed_path_filters() {
         filters.definitely_not >= 3,
         "the three writes left .gitignore alone: {filters:?}"
     );
+}
+
+/// Breaks: let a remote named as the address through, or part key from value at a space, and the push goes elsewhere.
+#[test]
+fn a_remote_named_as_the_address_or_a_base_with_a_space_stops_the_push() {
+    for setting in ["remote.{address}.pushurl", "url./a base/with a space.pushInsteadOf"] {
+        let main = Main::open();
+        let store = main.store();
+        Main::write(&store, "{}");
+        let address = main.clones.dir().join("origin.git").display().to_string();
+        let key = setting.replace("{address}", &address);
+        let value = if key.starts_with("remote.") {
+            "/elsewhere.git".to_owned()
+        } else {
+            address.clone()
+        };
+        git(&main.checkout, &["config", &key, &value]);
+        let mut publisher = Publisher::new(&store, main.login(), main.address());
+        let held = publisher.lock().expect("the lock").expect("free");
+
+        let refused = publisher.turn(&held);
+
+        let Err(PublishError::Origin(OriginError::Rewritten { key: said, .. })) = &refused else {
+            panic!("{key}: {refused:?}")
+        };
+        assert_eq!(said.to_lowercase(), key.to_lowercase());
+        assert_eq!(main.origin(), "", "{key}");
+    }
+}
+
+/// Break: push the branch by its name and set origin's branch after it by that name, and a write that lands during the
+/// push counts as published: the next turn finds nothing to push.
+#[test]
+fn a_write_during_the_push_waits_for_the_next() {
+    let main = Main::open();
+    let store = main.store();
+    Main::write(&store, "{}");
+    let tasks = main.checkout.join(".tasks");
+    let hook = main.clones.dir().join("origin.git/hooks/pre-receive");
+    fs::create_dir_all(hook.parent().expect("the hooks")).expect("the hooks' folder");
+    fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\nunset $(git rev-parse --local-env-vars)\ngit -C '{}' -c user.name=t -c user.email=t@t commit -q \
+             --allow-empty -m during\nexit 0\n",
+            tasks.display()
+        ),
+    )
+    .expect("the hook");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("the hook runs");
+    let mut publisher = Publisher::new(&store, main.login(), main.address());
+    let held = publisher.lock().expect("the lock").expect("free");
+
+    assert_eq!(publisher.turn(&held).expect("the push"), Push::Pushed);
+    assert_ne!(main.origin(), main.heads(), "the commit made during the push");
+    fs::remove_file(&hook).expect("the hook goes");
+
+    assert_eq!(publisher.turn(&held).expect("the next push"), Push::Pushed);
+    assert_eq!(main.origin(), main.heads());
 }
 
 /// A publisher started from a session with another home, as a harness member's sandbox is, pushes with the home it

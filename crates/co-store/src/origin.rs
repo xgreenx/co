@@ -5,6 +5,10 @@ use co_core::Repo;
 use co_core::company::REPOSITORY;
 use thiserror::Error;
 
+/// git's settings that put another address in place of one a push or a fetch names: a rewrite of its start, or a
+/// remote of that name.
+pub const REWRITES: &str = r"^(url\..*\.(push)?insteadof|remote\..*\.(push)?url)$";
+
 /// The address a push or a fetch of the company's repository goes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
@@ -66,18 +70,22 @@ impl Origin {
         }
     }
 
-    /// The address, where none of `rewrites`, git's `url.<base>.insteadOf` and `url.<base>.pushInsteadOf` settings as
-    /// `git config --get-regexp` lists them, would send it elsewhere.
+    /// The address, where none of `rewrites`, the settings that `git config -z --get-regexp` lists for [`REWRITES`],
+    /// sends it elsewhere: a `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` whose value begins it, or a remote
+    /// named as the address, whose `url` or `pushurl` git would take in its place.
     pub fn unrewritten(&self, rewrites: &str) -> Result<&str, OriginError> {
         let taken = rewrites
-            .lines()
-            .filter_map(|line| line.split_once(' '))
-            .find(|(_, value)| self.address.starts_with(value.trim()));
+            .split('\0')
+            .filter_map(|entry| entry.split_once('\n'))
+            .find(|(key, value)| match key.strip_prefix("remote.") {
+                Some(remote) => remote.rsplit_once('.').is_some_and(|(name, _)| name == self.address),
+                None => self.address.starts_with(value),
+            });
         match taken {
             None => Ok(&self.address),
             Some((key, value)) => Err(OriginError::Rewritten {
                 key: key.to_owned(),
-                value: value.trim().to_owned(),
+                value: value.to_owned(),
                 address: self.address.clone(),
             }),
         }
