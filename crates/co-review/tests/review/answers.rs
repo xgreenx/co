@@ -466,6 +466,43 @@ fn an_approve_waits_for_the_answers_and_a_later_head_asks_for_what_is_new() -> O
     Ok(())
 }
 
+/// The author has the questions before a reviewer has the pull request, once a head. Breaks: hold back a request whose
+/// questions are answered; record what is only looked at; ask at a later head for what is answered; let one pass that no
+/// task links; or hold a repository back in which the caller has no task.
+#[test]
+fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
+    let mut case = Case::open("told")?;
+    let stays = |case: &Case, key: &str| -> Outcome<String> {
+        let pr = case.github.prs.get(URL).ok_or("the request")?;
+        Ok(case.desk.co(key).stays_draft(&case.github, pr)?.unwrap_or_default())
+    };
+    let first = "1. src/net.rs:2 `http.get(first);` (site-read): silent, refusing";
+    for key in ["developer", "team-lead"] {
+        let why = stays(&case, key)?;
+        assert!(why.starts_with("its author answers these first.\n"), "{why}");
+        assert_eq!(places(&why), [first], "{why}");
+    }
+    assert_eq!(case.recorded("asked")?, [""; 0], "a look records nothing");
+    case.link("developer", Some(&ANSWERS))?;
+    assert_eq!(stays(&case, "developer")?, "");
+
+    case.push(&"b".repeat(40), TWO);
+    let second = "2. src/net.rs:4 `http.get(second);` (site-read): silent, refusing";
+    assert_eq!(places(&stays(&case, "developer")?), [second]);
+
+    let mut other = case.github.prs.get(URL).ok_or("the request")?.clone();
+    other.reference = format!("https://github.com/{REPO}/pull/71").parse()?;
+    let why = case.desk.co("developer").stays_draft(&case.github, &other)?;
+    let why = why.ok_or("a request of no task is held back")?;
+    assert!(why.starts_with("no open task links https://"), "{why}");
+
+    let asked_in = |key: &str, repo: &str| case.desk.co(key).asked_in(repo);
+    assert_eq!(asked_in("developer", REPO)?.as_deref(), Some(case.desk.task.as_str()));
+    assert_eq!(asked_in("developer", "acme/elsewhere")?, None);
+    assert_eq!(asked_in("nobody", REPO)?, None);
+    Ok(())
+}
+
 /// A finding answers for its question at its own head alone, and a new answer takes the judgement of the old one away.
 ///
 /// Breaks: carry a finding to a later head; keep a judgement under a new answer.
