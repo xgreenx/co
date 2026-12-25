@@ -26,7 +26,7 @@ pub struct Since<'s> {
 
 /// The last word on whom a decision holds for.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Told {
+pub(crate) struct Told {
     /// Its line in the log, from 1.
     pub line: u64,
     /// Who wrote it, where that is known.

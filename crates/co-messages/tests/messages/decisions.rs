@@ -201,10 +201,10 @@ fn a_decision_wider_than_a_task_reaches_each_member_it_holds_for_once() -> Outco
         .append(&company.task, &session("local_manager"), added.into(), None)?;
     let standing = |level| Reach::of(level, Ends::Replaced);
     company.decide_for("it is old", standing(Level::Company)?, None)?;
+    company.decide("the page is blue", &["A"])?;
     let daemon = company.daemon()?;
-    for key in ["developer", "architect"] {
-        assert_eq!(daemon.new_for(key)?, [""; 0]);
-    }
+    assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
+    assert_eq!(daemon.new_for("architect")?, [""; 0]);
     let repo = company.folder.shared().load(&company.task)?.repos[0].parse()?;
     company.decide_for("all is plain", standing(Level::Company)?, Some("dry-developer"))?;
     company.decide_for("the page is small", standing(Level::Repository(repo))?, None)?;
@@ -216,7 +216,8 @@ fn a_decision_wider_than_a_task_reaches_each_member_it_holds_for_once() -> Outco
     )?;
     let over = Ends::On("2026-01-01".parse()?);
     company.decide_for("it was for a day", Reach::of(Level::Company, over)?, None)?;
-    assert!(daemon.in_force(HookRoom::hook())?.is_none());
+    let started = daemon.in_force(HookRoom::hook())?.ok_or("nothing holds")?;
+    assert_eq!(settled(&started), ["the page is blue"]);
     let wide = ["the page is small", "the site is quick"];
     assert_eq!(daemon.new_for("developer")?, wide, "it wrote the first itself");
     assert_eq!(daemon.new_for("architect")?, ["all is plain", wide[0], wide[1]]);

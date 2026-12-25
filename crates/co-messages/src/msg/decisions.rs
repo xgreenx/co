@@ -234,7 +234,7 @@ impl StoreDecisions {
         let Some(up_to) = last.filter(|up_to| *up_to < look.ledger.lines()) else {
             return Ok(Vec::new());
         };
-        let projects = Projects::of(&self.build).map_err(|error| Refusal::new(error.to_string()))?;
+        let projects = Projects::of(&self.build)?;
         let work = self.staff.read(|index, _| {
             Work::of(
                 index.open().filter(|task| task.names.contains_key(member.as_str())),
