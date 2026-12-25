@@ -361,13 +361,16 @@ impl Closed {
         Some(Refused::Names(named))
     }
 
-    /// The same without its way out: `line` is read as it stands, then with each value of a name it sets twice.
+    /// The same without its way out: `line` is read as it stands, then with each value of a name it sets twice, then
+    /// with the words of its loops.
     fn with_each_value(&self, line: &str, folder: &Path, home: &Path, disk: &Disk) -> Option<Refused> {
         let names = |line: &str| Some(Refused::Names(Box::new(self.first(line, folder, home, disk)?)));
-        names(line).or_else(|| match Ran::with_each_value(line, REMOVES.is_match(line)) {
-            Some(lines) => lines.iter().find_map(|line| names(line)),
-            None => Some(Refused::Crowded),
-        })
+        names(line)
+            .or_else(|| match Ran::with_each_value(line, REMOVES.is_match(line)) {
+                Some(lines) => lines.iter().find_map(|line| names(line)),
+                None => Some(Refused::Crowded),
+            })
+            .or_else(|| names(&Ran::with_loops(line)?))
     }
 
     /// `line` with each closed path left out that its one search reaches, `named` and then each that `first` still

@@ -161,6 +161,25 @@ impl Small {
         Ok(fs::remove_dir_all(&acts)?)
     }
 
+    /// Has its program read a proxy's address whose host has the shape of a credential, as `co update` does: it is refused
+    /// by the variable's name, and the value stays unsaid. Break: check no value.
+    fn reads_env(&self) -> Outcome {
+        let settings = self.root().join("build/company.toml");
+        let before = fs::read_to_string(&settings)?;
+        let host = "sk-".to_owned() + &"a1".repeat(16);
+        fs::write(
+            &settings,
+            format!("{before}\n[claude.env]\nHTTPS_PROXY = \"http://{host}\"\n"),
+        )?;
+        let refused = self.co(&["settings"]).expect_err("a credential").to_string();
+        assert!(
+            refused.contains("HTTPS_PROXY in `env` under `[claude]` looks like"),
+            "{refused}"
+        );
+        assert!(!refused.contains(&host), "{refused}");
+        Ok(fs::write(&settings, before)?)
+    }
+
     /// One that serves: its settings filled in and its prompts written on `main`.
     fn serving() -> Outcome<Small> {
         let small = Small::open()?;
@@ -388,6 +407,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     fs::write(&settings, fs::read_to_string(&settings)?.replace("sample = true\n", ""))?;
     small.co(&["settings"])?;
     small.reads_acts()?;
+    small.reads_env()?;
     small.co(&["roles", "gen"])?;
     small.co(&["roles", "check"])?;
     small.push(&["build", ".claude"], "The prompts");

@@ -2,6 +2,7 @@
 //! with the command it runs, and git's settings as variables. `hook clones`: the file git's settings include.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -10,7 +11,8 @@ use co_command::ghapp::AppConfig;
 use co_command::git::{GitSettings, PublicClones};
 use co_core::Refusal;
 use co_core::company::CHECKOUT;
-use serde::Serialize;
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
 
 use crate::Context;
 use crate::cmd::hook::post::Event;
@@ -20,7 +22,8 @@ use crate::cmd::msg::Print as _;
 const LINES: [Line; 9] = [
     Line::on(Event::SessionStart, "shims", 30),
     Line::on(Event::SessionStart, "staff card --hook", 60),
-    Line::on(Event::SessionStart, "recall --topics", 15),
+    // A session starts without its topics rather than not at all.
+    Line::on(Event::SessionStart, "recall --topics || true", 15),
     Line::on(Event::SessionStart, "roles hook", 120).only("startup"),
     Line::on(Event::UserPromptSubmit, "hook prompt", 10),
     Line::on(Event::PreToolUse, "hook write", 10)
@@ -57,16 +60,110 @@ impl Line {
         }
     }
 
-    /// The shell command: co in the main checkout under `$HOME`, so that one file serves every machine. Exit code 2
-    /// of a hook stops the prompt, the call or the turn, and an unknown subcommand ends in 2, so only a session's
-    /// start passes co's exit code on.
-    fn command(&self) -> String {
+    /// The shell command: co in the main `checkout` under `$HOME`, so that one file serves every machine; what a
+    /// startup runs reads the folder the session starts in, so it is that folder's. Exit code 2 of a hook stops the
+    /// prompt, the call or the turn, and an unknown subcommand ends in 2, so only a session's start passes co's exit code
+    /// on.
+    fn command(&self, checkout: &str) -> String {
         let args = self.args;
+        if self.matcher == Some("startup") {
+            return format!("\"$CLAUDE_PROJECT_DIR\"/bin/co {args}");
+        }
         let after = match self.event {
             Event::SessionStart => "",
             _ => " || true",
         };
-        format!("\"$HOME/{CHECKOUT}/bin/co\" {args}{after}")
+        format!("\"$HOME/{checkout}/bin/co\" {args}{after}")
+    }
+}
+
+/// A hook as `.claude/settings.json` holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Standing {
+    event: String,
+    matcher: Option<String>,
+    /// What it runs; none for a hook of another type than a command.
+    command: Option<String>,
+    timeout: Option<u64>,
+    /// Each other key: one may keep the hook from stopping a call, as `async` does.
+    more: Vec<String>,
+}
+
+impl Standing {
+    /// Each hook that `co hook settings` prints for the company whose main checkout is `checkout`.
+    pub(crate) fn printed(checkout: &str) -> Vec<Standing> {
+        let printed = LINES.iter().map(|line| Standing {
+            event: format!("{:?}", line.event),
+            matcher: line.matcher.map(str::to_owned),
+            command: Some(line.command(checkout)),
+            timeout: Some(line.timeout.as_secs()),
+            more: Vec::new(),
+        });
+        printed.collect()
+    }
+}
+
+impl fmt::Display for Standing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.event)?;
+        if let Some(matcher) = &self.matcher {
+            write!(f, " for {matcher}")?;
+        }
+        write!(f, ": {}", self.command.as_deref().unwrap_or("no command"))?;
+        if let Some(seconds) = self.timeout {
+            write!(f, ", {seconds} seconds")?;
+        }
+        match self.more.is_empty() {
+            true => Ok(()),
+            false => write!(f, ", with {}", self.more.join(", ")),
+        }
+    }
+}
+
+/// The hooks of a `.claude/settings.json`.
+#[derive(Deserialize)]
+pub(crate) struct Standings {
+    #[serde(default)]
+    hooks: BTreeMap<String, Vec<Matched>>,
+    /// Claude Code runs none of them.
+    #[serde(default, rename = "disableAllHooks")]
+    pub(crate) off: bool,
+}
+
+#[derive(Deserialize)]
+struct Matched {
+    matcher: Option<String>,
+    hooks: Vec<Run>,
+    #[serde(flatten)]
+    more: BTreeMap<String, IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct Run {
+    #[serde(rename = "type")]
+    kind: String,
+    command: Option<String>,
+    timeout: Option<u64>,
+    #[serde(flatten)]
+    more: BTreeMap<String, IgnoredAny>,
+}
+
+impl Standings {
+    /// Each hook, in the file's order.
+    pub(crate) fn all(self) -> Vec<Standing> {
+        let mut all = Vec::new();
+        for (event, groups) in self.hooks {
+            for Matched { matcher, hooks, more } in groups {
+                all.extend(hooks.into_iter().map(|run| Standing {
+                    event: event.clone(),
+                    matcher: matcher.clone(),
+                    command: run.command.filter(|_| run.kind == "command"),
+                    timeout: run.timeout,
+                    more: more.keys().chain(run.more.keys()).cloned().collect(),
+                }));
+            }
+        }
+        all
     }
 }
 
@@ -110,7 +207,7 @@ impl SettingsHook {
                 matcher: line.matcher,
                 hooks: [Hook {
                     kind: "command",
-                    command: line.command(),
+                    command: line.command(&CHECKOUT),
                     timeout: line.timeout.as_secs(),
                 }],
             });
