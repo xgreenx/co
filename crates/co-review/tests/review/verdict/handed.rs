@@ -3,6 +3,7 @@
 use std::fs;
 
 use co_core::PrRow;
+use co_core::company::OWNER;
 use co_fixtures::tasks::{REPO, session};
 use co_ledger::decisions::{Ends, Level, Reach};
 use co_review::change::Checkout;
@@ -16,7 +17,7 @@ use crate::findings::{Doc, FIXED, Found};
 use crate::fixture::Outcome;
 
 const PLAN: &str = "| task | owner | files | state |\n|---|---|---|---|\n\
-| **Lock: the lock holds one key.** Two keys never fit | dry-developer | company: a.txt, b*.txt | open |\n\
+| **Lock: the lock holds one key.** Two keys never fit | dry-developer | company: a.txt, b1.txt, shop/door, shop/*.md | open |\n\
 | Door: the door is red | dry-peer | company: door.rs | open |\n";
 const INTAKE: &str = "- **Goal**: Nobody enters the shop at night.\n- **Repos**: shop\n";
 
@@ -86,18 +87,22 @@ impl Clone {
     }
 }
 
-/// Breaks: name a file that the row owns by a folder or a glob; or say it of a request without a row.
+/// Breaks: name a file in a folder of the row's, or one that its glob holds; take `shop/doorbell.txt` for one in
+/// `shop/door`; or say it of a request without a row.
 #[test]
 fn the_files_that_the_row_does_not_own_are_named() -> Outcome {
-    let clone = Clone::open(100)?;
-    let outside = "files outside those of the row:";
-    assert!(!clone.handed("peer")?.ok_or("nothing handed")?.contains(outside));
-    let clone = clone.for_a_row()?;
-    assert!(!clone.handed("peer")?.ok_or("nothing handed")?.contains(outside));
-    let plan = PLAN.replace("a.txt, b*.txt", "a.txt, b1.txt, b2.txt, b3.txt");
-    fs::write(clone.bench.folder.root().join(&clone.bench.task).join("plan.md"), plan)?;
+    let mut clone = Clone::open(100)?.for_a_row()?;
+    fs::create_dir_all(clone.path.join("shop/door"))?;
+    for file in ["shop/door/hinge.txt", "shop/sign.md", "shop/doorbell.txt"] {
+        clone.path.put(file, "new\n")?;
+    }
+    clone.path.commit_all("the shop");
+    clone.heads.push(clone.path.head());
     let handed = clone.handed("peer")?.ok_or("nothing handed")?;
-    assert!(handed.contains(&format!("{outside}\n  b4.txt\n  b5.txt\n")), "{handed}");
+    let outside = "files outside those of the row:\n  b2.txt\n  b3.txt\n  b4.txt\n  b5.txt\n  shop/doorbell.txt\n";
+    assert!(handed.contains(&format!("{outside}{OWNER} decided")), "{handed}");
+    let bare = Clone::open(100)?.handed("peer")?.ok_or("nothing handed")?;
+    assert!(!bare.contains("files outside"), "{bare}");
     Ok(())
 }
 
@@ -110,7 +115,7 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
     for part in [
         "you read the whole of it as developer: 6 files, 300 lines added, 100 removed\n",
         "Nobody enters the shop at night.",
-        "row Lock: the lock holds one key. Two keys never fit Files: company: a.txt, b*.txt.",
+        "row Lock: the lock holds one key. Two keys never fit Files: company: a.txt, b1.txt, shop/door, shop/*.md.",
         "the lock is brass",
         "no key leaves the shop",
         "a tag before each release",
