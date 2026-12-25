@@ -1,0 +1,123 @@
+//! `co plan row`: one row of a plan is changed or added over the plan as it stands, by the checks of the whole file.
+
+use crate::company::Desk;
+
+const HEAD: &str =
+    "# The plan\n\n| task | owner | files it owns | after | points | state |\n|---|---|---|---|---|---|\n";
+const FEE: &str = "| **Fee:** what a sale costs \\| in cents | free (developer) | `fee.rs` |  | 3 | open |\n";
+const PAGE: &str = "| Page: its part | dry-developer | `page.rs` | Fee | 2 | open |\n";
+const TAIL: &str = "\nA word on the whole plan.\n";
+
+/// A desk whose task has two rows.
+struct TwoRows(Desk);
+
+impl TwoRows {
+    fn new() -> TwoRows {
+        let desk = Desk::new();
+        desk.plans(&[HEAD, FEE, PAGE, TAIL].concat());
+        TwoRows(desk)
+    }
+
+    /// `co plan row <task>/<row> <args>` by `key`: why it is refused.
+    fn row(&self, key: &str, row: &str, args: &[&str]) -> Option<String> {
+        let row = format!("{}/{row}", self.0.task());
+        let line = [&["plan", "row", &row][..], args].concat();
+        self.0.runs(key, &line).err().map(|why| why.to_string())
+    }
+}
+
+/// Breaks: write another row too, or the bars of a cell anew; or put the text behind another cell.
+#[test]
+fn the_cells_of_one_row_change_and_every_other_line_stays() {
+    let desk = TwoRows::new();
+    let args = [
+        "--set",
+        "points=5",
+        "--set",
+        "Files=`fee.rs`, `rate.rs`",
+        "--add",
+        "Rates | too.",
+    ];
+    assert_eq!(desk.row("team-lead", "Fee", &args), None);
+    let fee = "| **Fee:** what a sale costs \\| in cents Rates \\| too. | free (developer) | `fee.rs`, `rate.rs` |  | 5 | open |\n";
+    assert_eq!(desk.0.plan(), [HEAD, fee, PAGE, TAIL].concat());
+
+    assert_eq!(
+        desk.row(
+            "team-lead",
+            "Page",
+            &["--set", "after=", "--set", "state=held (next week)"]
+        ),
+        None
+    );
+    let page = "| Page: its part | dry-developer | `page.rs` |  | 2 | held (next week) |\n";
+    assert_eq!(desk.0.plan(), [HEAD, fee, page, TAIL].concat());
+}
+
+/// Breaks: write the row at the end; leave its state empty; or take a name the plan has.
+#[test]
+fn a_new_row_stands_open_below_the_one_named() {
+    let desk = TwoRows::new();
+    let args = [
+        "--below",
+        "Fee",
+        "--add",
+        "what a buyer sees.",
+        "--set",
+        "owner=free (developer)",
+        "--set",
+        "points=1",
+    ];
+    assert_eq!(desk.row("team-lead", "Menu", &args), None);
+    let menu = "| Menu: what a buyer sees. | free (developer) |  |  | 1 | open |\n";
+    let stands = [HEAD, FEE, menu, PAGE, TAIL].concat();
+    assert_eq!(desk.0.plan(), stands);
+    let why = desk.row("team-lead", "Menu", &args).expect("a refusal");
+    assert!(why.contains("has a row `Menu`"), "{why}");
+    assert_eq!(desk.0.plan(), stands);
+}
+
+/// Breaks: write past the checks of the whole file; let any member write; or guess a row or a column.
+#[test]
+fn what_the_whole_file_may_not_say_no_row_says() {
+    let desk = TwoRows::new();
+    let before = desk.0.plan();
+    for (key, name, args, told) in [
+        ("team-lead", "Fee", &["--set", "state=done"][..], "co finish"),
+        ("team-lead", "Fee", &["--set", "after=Nobody"], "Nobody"),
+        ("team-lead", "Fee", &["--set", "points=4"], "points"),
+        ("team-lead", "Fee", &["--set", "colour=blue"], "files it owns"),
+        ("team-lead", "Till", &["--set", "points=2"], "0 rows `Till`"),
+        (
+            "team-lead",
+            "Menu",
+            &["--below", "Till", "--add", "a menu"],
+            "0 rows `Till`",
+        ),
+        ("developer", "Fee", &["--set", "points=2"], "manager or team-lead"),
+    ] {
+        let why = desk.row(key, name, args).expect("a refusal");
+        assert!(why.contains(told), "{args:?}: {why}");
+        assert_eq!(desk.0.plan(), before, "{args:?}");
+    }
+}
+
+/// Break: write the row past the question on the split of the work.
+#[test]
+fn a_row_split_anew_answers_for_it() {
+    let desk = TwoRows::new();
+    desk.0.routes("asks_split = false", "asks_split = true");
+    let before = desk.0.plan();
+    let why = desk.row("team-lead", "Fee", &["--set", "points=5"]).expect("a refusal");
+    assert!(why.contains("--split-file"), "{why}");
+    assert_eq!(desk.0.plan(), before);
+    assert_eq!(desk.row("team-lead", "Fee", &["--add", "In cents."]), None);
+    let split = desk.0.saved(
+        "split.md",
+        "first = \"Fee\"\nbeside = \"nothing\"\ntests = \"dry-peer\"\n",
+    );
+    assert_eq!(
+        desk.row("team-lead", "Fee", &["--set", "points=5", "--split-file", &split]),
+        None
+    );
+}
