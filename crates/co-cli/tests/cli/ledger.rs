@@ -15,7 +15,6 @@ use co_cli::cmd::ledger::decision::{
 use co_cli::cmd::ledger::{NeedsArgs, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove};
 use co_cli::cmd::memory::propose::Told;
 use co_cli::cmd::msg::BodyFile;
-use co_cli::cmd::msg::BodyFile;
 use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteMomentArgs, NoteRecheck, Over};
 use co_core::NoteId;
 use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER, OWNER_WORD};
