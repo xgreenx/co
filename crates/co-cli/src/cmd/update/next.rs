@@ -64,7 +64,7 @@ struct Out {
 
 impl Way<'_> {
     /// Goes on with what comes next.
-    pub(super) fn next(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Halt> {
+    pub(crate) fn next(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Halt> {
         let stands = self.stands()?;
         if let Some(to) = self.under_way(&stands).at(Stage::Checks)? {
             if args.done.is_some() {
