@@ -652,7 +652,8 @@ fn a_wake_resumes_the_kept_conversation_not_a_dead_record_s() {
     assert_eq!(bench.launched(), [(CONVERSATION.into(), vec![id("M-200001")])]);
 }
 
-/// Break: resume the conversation the ringer keeps, and a member runs twice: in the one it left, and in its new one.
+/// Breaks: resume the conversation the ringer keeps, and a member runs twice: in the one it left, and in its new one; or
+/// keep the new one before it has a transcript, and one failed wake leaves the member without a folder to wake in.
 #[test]
 fn a_wake_resumes_the_conversation_a_member_began_and_never_the_one_it_left() {
     for (removed, empty) in [(vec![], false), (vec![NEWER], true)] {
@@ -662,19 +663,20 @@ fn a_wake_resumes_the_conversation_a_member_began_and_never_the_one_it_left() {
         Arc::get_mut(&mut bench.machine).unwrap().removed = removed.iter().map(ToString::to_string).collect();
         let ringer = bench.ringer();
         bench.mail.owes("peer", &[("M-200001", false)]);
-        let woken: Vec<_> = bench.tick(&ringer).into_iter().map(|(wake, _)| wake).collect();
         let began_in = if empty { CONVERSATION } else { NEWER };
-        assert_eq!(
-            woken,
-            [Wake {
-                member: member(PEER),
-                claude: conversation(NEWER),
-                empty,
-                cwd: format!("/work/{began_in}").into(),
-                unread: vec![id("M-200001")],
-            }]
-        );
-        assert_eq!(bench.ring().resumed[&member(PEER)], conversation(NEWER));
+        let wake = Wake {
+            member: member(PEER),
+            claude: conversation(NEWER),
+            empty,
+            cwd: format!("/work/{began_in}").into(),
+            unread: vec![id("M-200001")],
+        };
+        let failed = WakeEnd::Failed("exit 1".into());
+        bench.launch.ends.lock().unwrap().push_back(Err(failed.clone()));
+        assert_eq!(bench.tick(&ringer), [(wake.clone(), Ran::Ended(failed))]);
+        *bench.hands.0.lock().unwrap() = RETRY.as_secs();
+        assert_eq!(bench.tick(&ringer), [(wake, Ran::Woke)], "after the wait");
+        assert_eq!(bench.ring().resumed[&member(PEER)], conversation(began_in));
     }
 }
 
