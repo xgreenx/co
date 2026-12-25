@@ -2,7 +2,6 @@
 //! writes and prints, and who may run it.
 
 use std::ffi::OsStr;
-use std::fs;
 use std::process::Command;
 
 use co_core::daemon::Request;
