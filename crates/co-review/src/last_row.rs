@@ -115,12 +115,7 @@ impl OpenTask<'_> {
         let ready = ready.filter(|(_, state)| matches!(state, RowState::Taken(_) | RowState::Ready(_)));
         // One whose requests are all merged waits until its change is live: nothing is left to do on it before.
         let merged = self.task.merged_rows(None);
-        let in_main = |row: &Row| {
-            let taken = self.task.take_of(row).map(|take| take.at);
-            merged
-                .get(row.id())
-                .is_some_and(|merged| merged.iter().any(|(_, at)| taken.is_some_and(|taken| *at >= taken)))
-        };
+        let in_main = |row: &Row| self.task.take_of(row).is_some() && merged.contains_key(row.id());
         let ready = ready.filter(|(row, _)| !in_main(row));
         // A row the plan gives it and nobody took reads ready beside its own request.
         let ready = ready.filter(|(row, _)| !linked.iter().copied().flatten().any(|named| named == row.id()));
