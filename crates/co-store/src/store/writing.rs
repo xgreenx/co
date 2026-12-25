@@ -233,7 +233,17 @@ impl Store {
         let decided = decide(&mut write)?;
         let current = write.message_log()?;
         let folders = write.folders();
-        write.land()?;
+        match write.land() {
+            Ok(()) => {}
+            // The files stay as written, and HEAD may hold them: readers and the publisher hear of them as of any write.
+            Err(error @ StoreError::MayStand { .. }) => {
+                self.journal_folders(&folders);
+                drop(writing);
+                self.publish_after();
+                return Err(error.into());
+            }
+            Err(error) => return Err(error.into()),
+        }
         self.journal_folders(&folders);
         self.rotate(current.as_deref().unwrap_or_default());
         writing.release();

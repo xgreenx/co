@@ -412,8 +412,8 @@ fn a_commit_git_refuses_takes_the_write_back() {
 }
 
 /// git fails during the commit, and what HEAD holds can't be read either: the write answers that it may stand and
-/// leaves its files, and the next write finds HEAD as the commit left it, committed or not. Breaks: take the files back
-/// whatever HEAD holds, or answer well.
+/// leaves its files, readers hear of them, and the next write finds HEAD as the commit left it, committed or not.
+/// Breaks: take the files back whatever HEAD holds, answer well, or return before the journal.
 #[test]
 fn a_write_whose_commit_cannot_be_told_may_stand() {
     for commits in [true, false] {
@@ -431,9 +431,15 @@ fn a_write_whose_commit_cannot_be_told_may_stand() {
             }
             Ok(done)
         }));
+        let before = store.written().expect("the journal");
         assert!(
             matches!(store.send_back(), Err(StoreError::MayStand { .. })),
             "{commits}"
+        );
+        assert_ne!(
+            store.written().expect("the journal"),
+            before,
+            "{commits}: readers hear of the files"
         );
         failing.store(false, Ordering::SeqCst);
         fixture.next_write();
