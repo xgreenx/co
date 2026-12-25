@@ -129,11 +129,12 @@ pub enum Resolve {
         /// What the caller adds.
         text: String,
     },
-    /// Park the ask until an event: a message's answer, a pull request's merge or close, or a moment.
+    /// Park the ask until an event: a message's answer, a pull request's merge or close, a row done, a question answered, a
+    /// release out or a run over.
     Park {
         /// The ask.
         item: MessageId,
-        /// When it returns.
+        /// What returns it.
         until: Until,
         /// Why it waits.
         reason: String,
