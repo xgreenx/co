@@ -7,7 +7,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use co_core::company::OWNER;
 use co_core::{IfThere as _, json_lines, pattern};
 use globset::{GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
