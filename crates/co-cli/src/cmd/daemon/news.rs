@@ -6,8 +6,6 @@ use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{Build, Refusal};
 use co_messages::answer::Identify;
 use co_messages::members::KeptStaff;
-use co_messages::messages::room::Room;
-use co_messages::word::Words;
 use co_page::hidden_tasks;
 use co_review::news::{GivenNews, Looking, NewsRoute};
 use co_shown::Screens;
@@ -22,14 +20,10 @@ use super::pressing::LiveLooks;
 pub struct News {
     /// The company over the daemon's mailroom.
     pub looks: LiveLooks,
-    /// The tasks, the decisions and the roster.
+    /// The tasks and the roster.
     pub store: Arc<Store>,
     /// Which member asks.
     pub identify: Arc<dyn Identify>,
-    /// The mailroom, which knows the task of each item the owner answers.
-    pub room: Arc<Room>,
-    /// The owner's words.
-    pub words: Arc<Words>,
     /// The staff, under whose list the page shows a task.
     pub staff: Arc<KeptStaff>,
     /// The judge of what the page never shows.
@@ -53,15 +47,9 @@ impl News {
             return Ok(None);
         }
         let hidden = hidden_tasks(&self.staff, &*self.screens, &self.build)?;
-        let words = self
-            .words
-            .all()
-            .map_err(|error| Refusal::new(format!("the owner's words do not read: {error}")))?;
-        let talk = self.room.read(|mailroom| mailroom.word_tasks(&words));
         let looking = Looking {
             member,
             hidden: &hidden,
-            talk: &talk,
             now: Timestamp::now(),
         };
         let news = company.untold(&looking)?;

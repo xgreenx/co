@@ -569,8 +569,6 @@ impl<'d> Routes<'d> {
             looks: self.daemon.looks(&self.room, &self.github),
             store: Arc::clone(&self.daemon.store),
             identify: identify.clone(),
-            room: self.room.clone(),
-            words: self.words.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),

@@ -1,11 +1,10 @@
 //! The news of the tasks a member runs that the owner has not been told, named to it as its turn ends.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 
 use co_core::daemon::Route;
-use co_core::{Body, Conclusion, DecisionId, MANAGER, NewsNamed, TaskId, WordId};
-use co_ledger::decisions::Ledger;
+use co_core::{Body, Conclusion, Event, MANAGER, NewsNamed};
 use co_store::roster::Member;
 use co_store::task::{Task, Tasks as _, Telling};
 use jiff::{SignedDuration, Timestamp};
@@ -15,6 +14,9 @@ use crate::company::{Company, CompanyError};
 
 /// So long a piece of news stays news: what is older the owner reads on his page.
 const FRESH: SignedDuration = SignedDuration::from_hours(24);
+/// So long a task's news waits after its last line, so that the owner hears what belongs together in one note; what
+/// went live comes at once.
+const PAUSE: SignedDuration = SignedDuration::from_hours(3);
 
 /// `news.untold`: the news of the tasks the caller runs, as the line it reads; none where there is none.
 pub struct NewsRoute;
@@ -43,8 +45,6 @@ pub struct Looking<'a> {
     pub member: &'a Member,
     /// The tasks the page never shows: the owner hears of none of them.
     pub hidden: &'a BTreeSet<String>,
-    /// The task in whose talk each of the owner's words stands: a decision he gave there he knows of.
-    pub talk: &'a BTreeMap<WordId, TaskId>,
     /// Now.
     pub now: Timestamp,
 }
@@ -62,19 +62,24 @@ pub struct TaskNews {
     pub rows: Vec<String>,
     /// What went live, in the owner's words.
     pub live: Vec<String>,
-    /// The owner's decisions recorded for it.
-    pub decisions: Vec<DecisionId>,
 }
 
 impl TaskNews {
-    /// What `task` has new since the owner was last told of it, or `member` last heard of it, and since `from`.
-    fn of(task: &Task, member: &str, from: Timestamp, ledger: &Ledger, talk: &BTreeMap<WordId, TaskId>) -> TaskNews {
-        let told = task.events.iter().filter(|event| match &event.body {
-            Body::Told(_) => true,
-            Body::NewsNamed(named) => named.member == member,
-            _ => false,
-        });
-        let since = told.map(|event| Timestamp::from(event.at)).fold(from, Timestamp::max);
+    /// What `task` has new since the owner was last told of it, or `member` last heard of it, and since `from`; nothing
+    /// within [`PAUSE`] of what `member` last heard of it at `now`, unless something went live.
+    fn of(task: &Task, member: &str, from: Timestamp, now: Timestamp) -> TaskNews {
+        let at = |event: &Event| Timestamp::from(event.at);
+        let heard = task
+            .events
+            .iter()
+            .filter(|event| matches!(&event.body, Body::NewsNamed(named) if named.member == member));
+        let heard = heard.map(at).max();
+        let told = task
+            .events
+            .iter()
+            .filter(|event| matches!(event.body, Body::Told(_)))
+            .map(at);
+        let since = told.chain(heard).fold(from, Timestamp::max);
         let mut news = TaskNews {
             task: task.id.clone(),
             title: task.title.clone(),
@@ -92,23 +97,16 @@ impl TaskNews {
                 items.push(item.clone());
             }
         }
-        let own_talk = |word: WordId| talk.get(&word).is_some_and(|of| of.as_str() == task.id);
-        let mut decisions: Vec<DecisionId> = ledger
-            .newest()
-            .into_iter()
-            .filter(|decision| decision.task.as_deref() == Some(task.id.as_str()))
-            .filter(|decision| Timestamp::from(decision.at) > since)
-            .filter(|decision| !decision.word.as_ref().is_some_and(|word| own_talk(word.id)))
-            .map(|decision| decision.id)
-            .collect();
-        decisions.sort();
-        news.decisions = decisions;
-        news
+        let pausing = heard.is_some_and(|heard| now < heard + PAUSE);
+        match pausing && news.live.is_empty() {
+            true => TaskNews::default(),
+            false => news,
+        }
     }
 
     /// Whether it holds nothing.
     fn is_empty(&self) -> bool {
-        self.steps.is_empty() && self.rows.is_empty() && self.live.is_empty() && self.decisions.is_empty()
+        self.steps.is_empty() && self.rows.is_empty() && self.live.is_empty()
     }
 }
 
@@ -120,14 +118,11 @@ impl fmt::Display for TaskNews {
             steps,
             rows,
             live,
-            decisions,
         } = self;
-        let decisions: Vec<String> = decisions.iter().map(DecisionId::to_string).collect();
         let parts = [
             ("step", "steps", steps, "taken"),
             ("row", "rows", rows, "done"),
             ("", "", live, "live"),
-            ("decision", "decisions", &decisions, "recorded"),
         ];
         let said: Vec<String> = parts
             .into_iter()
@@ -177,21 +172,15 @@ impl fmt::Display for News {
 
 impl Company<'_> {
     /// The news of each open task that the member `looking` names runs, which [`Company::news_reached`] records once
-    /// the member has it. Only for a member the company names news to: a task's team lead, else its manager; none of a
+    /// the member has it, a task at most once in [`PAUSE`] but for what went live. Only for a member the company names news to: a task's team lead, else its manager; none of a
     /// task kept back from every chat or one the page never shows.
     pub fn untold(&self, looking: &Looking<'_>) -> Result<Option<News>, CompanyError> {
-        let Looking {
-            member,
-            hidden,
-            talk,
-            now,
-        } = *looking;
+        let Looking { member, hidden, now } = *looking;
         if !self.config.routing.news.serves(&member.name) {
             return Ok(None);
         }
         let roster = self.staff()?;
         let store = self.store.as_ref();
-        let ledger = Ledger::of(store)?;
         let listing = store.tasks()?;
         let from = now.checked_sub(FRESH).unwrap_or(Timestamp::MIN);
         let runs = |task: &&Task| match task.lead(&roster.fired) {
@@ -203,7 +192,7 @@ impl Company<'_> {
             .filter(|task| task.open())
             .filter(|task| task.telling != Some(Telling::KeptBack) && !hidden.contains(&task.id))
             .filter(runs)
-            .map(|task| TaskNews::of(task, &member.session, from, &ledger, talk))
+            .map(|task| TaskNews::of(task, &member.session, from, now))
             .filter(|news| !news.is_empty())
             .collect();
         Ok((!tasks.is_empty()).then_some(News { tasks }))
