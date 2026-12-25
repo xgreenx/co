@@ -234,7 +234,8 @@ fn git_runs_with_two_transports_and_traces_that_hide_credentials() -> Outcome {
 }
 
 /// The shim never runs itself or another copy of it, however PATH spells their folders. The limit on its processor time
-/// ends one that would. Breaks, each in turn: keep the slashes at a folder's end, and two copies call each other; leave out the look for its own file.
+/// ends one that would. Breaks, each in turn: keep the slashes at a folder's end, and two copies call each other; leave
+/// out the look for its own file.
 #[test]
 fn a_read_finds_the_real_git_behind_each_spelling_of_the_shims_folder() -> Outcome {
     let office = Office::open()?;
