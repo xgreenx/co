@@ -1,7 +1,7 @@
 //! Whether the main branch a request goes into is red, which stops its merge where a `[[main]]` row of `runs.toml` says
 //! so: a merge on top starts the branch's checks anew, and a mend below it never shows that it passed.
 
-use co_core::{MainRow, Message, Refusal, RoleKey};
+use co_core::{MainRow, Message, PullRequestRef, Refusal, RoleKey};
 use co_github::GitHub;
 use co_store::store::Store;
 use co_store::task::Tasks as _;
@@ -30,24 +30,24 @@ impl Trunk<'_> {
         if rows.is_empty() {
             return Ok(None);
         }
-        let found = match Leaves::red(github, &pr.repo, &rows, |_| false) {
-            Ok(found) => found,
-            Err(why) => {
-                return Ok(Some(format!(
-                    "whether {}'s main branch is red is not known: {why}",
-                    pr.repo
-                )));
-            }
+        let stands = match Leaves::red(github, &pr.repo, &rows, |_| false) {
+            Ok(found) => match found.iter().find(|found| matches!(found, Leaves::Red { .. })) {
+                Some(red) => return self.mended(pr, red).map(Some),
+                None => found.first().map(Leaves::to_string),
+            },
+            Err(why) => Some(format!("whether {}'s main branch is red is not known: {why}", pr.repo)),
         };
-        let Some(red) = found.iter().find(|found| matches!(found, Leaves::Red { .. })) else {
-            let passed = || format!("the newest run that tells on {}'s main branch passed", pr.repo);
-            return Ok(found
-                .first()
-                .map(Leaves::to_string)
-                .or_else(|| self.mends.map(|_| passed())));
+        let Some(what) = self.mends else {
+            return Ok(stands);
         };
+        let stands = stands.unwrap_or_else(|| format!("the newest run that tells on {}'s main branch passed", pr.repo));
+        Ok(Some(format!("{stands}; {pr} was merged to mend: {what}")))
+    }
+
+    /// What there is to tell of a merge of `pr` onto a branch that is `red`; refused unless it mends that.
+    fn mended(&self, pr: &PullRequestRef, red: &Leaves) -> Result<String, Refusal> {
         match self.mends {
-            Some(what) => Ok(Some(format!("{red}; {pr} mends it: {what}"))),
+            Some(what) => Ok(format!("{red}; {pr} mends it: {what}")),
             None => Err(Refusal::new(format!(
                 "{pr} is not merged: {red}. Wait until a run passes there. If {pr} mends it, merge it with --mends \
                  \"<what is red>\"."

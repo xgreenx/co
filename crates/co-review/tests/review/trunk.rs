@@ -107,7 +107,10 @@ fn what_mends_a_red_main_merges_and_its_thread_says_so() -> Outcome {
     assert!(thread.contains(&told), "{thread}");
     let passes = Main::stopping(vec![pushed(8, "ci.yml", Conclusion::Success)?]);
     let told = passes.merges(&desk, Some("the lints"))??.trunk.ok_or("nothing told")?;
-    assert!(told.contains("passed"), "{told}");
+    assert!(
+        told.contains("passed") && told.ends_with("to mend: the lints"),
+        "{told}"
+    );
     Ok(())
 }
 
