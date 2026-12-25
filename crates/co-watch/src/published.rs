@@ -1,5 +1,5 @@
-//! The releases that rows wait for: each one GitHub shows as published is recorded in the task whose plan names it, and
-//! a lead hears of one in a repository that GitHub does not show.
+//! The releases that rows and parked asks wait for: each one GitHub shows as published is recorded in the task whose
+//! plan names it and returns the asks parked until it, and a lead hears of one in a repository that GitHub does not show.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -7,11 +7,13 @@ use std::time::Duration;
 
 use co_core::{MANAGER, Published, ReleaseRef, Routing, WATCHER};
 use co_github::{GitHub, GitHubError, NoCarry};
+use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::Wake;
+use co_messages::messages::room::Room;
 use co_store::roster::{Roster, RosterError, Session};
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, TaskFile, Tasks as _};
-use co_store::{Plan, What};
+use co_store::{Need, Needed, Plan, Stands, What};
 use jiff::Timestamp;
 use thiserror::Error;
 
@@ -29,14 +31,19 @@ pub enum PublishedError {
     /// The staff's log does not read.
     #[error(transparent)]
     Staff(#[from] RosterError),
+    /// The return of a parked ask did not log.
+    #[error(transparent)]
+    Log(#[from] MailroomError),
 }
 
-/// The duty that asks GitHub for the releases that open plans name.
+/// The duty that asks GitHub for the releases that open plans name and that asks are parked until.
 pub struct Releases<G> {
     /// The store, whose plans it reads and whose logs it writes.
     pub store: Arc<Store>,
     /// Where a release is out.
     pub github: Arc<G>,
+    /// The company's messages, whose asks may be parked until a release.
+    pub room: Arc<Room>,
     /// The company's routes, as each write to a task takes them.
     pub routing: Routing,
 }
@@ -59,6 +66,31 @@ impl<G> Releases<G> {
     }
 }
 
+impl<G: GitHub> Releases<G> {
+    /// Returns each ask parked until a release that is out, or that lies in a repository GitHub does not show, which
+    /// nobody then hears of. One that did not read stays parked until the next pass.
+    fn parked(&self, now: Timestamp) -> Result<(), MailroomError> {
+        let needs: Vec<Need> = self.room.read(|mailroom| mailroom.needs().cloned().collect());
+        let stands = |need: Need| {
+            let What::Release(release) = &need.what else {
+                return None;
+            };
+            let stands = match self.github.published(release) {
+                Ok(true) => Stands::Done,
+                Ok(false) => return None,
+                Err(GitHubError::Unreadable { .. }) => Stands::Unknown,
+                Err(error) => {
+                    tracing::warn!(%error, %release, "a release that an ask waits for did not read");
+                    return None;
+                }
+            };
+            Some(Needed { need, stands })
+        };
+        let over: Vec<Needed> = needs.into_iter().filter_map(stands).collect();
+        self.room.meet(&over, now.into())
+    }
+}
+
 impl<G: GitHub + Send + Sync + 'static> Duty for Releases<G> {
     const NAME: &'static str = "published";
 
@@ -72,7 +104,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Releases<G> {
 
     /// A release that does not read is asked for again at the next pass. Its lead hears once that GitHub does not show its
     /// repository, and once more where it was shown in between.
-    fn pass(&mut self, hidden: &mut BTreeSet<ReleaseRef>, _: Timestamp) -> Result<Vec<Tell>, PublishedError> {
+    fn pass(&mut self, hidden: &mut BTreeSet<ReleaseRef>, now: Timestamp) -> Result<Vec<Tell>, PublishedError> {
+        self.parked(now)?;
         let awaited = self.awaited()?;
         hidden.retain(|release| awaited.contains_key(release));
         let mut tells = Vec::new();
