@@ -12,7 +12,7 @@ use co_github::{
 };
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_messages::msg::self_merge::{Complete, Standing};
-use co_store::task::Tasks as _;
+use co_store::task::{Task, Tasks as _};
 use thiserror::Error;
 
 use crate::company::{Company, CompanyError};
@@ -52,7 +52,7 @@ pub enum Leaves {
     /// The other waits for it in turn.
     #[error("it merges after {0}, which waits for it")]
     Circle(PullRequestRef),
-    /// The owner stopped all work.
+    /// The owner stopped all work, or all but some rows and not each row of this request.
     #[error("all work is {0}")]
     Work(String),
     /// Checks run or have yet to start.
@@ -328,7 +328,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if line.joint {
             leaves.push(Leaves::Joint);
         }
-        leaves.extend(self.all_stopped()?);
+        leaves.extend(self.all_stopped(task, pr)?);
         let Ok(sha) = line.sha.parse::<Sha>() else {
             leaves.push(Leaves::NoCommit(line.sha.clone()));
             return Ok(Found::short(Some(line), leaves));
@@ -365,7 +365,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if line.is_some() {
             return Ok(Found { line, leaves, merge });
         }
-        leaves.extend(self.all_stopped()?);
+        let listing = self.store.as_ref().tasks()?;
+        if let Some(task) = listing.task_of(&pr.into()) {
+            leaves.extend(self.all_stopped(task, pr)?);
+        }
         let state = self.state(github, pr)?;
         let request = MergeRequest {
             pr: pr.clone(),
@@ -380,17 +383,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(Found::short(None, leaves))
     }
 
-    /// The owner's stop of all work, while it stands.
-    fn all_stopped(&self) -> Result<Option<Leaves>, CompanyError> {
-        Ok(self.staff()?.hold.as_ref().map(|hold| Leaves::Work(hold.to_string())))
+    /// The owner's stop, while it holds the merge of `pr`, a pull request of `task`.
+    fn all_stopped(&self, task: &Task, pr: &PullRequestRef) -> Result<Option<Leaves>, CompanyError> {
+        let staff = self.staff()?;
+        Ok(staff.hold_of_merge(task, pr).map(|hold| Leaves::Work(hold.to_string())))
     }
 
-    /// Refused where the store holds something against `complete` by now: all work was stopped, or its request was held,
+    /// Refused where the store holds something against `complete` by now: its work was stopped, or its request was held,
     /// went to the owner or got a `changes` while GitHub was read.
     pub fn unstopped_by_itself(&self, github: &impl GitHub, complete: &Complete) -> Result<(), CompanyError> {
         let Complete { line, act, .. } = complete;
-        if let Some(hold) = &self.staff()?.hold {
-            return Err(Refusal::new(format!("{} is not merged, all work is {hold}.", line.pr)).into());
+        let listing = self.store.as_ref().tasks()?;
+        if let Some(why) = self.all_stopped(self.linking(&listing, &line.pr)?, &line.pr)? {
+            return Err(Refusal::new(format!("{} is not merged, {why}.", line.pr)).into());
         }
         self.unstopped_since(github, &Self::request(line, act.head().clone()))
             .map(drop)

@@ -337,6 +337,24 @@ fn a_write_names_the_rows_it_opens_in_a_table_without_after() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read `–` as an empty cell, name a row the write left as it was, or pass over a table without the column.
+#[test]
+fn a_write_names_the_rows_that_say_nothing_of_a_feature() -> Outcome {
+    let desk = Desk::open()?;
+    let named = "| task | owner | feature | state |\n|---|---|---|---|\n| Core | dev-1 |  | open |\n";
+    let bare = "\n| task | owner | state |\n|---|---|---|\n| Api | dev-1 | open |\n";
+    let silent = |text: &str| -> Outcome<Vec<String>> {
+        Ok(desk
+            .co("manager")
+            .plan(&desk.rewrite(HandFile::Plan, text, None))?
+            .featureless())
+    };
+    assert_eq!(silent(named)?, ["Core"]);
+    let more = format!("{named}| Till | dev-1 | – | open |\n{bare}");
+    assert_eq!(silent(&more)?, ["Api"]);
+    Ok(())
+}
+
 /// Only the plan's rows are named.
 #[test]
 fn a_write_names_the_untouched_rows_whose_free_cell_carries_notes() -> Outcome {

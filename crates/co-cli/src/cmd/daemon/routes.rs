@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
+use super::fresh::Freshness;
 use super::news::News;
 use super::own_runs::OwnRuns;
 use super::passing::Passing;
@@ -17,6 +18,7 @@ use co_disk::RunLog;
 use co_docker::OwnersMachine;
 use co_github::{Carry, FetchLogin, Gh, KeptCarry, Mirrors, Source};
 use co_ledger::Projects;
+use co_ledger::decisions::KeptLedger;
 use co_ledger::notes::Showings;
 use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
@@ -89,6 +91,7 @@ use co_store::publish::LOG;
 use co_store::queue::Queues;
 use co_store::task::KeptFiles;
 use co_usage::Tally;
+use co_watch::calls::{CallBoard, CallNews, CalledSends};
 use co_watch::conflicts::ConflictNews;
 use co_watch::conflicts::given::{GivenRoute, Givens};
 use co_watch::deploys::RunNews;
@@ -184,6 +187,10 @@ pub struct Followed {
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.
     pub merges: OfferNews,
+    /// What hears of the requests whose reviewers are called.
+    pub calls: CallNews,
+    /// Their open seats, by which an ask by hand is refused.
+    pub board: CallBoard,
     /// Where members ask for Docker's machine; none where no settings describe one.
     pub docker: Option<DockerDesk>,
 }
@@ -599,6 +606,13 @@ impl<'d> Routes<'d> {
             identify: identify.clone(),
             said: Mutex::default(),
         };
+        let freshness = Freshness {
+            looks: self.daemon.looks(&self.room, &self.github),
+            room: self.room.clone(),
+            store: Arc::clone(&self.daemon.store),
+            identify: identify.clone(),
+            work: self.daemon.home.work(),
+        };
         let nexts = Nexts {
             store: Arc::clone(store.reading()),
             merge: self.daemon.config.approvals.merge.clone(),
@@ -609,8 +623,13 @@ impl<'d> Routes<'d> {
             items: Arc::new(reading.clone()),
             questions: Arc::new(questioning.clone()),
             raised: Arc::new(questioning.clone()),
+            ledger: KeptLedger::of(Arc::clone(store.reading())),
             taken: Arc::new(reading.clone()),
             records: Records::of(home, id),
+        };
+        let called = CalledSends {
+            sending: sending.clone(),
+            board: self.followed.board.clone(),
         };
         let givens = Givens {
             records: Records::of(home, id),
@@ -625,7 +644,8 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<DecisionsRoute, _>::of(decisions, identify.clone())),
             Arc::new(Served::<StandsRoute, _>::of(standing, identify.clone())),
             Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
-            Arc::new(Served::<SendRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
+            Arc::new(self.followed.board.clone()),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
             Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
@@ -681,6 +701,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
             Arc::new(rests),
+            Arc::new(freshness),
             Arc::new(pieces),
             Arc::new(passing),
             Arc::new(news),
@@ -748,6 +769,7 @@ impl<'d> Routes<'d> {
             self.followed.conflicts.clone(),
             Arc::new(self.followed.offers.clone()),
             Arc::new(self.followed.merges.clone()),
+            Arc::new(self.followed.calls.clone()),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let approves = route.approves();

@@ -4,7 +4,9 @@
 use std::fs::{self, File};
 use std::time::{Duration, SystemTime};
 
-use co_core::{Attendance, Pid, Presence, Proc, SessionRecord, SessionRecords, Sessions, StaffList, StaffRow, Wakes};
+use co_core::{
+    Attendance, CLAUDE_CHILD, Pid, Presence, Proc, SessionRecord, SessionRecords, Sessions, StaffList, StaffRow, Wakes,
+};
 
 fn record(host: &str, session: &str, status: &str, updated: i64) -> SessionRecord {
     SessionRecord {
@@ -361,6 +363,29 @@ fn claude(argv: &[&str], recorded: &str) -> (tempfile::TempDir, SessionRecords, 
     fs::write(dir.path().join("4242.json"), body).expect("the record is written");
     let records = SessionRecords(dir.path().to_owned());
     (dir, records, vec![proc])
+}
+
+/// A claude that another one's shell left behind has no claude above it: its own environment tells. Breaks: count every
+/// process of the chain, and a claude's own shell makes it a nested one; judge by the chain alone, and the one left
+/// behind is none.
+#[test]
+fn a_claude_inside_another_one_is_nested() {
+    let (_dir, _records, own) = claude(&["claude"], "X");
+    let shell = Proc {
+        exe: "/bin/zsh".to_owned(),
+        ..own[0].clone()
+    };
+    let chain = |inner: &[&Proc]| inner.iter().map(|proc| (*proc).clone()).collect::<Vec<_>>();
+    let started = |env: Option<&[&str]>| Proc {
+        env: env.map(|names| names.iter().map(|name| ((*name).to_owned(), "1".to_owned())).collect()),
+        ..own[0].clone()
+    };
+    let (member, left, unread) = (started(Some(&["PATH"])), started(Some(&[CLAUDE_CHILD])), started(None));
+    assert_eq!(Proc::nested(&chain(&[&shell, &member])), Some(false));
+    assert_eq!(Proc::nested(&chain(&[&shell, &member, &shell, &member])), Some(true));
+    assert_eq!(Proc::nested(&chain(&[&shell, &left])), Some(true));
+    assert_eq!(Proc::nested(&chain(&[&shell, &unread])), None);
+    assert_eq!(Proc::nested(&[]), Some(false));
 }
 
 /// A session the desktop app resumed runs with `--resume` alone: its conversation is the one that flag names, which the

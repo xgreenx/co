@@ -1,7 +1,7 @@
 //! The mailroom as the daemon's answers share it: one lock around it, and every waiter woken after each change. A
 //! daemon serves before its log is open; every answer waits until it is.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -290,9 +290,20 @@ impl Room {
     /// member's queue and answers or ends each open merge line naming it; whether it logged. A pull request no ask
     /// waits on logs nothing.
     pub fn settle(&self, pr: &PullRequestRef, at: At, how: Settling) -> Result<bool, MailroomError> {
+        self.settle_beside(pr, at, how, &BTreeSet::new())
+    }
+
+    /// The same, with no notice of the merge to those of `asked`, whom another message tells of it.
+    pub fn settle_beside(
+        &self,
+        pr: &PullRequestRef,
+        at: At,
+        how: Settling,
+        asked: &BTreeSet<String>,
+    ) -> Result<bool, MailroomError> {
         self.append(
             |mailroom| {
-                let records = mailroom.settling(pr, at, how);
+                let records = mailroom.settling(pr, at, how, asked);
                 let logged = !records.is_empty();
                 Ok((records, logged))
             },

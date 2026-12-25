@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 
 use co_core::System;
 use co_fixtures::store::{Clones, GitStore, git};
-use co_store::store::{Store, StoreError, Writers};
+use co_store::store::{BRANCH, Store, StoreError, Writers};
 
 /// A git run as a member runs it in `cwd`, with the repository's hooks, and `repair` in `CO_STORE_REPAIR` where given.
 fn member_git(cwd: &Path, args: &[&str], repair: Option<&str>) -> Output {
@@ -181,4 +181,30 @@ fn packing_the_refs_passes() {
         !refused.status.success(),
         "a commit beside co stays refused once the branch is packed"
     );
+}
+
+/// Once the branch is packed, deleting it reaches the hook as a removal whose head stands in `packed-refs`, as packing's
+/// own removal of the loose file does; only packing names that head as the old one. Break: pass every removal of a
+/// packed head, and `git update-ref -d` deletes the store's branch.
+#[test]
+fn deleting_the_packed_branch_is_refused() {
+    let fixture = GitStore::open();
+    let store = fixture.store();
+    written(&store);
+    let packed = member_git(fixture.root(), &["pack-refs", "--all"], None);
+    assert!(packed.status.success(), "{}", String::from_utf8_lossy(&packed.stderr));
+
+    let deleted = member_git(
+        fixture.root(),
+        &["update-ref", "-d", &format!("refs/heads/{BRANCH}")],
+        None,
+    );
+
+    assert!(!deleted.status.success(), "the packed branch was deleted");
+    let head = member_git(
+        fixture.root(),
+        &["rev-parse", "-q", "--verify", &format!("refs/heads/{BRANCH}")],
+        None,
+    );
+    assert!(head.status.success(), "the branch is gone");
 }

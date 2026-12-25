@@ -657,6 +657,7 @@ fn each_command_meets_the_queue_as_it_says() {
         (
             QueueCheck::Resolve,
             &[
+                "staff card --hook",
                 "msg send dev-2 --body-file -",
                 "msg hand M-0001 dev-2 --body-file -",
                 "msg park M-0001 --until M-0002 --reason later",
@@ -727,7 +728,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "settings",
                 "settings acts folder",
                 "settings web folder",
-                "staff card --hook",
+                "staff card",
                 "staff list --json",
                 "harness run dev-2",
                 "harness usage",
@@ -793,6 +794,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "decision fix P-0001 --said 2026-12-18",
                 "decision sort P-0001",
                 "decision end P-0001 --why w",
+                "decision work P-0001 --feature none",
                 "remind add 2026-12-19 ask",
                 "remind move R-0001 2026-12-20",
                 "remind done R-0001",

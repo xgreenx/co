@@ -28,9 +28,13 @@ use co_cli::cmd::staff::StartInput;
 use co_cli::unwound::Unwound;
 use co_core::company::OWNER;
 use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
-use co_core::{At, Build, CompanySession, Env, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock, Way};
+use co_core::{
+    At, Build, CLAUDE_CHILD, CompanySession, Config, Env, Finished, Home, HookRoom, Pid, Presence, StaffList, StaffRow,
+    SystemClock, Way,
+};
 use co_fixtures::staff::{held, hired};
 use co_fixtures::store::{GitStore, git};
+use co_fixtures::tasks::{REPO, session};
 use co_messages::button::Sent;
 use co_messages::door::{Errand, StartRoute, Through};
 use co_messages::envelope::{
@@ -42,9 +46,13 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::press::routes::{FromBrowser, PressRoute};
 use co_messages::word::{FileRoom, FileRoomRoute, Said, Word};
+use co_review::fresh::HandOver;
 use co_session::conversation::Reads;
 use co_session::session::SessionId;
-use co_staff::wake::CLAUDE_CHILD;
+use co_store::log::LogRow as _;
+use co_store::roster::{Began, Change, Roster};
+use co_store::store::Writer;
+use co_store::task::{LoadError, NoCarry};
 use co_usage::document::{Ask, Live};
 use co_usage::{Document, document::VERSION};
 use co_watch::prs;
@@ -441,6 +449,9 @@ impl Lab {
             Command::new(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
                 .args(["--exact", OWN_HOME, "--nocapture"])
                 .env("HOME", self.home.path())
+                // The home holds no git settings, and the daemon commits what it writes to the store.
+                .envs([("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@t")])
+                .envs([("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@t")])
                 .env(SERVE_TASKS, self.store.root()),
         )
     }
@@ -1598,6 +1609,7 @@ fn a_developer_s_conversation_reads_a_rule_s_file_at_its_first_rust_call() {
     let card = |session: &str, conversation: &str| {
         let input = StartInput {
             session_id: Some(conversation.to_owned()),
+            ..StartInput::default()
         };
         let input = serde_json::to_string(&input).unwrap_or_else(|e| panic!("{e}"));
         let ran = co(session, &input, &["staff", "card", "--hook"]);
@@ -1659,6 +1671,52 @@ fn a_standing_member_s_shell_passes_on_a_pattern_that_matches_no_file() -> Resul
     }
     for other in ["local_stranger", "local_boss"] {
         assert!(!card(other, &hook).exists(), "{other}");
+    }
+    serving.crash();
+    Ok(())
+}
+
+/// `co staff card --hook` writes to the staff log that a member's session began an empty conversation, once, and the
+/// card by hand writes nothing. The sample's settings name dev-2 for a fresh start, and not dev-1.
+/// Break: write it without `--hook`, for every member, or again for the conversation that runs.
+#[test]
+fn a_cleared_session_s_start_is_in_the_staff_log() -> Result<(), Box<dyn Error>> {
+    let lab = Lab::open();
+    let log = lab.store.root().join("staff").join("events.jsonl");
+    let heard = |session: &str| {
+        Change::Began(Began {
+            at: At::from(Timestamp::UNIX_EPOCH),
+            session: session.to_owned(),
+            conversation: "c-1".to_owned(),
+            empty: false,
+        })
+    };
+    let known = [heard("local_peer").line()?, heard("local_dev").line()?];
+    fs::write(&log, format!("{}{}\n", *STAFF, known.join("\n")))?;
+    lab.store.git(&["commit", "-q", "-a", "-m", "conversations"]);
+    let serving = lab.serving_by_home();
+    let start = |session: &str, args: &[&str]| -> Result<Vec<Began>, Box<dyn Error>> {
+        let ran = Ran::of(&mut lab.co(session, r#"{"session_id": "c-2", "source": "clear"}"#, args));
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        let lines = fs::read_to_string(&log)?;
+        let changes = lines.lines().map(serde_json::from_str::<Change>);
+        let began = changes.filter_map(|change| match change {
+            Ok(Change::Began(began)) if began.empty => Some(Ok(began)),
+            Ok(_) => None,
+            Err(error) => Some(Err(error)),
+        });
+        Ok(began.collect::<Result<_, _>>()?)
+    };
+    let hook = ["staff", "card", "--hook"];
+    assert_eq!(start("local_peer", &["staff", "card"])?, [], "by hand");
+    assert_eq!(start("local_dev", &hook)?, [], "not named");
+    for time in ["the clear", "the same conversation again"] {
+        let began = start("local_peer", &hook)?;
+        let said: Vec<_> = began
+            .iter()
+            .map(|one| (one.session.as_str(), one.conversation.as_str()))
+            .collect();
+        assert_eq!(said, [("local_peer", "c-2")], "{time}");
     }
     serving.crash();
     Ok(())
@@ -1841,4 +1899,166 @@ struct Logged {
     v: u8,
     #[serde(flatten)]
     said: Said,
+}
+
+/// The line `co msg prompt --clears` prints.
+#[derive(Debug, Deserialize)]
+struct Prompted {
+    ids: Vec<MessageId>,
+    wait_s: u64,
+    clear: Option<String>,
+}
+
+/// The conversation dev-2 runs, and the empty one after it.
+const LAST: &str = "5f1c0a7e-0000-4000-8000-000000000001";
+const NEXT: &str = "5f1c0a7e-0000-4000-8000-000000000002";
+
+impl Lab {
+    /// What the mod in dev-2's session reads, which runs `conversation` and can clear it.
+    fn prompted(&self, conversation: &str) -> Prompted {
+        let ran = self.run(&["msg", "prompt", "--clears", conversation]);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        serde_json::from_str(&ran.out).unwrap_or_else(|e| panic!("{e}: {}", ran.out))
+    }
+
+    /// Writes `change` to the staff log.
+    fn staff(&self, change: Change) -> Result<(), Box<dyn Error>> {
+        Ok(self.store.store().write(|write| write.add_rows(&[change], "staff"))?)
+    }
+
+    /// dev-2 ends the row `Cart` of a task of its own; the task.
+    fn ends_a_row(&self) -> Result<String, Box<dyn Error>> {
+        let (store, build) = (self.store.store(), Build::compiled());
+        let routing = Config::load(&build)?.routing;
+        let peer = session("local_peer");
+        let opens = Writer {
+            session: &peer,
+            routing: &routing,
+            carry: &mut NoCarry,
+        };
+        let task = store.create("The cart", &[REPO.into()], opens, &build)?.id;
+        let ends = Writer {
+            session: &peer,
+            routing: &routing,
+            carry: &mut NoCarry,
+        };
+        let finished = Finished {
+            row: "Cart".to_owned(),
+            results: Vec::new(),
+            dropped: None,
+        };
+        store.append(&task, |_| Ok::<_, LoadError>(finished.into()), ends, None)?;
+        Ok(task)
+    }
+}
+
+/// Break: write it down at a turn's end too, whose program clears nothing; the member would be held from new rows for good.
+#[test]
+fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation() -> Result<(), Box<dyn Error>> {
+    let lab = Lab::open();
+    let serving = lab.serving_by_home();
+    let running = || -> Result<Option<String>, Box<dyn Error>> {
+        let roster = Roster::of(&*lab.store.store())?;
+        Ok(roster.running.get("local_peer").map(|one| one.conversation.clone()))
+    };
+    let stop = format!(r#"{{"session_id": "{LAST}", "hook_event_name": "Stop", "stop_hook_active": false}}"#);
+    let ran = lab.run_fed(&stop, &["hook", "stop"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(running()?, None);
+    for conversation in [LAST, NEXT] {
+        assert_eq!(lab.prompted(conversation).clear, None);
+        assert_eq!(running()?.as_deref(), Some(LAST), "{conversation}");
+    }
+    serving.crash();
+    Ok(())
+}
+
+/// A member ends a row: its turn's end asks once for its note, and once that stands the mod clears the conversation. A
+/// message sent in that moment is no turn's of the old conversation: the empty one gets it, and hears of the one that was
+/// read there after the note. Under a stop nothing is cleared,
+/// and neither is a conversation whose start nobody wrote down.
+/// Break: hand the message to the old conversation; or clear before the note stands, under a stop, or a conversation
+/// unknown to `co`.
+#[test]
+fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message() -> Result<(), Box<dyn Error>> {
+    let lab = Lab::open();
+    let serving = lab.serving_by_home();
+    let hook = |input: String, args: &[&str]| {
+        let ran = lab.run_fed(&input, args);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        ran.out
+    };
+    let stop = |again: bool| {
+        let input = format!(r#"{{"session_id": "{LAST}", "hook_event_name": "Stop", "stop_hook_active": {again}}}"#);
+        hook(input, &["hook", "stop"])
+    };
+    let note = HandOver::of(&Home::at(lab.home.path()).work(), "dev-2");
+    let named = note.0.display().to_string();
+
+    lab.staff(Change::Began(Began {
+        at: "2026-12-18T09:00:00+00:00".parse()?,
+        session: "local_peer".to_owned(),
+        conversation: LAST.to_owned(),
+        empty: false,
+    }))?;
+    assert_eq!(stop(false), "", "no row of its own has ended");
+    let task = lab.ends_a_row()?;
+    let block: Block = serde_json::from_str(&stop(false))?;
+    let asks = format!("You ended row `Cart` of {task}");
+    assert!(
+        block.reason.contains(&asks) && block.reason.contains(&named),
+        "{}",
+        block.reason
+    );
+    assert_eq!(stop(true), "", "it is asked once a turn");
+    assert_eq!(lab.prompted(LAST).clear, None, "its note is missing");
+
+    fs::create_dir_all(note.0.parent().ok_or("the member's folder")?)?;
+    fs::write(&note.0, "Go on with the row Till.\n")?;
+    let file = lab.home.path().join("notice.md");
+    fs::write(&file, "main moved\n")?;
+    let file = file.to_str().ok_or("a path in UTF-8")?;
+    let known = lab
+        .run_as("local_dev", &["msg", "send", "dev-2", "--notice", "--body-file", file])
+        .sent();
+    assert_eq!(lab.run(&["msg", "read", &known]).code, Some(0));
+    lab.send("Review PR 9?");
+    assert_eq!(stop(false), "", "the message is no turn's of the old conversation");
+    lab.staff(Change::Held {
+        at: "2026-12-18T10:00:00+00:00".parse()?,
+        entry: "W-0001".to_owned(),
+        words: "stop all work".to_owned(),
+        except: BTreeSet::new(),
+    })?;
+    assert_eq!(
+        lab.prompted(LAST).clear,
+        None,
+        "a stop leaves the conversation as it is"
+    );
+    lab.staff(Change::Lifted {
+        at: "2026-12-18T10:01:00+00:00".parse()?,
+        entry: "W-0002".to_owned(),
+        words: "go on".to_owned(),
+        stops: None,
+    })?;
+    let clears = lab.prompted(LAST);
+    assert_eq!((clears.ids.as_slice(), clears.wait_s), (&[][..], 0));
+    let first = clears.clear.ok_or("it clears")?;
+    assert!(
+        first.contains(&named) && first.contains(&format!("nothing of {known},")),
+        "{first}"
+    );
+
+    assert_eq!(lab.prompted(NEXT).clear, None, "nobody wrote down that it began");
+    let start = format!(r#"{{"session_id": "{NEXT}", "hook_event_name": "SessionStart", "source": "clear"}}"#);
+    let card = hook(start, &["staff", "card", "--hook"]);
+    assert!(card.contains(&format!("read `{named}` first")), "{card}");
+    let begun = lab.prompted(NEXT);
+    assert_eq!(begun.clear, None, "it is empty");
+    assert!(
+        !begun.ids.is_empty() || begun.wait_s > 0,
+        "the message waits for it: {begun:?}"
+    );
+    serving.crash();
+    Ok(())
 }

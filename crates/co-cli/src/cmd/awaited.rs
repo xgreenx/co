@@ -107,7 +107,7 @@ pub struct WaitEdit {
     /// The answer you recommend, one of the choices.
     #[arg(long)]
     pub recommend: Option<Say>,
-    /// The task it belongs to, or `none`.
+    /// The task it belongs to as a whole, or `none`; a subtask is named where the item is added.
     #[arg(long)]
     pub task: Option<Belongs>,
     /// What the owner needs to decide on it.

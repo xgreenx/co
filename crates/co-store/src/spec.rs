@@ -340,6 +340,12 @@ impl Building {
         }
     }
 
+    /// Those of `spec`, the features of `task`, that nobody builds.
+    pub fn missing<'f>(&self, task: &str, spec: &'f Spec) -> impl Iterator<Item = &'f Feature> {
+        let features = spec.features().iter();
+        features.filter(move |feature| self.state(task, feature) == FeatureState::Missing)
+    }
+
     /// The open rows that name the feature `name` of `task`.
     pub fn open(&self, task: &str, name: &str) -> impl Iterator<Item = &FeatureRow> {
         let rows = self.rows_of(task, name).iter();

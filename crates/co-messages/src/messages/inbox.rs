@@ -1,11 +1,14 @@
 //! One member's part of the messages log: its unread messages, its queue of asks and its last message's place.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use co_core::{At, PullRequestRef};
+use co_core::{At, PullRequestRef, WATCHER};
 
 use super::record::{MessageId, Sent, Until};
 use crate::envelope::Prompting;
+
+/// How many of the messages a member read last are kept with when.
+const LAST_READ: usize = 32;
 
 /// What the messages log holds for one member, as far as its commands ask.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -20,6 +23,8 @@ pub struct Inbox {
     place: Option<u64>,
     /// Read marks logged ahead of the message they name, which a log merged out of order holds.
     ahead: Ahead,
+    /// The messages it read last and when, at most [`LAST_READ`], in the order logged.
+    last: VecDeque<(MessageId, At)>,
 }
 
 /// An ask of the member's: a message that waits in its queue until the member answers it, hands it on or parks it.
@@ -82,6 +87,12 @@ impl Inbox {
         if let Some(ask) = self.asks.iter_mut().find(|a| a.sent.id == id) {
             ask.read.get_or_insert(at);
         }
+        if self.waits(id) {
+            if self.last.len() == LAST_READ {
+                self.last.pop_front();
+            }
+            self.last.push_back((id, at));
+        }
         self.delivered(id);
     }
 
@@ -93,6 +104,12 @@ impl Inbox {
     /// When the member first read its open ask `id`; none for one it has not read, answered, handed on or took.
     pub fn read_at(&self, id: MessageId) -> Option<At> {
         self.asks.iter().find(|ask| ask.sent.id == id)?.read
+    }
+
+    /// The messages the member read at `at` or later, of the last ones it read.
+    pub fn read_since(&self, at: At) -> Vec<MessageId> {
+        let since = self.last.iter().filter(|(_, read)| *read >= at);
+        since.map(|(id, _)| *id).collect()
     }
 
     /// The place in the log of the first unread message with id `id`.
@@ -146,6 +163,12 @@ impl Inbox {
         self.asks
             .iter()
             .any(|a| PullRequestRef::linked(&a.sent.text).any(|linked| linked == *pr))
+    }
+
+    /// The first open ask of the watcher's that says one of `texts`.
+    pub fn told(&self, texts: &[&str]) -> Option<&Sent> {
+        let mut asks = self.asks.iter().map(|ask| &ask.sent);
+        asks.find(|sent| sent.sender == WATCHER && texts.contains(&sent.text.as_str()))
     }
 
     /// Parks each ask parked until `event` until `instead`.

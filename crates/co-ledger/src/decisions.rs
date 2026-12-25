@@ -181,6 +181,13 @@ enum Row {
         by: String,
         at: At,
     },
+    /// What the words of decision `id` ask to be built, said after it was recorded. The last one counts.
+    Wanted {
+        id: DecisionId,
+        wanted: Wanted,
+        by: String,
+        at: At,
+    },
     /// Decision `id` over, because its event happened or it fell away.
     Ended {
         id: DecisionId,
@@ -188,6 +195,9 @@ enum Row {
         by: String,
         at: At,
     },
+    /// A kind this version does not know.
+    #[serde(other)]
+    Other,
 }
 
 /// Why a draft or a decision's source does not check against the store.
@@ -316,8 +326,19 @@ impl FromStr for Ledger {
                         ended.remove(&id);
                     }
                 }
+                Row::Wanted { id, wanted, .. } => {
+                    if let Some(decision) = every.get_mut(&id) {
+                        decision.wanted = Some(wanted);
+                    }
+                }
                 Row::Ended { id, why, .. } => {
                     ended.insert(id, why);
+                }
+                Row::Other => {
+                    tracing::warn!(
+                        row = lines,
+                        "co_ledger::decisions: a row of a kind this version does not know"
+                    );
                 }
             }
         }
@@ -525,6 +546,32 @@ impl Ledger {
                 by: signature.by.to_owned(),
                 at: signature.at,
             },
+        })
+    }
+
+    /// The line that says `wanted`, what the words of decision `id` ask to be built, signed `signature`. Refused when the
+    /// ledger records no decision `id`, or when it reads so already.
+    pub fn want(&self, id: DecisionId, wanted: Wanted, signature: Signature<'_>) -> Result<Line, Refusal> {
+        if self.known(id)?.wanted.as_ref() == Some(&wanted) {
+            return Err(Refusal::new(format!("{id} says so already")));
+        }
+        Ok(Line {
+            v: Version,
+            row: Row::Wanted {
+                id,
+                wanted,
+                by: signature.by.to_owned(),
+                at: signature.at,
+            },
+        })
+    }
+
+    /// The decisions `task` recorded of which nobody has said yet what they ask to be built; none that is over.
+    pub fn unsaid<'l>(&'l self, task: &'l str) -> impl Iterator<Item = &'l Decision> {
+        self.current.values().filter(move |decision| {
+            decision.task.as_deref() == Some(task)
+                && decision.wanted == Some(Wanted::Unsaid)
+                && !self.ended.contains_key(&decision.id)
         })
     }
 

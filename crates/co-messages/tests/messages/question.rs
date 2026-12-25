@@ -74,10 +74,14 @@ impl Kitchen {
 
     /// Gives the task a plan: `Menu` and `Till` are open, `Oven` is done.
     pub(crate) fn plans(&self) {
+        self.plan_of(&self.task);
+    }
+
+    fn plan_of(&self, task: &TaskId) {
         let rows = [("Menu", "open"), ("Till", "open"), ("Oven", "done")]
             .map(|(row, state)| format!("| {row}: its part | dev-1 | {state} |\n"));
         let plan = format!("| task | owner | state |\n|---|---|---|\n{}", rows.concat());
-        fs::write(self.folder.root().join(self.task.as_str()).join("plan.md"), plan).expect("a plan");
+        fs::write(self.folder.root().join(task.as_str()).join("plan.md"), plan).expect("a plan");
     }
 
     /// A question of the task with two choices.
@@ -610,7 +614,7 @@ fn a_member_of_the_task_alone_asks_the_question_that_holds_it() {
 }
 
 /// The compiled tables close T-0008. Break: answer with the texts of a closed task's question to whoever asks, or leave
-/// the question out.
+/// the question out; or name its rows to one who asks a question of the whole task.
 #[test]
 fn a_closed_tasks_question_tells_its_texts_to_the_tasks_members_alone() {
     let kitchen = Kitchen::new();
@@ -641,4 +645,12 @@ fn a_closed_tasks_question_tells_its_texts_to_the_tasks_members_alone() {
         read(PEER),
         ("its text stays with the members of T-0008".to_owned(), true)
     );
+
+    kitchen.plan_of(&closed);
+    let named = [MANAGER, PEER].map(|who| {
+        let refused = kitchen.ask(who, &question).expect_err("a whole task");
+        assert!(refused.contains("T-0008 is an epic"), "{who}: {refused}");
+        refused.contains("Menu")
+    });
+    assert_eq!(named, [true, false]);
 }

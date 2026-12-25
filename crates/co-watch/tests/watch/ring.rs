@@ -34,6 +34,7 @@ fn ringing() -> RingState {
         Waking {
             unread: ids(&["M-200002"]),
             claude: conversation("0d6b2f1e-9c4a-4e1b-8f3a-2b7c9d1e5a60"),
+            empty: false,
             cwd: "/work/peer".into(),
             held: false,
             held_at: None,

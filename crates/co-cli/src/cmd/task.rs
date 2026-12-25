@@ -194,8 +194,8 @@ pub struct ShowArgs {
 }
 
 impl ShowArgs {
-    /// The task's page, with what the owner decided for all of it. One whose texts stay with its members is refused to any other caller, a
-    /// member that left the staff too.
+    /// The task's page, with what the owner decided for all of it. One whose texts stay with its members is refused to
+    /// any other caller, a member that left the staff too.
     fn page(&self, company: &Company<'_>) -> Result<String, Refusal> {
         let refused = |e: &dyn fmt::Display| Refusal::new(format!("co task show: {e}"));
         let store = company.reader()?;
