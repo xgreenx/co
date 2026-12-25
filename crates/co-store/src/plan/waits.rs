@@ -24,6 +24,9 @@ static OPENING: LazyLock<Regex> = pattern!(r"(?i)^(?:starts after|after|waits fo
 /// What stands between two names.
 static BETWEEN: LazyLock<Regex> = pattern!(r"\s*[,;]\s*(?:and\s+)?|\s+and\s+");
 
+/// The page of a draft, which names it by a mark of GitHub's in the place of a tag.
+static DRAFT: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/releases/tag/untagged-");
+
 /// One thing a cell of names says a row waits for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Need {
@@ -75,12 +78,12 @@ impl Need {
             let what = What::Request(request);
             return Need { text, what };
         }
-        if let Ok(release) = name.parse() {
-            let what = What::Release(release);
+        if let Some(repo) = DRAFT.captures(name).and_then(|page| page[1].parse().ok()) {
+            let what = What::Draft(repo);
             return Need { text, what };
         }
-        if let Some(repo) = ReleaseRef::draft_of(name) {
-            let what = What::Draft(repo);
+        if let Ok(release) = name.parse() {
+            let what = What::Release(release);
             return Need { text, what };
         }
         if let Some(day) = name.parse::<Date>().ok().filter(|day| day.to_string() == name) {
