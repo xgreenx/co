@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write as _;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 use co_core::company::OWNER;
 use co_core::{Build, Config, Limit, MemberName, Never, Refusal, StaffLimits, TaskId, Way, WordId};
@@ -100,6 +100,7 @@ impl Post {
             questions: questioning(desk.sending.clone(), &tasks, Arc::<Book>::default(), words),
             routing: tasks.routing().clone(),
             clock,
+            wakes: mpsc::sync_channel(1).0,
         };
         let mail = Arc::new(mail);
         Post {
@@ -141,6 +142,7 @@ impl Post {
             questions: self.mail.questions.clone(),
             routing: self.mail.routing.clone(),
             clock: self.mail.clock.clone(),
+            wakes: self.mail.wakes.clone(),
         }
     }
 

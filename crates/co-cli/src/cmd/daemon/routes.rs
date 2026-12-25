@@ -335,8 +335,8 @@ impl<'d> Routes<'d> {
         }
     }
 
-    /// What carries out the owner's words and sends them to who reads them.
-    pub fn word_mail(&self) -> WordMail {
+    /// What carries out the owner's words and sends them to who reads them; `wakes` tells what tends to them.
+    pub fn word_mail(&self, wakes: SyncSender<()>) -> WordMail {
         WordMail {
             store: Arc::clone(&self.daemon.store),
             words: Arc::clone(&self.words),
@@ -352,6 +352,7 @@ impl<'d> Routes<'d> {
             questions: self.questioning(),
             routing: self.daemon.config.routing.clone(),
             clock: self.clock.clone(),
+            wakes,
         }
     }
 
@@ -396,7 +397,7 @@ impl<'d> Routes<'d> {
         let challenges = door.map(|door| Arc::new(Challenges(Arc::clone(door))) as Arc<dyn Handler>);
         let disk = self.disk();
         let pressing = self.daemon.buttons(&self.room, &self.github, self.staff.clone());
-        let words = Arc::new(self.word_mail());
+        let words = Arc::new(self.word_mail(news.wakes()));
         let takes = match (pressing, door) {
             (Some(pressing), door) => Some(Takes::All(Presses {
                 door: door.map(Arc::clone),

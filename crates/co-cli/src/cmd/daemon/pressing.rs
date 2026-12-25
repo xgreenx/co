@@ -265,6 +265,11 @@ impl PressNews {
         let (news, heard) = mpsc::sync_channel(1);
         (PressNews { room, news }, heard)
     }
+
+    /// What wakes the thread that goes on with the presses and the words.
+    pub fn wakes(&self) -> SyncSender<()> {
+        self.news.clone()
+    }
 }
 
 impl Hears for PressNews {
