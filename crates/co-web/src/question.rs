@@ -120,6 +120,7 @@ pub(crate) const QUESTIONS: [Question; 23] = [
     Question::whole::<MergeTitlesRoute>(Holds::Nothing, include_str!("../answers/page.merge_titles.json")),
     Question::whole::<RunsRoute>(Holds::Nothing, include_str!("../answers/page.runs.json")),
     Question::of::<DayRoute>(Holds::Nothing, include_str!("../answers/page.day.json")),
+    // Ids, names, kinds and moments: a field with a mark, a pass or a message's words would make this `Holds::Secret`.
     Question::of::<TrafficRoute>(Holds::Nothing, include_str!("../answers/msg.traffic.json")),
     Question::whole::<SwitchesRoute>(Holds::Nothing, include_str!("../answers/page.switches.json")),
     Question {
