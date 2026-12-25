@@ -28,7 +28,9 @@ use co_cli::cmd::staff::StartInput;
 use co_cli::unwound::Unwound;
 use co_core::company::OWNER;
 use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
-use co_core::{At, Build, CompanySession, Env, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock, Way};
+use co_core::{
+    At, Build, CLAUDE_CHILD, CompanySession, Env, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock, Way,
+};
 use co_fixtures::staff::{held, hired};
 use co_fixtures::store::{GitStore, git};
 use co_messages::button::Sent;
@@ -44,7 +46,6 @@ use co_messages::msg::press::routes::{FromBrowser, PressRoute};
 use co_messages::word::{FileRoom, FileRoomRoute, Said, Word};
 use co_session::conversation::Reads;
 use co_session::session::SessionId;
-use co_staff::wake::CLAUDE_CHILD;
 use co_store::log::LogRow as _;
 use co_store::roster::{Began, Change};
 use co_usage::document::{Ask, Live};
