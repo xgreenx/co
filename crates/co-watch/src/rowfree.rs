@@ -1,8 +1,8 @@
 //! The rows their member works on no more. One whose member left the staff is free again at once. Where nothing shows
 //! work on a row for a day, its member is asked, and the row is free again once the question stood open for a day. A day
 //! is 24 hours in which the member could work: none counts in which nobody did, the owner held all work, or the member
-//! was off, at its plan's limit or stuck at a question in its window. The log says what `co` knows of the work, the member and the task's lead hear it, and the duty over the rows that wait no
-//! more offers it.
+//! was off, at its plan's limit or stuck at a question in its window. The log says what `co` knows of the work, the
+//! member and the task's lead hear it, and the duty over the rows that wait no more offers it.
 
 mod clones;
 mod still;
