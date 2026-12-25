@@ -35,6 +35,7 @@ mod note;
 mod offer;
 mod orbit;
 mod outside;
+mod picks;
 mod pins;
 mod plain;
 mod plan;

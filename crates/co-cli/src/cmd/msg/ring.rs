@@ -198,7 +198,7 @@ impl Staffed for Read<'_> {
     }
 
     fn held(&self) -> Option<bool> {
-        self.roster.as_ref().map(|roster| roster.hold.is_some())
+        self.roster.as_ref().map(|roster| roster.full_hold().is_some())
     }
 }
 

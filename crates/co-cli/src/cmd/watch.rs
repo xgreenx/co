@@ -6,6 +6,7 @@ use co_github::NoCarry;
 use co_ledger::decisions::Ledger;
 use co_messages::queue::QueueCheck;
 use co_store::raised::TaskQuestions;
+use co_store::roster::Standing;
 use co_store::task::KeptFiles;
 use co_watch::conflicts::ConflictsTold;
 use co_watch::hook::{Deadlines, Listener, PORT, Secret};
@@ -63,8 +64,11 @@ impl Company<'_> {
         Err(Refusal::new(format!("co webhook: 127.0.0.1:{PORT}: {stopped}")))
     }
 
-    /// Prints what waits on the caller.
+    /// Prints the owner's hold while one stands, then what waits on the caller.
     fn print_next(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
+        if let Standing::Held(hold) = Standing::of(&**self.reader()?) {
+            out.print(format_args!("{hold}\n"))?;
+        }
         out.print(self.next()?)?;
         Ok(ExitCode::SUCCESS)
     }

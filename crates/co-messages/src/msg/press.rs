@@ -581,7 +581,7 @@ impl Pressing {
                     .find_map(|kept| Some((kept.clone(), kept.heard(&press, at)?)))?;
                 Some(Moved { from, to }.records(mailroom, at))
             });
-            let notice = mailroom.press(n).filter(|_| !quiet).and_then(|press| {
+            let notices = mailroom.press(n).filter(|_| !quiet).and_then(|press| {
                 let by = press.by.as_deref()?;
                 let page = press.act().map(|act| act.page()).unwrap_or_default();
                 Some(match &seen {
@@ -589,21 +589,22 @@ impl Pressing {
                         // One that is off the list already was told of as it left.
                         let item = mailroom.awaited_item(n)?;
                         let link = link.as_ref().unwrap_or(&page);
-                        TakenOff {
-                            by: &item.by,
-                            items: &[item],
-                        }
-                        .off(format!("Done by the owner's press: {link}"), at, Wake::Now)
+                        let off = |by| {
+                            let what = format!("Done by the owner's press: {link}");
+                            TakenOff { by, items: &[item] }.off(what, at, Wake::Now)
+                        };
+                        mailroom.hearers(item).map(off).collect::<Vec<_>>()
                     }
                     Seen::NotDone { why } => {
                         let why = press.failure(why);
-                        Self::to_the_adder(by, format!("The owner's press on item {n} failed: {why}\n{page}"), at)
+                        let text = format!("The owner's press on item {n} failed: {why}\n{page}");
+                        vec![Self::to_the_adder(by, text, at)]
                     }
-                    Seen::Unknown { why, until: None } => Self::to_the_adder(
-                        by,
-                        format!("Nobody can tell what became of the owner's press on item {n}: {why}\n{page}"),
-                        at,
-                    ),
+                    Seen::Unknown { why, until: None } => {
+                        let text =
+                            format!("Nobody can tell what became of the owner's press on item {n}: {why}\n{page}");
+                        vec![Self::to_the_adder(by, text, at)]
+                    }
                     Seen::Done { .. }
                     | Seen::Runs { .. }
                     | Seen::Waits { .. }
@@ -612,7 +613,7 @@ impl Pressing {
                     }
                 })
             });
-            let told = notice.map(|notice| Record::Sent(notice.sent(mailroom.next_id())));
+            let told = mailroom.numbered(notices.into_iter().flatten());
             let records = iter::once(Record::PressSeen(read))
                 .chain(moved.into_iter().flatten())
                 .chain(told);
