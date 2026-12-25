@@ -831,6 +831,14 @@ impl Task {
             .unwrap_or(id)
     }
 
+    /// The name of `member`, who gave `verdict`.
+    pub fn reviewer<'t>(&'t self, member: &'t str, verdict: &'t Verdict) -> &'t str {
+        match verdict.name.as_str() {
+            "" => self.names.get(member).map_or(member, String::as_str),
+            name => name,
+        }
+    }
+
     /// Who runs the task among the members of `roster`: [`Task::lead`] with everyone else gone.
     pub fn standing_lead(&self, roster: &Roster) -> Option<&str> {
         let gone = self.members.keys().filter(|member| roster.by_session(member).is_none());

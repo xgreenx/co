@@ -76,10 +76,15 @@ fn directory() -> Directory {
             .collect(),
         aliases: Default::default(),
         former: Default::default(),
-        staff: [ME, DEV_A, DEV_B, REVIEWER, PERFORMANCE]
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>(),
+        staff: [
+            (ME, "developer"),
+            (DEV_A, "developer"),
+            (DEV_B, "developer"),
+            (REVIEWER, "reviewer"),
+            (PERFORMANCE, "performance-engineer"),
+        ]
+        .map(|(member, role)| (member.to_owned(), role.to_owned()))
+        .into(),
         ..Directory::default()
     }
 }
@@ -173,6 +178,7 @@ impl Desk {
         let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
         let directory = Arc::make_mut(&mut reach.directory);
         directory.roles.clear();
+        directory.staff.clear();
         drop(reach);
         desk
     }
@@ -412,9 +418,11 @@ fn a_recipient_with_no_session_id_is_refused_and_nothing_is_logged() {
     assert_eq!(desk.next_id(), MessageId::DAEMON);
 }
 
+/// Break: count a standing developer whom one task made a performance engineer among them, and it gets the review.
 #[test]
 fn a_review_with_no_deadline_goes_to_a_free_performance_engineer_while_the_reviewer_is_busy() {
     let desk = Desk::new();
+    desk.holds(DEV_A, "performance-engineer");
     desk.ask("rev-1", "busy").unwrap_or_else(|e| panic!("{e}"));
     let sent = desk
         .send("reviewer", "review", Kind::Ask, true)

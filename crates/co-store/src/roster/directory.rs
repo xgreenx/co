@@ -32,8 +32,8 @@ pub struct Directory {
     /// The member each Claude session that joined as one runs as, in the order the tasks record the joins: a session
     /// joined again keeps its first place.
     pub aliases: IndexMap<String, String>,
-    /// The standing members.
-    pub staff: BTreeSet<String>,
+    /// The standing members, each with the role it has on the staff.
+    pub staff: BTreeMap<String, String>,
     /// The sessions that left the staff, each by the name it was last hired under.
     pub former: BTreeMap<String, String>,
     /// What the company calls its roles.
@@ -94,7 +94,7 @@ impl Directory {
                 .entry(member.role.clone())
                 .or_default()
                 .insert(member.session.clone());
-            directory.staff.insert(member.session.clone());
+            directory.staff.insert(member.session.clone(), member.role.clone());
         }
         directory
     }
@@ -171,7 +171,7 @@ impl Directory {
 
     /// The standing member named `name`.
     fn standing(&self, name: &str) -> Option<&str> {
-        let mut staff = self.staff.iter().map(String::as_str);
+        let mut staff = self.staff.keys().map(String::as_str);
         staff.find(|member| self.names.get(*member).is_some_and(|held| held == name))
     }
 
@@ -183,7 +183,7 @@ impl Directory {
             .iter()
             .filter(|(member, held)| *held == hire.name && *member != hire.session)
             .map(|(member, _)| member)
-            .find(|member| !self.staff.contains(*member) && at_work(member))
+            .find(|member| !self.staff.contains_key(*member) && at_work(member))
             .map(String::as_str)
     }
 
@@ -204,6 +204,18 @@ impl Directory {
         self.roles
             .get(MANAGER)
             .is_some_and(|managers| managers.contains(member))
+    }
+
+    /// The members a message to `role` is for: who has it on the staff or in an open task, but for a standing member
+    /// of another role, who gets it only where nobody else does. Every manager is one, of a task too.
+    pub fn holders(&self, role: &str) -> Vec<&str> {
+        let held = || self.roles.get(role).into_iter().flatten().map(String::as_str);
+        let elsewhere = |member: &str| self.staff.get(member).is_some_and(|own| own != role);
+        let holders: Vec<&str> = held().filter(|member| !elsewhere(member)).collect();
+        match role == MANAGER || holders.is_empty() {
+            true => held().collect(),
+            false => holders,
+        }
     }
 
     /// The members an address names: a standing member's name, a session id, a session name, a role or `manager`;
@@ -235,12 +247,9 @@ impl Directory {
         if !by_name.is_empty() {
             return Ok(by_name);
         }
-        if let Some(members) = self
-            .roles
-            .get(self.address(address))
-            .filter(|members| !members.is_empty())
-        {
-            return Ok(members.iter().cloned().collect());
+        let holders = self.holders(self.address(address));
+        if !holders.is_empty() {
+            return Ok(holders.into_iter().map(str::to_owned).collect());
         }
         let known: BTreeSet<&str> = self
             .names

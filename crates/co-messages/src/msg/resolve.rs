@@ -201,7 +201,7 @@ impl Sending {
         let directory = &reach.directory;
         let named = directory.resolve(to)?;
         let taker = match named.as_slice() {
-            [one] if !directory.is_role(to) && directory.staff.contains(one) => one.clone(),
+            [one] if !directory.is_role(to) && directory.staff.contains_key(one) => one.clone(),
             _ => {
                 return Err(Refusal::new(format!(
                     "{to} names no one member of the staff: hand {item} to a member by name"
