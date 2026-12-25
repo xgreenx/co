@@ -22,6 +22,8 @@ pub(crate) enum News {
     Moved,
     /// The PR's branch was pushed to.
     Pushed,
+    /// The PR is a draft no more.
+    Ready,
     /// The PR stays open at the same head, and may ask a review.
     Aside,
     /// A review was submitted.

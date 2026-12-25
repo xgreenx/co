@@ -94,19 +94,6 @@ pub(crate) enum Told {
 }
 
 impl Told {
-    /// The head whose reviewers can give their verdict now: CI passed there, and the PR is no draft.
-    pub(crate) fn ready(&self) -> Option<&Sha> {
-        match self {
-            Told::Ci {
-                head,
-                outcome: Outcome::Passed,
-                draft: false,
-                ..
-            } => Some(head),
-            _ => None,
-        }
-    }
-
     /// When it reaches the member: passed CI that leaves no merge line to send, a merge none of its own PRs waited on, and
     /// what comes from outside the repository, ask nothing of it at once.
     pub(crate) fn wake(&self) -> Wake {

@@ -266,6 +266,7 @@ impl Notices {
                 match (event.outside, event.change) {
                     (Some(outside), _) => Item::Outside(pr, news, outside),
                     (None, Some(PrChange::Pushed)) => Item::Pr(pr, News::Pushed),
+                    (None, Some(PrChange::Ready)) => Item::Pr(pr, News::Ready),
                     (None, Some(PrChange::Aside)) => Item::Pr(pr, News::Aside),
                     (None, Some(PrChange::State) | None) => Item::Pr(pr, news),
                 }
@@ -458,21 +459,22 @@ impl<G: GitHub> Teller<G> {
             News::Pushed => self.pushed_to(pr, linked.as_ref())?,
             News::Review => self.approved(pr)?,
             News::Unchecked => return self.unchecked(pr),
-            News::Aside | News::Comment | News::Ci | News::Approve => {}
+            News::Ready if linked.is_some() => self.made_ready(pr),
+            News::Ready | News::Aside | News::Comment | News::Ci | News::Approve => {}
         }
         let Some(linked) = linked else {
             tracing::debug!(%url, "co watch.github: no open task links it");
             return match news {
-                News::Moved | News::Pushed | News::Aside => self.requested(pr),
+                News::Moved | News::Pushed | News::Ready | News::Aside => self.requested(pr),
                 News::Review | News::Comment | News::Ci | News::Unchecked | News::Approve => Ok(()),
             };
         };
         let told = match news {
             News::Approve => return self.complete(pr, &linked),
-            News::Moved | News::Pushed | News::Aside | News::Unchecked => Ok(Vec::new()),
+            News::Ci => return self.ended(pr, &linked),
+            News::Moved | News::Pushed | News::Ready | News::Aside | News::Unchecked => Ok(Vec::new()),
             News::Review => self.reviewed(pr),
             News::Comment => self.commented(pr),
-            News::Ci => self.ci(pr).map(Vec::from_iter),
         };
         let told = match told {
             Ok(told) => told,
@@ -481,24 +483,8 @@ impl<G: GitHub> Teller<G> {
                 return Err(Untold);
             }
         };
-        if news == News::Ci && told.is_empty() {
-            // One somebody else opened gets no word of its checks, and its merge line is told all the same.
-            return self.complete(pr, &linked);
-        }
-        let passed = told.iter().find_map(Told::ready).cloned();
-        let mut untold = Ok(());
-        for told in told {
-            let said = match self.with_left(pr, &linked, told) {
-                Ok(Some(told)) => self.say(&linked, &url, &told),
-                Ok(None) => Ok(()),
-                Err(Untold) => Err(Untold),
-            };
-            untold = said.and(untold);
-        }
-        match passed {
-            Some(head) => self.passed(pr, &head).and(untold),
-            None => untold,
-        }
+        let said = told.iter().map(|told| self.say(&linked, &url, told));
+        said.fold(Ok(()), |before, said| before.and(said))
     }
 
     /// Tells that `pr`, which no open task links, asks the owner's review, where somebody is told of such requests.

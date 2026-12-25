@@ -10,15 +10,52 @@ use co_github::{Ci, GitHub, GitHubError, Outcome, RequiredChecks};
 use std::slice;
 
 impl<G: GitHub> Teller<G> {
-    /// `told` for the member `linked` names; where it tells that CI passed, with what is left to do for `pr`, and none
-    /// where the member heard of this head's CI before, whatever was left then, or that every review is in there.
-    pub(crate) fn with_left(
-        &mut self,
-        pr: &PullRequestRef,
-        linked: &Linked,
-        mut told: Told,
-    ) -> Result<Option<Told>, Untold> {
+    /// Tells how CI ended on `pr`: the member `linked` names, where the company opened it, each reviewer its head left
+    /// behind, and the merge line where that is left and no notice of this head's CI held what is left.
+    pub(crate) fn ended(&mut self, pr: &PullRequestRef, linked: &Linked) -> Result<(), Untold> {
+        let ci = self.ci(pr).map_err(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: GitHub was not read");
+            Untold
+        })?;
+        let Some(ci) = ci else {
+            return self.complete(pr, linked);
+        };
+        let ready = (ci.outcome() == Some(Outcome::Passed) && !ci.draft).then(|| ci.head.clone());
+        let told = match ci.ours() {
+            true => self.with_left(pr, linked, ci),
+            false => Ok(None),
+        };
+        let left = matches!(told, Ok(Some(Told::Ci { left: Some(_), .. })));
+        let said = match told {
+            Ok(Some(told)) => self.say(linked, &pr.to_string(), &told),
+            Ok(None) => Ok(()),
+            Err(Untold) => Err(Untold),
+        };
+        let passed = match ready {
+            Some(head) => self.passed(pr, &head),
+            None => Ok(()),
+        };
+        let complete = if left { Ok(()) } else { self.complete(pr, linked) };
+        said.and(passed).and(complete)
+    }
+
+    /// The notice of `ci`, which ended, for the member `linked` names; where it passed, with what is left to do for `pr`,
+    /// and none where the member heard of this head's CI before, whatever was left then, or that every review is in
+    /// there.
+    fn with_left(&self, pr: &PullRequestRef, linked: &Linked, ci: Ci) -> Result<Option<Told>, Untold> {
+        let Some(outcome) = ci.outcome() else {
+            return Ok(None);
+        };
         let url = pr.to_string();
+        let mut told = Told::Ci {
+            outcome,
+            head: ci.head,
+            failing: ci.failing,
+            failed: ci.failed,
+            draft: ci.draft,
+            left: None,
+            complete: false,
+        };
         let (key, opening) = (told.key(linked, &url), told.text(linked, &url));
         if let Told::Ci {
             head,
@@ -39,7 +76,7 @@ impl<G: GitHub> Teller<G> {
             {
                 return Ok(None);
             }
-            // The checks are news without it, so one that was not read is told of no more.
+            // The checks are news without it: where it does not read, they are told alone, and `complete` says the rest.
             let read = self.left(pr, linked, head, *draft).unwrap_or_default();
             *complete = matches!(read, Some(Left::Line(_)));
             *left = read.map(|read| read.text(pr, head, &self.co));
@@ -114,31 +151,19 @@ impl<G: GitHub> Teller<G> {
         }
     }
 
-    /// How CI ended on the head of a PR the company opened; none while it runs, or when every failing check is a run
+    /// The checks of the open `pr` once CI ended on its head; none while it runs, or when every failing check is a run
     /// GitHub refused for the account's billing. A head that waits for its first workflow is read again when that ends.
-    pub(crate) fn ci(&mut self, pr: &PullRequestRef) -> Result<Option<Told>, GitHubError> {
+    fn ci(&mut self, pr: &PullRequestRef) -> Result<Option<Ci>, GitHubError> {
         let ci = self
             .reads
             .checks
             .read(slice::from_ref(pr), self.reads.clock.now())?
             .into_values()
             .next();
-        let ci = ci.filter(Ci::ours);
         match ci.as_ref().and_then(Ci::settles) {
             Some(settles) => self.fresh.insert(pr.clone(), settles),
             None => self.fresh.remove(pr),
         };
-        Ok(ci.and_then(|ci| {
-            let outcome = ci.outcome().filter(|outcome| *outcome == Outcome::Passed || ci.red())?;
-            Some(Told::Ci {
-                outcome,
-                head: ci.head,
-                failing: ci.failing,
-                failed: ci.failed,
-                draft: ci.draft,
-                left: None,
-                complete: false,
-            })
-        }))
+        Ok(ci.filter(|ci| ci.outcome() == Some(Outcome::Passed) || ci.red()))
     }
 }

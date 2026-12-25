@@ -67,6 +67,13 @@ impl<G: GitHub> Teller<G> {
         Ok(())
     }
 
+    /// Has the CI of `pr`, a draft no more, looked at after [`FIRST_CHECK`]: a head that runs no new check has no other
+    /// event.
+    pub(crate) fn made_ready(&mut self, pr: &PullRequestRef) {
+        let due = self.reads.clock.now() + FIRST_CHECK;
+        self.fresh.insert(pr.clone(), due.into());
+    }
+
     /// Whether a reviewer who would hear of a push gave a verdict on `pr` in a task of `linking`, and none at `head`.
     fn judged(&self, pr: &PullRequestRef, linking: &[Task], head: Option<&Sha>) -> Result<bool, Untold> {
         let gone = self.gone()?;

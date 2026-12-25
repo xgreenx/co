@@ -1526,6 +1526,30 @@ fn passed_ci_tells_each_reviewer_the_head_left_behind_how_to_read_what_changed()
     }
 }
 
+/// Break: look at the CI of the company's own PRs alone.
+#[test]
+fn passed_ci_of_a_pr_a_person_opened_tells_the_reviewers_its_head_left_behind() {
+    let theirs = Ci {
+        opener: Login::from("someone"),
+        ..ci(RollupState::Success, &[])
+    };
+    let github = FakeGitHub {
+        ci: [(URL.to_owned(), theirs)].into(),
+        ..open_at(HEAD)
+    };
+    let watched = Watched::with(github, false, |folder, task| {
+        folder.approve(&task.id, "local_architect", BEFORE);
+    });
+    watched.event(Kind::CheckSuite, Some(9));
+    let since = watched.past("local_architect").1;
+    let (_, since) = since.split_once("past your verdict").expect("the command");
+    let passed = format!(
+        "{}: {URL}: CI passed at 0123456, past your verdict{since}",
+        watched.task
+    );
+    assert_eq!(watched.next(), ("local_architect".to_owned(), passed, Wake::Ride));
+}
+
 /// Break: tell the reviewers of a draft, or of a PR its task records as merged, that CI passed.
 #[test]
 fn passed_ci_of_a_draft_or_a_merged_pr_is_told_to_no_reviewer() {
@@ -3344,6 +3368,55 @@ fn the_last_review_is_told_at_a_head_that_runs_no_check_and_at_no_red_or_unteste
         }
         assert_eq!(watched.next(), watched.reviewed());
     }
+}
+
+/// Breaks: take the head's CI, told while it was a draft, for all there is to tell; or leave the change to ready unread,
+/// and a head that runs no new check tells nothing.
+#[test]
+fn a_draft_made_ready_tells_the_author_once_that_every_review_is_in() {
+    for runs_again in [true, false] {
+        let passed = ci(RollupState::Success, &[]);
+        let draft = Ci {
+            draft: true,
+            ..passed.clone()
+        };
+        let watched = Watched::with(turning(draft, passed), false, |folder, task| {
+            for by in [PEER, LEAD] {
+                decided(folder, &task.id, by, Decision::Approve);
+            }
+        });
+        watched.event(Kind::CheckSuite, Some(9));
+        let (_, told, _) = watched.next();
+        assert!(told.ends_with("when it is done."), "{told}");
+
+        assert_eq!(watched.ask(&changed(9, PrChange::Ready, HEAD)), Reply::Answer(()));
+        if runs_again {
+            watched.event(Kind::CheckSuite, Some(9));
+            assert_eq!(watched.next(), complete(&watched, " at 0123456:"));
+        }
+        watched.a_minute_on(3);
+        if !runs_again {
+            assert_eq!(watched.next(), complete(&watched, " at 0123456:"));
+        }
+        watched.event(Kind::PullRequestReview, Some(9));
+        assert_eq!(watched.next(), watched.reviewed(), "runs again: {runs_again}");
+    }
+}
+
+/// Break: take the line of passed CI for the merge line too, and the author never hears that every review is in.
+#[test]
+fn what_is_left_is_told_after_a_read_of_it_failed() {
+    let watched = Watched::with(passed_ci(false), false, |folder, task| {
+        decided(folder, &task.id, PEER, Decision::Approve);
+        folder.approve(&task.id, "local_architect", BEFORE);
+        decided(folder, &task.id, LEAD, Decision::Approve);
+    });
+    watched.fail_next(Batch::Bases);
+    watched.event(Kind::CheckSuite, Some(9));
+    let passed = format!("{}: {URL}: CI passed at 0123456", watched.task);
+    assert_eq!(watched.next(), watched.to_developer(passed));
+    assert_eq!(watched.next().0, "local_architect");
+    assert_eq!(watched.next(), complete(&watched, " at 0123456:"));
 }
 
 /// Break: tell by the whole text alone, and the next daemon tells the head's CI again once what is left changed.
