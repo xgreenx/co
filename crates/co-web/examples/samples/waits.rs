@@ -38,10 +38,6 @@ impl Looks for Ready {
         let shown = Shown::of(act.clone(), vec![title], meaning, Vec::new());
         Ok(Look::Ready(Box::new(shown)))
     }
-
-    fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
-        self.look(act)
-    }
 }
 
 impl Acting for Ready {

@@ -141,12 +141,6 @@ impl Looks for LiveLooks {
         let mut company = self.company();
         Ok(company.look_at(&self.github, Some(self.carry()), &self.buttons(), act)?)
     }
-
-    fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
-        let mut last = None;
-        AskAgain::default().until(|| matches!(last.insert(self.look(act)), Ok(Look::Ready(_))));
-        last.unwrap_or_else(|| self.look(act))
-    }
 }
 
 impl Daemon {

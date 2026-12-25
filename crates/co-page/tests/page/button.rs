@@ -74,10 +74,6 @@ impl Looks for Told {
             }),
         }
     }
-
-    fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
-        self.look(act)
-    }
 }
 
 /// A clock that stands still.

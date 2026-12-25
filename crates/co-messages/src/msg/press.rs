@@ -41,9 +41,6 @@ use waiting::WaitingPress;
 pub trait Looks: Send + Sync {
     /// `act` as the owner reads it before a press.
     fn look(&self, act: &Act) -> Result<Look, Refusal>;
-
-    /// The same right after an earlier step of a press changed it: it waits until GitHub has worked out what stops it.
-    fn after_a_step(&self, act: &Act) -> Result<Look, Refusal>;
 }
 
 /// Why a press starts nothing.
@@ -655,25 +652,18 @@ impl Begun {
 
 impl Pressing {
     /// Reads `act`, the step `step` of the press on `item`, now that the one before is done, and writes it down. Refused
-    /// where GitHub stops it, and where the manager changed the button or took the item off.
+    /// where GitHub can't do it any more, and where the manager changed the button or took the item off.
     fn next(&self, item: &Item, step: usize, act: &Act) -> Result<Step, NotPressed> {
         let browser = self
             .room
             .read(|mailroom| mailroom.press(item.n).map(|press| press.step.browser.clone()));
-        match self.looks.after_a_step(act).map_err(NotPressed::Unread)? {
-            Look::Ready(_) => {
-                let browser = &browser.unwrap_or_default();
-                let origin = Origin {
-                    browser,
-                    // The first step was taken, and this one belongs to it.
-                    grade: Grade::Full,
-                    moved: None,
-                    may: None,
-                };
-                self.write_down(item, origin, step, act.clone())
-            }
-            Look::Stopped(why) => Err(NotPressed::Stopped(item.n, why.join(" "))),
-            Look::Held { by, .. } => Err(NotPressed::OnHold(item.n, HeldPr::closes(&by))),
-        }
+        let origin = Origin {
+            browser: &browser.unwrap_or_default(),
+            // The first step was taken, and this one belongs to it.
+            grade: Grade::Full,
+            moved: None,
+            may: None,
+        };
+        self.write_down(item, origin, step, act.clone())
     }
 }

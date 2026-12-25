@@ -143,10 +143,6 @@ impl Looks for World {
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
         Ok(self.look_at(act))
     }
-
-    fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
-        Ok(self.look_at(act))
-    }
 }
 
 impl Acting for World {

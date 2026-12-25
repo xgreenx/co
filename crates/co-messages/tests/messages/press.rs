@@ -148,7 +148,8 @@ pub(crate) struct World {
     pub(crate) stops: Mutex<Vec<String>>,
     /// The holds on requests that the merge joins.
     joined: Mutex<Vec<HeldPr>>,
-    stops_next: Mutex<Vec<String>>,
+    /// Why GitHub can't merge it any more.
+    over: Mutex<Option<String>>,
     notes: Mutex<Vec<String>>,
     starts: Mutex<Vec<Seen>>,
     reads: Mutex<Vec<Seen>>,
@@ -159,8 +160,8 @@ pub(crate) struct World {
 }
 
 impl World {
-    fn shown(&self, act: &Act, stops: &Mutex<Vec<String>>) -> Look {
-        let stops = stops.lock().expect("the stops").clone();
+    fn shown(&self, act: &Act) -> Look {
+        let stops = self.stops.lock().expect("the stops").clone();
         let by = self.joined.lock().expect("the holds").clone();
         if !by.is_empty() {
             return Look::Held { by, why: stops };
@@ -183,17 +184,17 @@ impl Looks for World {
         if *self.silent.lock().expect("the silence") {
             return Err(Refusal::new("GitHub gave no answer"));
         }
-        Ok(self.shown(act, &self.stops))
-    }
-
-    fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
-        Ok(self.shown(act, &self.stops_next))
+        Ok(self.shown(act))
     }
 }
 
 impl Acting for World {
-    fn before(&self, _: &Act, _: &Doer, pressed: bool) -> Result<Before, ActError> {
+    fn before(&self, act: &Act, _: &Doer, pressed: bool) -> Result<Before, ActError> {
         assert!(pressed, "the owner pressed it");
+        let over = self.over.lock().expect("the end").clone();
+        if let Some(why) = over.filter(|_| matches!(act, Act::Merge { .. })) {
+            return Err(ActError::Stands(why));
+        }
         Ok(nothing_before(Noon.now().into()))
     }
 
@@ -751,13 +752,13 @@ fn a_merge_after_an_approval_is_a_step_of_its_own() {
     assert_eq!(page.item(), None);
 
     let page = Page::with(merge(true), vec![done()]);
-    *page.world.stops_next.lock().expect("the stops") = vec!["It was closed.".to_owned()];
+    *page.world.over.lock().expect("the end") = Some("It was closed.".to_owned());
     page.press();
     page.stops_at_the_merge("It was closed.");
 }
 
 /// Break: compare what the owner read with what stands there after the approval, and a check that failed in between
-/// stops the merge they pressed.
+/// stops the merge they pressed; or look at what stops it once more then, and a verdict or a hold does.
 #[test]
 fn what_the_owner_has_not_read_stops_no_merge_after_an_approval() {
     let page = Page::with(merge(true), vec![done(), done()]);
@@ -766,6 +767,8 @@ fn what_the_owner_has_not_read_stops_no_merge_after_an_approval() {
         .press(&page.read(), BROWSER, Grade::Full)
         .expect("a press");
     page.reads(&["The check `test` failed."]);
+    *page.world.stops.lock().expect("the stops") = vec!["The reviewer asks for changes.".to_owned()];
+    page.pressing.room.add(vec![hold(PR)]).expect("a log");
     begun.finish();
     assert_eq!(page.started(), [(approval(), true), (merge(false), true)]);
 }
