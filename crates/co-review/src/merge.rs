@@ -29,7 +29,7 @@ use crate::holds::Held;
 use crate::state::{LastVerdict, Quoted, Standing, State};
 use crate::verdict::Writer;
 
-pub use files::HeadFiles;
+pub use files::{Files, HeadFiles};
 pub use trunk::Trunk;
 
 mod approval;
@@ -528,30 +528,28 @@ impl Company<'_, Store> {
                 state,
                 mergeable,
             } = looked;
-            let checked = by.files.map_or(Ok(None), |files| files.lets(request));
-            let merged = checked
-                .and_then(|files| Ok((files, by.trunk.lets(by.github, request)?)))
-                .and_then(|(files, told)| {
-                    let merged = match mergeable {
-                        Ok(mergeable) => self.land(&by, mergeable, &before),
-                        Err(why) => self
-                            .merged_with_approval(&by, request, state.as_ref(), &before)
-                            .unwrap_or_else(|| Err(why.into())),
-                    };
-                    let merged = merged?;
-                    let trunk = match by.trunk.mends {
-                        Some(_) => told.map(|told| self.noted(request, told)),
-                        None => told,
-                    };
-                    Ok(Merged { trunk, files, ..merged })
-                });
+            let merged = by.trunk.lets(by.github, request).and_then(|told| {
+                let merged = match mergeable {
+                    Ok(mergeable) => self.land(&by, mergeable, &before),
+                    Err(why) => self
+                        .merged_with_approval(&by, request, state.as_ref(), &before)
+                        .unwrap_or_else(|| Err(why.into())),
+                };
+                let merged = merged?;
+                let trunk = match by.trunk.mends {
+                    Some(_) => told.map(|told| self.noted(request, told)),
+                    None => told,
+                };
+                Ok(Merged { trunk, ..merged })
+            });
             moved |= merged.is_ok();
             Attempt { request, state, merged }
         })
     }
 
-    /// Merges what `mergeable` holds: `before` hears how as it is about to start, then the store is read last for a stop,
-    /// and a pinned line that moves on its facts has them written into its thread.
+    /// Merges what `mergeable` holds once the files its merge makes pass, or their faults have the owner's yes: `before`
+    /// hears how as it is about to start, then the store is read last for a stop, and a pinned line that moves on its
+    /// facts has them written into its thread.
     fn land<G: GitHub, A: Acting>(
         &mut self,
         by: &Merging<'_, G, A>,
@@ -559,8 +557,15 @@ impl Company<'_, Store> {
         before: impl Fn(&MergeRequest, MergeMethod),
     ) -> Result<Merged, Refusal> {
         let request = mergeable.request;
+        let files = match by.files.map_or(Ok(Files::Pass(None)), |files| files.lets(request))? {
+            Files::Pass(told) => told,
+            Files::Faulty(why) => {
+                self.yes_over(request, &request.pr, &why)?;
+                Some(why)
+            }
+        };
         let pinned = mergeable.pinned.clone();
-        mergeable.merge(by, |method, yes| {
+        let merged = mergeable.merge(by, |method, yes| {
             // It may take seconds, in which a stop can come.
             before(request, method);
             let yes = self.unstopped(by.github, request, yes)?;
@@ -568,7 +573,8 @@ impl Company<'_, Store> {
                 self.proven(request, &task_id, &proven)?;
             }
             Ok(yes)
-        })
+        })?;
+        Ok(Merged { files, ..merged })
     }
 
     /// Writes into the thread of `request`'s PR in `task_id`, as this session, the facts its pinned line moves on.

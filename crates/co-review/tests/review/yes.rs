@@ -3,14 +3,14 @@
 use std::slice;
 
 use co_core::company::OWNER;
-use co_core::{At, Decision, DecisionId, MergesWithoutOwner, PrLinked, PullRequestRef, Verdict};
+use co_core::{At, Decision, DecisionId, MergesWithoutOwner, PrLinked, PullRequestRef, Refusal, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull, subject, verdict_of};
 use co_github::{MergeStatus, RollupState};
 use co_ledger::Signature;
 use co_ledger::decisions::{Ends, Ledger, Level};
-use co_review::merge::{MergeRequest, Reading};
+use co_review::merge::{Files, HeadFiles, MergeRequest, Merging, Reading};
 
 use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told};
 use crate::merge::{Merges as _, OLD, github, joining, with};
@@ -404,5 +404,38 @@ fn a_joint_request_merges_by_a_yes_that_holds_for_the_part_of_the_owners() -> Ou
     assert!(refused.contains("joins a held request"), "{refused}");
     desk.holds.0.replace(Some(Vec::new()));
     assert_eq!(desk.merge_with("manager", &github, &asked(Some(yes))?)?, Ok(Some(yes)));
+    Ok(())
+}
+
+/// A check of a merge's files that finds them faulty.
+struct Faulty;
+
+impl HeadFiles for Faulty {
+    fn lets(&self, _: &MergeRequest) -> Result<Files, Refusal> {
+        Ok(Files::Faulty("a brief names a stale command.".to_owned()))
+    }
+}
+
+/// Faulty files stop a merge but for the owner's recorded yes, and the merge then tells them. Break: ask no yes over
+/// them.
+#[test]
+fn faulty_files_merge_by_the_owners_recorded_yes_alone() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let github = github();
+    let tried = |decision| -> Outcome<Result<Option<String>, String>> {
+        let mut co = desk.co("manager");
+        let by = Merging {
+            files: Some(&Faulty),
+            ..github.merging()
+        };
+        let requests = [request(decision)?];
+        let attempt = co.merge(by, &requests, |_, _| ()).next().ok_or("the attempt")?;
+        Ok(attempt.merged.map(|merged| merged.files).map_err(|why| why.to_string()))
+    };
+    let refused = tried(None)?.unwrap_err();
+    assert!(refused.starts_with("a brief names a stale command."), "{refused}");
+    assert!(refused.contains("--decision P-…"), "{refused}");
+    let yes = desk.say_yes()?;
+    assert_eq!(tried(Some(yes))?, Ok(Some("a brief names a stale command.".to_owned())));
     Ok(())
 }

@@ -7,7 +7,16 @@ use crate::merge::MergeRequest;
 
 /// The check of the files a request's merge makes, before it merges.
 pub trait HeadFiles {
-    /// Refuses `request` where the files its merge makes fail the check, else what the check tells of them; lets every
-    /// request into another repository go.
-    fn lets(&self, request: &MergeRequest) -> Result<Option<String>, Refusal>;
+    /// What the check finds in the files `request`'s merge makes; refused where it cannot check them. Every request into
+    /// another repository passes.
+    fn lets(&self, request: &MergeRequest) -> Result<Files, Refusal>;
+}
+
+/// What the check found in the files of a merge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Files {
+    /// Nothing that stops the merge; what to tell of them, where there is something.
+    Pass(Option<String>),
+    /// Faults that stop it but for the owner's yes, in words.
+    Faulty(String),
 }

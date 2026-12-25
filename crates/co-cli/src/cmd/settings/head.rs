@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use co_core::{Command, CommandRunner as _, Env, Home, ORIGIN_MAIN, Refusal, System};
 use co_github::Merging;
-use co_review::merge::{HeadFiles, MergeRequest};
+use co_review::merge::{Files, HeadFiles, MergeRequest};
 
 use super::check::Found;
 
@@ -27,12 +27,12 @@ pub struct HeadCheck<'a> {
 }
 
 impl HeadFiles for HeadCheck<'_> {
-    /// Refuses a request whose merge with main conflicts, or has a fault that main itself doesn't have; main's own
-    /// faults are told. A request by the owner's yes, a revert among them, merges and has its faults told.
-    fn lets(&self, request: &MergeRequest) -> Result<Option<String>, Refusal> {
+    /// Refuses a request whose merge with main conflicts; finds it faulty where its merge has a fault that main itself
+    /// doesn't have, and tells main's own faults.
+    fn lets(&self, request: &MergeRequest) -> Result<Files, Refusal> {
         let MergeRequest { pr, sha, .. } = request;
         if !pr.repo.as_str().eq_ignore_ascii_case(self.repository) {
-            return Ok(None);
+            return Ok(Files::Pass(None));
         }
         let unchecked = |why: String| Refusal::new(format!("{pr} is not merged: its merge is not checked: {why}"));
         let main = self.fetched(sha.as_str()).map_err(unchecked)?;
@@ -47,7 +47,7 @@ impl HeadFiles for HeadCheck<'_> {
         };
         let merged = self.found(&tree).map_err(unchecked)?;
         if merged.wrong().is_empty() {
-            return Ok(None);
+            return Ok(Files::Pass(None));
         }
         let before = self.found(&format!("{main}^{{tree}}")).map_err(unchecked)?;
         let listed = |faults: &[&str]| faults.iter().map(|fault| format!("\n- {fault}")).collect::<String>();
@@ -55,22 +55,17 @@ impl HeadFiles for HeadCheck<'_> {
         let had = listed(&had);
         let new = merged.beyond(&before);
         if new.is_empty() {
-            return Ok(Some(format!(
+            return Ok(Files::Pass(Some(format!(
                 "`co settings check` finds at main {main}, and nothing more at the merge:{had}"
-            )));
+            ))));
         }
         let new = listed(&new);
-        if request.decision.is_some() || request.reverts.is_some() {
-            return Ok(Some(format!(
-                "{pr} merges by the owner's yes; `co settings check` finds at its merge with main {main}:{new}"
-            )));
-        }
         let had = match before.wrong().is_empty() {
             true => String::new(),
             false => format!("\nMain has these already, which stop no merge:{had}"),
         };
-        Err(Refusal::new(format!(
-            "{pr} is not merged: `co settings check` finds at its merge with main {main}:{new}{had}"
+        Ok(Files::Faulty(format!(
+            "`co settings check` finds at the merge of {pr} with main {main}:{new}{had}"
         )))
     }
 }
