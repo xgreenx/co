@@ -182,10 +182,8 @@ impl Approvals {
     }
 
     fn found(kinds: &[Regex], text: &str) -> Option<String> {
-        let found = kinds.iter().find_map(|kind| {
-            let mut all = kind.captures_iter(text).filter(Approvals::counts);
-            all.next()?.get(0)
-        })?;
+        let first = |kind: &Regex| kind.captures_iter(text).find(Approvals::counts)?.get(0);
+        let found = kinds.iter().find_map(first)?;
         Some(format!("{}…", found.as_str().chars().take(6).collect::<String>()))
     }
 
