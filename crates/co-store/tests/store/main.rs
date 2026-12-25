@@ -11,6 +11,7 @@ mod guard;
 mod index;
 mod journal;
 mod log;
+mod mark;
 mod orbit;
 mod owners;
 mod plan;

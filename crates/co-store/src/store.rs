@@ -9,6 +9,7 @@ mod guard;
 mod journal;
 mod live;
 mod logs;
+mod mark;
 mod query;
 mod settle;
 mod snapshot;
@@ -37,6 +38,7 @@ use crate::task::Task;
 
 pub use journal::{JOURNAL, JOURNAL_LIMIT};
 pub use live::LiveStore;
+pub use mark::MARK;
 pub use snapshot::Snapshot;
 pub use tasks::Writer;
 pub use write::Write;
@@ -170,6 +172,22 @@ pub enum StoreError {
     Churning {
         /// The log's folder.
         log: PathBuf,
+    },
+    /// The branch's head is a commit co did not make that took what co wrote.
+    #[error(
+        "the task store's branch is at {head}, by {author}, which co did not make, and {path} lost what it held at \
+         {mark}, co's last commit: nothing is written until the manager puts the branch back (`git log {mark}..{head}` \
+         shows what came), or keeps it by `git update-ref {MARK} {head}`"
+    )]
+    Foreign {
+        /// The branch's head.
+        head: String,
+        /// Who wrote it.
+        author: String,
+        /// The first file that lost what it held.
+        path: String,
+        /// co's last commit.
+        mark: String,
     },
     /// A copy of the store would go where something already is.
     #[error("{} holds files: a copy of the task store goes into a missing or empty folder", path.display())]
