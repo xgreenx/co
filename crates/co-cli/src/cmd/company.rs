@@ -384,11 +384,7 @@ impl Command for ForwardArgs {
                 if let Finish::Closed(closed) = finish {
                     let ended = Post { place, out }.rows_ended(&mut co, &id, &closed.planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
-                    match ask::<PieceRoute>(place.daemon()?, &PieceAsk::Ended, ANSWER) {
-                        Ok(Some(piece)) => out.print(format_args!("{}\n", piece.line))?,
-                        Ok(None) => {}
-                        Err(error) => tracing::warn!(%error, "co finish: no next piece was named"),
-                    }
+                    Post { place, out }.next_piece()?;
                 }
             }
             ForwardArgs::Leave(leave) => {
@@ -436,6 +432,7 @@ impl Command for ForwardArgs {
                 let member = co.standing(&roster)?;
                 let asked = Post { place, out: &mut *out }.asked(store);
                 out.print(format_args!("{}\n", co.free_rows(member, &asked)?))?;
+                Post { place, out }.next_piece()?;
             }
             ForwardArgs::Unassign { id, member } => {
                 let said = co.unassign(&id, &member)?;
@@ -1566,6 +1563,18 @@ impl Post<'_, '_> {
             merge: None,
         };
         Ok(ask::<SendRoute>(self.place.daemon()?, &outgoing, ANSWER)?)
+    }
+
+    /// Prints the piece the caller, who ended a row or let one go, starts next, where there is one to name.
+    fn next_piece(&mut self) -> Result<(), Refusal> {
+        match ask::<PieceRoute>(self.place.daemon()?, &PieceAsk::Ended, ANSWER) {
+            Ok(Some(piece)) => self.out.print(format_args!("{}\n", piece.line)),
+            Ok(None) => Ok(()),
+            Err(error) => {
+                tracing::warn!(%error, "no next piece was named");
+                Ok(())
+            }
+        }
     }
 
     /// Sends `text` to `member` as `kind` and prints who got it.

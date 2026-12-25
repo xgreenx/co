@@ -8,6 +8,7 @@ pub mod parts;
 pub mod pieces;
 pub mod present;
 pub mod pressing;
+pub mod rests;
 pub mod routes;
 pub mod spent;
 pub mod staffed;

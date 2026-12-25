@@ -5,6 +5,7 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use super::pieces::Pieces;
+use super::rests::Rests;
 use co_core::daemon::Handler;
 use co_core::{
     At, Build, Clock, Env, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System, SystemClock,
@@ -557,6 +558,14 @@ impl<'d> Routes<'d> {
             home: home.clone(),
             identify: identify.clone(),
         };
+        let rests = Rests {
+            looks: self.daemon.looks(&self.room, &self.github),
+            store: Arc::clone(&self.daemon.store),
+            room: self.room.clone(),
+            home: home.clone(),
+            identify: identify.clone(),
+            said: Mutex::default(),
+        };
         let nexts = Nexts {
             store: Arc::clone(store.reading()),
             merge: self.daemon.config.approvals.merge.clone(),
@@ -630,6 +639,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<question::RaisedRoute, _>::of(questioning, identify.clone())),
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
+            Arc::new(rests),
             Arc::new(pieces),
         ];
         if let Some(docker) = &self.followed.docker {
