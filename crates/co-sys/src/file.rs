@@ -13,6 +13,9 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::io::AsRawFd as _;
 use std::path::{Path, PathBuf};
 
+#[cfg(target_vendor = "apple")]
+use rustix::fs::getpath;
+
 use crate::OwnFolder as _;
 
 /// No link is followed at the path's last part, and no pipe is waited on.
@@ -27,7 +30,7 @@ pub trait OpenedFile {
 impl OpenedFile for File {
     #[cfg(target_vendor = "apple")]
     fn real_path(&self) -> io::Result<PathBuf> {
-        let path = rustix::fs::getpath(self)?;
+        let path = getpath(self)?;
         Ok(PathBuf::from(OsString::from_vec(path.into_bytes())))
     }
 
