@@ -11,6 +11,7 @@ use co_fixtures::tasks::{AT, TaskFolder, URL, commit_id, linked, pull, session};
 use co_github::{Carry, KeptCarry, Known, RollupState, Settlement, Title};
 use co_messages::members::KeptStaff;
 use co_store::Stage;
+use co_store::steps::StepRow;
 use co_store::task::TaskFile;
 use co_watch::headchecks::HeadChecks;
 use co_watch::stages::{Ask, StageReads, Stages};
@@ -42,6 +43,16 @@ impl Epic {
                     | Door: it opens | free (developer) | | open |\n\
                     | Sign: it hangs | free (developer) | Door | open |\n";
         std::fs::write(folder.root().join(&task).join(TaskFile::Plan.to_string()), plan).expect("a plan");
+        let list = "Write the type\nPrint it\nLook at it live".parse().expect("steps");
+        let at = AT.parse().expect("a moment");
+        let steps = [
+            StepRow::written(at, AUTHOR, "Oven", list),
+            StepRow::done(at, AUTHOR, "Oven", &"Write the type".parse().expect("a step")),
+        ];
+        let steps = steps
+            .map(|row| serde_json::to_string(&row).expect("a line") + "\n")
+            .concat();
+        std::fs::write(folder.root().join(&task).join(TaskFile::Steps.to_string()), steps).expect("the steps");
         let epic = Epic {
             folder,
             task,
@@ -112,7 +123,7 @@ fn stage(stages: &Stages, row: &str) -> Option<Stage> {
     found.map(|(_, standing)| standing.stage)
 }
 
-/// The rows of a task, and their sum. Breaks: ask the requests of no row; leave the plan's own waits out.
+/// The rows of a task with their steps, and their sum. Breaks: ask the requests of no row; leave the steps out.
 #[test]
 fn each_open_row_has_its_stage() {
     let epic = Epic::open();
@@ -127,6 +138,7 @@ fn each_open_row_has_its_stage() {
     assert_eq!(stages.counted(&id).to_string(), sum);
     let oven = stages.rows.values().find(|row| row.stage == Stage::InReview);
     let oven = oven.expect("the row in review").to_string();
+    assert!(oven.starts_with("in review, 1 of 3 steps done: "), "{oven}");
     assert!(
         oven.contains(URL) && oven.contains("last change 2026-12-17T10:00:00"),
         "{oven}"
