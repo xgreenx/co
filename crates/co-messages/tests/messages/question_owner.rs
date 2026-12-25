@@ -18,7 +18,7 @@ use co_messages::messages::questions::{Asked, Question};
 use co_messages::messages::record::{Awaited, Ending, Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
-use co_messages::question::{Answered, Asking, Reply};
+use co_messages::question::{About, Answered, Asking, Reply};
 use co_messages::send::Sending;
 use co_messages::word::{Company, Form, Said, Word, WordMail, Worded, Words, WorkNotices};
 use co_store::task::{Step, Tasks as _};
