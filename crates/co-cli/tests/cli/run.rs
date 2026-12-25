@@ -220,7 +220,8 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
         program: company.at("bin/co"),
         ..Case::new()
     };
-    case.git(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
+    case.path("clone")
+        .run(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
     let [asked, answer] = ["asked", "answer"].map(|name| case.path(name));
     for pipe in [&asked, &answer] {
         mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
