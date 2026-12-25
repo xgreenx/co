@@ -1,5 +1,5 @@
-//! `msg.decisions`: the owner's decisions that hold for a member's open rows. A new one reaches the member once, as a
-//! notice of the watcher's, and a line of the message log keeps how far it was told.
+//! `msg.decisions`: the owner's decisions that hold for a member's open rows, and new ones that hold wider than for one
+//! task. A new one reaches the member once, as a notice of the watcher's, and a line of the message log keeps how far it was told.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -8,8 +8,11 @@ use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
 use co_core::daemon::Route;
-use co_core::{At, Clock, CompanySession, FileStamp, HookRoom, Refusal, TaskId, Whole as _};
-use co_ledger::decisions::{Held, KeptLedger, Ledger, Level, Line, Moment, OwnRows, ReadLedger, Since, WORDS_DECIDE};
+use co_core::{At, Build, Clock, CompanySession, FileStamp, HookRoom, Refusal, TaskId, Whole as _};
+use co_ledger::Projects;
+use co_ledger::decisions::{
+    Heard, Held, KeptLedger, Ledger, Level, Line, Moment, OwnRows, ReadLedger, Since, WORDS_DECIDE, Work,
+};
 use co_store::log::LogRow as _;
 use co_store::store::{CURRENT, ReadStore};
 use co_store::task::{TaskFile, Tasks};
@@ -19,7 +22,7 @@ use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::answer::{Answer, Asking};
-use crate::members::KeptStaff;
+use crate::members::{KeptStaff, Staff as _};
 use crate::messages::WatcherNotice;
 use crate::messages::record::{Record, Wake};
 use crate::messages::room::Room;
@@ -69,6 +72,8 @@ pub struct StoreDecisions {
     store: Arc<ReadStore>,
     /// The tasks each member is on.
     staff: Arc<KeptStaff>,
+    /// Which project each repository is part of.
+    build: Build,
     /// The daemon's mailroom, which keeps how far each member was shown them.
     room: Arc<Room>,
     clock: Arc<dyn Clock + Send + Sync>,
@@ -110,6 +115,7 @@ impl StoreDecisions {
     pub fn of(
         store: Arc<ReadStore>,
         staff: Arc<KeptStaff>,
+        build: Build,
         room: Arc<Room>,
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> StoreDecisions {
@@ -117,6 +123,7 @@ impl StoreDecisions {
             ledger: KeptLedger::of(Arc::clone(&store)),
             store,
             staff,
+            build,
             room,
             clock,
             plans: Mutex::default(),
@@ -195,6 +202,7 @@ impl StoreDecisions {
             member: member.as_str().to_owned(),
             up_to: ledger.lines(),
             rows,
+            wide: Some(ledger.lines()),
             at: At::exact(now),
         };
         Ok(Look {
@@ -208,19 +216,45 @@ impl StoreDecisions {
 
     /// Of `look`'s decisions those that hold at `now` and were not shown by `since`.
     fn held<'l>(&self, look: &'l Look, since: Option<Since<'_>>, now: Timestamp) -> Vec<Held<'l>> {
-        let moment = look.plans.iter().fold(
-            Moment::at(&*self.store, now.to_zoned(TimeZone::UTC).date()),
-            |moment, (task, rows)| moment.open(task, Arc::clone(rows)),
-        );
-        look.ledger.unseen(&look.shown.rows, since, &moment)
+        look.ledger.unseen(&look.shown.rows, since, &self.moment(look, now))
     }
 
-    /// Logs `shown`, and with it a notice of `text`, unless another look recorded one since `last`; whether it did.
+    /// `now`, with the plans `look` read.
+    fn moment(&self, look: &Look, now: Timestamp) -> Moment<'_, ReadStore> {
+        look.plans.iter().fold(
+            Moment::at(&*self.store, now.to_zoned(TimeZone::UTC).date()),
+            |moment, (task, rows)| moment.open(task, Arc::clone(rows)),
+        )
+    }
+
+    /// Of `look`'s decisions those that hold for `member` wider than for one task and came since it last heard of such
+    /// ones; none for a member that never did, whose start tells how many there are.
+    fn wide<'l>(&self, member: &CompanySession, look: &'l Look, now: Timestamp) -> Result<Vec<Held<'l>>, Refusal> {
+        let last = look.last.as_ref().and_then(|last| last.wide);
+        let Some(up_to) = last.filter(|up_to| *up_to < look.ledger.lines()) else {
+            return Ok(Vec::new());
+        };
+        let projects = Projects::of(&self.build).map_err(|error| Refusal::new(error.to_string()))?;
+        let work = self.staff.read(|index, _| {
+            Work::of(
+                index.open().filter(|task| task.names.contains_key(member.as_str())),
+                &projects,
+            )
+        })?;
+        let directory = self.staff.reach()?.directory;
+        let heard = Heard {
+            name: directory.label(member.as_str()),
+            up_to,
+        };
+        Ok(look.ledger.unheard(&work, heard, &self.moment(look, now)))
+    }
+
+    /// Logs `shown`, and with it a notice of each of `texts`, unless another look recorded one since `last`; whether it did.
     fn record(
         &self,
         shown: DecisionsShown,
         last: Option<&DecisionsShown>,
-        text: Option<String>,
+        texts: Vec<String>,
     ) -> Result<bool, Refusal> {
         self.room
             .append(
@@ -228,11 +262,8 @@ impl StoreDecisions {
                     if mailroom.decisions_shown(&shown.member) != last {
                         return Ok::<_, Refusal>((Vec::new(), false));
                     }
-                    let notice = text.map(|text| WatcherNotice::to_member(&shown.member, text, shown.at, Wake::Ride));
-                    let mut records: Vec<Record> = notice
-                        .map(|notice| Record::Sent(notice.sent(mailroom.next_id())))
-                        .into_iter()
-                        .collect();
+                    let notice = |text| WatcherNotice::to_member(&shown.member, text, shown.at, Wake::Ride);
+                    let mut records: Vec<Record> = mailroom.numbered(texts.into_iter().map(notice));
                     records.push(Record::DecisionsShown(shown));
                     Ok((records, true))
                 },
@@ -255,16 +286,16 @@ impl Decisions for StoreDecisions {
         let now = self.clock.now();
         let look = self.look(member, now)?;
         let held = self.held(&look, look.last.as_ref().map(DecisionsShown::since), now);
+        let wide = self.wide(member, &look, now)?;
+        let lists = [(Which::New, &held), (Which::Wide, &wide)].map(|(which, held)| List { which, held });
+        let texts = lists.iter().filter_map(|list| list.within(HookRoom::hook().half()));
+        let texts: Vec<String> = texts.collect();
         // A row given up is no news, but a row that comes back to its owner is.
-        let list = List {
-            which: Which::New,
-            held: &held,
-        };
-        let text = list.within(HookRoom::hook().half());
-        let rows_kept = look.last.as_ref().is_some_and(|last| last.rows == look.shown.rows);
-        let news = text.is_some() || !rows_kept;
+        let last = look.last.as_ref();
+        let kept = last.is_some_and(|last| last.rows == look.shown.rows && last.wide.is_some());
+        let news = !texts.is_empty() || !kept;
         // Where another look came first, which may have read less, the next post looks again.
-        let told = !news || self.record(look.shown, look.last.as_ref(), text)?;
+        let told = !news || self.record(look.shown, look.last.as_ref(), texts)?;
         if let Some(journal) = journal.filter(|_| told) {
             let looked = Looked {
                 journal,
@@ -277,7 +308,11 @@ impl Decisions for StoreDecisions {
 
     fn in_force(&self, member: &CompanySession, room: HookRoom) -> Result<Option<String>, Refusal> {
         let now = self.clock.now();
-        let look = self.look(member, now)?;
+        let mut look = self.look(member, now)?;
+        // This text has none of the wider ones, so those that came since still come as a message.
+        if let Some(last) = &look.last {
+            look.shown.wide = last.wide.or(look.shown.wide);
+        }
         let held = self.held(&look, None, now);
         let list = List {
             which: Which::InForce,
@@ -285,7 +320,7 @@ impl Decisions for StoreDecisions {
         };
         let text = list.within(room);
         if text.is_some() {
-            self.record(look.shown, look.last.as_ref(), None)?;
+            self.record(look.shown, look.last.as_ref(), Vec::new())?;
         }
         Ok(text)
     }
@@ -304,6 +339,8 @@ impl<D: Decisions + ?Sized> Answer<DecisionsRoute> for Arc<D> {
 #[derive(Clone, Copy)]
 enum Which {
     New,
+    /// New ones for the company, a project or a repository.
+    Wide,
     InForce,
 }
 
@@ -344,31 +381,24 @@ impl List<'_> {
     }
 
     fn heading(&self) -> String {
-        let new = match self.which {
-            Which::New => ", not shown to you before",
-            Which::InForce => "",
+        let whom = match self.which {
+            Which::New => "your open rows, not shown to you before",
+            Which::Wide => "the company, or a project or a repository of yours, new since you last heard",
+            Which::InForce => "your open rows",
         };
-        format!(
-            "{} of {OWNER}'s decisions that hold for your open rows{new}",
-            self.held.len()
-        )
+        format!("{} of {OWNER}'s decisions that hold for {whom}", self.held.len())
     }
 
-    /// The commands that print all that holds for the tasks of its decisions.
+    /// The commands that print all that holds for the tasks and the wider levels of its decisions.
     fn commands(&self) -> String {
-        let tasks: BTreeSet<&TaskId> = self
-            .held
-            .iter()
-            .filter_map(|held| match held.reach.level() {
-                Level::Task { task, .. } => Some(task),
-                Level::Repository(_) | Level::Project(_) | Level::Company => None,
-            })
-            .collect();
-        let commands: Vec<String> = tasks
-            .into_iter()
-            .map(|task| format!("`co decision list {task}`"))
-            .collect();
-        commands.join(", ")
+        let commands = self.held.iter().map(|held| match held.reach.level() {
+            Level::Task { task, .. } => format!("`co decision list {task}`"),
+            Level::Repository(repo) => format!("`co decision list --for {repo}`"),
+            Level::Project(project) => format!("`co decision list --for {project}`"),
+            Level::Company => "`co decision list --for company`".to_owned(),
+        });
+        let commands: BTreeSet<String> = commands.collect();
+        commands.into_iter().collect::<Vec<String>>().join(", ")
     }
 }
 

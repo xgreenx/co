@@ -1062,6 +1062,7 @@ fn a_source_in_a_task_folder_spelt_unlike_it_is_refused() -> Outcome {
         supersedes: None,
         reach: None,
         word: None,
+        by: None,
         asked: None,
         keeps: None,
         wanted: None,

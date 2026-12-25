@@ -13,6 +13,10 @@ pub struct DecisionsShown {
     pub up_to: u64,
     /// The open rows the member owned.
     pub rows: OwnRows,
+    /// How many lines the decisions log had when it last heard of those that hold wider than for one task; none before it
+    /// ever did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wide: Option<u64>,
     /// When.
     pub at: At,
 }
