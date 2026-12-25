@@ -106,7 +106,7 @@ fn a_push_that_runs_no_search_gets_no_login() -> Outcome {
     // By its address, from another repository's clone.
     assert!(Clone::of("ada/other")?.refuses("ada/co"));
 
-    let clone = Clone::of("ada/co")?;
+    let mut clone = Clone::of("ada/co")?;
     fs::write(clone.settings(), "[includeIf \"has")?;
     assert!(clone.refuses("ada/co"), "settings that do not read");
     fs::write(clone.settings(), PublicClones.to_string())?;
@@ -116,7 +116,9 @@ fn a_push_that_runs_no_search_gets_no_login() -> Outcome {
     fs::set_permissions(&hook, Permissions::from_mode(0o644))?;
     assert!(clone.refuses("ada/co"), "a hook that git does not run");
     hook.script("#!/bin/sh\nexit 1\n")?;
-    clone.git(&["config", "core.hooksPath", "/nowhere"])?;
+    // As `git -c core.hooksPath=/nowhere push` hands it on.
+    let given = ("GIT_CONFIG_PARAMETERS".into(), "'core.hooksPath'='/nowhere'".into());
+    clone.env.0.extend([given]);
     assert!(clone.refuses("ada/co"), "other hooks");
     Ok(())
 }
