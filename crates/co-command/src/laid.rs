@@ -160,8 +160,15 @@ pub enum Installed {
 }
 
 impl Installed {
-    /// Every one of them.
-    pub const ALL: [Installed; 3] = [Installed::PostMerge, Installed::PostRewrite, Installed::PrePush];
+    /// The ones the checkout at `root` needs. The hooks after a merge or a rebase update co to the pin of
+    /// `build/co/Cargo.toml`, so a checkout without that file needs the pre-push hook alone.
+    pub fn of(root: &Path) -> io::Result<Vec<Installed>> {
+        Ok(if root.join("build/co/Cargo.toml").try_exists()? {
+            vec![Installed::PostMerge, Installed::PostRewrite, Installed::PrePush]
+        } else {
+            vec![Installed::PrePush]
+        })
+    }
 
     /// Its name in the folder of hooks.
     pub fn name(self) -> &'static str {

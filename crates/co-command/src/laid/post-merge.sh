@@ -12,8 +12,6 @@ export PATH
 log="$HOME/@WORK@/co-update"
 mkdir -p "$log"
 root=$(git rev-parse --show-toplevel)
-# A company without `build/co` has no pin, so nothing to update.
-[ -f "$root/build/co/Cargo.toml" ] || exit 0
 # `co update` builds nothing where the pin names a release, which it fetches, or where the program of the pin stands, so
 # it waits for no lane.
 name=$("$root/bin/co" update name "$root" 2>/dev/null) || name=

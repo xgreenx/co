@@ -175,7 +175,14 @@ impl Found {
                 return;
             }
         };
-        for hook in Installed::ALL {
+        let needed = match Installed::of(root) {
+            Ok(needed) => needed,
+            Err(e) => {
+                self.wrong.push(format!("git's hooks: {e}"));
+                return;
+            }
+        };
+        for hook in needed {
             let path = hooks.path(hook.name());
             match hook.unlike(&hooks, places) {
                 Ok(None) => {}

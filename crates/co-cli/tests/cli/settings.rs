@@ -163,6 +163,14 @@ impl Checkout {
         Ok(self)
     }
 
+    /// A `build/co/Cargo.toml` that pins a version of co.
+    fn pin(&self) -> Result<(), Box<dyn Error>> {
+        let folder = self.0.path().join("build/co");
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("Cargo.toml"), "")?;
+        Ok(())
+    }
+
     /// What `co settings check` prints of it.
     fn said(&self) -> Result<String, Box<dyn Error>> {
         let installed = Installed::with(&settings("office"))?;
@@ -416,6 +424,7 @@ fn a_command_that_a_text_names_is_one_of_this_program_s() -> Outcome {
 fn the_hooks_git_runs_are_cos_and_somebody_s_own_stays() -> Outcome {
     let checkout = Checkout::open()?;
     checkout.git()?;
+    checkout.pin()?;
     let hooks = checkout.0.path().join(".git/hooks");
     let own = "#!/bin/sh\nmake check\n";
     hooks.join("pre-push").script(own)?;
@@ -430,6 +439,22 @@ fn the_hooks_git_runs_are_cos_and_somebody_s_own_stays() -> Outcome {
     assert_eq!(laid.lines().count(), 2, "{laid}");
     assert_eq!(fs::read_to_string(hooks.join("pre-push"))?, own);
     assert_eq!(checkout.faults()?.len(), 1);
+    Ok(())
+}
+
+/// A company without `build/co/Cargo.toml` has no pin for the hooks after a merge or a rebase to update to: only the
+/// pre-push hook is asked for and laid. Break: ask for every hook whatever the checkout holds.
+#[test]
+fn a_company_without_a_pin_needs_the_pre_push_hook_alone() -> Outcome {
+    let checkout = Checkout::open()?;
+    checkout.git()?;
+    let faults = checkout.faults()?;
+    assert_eq!(faults.len(), 1, "{faults:#?}");
+    assert!(faults[0].contains("pre-push: it is missing"), "{faults:#?}");
+
+    let laid = checkout.lay(&["--hooks"])?;
+    assert!(laid.ends_with("pre-push\n") && laid.lines().count() == 1, "{laid}");
+    assert!(checkout.faults()?.is_empty());
     Ok(())
 }
 

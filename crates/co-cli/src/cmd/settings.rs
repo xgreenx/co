@@ -134,7 +134,7 @@ impl Command for SettingsArgs {
                 return Ok(ExitCode::SUCCESS);
             }
             let folder = HookFolder::at(&root, ctx.company.env()).map_err(|e| refused(&e))?;
-            for hook in Installed::ALL {
+            for hook in Installed::of(&root).map_err(|e| refused(&e))? {
                 match hook.lay(&folder, &places).map_err(|e| refused(&e))? {
                     Laying::Stood => {}
                     Laying::Laid => ctx
