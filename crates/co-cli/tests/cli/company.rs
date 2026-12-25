@@ -1738,7 +1738,7 @@ fn action(args: &[&str]) -> CompanyArgs {
 /// co-fixtures' staffed task with PR 9 at [`HEAD`] changing `build/approvals.toml`, a gate path, on a fake GitHub, so
 /// the developer, a peer developer, the security auditor, the architect and the team lead are required, and a daemon
 /// that takes each notice sent to it, as test_flow.py's VerdictWithMessage runs `co verdict`.
-struct Desk {
+pub(crate) struct Desk {
     case: Case,
     /// The shipped build but for `reviews.toml`, which lists no seat whose review is typed.
     build: PathBuf,
@@ -1748,8 +1748,57 @@ struct Desk {
 }
 
 impl Desk {
-    fn new() -> Desk {
+    pub(crate) fn new() -> Desk {
         Desk::answering(None)
+    }
+
+    /// The staffed task.
+    pub(crate) fn task(&self) -> &str {
+        &self.case.task
+    }
+
+    /// The path of a file `name` that holds `text`.
+    pub(crate) fn saved(&self, name: &str, text: &str) -> String {
+        self.case.saved(name, text)
+    }
+
+    /// The staffed task's plan.
+    pub(crate) fn plan(&self) -> String {
+        let plan = self.case.folder.store().text(&self.case.task, TaskFile::Plan);
+        plan.expect("the plan")
+    }
+
+    /// What `co task show` prints of it.
+    pub(crate) fn shown(&self) -> String {
+        let shown = self.case.co("manager", &["task", "show", &self.case.task], "");
+        assert_eq!(shown.code, Some(0), "{}", shown.err);
+        shown.out
+    }
+
+    /// Writes `text` as that plan, past the command.
+    pub(crate) fn plans(&self, text: &str) {
+        fs::write(self.case.path("plan.md"), text).expect("a plan");
+    }
+
+    /// Puts `now` where the routing table says `was`.
+    pub(crate) fn routes(&self, was: &str, now: &str) {
+        let routing = self.build.join("routing.toml");
+        let table = fs::read_to_string(&routing).expect("the routing table");
+        assert!(table.contains(was), "{table}");
+        fs::remove_file(&routing).expect("the link to it");
+        fs::write(&routing, table.replacen(was, now, 1)).expect("a routing table");
+    }
+
+    /// What `co <args>` prints for the member `local_<key>`.
+    pub(crate) fn runs(&self, key: &str, args: &[&str]) -> Result<String, Refusal> {
+        let env = self.env(key);
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: co_cli::Company::new(&env, Build::at(&self.build), SystemClock),
+            out: &mut out,
+        };
+        assert_eq!(ctx.run(action(args))?, ExitCode::SUCCESS);
+        Ok(String::from_utf8(out).expect("text"))
     }
 
     /// The desk whose daemon refuses each notice with `refusal`, when one is named.
@@ -2567,4 +2616,25 @@ fn who_a_taken_row_named_hears_who_took_it() {
     let told = format!("{}: dev-9 took row A.", desk.case.task);
     assert_eq!(desk.inbox("dev-8"), [format!("{told} It named you.")]);
     assert_eq!(desk.inbox("team-lead"), [told]);
+}
+
+/// Breaks: ask with no line in the routing table; ask of a row of 3 points; or never.
+#[test]
+fn whoever_takes_a_big_row_is_asked_whether_part_of_it_can_go_to_somebody_else() {
+    let desk = Desk::new();
+    let rows = ["Fee | 5", "Page | 5", "Docs | 3"].map(|row| {
+        let (name, points) = row.split_once(" | ").expect("a row");
+        format!("| {name}. its part | free (developer) | | {points} | open |\n")
+    });
+    let head = "| task | owner | after | points | state |\n|---|---|---|---|---|\n";
+    desk.plans(&(head.to_owned() + &rows.concat()));
+    let asked = |name: &str, row: &str| {
+        desk.case.hire(name, "developer");
+        let said = desk.runs(name, &["take", desk.task(), row]).expect("the row");
+        said.matches("This row is 5 points, more than 3 points. Can part of it go to somebody else now?")
+            .count()
+    };
+    assert_eq!(asked("dev-7", "Fee"), 0);
+    desk.routes("asks_split = false", "asks_split = true");
+    assert_eq!([asked("dev-8", "Page"), asked("dev-9", "Docs")], [1, 0]);
 }

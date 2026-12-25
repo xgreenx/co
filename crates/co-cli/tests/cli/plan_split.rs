@@ -1,9 +1,7 @@
 //! The question about the split of the work that a write of a plan's rows answers: which writes it is asked of, which
 //! answers it takes and where the last one stands.
 
-use std::fs;
-
-use crate::held_but::Case;
+use crate::company::Desk;
 
 /// The head of a plan's rows.
 const HEAD: &str = "| task | owner | after | files it owns | points | state |\n|---|---|---|---|---|---|\n";
@@ -17,65 +15,47 @@ const ROWS: [&str; 4] = [
 const MENU: &str = "| Menu: its part | free (developer) |  | `docs.md` | 1 | open |\n";
 const ANSWER: &str = "Core comes first; Fee and Docs then run side by side, and the peer tests Fee as it is written.";
 
-/// [`Case`] with [`ROWS`] as its task's plan.
-struct Split(Case);
+/// A desk whose task has [`ROWS`] as its plan, with the question on.
+struct Split(Desk);
 
 impl Split {
     fn new() -> Split {
-        let split = Split(Case::new());
-        fs::write(split.0.folder.root().join(&split.0.task).join("plan.md"), plan(&ROWS)).expect("a plan");
+        let split = Split(Desk::new());
+        split.0.routes("asks_split = false", "asks_split = true");
+        split.0.plans(&plan(&ROWS));
         split
     }
 
-    fn stands(&self) -> String {
-        self.0.folder.file(&self.0.task, "plan.md")
-    }
-
-    /// `co plan` that writes `text`, with the answer `split` where there is one.
-    fn args(&self, text: &str, split: Option<&str>) -> Vec<String> {
-        let file = |name: &str, text: &str| {
-            let path = self.0.home.path().join(name);
-            fs::write(&path, text).expect("a file");
-            path.display().to_string()
-        };
-        let mut args = ["plan", &self.0.task, "plan.md", "--body-file"]
-            .map(str::to_owned)
-            .to_vec();
-        args.extend([
-            file("plan.md", text),
-            "--base-file".to_owned(),
-            file("base.md", &self.stands()),
-        ]);
-        args.extend(
-            split
-                .into_iter()
-                .flat_map(|split| ["--split-file".to_owned(), file("split.md", split)]),
-        );
-        args
+    /// `co plan` that writes `text`, with the answer `split` where there is one: why it is refused.
+    fn plan(&self, text: &str, split: Option<&str>) -> Option<String> {
+        let (body, base) = (self.0.saved("body.md", text), self.0.saved("base.md", &self.0.plan()));
+        let mut args = vec![
+            "plan",
+            self.0.task(),
+            "plan.md",
+            "--body-file",
+            &body,
+            "--base-file",
+            &base,
+        ];
+        let split = split.map(|split| self.0.saved("split.md", split));
+        args.extend(split.iter().flat_map(|split| ["--split-file", split]));
+        self.0.runs("team-lead", &args).err().map(|why| why.to_string())
     }
 
     #[track_caller]
     fn writes(&self, text: &str, split: Option<&str>) {
-        let args = self.args(text, split);
-        self.0
-            .co("team-lead", &args.iter().map(String::as_str).collect::<Vec<_>>());
-        assert_eq!(self.stands(), text);
+        assert_eq!(self.plan(text, split), None);
+        assert_eq!(self.0.plan(), text);
     }
 
-    /// The write is refused and leaves the plan as it stood: why.
+    /// The write is refused and leaves the plan as it stood.
     #[track_caller]
-    fn refused(&self, text: &str, split: Option<&str>) -> String {
-        let (before, args) = (self.stands(), self.args(text, split));
-        let why = self
-            .0
-            .refused("team-lead", &args.iter().map(String::as_str).collect::<Vec<_>>());
-        assert_eq!(self.stands(), before, "{why}");
+    fn refused(&self, text: &str, split: Option<&str>) {
+        let before = self.0.plan();
+        let why = self.plan(text, split).expect("a refusal");
         assert!(why.contains("--split-file"), "{why}");
-        why
-    }
-
-    fn shown(&self) -> String {
-        self.0.co("manager", &["task", "show", &self.0.task])
+        assert_eq!(self.0.plan(), before);
     }
 }
 
@@ -102,16 +82,16 @@ fn words_a_hold_and_a_drop_ask_nothing() {
         ("| `docs.md` | 1 | open |", "| `docs.md` | 1 | held (next week) |"),
         ("| `docs.md` | 1 | held (next week) |", "| `docs.md` | 1 | dropped |"),
     ] {
-        split.writes(&split.stands().replace(was, now), None);
+        split.writes(&split.0.plan().replace(was, now), None);
     }
-    split.writes(&(split.stands() + "\nA word on the whole plan.\n"), None);
+    split.writes(&(split.0.plan() + "\nA word on the whole plan.\n"), None);
 }
 
 /// Breaks: ask of new rows alone; or compare one of these cells no more.
 #[test]
 fn each_change_of_how_the_work_is_split_asks() {
     let split = Split::new();
-    let was = split.stands();
+    let was = split.0.plan();
     for (from, to) in [
         ("| Core | `fee.rs` |", "|  | `fee.rs` |"),
         ("| `fee.rs` | 3 |", "| `fee.rs` | 2 |"),
@@ -148,11 +128,11 @@ fn the_last_answer_stands_on_the_task_s_screen() {
     let split = Split::new();
     let more = plan(&[&ROWS[..], &[MENU]].concat());
     split.writes(&more, Some(ANSWER));
-    assert!(split.shown().contains(ANSWER), "{}", split.shown());
+    assert!(split.0.shown().contains(ANSWER), "{}", split.0.shown());
     let second = "Menu waits for Docs now, since both own one file.";
     let waits = more.replace(MENU, &MENU.replace("(developer) |  |", "(developer) | Docs |"));
     split.writes(&waits, Some(second));
     split.writes(&waits.replace("Fee: its part", "Fee: its other part"), None);
-    let shown = split.shown();
+    let shown = split.0.shown();
     assert!(shown.contains(second) && !shown.contains(ANSWER), "{shown}");
 }
