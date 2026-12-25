@@ -40,17 +40,16 @@ impl Caught {
         Ok(env.lines().map(str::to_owned).collect())
     }
 
-    /// Asserts that what the session was given holds `text` after an escaped `@`, and that it attaches no files and has
-    /// no secret of the caller's.
+    /// Asserts that what the session was given holds `text` after an escaped `@`, and that it attaches no files, has no
+    /// secret of the caller's and signs in through the proxy of the settings.
     pub(crate) fn escaped(&self, text: &str) -> io::Result<()> {
         let given = fs::read_to_string(self.0.path().join("given"))?;
         assert!(!given.contains('@'), "{given}");
         assert!(given.contains(&format!("\\u0040{text}")), "{given}");
         let env = fs::read_to_string(self.0.path().join("env"))?;
-        assert!(
-            env.lines().any(|line| line == "CLAUDE_CODE_DISABLE_ATTACHMENTS=1"),
-            "{env}"
-        );
+        for own in ["CLAUDE_CODE_DISABLE_ATTACHMENTS=1", "HTTPS_PROXY=http://127.0.0.1:8080"] {
+            assert!(env.lines().any(|line| line == own), "{own} is not in {env}");
+        }
         assert!(!env.contains("secret"), "{env}");
         Ok(())
     }

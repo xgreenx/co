@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{Command, CommandRunner, Done, Env, Replace as _, RunError};
-use co_usage::{Headless, HeadlessEnd, Tokens};
+use co_usage::{Headless, HeadlessEnd, SignedIn as _, Tokens};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -469,7 +469,7 @@ impl Reader<'_> {
     }
 
     fn session(&self) -> Env {
-        bare(&self.env)
+        bare(&self.env).signed_in()
     }
 }
 

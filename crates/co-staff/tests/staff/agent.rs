@@ -198,7 +198,7 @@ fn a_job_reads_its_text_on_stdin_in_its_first_folder_with_the_others_added() {
 }
 
 #[test]
-fn the_agent_gets_none_of_the_caller_s_tokens_or_proxy() {
+fn the_agent_gets_none_of_the_caller_s_tokens_and_the_settings_proxy() {
     let desk = Desk::new();
 
     desk.answer(&desk.job("find the lock")).expect("an answer");
@@ -210,6 +210,7 @@ fn the_agent_gets_none_of_the_caller_s_tokens_or_proxy() {
         ("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS", "1".to_owned()),
         ("CLAUDE_CODE_DISABLE_ATTACHMENTS", "1".to_owned()),
         ("LANG", "en_US.UTF-8".to_owned()),
+        ("HTTPS_PROXY", "http://127.0.0.1:8080".to_owned()),
     ] {
         assert_eq!(env.get(name), Some(&value), "{name}");
     }
@@ -217,7 +218,6 @@ fn the_agent_gets_none_of_the_caller_s_tokens_or_proxy() {
         "GH_TOKEN",
         "ANTHROPIC_API_KEY",
         "CLAUDE_CODE_OAUTH_TOKEN",
-        "HTTPS_PROXY",
         "CLAUDECODE",
         "CLAUDE_CODE_HOST_SESSION_ID",
     ] {

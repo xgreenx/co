@@ -9,6 +9,7 @@ mod chat_members;
 mod chat_news;
 mod chat_released;
 mod chat_tasks;
+mod claude;
 mod cli;
 mod closed;
 mod command;

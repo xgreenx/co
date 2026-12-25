@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, Home, OneLine};
-use co_usage::Headless;
+use co_usage::{Headless, SignedIn as _};
 
 use crate::agent::{AgentError, Answer, Model, Spent};
 use crate::wake::KEPT;
@@ -55,7 +55,7 @@ impl Judged<'_> {
             tools: "",
         };
         let command = Command::new(session.argv(&["--output-format", "json"]), Judged::WITHIN)
-            .env(Headless::env(parent, &KEPT))
+            .env(Headless::env(parent, &KEPT).signed_in())
             .cwd(room)
             .input(self.input());
         let Answer { text, spent } = Model::Opus.answer(runner, &command)?;

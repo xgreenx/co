@@ -1,0 +1,1 @@
+- **`co` can start Claude Code with variables of yours, such as a proxy's.** `env` under `[claude]` in `company.toml` names them; `co claude …` starts Claude Code the same way by hand. A session that an API key pays for goes without them.
