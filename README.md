@@ -110,7 +110,7 @@ The page is a repository of its own, [`co-ui`](https://github.com/xgreenx/co-ui)
    export CO_STORE="$PWD/target/store"
    target/debug/co page take-new
    ```
-   Open `http://co.localhost:8444` in Chrome or Firefox and make the passkey there. The page shows a code. Type it to that session yourself, since it counts only as your own words there, and have it run this:
+   Within ten minutes, open `http://co.localhost:8444/door/new` in Chrome or Firefox and make the passkey there; Safari keeps no sign-in on a page without a certificate. The page shows a code. Type it to that session yourself, since it counts only as your own words there and a pasted one is refused, and have it run this:
    ```sh
    export CO_STORE="$PWD/target/store"
    target/debug/co page add <the code>
