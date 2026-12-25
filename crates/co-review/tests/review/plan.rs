@@ -147,7 +147,7 @@ fn the_tasks_own_manager_or_team_lead_writes() -> Outcome {
 
 /// A plan is one of three files and holds text and no credential, with the intake a fourth.
 #[test]
-fn a_plan_is_one_of_four_files_and_holds_text_and_no_credential() -> Outcome {
+fn a_plan_is_one_of_five_files_and_holds_text_and_no_credential() -> Outcome {
     for name in [
         "questions.md",
         "lessons.md",
@@ -163,7 +163,7 @@ fn a_plan_is_one_of_four_files_and_holds_text_and_no_credential() -> Outcome {
             .unwrap_or_default();
         assert_eq!(
             refusal,
-            format!("'{name}' is not one of plan.md, discovery.md, threat-model.md, intake.md.")
+            format!("'{name}' is not one of plan.md, discovery.md, threat-model.md, intake.md, spec.md.")
         );
     }
     for file in HandFile::ALL {

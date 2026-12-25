@@ -152,12 +152,12 @@ pub enum ForwardArgs {
         /// The session that manages each of its open tasks.
         new: String,
     },
-    /// Write a task's plan.md, discovery.md or threat-model.md whole (its manager or team lead), or its intake.md, the
+    /// Write a task's plan.md, discovery.md, threat-model.md or spec.md whole (its manager or team lead), or its intake.md, the
     /// owner's words (its manager).
     Plan {
         /// The task.
         id: TaskId,
-        /// plan.md, discovery.md, threat-model.md or intake.md.
+        /// plan.md, discovery.md, threat-model.md, intake.md or spec.md, the features.
         file: HandFile,
         /// The whole text; - reads standard input.
         #[arg(long)]
@@ -165,6 +165,10 @@ pub enum ForwardArgs {
         /// The text the body was built from: a copy of `.tasks/<id>/<file>` saved before the body was written.
         #[arg(long)]
         base_file: BaseFile,
+        /// With spec.md: a feature whose sentence this text only words anew, so what was built of it still counts. Any
+        /// other changed sentence asks for something new.
+        #[arg(long, value_delimiter = ',')]
+        same: Vec<String>,
     },
     /// Give every open task's plan the column `after`, from what its rows said of their order, and an empty `points`
     /// and `feature` behind it, and print each plan's diff (manager or team lead). Without `--write` it writes nothing.
@@ -464,6 +468,7 @@ impl Command for ForwardArgs {
                 file,
                 body_file,
                 base_file,
+                same,
             } => {
                 let (text, base) = (body_file.read()?, base_file.read()?);
                 let rewrite = Rewrite {
@@ -471,6 +476,7 @@ impl Command for ForwardArgs {
                     file,
                     text: &text,
                     base: Some(&base),
+                    same: &same,
                 };
                 let planned = co.plan(&rewrite)?;
                 let diff = planned.diff();

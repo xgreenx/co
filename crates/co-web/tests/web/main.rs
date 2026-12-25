@@ -1074,7 +1074,10 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         next: Some("2026-05-04T09:30:00/W-0001".parse().expect("a place")),
         hidden: 5,
     };
-    let plan = Rows { rows: Vec::new() };
+    let plan = Rows {
+        rows: Vec::new(),
+        spec: None,
+    };
     let past = Past {
         entries: Vec::new(),
         next: Some(

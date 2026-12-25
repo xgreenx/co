@@ -5,12 +5,14 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Orbit, PrRow, RowMoved};
+use co_core::{FeatureSaid, Finished, Orbit, PrRow, RowMoved};
 use co_fixtures::tasks::{linked, step};
+use co_page::features::{FeatureCounts, Told, Unread};
 use co_page::plans::Progress;
 use co_page::rows::{Ask, PlanRow, Rows, TaskPlan};
 use co_shown::Line;
 use co_store::raised::{Raised, RaisedId, Stands};
+use co_store::spec::FeatureState;
 use co_store::task::Step;
 
 use crate::day::{Page, at, created, taken};
@@ -26,6 +28,11 @@ fn ordered(rows: &[&str]) -> String {
 impl Page {
     /// The route's answer for `task` over this company.
     fn rows(&self, task: &str) -> Result<Vec<PlanRow>, String> {
+        self.plan_of(task).map(|Rows { rows, .. }| rows)
+    }
+
+    /// The route's whole answer for `task` over this company.
+    fn plan_of(&self, task: &str) -> Result<Rows, String> {
         let route = TaskPlan {
             store: Arc::clone(self.store().reading()),
             questions: self.questions.clone(),
@@ -35,8 +42,7 @@ impl Page {
         let ask = Ask {
             task: task.parse().expect("a task"),
         };
-        let answer = route.serve(ask).map_err(|refusal| refusal.to_string());
-        answer.map(|Rows { rows }| rows)
+        route.serve(ask).map_err(|refusal| refusal.to_string())
     }
 }
 
@@ -333,4 +339,92 @@ fn what_the_list_holds_looks_like_nothing() {
     assert_eq!((ids("T-0001"), ids("T-0004")), ("Till".into(), "Ink".into()));
     let refused = |task: &str| told(task).expect_err("no task").replace(task, "it");
     assert_eq!(refused("T-0008"), refused("T-0999"));
+}
+
+/// A plan of `rows`, each `task | owner | feature | state`.
+fn serving(rows: &[&str]) -> String {
+    let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
+    format!("| task | owner | feature | state |\n|---|---|---|---|\n{rows}")
+}
+
+/// Break: count a feature by another rule than the list, call one done whose sentence changed after its row ended, or
+/// pass over the rows of another task.
+#[test]
+fn each_feature_says_how_far_it_is_and_the_counts_agree() {
+    let page = Page::open();
+    page.log("T-0002", 0, "local_manager", created());
+    let spec = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. | |\n\
+                | Files | Pictures open in it. | |\n| Old | It has a name. | done |\n| Said | It is loud. | done |\n\
+                | Far | It is open anywhere. | |\n| None | It sings. | |\n";
+    page.write("T-0001", "spec.md", spec);
+    page.write(
+        "T-0001",
+        "plan.md",
+        &serving(&["Cart | dev-1 | Talk, Said | done", "Till | dev-1 | Files | open"]),
+    );
+    page.write(
+        "T-0002",
+        "plan.md",
+        &serving(&["Gate | dev-1 | T-0001/Far | held (a day)"]),
+    );
+    let cart = Finished {
+        row: "Cart".into(),
+        results: vec!["https://github.com/acme/shop/pull/7".into()],
+        dropped: None,
+    };
+    page.log("T-0001", 1, "local_manager", cart.into());
+    let said = FeatureSaid {
+        names: ["Said".to_owned()].into(),
+    };
+    page.log("T-0001", 2, "local_manager", said.into());
+
+    let answer = page.plan_of("T-0001").expect("the rows");
+
+    let Some(Told::Read(features)) = answer.spec else {
+        panic!("the features: {:?}", answer.spec);
+    };
+    let states: Vec<(&str, FeatureState)> = features
+        .iter()
+        .map(|feature| (feature.name.as_ref().map_or("-", Line::as_str), feature.state))
+        .collect();
+    let (done, building, missing) = (FeatureState::Done, FeatureState::Building, FeatureState::Missing);
+    assert_eq!(
+        states,
+        [
+            ("Talk", done),
+            ("Files", building),
+            ("Old", done),
+            ("Said", missing),
+            ("Far", building),
+            ("None", missing),
+        ]
+    );
+    assert_eq!(words(&answer.rows[0].features), "Talk Said");
+    let task = page.standing().remove(0);
+    let counts = FeatureCounts {
+        done: 2,
+        building: 2,
+        missing: 2,
+    };
+    assert_eq!(task.spec, Some(Told::Read(counts)));
+}
+
+/// Break: take a file that cannot be read for one without features, or lose the rows with it.
+#[test]
+fn a_feature_file_that_cannot_be_read_says_so_and_keeps_the_rows() {
+    let page = Page::open();
+    page.write("T-0001", "plan.md", &serving(&["Cart | dev-1 | – | open"]));
+    assert_eq!(page.plan_of("T-0001").expect("the rows").spec, None);
+    assert_eq!(page.standing().remove(0).spec, None);
+
+    page.write(
+        "T-0001",
+        "spec.md",
+        "| name | feature |\n|---|---|\n| Talk | A chat. |\n",
+    );
+
+    let answer = page.plan_of("T-0001").expect("the rows");
+    assert_eq!(answer.rows.len(), 1);
+    assert_eq!(answer.spec, Some(Told::Unread(Unread::Unread)));
+    assert_eq!(page.standing().remove(0).spec, Some(Told::Unread(Unread::Unread)));
 }

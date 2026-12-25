@@ -134,6 +134,7 @@ fn the_manager_writes_the_new_task_s_intake_and_its_team_lead_does_not() -> Outc
         file: HandFile::Intake,
         text,
         base: None,
+        same: &[],
     };
     let lead = Assigned {
         role: "team-lead".into(),

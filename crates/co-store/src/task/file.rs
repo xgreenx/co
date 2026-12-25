@@ -19,6 +19,8 @@ pub enum TaskFile {
     Discovery,
     /// Who could attack it, and how.
     ThreatModel,
+    /// What it must be able to do, a line a feature.
+    Spec,
     /// The questions to the owner.
     Questions,
     /// The decisions that hold for it.
@@ -41,6 +43,7 @@ impl TaskFile {
             TaskFile::Plan => "plan.md",
             TaskFile::Discovery => "discovery.md",
             TaskFile::ThreatModel => "threat-model.md",
+            TaskFile::Spec => "spec.md",
             TaskFile::Questions => "questions.md",
             TaskFile::Decisions => "decisions.md",
             TaskFile::Meetings => "meetings.md",

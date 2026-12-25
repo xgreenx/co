@@ -90,6 +90,7 @@
         "done": 18,
         "all": 25
       },
+      "spec": null,
       "prs": [
         {
           "owner": "acme",
@@ -243,6 +244,7 @@
         "done": 9,
         "all": 20
       },
+      "spec": null,
       "prs": [
         {
           "owner": "acme",
@@ -280,6 +282,7 @@
         "done": 8,
         "all": 8
       },
+      "spec": null,
       "prs": [],
       "decisions": [],
       "blockers": [],
@@ -330,6 +333,7 @@
         "done": 3,
         "all": 6
       },
+      "spec": null,
       "prs": [],
       "decisions": [],
       "blockers": [],
@@ -346,6 +350,7 @@
       "merges_without_owner": true,
       "rows": [],
       "filled": null,
+      "spec": null,
       "prs": [],
       "decisions": [],
       "blockers": [],
