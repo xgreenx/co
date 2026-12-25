@@ -793,6 +793,7 @@ fn a_row_counts_no_run_of_the_row_before_and_stores_no_credential() -> Outcome {
     let desk = desk(&["| A. one | dev-row | | open |", "| B. two | dev-row | | open |"])?;
     desk.co("dev-row").take(desk.id(), "A")?;
     desk.co("dev-row").take(desk.id(), "B")?;
+    let desk = desk.later();
     let runs = Asked {
         command: format!("cargo test --token ghp_{}", "a1B2".repeat(9)),
         ..Asked::default()
@@ -820,6 +821,7 @@ fn a_row_counts_no_run_of_the_row_before_and_stores_no_credential() -> Outcome {
     let since = runs.since.lock().expect("one thread");
     assert_eq!(since[0].0, since[0].1);
     assert_eq!(since[1].1, first);
+    assert!(first > since[1].0, "the end comes after the take");
     Ok(())
 }
 
