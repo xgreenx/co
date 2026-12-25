@@ -1253,7 +1253,8 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
 }
 
 /// An event of GitHub has the thread look again, and so does the start of checks that had ended. Breaks, each in turn:
-/// leave the events out of what it waits for; pass over each run that goes on.
+/// leave the events out of what it waits for; pass over each run that goes on; list the files outside the guard, and the
+/// thread ends with the first listing that panics.
 #[test]
 fn an_event_has_the_thread_look_again() {
     let desk = Desk::open();
@@ -1261,6 +1262,7 @@ fn an_event_has_the_thread_look_again() {
     let room = room(cache.path());
     let standings = Arc::new(OpenRequests::of(room.clone()));
     let github = Arc::new(github(ci(HEAD, RollupState::Success, &[])));
+    *github.while_listing.lock().expect("a lock") = Some(Box::new(|| panic!("a listing that panics")));
     let reading = github.clone();
     let looks_begun = Arc::new(AtomicUsize::new(0));
     let begun = looks_begun.clone();

@@ -679,13 +679,12 @@ impl OpenRequests {
         thread::Builder::new().name("co standings".to_owned()).spawn(move || {
             loop {
                 let (began, seen) = (Instant::now(), self.changes());
-                let look = AssertUnwindSafe(|| self.look(&looks, &files));
+                let look = AssertUnwindSafe(|| self.look(&looks, &files).map(|()| self.list(&looks, seen)));
                 match panic::catch_unwind(look) {
                     Ok(Ok(())) => {}
                     Ok(Err(error)) => tracing::warn!(%error, "co_watch::standings: the look failed"),
                     Err(_) => tracing::error!("co_watch::standings: the look panicked"),
                 }
-                self.list(&looks, seen);
                 self.room.wait(began + REST, |_| None::<()>);
                 self.room.wait(Instant::now() + self.told().rest(), |_| {
                     (self.changes() != seen).then_some(())
