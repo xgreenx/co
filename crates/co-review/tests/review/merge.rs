@@ -453,9 +453,9 @@ fn every_stop_of_a_merge_is_listed_with_what_lifts_it() -> Outcome {
         (StopKind::Draft, "is a draft"),
         (StopKind::Approval, "needs an approval"),
         (StopKind::Company, "bo asked for changes"),
-        (StopKind::Review, "has no approve that counts at its head"),
+        (StopKind::Review, "has no approval of its newest version"),
         (StopKind::Run, "holds the words `cargo test -p company`"),
-        (StopKind::ToRead, "failed checks: lint"),
+        (StopKind::ToRead, "these checks failed: lint"),
     ];
     for (read, expected) in [(None, &all[..]), (Some(LATER.parse()?), &all[..5])] {
         let request = MergeRequest {
@@ -581,7 +581,7 @@ fn a_failed_or_running_check_stops_the_merge_until_read_and_one_billing_refused_
     }
     .by("manager")?
     .unwrap_err();
-    assert!(why.contains("failed checks: lint"), "{why}");
+    assert!(why.contains("these checks failed: lint"), "{why}");
     let why = Merge {
         desk: &desk,
         github: &running(None)?,
@@ -799,7 +799,7 @@ impl Carries for MainMerge {
 
 /// Why PR 9 stops for the approves of `positions`.
 fn lacks(positions: &str) -> [String; 1] {
-    [format!("{URL} has no approve of {positions} that counts at its head.")]
+    [format!("{URL} has no approval of its newest version by {positions}.")]
 }
 
 /// Breaks, each in turn: refuse it, tell nothing, or name first what every PR needs.
@@ -825,7 +825,7 @@ fn a_missing_review_is_told_and_the_pr_merges() -> Outcome {
     let told = state.ok_or("where it stood")?.to_string();
     assert!(merged.is_ok(), "{merged:?}");
     assert!(
-        told.contains("\nmissing: no approve of release-operator, team-lead that counts at its head\n"),
+        told.contains("\nmissing: no approval of its newest version by release-operator, team-lead\n"),
         "{told}"
     );
     Ok(())
@@ -836,7 +836,7 @@ fn a_missing_review_is_told_and_the_pr_merges() -> Outcome {
 fn a_review_the_change_needs_is_a_stop_until_it_approves() -> Outcome {
     let desk = Desk::open()?;
     let needs = ["developer", "team-lead", "security-auditor"];
-    let none = format!("{URL} has no approve that counts at its head.");
+    let none = format!("{URL} has no approval of its newest version.");
     assert_eq!(desk.stops(None, &["docs/flow.md"])?, [none]);
     for (key, role, left) in [
         ("peer", "developer", "security-auditor, team-lead"),

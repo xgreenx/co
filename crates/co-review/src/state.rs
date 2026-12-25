@@ -111,9 +111,9 @@ impl Approved {
             Some([]) => None,
             Some(groups) => {
                 let positions = Turn::positions(groups);
-                Some(format!("no approve of {positions} that counts at its head"))
+                Some(format!("no approval of its newest version by {positions}"))
             }
-            None => Some("no approve that counts at its head".to_owned()),
+            None => Some("no approval of its newest version".to_owned()),
         }
     }
 }

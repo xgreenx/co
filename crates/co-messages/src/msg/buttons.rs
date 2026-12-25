@@ -151,7 +151,7 @@ impl KeptButtons {
     fn unread(&self, item: &Item) -> Option<Stand> {
         self.pressing.unread(item).unwrap_or_else(|error| {
             tracing::warn!(item = item.n, %error, "co_messages::msg::buttons::KeptButtons::unread: nobody can tell where a button stands");
-            let why = vec!["Nobody can tell now whether somebody holds it.".to_owned()];
+            let why = vec!["We can't tell right now whether it is on hold.".to_owned()];
             Some(Stand::Stopped { why })
         })
     }

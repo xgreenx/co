@@ -50,7 +50,7 @@ fn says(shown: &Shown) -> &str {
 }
 
 /// What it says of an act that no entry covers.
-const UNKNOWN: &str = "Nobody wrote down what this does.";
+const UNKNOWN: &str = "We have no description of what this does. Ask before you press.";
 
 fn commit(sha: &str) -> Answer {
     Answer::ok(format!(r#"{{"sha": "{sha}"}}"#))

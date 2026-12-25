@@ -72,18 +72,14 @@ impl Told for Act {
                 how,
                 approves,
             } => {
-                let approval = if *approves {
-                    "yours, given first"
-                } else {
-                    "none is given"
-                };
-                vec![
+                let approval = approves.then(|| ShownPart::new("Your approval", "this press gives it, then merges"));
+                let facts = [
                     ShownPart::new("Pull request", pr),
                     ShownPart::new("Commit", head),
                     ShownPart::new("Goes into", base),
                     ShownPart::new("Merged", how),
-                    ShownPart::new("Approval", approval),
-                ]
+                ];
+                facts.into_iter().chain(approval).collect()
             }
             Act::Approve { pr, head } => vec![ShownPart::new("Pull request", pr), ShownPart::new("Commit", head)],
             Act::StartWorkflow {
@@ -211,7 +207,7 @@ impl Shown {
         let mut facts = act.facts();
         facts.extend(more);
         let Meaning { says, passkey } = meaning.unwrap_or_else(|| Meaning {
-            says: "Nobody wrote down what this does.".to_owned(),
+            says: "We have no description of what this does. Ask before you press.".to_owned(),
             passkey: true,
         });
         facts.push(ShownPart::new(DOES, says));
@@ -232,7 +228,7 @@ impl Shown {
             words: act.words().to_owned(),
             facts: act.facts(),
             act,
-            notes: vec!["GitHub has not said yet how it stands. A press asks it first.".to_owned()],
+            notes: vec!["We are still checking this with GitHub. If you press now, we check first.".to_owned()],
             passkey: true,
             failed: None,
         }

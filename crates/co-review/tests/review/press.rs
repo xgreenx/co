@@ -80,12 +80,12 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
     assert_eq!(fact(&shown, "Goes into"), Some("main"));
     assert_eq!(fact(&shown, "Files"), Some("1"));
     assert_eq!(fact(&shown, "Approved by"), None);
-    assert_eq!(shown.notes, ["No approve counts at this commit."]);
+    assert_eq!(shown.notes, ["Nobody has approved this version yet."]);
 
     let needs = ["team-lead", "security-auditor"];
     desk.write_as("team-lead", approve(URL, "team-lead", &needs))?;
     let shown = desk.ready(&github(), &act)?;
-    let lacks = format!("{URL} has no approve of security-auditor that counts at its head.");
+    let lacks = format!("{URL} has no approval of its newest version by security-auditor.");
     assert_eq!(shown.notes, [lacks]);
 
     desk.write_as("security-auditor", approve(URL, "security-auditor", &needs))?;
@@ -103,7 +103,7 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
 fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
     for (sha, on_base, by, notes) in [
         (OLD, true, Some("dry-team-lead"), &[][..]),
-        (HEAD, false, None, &["No approve counts at this commit."]),
+        (HEAD, false, None, &["Nobody has approved this version yet."]),
     ] {
         let desk = Desk::open()?;
         let given = Verdict {
@@ -150,7 +150,10 @@ fn a_merge_is_known_by_the_branch_it_goes_into() -> Outcome {
     let other = into("release")?;
     assert_eq!(
         (fact(&other, "Goes into"), fact(&other, "What it does")),
-        (Some("release"), Some("Nobody wrote down what this does."))
+        (
+            Some("release"),
+            Some("We have no description of what this does. Ask before you press.")
+        )
     );
     Ok(())
 }
@@ -161,7 +164,10 @@ fn a_merge_that_goes_into_another_branch_by_now_is_stopped() -> Outcome {
     let desk = Desk::open()?;
     let moved = with(|ci, _, _| ci.base = "release".to_owned())?;
     let why = desk.stopped(&moved, &merge(MergeMethod::Squash, true)?)?;
-    assert!(why.contains("goes into release now, not into main"), "{why}");
+    assert!(
+        why.contains("now merges into release. When we asked you, it was main."),
+        "{why}"
+    );
     let shown = desk.ready(&moved, &approval()?)?;
     assert_eq!(fact(&shown, "Goes into"), Some("release"));
     Ok(())
@@ -218,7 +224,7 @@ fn neither_has_a_button_at_another_commit_or_once_it_is_closed() -> Outcome {
     for (github, says) in [
         (
             with(|ci, _, _| ci.head = commit_id(&"b".repeat(40)))?,
-            "read what changed first",
+            "has changed since this button was made",
         ),
         (with(|_, merge, _| merge.state = PrState::Closed)?, "is closed"),
     ] {
@@ -239,7 +245,7 @@ fn a_conflict_is_a_note_and_the_press_waits_for_its_end() -> Outcome {
         merge.status = MergeStatus::Dirty;
         merge.rebaseable = false;
     })?;
-    let waits = "Your press merges it as soon as that is solved.";
+    let waits = "If you press now, it merges by itself once that is solved.";
     for (act, merges) in [
         (merge(MergeMethod::Squash, true)?, true),
         (merge(MergeMethod::Rebase, false)?, true),
@@ -285,7 +291,10 @@ fn what_the_company_would_wait_for_is_a_note_before_a_merge() -> Outcome {
         .posted
         .insert(URL.to_owned(), vec![review(1, ReviewState::ChangesRequested)]);
     for (github, says) in [
-        (with(|ci, _, _| ci.draft = true)?, "your press marks it ready first"),
+        (
+            with(|ci, _, _| ci.draft = true)?,
+            "If you press, it is marked finished and merged.",
+        ),
         (
             with(|_, merge, _| merge.status = MergeStatus::Unknown)?,
             "still working out",
@@ -300,10 +309,10 @@ fn what_the_company_would_wait_for_is_a_note_before_a_merge() -> Outcome {
                 ci.failing = vec!["lint".to_owned()];
                 ci.state = Some(RollupState::Failure);
             })?,
-            "failed checks: lint",
+            "these checks failed: lint",
         ),
         (asked, "bo asked for changes"),
-        (unlisted, "doesn't list every file"),
+        (unlisted, "changes more files than GitHub lists"),
     ] {
         let shown = Desk::open()?.ready(&github, &merge(MergeMethod::Squash, false)?)?;
         assert!(shown.notes.iter().any(|note| note.contains(says)), "{says}: {shown:?}");
@@ -322,10 +331,10 @@ fn a_merge_by_a_method_its_repository_does_not_take_is_stopped() -> Outcome {
     let desk = Desk::open()?;
     let no_squash = with(|_, merge, _| merge.methods.squash = false)?;
     let why = desk.stopped(&no_squash, &merge(MergeMethod::Squash, false)?)?;
-    assert!(why.contains("allows no squash"), "{why}");
+    assert!(why.contains("doesn't allow this kind of merge (squash)"), "{why}");
     let no_rebase = with(|_, merge, _| merge.rebaseable = false)?;
     let why = desk.stopped(&no_rebase, &merge(MergeMethod::Rebase, false)?)?;
-    assert!(why.contains("can't rebase"), "{why}");
+    assert!(why.contains("Its author has to update it"), "{why}");
     desk.ready(&no_rebase, &merge(MergeMethod::Merge, false)?)?;
     Ok(())
 }
@@ -336,7 +345,7 @@ fn a_merge_after_its_approval_is_stopped_where_its_base_has_moved() -> Outcome {
     let desk = Desk::open()?;
     let elsewhere = with(|ci, _, _| ci.base = "release".to_owned())?;
     let why = desk.stopped(&elsewhere, &merge(MergeMethod::Squash, false)?)?;
-    assert!(why.contains("goes into release now"), "{why}");
+    assert!(why.contains("now merges into release"), "{why}");
     Ok(())
 }
 
@@ -371,7 +380,9 @@ fn an_approval_that_merges_says_so() -> Outcome {
     let set = with(|_, merge, _| merge.by_itself = true)?;
     let merges = |github: &FakeGitHub| -> Outcome<bool> {
         let notes = desk.ready(github, &approval()?)?.notes;
-        Ok(notes.iter().any(|note| note.starts_with("This approval merges it: ")))
+        Ok(notes
+            .iter()
+            .any(|note| note.starts_with("If you approve, GitHub merges it by itself")))
     };
     assert!(merges(&set)?);
     assert!(!merges(&github())?);
@@ -379,7 +390,7 @@ fn an_approval_that_merges_says_so() -> Outcome {
     let why = desk.stopped(&set, &merge(MergeMethod::Squash, true)?)?;
     assert_eq!(
         why,
-        format!("GitHub merges {URL} by itself once it is approved: give it an approval's button.")
+        format!("This button is the wrong one: your approval alone would merge {URL}. It needs an approval's button.")
     );
     desk.ready(&set, &merge(MergeMethod::Squash, false)?)?;
     Ok(())
@@ -476,7 +487,7 @@ fn a_merge_names_those_whose_approve_counts() -> Outcome {
     )?;
     assert_eq!(by(&desk)?, None);
     let notes = desk.ready(&github(), &act)?.notes;
-    assert_eq!(notes[0], "No approve counts at this commit.");
+    assert_eq!(notes[0], "Nobody has approved this version yet.");
 
     let own = Desk::open()?.on_own_checks(vec![&desk.task])?;
     approves(&own, "developer", "developer")?;

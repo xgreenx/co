@@ -174,7 +174,7 @@ fn texts<'l>(lines: impl IntoIterator<Item = &'l Line>) -> Vec<&'l str> {
 fn a_button_says_all_that_its_press_does() {
     let told = ready(
         &[("Opened by", "ada"), ("Text", "")],
-        &["No approve counts at this commit."],
+        &["Nobody has approved this version yet."],
     );
     let WaitingStand::Ready(WaitingPress { shown, .. }) = stand(told) else {
         panic!("it can be pressed");
@@ -192,10 +192,13 @@ fn a_button_says_all_that_its_press_does() {
             ("Commit", HEAD),
             ("Opened by", "ada"),
             ("Text", "empty"),
-            ("What it does", "Nobody wrote down what this does."),
+            (
+                "What it does",
+                "We have no description of what this does. Ask before you press."
+            ),
         ]
     );
-    assert_eq!(texts(&shown.notes), ["No approve counts at this commit."]);
+    assert_eq!(texts(&shown.notes), ["Nobody has approved this version yet."]);
 }
 
 /// Break: shorten a text of a button as the page shortens others, and the mark says that the owner read its end.
@@ -264,7 +267,7 @@ fn a_comment_that_may_not_leave_has_words_in_its_place() {
     let WaitingStand::Ready(WaitingPress { shown, .. }) = stand(ready(&[], &[&note])) else {
         panic!("it can be pressed");
     };
-    let elsewhere = "A text stands here that is not shown: read it on GitHub.";
+    let elsewhere = "Some text is hidden here. Read it on GitHub.";
     assert_eq!(
         texts(&shown.notes),
         ["open points:", by, elsewhere, by, "> Which till?"]
@@ -286,7 +289,7 @@ fn a_part_that_may_not_leave_stops_the_button_alone() {
     };
     assert_eq!(
         texts(&why),
-        ["A part of what it does is not shown here: do it on GitHub."]
+        ["Something is hidden here, so you can't press it here. Do it on GitHub."]
     );
 }
 
@@ -305,7 +308,7 @@ fn a_button_stands_before_github_says_anything_and_an_item_without_one_has_none(
     assert!(!waits.items[1].unread, "{waits:?}");
     assert_eq!(
         texts(&unread.shown.notes),
-        ["GitHub has not said yet how it stands. A press asks it first."]
+        ["We are still checking this with GitHub. If you press now, we check first."]
     );
     let WaitingStand::Ready(read) = stand(ready(&[], &[])) else {
         panic!("it can be pressed");
@@ -387,10 +390,7 @@ fn a_held_merge_says_who_holds_it_and_why_apart_from_what_else_stops_it() {
     assert_eq!(last("The branch moved."), (at(3), "The branch moved.".to_owned()));
     assert_eq!(
         last("Ask @bob."),
-        (
-            at(3),
-            "A text stands here that is not shown: read it on GitHub.".to_owned()
-        )
+        (at(3), "Some text is hidden here. Read it on GitHub.".to_owned())
     );
     assert_eq!(stands(ready(&[], &[]), past("T-0008 is not merged.")), None);
 }

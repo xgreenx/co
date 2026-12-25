@@ -105,7 +105,7 @@ impl<'a> OnPull<'a> {
             _ if pull.state != PrState::Open => Some("it is closed".into()),
             _ if pull.head.sha != *self.head => Some(format!("its newest commit is {} now", pull.head.sha)),
             _ => match self.goes_into(before).filter(|base| *base != into) {
-                Some(base) => Some(format!("it goes into {into} now, not into {base}")),
+                Some(base) => Some(format!("it now merges into {into}, and you were asked about {base}")),
                 None if self.merges.is_none() => None,
                 None if before.program && pull.draft => Some("it is a draft".into()),
                 None if pull.draft && !before.draft => Some("it was made a draft since".into()),
