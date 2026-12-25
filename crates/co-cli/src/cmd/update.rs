@@ -41,13 +41,16 @@ pub use web::Page;
 
 mod beside;
 mod checked;
+pub mod faults;
 mod fetch;
 pub mod live;
 mod made;
+mod main_git;
 mod noted;
 mod pin;
 mod stopped;
 mod swapped;
+pub mod version;
 mod web;
 
 /// The symlink that names the binary serving now.

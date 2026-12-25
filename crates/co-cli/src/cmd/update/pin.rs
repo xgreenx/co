@@ -101,6 +101,11 @@ impl Pin {
         }
     }
 
+    /// The commit.
+    pub(crate) fn source(self) -> Commit {
+        self.source
+    }
+
     /// The commit's 40 characters.
     pub(crate) fn rev(&self) -> &str {
         self.source.rev.as_str()

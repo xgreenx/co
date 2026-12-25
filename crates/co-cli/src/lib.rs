@@ -81,7 +81,8 @@ use cmd::{
     limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs,
     question::AskArgs, roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand, settings::SettingsArgs,
     shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs, task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs,
-    update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
+    update::CommandsArgs, update::UpdateArgs, update::version::VersionArgs, usage::UsageArgs, watch::WatchArgs,
+    word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -894,6 +895,8 @@ pub enum Area {
     Page(PageArgs),
     /// Installs the co that main names as bin/co-current.
     Update(UpdateArgs),
+    /// Bring a version of co live, or go back to the one before, as far as the approvals allow; run it again to go on.
+    Version(VersionArgs),
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
     #[command(hide = true)]
     Commands(CommandsArgs),
@@ -957,6 +960,7 @@ impl Command for Area {
             Area::Daemon(args) => args.queue(),
             Area::Page(args) => args.queue(),
             Area::Update(args) => args.queue(),
+            Area::Version(args) => args.queue(),
             Area::Commands(args) => args.queue(),
             Area::Settings(args) => args.queue(),
             Area::Staff(args) => args.queue(),
@@ -1009,6 +1013,7 @@ impl Command for Area {
             Area::Daemon(args) => checked.hand(ctx, args),
             Area::Page(args) => checked.hand(ctx, args),
             Area::Update(args) => checked.hand(ctx, args),
+            Area::Version(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),
             Area::Settings(args) => checked.hand(ctx, args),
             Area::Staff(args) => checked.hand(ctx, args),
