@@ -16,12 +16,13 @@ use crate::spec::{Building, Spec};
 use crate::store::{ReadStore, StoreError};
 use crate::task::{Task, TaskFile, Tasks as _};
 
-/// How many ended rows stand there with what was seen of them.
-const SEEN_SHOWN: usize = 5;
+/// How many ended rows stand there with what was said at their end.
+const ENDED_SHOWN: usize = 5;
 
-/// A task's step and title, its members by role, how many of its PRs are open and whose move each of those waits on, its
-/// open blockers and how much work its subtasks are. Then the open ones, the rows of the plan `co plan` last wrote, as
-/// `co order` orders them, each with its owner and its points, the last ended ones with what was seen of them, and the features of its `spec.md` that no row builds.
+/// A task's step and title, its members by role, how many of its PRs are open and whose move each of those waits on,
+/// its open blockers and how much work its subtasks are. Then the open ones, the rows of the plan `co plan` last wrote,
+/// as `co order` orders them, each with its owner and its points, the last ended ones with what was said at their end,
+/// and the features of its `spec.md` that no row builds.
 pub struct Page(String);
 
 /// How much work a task's subtasks are: its open rows and the done ones, each with the sum of their points. A dropped
@@ -151,15 +152,23 @@ impl Page {
             page += &format!("  {}  {}{points}\n", Row::cut(&row.label), called::row(&row.owner));
         }
         let ended = task.events.iter().rev().filter_map(|event| match &event.body {
-            Body::Finished(end) => Some((&end.row, end.seen.as_ref()?)),
+            Body::Finished(end) if end.seen.is_some() || !end.parts.is_empty() => Some(end),
             _ => None,
         });
-        let mut ended = ended.take(SEEN_SHOWN).peekable();
+        let mut ended = ended.take(ENDED_SHOWN).peekable();
         if ended.peek().is_some() {
-            page += "the last that ended, with what was seen of them live\n";
+            page += "the last that ended, with what was seen of them live and how each sentence stood\n";
         }
-        for (row, seen) in ended {
-            page += &format!("  {row}: {seen}\n");
+        for end in ended {
+            page += &format!(
+                "  {}: {}\n",
+                end.row,
+                end.seen.as_deref().unwrap_or("changes no program")
+            );
+            for part in &end.parts {
+                let stands = part.row.as_ref().map_or("done".to_owned(), |row| format!("in {row}"));
+                page += &format!("    {stands}: {}\n", Row::cut(&part.says));
+            }
         }
         let own = task.id.as_str();
         let spec: Result<Spec, _> = snapshot.text(own, TaskFile::Spec)?.parse();

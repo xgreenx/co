@@ -19,7 +19,7 @@ mod asking;
 mod given;
 mod lot;
 
-pub use asking::{AskedAt, Ring, Weighed};
+pub use asking::{AskedAt, AskedTask, Ring, Weighed};
 pub(crate) use given::Entry;
 pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds, Own};
 pub(crate) use lot::Half;

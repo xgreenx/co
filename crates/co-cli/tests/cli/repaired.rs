@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt as _;
 
 use co_cli::cmd::hook::repaired::Repaired;
 use co_cli::cmd::hook::write::{CRASHED, LINE};
-use co_core::{Clock, Home, Taken};
+use co_core::{Clock, Home, TakeSaid, Taken};
 use co_fixtures::tasks::{TaskFolder, assigned, session};
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -298,7 +298,8 @@ fn a_command_whose_check_crashes_is_refused() -> Outcome {
 fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_queues_it() -> Outcome {
     let mut desk = Desk::open("")?;
     let lanes = desk.build.path().join("lanes.toml");
-    let settings = "programs = [\"cargo test\", \"cargo fmt\", \"pnpm test\", \"pnpm -C ts test\"]\n";
+    let settings = "programs = [\"cargo test\", \"cargo fmt\", \"pnpm test\", \"pnpm -C ts test\", \
+                    \"cargo run --example\"]\n";
     fs::write(&lanes, settings)?;
     assert_eq!(desk.answer("cargo test")?, None, "no list, no refusal");
     fs::write(&lanes, format!("{settings}by_hand = [\"cargo fmt\"]\n"))?;
@@ -330,6 +331,19 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         ("python3 - <<'END'\nprint(1)\nEND\ncargo test", "cargo test"),
         ("echo \"$(cat <<'END'\nnotes\nEND\ncargo test)\"", "cargo test"),
         ("echo \"$(cd engine; cargo test)\"", "cargo test"),
+        ("cargo test engine > log 2>&1", "cargo test engine"),
+        ("cargo test >log engine", "cargo test engine"),
+        ("bash <<'END'\ncd engine\ncargo test\nEND", "cargo test"),
+        ("cat <<'END' | sh -s engine\ncargo test\nEND", "cargo test"),
+        ("/bin/bash -c 'cargo test'", "cargo test"),
+        (
+            "cargo run -q -p engine --example turns -- 3",
+            "cargo run --example turns -q -p engine -- 3",
+        ),
+        (
+            "cargo run -p engine --example=turns",
+            "cargo run --example turns -p engine",
+        ),
     ] {
         let decision = desk.answer(line)?.ok_or_else(|| format!("{line}: a refusal"))?;
         assert_eq!(decision.permission_decision.as_deref(), Some("deny"), "{line}");
@@ -351,6 +365,7 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         "bash -o pipefail build/run.sh cargo test",
         "echo '$(cargo test)'",
         "which cargo",
+        "cargo run -p engine -- --example turns",
         "git commit -m \"$(cat <<'END'\nran:\ncargo test\nEND\n)\"",
         "grep \"\\$(\" notes; cat > case.txt <<'END'\n(cd engine; cargo test)\nEND",
     ] {
@@ -371,6 +386,85 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
     Ok(())
 }
 
+/// Breaks: leave out the folder a `cd` goes to, the script in a script, the free scripts or what a line writes.
+#[test]
+fn a_script_that_builds_is_refused_with_the_build_it_starts() -> Outcome {
+    let desk = Desk::open("")?;
+    fs::write(
+        desk.build.path().join("lanes.toml"),
+        "programs = [\"cargo test\"]\nby_hand = [\"vendor.sh\"]\n",
+    )?;
+    let folder = desk.home.path().join("engine");
+    fs::create_dir(&folder)?;
+    for (name, text) in [
+        (
+            "check.sh",
+            "#!/bin/sh\n# It doesn't lint.\nset -eu\nif true; then\n  cargo test \"$@\" > log\nfi\n",
+        ),
+        ("outer.sh", "here=~/engine\nsh \"$here/check.sh\"\n"),
+        ("vendor.sh", "cargo test\n"),
+        ("look.sh", "# don't: cargo test\necho 'cargo test'\n"),
+        ("values", "cargo test\n"),
+        ("self.sh", "sh ~/engine/self.sh\nsh ~/engine/self.sh\n"),
+    ] {
+        fs::write(folder.join(name), text)?;
+    }
+    for (line, script) in [
+        ("cd ~/engine && ./check.sh engine", "./check.sh"),
+        ("bash -eu ~/engine/check.sh", "~/engine/check.sh"),
+        ("timeout 60 zsh -f ~/engine/check.sh | tail -3", "~/engine/check.sh"),
+        ("cd ~/engine; . ./check.sh", "./check.sh"),
+        ("out=\"$(sh ~/engine/check.sh)\"", "~/engine/check.sh"),
+        ("bash -c 'cd ~/engine; sh check.sh'", "check.sh"),
+        ("sh ~/engine/outer.sh", "~/engine/outer.sh"),
+        (
+            "cat > ~/engine/new.sh <<'END'\n# don't lint\ncargo test $@\nEND\nsh ~/engine/new.sh",
+            "~/engine/new.sh",
+        ),
+        (
+            "cat > ~/engine/new.sh <<'END'\ncat > log <<'IN'\nIN\ncargo test $@\nEND\nsh ~/engine/new.sh",
+            "~/engine/new.sh",
+        ),
+        (
+            "cd ~/engine; cat > new.sh <<'END'\ncargo test $@\nEND\nsh ./new.sh",
+            "./new.sh",
+        ),
+        (
+            "at=~/engine; cat > $at/new.sh <<'END'\ncargo test $@\nEND\nsh $at/new.sh",
+            "~/engine/new.sh",
+        ),
+    ] {
+        let decision = desk.answer(line)?.ok_or_else(|| format!("{line}: a refusal"))?;
+        assert_eq!(decision.permission_decision.as_deref(), Some("deny"), "{line}");
+        let why = decision.permission_decision_reason.ok_or("a reason")?;
+        assert!(
+            why.contains(&format!("`{script}` starts `cargo test $@`")),
+            "{line}: {why}"
+        );
+        assert!(
+            why.ends_with("A step that builds nothing runs by its own command, as `cargo fmt` does."),
+            "{line}: {why}"
+        );
+    }
+    for line in [
+        "sh ~/engine/vendor.sh",
+        "sh ~/engine/look.sh",
+        "sh ~/engine/self.sh",
+        "sh ~/engine/none.sh",
+        ". ~/engine/values",
+        "cat > ~/engine/check.sh <<'END'\necho done\nEND\nsh ~/engine/check.sh",
+        "cat > ~/look.sh <<'END'\ncargo test\nEND\nsh ~/engine/look.sh",
+        "cat > ~/engine/new.sh <<'END'\ncargo test\nEND\nchmod +x ~/engine/new.sh",
+        "sh ~/engine",
+        "bash -n ~/engine/check.sh",
+        "cat ~/engine/check.sh",
+        "co run add --task T-1 -- sh ~/engine/check.sh",
+    ] {
+        assert_eq!(desk.answer(line)?, None, "{line}");
+    }
+    Ok(())
+}
+
 /// Breaks: label for a member whose row has ended, or by the row it took first; leave the label unsaid; label
 /// where the settings name no labels.
 #[test]
@@ -387,6 +481,7 @@ fn a_container_gets_the_label_of_the_task_whose_row_its_member_took_last() -> Ou
             name: "dry-developer".to_owned(),
             row: "Shelf".to_owned(),
             repos: Vec::new(),
+            said: TakeSaid::default(),
         };
         desk.tasks
             .append(&task, &session("local_developer"), taken.into(), None)?;

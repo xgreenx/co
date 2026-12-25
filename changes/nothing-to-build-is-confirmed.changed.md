@@ -1,0 +1,1 @@
+- **A decision that asks for nothing to be built waits for a second person:** it counts at once, and `co decision confirm <id>` closes it, by the task's lead for a manager's word or by a manager for the lead's. Nobody confirms their own word. `co next` lists it under `confirm:` for the one who confirms.

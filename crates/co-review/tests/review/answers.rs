@@ -7,7 +7,7 @@ use co_core::{Decision, PrLinked, PullRequestRef, Sha, Subject, Verdict};
 use co_fixtures::Suite;
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
-use co_review::answers::{AskedAt, GivenAnswers, Weighed};
+use co_review::answers::{AskedAt, AskedTask, GivenAnswers, Weighed};
 use co_review::findings::Findings;
 use co_review::live::{Live, Reads};
 use co_review::merge::MergeRequest;
@@ -508,10 +508,37 @@ fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
     let why = why.ok_or("a request of no task is held back")?;
     assert!(why.starts_with("no open task links https://"), "{why}");
 
-    let asked_in = |key: &str, repo: &str| case.desk.co(key).asked_in(repo);
-    assert_eq!(asked_in("developer", REPO)?.as_deref(), Some(case.desk.task.as_str()));
+    let asked_in = |key: &str, repo: &str| case.desk.co(key).asked_in(Some(repo));
+    let one = |id: &str| Some(AskedTask::One(id.to_owned()));
+    assert_eq!(asked_in("developer", REPO)?, one(&case.desk.task));
     assert_eq!(asked_in("developer", "acme/elsewhere")?, None);
     assert_eq!(asked_in("nobody", REPO)?, None);
+    let anywhere = |key: &str| case.desk.co(key).asked_in(None);
+    assert_eq!(anywhere("developer")?, one(&case.desk.task));
+    assert_eq!(anywhere("nobody")?, None);
+    Ok(())
+}
+
+/// Of several tasks the one where the author took an open row in the repository is named, and none where that tells no
+/// one. Breaks: name the first task, or count a row that is done.
+#[test]
+fn the_task_of_a_new_pull_request_is_that_of_the_row_its_author_took() -> Outcome {
+    let case = Case::open("told")?;
+    let second = case.desk.fresh(&[])?;
+    let asked = |repo: Option<&str>| case.desk.co("developer").asked_in(repo);
+    assert_eq!(asked(Some(REPO))?, Some(AskedTask::OneOf));
+    assert_eq!(AskedTask::OneOf.to_string(), "<task>");
+    let plan = |state: &str| {
+        let row = format!("| A. work | dry-developer (took; was free (developer)) | {REPO} | {state} |");
+        let text = format!("| task | owner | files it owns | state |\n|---|---|---|---|\n{row}\n");
+        std::fs::write(case.desk.store().root().join(&second).join("plan.md"), text)
+    };
+    plan("open")?;
+    let one = Some(AskedTask::One(second.clone()));
+    assert_eq!(asked(Some(REPO))?, one);
+    assert_eq!(asked(None)?, one);
+    plan("done")?;
+    assert_eq!(asked(Some(REPO))?, Some(AskedTask::OneOf));
     Ok(())
 }
 

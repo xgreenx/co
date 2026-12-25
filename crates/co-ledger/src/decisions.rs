@@ -162,6 +162,9 @@ pub struct Ledger {
     /// The last line that recorded or sorted each decision.
     told: BTreeMap<DecisionId, Told>,
     lines: u64,
+    /// Each decision that asks for nothing to be built and waits for a second person to confirm it: who said so, none
+    /// where a line written before the recorder was kept says so.
+    nothing: BTreeMap<DecisionId, Option<String>>,
 }
 
 /// A line of the decisions log.
@@ -205,6 +208,8 @@ enum Row {
         by: String,
         at: At,
     },
+    /// That decision `id` asks for nothing to be built, confirmed by a second person.
+    Confirmed { id: DecisionId, by: String, at: At },
     /// Decision `id` over, because its event happened or it fell away.
     Ended {
         id: DecisionId,
@@ -320,12 +325,16 @@ impl FromStr for Ledger {
         let mut every: BTreeMap<DecisionId, Decision> = BTreeMap::new();
         let mut ended: BTreeMap<DecisionId, String> = BTreeMap::new();
         let mut told: BTreeMap<DecisionId, Told> = BTreeMap::new();
+        let mut nothing: BTreeMap<DecisionId, Option<String>> = BTreeMap::new();
         let mut lines = 0;
         for Line { row, .. } in Line::rows(log)? {
             lines += 1;
             match row {
                 Row::Added(decision) => {
                     let by = decision.by.clone();
+                    if decision.wanted == Some(Wanted::Nothing) {
+                        nothing.insert(decision.id, by.clone());
+                    }
                     told.insert(decision.id, Told { line: lines, by });
                     every.insert(decision.id, *decision);
                 }
@@ -348,10 +357,17 @@ impl FromStr for Ledger {
                         ended.remove(&id);
                     }
                 }
-                Row::Wanted { id, wanted, .. } => {
+                Row::Wanted { id, wanted, by, .. } => {
+                    match wanted == Wanted::Nothing {
+                        true => nothing.insert(id, Some(by)),
+                        false => nothing.remove(&id),
+                    };
                     if let Some(decision) = every.get_mut(&id) {
                         decision.wanted = Some(wanted);
                     }
+                }
+                Row::Confirmed { id, .. } => {
+                    nothing.remove(&id);
                 }
                 Row::Ended { id, why, .. } => {
                     ended.insert(id, why);
@@ -390,6 +406,7 @@ impl FromStr for Ledger {
             added,
             told,
             lines,
+            nothing,
         })
     }
 }
@@ -586,6 +603,46 @@ impl Ledger {
             decision.task.as_deref() == Some(task)
                 && decision.wanted == Some(Wanted::Unsaid)
                 && !self.ended.contains_key(&decision.id)
+        })
+    }
+
+    /// The decisions `task` recorded that ask for nothing to be built and wait for a second person to confirm it, each
+    /// with who said so: none in a line older than the recorder. None that is replaced or over.
+    pub fn unconfirmed<'l>(&'l self, task: &'l str) -> impl Iterator<Item = (&'l Decision, Option<&'l str>)> {
+        self.nothing.iter().filter_map(move |(id, by)| {
+            let decision = self.current.get(id)?;
+            let open = decision.task.as_deref() == Some(task) && !self.ended.contains_key(id);
+            open.then_some((decision, by.as_deref()))
+        })
+    }
+
+    /// Who said that decision `id` asks for nothing to be built: none in a line older than the recorder. Refused unless it waits
+    /// for a second person to confirm it.
+    pub fn said_nothing(&self, id: DecisionId) -> Result<Option<&str>, Refusal> {
+        self.known(id)?;
+        if let Some(newer) = self.successors.get(&id) {
+            return Err(Refusal::new(format!("{id} is replaced by {newer}")));
+        }
+        match (self.nothing.get(&id), self.ended.get(&id)) {
+            (_, Some(why)) => Err(Refusal::new(format!("{id} is over: {why}"))),
+            (Some(by), None) => Ok(by.as_deref()),
+            (None, None) => Err(Refusal::new(format!(
+                "{id} waits for no confirmation: it asks for something to be built, or somebody confirmed it already"
+            ))),
+        }
+    }
+
+    /// The line that confirms, signed `signature`, that decision `id` asks for nothing to be built. Refused as
+    /// [`Ledger::said_nothing`] is.
+    pub fn confirm(&self, id: DecisionId, signature: Signature<'_>) -> Result<Line, Refusal> {
+        self.said_nothing(id)?;
+        Ok(Line {
+            v: Version,
+            row: Row::Confirmed {
+                id,
+                by: signature.by.to_owned(),
+                at: signature.at,
+            },
         })
     }
 

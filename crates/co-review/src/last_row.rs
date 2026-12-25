@@ -270,8 +270,8 @@ impl<'r> Board<'r> {
         self.in_order(self.tasks.iter().flat_map(of))
     }
 
-    /// What `member` has in work, nothing of a paused task or under the owner's hold: a row with an open pull request, a held one and one that waits
-    /// don't count. Nothing tells which row a pull request without one is for, so it takes off the largest.
+    /// What `member` has in work, nothing of a paused task or under the owner's hold: a row with an open pull request, a
+    /// held one and one that waits don't count. Nothing tells which row a pull request without one is for, so it takes off the largest.
     pub(crate) fn in_work(&self, member: &Member) -> InWork {
         let going = self.tasks.iter().filter(|open| open.task.paused.is_none());
         let of = |open: &OpenTask<'_>| {

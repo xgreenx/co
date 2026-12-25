@@ -1947,6 +1947,7 @@ impl Lab {
             results: Vec::new(),
             dropped: None,
             seen: None,
+            parts: Vec::new(),
         };
         store.append(&task, |_| Ok::<_, LoadError>(finished.into()), ends, None)?;
         Ok(task)
@@ -2014,6 +2015,7 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
     for told in [
         "every limit you were given, by whom and until when",
         "the message's id, never the finding",
+        "under 9 KB",
     ] {
         assert!(block.reason.contains(told), "{}", block.reason);
     }
@@ -2052,7 +2054,9 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
     assert_eq!((clears.ids.as_slice(), clears.wait_s), (&[][..], 0));
     let first = clears.clear.ok_or("it clears")?;
     assert!(
-        first.contains(&named) && first.contains(&format!("nothing of {known},")),
+        first.contains(&named)
+            && first.contains("with the Read tool")
+            && first.contains(&format!("nothing of {known},")),
         "{first}"
     );
 

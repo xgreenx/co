@@ -483,6 +483,8 @@ impl Case {
             "https://example.org/left",
             "--seen",
             "the page there: it opens",
+            "--part",
+            "1=done",
         ];
         self.co(key, &[&["finish", &self.task, row][..], &left].concat(), "")
     }
@@ -720,7 +722,11 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     assert_eq!(bare.code, Some(1));
     assert!(bare.err.contains("nothing shows what row A of"), "{}", bare.err);
     let report = case.saved("report.md", "what was found\n");
-    let ran = case.co("dev-9", &["finish", task, "A", "--result", &report], "");
+    let ran = case.co(
+        "dev-9",
+        &["finish", task, "A", "--result", &report, "--part", "1=done"],
+        "",
+    );
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let said = format!(
         "{task}: row A is done. It leaves {report}.\nThese can start now, and whose they are hears so: {task} B.\n"
@@ -730,7 +736,11 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     assert!(plan.contains("| A. the docs | dev-9 | | 1 | done |"), "{plan}");
     assert!(ran.out.contains("Did you learn"), "{}", ran.out);
     assert!(ran.out.ends_with(&format!("{PIECE}\n")), "{}", ran.out);
-    let again = case.co("dev-9", &["finish", task, "A", "--result", &report], "");
+    let again = case.co(
+        "dev-9",
+        &["finish", task, "A", "--result", &report, "--part", "1=done"],
+        "",
+    );
     assert!(
         again.out.starts_with("row A was over already: done, since "),
         "{}",
@@ -1282,7 +1292,7 @@ fn an_offer_ends_with_the_small_rows_for_the_same_pull_request() {
     case.commit_plan();
     let beside = format!(
         "{}\nThe take gives you these small ones for the same pull request too, 3 points in all: `B`.",
-        case.offer("A", row)
+        case.offer("A", row).replace("A`.", "A --with B`.")
     );
     assert_eq!(offers.next(), [("dev-ring".to_owned(), beside)]);
 }
@@ -1304,7 +1314,7 @@ fn small_rows_offered_together_pass_on_together_and_one_take_gives_both() {
     case.commit_plan();
     let both = format!(
         "{}\nThe take gives you these small ones for the same pull request too, 3 points in all: `B`.",
-        case.offer("A", row)
+        case.offer("A", row).replace("A`.", "A --with B`.")
     );
     assert_eq!(offers.next(), [("dev-ring".to_owned(), both.clone())]);
     assert_eq!(offers.over("dev-ring"), [("dev-two".to_owned(), both)]);
@@ -2506,7 +2516,7 @@ fn who_a_taken_row_named_hears_who_took_it() {
     assert_eq!(desk.inbox("team-lead"), [told]);
 }
 
-/// Breaks: ask with no line in the routing table; ask of a row of 3 points; or never.
+/// Breaks: ask with no line in the routing table; ask of a row of 3 points; never ask; or ask again once it was said.
 #[test]
 fn whoever_takes_a_big_row_is_asked_whether_part_of_it_can_go_to_somebody_else() {
     let desk = Desk::new();
@@ -2516,13 +2526,16 @@ fn whoever_takes_a_big_row_is_asked_whether_part_of_it_can_go_to_somebody_else()
     });
     let head = "| task | owner | after | points | state |\n|---|---|---|---|---|\n";
     desk.plans(&(head.to_owned() + &rows.concat()));
-    let asked = |name: &str, row: &str| {
+    let take = |name: &str, row: &[&str]| {
         desk.case.hire(name, "developer");
-        let said = desk.runs(name, &["take", desk.task(), row]).expect("the row");
-        said.matches("This row is 5 points, more than 3 points. Can part of it go to somebody else now?")
-            .count()
+        let ran = desk.runs(name, &[&["take", desk.task()], row].concat());
+        ran.err().map(|refused| refused.to_string())
     };
-    assert_eq!(asked("dev-7", "Fee"), 0);
+    assert_eq!(take("dev-7", &["Fee"]), None);
     desk.routes("asks_split = false", "asks_split = true");
-    assert_eq!([asked("dev-8", "Page"), asked("dev-9", "Docs")], [1, 0]);
+    assert_eq!(take("dev-9", &["Docs"]), None);
+    let asked = take("dev-8", &["Page"]).expect("a question");
+    let command = format!("Run: `co take {} Page --whole \"<why>\"`", desk.task());
+    assert_eq!(asked.lines().last(), Some(command.as_str()), "{asked}");
+    assert_eq!(take("dev-8", &["Page", "--whole", "one mould"]), None);
 }

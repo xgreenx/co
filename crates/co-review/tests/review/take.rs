@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use co_core::{Assigned, Body, Paused, Refusal, Resumed, StaffLimits, StepTaken, Taken};
+use co_core::{Assigned, Body, Paused, Refusal, Resumed, StaffLimits, StepTaken, TakeSaid, Taken};
 use co_fixtures::tasks::REPO;
 use co_fixtures::{account, name};
 use co_review::company::Took;
@@ -69,6 +69,7 @@ fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outc
         name: "dev-9".into(),
         row: "A".into(),
         repos: vec![SECOND_REPO.into()],
+        said: TakeSaid::default(),
     });
     assert_eq!(task.events.last().map(|e| &e.body), Some(&taken));
     desk.hire("dev-8", "developer", "claude")?;

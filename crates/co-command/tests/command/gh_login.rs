@@ -805,9 +805,27 @@ fn a_merge_by_hand_is_refused_where_co_alone_merges() {
     }
 }
 
+/// GitHub reads the escapes of each step of a route, and an escaped slash as a part of its step. Breaks: read the escapes
+/// before the steps; or leave them as they are.
+#[test]
+fn an_escaped_slash_stays_in_its_step_of_the_route() {
+    let folder = GhFolder::new(Some("acme/engine"));
+    let acts = acts("[act]\nonly_co_merges = ['acme/site']\n", true);
+    for route in [
+        "repos/acme/site/pulls/9%2Fx/merge",
+        "repos/acme/site/pulls/9%2F..%2F..%2F..%2Fengine%2Fx/merge",
+        "repos/acme/site/pulls/9.json/merge",
+        "repos/acme/%73ite/pulls/9/m%65rge?of=x",
+        "HTTPS://api.github.com/repos/acme/site/pulls/9/merge/",
+    ] {
+        let env = folder.env_by(&acts, &["api", "-X", "PUT", route], &[], &App::default());
+        assert!(matches!(env, Err(ShimError::OnlyCo(_))), "{route}: {env:?}");
+    }
+}
+
 /// GraphQL names a pull request by an id that tells no repository: the App's token opens the folder's alone, the owner's
-/// login each. Breaks, each in turn: look at the words alone, not at a file or the standard input; or refuse every call
-/// of GraphQL.
+/// login each. Breaks, each in turn: look at the words alone, not at a file or the standard input; read a body's bytes
+/// without its escapes, or the route as it is written; or refuse every call of GraphQL.
 #[test]
 fn a_merge_by_graphql_is_refused_where_its_login_reaches_a_repository_of_co_alone() {
     let text = "[act]\nonly_co_merges = ['acme/site']\n";
@@ -828,13 +846,18 @@ fn a_merge_by_graphql_is_refused_where_its_login_reaches_a_repository_of_co_alon
             let query = sends(merge);
             fs::write(folder.dir.path().join("query"), &query).expect("a file");
             let field = format!("query={query}");
-            folder.input = query;
-            let calls: [&[&str]; 5] = [
+            let letter = format!("\\u{:04x}", merge.as_bytes()[0]);
+            let body = format!("{{\"query\": \"mutation {{ {letter}{}(input: {{}}) }}\"}}", &merge[1..]);
+            fs::write(folder.dir.path().join("body"), &body).expect("a file");
+            folder.input = body;
+            let calls: [&[&str]; 7] = [
                 &["api", "graphql", "-f", &field],
                 &["api", "https://api.github.com/graphql", "-f", &field],
                 &["api", "graphql", "-F", "query=@query"],
-                &["api", "graphql", "--input", "query"],
+                &["api", "graphql", "--input", "body"],
                 &["api", "graphql", "--input", "-"],
+                &["api", "graphql?of=x", "-f", &field],
+                &["api", "/%67raphQL/#x", "-f", &field],
             ];
             for args in calls {
                 let env = folder.env_by(&acts, args, &[], &App::default());

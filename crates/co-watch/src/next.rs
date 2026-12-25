@@ -255,6 +255,31 @@ impl fmt::Display for Unsaid {
     }
 }
 
+/// A decision that asks for nothing to be built, waiting for the member to confirm it as the second person.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unconfirmed {
+    /// The task that recorded it.
+    pub task: String,
+    /// The decision.
+    pub id: DecisionId,
+    /// What it settles.
+    pub settles: String,
+    /// Who said it asks for nothing; none in a line older than the recorder.
+    pub by: Option<String>,
+}
+
+impl fmt::Display for Unconfirmed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Unconfirmed { task, id, settles, by } = self;
+        let by = by.as_deref().map(|by| format!(" by {by}")).unwrap_or_default();
+        write!(
+            f,
+            "{task}: {id}: {settles}: said to ask for nothing{by}; co decision confirm {id}, or co decision work {id} \
+             --features <file>"
+        )
+    }
+}
+
 /// A member's next moves, the questions and asks waiting on it, the answers it owes on what it
 /// learned, its move PRs red at their head, and the PRs
 /// GitHub did not tell.
@@ -288,6 +313,9 @@ pub struct Next {
     /// Those of the tasks it leads.
     #[serde(default)]
     pub unsaid: Vec<Unsaid>,
+    /// Those it confirms as the second person: as the lead what a manager said, as a manager what the lead said.
+    #[serde(default)]
+    pub unconfirmed: Vec<Unconfirmed>,
     /// Who has a message of its own and says no more to it, of the last while.
     #[serde(default)]
     pub taken: Vec<TakenBy>,
@@ -376,6 +404,30 @@ impl Reads<'_> {
             })
             .collect()
     }
+
+    /// The decisions of `task` that ask for nothing to be built and wait for `member`, named `name`, to confirm them:
+    /// as the task's lead, `lead` with its name, what somebody else said; as one of its managers, what the lead said,
+    /// or what another said where the task has no lead.
+    fn unconfirmed(&self, task: &Task, member: &str, name: &str, lead: Option<(&str, &str)>) -> Vec<Unconfirmed> {
+        let leads = lead.is_some_and(|(lead, _)| lead == member);
+        let manages = task.managed_by(member);
+        let lead_name = lead.map(|(_, name)| name);
+        let decisions = self.ledger.into_iter().flat_map(|ledger| ledger.unconfirmed(&task.id));
+        decisions
+            .filter(|(_, by)| *by != Some(name))
+            .filter(|(_, by)| match (leads, lead_name) {
+                (true, _) => true,
+                (false, Some(lead)) => manages && *by == Some(lead),
+                (false, None) => manages && by.is_some(),
+            })
+            .map(|(decision, by)| Unconfirmed {
+                task: task.id.clone(),
+                id: decision.id,
+                settles: decision.settles.clone(),
+                by: by.map(str::to_owned),
+            })
+            .collect()
+    }
 }
 
 impl Next {
@@ -439,6 +491,11 @@ impl Next {
                 next.unbuilt.extend(around.unbuilt(task, &listing)?);
                 next.unsaid.extend(reads.unsaid(task));
             }
+            let roster = &around.roster;
+            let name = roster.by_session(member).map_or(member, |me| me.name.as_str());
+            let lead = task.lead(staffing.gone);
+            let lead = lead.map(|lead| (lead, roster.by_session(lead).map_or(lead, |one| one.name.as_str())));
+            next.unconfirmed.extend(reads.unconfirmed(task, member, name, lead));
             let managed = task.managed_by(member);
             next.held.extend(
                 merging
@@ -523,7 +580,7 @@ impl Next {
 impl fmt::Display for Next {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let none = self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
-        let none = none && self.unbuilt.is_empty() && self.unsaid.is_empty();
+        let none = none && self.unbuilt.is_empty() && self.unsaid.is_empty() && self.unconfirmed.is_empty();
         let none = none && self.questions.is_empty() && self.conflicts.is_empty() && self.held.is_empty();
         let read = self.unread.is_empty() && !self.conflicts_unread;
         if none && self.red.is_empty() && read {
@@ -553,6 +610,9 @@ impl fmt::Display for Next {
         }
         for unsaid in &self.unsaid {
             writeln!(f, "what to build: {unsaid}")?;
+        }
+        for unconfirmed in &self.unconfirmed {
+            writeln!(f, "confirm: {unconfirmed}")?;
         }
         for unbuilt in &self.unbuilt {
             writeln!(f, "nobody builds: {unbuilt}")?;

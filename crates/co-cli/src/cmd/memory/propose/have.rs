@@ -9,7 +9,7 @@ use co_reader::Opened;
 use co_roles::roles::Catalog;
 use co_store::store::ReadStore;
 
-use super::{NEAREST, ToldLines};
+use super::{NEAREST, Reads, ToldLines};
 use crate::Company;
 
 /// Where what we have stands.
@@ -43,12 +43,8 @@ impl Have<'_, '_> {
             }));
         }
         let build = self.company.build();
-        let roles: Vec<String> = Catalog::load(build)
-            .map_err(|e| Refusal::new(format!("the roles: {e}")))?
-            .roles
-            .into_keys()
-            .collect();
-        let told = ToldLines::of(build, &roles);
+        let catalog = Catalog::load(build).map_err(|e| Refusal::new(format!("the roles: {e}")))?;
+        let told = ToldLines::of(build, catalog.roles.values().map(Reads::from));
         have.extend(told.nearest(&text, &form.roles).lines().map(|line| Opened {
             place: format!("read by members without any note, {}", line.place),
             text: line.text.clone(),

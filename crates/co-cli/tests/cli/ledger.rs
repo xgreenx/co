@@ -8,13 +8,15 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use co_cli::cmd::hook::heard::Transcripts;
 use co_cli::cmd::ledger::decision::{
-    Added, DecisionAdd, DecisionEnd, DecisionFix, DecisionList, DecisionShow, DecisionSort, DecisionWork, ReachFlags,
-    Recorded, Replaces, Worked,
+    Added, DecisionAdd, DecisionConfirm, DecisionEnd, DecisionFix, DecisionList, DecisionShow, DecisionSort,
+    DecisionWork, ReachFlags, Recorded, Replaces, Worked,
 };
 use co_cli::cmd::ledger::{NeedsArgs, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove};
+use co_cli::cmd::memory::propose::Told;
 use co_cli::cmd::msg::BodyFile;
-use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteRecheck, Over};
+use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteMomentArgs, NoteRecheck, Over};
 use co_core::NoteId;
 use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER, OWNER_WORD};
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
@@ -28,11 +30,12 @@ use co_fixtures::tasks::{TaskFolder, URL, pull, session, subject, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{Association, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach, Wanted};
-use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
+use co_ledger::notes::{self, Event, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
 use co_ledger::{Day, Signature};
 use co_messages::awaited::{Item, Link, ListRoute};
 use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
 use co_messages::word::{self, ShowRoute, Word};
+use co_reader::Screen;
 use co_review::new_features::Touches;
 use co_store::log::LogRow as _;
 use co_store::store::Writer;
@@ -530,6 +533,61 @@ fn a_decision_that_asks_for_nothing_goes_to_its_tasks_lead() -> Outcome {
     assert_eq!(wider.lead, None);
     let some = desk.recorded("manager", desk.touching("Talk")?)?;
     assert_eq!(some.lead, None);
+    Ok(())
+}
+
+/// A decision that asks for nothing to be built counts at once, and waits for a second person: the task's lead for the
+/// manager's word, the manager for the lead's. Breaks: let the one who said it confirm it; let a developer confirm it;
+/// confirm one twice; keep it waiting once its features are named.
+#[test]
+fn nothing_to_build_waits_for_a_second_person() -> Outcome {
+    let desk = Desk::open();
+    let none = DecisionAdd {
+        task: Some(desk.task.parse()?),
+        reach: reach("task", Some("all"), "task"),
+        ..decision("Be brief")
+    };
+    let id = desk.recorded("manager", none)?.decision.id;
+    let confirm = |key: &str, id| desk.by(key, |pen| DecisionConfirm { id }.run(pen));
+    for key in ["manager", "developer"] {
+        let refused = confirm(key, id).expect_err("the lead confirms").to_string();
+        assert!(
+            refused.contains("a second person confirms it: dry-team-lead"),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        confirm("team-lead", id)?,
+        format!("{id}: confirmed: it asks for nothing to be built\n")
+    );
+    let twice = confirm("team-lead", id).expect_err("confirmed already").to_string();
+    assert!(twice.contains("waits for no confirmation"), "{twice}");
+
+    let later = DecisionAdd {
+        task: Some(desk.task.parse()?),
+        reach: reach("task", Some("all"), "task"),
+        ..desk.touching("Talk")?
+    };
+    let later = desk.recorded("manager", later)?.decision.id;
+    let work = |feature: &str| DecisionWork {
+        id: later,
+        feature: Some(feature.parse().expect("features")),
+        features: None,
+        split_file: None,
+    };
+    desk.by("team-lead", |pen| work("none").run(pen, || MAIN.parse()))?;
+    let own = confirm("team-lead", later)
+        .expect_err("the lead's own word")
+        .to_string();
+    assert!(
+        own.contains("on the word of dry-team-lead; a second person confirms it: manager"),
+        "{own}"
+    );
+    desk.by("team-lead", |pen| work("Talk").run(pen, || MAIN.parse()))?;
+    let built = confirm("manager", later).expect_err("it asks for Talk").to_string();
+    assert!(built.contains("waits for no confirmation"), "{built}");
+    desk.by("team-lead", |pen| work("none").run(pen, || MAIN.parse()))?;
+    assert!(confirm("manager", later)?.contains("confirmed"));
     Ok(())
 }
 
@@ -1315,6 +1373,70 @@ fn a_damaged_notes_log_keeps_no_decision_out() -> Outcome {
     Ok(())
 }
 
+/// The place of an event is asked for only where one is given.
+fn unasked(_: &Event) -> Result<Told, Refusal> {
+    Err(Refusal::new("nobody looks for an event here"))
+}
+
+/// Breaks: record an event without `--save`, or without a word of where it would have come; keep a note in the list that has its reason; or let a reason
+/// stand beside an event.
+#[test]
+fn a_note_is_given_what_brings_it_or_why_nothing_can() -> Outcome {
+    let desk = Desk::open();
+    let glob = desk.shown(resting("Quote zsh globs.", "Why is a glob refused?", flow()))?;
+    let tone = desk.shown(resting("Keep the owner's tense.", "How close do I stay?", flow()))?;
+    let give = |id: Option<NoteId>, body: &str, save: bool| {
+        let file = desk.folder.root().join("moment.txt");
+        fs::write(&file, body).expect("the lines");
+        let command = NoteCommand::Moment(NoteMomentArgs {
+            id,
+            body_file: id.map(|_| BodyFile::Path(file)),
+            save,
+        });
+        let projects = desk.folder.root().join("transcripts");
+        fs::create_dir_all(&projects).expect("a folder");
+        let transcripts = Transcripts {
+            projects,
+            members: BTreeSet::new(),
+        };
+        let closed = Build::compiled().closed_tasks().expect("the closed tasks");
+        let screen = Screen {
+            approvals: &desk.config.approvals,
+            closed: &closed,
+        };
+        let told = |event: &Event| Told::of(event, &transcripts, &screen).map_err(|e| Refusal::new(e.to_string()));
+        desk.by("developer", |office| command.run(office, told))
+    };
+    assert_eq!(
+        give(None, "", false)?,
+        "N-0001 Quote zsh globs.\nN-0002 Keep the owner's tense.\n"
+    );
+    let event = "on: answer\nhas: no matches found";
+    let places = "In the last days it would have come at 0 of 0 calls, in 0 sessions.\n";
+    let looked = give(Some(glob), event, false)?;
+    assert!(
+        looked.starts_with(&format!("{places}Did these need N-0001?")),
+        "{looked}"
+    );
+    let bare = Notes::of(desk.folder.store())?;
+    assert_eq!(
+        bare.live().filter(|note| note.lacks_moment()).count(),
+        2,
+        "nothing is kept"
+    );
+    assert_eq!(
+        give(Some(glob), event, true)?,
+        format!("{places}N-0001 comes by itself at its answer\n")
+    );
+    let why = "unseen: it is a judgement while one writes";
+    assert!(give(Some(glob), why, false).is_err(), "an event brings it");
+    assert_eq!(give(Some(tone), why, false)?, "N-0002 says why nothing brings it\n");
+    assert_eq!(give(None, "", false)?, "");
+    let wrong = give(Some(tone), "on: answer", true).expect_err("no words").to_string();
+    assert!(wrong.contains("an event needs the words that stand in it"), "{wrong}");
+    Ok(())
+}
+
 /// Break: move the note in co's name, or leave the reason out.
 #[test]
 fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
@@ -1325,7 +1447,7 @@ fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
         because: "bash now".into(),
     });
     assert_eq!(
-        desk.by("developer", |office| recheck.run(office))?,
+        desk.by("developer", |office| recheck.run(office, unasked))?,
         "N-0001 is waiting\n"
     );
     assert_eq!(desk.stands(id)?.1, "bash now");
@@ -1337,10 +1459,10 @@ fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
         })
     };
     assert_eq!(
-        desk.by("developer", |office| end(Over::Unhelpful).run(office))?,
+        desk.by("developer", |office| end(Over::Unhelpful).run(office, unasked))?,
         "N-0001 is over: unhelpful\n"
     );
-    let again = desk.by("developer", |office| end(Over::Wrong).run(office));
+    let again = desk.by("developer", |office| end(Over::Wrong).run(office, unasked));
     assert!(again.is_err(), "{again:?}");
     Ok(())
 }
