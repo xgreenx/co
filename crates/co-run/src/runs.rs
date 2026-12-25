@@ -22,6 +22,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::entry::{Entry, Out, State, VERSION, What};
+use crate::lanes::Lane;
 
 /// Held for the moment in which a run gets its number or its turn, so two never decide at once. It holds the last
 /// number given.
@@ -103,8 +104,8 @@ pub struct Place {
 /// Where a run that waits stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Standing {
-    /// It waits until one of these has ended.
-    Behind(Vec<u64>),
+    /// It waits until one of these has ended or left its lane.
+    Behind(Vec<(u64, Lane)>),
     /// It goes next, at this place of its lane.
     First(usize),
 }
@@ -172,6 +173,16 @@ impl Runs {
         Ok(file)
     }
 
+    /// Moves a waiting or a returned run to the lane `entry` names now, and gives its new lock. A lock of its own in the
+    /// old one's place lets those that waited for the old one look again, and the run never looks dead.
+    pub(crate) fn moved(&self, entry: &Entry) -> Result<File, RunsError> {
+        let (next, path) = (self.file(entry.id, "next"), self.file(entry.id, "lock"));
+        let lock = Runs::locked(&next)?;
+        self.write(entry)?;
+        fs::rename(&next, &path).map_err(RunsError::io(&path))?;
+        Ok(lock)
+    }
+
     /// The queue's order, once nobody else holds it.
     pub(crate) fn order(&self) -> Result<Order, RunsError> {
         Runs::locked(&self.folder.join(ORDER)).map(Order)
@@ -221,7 +232,7 @@ impl Runs {
             return Ok(());
         }
         // Its own file goes last: it is what the folder lists a run by.
-        for kind in ["log", "waits", "build", "out", "lock", "json"] {
+        for kind in ["log", "waits", "build", "out", "next", "lock", "json"] {
             let path = self.file(id, kind);
             fs::remove_file(&path).if_there().map_err(RunsError::io(&path))?;
         }
@@ -360,17 +371,18 @@ impl Runs {
                 // Its locks alone tell of a run whose file does not read. One that only waits blocks nobody: it may
                 // wait for `mine` itself.
                 if self.lives(id)? && Runs::held(&self.file(id, "build"))? {
-                    ahead.push(id);
+                    ahead.push((id, mine.what.lane));
                     barred = true;
                 }
                 continue;
             };
             let same_lane = entry.what.lane == mine.what.lane;
-            let alone = entry.what.alone || mine.what.alone;
+            let away = [entry.what.lane, mine.what.lane].contains(&Lane::Away);
+            let alone = (entry.what.alone || mine.what.alone) && !away;
             if !alive || !(same_lane || alone) || !(entry.started.is_some() || entry.precedes(mine)) {
                 continue;
             }
-            ahead.push(id);
+            ahead.push((id, entry.what.lane));
             barred |= alone || entry.what.clone == mine.what.clone;
             if entry.started.is_some() {
                 // A run started before places were written has the first.
@@ -385,10 +397,19 @@ impl Runs {
         })
     }
 
-    /// Waits until the process of run `id`, and what a dead one started, is gone.
-    pub(crate) fn gone(&self, id: u64) -> Result<(), RunsError> {
-        Runs::freed(&self.file(id, "lock"))?;
-        if self.one(id).is_ok_and(|seen| seen.alive) {
+    /// Waits until the process of run `id`, and what a dead one started, is gone, or until the run leaves `lane`.
+    pub(crate) fn gone(&self, id: u64, lane: Lane) -> Result<(), RunsError> {
+        let path = self.file(id, "lock");
+        let Some(lock) = File::open(&path).if_there().map_err(RunsError::io(&path))? else {
+            return Ok(());
+        };
+        // The lane is read after the lock is opened: a run that moved between the two shows its new one here.
+        if self.one(id).is_ok_and(|seen| seen.entry.what.lane != lane) {
+            return Ok(());
+        }
+        lock.lock_shared().map_err(RunsError::io(&path))?;
+        drop(lock);
+        if !self.lives(id)? && self.one(id).is_ok_and(|seen| seen.alive) {
             Runs::freed(&self.file(id, "build"))?;
         }
         Ok(())
@@ -425,9 +446,9 @@ impl Runs {
                 Err(Errno::SRCH | Errno::PERM) => return Ok(!self.one(id)?.alive),
                 Err(error) => return Err(RunsError::io(&self.file(id, "lock"))(error.into())),
             }
-            let runs = self.clone();
+            let (runs, lane) = (self.clone(), seen.entry.what.lane);
             let (told, gone) = mpsc::channel();
-            thread::spawn(move || told.send(runs.gone(id)));
+            thread::spawn(move || told.send(runs.gone(id, lane)));
             if gone.recv_timeout(grace).is_ok() {
                 return Ok(true);
             }

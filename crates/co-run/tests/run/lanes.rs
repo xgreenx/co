@@ -4,8 +4,11 @@ use std::fs;
 use std::path::PathBuf;
 
 use co_core::Build;
-use co_run::{Front, Lane, Lanes, NamedTests};
+use co_fixtures::github::Repo as _;
+use co_run::{Files, Front, Lane, Lanes, NamedTests, Places, What};
 use tempfile::TempDir;
+
+use crate::Machine;
 
 const SETTINGS: &str = r#"
 programs = ["cargo test", "cargo check", "all-tests"]
@@ -17,6 +20,7 @@ alone = true
 
 [repo."ada/engine"]
 run = "build/run.sh"
+away = "build/away.sh"
 ci = { check = "ci", covers = ["cargo test", "cargo clippy --locked -- -D warnings"] }
 "#;
 
@@ -58,11 +62,18 @@ fn a_run_goes_ahead_for_a_listed_reason_alone() {
 
 #[test]
 fn one_run_of_the_main_lane_goes_at_once_unless_the_settings_name_more() {
-    assert_eq!(lanes().main().get(), 1);
+    assert_eq!(lanes().places(), Places::default());
     let folder = TempDir::new().expect("a folder");
     let file = folder.path().join("lanes.toml");
     fs::write(&file, format!("main = 2\n{SETTINGS}")).expect("the settings");
-    assert_eq!(Lanes::of(&Build::at(folder.path())).expect("they read").main().get(), 2);
+    assert_eq!(
+        Lanes::of(&Build::at(folder.path()))
+            .expect("they read")
+            .places()
+            .main
+            .get(),
+        2
+    );
     fs::write(&file, format!("main = 0\n{SETTINGS}")).expect("the settings");
     assert!(Lanes::of(&Build::at(folder.path())).is_err());
 }
@@ -147,6 +158,44 @@ fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
     }
     assert_eq!(check("ada/engine", "cargo check"), None);
     assert_eq!(check("ada/other", "cargo test -p engine"), None);
+}
+
+/// Breaks: let a measurement leave; or files that no commit holds.
+#[test]
+fn a_run_leaves_with_a_commit_s_files_where_its_repository_has_a_script_for_it() {
+    let machine = Machine::new();
+    let clone = machine.clone();
+    clone.commit_all("tested");
+    let lanes = lanes();
+    let leaves = |what: &What| lanes.leaves(what).expect("git answers");
+    let engine = What {
+        repo: Some("ada/engine".parse().expect("a repository")),
+        ..machine.what(&["cargo", "test"])
+    };
+    assert!(leaves(&engine));
+    for bound in [
+        What {
+            repo: Some("ada/other".parse().expect("a repository")),
+            ..engine.clone()
+        },
+        What {
+            alone: true,
+            ..engine.clone()
+        },
+        What {
+            mac: Some("its own files".to_owned()),
+            ..engine.clone()
+        },
+    ] {
+        assert!(!leaves(&bound), "{bound:?}");
+    }
+    fs::write(clone.join("tested"), "edited since\n").expect("an edit");
+    let files = Files::of(&clone).expect("the files");
+    let edited = What {
+        tree: Some(files.tree),
+        ..engine
+    };
+    assert!(!leaves(&edited));
 }
 
 /// Breaks: read one crate or one suite alone; let a crate alone count as a run that picks nothing.

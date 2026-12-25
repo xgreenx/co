@@ -16,7 +16,7 @@ use std::time::Duration;
 use co_core::{At, Clock as _, Refusal, SystemClock};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo as _;
-use co_run::{End, Entry, Files, GRACE, Lane, Out, Runs, State, Stop, Turn, What};
+use co_run::{End, Entry, Files, GRACE, Lane, Out, Places, Ran, Runs, State, Stop, Turn, What};
 use jiff::{SignedDuration, Timestamp};
 use nix::sys::signal::{Signal, kill};
 use nix::sys::stat::Mode;
@@ -29,6 +29,8 @@ const RUNS: &str = "CO_RUN_TEST_RUNS";
 const ENTRY: &str = "CO_RUN_TEST_ENTRY";
 /// The script that starts the run's command.
 const SCRIPT: &str = "CO_RUN_TEST_SCRIPT";
+/// The script that has another machine run the command.
+const AWAY: &str = "CO_RUN_TEST_AWAY";
 /// How many places the main lane has; one where it is not set.
 const PLACES: &str = "CO_RUN_TEST_PLACES";
 /// Set where the run's process ends as soon as it has its turn.
@@ -62,13 +64,21 @@ fn a_run() {
     let entry: Entry = serde_json::from_str(&var(ENTRY)).expect("a run");
     let queue = Runs::at(runs).expect("the queue");
     let mut turn = Turn::take(queue, entry, io::stdin()).expect("its place");
-    let places = std::env::var(PLACES).map_or(NonZeroUsize::MIN, |places| places.parse().expect("a number"));
-    if turn.wait(places, &stop, &SystemClock).expect("a turn") {
+    let main = std::env::var(PLACES).map_or(NonZeroUsize::MIN, |places| places.parse().expect("a number"));
+    let places = Places {
+        main,
+        ..Places::default()
+    };
+    while turn.wait(places, &stop, &SystemClock).expect("a turn") {
         if std::env::var_os(ENDS).is_some() {
             std::process::exit(0);
         }
-        let script = std::env::var_os(SCRIPT).map(PathBuf::from);
-        turn.run(script, &SystemClock).expect("an end");
+        let script = if turn.lane() == Lane::Away { AWAY } else { SCRIPT };
+        let script = std::env::var_os(script).map(PathBuf::from);
+        match turn.run(script, &SystemClock).expect("an end") {
+            Ran::Ended(_) => break,
+            Ran::Back(back) => turn = back,
+        }
     }
 }
 
@@ -448,6 +458,74 @@ fn a_run_alone_waits_for_both_lanes_and_holds_both() {
         order[4..],
         ["alone starts", "alone ends", "behind starts", "behind ends"]
     );
+}
+
+/// Breaks: count a run on another machine among those here; have a measurement here wait for it.
+#[test]
+fn a_run_on_another_machine_takes_no_turn_here() {
+    let machine = Machine::new();
+    let script = machine.path("away");
+    script.script("#!/bin/sh\nshift 4\nexec \"$@\"\n").expect("a script");
+    let away = What {
+        lane: Lane::Away,
+        ..machine.talking("away")
+    };
+    let away = machine.add_with(away, &[(AWAY, &script)]);
+    machine.started("away");
+    let alone = What {
+        alone: true,
+        ..machine.talking("alone")
+    };
+    let alone = machine.add(alone);
+    machine.started("alone");
+    assert_eq!(
+        [machine.state(away), machine.state(alone)],
+        [State::Running, State::Running]
+    );
+    machine.go("alone");
+    machine.go("away");
+    assert_eq!(machine.ended(alone), State::Ended(End::Passed));
+    assert_eq!(machine.ended(away), State::Ended(End::Passed));
+}
+
+/// Breaks: end a run that the other machine did not take; or keep its lock, so that those behind it wait for its end.
+#[test]
+fn a_run_that_another_machine_does_not_take_waits_for_its_turn_here() {
+    let machine = Machine::new();
+    let first = machine.add(machine.talking("first"));
+    machine.started("first");
+    let (up, go) = (machine.pipe("asked.up"), machine.pipe("asked.go"));
+    let full = machine.path("full");
+    full.script(&format!(
+        "#!/bin/sh\necho up > '{}'; read word < '{}'; exit 75\n",
+        up.display(),
+        go.display()
+    ))
+    .expect("a script");
+    let back = What {
+        lane: Lane::Away,
+        ..machine.apart("back")
+    };
+    let back = machine.add_with(back, &[(AWAY, &full)]);
+    machine.started("asked");
+    let takes = machine.path("takes");
+    takes.script("#!/bin/sh\nshift 4\nexec \"$@\"\n").expect("a script");
+    let behind = What {
+        lane: Lane::Away,
+        ..machine.apart("behind")
+    };
+    let behind = machine.add_with(behind, &[(AWAY, &takes)]);
+    machine.go("asked");
+    machine.started("behind");
+    let seen = machine.runs.one(back).expect("the run");
+    assert_eq!((seen.entry.what.lane, seen.state), (Lane::Main, State::Waiting));
+    machine.go("behind");
+    assert_eq!(machine.ended(behind), State::Ended(End::Passed));
+    machine.go("first");
+    machine.started("back");
+    machine.go("back");
+    assert_eq!(machine.ended(back), State::Ended(End::Passed));
+    machine.ended(first);
 }
 
 #[test]
