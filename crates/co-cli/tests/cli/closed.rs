@@ -8,7 +8,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use co_cli::cmd::daemon::closedplaces::ClosedPlaces;
 use co_cli::cmd::hook::closed::{Closed, Places};
@@ -137,16 +137,27 @@ fn a_closed_path_is_refused_where_the_approvals_do_not_read() -> Outcome {
     Ok(())
 }
 
-/// Breaks: fill the whole line with a value, not what stands behind it alone; or look for values in a heredoc's text; or
-/// leave the bound on the text out.
+/// Breaks: fill the whole line with a value, not what stands behind it alone; look for values in a heredoc's text; leave a
+/// bound on the text or the ways out; read the names in step, the first values of all together; or hold a value as it is written.
 #[test]
 fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
     let made_up = |many: usize| (0..many).map(|at| format!("D=/x{at} ")).collect::<String>();
+    let twice = |names: &str| {
+        names
+            .chars()
+            .map(|name| format!("{name}=/x; {name}=/y; ls ${name}; "))
+            .collect::<String>()
+    };
     for line in [
         format!("a=(x {}); D=~; echo ' D=/y'; cat $D/.vault/a", made_up(100)),
         format!("a=(x {}); D=~; a=(x D=/y); cat $D/.vault/a", made_up(2)),
         format!("D=~; echo ' D=/y'; echo {}; cat $D/.vault/a", "$D ".repeat(200_000)),
+        "A=~; B=/x; y=(A=/tmp); B=.vault; cat $A/$B/a".to_owned(),
+        "E=x; D=~; echo ' D=/tmp'; E=.vault; cat $D/$E/a".to_owned(),
+        "D=~; D=$D/.vault; echo ' D=/x'; cat $D/a".to_owned(),
+        "H=~; echo ' H=/tmp'; D=$H/.vault; echo ' D=/tmp'; cat $D/a".to_owned(),
+        twice("ABCDEFGJKL") + "rm $A",
     ] {
         assert!(desk.refuses(&line)?, "{line:.60}");
     }
@@ -155,6 +166,10 @@ fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
     for line in [
         "D=~/work; grep -rn key $D; D=~; ls $D".to_owned(),
         "D=~/work; cp -R $D /tmp/there; D=~; cd $D".to_owned(),
+        "D=~/work; D=$D/notes; cat $D/a".to_owned(),
+        "A=~; B=a; A=/tmp; B=b; cat $A/$B".to_owned(),
+        twice("ABCDE"),
+        twice("ABCDEFGJKL"),
         format!("cat > /tmp/page.html <<'E'\n{marks}${{x}}\nE\nls /tmp"),
         calls,
     ] {
@@ -438,6 +453,12 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "xargs cat < <(find /open -type f)",
         "xargs -a <(find /open -type f) cat",
         "cat $(du -a /open | cut -f2)",
+        "grep -rn key $(git ls-files) /open",
+        "cp -R $(echo /tmp/x) /open /tmp/there",
+        "a=$(echo /open); cat $a/safe/a",
+        "tar czf $(date +%F).tgz /open",
+        "a=(/open/safe/a); cat \"${a[@]}\"",
+        "a=(/tmp/x /open/safe/a); cat ${a[1]}",
         "xargs cat < <(du -a /open)",
         "find /open -type f > >(xargs cat)",
         "find /open -type f 1>> >(xargs cat)",
@@ -596,6 +617,8 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "rsync -a --include='*.md' --exclude='*' /open /tmp/x",
         "cd /open; rg -g '!safe/*' key",
         "rm -r ~/notes",
+        "grep -rn key $(git ls-files) ~/notes",
+        "a=(~/notes/a /tmp/x); cat \"${a[@]}\"",
         "rm /open",
         "cd /; rg -g '!open/safe' key open",
         "rg -g '!**/safe/**' key /open",
@@ -649,6 +672,9 @@ fn a_command_inside_a_line_runs_where_the_line_has_gone() -> Outcome {
         "tool; cd ~/notes; a=$(cat .vault/a)",
         "cd ~/notes <<E\n$(cat .vault/a)\nE",
         "cd ~/notes; builtin cd ..; a=$(cat .vault/a)",
+        "cd ~/notes; function f { cd ..; }; f; a=$(cat .vault/a)",
+        "cd ~/notes; ${x:-cd} ..; a=$(cat .vault/a)",
+        "cd ~/notes; 2>/dev/null cd ..; a=$(cat .vault/a)",
         "cd ~/notes; chdir ..; a=$(cat .vault/a)",
         "cd ~/notes; - cd ..; a=$(cat .vault/a)",
         "cd ~/notes; f() { cd ..; }; f; a=$(cat .vault/a)",
@@ -1281,6 +1307,103 @@ fn a_rule_with_a_star_holds_for_what_find_hands_on_too() -> Outcome {
     Ok(())
 }
 
+/// Breaks: judge a `find` that deletes as one that only prints; look at the paths closed to reading alone; leave out what a
+/// `find` hands on to be deleted; or take a deletion for one of every name that the line prints.
+#[test]
+fn a_find_that_deletes_a_folder_is_judged_as_its_removal() -> Outcome {
+    let desk = Desk::open(
+        r#"{"permissions":{"deny":["Edit(~/work/**/.box/**)","Edit(~/notes/kept/**)","Read(~/lab/shut/**)"]}}"#,
+    )?;
+    let home = desk.home.path();
+    for folder in ["work/shut/.box", "work/open/src", "notes/kept", "notes/old", "lab/shut"] {
+        fs::create_dir_all(home.join(folder))?;
+        fs::write(home.join(folder).join("a.md"), "made up")?;
+    }
+    for line in [
+        "rm -r ~/work",
+        "find ~/work -delete",
+        "find ~/work -type f -delete",
+        "find ~/work -type d -exec ls {} + -delete",
+        "find ~/work -exec rm -rf {} +",
+        "find ~/work -type f -execdir rm {} \\;",
+        "cd ~/work; find . -delete",
+        "find ~/notes -delete",
+        "find ~/work -name '*.tmp' -delete",
+        "find ~/work -maxdepth 3 -name '*.tmp' -delete",
+        "find ~/work -maxdepth 1 -exec rm -r {} +",
+        "find ~/notes -maxdepth 2 -delete",
+        "find ~/notes -name '*.md' -delete",
+        "find ~/notes/kept -delete",
+        "find ~/work -type f | xargs rm",
+        "find ~/work -name shut | xargs rm -r",
+        "find ~/work -type f | while read a; do rm $a; done",
+        "rm $(find ~/work -type f)",
+        "rm ~/work/*/.box/a.md",
+        "for a in $(find ~/work -type f); do rm \"$a\"; done",
+        "a=$(find ~/work -type f); echo go; rm $a",
+        "a=\"\"; for b in $(find ~/work -type f); do a=\"$a $b\"; done; rm $a",
+        "echo go; find ~/work -type f | while read a; do echo $a; rm \"$a\"; done; ls",
+        "a=$(find ~/work -type f); for b in $a; do rm \"$b\"; done",
+        "a=$(find ~/work -type f); b=$(echo $a | head -1); rm $b",
+        "a=$(find ~/work -type f); for a in $a; do rm $a; done",
+        "a=$(find ~/work -type f); echo $a | xargs rm",
+        "a=$(find ~/work -type f); rm $(echo $a)",
+        "a=$(find ~/work -type f); xargs rm <<E\n$a\nE",
+        "set -- $(find ~/work -type f); rm \"$@\"",
+        "find ~/work -type f |\n  xargs rm",
+        "find ~/work -type f | # each\n\n  while read a; do rm \"$a\"; done",
+        "find ~/work -type f |& xargs rm",
+        "find ~/work -type f \\\n  | xargs rm",
+        "a=$(find ~/work -type f); b=a; rm ${!b}",
+        "a=$(find ~/work -type f); eval \"rm $a\"",
+        "find ~/work -exec env rm {} +",
+        "find ~/work -type f -exec sudo rm {} \\;",
+        "find ~/work -type f -exec sh -c 'rm \"$1\"' _ {} \\;",
+        "find ~/work -type f -exec sh -c '\"$0\" \"$1\"' rm {} \\;",
+        "find ~/work -type f | xargs env rm",
+        "ls -d ~/notes/kept/* | xargs rm",
+        "rm $(ls -d ~/notes/kept/*)",
+        "wipe() { rm \"$1\"; }; find ~/work -type f | while read a; do wipe $a; done; rm $a",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "find ~/work/open -delete",
+        "find ~/work/open -type f -exec rm {} +",
+        "find ~/notes/old -name '*.md' -delete",
+        "find ~/notes -name __pycache__ -delete",
+        "find ~/work -maxdepth 1 -name '*.tmp' -delete",
+        "find ~/work -name '*.tmp' -not -path '*/.box/*' -delete",
+        "find ~/work -type d",
+        "find ~/notes -name '*.md'",
+        "rm /tmp/x; find ~/work -type f | xargs cat",
+        "rm /tmp/x; cat $(find ~/work -type f)",
+        "find ~/work/open -type f | xargs rm",
+        // A deletion beside a search, of other names.
+        "rm -f \"$TMPDIR/x\"; ls $(find ~/work -name '*.md')",
+        "ls /tmp | xargs rm; grep -rln key ~/work | head",
+        "find ~/work -type f -newer /tmp/x | while read f; do cat $f; done; rm /tmp/x",
+        "while read f; do cat $f; done < /tmp/l; rm -f $TMPDIR/l; find ~/work -type f | head",
+        "find ~/work -type f | while read a; do cat $a; rm -f \"$TMPDIR/x\" /tmp/x.$$; done",
+        "T=$(mktemp); for a in $(find ~/work -type f); do cat $a >> $T; done; rm $T",
+        "for a in $(find ~/work -type f); do cat $a; done; for a in /tmp/x*; do rm $a; done",
+        "find ~/work -type f | while read a; do cat $a; done; ls /tmp | while read a; do rm $a; done",
+        "find ~/work -type f | xargs cat && rm -f $OLD || rm $OLD",
+        "find /opt/x -name 'x*' | xargs rm; find ~/work -name '*.md' | xargs wc -l",
+        "find ~/work -name '*.md' | xargs wc -l; find /opt/x -name 'x*' | xargs rm",
+        "find /opt/x -type d | xargs rm -r; find ~/lab -type d | xargs -n 1 basename",
+        "find ~/lab -type d | xargs -n 1 basename; find /opt/x -type d | xargs rm -r",
+        "if true; then rm $OLD; fi; cat $(find ~/work -type f)",
+        "a=$(find ~/work -type f); b=$(mktemp); cat $a > $b; rm $b",
+        "set -e; cat $(find ~/work -type f); rm \"$1\"",
+        "find ~/work -type f -exec sh -c 'cat \"$1\"' _ {} \\;",
+        "ls -d ~/notes/kept/* | xargs cat",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    Ok(())
+}
+
 /// Breaks: look for what a `**` leads to in one folder alone; leave the names with a dot in front out of a rule's star; or
 /// take a rule's star for the name of a folder where the line has a star too.
 #[test]
@@ -1465,6 +1588,8 @@ fn a_folder_moved_in_is_new_to_the_list() -> Outcome {
         fs::write(tree.join("many").join(name.to_string()), "")?;
     }
     fs::create_dir_all(tree.join("1/2/3/.box"))?;
+    // Linux may stamp its last new name and its move alike, and the move is what is tried.
+    fs::File::open(&tree)?.set_modified(SystemTime::UNIX_EPOCH)?;
     // The moment by the clock that stamps the files: Linux's lags behind the one a program reads.
     let clock = home.join("clock");
     fs::write(&clock, "")?;
