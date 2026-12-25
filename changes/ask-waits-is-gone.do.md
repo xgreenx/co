@@ -1,0 +1,1 @@
+- **Take `ask_waits` out of `routing.toml`.** `co` refuses the file while it stands there: `asks_split` asks in its place.
