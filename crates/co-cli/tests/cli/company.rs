@@ -428,6 +428,39 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take() {
     assert_eq!(ran.code, Some(2), "a task needs its row: {}", ran.err);
 }
 
+/// Break: print the free rows alone, and nobody hears of a merged pull request to read.
+#[test]
+fn a_take_without_a_row_names_the_merged_requests_to_read() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("arch-9", "architect");
+    let store = case.folder.store();
+    let linked = PrLinked {
+        url: pull(URL),
+        author: String::new(),
+    };
+    let merged = PrSettled {
+        url: pull(URL),
+        state: PrState::Merged,
+    };
+    for body in [Body::PrLinked(linked), Body::PrSettled(merged)] {
+        store
+            .append(&case.task, &session("local_developer"), body, None)
+            .expect("the merge");
+    }
+    let ran = case.co("arch-9", &["take"], "");
+    let line = format!(
+        "\n- `co pr diff {URL}`, then `co verdict {} {URL} --findings <file> --sha ",
+        case.task
+    );
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(
+        ran.out.starts_with("No row is free for you now.\nOr read one") && ran.out.contains(&line),
+        "{}",
+        ran.out
+    );
+}
+
 /// A member whose last row ends is woken with the rows it can take next. Breaks: send it as a notice, and the member
 /// sleeps on; send it to one with a row left, and a member at work is woken.
 #[test]
