@@ -822,6 +822,21 @@ fn the_member_reads_the_path_its_rule_and_what_to_do_instead() -> Outcome {
     Ok(())
 }
 
+/// Break: say only what a search of any folder is told, and the member has to guess the name.
+#[test]
+fn a_line_with_several_searches_is_told_what_leaves_the_path_out_of_each() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let line = "grep -r key /open; find /open -type f -exec cat {} +";
+    let answer = desk.answer(line)?.ok_or("runs")?;
+    let why = answer.permission_decision_reason.ok_or("no reason")?;
+    let told =
+        "leave it out of each search of the line: `-not -path '*/safe/*'` in `find`, `--exclude-dir=safe` in `grep`. ";
+    assert!(why.contains(told), "{why}");
+    let line = "grep -r --exclude-dir=safe key /open; find /open -not -path '*/safe/*' -type f -exec cat {} +";
+    assert!(!desk.refuses(line)?);
+    Ok(())
+}
+
 /// Break: name one closed path alone, or show a line that would be refused again.
 #[test]
 fn a_refused_search_is_shown_with_the_closed_path_left_out() -> Outcome {
@@ -1020,34 +1035,21 @@ fn a_rule_with_a_star_holds_for_searches_and_copies_too() -> Outcome {
     Ok(())
 }
 
-/// Breaks: stop each search from above a folder that a rule closes under any path; or let one pass by its first
-/// `--include`, by an ending that is on no list, or below a folder that a rule names outright.
+/// Break: let a search pass that names the files it reads, and it reads such a file in the closed folder.
 #[test]
-fn a_search_kept_to_notes_and_code_goes_past_a_folder_closed_by_name() -> Outcome {
-    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)","Read(~/work/vault/**)"]}}"#)?;
+fn a_search_from_above_a_folder_closed_by_name_is_stopped_whatever_files_it_names() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
     let home = desk.home.path();
-    for folder in ["work/tool/.box", "work/vault"] {
-        fs::create_dir_all(home.join(folder))?;
-    }
+    fs::create_dir_all(home.join("work/tool/.box"))?;
+    fs::write(home.join("work/tool/.box/a.js"), "key")?;
     for line in [
+        "grep -r --include='*.js' key ~/work",
         "grep -r --include='*.md' key ~/work/tool",
-        "grep -rn --include='*.md' --include '*.rs' key ~/work/tool",
-        "cd ~/work/tool && grep -rl key --include=*.py .",
-    ] {
-        assert!(!desk.refuses(line)?, "refused: {line}");
-    }
-    for line in [
-        "grep -r key ~/work/tool",
-        "grep -r --include='*.md' --include='*.json' key ~/work/tool",
-        "grep -r --include='*.md' --incl='*.json' key ~/work/tool",
-        "grep -r --include='*.md*' key ~/work/tool",
-        "grep -r --include='*.toml' key ~/work/tool",
-        "grep -r --include='*.md' key ~/work/tool; grep -r key ~/work/tool",
-        "grep -r --include='*.md' key ~/work/tool/.box",
-        "grep -r --include='*.md' key ~/work",
+        "grep -r --include='*.js' key ~/work/tool/.box",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
+    assert!(!desk.refuses("grep -r --exclude-dir=.box --include='*.js' key ~/work")?);
     Ok(())
 }
 

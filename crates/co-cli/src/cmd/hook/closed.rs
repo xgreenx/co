@@ -3,7 +3,7 @@
 //! It judges a line as it is written. A path that no program may reach is closed in the system.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -110,8 +110,6 @@ const SETTERS: [&str; 2] = ["env", "sudo"];
 const NAMERS: [&str; 5] = ["echo", "find", "ls", "printf", "readlink"];
 /// The options that keep a search to files of some names.
 const KEEPERS: [&str; 3] = ["--glob", "--include", "-g"];
-/// The endings of notes and code. A `grep` that its `--include` keeps to these reads no other file of a folder.
-const NOTES_AND_CODE: [&str; 7] = ["md", "rs", "py", "ts", "js", "sql", "sh"];
 /// Stands for a `/` in a path that a `*` goes across.
 const ACROSS: &str = "\u{1}";
 /// The options that name the folder a program works in.
@@ -233,6 +231,8 @@ pub struct Named {
     pub rule: String,
     /// The same line with what is closed left out of its search, where that alone makes it run.
     pub mended: Option<String>,
+    /// What leaves it out of each search, where the line has several.
+    pub left_out: Option<String>,
 }
 
 impl fmt::Display for Named {
@@ -242,9 +242,13 @@ impl fmt::Display for Named {
             "This command names {}, which `{}` in {SETTINGS} closes to every session. ",
             self.path, self.rule
         )?;
-        match &self.mended {
-            Some(line) => write!(f, "This line leaves it out and runs:\n{line}\n")?,
-            None => f.write_str(
+        match (&self.mended, &self.left_out) {
+            (Some(line), _) => write!(f, "This line leaves it out and runs:\n{line}\n")?,
+            (None, Some(options)) => write!(
+                f,
+                "Run it without that path, and leave it out of each search of the line: {options}. "
+            )?,
+            (None, None) => f.write_str(
                 "Run it without that path. In a search, name the folders beside it, or leave out all that is in it: \
                  `--exclude-dir=NAME` in `grep`, `-not -path '*/NAME/*'` in `find`. ",
             )?,
@@ -279,6 +283,7 @@ impl Closed {
         let disk = Disk::beside(&self.0);
         let mut named = self.first(line, folder, home, &disk)?;
         named.mended = self.mended(line, &named, |line| self.first(line, folder, home, &disk));
+        named.left_out = self.left_out(line, &named);
         Some(named)
     }
 
@@ -301,19 +306,42 @@ impl Closed {
     /// another number of searches than one.
     fn without(&self, line: &str, named: &Named) -> Option<String> {
         let rule = self.0.iter().find(|rule| rule.spelled == named.rule)?;
-        let name = rule.name().filter(|_| line.len() <= SHOWN)?;
+        if line.len() > SHOWN {
+            return None;
+        }
         let mut searches = SEARCH.captures_iter(line);
         let search = searches.next().filter(|_| searches.next().is_none())?;
         let (program, all) = (search.get(1).or_else(|| search.get(2))?, search.get(0)?);
-        let (at, left_out) = match (program.as_str(), rule.folder) {
-            ("find", _) if line.contains(" -o ") || line.contains(" -or ") => return None,
-            ("find", true) => (all.end(), format!(" -not -path '*/{name}/*'")),
-            ("find", false) => (all.end(), format!(" -not -path '*/{name}'")),
-            ("rg", _) => (program.end(), format!(" -g '!{name}'")),
-            (_, true) => (program.end(), format!(" --exclude-dir={name}")),
-            (_, false) => (program.end(), format!(" --exclude={name}")),
+        let at = match program.as_str() {
+            "find" if line.contains(" -o ") || line.contains(" -or ") => return None,
+            "find" => all.end(),
+            _ => program.end(),
         };
-        Some(format!("{}{left_out}{}", &line[..at], &line[at..]))
+        Some(format!(
+            "{} {}{}",
+            &line[..at],
+            rule.left_out(program.as_str())?,
+            &line[at..]
+        ))
+    }
+
+    /// What leaves `named` out of each search of `line`, by its program; none for a line with fewer than two.
+    fn left_out(&self, line: &str, named: &Named) -> Option<String> {
+        let rule = self.0.iter().find(|rule| rule.spelled == named.rule)?;
+        let programs: Vec<&str> = SEARCH
+            .captures_iter(line)
+            .filter_map(|search| search.get(1).or_else(|| search.get(2)))
+            .map(|program| program.as_str())
+            .collect();
+        let options: BTreeMap<&str, String> = programs
+            .iter()
+            .filter_map(|program| Some((*program, rule.left_out(program)?)))
+            .collect();
+        let options = options
+            .iter()
+            .map(|(program, option)| format!("`{option}` in `{program}`"));
+        let options = options.collect::<Vec<_>>().join(", ");
+        (programs.len() > 1 && !options.is_empty()).then_some(options)
     }
 
     /// The first closed path of `line`, as [`Closed::named`] has it.
@@ -404,11 +432,24 @@ impl Rule {
         (!name.starts_with('-') && !name.is_empty() && name.chars().all(plain)).then_some(name)
     }
 
+    /// The option by which a search of `program` leaves out what it closes; none for one that no option can name.
+    fn left_out(&self, program: &str) -> Option<String> {
+        let name = self.name()?;
+        Some(match (program, self.folder) {
+            ("find", true) => format!("-not -path '*/{name}/*'"),
+            ("find", false) => format!("-not -path '*/{name}'"),
+            ("rg", _) => format!("-g '!{name}'"),
+            (_, true) => format!("--exclude-dir={name}"),
+            (_, false) => format!("--exclude={name}"),
+        })
+    }
+
     fn named(&self) -> Named {
         Named {
             path: self.stem.clone(),
             rule: self.spelled.clone(),
             mended: None,
+            left_out: None,
         }
     }
 
@@ -1003,9 +1044,7 @@ impl Look<'_> {
             let path = if spelled == EVERY_FOLDER { "/" } else { start(&spelled) };
             let folder = at(self.home, &self.folder, path);
             let folder = folder.to_string_lossy();
-            let noted = is_kept_to_notes_and_code(ran);
-            // A folder that a rule names outright is closed to each search from above it.
-            let mut rules = self.closed.0.iter().filter(|rule| rule.reads && (rule.whole || !noted));
+            let mut rules = self.closed.0.iter().filter(|rule| rule.reads);
             let rule = rules.find(|rule| {
                 let ends = rule.ends(&folder, self.disk);
                 let name = rule.path.file_name().unwrap_or_default();
@@ -1219,6 +1258,7 @@ impl Look<'_> {
             path: path.to_owned(),
             rule: rule.spelled.clone(),
             mended: None,
+            left_out: None,
         })
     }
 }
@@ -1729,29 +1769,6 @@ fn searched<'r>(mut args: impl Iterator<Item = &'r str> + Clone, valued: &str) -
         }
     }
     files
-}
-
-/// Whether `ran` is a `grep` that each of its `--include` keeps to [`NOTES_AND_CODE`].
-fn is_kept_to_notes_and_code(ran: &Ran) -> bool {
-    let is_grep = ran.program != "rg" && SEARCHERS.iter().any(|(name, _)| *name == ran.program);
-    let kept = |name: &str| {
-        name.strip_prefix("*.")
-            .is_some_and(|ending| NOTES_AND_CODE.contains(&ending))
-    };
-    // A long option may be cut short.
-    let mut includes = ran
-        .args
-        .iter()
-        .enumerate()
-        .filter(|(_, arg)| arg.starts_with("--in"))
-        .peekable();
-    is_grep
-        && includes.peek().is_some()
-        && includes.all(|(at, arg)| match arg.strip_prefix("--include") {
-            Some("") => ran.args.get(at + 1).is_some_and(|name| kept(name)),
-            Some(name) => name.strip_prefix('=').is_some_and(kept),
-            None => false,
-        })
 }
 
 /// The shells and interpreters that `ran` starts, as `timeout 5 bash -c …` does: [`DEEPEST`] at most.
