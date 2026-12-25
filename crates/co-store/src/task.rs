@@ -297,6 +297,8 @@ pub struct Task {
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
     /// Each release its plan names that GitHub showed as published.
     pub published: BTreeSet<ReleaseRef>,
+    /// Each run of the machine's queue its plan names that is over, by its number.
+    pub runs_over: BTreeSet<u64>,
     /// Each linked PR's importances its team lead tagged it with, in order: their review groups join its paths'.
     pub tags: IndexMap<PullRequestRef, Vec<String>>,
     /// Each tagged PR's review groups by importance, as routing.toml gave them at the tag: the turn adds those of the
@@ -513,6 +515,9 @@ impl Task {
             }
             Body::Published(published) => {
                 self.published.insert(published.release.clone());
+            }
+            Body::RunOver(over) => {
+                self.runs_over.insert(over.run);
             }
             Body::PrTagged(tagged) => {
                 let tags = self.tags.entry(tagged.url.clone()).or_default();

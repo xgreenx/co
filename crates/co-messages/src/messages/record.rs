@@ -253,7 +253,8 @@ pub enum Until {
     Settled(PullRequestRef),
     /// This moment.
     Time(At),
-    /// A row of a named task done, a question of a task answered, a release out or a day begun, or that it never comes.
+    /// A row of a named task done, a question of a task answered, a release out, a run of the queue over or a day begun, or
+    /// that it never comes.
     Need(Need),
 }
 
@@ -261,8 +262,8 @@ pub enum Until {
 #[derive(Debug, Error)]
 #[error(
     "{0:?} names nothing a park waits for: give a message (M-0001), a pull request's link, a time \
-         (2026-12-17T18:00:00+00:00), a day (2026-12-31), a row with its task (T-0001 Name), a question (Q-0001) or a \
-         release (release:<owner>/<repo>@<tag>)"
+         (2026-12-17T18:00:00+00:00), a day (2026-12-31), a row with its task (T-0001 Name), a question (Q-0001), a \
+         release (release:<owner>/<repo>@<tag>) or a run (run 128)"
 )]
 pub struct UntilError(String);
 

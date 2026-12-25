@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
+use std::slice;
 
 use co_core::{
     At, CompanyRoles, CompanySession, DEVELOPER, Decision, MANAGER, PullRequestRef, PushRef, Refusal, Refuses, RoleKey,
@@ -291,7 +292,9 @@ impl Company<'_> {
     /// records, in the same write, the settle the task lacks ([`Live::unrecorded_settle`]), so the PR is no one's turn.
     pub fn verdict(&mut self, asked: &Judgment<'_>) -> Result<Task, CompanyError> {
         let covers = Verdict::COVERS;
-        let bad = Verdict::misnamed_covers(asked.checks);
+        let misnamed =
+            |check: &&String| check.starts_with(covers) && Verdict::covers(slice::from_ref(*check)).is_none();
+        let bad: Vec<&str> = asked.checks.iter().filter(misnamed).map(String::as_str).collect();
         if !bad.is_empty() {
             return Err(Refusal::new(format!(
                 "--checks {}: {covers} names one decision id, as {covers}P-0001.",

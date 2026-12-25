@@ -107,6 +107,7 @@ use co_watch::resolved::Resolved;
 use co_watch::ring::RingState;
 use co_watch::rowfree::Rowfree;
 use co_watch::runends::RunEnds;
+use co_watch::runsover::RunsOver;
 use co_watch::runwatch::Runs;
 use co_watch::safeguards::Safeguards;
 use co_watch::selfmerge::Unmerged;
@@ -1271,6 +1272,13 @@ impl Daemon {
         let runs = Queue::home(&self.home).map(Some);
         if let Some(runs) = starts.part("no member is told how its run ended", runs) {
             let staff = Arc::clone(&kept);
+            let over = RunsOver {
+                runs: runs.clone(),
+                store: store.clone(),
+                room: Arc::clone(room),
+                routing: self.config.routing.clone(),
+            };
+            running.start(&duties, over).map_err(started)?;
             let room = Arc::clone(room);
             running.start(&duties, RunEnds { runs, staff, room }).map_err(started)?;
         }
