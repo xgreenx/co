@@ -447,15 +447,14 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     assert!(ran.out.starts_with(&said), "{}", ran.out);
     let plan = case.file("plan.md");
     assert!(plan.contains("| A. the docs | dev-9 | | done |"), "{plan}");
-    let mail = post.mail("dev-9");
-    assert!(mail.iter().any(|(_, text)| text.contains("Did you learn")), "{mail:?}");
+    assert!(ran.out.contains("Did you learn"), "{}", ran.out);
     let again = case.co("dev-9", &["finish", task, "A", "--result", &report], "");
     assert!(
         again.out.starts_with("row A was over already: done, since "),
         "{}",
         again.out
     );
-    assert!(post.mail("dev-9").is_empty());
+    assert!(!again.out.contains("Did you learn"), "{}", again.out);
     let dropped = case.co("dev-9", &["finish", task, "B", "--drop"], "");
     assert_eq!(dropped.code, Some(2), "a row is given up for a reason: {}", dropped.err);
 }

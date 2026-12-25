@@ -250,7 +250,8 @@ fn a_row_that_ends_a_second_time_opens_its_followers_again() {
     }
 }
 
-/// Break: move the record on before the messages are out, and a pass that failed loses the news it had.
+/// With no lead and no manager on the staff the end of `Mark` goes to nobody, so that pass fails.
+/// Break: move the record on before the messages are out, and the lead never hears of `Mark`.
 #[test]
 fn a_pass_that_fails_tells_its_news_at_the_next_with_what_came_in_between() {
     let (one, two) = ("| One | dry-peer | Mark | open |", "| Two | dry-peer | Runs | open |");
@@ -261,21 +262,26 @@ fn a_pass_that_fails_tells_its_news_at_the_next_with_what_came_in_between() {
         two,
     ]);
     assert_eq!(desk.heard(), []);
-    let plan = desk.store.root().join(TASK).join("plan.md");
-    fs::remove_file(&plan).unwrap();
-    fs::create_dir(&plan).unwrap();
+    desk.fire("dry-team-lead");
+    desk.fire("dry-manager");
+    desk.finished("Mark", "docs/mark.md");
+    desk.after(&[
+        "| Mark | dry-developer | | done |",
+        "| Runs | dry-developer | | open |",
+        one,
+        two,
+    ]);
     assert_eq!(desk.pass(&[]), Passed::Failed);
-    fs::remove_dir(&plan).unwrap();
     desk.after(&[
         "| Mark | dry-developer | | done |",
         "| Runs | dry-developer | | done |",
         one,
         two,
     ]);
-    let rows: Vec<bool> = desk
-        .heard()
-        .iter()
-        .map(|(_, _, text)| text.contains("waits for nothing now"))
-        .collect();
-    assert_eq!(rows, [true, true]);
+    desk.hire("local_next", "next-manager", "manager");
+    let heard = desk.heard();
+    let hears = |to: &str, part: &str| heard.iter().any(|(one, _, text)| one == to && text.contains(part));
+    assert!(hears("local_next", "row `Mark` is done"), "{heard:?}");
+    assert!(hears(PEER, "row `Two` waits for nothing now"), "{heard:?}");
+    assert_eq!(desk.messages(), 3, "each is told once");
 }

@@ -549,7 +549,7 @@ impl Company<'_> {
                 Ok(first.and_then(|first| owners.find(|one| one.name == first)))
             }
             How::Done(_) => Err(Refusal::new(format!(
-                "row {} of {} is ended by its owner or the {}: its owner cell reads '{}'.",
+                "row {} of {} is ended by its owner or the {:#}: its owner cell reads '{}'.",
                 row.id(),
                 task.id,
                 called(TEAM_LEAD),
@@ -557,7 +557,7 @@ impl Company<'_> {
             ))
             .into()),
             How::Dropped(_) => Err(Refusal::new(format!(
-                "only the {} or the {} of {} gives a row up; tell them why it should be.",
+                "only the {:#} or the {:#} of {} gives a row up; tell them why it should be.",
                 called(TEAM_LEAD),
                 called(MANAGER),
                 task.id
