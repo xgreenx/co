@@ -144,7 +144,7 @@ fn tidy(text: &str) -> String {
 }
 
 /// The sentences of `label`, without the row's id, its tags and its marks of bold and code. A stop inside parentheses, code
-/// or a word ends none, nor does one that a small letter follows.
+/// or a word ends none, nor does one that a small letter follows or that stands behind the number of a list alone.
 pub(crate) fn sentences(label: &str) -> Vec<String> {
     let own = without_id(label);
     let text = TAG.replace_all(&own, "$1");
@@ -161,7 +161,8 @@ pub(crate) fn sentences(label: &str) -> Vec<String> {
                     .trim_start()
                     .chars()
                     .find(|c| !matches!(c, '*' | '_' | '`' | '"' | '“' | '('));
-                if rest.starts_with(char::is_whitespace) && next.is_some_and(|next| !next.is_lowercase()) {
+                let says = text[from..end].contains(char::is_alphabetic);
+                if says && rest.starts_with(char::is_whitespace) && next.is_some_and(|next| !next.is_lowercase()) {
                     let end = text.len() - rest.len();
                     sentences.push(&text[from..end]);
                     from = end;

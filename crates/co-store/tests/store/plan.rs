@@ -12,6 +12,26 @@ fn row(label: &str, state: &str) -> Row {
     Plan::from(text.as_str()).rows().remove(0)
 }
 
+/// Breaks: end a sentence inside parentheses, code or a word, before a small letter, or at the number of a list; keep the
+/// row's id, its tags or its marks.
+#[test]
+fn a_row_s_text_falls_into_its_sentences() {
+    let sentences = |label| row(label, "open").sentences();
+    assert_eq!(
+        sentences(
+            "Menu. **The page opens** `[build]` (item 4. The list). It shows `a. B` at v0.2. Is it quick? yes! 1. One. 2. Two"
+        ),
+        [
+            "The page opens (item 4. The list).",
+            "It shows a. B at v0.2.",
+            "Is it quick? yes!",
+            "1. One.",
+            "2. Two"
+        ]
+    );
+    assert_eq!(sentences("A. one"), ["one"]);
+}
+
 /// Break: read the first day alone; a case-sensitive `due`; no marks between the two.
 #[test]
 fn a_row_is_due_on_each_day_its_text_names_after_due() {
