@@ -80,7 +80,6 @@ use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
 use co_watch::diskspace::{DiskOf, DiskSpace};
 use co_watch::dockerkeep::{self, DockerHeard, DockerKeep, Keeping};
-use co_watch::drillwatch::DrillWatch;
 use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
 use co_watch::headchecks::HeadChecks;
@@ -1090,7 +1089,6 @@ impl Daemon {
             known: self.known.clone(),
         };
         running.start(&duties, approved).map_err(started)?;
-        running.start(&duties, DrillWatch::of(&self.home)).map_err(started)?;
         let closed = ClosedPlaces {
             main: self.main.clone(),
             home: self.home.clone(),
