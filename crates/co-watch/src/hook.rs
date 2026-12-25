@@ -8,7 +8,7 @@
 mod arrivals;
 mod counts;
 mod delivery;
-mod left;
+pub(crate) mod left;
 mod linked;
 mod listener;
 mod logged;

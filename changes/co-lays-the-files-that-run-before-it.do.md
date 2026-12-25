@@ -1,2 +1,0 @@
-- **`company.toml` names the address of your commits:** `email` under `[owner]`, which git's settings in the clones of `public` give each commit, such as GitHub's `<id>+<login>@users.noreply.github.com`. `co` does not start without it.
-- **The program stands at `bin/co-current`, and `bin/co` runs it.** A company whose program stands at `bin/co` moves it there with its neighbours: `mv bin/co bin/co-current`, `mv bin/co.toml bin/co-current.toml`, and `mv bin/co.acts bin/co-current.acts` where it stands. Then `bin/co-current settings lay`.
