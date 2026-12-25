@@ -230,7 +230,7 @@ fn a_live_note_is_needed_for_its_reader_s_topic_before_its_own() -> Outcome {
 }
 
 /// A member's event brings a note that stands under a topic, and its question finds it still. Breaks: read what its writer
-/// named alone; keep the event that its reader turned down; or take a moment for a note that is over.
+/// named alone; keep the event that its reader turned down, or drop the reason with it; or take a moment for a note that is over.
 #[test]
 fn a_note_takes_the_moment_a_member_gives_it() -> Outcome {
     let mut log = Log::new();
@@ -258,15 +258,17 @@ fn a_note_takes_the_moment_a_member_gives_it() -> Outcome {
     assert_eq!(stands(&log), (None, true));
     log.give(id, why())?;
     assert_eq!(stands(&log), (None, false));
-    log.give(id, NoteMoment::Event(event.clone()))?;
-    assert_eq!(stands(&log), (Some(event.clone()), false));
-    assert!(log.give(id, why()).is_err(), "an event brings it");
-    let turned = Move::Live {
+    let reworded = || Move::Live {
         topic: Some(topic.clone()),
         found: None,
         text: None,
     };
-    log.move_to(id, turned)?;
+    log.move_to(id, reworded())?;
+    assert_eq!(stands(&log), (None, false), "a reworded question leaves the reason");
+    log.give(id, NoteMoment::Event(event.clone()))?;
+    assert_eq!(stands(&log), (Some(event.clone()), false));
+    assert!(log.give(id, why()).is_err(), "an event brings it");
+    log.move_to(id, reworded())?;
     assert_eq!(stands(&log), (None, true), "its reader turned the event down");
 
     let secret = format!("ghp_{}", "a1B2".repeat(9));

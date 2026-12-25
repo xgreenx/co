@@ -477,8 +477,8 @@ impl Notes {
                     standing.found = found.or_else(|| standing.found.take());
                     if let Some(topic) = topic {
                         standing.instead = Some(Needed::Topic(topic));
-                        // Its reader turned down the event that stood.
-                        standing.moment = None;
+                        // Its reader turned down the event that stood; a reason why there is none holds on.
+                        standing.moment.take_if(|moment| matches!(moment, NoteMoment::Event(_)));
                     }
                     if let Some(text) = text {
                         standing.note.form.text = text;
