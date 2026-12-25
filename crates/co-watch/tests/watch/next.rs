@@ -644,6 +644,9 @@ fn an_untold_merge_is_unread_for_its_author_and_its_manager_alone() {
     for key in ["developer", "manager"] {
         assert!(unread(key), "{key}");
     }
+    for key in ["security-auditor", "team-lead"] {
+        assert!(!unread(key), "{key}");
+    }
     let staff = [hired(AT, "local_developer", "dev-1", "developer"), fired(AT, "dev-1")];
     let store = desk.folder.store();
     store
@@ -1052,7 +1055,8 @@ fn a_failed_look_keeps_what_was_told_and_its_time() {
 }
 
 /// A merge state is asked again once its repository had an event, its head moved or GitHub was working it out. Breaks,
-/// each in turn: ask at each look; never ask again; keep the state of another head; keep `Unknown`.
+/// each in turn: ask at each look; never ask again; keep the state of another head, of `Unknown`, or of a request that
+/// GitHub's answer leaves out.
 #[test]
 fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
     let desk = Desk::open();
@@ -1067,6 +1071,15 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
     assert_eq!(times, 1);
     assert_eq!(asked(&clean(), &told, &none).0, 0, "nothing moved");
     assert_eq!(asked(&clean(), &told, &here).0, 1, "an event came");
+    let hidden = FakeGitHub {
+        merge_state: [].into(),
+        ..clean()
+    };
+    let left_out = asked(&hidden, &told, &here).1;
+    assert!(
+        left_out.of(&pull(URL)).expect("the request").merge.is_none(),
+        "GitHub left it out"
+    );
     let mut working = clean();
     if let Some(state) = working.merge_state.get_mut(URL) {
         state.status = MergeStatus::Unknown;

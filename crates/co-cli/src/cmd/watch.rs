@@ -11,17 +11,13 @@ use co_watch::hook::{Deadlines, Listener, PORT, Secret};
 use co_watch::next::{Next, NextRoute, Reads};
 use std::io::Write;
 use std::process::ExitCode;
-use std::time::Duration;
 
-use crate::cmd::msg::Print;
+use crate::cmd::msg::{ANSWER, Print};
 use crate::cmd::update::Job;
 use crate::{Checked, Command, Company, Context};
 
 /// The file the owner writes the App's webhook secret to, in the watcher's folder: mode 600, 64 hex characters.
 const WEBHOOK_SECRET: &str = "github-webhook-secret";
-
-/// How long `co next` waits for the daemon: it folds every task's log and asks GitHub how the caller's PRs stand.
-const NEXT: Duration = Duration::from_secs(50);
 
 /// `next` and `webhook`.
 #[derive(Debug, Subcommand)]
@@ -76,7 +72,7 @@ impl Company<'_> {
     fn next(&self) -> Result<Next, Refusal> {
         let refused = |error: String| Refusal::new(format!("co next: {error}"));
         if self.copy_folder().is_none() {
-            return daemon::ask::<NextRoute>(self.daemon()?, &(), NEXT).map_err(|error| refused(error.to_string()));
+            return daemon::ask::<NextRoute>(self.daemon()?, &(), ANSWER).map_err(|error| refused(error.to_string()));
         }
         let ledger = Ledger::of(&**self.reader()?).map_err(|error| refused(error.to_string()))?;
         let reads = Reads {

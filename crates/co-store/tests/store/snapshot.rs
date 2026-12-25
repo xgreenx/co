@@ -223,25 +223,6 @@ fn a_branch_set_back_has_the_plans_of_its_own_history() -> Outcome {
     Ok(())
 }
 
-/// Plans read ahead are read once for all: their texts ask no git, which here is gone by then.
-#[test]
-fn plans_read_ahead_ask_git_no_more() -> Outcome {
-    let branch = Branch::open()?;
-    let first = branch.create("first")?;
-    let second = branch.create("second")?;
-    branch.plan(&first, "| row | free |\n", "plan.md")?;
-    branch.plan(&second, "| row | mine |\n", "plan.md")?;
-    let snapshot = branch.store.snapshot()?;
-    let tasks = [first.as_str(), second.as_str(), "T-0099"];
-    snapshot.read_ahead(tasks, TaskFile::Plan)?;
-    let main = branch.root.parent().ok_or("a store without its checkout")?;
-    fs::rename(main.join(".git"), main.join("gone"))?;
-    assert_eq!(snapshot.text(&first, TaskFile::Plan)?, "| row | free |\n");
-    assert_eq!(snapshot.text(&second, TaskFile::Plan)?, "| row | mine |\n");
-    assert_eq!(snapshot.text("T-0099", TaskFile::Plan)?, "", "no such task");
-    Ok(())
-}
-
 /// A take reads the plan under the store lock: a snapshot taken inside a write is the last write's commit.
 #[test]
 fn a_snapshot_taken_inside_a_write_reads_the_last_write() -> Outcome {

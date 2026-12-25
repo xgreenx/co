@@ -243,9 +243,12 @@ impl Look<'_> {
         } else {
             self.outside.github.merge_states(&due)
         };
+        // A request the answer leaves out is untold; one of an answer that failed stays as it was.
+        let mut untold: BTreeSet<PullRequestRef> = due.into_iter().collect();
         let mut states = read.unwrap_or_else(|error| {
             tracing::warn!(%error, "co_watch::standings::Look::merges: GitHub did not tell the merge states");
             self.whole = false;
+            untold.clear();
             ByPr::new()
         });
         let judge = Judge {
@@ -256,7 +259,7 @@ impl Look<'_> {
         for (pr, (head, said)) in at_merge {
             let kept = || {
                 let merge = self.last.of(&pr)?.merge.as_ref()?;
-                (merge.head == head).then(|| (merge.state.clone(), merge.read))
+                (merge.head == head && !untold.contains(&pr)).then(|| (merge.state.clone(), merge.read))
             };
             let Some((state, read)) = states.remove(&pr).map(|state| (state, self.now)).or_else(kept) else {
                 continue;
