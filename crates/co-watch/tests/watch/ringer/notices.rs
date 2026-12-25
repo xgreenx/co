@@ -7,7 +7,9 @@ use co_core::At;
 use co_messages::envelope::{COMPACT_WINDOW, HandoverAsk, MessageId, SizedAsk, UnwokenAsk, WOKEN_LIMIT};
 use co_watch::ring::{RETRY, Ran, RingState, Ringer, WakeEnd};
 
-use super::{Bench, CONVERSATION, Doorbell, Machine, NEWER, PEER, Roster, conversation, id, launched_earlier, member};
+use super::{
+    Bench, CONVERSATION, Doorbell, Machine, PEER, Roster, conversation, id, launched_earlier, member, resumed,
+};
 
 /// Another member's session.
 const OTHER: &str = "local_other";
@@ -249,10 +251,8 @@ fn a_second_member_whose_wake_fails_for_the_same_reason_is_not_told_of() {
         sessions: BTreeMap::from([("peer".into(), PEER.into()), ("other".into(), OTHER.into())]),
         ..Roster::default()
     };
-    let machine = Machine::default();
-    machine.left(PEER, CONVERSATION);
-    machine.left(OTHER, NEWER);
-    let bench = Bench::new(staff, machine, Doorbell::default());
+    let bench = Bench::new(staff, Machine::default(), Doorbell::default());
+    bench.starts_from(&resumed(&[PEER, OTHER]));
     let ringer = bench.ringer();
     for name in ["peer", "other"] {
         let failed = WakeEnd::Failed("no claude".into());
