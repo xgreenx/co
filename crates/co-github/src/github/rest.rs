@@ -41,6 +41,12 @@ pub(crate) struct Standing {
     pub(crate) status: Side,
 }
 
+/// How many commits a compare's head has that its base lacks.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Ahead {
+    pub(crate) ahead_by: u64,
+}
+
 /// A compare's `status`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]

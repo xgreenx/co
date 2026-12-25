@@ -16,6 +16,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use co_core::company::Settings;
 use co_core::{At, Clock as _, Refusal, SystemClock};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo as _;
@@ -1099,7 +1100,7 @@ fn a_script_gets_the_files_as_they_were_when_the_run_was_added() {
     assert!(output.contains("as added\ncargo test two words at 1\n"), "{output}");
 }
 
-/// Breaks: name cargo's own path; keep a test's program; keep those of a build that failed; let the clone's earlier ones
+/// Breaks: name cargo's own path; leave out where cargo put it; keep a test's program; keep those of a build that failed; let the clone's earlier ones
 /// stay; let those of a day ago stay.
 #[test]
 fn a_build_keeps_each_program_it_made_until_its_clone_builds_it_again_or_a_day_is_over() {
@@ -1124,6 +1125,8 @@ fn a_build_keeps_each_program_it_made_until_its_clone_builds_it_again_or_a_day_i
     let output = machine.output(first);
     let named = format!("\nbuilt: {}\n", program.display());
     assert!(output.contains(&named), "{output}");
+    let note = fs::read_to_string(Settings::made_note(&program)).expect("the note of its place");
+    assert_eq!(Path::new(&note), target.join("debug/tool"));
     fs::write(target.join("debug/tool"), "another run's").expect("cargo's own copy");
     let started = Command::new(&program).output().expect("it starts");
     assert_eq!(started.stdout, b"first");

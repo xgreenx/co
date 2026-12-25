@@ -68,7 +68,7 @@ use thiserror::Error;
 use crate::about::About;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
-use crate::cmd::plan_row::PlanPart;
+use crate::cmd::plan_row::{PlanPart, PlanRowArgs, PlanStepsArgs};
 use crate::cmd::question::{AskArgs, BlockArgs};
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
@@ -181,7 +181,8 @@ pub enum ForwardArgs {
         new: String,
     },
     /// Write a task's plan.md, discovery.md, threat-model.md or spec.md whole (its manager or team lead), or its intake.md, the
-    /// owner's words (its manager). `co plan row` writes one row of plan.md without the rest.
+    /// owner's words (its manager). `co plan row` writes one row of plan.md without the rest, and `co plan steps` the steps
+    /// in which a row is built.
     #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Plan {
         /// The task.
@@ -362,9 +363,9 @@ impl Command for ForwardArgs {
             }
             ForwardArgs::Finish { row, .. } => Some(About::default().rows(row.first())),
             ForwardArgs::Plan {
-                part: Some(PlanPart::Row(args)),
+                part: Some(PlanPart::Row(PlanRowArgs { row, .. }) | PlanPart::Steps(PlanStepsArgs { row, .. })),
                 ..
-            } => Some(About::default().rows([&args.row.row])),
+            } => Some(About::default().rows([&row.row])),
             _ => None,
         }
     }
@@ -556,10 +557,17 @@ impl Command for ForwardArgs {
                 split_file,
                 part,
             } => {
-                if let Some(PlanPart::Row(row)) = part {
-                    let (id, planned) = row.write(&mut co)?;
-                    place.tell_planned(out, store, &id, &[planned])?;
-                    return Ok(ExitCode::SUCCESS);
+                match part {
+                    Some(PlanPart::Row(row)) => {
+                        let (id, planned) = row.write(&mut co)?;
+                        place.tell_planned(out, store, &id, &[planned])?;
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    Some(PlanPart::Steps(steps)) => {
+                        out.print(steps.told(&mut co)?)?;
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    None => {}
                 }
                 let (Some(id), Some(file)) = (id, file) else {
                     return Err(Refusal::new("name the task and the file"));

@@ -13,6 +13,9 @@ use crate::github::login::Login;
 use crate::github::reader::Calls;
 use crate::github::rest::BaseName;
 
+/// GitHub Actions, among the apps that run checks.
+const ACTIONS: u64 = 15368;
+
 /// What GitHub records of a pull request's head.
 #[derive(Clone, Debug)]
 pub struct HeadRecord {
@@ -99,21 +102,52 @@ pub enum Unproven {
         /// The commit.
         after: Sha,
     },
-    /// No rule of its base requires a check.
-    #[error("the rules of its base require no check")]
+    /// No rule of its base requires a check, and the company names none.
+    #[error("the rules of its base require no check, and `[act.passed_checks]` names none")]
     NoCheck,
     /// A rule takes this check from any app.
     #[error("the rules of its base take the check {0:?} from any app")]
     AnyApp(String),
-    /// This check hasn't passed as the rule asks.
-    #[error("the check {0:?} hasn't passed there from the app that the rules name")]
-    Unpassed(String),
+    /// A check that a rule requires hasn't passed from the rule's app.
+    #[error("the check {name:?} hasn't passed there from the app that the rules name: {found}")]
+    Unpassed {
+        /// Its name.
+        name: String,
+        /// What its app did there.
+        found: Found,
+    },
+    /// One that the company names hasn't passed.
+    #[error(
+        "the check {name:?}, which `[act.passed_checks]` names, hasn't passed there from GitHub Actions: {found}. If \
+         the job has a new name, that row needs it"
+    )]
+    NamedUnpassed {
+        /// Its name.
+        name: String,
+        /// What GitHub Actions did there.
+        found: Found,
+    },
+}
+
+/// What an app did with a check that hasn't passed.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum Found {
+    /// No run of it.
+    #[error("it didn't run")]
+    None,
+    /// A run without an end.
+    #[error("it still runs")]
+    Running,
+    /// A run that ended otherwise.
+    #[error("it ended as {0}")]
+    Ended(Conclusion),
 }
 
 impl HeadRecord {
     /// Whether the record bears out that `head` is the newest commit, that the company's own accounts alone pushed the
-    /// branch from its making on, and that each required check passed there, from the app that its rule names.
-    pub fn proves(&self, head: &Sha) -> Result<(), Unproven> {
+    /// branch from its making on, that each required check passed there, from the app that its rule names, and each that
+    /// the company `named`, from GitHub Actions.
+    pub fn proves(&self, head: &Sha, named: &[String]) -> Result<(), Unproven> {
         if self.head != *head {
             return Err(Unproven::Moved(self.head.clone()));
         }
@@ -124,7 +158,7 @@ impl HeadRecord {
             return Err(Unproven::ByItself);
         }
         self.pushed()?;
-        self.checked()
+        self.checked(named)
     }
 
     /// Each push begins where the one before it ended, back to the branch's making.
@@ -147,25 +181,43 @@ impl HeadRecord {
         Err(Unproven::Unrecorded(ends.clone()))
     }
 
-    fn checked(&self) -> Result<(), Unproven> {
-        if self.required.is_empty() {
+    fn checked(&self, named: &[String]) -> Result<(), Unproven> {
+        if self.required.is_empty() && named.is_empty() {
             return Err(Unproven::NoCheck);
         }
-        for RequiredRun { name, app } in &self.required {
-            if app.is_none() {
-                return Err(Unproven::AnyApp(name.clone()));
+        let success = |how: &Conclusion| *how == Conclusion::Success;
+        for name in named {
+            if let Some(found) = self.unpassed(name, ACTIONS, success) {
+                let name = name.clone();
+                return Err(Unproven::NamedUnpassed { name, found });
             }
-            let mut runs = self
-                .runs
-                .iter()
-                .filter(|run| run.name == *name && run.app == *app)
-                .peekable();
-            let ran = runs.peek().is_some();
-            if !ran || !runs.all(|run| run.conclusion == Some(Conclusion::Success)) {
-                return Err(Unproven::Unpassed(name.clone()));
+        }
+        for RequiredRun { name, app } in &self.required {
+            let app = app.ok_or_else(|| Unproven::AnyApp(name.clone()))?;
+            // GitHub takes a skipped one for passed. So does this look where the company named what may not be skipped.
+            let skipped = |how: &Conclusion| !named.is_empty() && *how == Conclusion::Skipped;
+            if let Some(found) = self.unpassed(name, app, |how| success(how) || skipped(how)) {
+                let name = name.clone();
+                return Err(Unproven::Unpassed { name, found });
             }
         }
         Ok(())
+    }
+
+    /// What `app` did here with the check `name`, unless it ran and each of its runs ended as `passed` takes it.
+    fn unpassed(&self, name: &str, app: u64, passed: impl Fn(&Conclusion) -> bool) -> Option<Found> {
+        let mut runs = self
+            .runs
+            .iter()
+            .filter(|run| run.name == name && run.app == Some(app))
+            .peekable();
+        if runs.peek().is_none() {
+            return Some(Found::None);
+        }
+        runs.find_map(|run| match &run.conclusion {
+            None => Some(Found::Running),
+            Some(how) => (!passed(how)).then(|| Found::Ended(how.clone())),
+        })
     }
 }
 

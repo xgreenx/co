@@ -966,6 +966,7 @@ impl Daemon {
                 OwnChecks {
                     tests,
                     costs: Box::new(OwnCosts),
+                    github: self.github(),
                 },
             );
             let checks = checks.hearing(docker);

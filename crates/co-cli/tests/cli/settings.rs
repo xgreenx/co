@@ -9,6 +9,7 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use co_core::company::Settings;
 use co_core::daemon::{Stamp, StoreId};
 use co_core::{Acts, Build, Home};
 use co_fixtures::Program as _;
@@ -817,6 +818,22 @@ fn a_program_without_settings_says_what_is_missing_and_what_comes_next() -> Outc
             assert!(ran.status.success() && !ran.stdout.is_empty(), "{asked}");
         }
     }
+    Ok(())
+}
+
+/// A build's program that was copied serves the sample as it does where cargo put it. Break: ask only where it lies; or
+/// believe a note that names another build's folder.
+#[test]
+fn a_copy_of_a_build_s_program_serves_the_sample_by_the_note_of_its_place() -> Outcome {
+    let installed = Installed::named("samples")?;
+    let note = Settings::made_note(&installed.program()?);
+
+    fs::write(&note, env!("CARGO_BIN_EXE_co"))?;
+    let ran = installed.hooks()?;
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+
+    fs::write(&note, "/another/target/debug/co")?;
+    assert!(installed.refusal()?.contains("no settings yet"));
     Ok(())
 }
 
