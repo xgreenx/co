@@ -1099,6 +1099,55 @@ fn a_script_gets_the_files_as_they_were_when_the_run_was_added() {
     assert!(output.contains("as added\ncargo test two words at 1\n"), "{output}");
 }
 
+/// Breaks: name cargo's own path; keep a test's program; keep those of a build that failed; let the clone's earlier ones
+/// stay; let those of a day ago stay.
+#[test]
+fn a_build_keeps_each_program_it_made_until_its_clone_builds_it_again_or_a_day_is_over() {
+    let machine = Machine::new();
+    let (clone, target) = (machine.clone(), machine.path("target"));
+    fs::create_dir(clone.join("src")).expect("a folder");
+    let package = "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
+    fs::write(clone.join("Cargo.toml"), package).expect("a package");
+    let build = |says: &str, how: State| {
+        fs::write(clone.join("src/main.rs"), says).expect("its source");
+        let what = machine.what(&["cargo", "build", "--all-targets"]);
+        let run = machine.add_with(what, &[("CARGO_TARGET_DIR", &target)]);
+        assert_eq!(machine.ended(run), how, "{}", machine.output(run));
+        run
+    };
+    let says = |word: &str| format!("fn main() {{ print!(\"{word}\") }}");
+    let passed = State::Ended(End::Passed);
+    let programs = |run| machine.runs.programs(run).expect("a folder");
+
+    let first = build(&says("first"), passed.clone());
+    let [program] = programs(first).try_into().expect("the tool alone");
+    let output = machine.output(first);
+    let named = format!("\nbuilt: {}\n", program.display());
+    assert!(output.contains(&named), "{output}");
+    fs::write(target.join("debug/tool"), "another run's").expect("cargo's own copy");
+    let started = Command::new(&program).output().expect("it starts");
+    assert_eq!(started.stdout, b"first");
+
+    let second = build(&says("second"), passed.clone());
+    assert!(programs(first).is_empty());
+    let failed = build("fn main() {", State::Ended(End::Failed(Some(101))));
+    assert!(programs(failed).is_empty());
+    assert_eq!(programs(second).len(), 1);
+
+    let mut entry = machine.runs.one(second).expect("the run").entry;
+    entry.what.clone = PathBuf::from("/elsewhere");
+    let file = machine.path(&format!("runs/{second}.json"));
+    let write = |entry: &Entry| fs::write(&file, serde_json::to_string(entry).expect("a document")).expect("its file");
+    write(&entry);
+    build(&says("third"), passed.clone());
+    assert_eq!(programs(second).len(), 1, "another clone's");
+    let ended = Timestamp::from(entry.ended.expect("its end"));
+    entry.ended = Some((ended - SignedDuration::from_hours(25)).into());
+    write(&entry);
+    build(&says("fourth"), passed);
+    assert!(programs(second).is_empty());
+}
+
 /// Break: name every run whose turn has come running.
 #[test]
 fn a_run_whose_script_waits_for_its_own_lock_is_not_called_running() {

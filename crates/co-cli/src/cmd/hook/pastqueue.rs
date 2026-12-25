@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::pattern;
-use co_run::Lanes;
+use co_run::{Lanes, ProgramRun};
 use co_usage::shell::{Heredoc, Ran, Script};
 use regex::Regex;
 
@@ -430,15 +430,26 @@ impl Display for PastQueue {
                  step that builds nothing runs by its own command, as `cargo fmt` does."
             );
         }
-        f.write_str("Builds and tests go through the queue here. In the same folder: `")?;
+        let run = ProgramRun::of(&self.command);
+        f.write_str(match run {
+            Some(_) => "`cargo run` builds past the queue. Build the program there, in the same folder: `",
+            None => "Builds and tests go through the queue here. In the same folder: `",
+        })?;
         for set in &self.set {
             // Quoted as a whole it would be a program's name.
             let (name, value) = set.split_once('=').unwrap_or((set, ""));
             write!(f, "{name}={} ", shlex::try_quote(value).unwrap_or_default())?;
         }
         f.write_str("co run add --task <task> -- ")?;
-        f.write_str(&shlex::try_join(self.command.iter().map(String::as_str)).unwrap_or_default())?;
-        f.write_str("`. It tells you when the run has ended.")?;
+        let queued = run.as_ref().map_or(&self.command, |run| &run.build);
+        f.write_str(&shlex::try_join(queued.iter().map(String::as_str)).unwrap_or_default())?;
+        f.write_str(match run {
+            Some(_) => "`. The message of its end names the program's path: start that yourself, as often as you like.",
+            None => "`. It tells you when the run has ended.",
+        })?;
+        if run.is_none() && queued.starts_with(&["cargo".to_owned(), "build".to_owned()]) {
+            f.write_str(" Where you need no program, `cargo check` there is quicker.")?;
+        }
         if !self.set.is_empty() {
             f.write_str(" A variable reaches a run on this machine alone, not one that goes to another.")?;
         }
