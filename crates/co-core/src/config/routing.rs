@@ -4,8 +4,10 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use indexmap::{IndexMap, IndexSet};
+use jiff::Timestamp;
 use serde::Deserialize;
 
+use crate::at::At;
 use crate::company::OWNER_WORD;
 use crate::event::RouteName;
 use crate::globs::Globs;
@@ -89,6 +91,15 @@ pub struct Routing {
     pub ask_waits: bool,
     /// Whom `co` names the next piece of work as a turn ends.
     pub next_piece: ForWhom,
+    /// From when a row that names a member is open to the others of its role; never where nothing says it.
+    pub named_rows_free: Option<At>,
+}
+
+impl Routing {
+    /// Whether at `now` a row that names a member who has not begun it is open to the others of its role.
+    pub fn frees_named_rows(&self, now: Timestamp) -> bool {
+        self.named_rows_free.is_some_and(|from| Timestamp::from(from) <= now)
+    }
 }
 
 /// The members that a rule is on for: a list of names or `all`.
@@ -207,6 +218,7 @@ pub(crate) struct RoutingFile {
     /// For nobody where the file does not hold it.
     #[serde(default)]
     next_piece: ForWhom,
+    named_rows_free: Option<At>,
     triage: Triage,
     review: Review,
     escalation: Escalation,
@@ -273,6 +285,7 @@ impl TryFrom<RoutingFile> for Routing {
             topic: raw.escalation.topic,
             ask_waits: raw.ask_waits,
             next_piece: raw.next_piece,
+            named_rows_free: raw.named_rows_free,
         })
     }
 }
