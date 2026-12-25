@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use co_cli::cmd::ledger::decision::{
-    Added, DecisionAdd, DecisionEnd, DecisionFix, DecisionList, DecisionShow, DecisionSort, ReachFlags, Recorded,
-    Replaces,
+    Added, DecisionAdd, DecisionEnd, DecisionFix, DecisionList, DecisionShow, DecisionSort, DecisionWork, ReachFlags,
+    Recorded, Replaces,
 };
 use co_cli::cmd::ledger::{NeedsArgs, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove};
 use co_cli::cmd::msg::BodyFile;
@@ -418,6 +418,69 @@ fn a_decision_reaches_what_its_features_add_and_nothing_unknown() -> Outcome {
     };
     desk.recorded("manager", standing)?;
     desk.recorded("manager", rows(own, "Fileview")?)?;
+    Ok(())
+}
+
+/// A task's features: `Talk`, which an open row builds, and `Files`, which none builds.
+const SPEC: &str = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. |  |\n\
+                    | Files | Pictures open in it. |  |\n";
+const PLAN: &str = "| task | owner | feature | state |\n|---|---|---|---|\n| Room | dev-1 | Talk | open |\n";
+
+impl Desk {
+    /// [`decision`] on the feature `name` of the task, whose features are [`SPEC`] and rows [`PLAN`].
+    fn touching(&self, name: &str) -> Result<DecisionAdd, Box<dyn Error>> {
+        let own = self.folder.root().join(&self.task);
+        fs::write(own.join("spec.md"), SPEC)?;
+        fs::write(own.join("plan.md"), PLAN)?;
+        Ok(DecisionAdd {
+            feature: Some(format!("{}/{name}", self.task).parse()?),
+            ..decision("Talk about the pictures")
+        })
+    }
+}
+
+/// Breaks: print no line for a feature that no open row builds, in `add` or in `work`; or print one for a feature an
+/// open row builds.
+#[test]
+fn a_decision_on_a_feature_no_row_builds_says_so() -> Outcome {
+    let desk = Desk::open();
+    let built = desk.recorded("manager", desk.touching("Talk")?)?;
+    assert!(!built.to_string().contains("no open row builds"), "{built}");
+
+    let recorded = desk.recorded("manager", desk.touching("Files")?)?;
+    let id = recorded.decision.id;
+    let line = format!(
+        "`{}/Files`: no open row builds it. `co decision work {id} --features <file>` gives it one.\n",
+        desk.task
+    );
+    assert!(recorded.to_string().ends_with(&line), "{recorded}");
+
+    let work = DecisionWork {
+        id: built.decision.id,
+        feature: Some(format!("{}/Files", desk.task).parse()?),
+        features: None,
+    };
+    let worked = desk.by("manager", |pen| work.run(pen, || MAIN.parse()))?;
+    let line = line.replace(&id.to_string(), &built.decision.id.to_string());
+    assert_eq!(worked.to_string(), format!("{}: recorded\n{line}", built.decision.id));
+    Ok(())
+}
+
+/// Breaks: tell nobody of a decision that asks for nothing to be built, or tell the lead of one with no task.
+#[test]
+fn a_decision_that_asks_for_nothing_goes_to_its_tasks_lead() -> Outcome {
+    let desk = Desk::open();
+    let none = DecisionAdd {
+        task: Some(desk.task.parse()?),
+        reach: reach("task", Some("all"), "task"),
+        ..decision("Be brief")
+    };
+    let recorded = desk.recorded("manager", none)?;
+    assert_eq!(recorded.lead.as_deref(), Some("local_team-lead"));
+    let wider = desk.recorded("manager", decision("Be briefer"))?;
+    assert_eq!(wider.lead, None);
+    let some = desk.recorded("manager", desk.touching("Talk")?)?;
+    assert_eq!(some.lead, None);
     Ok(())
 }
 

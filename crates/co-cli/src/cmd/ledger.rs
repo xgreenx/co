@@ -196,11 +196,19 @@ impl Command for LedgerArgs {
                         Err(error) => format!("not woken: {member}: {error}\n"),
                     });
                 }
+                if let Some(lead) = recorded.lead.as_ref().filter(|_| company.copy_folder().is_none()) {
+                    printed.push_str(&match recorded.tell_lead(lead, company) {
+                        Ok(sent) => format!("told: {sent}\n"),
+                        Err(error) => {
+                            format!("the task's lead is not told that it asks for nothing to be built: {error}\n")
+                        }
+                    });
+                }
                 printed
             }
             LedgerArgs::Decision(DecisionCommand::Work(work)) => {
                 let worked = work.run(&writes()?, || company.new_pin())?;
-                format!("{}: recorded\n{}", worked.id, built(worked.planned.as_ref())?)
+                format!("{worked}{}", built(worked.planned.as_ref())?)
             }
             LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,
