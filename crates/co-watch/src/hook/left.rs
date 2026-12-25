@@ -87,17 +87,16 @@ impl Reviewed {
         config: &Config,
         files: &F,
         carry: &mut C,
-    ) -> Result<Left, MissingError>
-    where
-        MissingError: From<C::Error>,
-    {
+    ) -> Result<Left, MissingError<C::Error>> {
         let own = OwnChecks {
             config,
             files,
             allowed: self.own,
         };
         let mut turns = self.task.turns(carry);
-        let ballots = turns.ballots(&(&self.pr).into(), Some(head), None)?;
+        let ballots = turns
+            .ballots(&(&self.pr).into(), Some(head), None)
+            .map_err(MissingError::Carry)?;
         let against = ballots
             .iter()
             .filter(|(_, verdict)| verdict.decision != Decision::Approve);

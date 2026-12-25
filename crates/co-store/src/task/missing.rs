@@ -1,26 +1,30 @@
 //! The reviews a pull request still needs, counted one way for its merge and for the notice of approved
 //! requests.
 
+use std::error::Error;
 use std::iter;
 
 use co_core::{Config, Decision, Group, MergeTable, PullRequestRef, Sha};
 use co_github::{CarryError, FileDiff, GitHub, GitHubError};
-use thiserror::Error;
+use thiserror::Error as Thrown;
 
 use super::{Carries, Cast, Task, Turns};
 
 /// Why it is not known which reviews a pull request lacks.
-#[derive(Debug, Error)]
-pub enum MissingError {
-    /// GitHub did not tell which earlier verdicts count.
+#[derive(Debug, Thrown)]
+pub enum MissingError<E: Error + 'static = CarryError> {
+    /// The carry did not tell which earlier verdicts count.
     #[error(transparent)]
-    Carry(#[from] CarryError),
-    /// What was kept of GitHub does not tell it yet.
-    #[error("it is not read from GitHub yet")]
-    Untold,
+    Carry(E),
     /// GitHub did not tell the files.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+}
+
+impl From<CarryError> for MissingError {
+    fn from(error: CarryError) -> MissingError {
+        MissingError::Carry(error)
+    }
 }
 
 /// What tells the files a pull request changes: GitHub, or what was kept of it.
@@ -86,10 +90,7 @@ impl<F: ChangedPaths> OwnChecks<'_, F> {
     }
 }
 
-impl<C: Carries + ?Sized> Turns<'_, '_, C>
-where
-    MissingError: From<C::Error>,
-{
+impl<C: Carries + ?Sized> Turns<'_, '_, C> {
     /// The review groups `pr` needs that no approve counted at `sha` meets: those recorded there, else those recorded
     /// where the last approve counted there was given, since a merge of the base records none. None while no approve
     /// counts there or none names a group. Where `own` allows it, the author's approve meets the groups every PR
@@ -99,11 +100,11 @@ where
         pr: &PullRequestRef,
         sha: &Sha,
         own: &OwnChecks<'_, F>,
-    ) -> Result<Option<Vec<Group>>, MissingError> {
+    ) -> Result<Option<Vec<Group>>, MissingError<C::Error>> {
         let subject = pr.into();
         let task = self.task;
         let thread = task.thread(&subject);
-        let ballots = self.ballots(&subject, Some(sha), None)?;
+        let ballots = self.ballots(&subject, Some(sha), None).map_err(MissingError::Carry)?;
         let approves = || {
             let ballots = ballots.iter().rev();
             ballots.filter(|(_, verdict)| verdict.decision == Decision::Approve)
@@ -113,7 +114,8 @@ where
             .map(|sha| task.required_at(&subject, &thread, sha))
             .find(|required| !required.is_empty());
         let Some(required) = required else { return Ok(None) };
-        let reviews = Cast(self.reviews(pr, Some(sha))?.into_values().collect());
+        let reviews = self.reviews(pr, Some(sha)).map_err(MissingError::Carry)?;
+        let reviews = Cast(reviews.into_values().collect());
         let mut missing = reviews.unmet(&required, &[]);
         let author = task.self_reviewer(pr);
         let stands = own.allowed && approves().any(|((member, _), _)| Some(*member) == author);

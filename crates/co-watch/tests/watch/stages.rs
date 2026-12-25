@@ -212,11 +212,13 @@ fn a_merge_of_the_program_waits_for_its_version() {
 /// says why; the others stand. Breaks: answer before a look; leave such a row out without a word.
 #[test]
 fn a_row_nobody_told_of_is_left_out() {
-    let epic = Epic::open();
-    let refused = epic.unread(github()).serve(Ask::default()).expect_err("no look yet");
+    let refused = Epic::open()
+        .unread(github())
+        .serve(Ask::default())
+        .expect_err("no look yet");
     assert!(refused.to_string().contains("still being read"), "{refused}");
 
-    let stages = epic.reads(FakeGitHub::default()).serve(Ask::default());
+    let stages = Epic::open().reads(FakeGitHub::default()).serve(Ask::default());
     let stages = stages.expect("the store reads");
     assert_eq!(stage(&stages, "Oven"), None);
     assert_eq!(stage(&stages, "Door"), Some(Stage::NotStarted));
@@ -257,7 +259,7 @@ fn an_ask_reads_nothing_of_github() {
 fn an_answer_says_how_old_it_is() {
     let stages = Epic::open().reads(github()).serve(Ask::default());
     let stages = stages.expect("the store reads");
-    let read: Timestamp = stages.at.clone().into();
+    let read: Timestamp = stages.at.into();
     assert_eq!(stages.old(read + Duration::from_secs(59)), None);
     let old = stages.old(read + Duration::from_secs(180)).expect("its age");
     assert_eq!(old, "as GitHub stood 3 min ago");

@@ -20,13 +20,13 @@ use co_store::order::Subtask;
 use co_store::raised::TellsQuestions as _;
 use co_store::steps::{RowSteps, Steps};
 use co_store::store::{ReadStore, StoreError};
-use co_store::task::{ChangedPaths, MissingError, Task, TaskFile, Tasks as _};
+use co_store::task::{ChangedPaths, Task, TaskFile, Tasks as _};
 use co_store::{Lacks, Next, Requested, Row, RowRequest, Stage, Stood, Waits};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::hook::left::{Left, Reviewed};
-use crate::standings::{OpenRequests, Told as Kept, Untold};
+use crate::standings::{OpenRequests, Told as Kept};
 
 /// How long a merge that GitHub did not tell of waits to be asked for again.
 const PERIOD: Duration = Duration::from_secs(5 * 60);
@@ -188,12 +188,6 @@ pub struct StageReads<G> {
     pub held: Mutex<HashMap<PullRequestRef, bool>>,
     /// The clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
-}
-
-impl From<Untold> for MissingError {
-    fn from(_: Untold) -> MissingError {
-        MissingError::Untold
-    }
 }
 
 /// The files of a request while nobody keeps them.
