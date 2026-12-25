@@ -19,31 +19,30 @@ impl Plain for Critical {
                 "Our settings have a mistake, so every merge asks you until it is mended.".to_owned()
             }
             Critical::Task(task) => format!("{task} asks you about every pull request."),
-            // The words written for a path say more than its rule.
-            Critical::Path {
-                path,
-                reason: Some(reason),
-                ..
-            } => format!("It changes {path}: {reason}"),
-            Critical::Path {
-                path,
-                why,
-                reason: None,
-            } => match why {
-                HeldBy::Never => format!("It changes {path}, which always needs your yes."),
-                HeldBy::Unnamed => format!("It changes {path}. Changes there merge only with your yes."),
-                HeldBy::Guard => {
-                    format!("It changes which checks run or who has to review ({path}). Only you may allow that.")
-                }
-                HeldBy::Asked { role, check } => format!(
-                    "It changes {path}. No {} has said that this is {}, so it needs your yes.",
-                    role.replace('-', " "),
-                    check.replace('-', " ")
-                ),
-                HeldBy::Marked | HeldBy::Lines => {
-                    format!("It changes a line of {path} that needs your yes, or GitHub doesn't show us every line.")
-                }
-            },
+            Critical::Path { path, why, reason } => {
+                let what = reason.as_ref().map(|reason| format!(": {reason}")).unwrap_or_default();
+                format!("It changes {path}{what}. {}", why.plain())
+            }
+        }
+    }
+}
+
+impl Plain for HeldBy {
+    fn plain(&self) -> String {
+        match self {
+            HeldBy::Never => "That always needs your yes.".to_owned(),
+            HeldBy::Unnamed => "Changes there merge only with your yes.".to_owned(),
+            HeldBy::Guard => {
+                "That decides which checks run or who has to review, and only you may allow it.".to_owned()
+            }
+            HeldBy::Asked { role, check } => format!(
+                "No {} has said that this is {}, so it needs your yes.",
+                role.replace('-', " "),
+                check.replace('-', " ")
+            ),
+            HeldBy::Marked | HeldBy::Lines => {
+                "A line of it needs your yes, or GitHub doesn't show us every line.".to_owned()
+            }
         }
     }
 }

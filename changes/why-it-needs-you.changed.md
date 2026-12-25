@@ -1,1 +1,1 @@
-- **Why a merge waits for the owner is said without a key of the settings:** "It changes src/pay.rs, which always needs your yes." Members still read the rule that holds it. The item no longer says one thing twice.
+- **Why a merge waits for the owner is said without a key of the settings:** "It changes src/pay.rs: it moves money. That always needs your yes." Members still read the rule that holds it. The item no longer says one thing twice.
