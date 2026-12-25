@@ -39,6 +39,7 @@ use co_review::decided::WholeTask;
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::finish::{Finish, How, Proof};
+use co_review::hand_on::HandOn;
 use co_review::holds::Holds;
 use co_review::leave::{HowFar, Leaving};
 use co_review::link::{Link, LinkedFrom, Linking};
@@ -743,6 +744,13 @@ impl fmt::Display for BeforeCode<'_> {
             writeln!(f, "Open question: {}", question.what)?;
         }
         write!(f, "{}", self.decided)?;
+        if self.routing.asks_split {
+            write!(
+                f,
+                "{}",
+                HandOn::of(task, self.row).map(|on| on.to_string()).unwrap_or_default()
+            )?;
+        }
         writeln!(
             f,
             "Ask whoever the row needs before code; {OWNER}'s questions go through the {}.",
