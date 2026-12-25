@@ -420,6 +420,8 @@ pub(crate) enum Ended {
     },
     /// Nothing was started, or GitHub said no, and why.
     Refused(String),
+    /// GitHub didn't take it as it stands now, and why: that can pass.
+    HeldBack(String),
     /// Nobody can tell from its end alone, and why.
     Open(String),
 }

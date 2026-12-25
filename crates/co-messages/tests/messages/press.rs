@@ -738,6 +738,26 @@ fn a_press_that_waits_ends_after_seven_days_by_a_stop_of_all_work_and_with_its_s
     assert_eq!(page.started().len(), 1);
 }
 
+/// Breaks, each in turn: look at the item only before the start, or only while the way is closed, and one of the two
+/// merges with no card that says so.
+#[test]
+fn a_press_that_waits_ends_with_its_item() {
+    for back in [Some(held_back(WaitsOn::Conflict, None)), None] {
+        let page = Page::with(merge(false), vec![waits(WaitsOn::Conflict)]);
+        page.press();
+        let off = AwaitedDone {
+            n: 1,
+            at: Noon.now().into(),
+            ending: Ending::Removed(BOSS.to_owned()),
+        };
+        page.pressing.room.add(vec![Record::AwaitedDone(off)]).expect("a log");
+        page.shows(back, vec![done()], vec![not_done("It is open.")]);
+        page.pressing.read_again(signed_in);
+        assert_eq!(page.pressing.room.read(|mailroom| mailroom.open_presses().count()), 0);
+        assert_eq!(page.started().len(), 1);
+    }
+}
+
 /// Break: leave the press open once the approval is read as done, and its item takes no press until more news comes.
 #[test]
 fn a_stop_after_the_approval_leaves_the_merge_to_the_next_press() {

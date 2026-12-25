@@ -90,6 +90,9 @@ impl Pressing {
         }
         let back = self.acting.waits(&waiting.step.act, &waiting.step.before);
         if let Some(back) = back.as_ref().filter(|back| !back.may_pass(waiting.tried.as_ref())) {
+            if let Err(why) = self.room.read(|mailroom| Self::stays(mailroom, &waiting.item)) {
+                return self.tell(n, not_done(&why.to_string()));
+            }
             self.waiting.put(waiting);
             let last = press.seen.as_ref().map(|read| &read.seen);
             if !matches!(last, Some(Seen::Waits { on, .. }) if *on == back.on) {
@@ -126,6 +129,7 @@ impl Pressing {
             if !mailroom.press(n).is_some_and(PressedAct::waits) {
                 return Err(NotPressed::Already(n));
             }
+            Self::stays(mailroom, &item)?;
             let pressed = Pressed {
                 n,
                 at,
