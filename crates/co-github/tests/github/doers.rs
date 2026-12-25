@@ -8,7 +8,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, OWNER_LOGIN};
-use co_core::{Approvals, At, Build, Config, Doer, Repo};
+use co_core::{Approvals, At, Build, Config, Doer, Repo, Sha};
 use co_fixtures::Program;
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::github::{Answer, ScriptedGh};
@@ -201,8 +201,13 @@ fn passed() -> Answer {
 
 /// The pull request's reviews: one approval, GitHub's number `id`, at `head` by `by`.
 fn approved(id: u64, head: &str, by: &str) -> Answer {
+    signed(id, head, by, "")
+}
+
+/// The same with the text `body`.
+fn signed(id: u64, head: &str, by: &str, body: &str) -> Answer {
     Answer::ok(format!(
-        r#"[{{"id":{id},"user":{{"login":"{by}","type":"User"}},"commit_id":"{head}","state":"APPROVED","body":"",
+        r#"[{{"id":{id},"user":{{"login":"{by}","type":"User"}},"commit_id":"{head}","state":"APPROVED","body":"{body}",
             "submitted_at":"2026-12-03T08:00:05Z","author_association":"MEMBER"}}]"#
     ))
 }
@@ -729,6 +734,73 @@ fn an_approval_github_keeps_is_told() {
     let script = ScriptedGh::new(&[approved(41, HEAD, &OWNER_LOGIN), refused]);
     let company = Company::new(script.gh());
     assert!(company.doers().withdraw(&approve(), &before(&OWNER_LOGIN)).is_err());
+}
+
+/// Breaks, each in turn: ask GitHub where no lock's file stands; take the lock no notice of; look at no state of the
+/// pull request; take back whatever the owner's account approved, or at the newest commit alone.
+#[test]
+fn an_approval_that_a_dead_run_left_is_taken_back() {
+    let pr = PR.parse().expect("a pull request");
+    let left = |head: &str| {
+        signed(
+            41,
+            head,
+            &OWNER_LOGIN,
+            &format!("Approved at {head} by the company agent."),
+        )
+    };
+
+    let script = ScriptedGh::new(&[Answer::failed("asked")]);
+    let company = Company::new(script.gh());
+    assert_eq!(company.doers().take_back_left(&pr).expect("nobody approved it"), []);
+
+    // The branch moved on since: GitHub shows the approval at the commit it was given for.
+    for head in [HEAD, OTHER] {
+        let script = ScriptedGh::new(&[left(head), left(head), open(), Answer::ok("{}")]);
+        let company = Company::new(script.gh());
+        drop(company.doers().reserve(&pr).expect("it is free"));
+        let taken = company.doers().take_back_left(&pr).expect("it is taken back");
+        assert_eq!(taken, [head.parse::<Sha>().expect("a commit")]);
+        let call = "api -X PUT repos/acme/site/pulls/12/reviews/41/dismissals --input -";
+        assert_eq!(script.calls()[3].join(" "), call);
+        assert_eq!(script.writes(), 1);
+    }
+
+    let untouched = |answers: &[Answer], held: bool| {
+        let script = ScriptedGh::new(answers);
+        let company = Company::new(script.gh());
+        let doers = company.doers();
+        let lock = doers.reserve(&pr).expect("it is free");
+        let lock = held.then_some(lock);
+        assert_eq!(doers.take_back_left(&pr).expect("nothing is left"), []);
+        assert_eq!(script.writes(), 0);
+        drop(lock);
+    };
+    let ours = left(HEAD);
+    untouched(&[ours.clone(), ours.clone(), open()], true);
+    untouched(&[ours.clone(), ours, pull(HEAD, "main", Some("ada"))], false);
+    for other in [
+        approved(41, HEAD, &OWNER_LOGIN),
+        signed(41, HEAD, "bea", &format!("Approved at {HEAD} by the company agent.")),
+        signed(
+            41,
+            HEAD,
+            &OWNER_LOGIN,
+            &format!("Approved at {HEAD} by the company agent. And I."),
+        ),
+    ] {
+        untouched(&[other.clone(), other, open()], false);
+    }
+
+    let script = ScriptedGh::new(&[
+        left(HEAD),
+        left(HEAD),
+        open(),
+        Answer::failed("gh: Bad Gateway (HTTP 502)"),
+    ]);
+    let company = Company::new(script.gh());
+    drop(company.doers().reserve(&pr).expect("it is free"));
+    assert!(company.doers().take_back_left(&pr).is_err());
 }
 
 /// Break: name the lock by the page, and the approval's own start finds it held.

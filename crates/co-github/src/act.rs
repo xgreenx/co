@@ -541,4 +541,10 @@ pub trait Acting {
             act.page()
         )))
     }
+
+    /// Takes back each approval of the company's from the owner's account that still stands on the open `pr` while no run
+    /// approves it, as after a run that died, and answers their commits.
+    fn take_back_left(&self, _: &PullRequestRef) -> Result<Vec<Sha>, ActError> {
+        Ok(Vec::new())
+    }
 }

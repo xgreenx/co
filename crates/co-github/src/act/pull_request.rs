@@ -113,6 +113,33 @@ impl<'a> OnPull<'a> {
     }
 }
 
+/// The company's approvals on a pull request.
+pub(crate) trait Approvals {
+    /// GitHub's number of each approval that the company gave from the owner's account and that stands, with its commit.
+    fn by_company(&self, github: &Gh) -> Result<Vec<(u64, Sha)>, GitHubError>;
+
+    /// Dismisses the approval `id` on the account of `sign`.
+    fn dismiss(&self, github: &Gh, id: u64, sign: Sign<'_>) -> Result<(), GitHubError>;
+}
+
+impl Approvals for PullRequestRef {
+    fn by_company(&self, github: &Gh) -> Result<Vec<(u64, Sha)>, GitHubError> {
+        let reviews = github.reviews(self)?;
+        let ours = |review: &GitHubReview| Some((review.id, review.by_company()?));
+        Ok(reviews.iter().filter_map(ours).collect())
+    }
+
+    fn dismiss(&self, github: &Gh, id: u64, sign: Sign<'_>) -> Result<(), GitHubError> {
+        let taken = Dismissing {
+            message: "The merge that it was given for did not go through.",
+            event: "DISMISS",
+        };
+        let route = format!("repos/{}/pulls/{}/reviews/{id}/dismissals", self.repo, self.number);
+        github.write("PUT", &route, &taken, sign)?;
+        Ok(())
+    }
+}
+
 impl OnPull<'_> {
     /// The approval that its start gave since the look `before` it.
     fn given(self, github: &Gh, before: &Before) -> Result<Option<GitHubReview>, GitHubError> {
@@ -130,13 +157,7 @@ impl OnPull<'_> {
         let Some(given) = self.given(github, before)? else {
             return Ok(());
         };
-        let taken = Dismissing {
-            message: "The merge that it was given for did not go through.",
-            event: "DISMISS",
-        };
-        let (repo, number, id) = (&self.pr.repo, self.pr.number, given.id);
-        let route = format!("repos/{repo}/pulls/{number}/reviews/{id}/dismissals");
-        github.write("PUT", &route, &taken, sign)?;
+        self.pr.dismiss(github, given.id, sign)?;
         Ok(())
     }
 
@@ -303,9 +324,7 @@ impl OnGitHub for OnPull<'_> {
                 let review = Reviewing {
                     commit_id: sha,
                     event: "APPROVE",
-                    body: before
-                        .by_agent()
-                        .then(|| format!("Approved at {sha} by the company agent.")),
+                    body: before.by_agent().then(|| GitHubReview::text_by_company(sha)),
                 };
                 github.write("POST", &format!("{route}/reviews"), &review, sign)
             }
