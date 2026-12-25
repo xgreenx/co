@@ -13,7 +13,7 @@ use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_store::raised::{Answer, TaskQuestions, TellsQuestions as _};
-use co_store::roster::{Roster, RosterError};
+use co_store::roster::{Hold, Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Need, Needed, Points, Row, RowState, Stands, Wait, Waits, What};
@@ -225,6 +225,24 @@ impl Look {
             self.rows(task).map(|row| (row.id().to_owned(), mark(row))).collect()
         };
         self.open().map(|task| (task.id.clone(), of(task))).collect()
+    }
+
+    /// Leaves each row that the owner's hold stops as `before` has it, so that its change is told once the hold ends.
+    fn freeze(&self, marks: &mut Marks, before: Option<&Marks>) {
+        let Some(hold) = &self.roster.hold else {
+            return;
+        };
+        for (task, rows) in marks {
+            let before = before.and_then(|before| before.get(task));
+            rows.retain(|id, mark| {
+                let was = before.and_then(|rows| rows.get(id));
+                let held = hold.holds(task, id);
+                if let Some(was) = was.filter(|_| held) {
+                    mark.clone_from(was);
+                }
+                !held || was.is_some()
+            });
+        }
     }
 
     fn mark(&self, task: &Task, row: &Row) -> Mark {
@@ -614,8 +632,10 @@ impl<O: Offering> Duty for Resolved<O> {
     fn pass(&mut self, told: &mut ResolvedTold, now: Timestamp) -> Result<Vec<Tell>, ResolvedError> {
         let look = Look::of(&self.store, &self.room, now)?;
         self.room.meet(&look.parked, now.into())?;
-        let (marks, never, lapsed) = (look.marks(), look.never(), look.lapsed());
-        let mut tells = match told.before(&marks) {
+        let (mut marks, never, lapsed) = (look.marks(), look.never(), look.lapsed());
+        let before = told.before(&marks);
+        look.freeze(&mut marks, before.as_ref());
+        let mut tells = match before {
             None => look.first(),
             Some(before) => {
                 let mut tells = look.turned(&marks, &before, &told.paused, &self.offers)?;
@@ -647,6 +667,8 @@ struct Seen {
     /// How many pull requests the tasks link, how many of these are settled, how many merged, and how many
     /// releases are out.
     outside: [usize; 4],
+    /// The owner's hold.
+    hold: Option<Hold>,
 }
 
 /// How many changes of the store and ends of questions were counted, and what asks are parked until.
@@ -658,8 +680,8 @@ struct Followed {
 }
 
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
-/// request linked, settled or opened again, a release published, a question ended, or an ask parked until another thing
-/// than before.
+/// request linked, settled or opened again, a release published, a question ended, the owner's hold began or ended, or an
+/// ask parked until another thing than before.
 struct PlanNews {
     store: Arc<ReadStore>,
     room: Arc<Room>,
@@ -688,6 +710,7 @@ impl PlanNews {
                 merged.count(),
                 tasks.iter().map(|task| task.published.len()).sum(),
             ],
+            hold: Roster::of(&*self.store).ok().and_then(|roster| roster.hold),
         })
     }
 }

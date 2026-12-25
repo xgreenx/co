@@ -12,7 +12,8 @@ use co_fixtures::store::GitStore;
 use co_session::prompt::Prompted;
 use co_store::log::LogRow as _;
 use co_store::roster::{
-    CLAUDE, Change, FOLDER, Hire, Hold, Member, Proof, Roster, RosterError, Session, SessionError, Stops,
+    Began, CLAUDE, Change, FOLDER, Hire, Hold, Member, Proof, Roster, RosterError, Running, Session, SessionError,
+    Standing, Stops,
 };
 use co_store::store::StoreError;
 use jiff::Timestamp;
@@ -24,7 +25,7 @@ const PAUSES: [&str; 2] = [
 ];
 
 /// One line of each kind as the staff log holds it: a member's change in ASCII, the owner's words as said.
-const WRITTEN: [&str; 10] = [
+const WRITTEN: [&str; 11] = [
     r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_a1", "name": "dev-9", "role": "developer"}"#,
     r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_moss-9", "name": "zo\u00eb-9", "role": "developer", "harness": "codex"}"#,
     r#"{"v": 1, "kind": "persona", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9", "by": "manager", "reason": "hired", "text": "You test first, caf\u00e9 \u2028 \u2713."}"#,
@@ -35,6 +36,7 @@ const WRITTEN: [&str; 10] = [
     r#"{"v": 1, "kind": "fired", "at": "2026-12-17T10:33:00+00:00", "name": "zo\u00eb-9"}"#,
     r#"{"v": 1, "kind": "quiet", "at": "2026-12-17T10:33:00+00:00", "on": true, "by": "manager"}"#,
     r#"{"v": 1, "kind": "quiet", "at": "2026-12-17T10:33:00+00:00", "on": false, "by": "owner", "word": "W-0001"}"#,
+    r#"{"v": 1, "kind": "began", "at": "2026-12-17T10:33:00+00:00", "session": "local_a1", "conversation": "c-1", "empty": true}"#,
 ];
 
 /// When each change in these tests was made, but where a test needs its own.
@@ -87,6 +89,7 @@ fn held(when: &str, entry: &str) -> Change {
         at: at(when),
         entry: entry.to_owned(),
         words: "stop".to_owned(),
+        except: Default::default(),
     }
 }
 
@@ -126,6 +129,33 @@ fn every_kind_writes_back_byte_for_byte() {
         assert_ne!(change, Change::Other, "{line}");
         assert_eq!(change.line().expect("a line"), line);
     }
+}
+
+/// Break: let every new conversation move `since`, and a member that goes on in another one with its memory forgets that
+/// a row of its own ended.
+#[test]
+fn a_session_runs_its_newest_conversation_since_its_last_empty_one() {
+    let began = |when: &str, conversation: &str, empty: bool| {
+        Change::Began(Began {
+            at: at(when),
+            session: "local_a1".to_owned(),
+            conversation: conversation.to_owned(),
+            empty,
+        })
+    };
+    let (heard, went_on) = ("2026-12-17T11:00:00+00:00", "2026-12-17T12:00:00+00:00");
+    let mut log = vec![began(heard, "c-1", false), began(went_on, "c-2", false)];
+    let runs = |log: &[Change]| log.roster().running.remove("local_a1");
+    let running = |conversation: &str, since: &str| {
+        Some(Running {
+            conversation: conversation.to_owned(),
+            since: at(since),
+        })
+    };
+    assert_eq!(runs(&log), running("c-2", heard));
+    let cleared = "2026-12-17T13:00:00+00:00";
+    log.push(began(cleared, "c-3", true));
+    assert_eq!(runs(&log), running("c-3", cleared));
 }
 
 #[test]
@@ -243,6 +273,7 @@ fn a_hold_stands_until_a_lift_and_a_lift_of_stops_leaves_it() {
         at: at("2026-12-17T10:40:01.482113+00:00"),
         entry: "u-1".to_owned(),
         words: "stop".to_owned(),
+        except: Default::default(),
     };
     let roster = log.roster();
     assert_eq!(roster.hold, Some(hold.clone()));
@@ -640,6 +671,7 @@ fn a_hold_on_words_typed_in_the_session_stands() {
     let hold = Roster::default()
         .hold(
             &spoken("  stop all\nwork ", &said),
+            Default::default(),
             moment("2026-12-17T10:40:01.482113Z"),
         )
         .expect("a hold");
@@ -663,7 +695,7 @@ fn a_hold_on_words_not_typed_is_refused() {
         passed,
     ];
     let now = moment("2026-12-17T10:40:00Z");
-    let refused = Roster::default().hold(&spoken("stop all work", &said), now);
+    let refused = Roster::default().hold(&spoken("stop all work", &said), Default::default(), now);
     assert_eq!(refused.map_err(|r| r.reason().to_owned()), Err(untyped("")));
 }
 
@@ -672,7 +704,11 @@ fn a_hold_on_words_not_typed_is_refused() {
 fn a_prompt_that_said_the_hold_is_refused_with_the_line_of_the_one_that_stands() {
     let roster = [held("2026-12-17T10:40:01.482113+00:00", "u-1")].roster();
     let said = [typed("u-1", "2026-12-17T10:39:00+00:00", "stop")];
-    let refused = roster.hold(&spoken("stop", &said), moment("2026-12-17T10:42:00Z"));
+    let refused = roster.hold(
+        &spoken("stop", &said),
+        Default::default(),
+        moment("2026-12-17T10:42:00Z"),
+    );
     assert_eq!(refused.map_err(|r| r.reason().to_owned()), Err(standing()));
 }
 
@@ -687,7 +723,11 @@ fn a_stop_typed_after_a_go_on_is_not_lifted_by_it() {
     let first = held("2026-12-17T10:40:00+00:00", "u-1");
     let again = [first.clone()]
         .roster()
-        .hold(&spoken("stop", &said), moment("2026-12-17T10:43:00Z"))
+        .hold(
+            &spoken("stop", &said),
+            Default::default(),
+            moment("2026-12-17T10:43:00Z"),
+        )
         .expect("a hold");
     assert_eq!(again.entry, "u-3");
     let roster = [first, Change::from(again)].roster();
@@ -756,6 +796,7 @@ fn a_word_lifts_once_and_only_what_began_before_it() {
         at: at("2026-12-17T10:50:00+00:00"),
         entry: "u-2".to_owned(),
         words: "stop".to_owned(),
+        except: Default::default(),
     });
     let roster = [hold, lift, again].roster();
     let once = "W-0005 has lifted a hold or a stop already: a word lifts once";
@@ -799,4 +840,132 @@ fn a_stop_lift_names_its_members_and_when_the_owner_said_it() {
         lift.line().expect("a line"),
         r#"{"v": 1, "kind": "lifted", "at": "2026-12-17T11:06:00.750000+00:00", "entry": "u-3", "words": "dev-9 go on", "said": "2026-12-17T11:05:00.250000+00:00", "members": ["local_a1", "local_b"]}"#
     );
+}
+
+/// A hold that excepts `rows`, begun at `when` under `entry`.
+fn held_but(when: &str, entry: &str, rows: &[&str]) -> Change {
+    Change::Held {
+        at: at(when),
+        entry: entry.to_owned(),
+        words: "stop".to_owned(),
+        except: rows.iter().map(|row| (*row).to_owned()).collect(),
+    }
+}
+
+/// A lift of the hold at `when`.
+fn lifted_at(when: &str, entry: &str) -> Change {
+    Change::Lifted {
+        at: at(when),
+        entry: entry.to_owned(),
+        words: "go on".to_owned(),
+        stops: None,
+    }
+}
+
+/// Breaks: drop `except` from the line, and the excepted row is held; read every hold as one of every turn, and a
+/// member of an excepted row waits too.
+#[test]
+fn a_hold_with_excepted_rows_holds_every_other_row() {
+    let roster = [held_but("2026-12-17T14:24:00+00:00", "u-1", &["T-0001/Row"])].roster();
+
+    let hold = roster.hold.expect("the hold stands");
+
+    assert!(!hold.holds("T-0001", "Row"));
+    assert!(hold.holds("T-0001", "Other"));
+    assert!(!hold.of_every_turn());
+    assert_eq!(
+        hold.to_string(),
+        format!(
+            "held by {OWNER} since 2026-12-17 14:24 UTC but for T-0001/Row: no other row is offered, taken, freed or merged"
+        )
+    );
+}
+
+/// Break: write `except: []` into a full hold's line, and an older line no longer writes back byte for byte.
+#[test]
+fn a_hold_line_without_exceptions_is_one_of_every_turn() {
+    let line = held("2026-12-17T10:40:00+00:00", "u-1").line().expect("a line");
+
+    let roster = [held("2026-12-17T10:40:00+00:00", "u-1")].roster();
+
+    assert!(!line.contains("except"), "{line}");
+    assert!(roster.hold.expect("the hold stands").of_every_turn());
+}
+
+/// Breaks: count a hold's hours for a row it excepted, and the row's quiet time shrinks; keep the last hold alone, and the
+/// first one's hours count as quiet; count the hold that stands to its start alone, and its hours are lost.
+#[test]
+fn the_hours_of_every_hold_but_those_that_excepted_the_row_are_held_hours() {
+    let roster = [
+        held_but("2026-12-17T10:00:00+00:00", "u-1", &[]),
+        lifted_at("2026-12-17T11:00:00+00:00", "u-2"),
+        held_but("2026-12-17T12:00:00+00:00", "u-3", &["T-0001/Row"]),
+        lifted_at("2026-12-17T14:00:00+00:00", "u-4"),
+        held_but("2026-12-17T15:00:00+00:00", "u-5", &[]),
+    ]
+    .roster();
+    let (from, to) = (moment("2026-12-17T10:30:00Z"), moment("2026-12-17T15:30:00Z"));
+
+    let gaps = roster.held_for("T-0001", "Other", from, to);
+    let stop = roster.held_for("T-0001", "Row", from, to);
+
+    assert_eq!(gaps.as_secs(), (30 + 120 + 30) * 60);
+    assert_eq!(stop.as_secs(), (30 + 30) * 60);
+}
+
+/// Breaks: let a request linked for no row through, and it merges past the hold; hold one whose rows are all excepted,
+/// and the excepted work never merges.
+#[test]
+fn a_request_merges_through_a_hold_only_for_excepted_rows() {
+    let roster = [held_but("2026-12-17T14:24:00+00:00", "u-1", &["T-0001/Row"])].roster();
+    let standing = Standing::Held(roster.hold.expect("the hold stands"));
+
+    assert!(!standing.holds_request("T-0001", &["Row".to_owned()]));
+    assert!(standing.holds_request("T-0001", &["Row".to_owned(), "Other".to_owned()]));
+    assert!(standing.holds_request("T-0001", &[]));
+    assert!(!Standing::Going.holds_request("T-0001", &[]));
+}
+
+/// Break: read a staff log that does not read as no hold, and every row is offered while nobody knows.
+#[test]
+fn a_staff_log_that_does_not_read_holds_every_row() {
+    let Err(unread) = "not a line".parse::<Roster>() else {
+        panic!("a broken log reads")
+    };
+
+    let standing = Standing::Unread(unread);
+
+    assert!(standing.holds("T-0001", "Row"));
+    assert!(standing.refusal("T-0001", "Row").is_some());
+}
+
+/// Break: take any words for a hold that excepts a row, and a yes of the day before loosens a stop of today.
+#[test]
+fn a_hold_that_lets_a_row_go_on_takes_words_said_after_the_hold_it_loosens() {
+    let said = [
+        typed("u-0", "2026-12-16T09:00:00+00:00", "yes"),
+        typed("u-1", "2026-12-17T14:24:00+00:00", "stop"),
+    ];
+    let roster = [held("2026-12-17T14:25:00+00:00", "u-1")].roster();
+    let open = ["T-0001/Row".to_owned()].into_iter().collect();
+
+    let hold = roster.hold(&spoken("yes", &said), open, moment("2026-12-17T14:30:00Z"));
+
+    assert!(hold.is_err(), "loosened by a yes of the day before: {hold:?}");
+}
+
+/// Break: let a hold said again with exceptions replace the one before back to its start, and the row it excepted
+/// loses the two hours the full hold held it.
+#[test]
+fn the_hours_before_a_row_was_excepted_were_held() {
+    let roster = [
+        held_but("2026-12-17T10:00:00+00:00", "u-1", &[]),
+        held_but("2026-12-17T12:00:00+00:00", "u-2", &["T-0001/Row"]),
+        lifted_at("2026-12-17T14:00:00+00:00", "u-3"),
+    ]
+    .roster();
+    let (from, to) = (moment("2026-12-17T10:00:00Z"), moment("2026-12-17T14:00:00Z"));
+
+    assert_eq!(roster.held_for("T-0001", "Row", from, to).as_secs(), 120 * 60);
+    assert_eq!(roster.held_for("T-0001", "Other", from, to).as_secs(), 240 * 60);
 }

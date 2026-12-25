@@ -79,7 +79,7 @@ impl HoldNotices {
             .ok_or_else(|| Refusal::new(format!("{OWNER} has held no work to tell of")))?;
         // A notice is logged to the second and a hold to the microsecond: one told in the hold's own second counts.
         let since = At::from(Timestamp::from(held_at));
-        let held = roster.hold.is_some();
+        let held = roster.full_hold().is_some();
         let text: &str = if held { &HELD } else { &LIFTED };
         let unread = |e: &dyn fmt::Display| Refusal::new(format!("the daemon cannot read its log: {e}"));
         let turn = self.turn.lock().whole();

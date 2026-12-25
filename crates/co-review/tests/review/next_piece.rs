@@ -262,8 +262,32 @@ fn nothing_is_named_while_the_owner_stops_all_work() -> Outcome {
         at: "2026-12-17T10:00:00+00:00".parse()?,
         entry: "P-1".to_owned(),
         words: "stop".to_owned(),
+        except: Default::default(),
     })?;
     assert_eq!(desk.piece("dev-row", Ended)?, None);
+    Ok(())
+}
+
+/// Breaks: name a row that the hold stops; name none while any hold stands; or count a row held back as named.
+#[test]
+fn a_hold_names_the_rows_it_leaves_out_alone() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("A", "dev-row", "any", "open"), ("B", "dev-row", "any", "open")])?;
+    desk.staff(Change::Held {
+        at: "2026-12-17T10:00:00+00:00".parse()?,
+        entry: "P-1".to_owned(),
+        words: "stop all but B".to_owned(),
+        except: [format!("{}/B", desk.id())].into(),
+    })?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("B"));
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    desk.staff(Change::Lifted {
+        at: "2026-12-17T10:20:00+00:00".parse()?,
+        entry: "P-2".to_owned(),
+        words: "go on".to_owned(),
+        stops: None,
+    })?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("A"));
     Ok(())
 }
 

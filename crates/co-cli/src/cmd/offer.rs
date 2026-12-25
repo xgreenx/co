@@ -89,11 +89,11 @@ impl fmt::Display for Offered<'_> {
 
 /// The members that no person stopped and that have no row to work on now, or rest between two turns: what such a member
 /// has open waits for somebody else. One hears a row that fits what it has in work, and one whose session is down with a row
-/// to work on hears nothing.
+/// to work on hears nothing, nor does one that has to begin an empty conversation first.
 pub struct Idle<'m> {
     /// What those have in work who have some.
     in_work: BTreeMap<String, InWork>,
-    /// The sessions of those at work.
+    /// The sessions of those at work, and of those that begin an empty conversation first.
     busy: BTreeSet<String>,
     cuts: Box<dyn Cuts + 'm>,
 }
@@ -117,6 +117,7 @@ impl<'m> Idle<'m> {
                 Err(error) => tracing::warn!(%error, "the offers count each member with an open row as at work"),
             }
         }
+        busy.extend(co.awaiting_fresh(roster)?.into_keys());
         Ok(Idle {
             in_work,
             busy,

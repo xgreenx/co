@@ -93,6 +93,8 @@ pub struct Routing {
     pub next_piece: ForWhom,
     /// Whom `co` names, as a turn ends, each task it runs with news the owner has not been told.
     pub news: ForWhom,
+    /// Whose session begins an empty conversation once a row of its own has ended.
+    pub fresh_start: ForWhom,
     /// From when a row that names a member is open to the others of its role; never where nothing says it.
     pub named_rows_free: Option<At>,
     /// The most points a member has in work, and that one take gives.
@@ -225,6 +227,9 @@ pub(crate) struct RoutingFile {
     /// For nobody where the file does not hold it.
     #[serde(default)]
     news: ForWhom,
+    /// For nobody where the file does not hold it.
+    #[serde(default)]
+    fresh_start: ForWhom,
     named_rows_free: Option<At>,
     #[serde(default = "five")]
     allowance: u8,
@@ -300,6 +305,7 @@ impl TryFrom<RoutingFile> for Routing {
             ask_waits: raw.ask_waits,
             next_piece: raw.next_piece,
             news: raw.news,
+            fresh_start: raw.fresh_start,
             named_rows_free: raw.named_rows_free,
             allowance: raw.allowance,
         })

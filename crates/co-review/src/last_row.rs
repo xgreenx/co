@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use co_core::{Body, Event, LastRows, StaffLimits, TaskId};
 use co_store::raised::TaskQuestions;
-use co_store::roster::{Member, Roster};
+use co_store::roster::{Hold, Member, Roster};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Listing, Take, Task, TaskFile, Tasks};
 use co_store::{Row, RowState, Wait, Waits};
@@ -150,6 +150,8 @@ impl Share<'_> {
 pub(crate) struct Crew<'r> {
     members: &'r [Member],
     allowance: u8,
+    /// The owner's hold.
+    hold: Option<&'r Hold>,
 }
 
 /// The open tasks as one read has them, in the order of the company's list.
@@ -158,6 +160,7 @@ pub(crate) struct Board<'r> {
     /// What their rows wait for.
     pub(crate) waits: Waits,
     allowance: u8,
+    hold: Option<&'r Hold>,
 }
 
 impl<'r> Board<'r> {
@@ -170,7 +173,11 @@ impl<'r> Board<'r> {
         now: Timestamp,
         told: &TaskQuestions,
     ) -> Result<Board<'r>, StoreError> {
-        let Crew { members, allowance } = crew;
+        let Crew {
+            members,
+            allowance,
+            hold,
+        } = crew;
         listing.tasks.sort_by(|one, other| one.by_orbit(other));
         let waits = Waits::of(&listing.tasks, text, now, told)?;
         let open = listing.tasks.into_iter().filter(|task| task.open());
@@ -188,16 +195,22 @@ impl<'r> Board<'r> {
             tasks: open.map(read).collect(),
             waits,
             allowance,
+            hold,
         })
     }
 
-    /// The rows of [`FreeRow::among`] that wait for nothing, have points and fit what `member` has in work, those of each task as [`Task::by_row_orbit`] has them.
+    /// Whether the owner's hold lets `row` of `task` go on.
+    pub(crate) fn goes_on(&self, task: &Task, row: &Row) -> bool {
+        self.hold.is_none_or(|hold| !hold.holds(&task.id, row.id()))
+    }
+
+    /// The rows of [`FreeRow::among`] that wait for nothing, that the owner's hold lets go on, have points and fit what `member` has in work, those of each task as [`Task::by_row_orbit`] has them.
     pub(crate) fn free(&self, member: &Member, limits: &StaffLimits, staff: Option<&Roster>) -> Vec<FreeRow> {
         let in_work = self.in_work(member);
         let of = |open: &OpenTask<'_>| {
             let rows = FreeRow::among(member, &open.rows, &open.task, limits, staff);
             let free = rows
-                .filter(|row| row.points.is_some() && in_work.fits(row))
+                .filter(|row| row.points.is_some() && in_work.fits(row) && self.goes_on(&open.task, row))
                 .filter(|row| self.waits.state(&open.task.id, row).ready())
                 .map(|row| FreeRow {
                     task: open.task.id.clone(),
@@ -210,13 +223,14 @@ impl<'r> Board<'r> {
         self.tasks.iter().flat_map(of).collect()
     }
 
-    /// What `member` has in work, nothing of a paused task: a row with an open pull request, a held one and one that waits
+    /// What `member` has in work, nothing of a paused task or under the owner's hold: a row with an open pull request, a held one and one that waits
     /// don't count. Nothing tells which row a pull request without one is for, so it takes off the largest.
     pub(crate) fn in_work(&self, member: &Member) -> InWork {
         let going = self.tasks.iter().filter(|open| open.task.paused.is_none());
         let of = |open: &OpenTask<'_>| {
             let share = open.share(member, self);
             let (mut ready, rowless) = (share.ready, share.rowless);
+            ready.retain(|row| self.goes_on(&open.task, row));
             ready.sort_by_key(|row| Reverse(InWork::weight(row)));
             let rows = ready.into_iter().skip(rowless).map(|row| FreeRow {
                 task: open.task.id.clone(),
@@ -237,6 +251,7 @@ impl<'r> Board<'r> {
         let of = |open: &OpenTask<'_>| {
             let share = open.share(member, self);
             let mut ready = if share.to_start() > 0 { share.ready } else { Vec::new() };
+            ready.retain(|row| self.goes_on(&open.task, row));
             ready.sort_by(|one, other| open.task.by_row_orbit(one, other));
             let rows = ready.into_iter().map(|row| FreeRow {
                 task: open.task.id.clone(),
@@ -292,6 +307,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Crew {
             members: roster.members(),
             allowance: self.config.routing.allowance,
+            hold: roster.hold.as_ref(),
         }
     }
 
