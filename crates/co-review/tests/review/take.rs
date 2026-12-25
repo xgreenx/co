@@ -390,7 +390,10 @@ fn a_named_row_nobody_began_is_taken_by_another_of_its_role_where_the_settings_o
     for (row, why) in [
         ("B", "its owner cell reads 'only dev-9'."),
         ("C", "its owner cell reads 'dev-9 (took; was dev-9)'."),
-        ("D", "reads 'dev-7'. No member has that name, so a team lead writes a role there."),
+        (
+            "D",
+            "reads 'dev-7'. No member has that name, so a team lead writes a role there.",
+        ),
         ("E", "its owner cell reads 'arch-9'."),
     ] {
         let refused = desk.co("dev-8").take(desk.id(), row).refused();

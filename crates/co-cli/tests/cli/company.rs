@@ -2072,3 +2072,36 @@ fn a_plan_s_save_asks_what_an_opened_row_waits_for_where_the_routing_table_says_
     let question = "`C` waits for `A`. What does it need from it: a type, a trait, an endpoint?";
     assert_eq!(out.matches(question).count(), 1, "{out}");
 }
+
+/// Breaks: tell the team lead alone, and the member that the row named goes on to begin it; leave the row as it is
+/// without a moment in the settings, and nobody but that member ever takes it.
+#[test]
+fn who_a_taken_row_named_hears_who_took_it() {
+    let desk = Desk::new();
+    desk.case.hire("dev-9", "developer");
+    desk.case.hire("dev-8", "developer");
+    let plan = PLAN.replace("free (developer)", "dev-8");
+    fs::write(desk.case.path("plan.md"), plan).expect("a plan");
+    let take = || {
+        let env = desk.env("dev-9");
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: co_cli::Company::new(&env, Build::at(&desk.build), SystemClock),
+            out: &mut out,
+        };
+        ctx.run(action(&["take", &desk.case.task, "A"]))
+    };
+    take().expect_err("a row that waits for dev-8");
+    assert_eq!(desk.inbox("dev-8"), Vec::<String>::new());
+
+    let routing = desk.build.join("routing.toml");
+    let shipped = fs::read_to_string(&routing).expect("the shipped table");
+    fs::remove_file(&routing).expect("the link to it");
+    let opened = format!("named_rows_free = \"2026-01-01T00:00:00+00:00\"\n{shipped}");
+    fs::write(&routing, opened).expect("a table that opens such rows");
+    assert_eq!(take().expect("the row"), ExitCode::SUCCESS);
+
+    let told = format!("{}: dev-9 took row A.", desk.case.task);
+    assert_eq!(desk.inbox("dev-8"), [format!("{told} It named you.")]);
+    assert_eq!(desk.inbox("team-lead"), [told]);
+}

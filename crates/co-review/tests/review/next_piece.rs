@@ -112,7 +112,8 @@ fn a_row_that_names_another_comes_after_the_free_ones() -> Outcome {
         ("F", "free (developer)", "any", "open"),
     ];
     desk.plan(&rows)?;
-    let named = |desk: &Desk| -> Outcome<Vec<Option<String>>> { (0..3).map(|_| desk.piece("dev-row", Ended)).collect() };
+    let named =
+        |desk: &Desk| -> Outcome<Vec<Option<String>>> { (0..3).map(|_| desk.piece("dev-row", Ended)).collect() };
     let [f, b] = ["F", "B"].map(|id| Some(id.to_owned()));
     assert_eq!(named(&desk)?, [f.clone(), None, None]);
     let desk = self::desk()?.sharing();

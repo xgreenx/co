@@ -9,7 +9,7 @@ use co_store::task::Task;
 use co_store::{OwnerCell, Plan, Row, Waits};
 
 /// A standing member taking a row.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Taker<'a> {
     /// The member.
     pub member: &'a Member,
@@ -23,7 +23,7 @@ pub struct Taker<'a> {
 }
 
 /// A take before it is held against the plan.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub(crate) struct Taking<'a> {
     /// The member that takes.
     pub(crate) member: &'a Member,
