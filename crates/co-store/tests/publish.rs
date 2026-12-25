@@ -256,11 +256,11 @@ fn a_remote_named_as_the_address_or_a_base_with_a_space_stops_the_push() {
         let address = main.clones.dir().join("origin.git").display().to_string();
         let key = setting.replace("{address}", &address);
         let value = if key.starts_with("remote.") {
-            "/elsewhere.git".to_owned()
+            "/elsewhere.git"
         } else {
-            address.clone()
+            &address
         };
-        git(&main.checkout, &["config", &key, &value]);
+        git(&main.checkout, &["config", &key, value]);
         let mut publisher = Publisher::new(&store, main.login(), main.address());
         let held = publisher.lock().expect("the lock").expect("free");
 
