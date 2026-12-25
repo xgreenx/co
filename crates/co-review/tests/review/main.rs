@@ -2,6 +2,7 @@
 //! files a task's manager or team lead writes, and a session that left the staff, which writes none of them.
 
 mod advance;
+mod allowance;
 mod answers;
 mod approval;
 mod assign;
@@ -35,6 +36,7 @@ mod note;
 mod offer;
 mod orbit;
 mod outside;
+mod picks;
 mod pins;
 mod plain;
 mod plan;

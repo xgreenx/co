@@ -30,3 +30,4 @@ pub use log::LogError;
 pub use projects::{ProjectName, ProjectNameError, Projects};
 pub use reminders::{Reminder, Reminders};
 pub use signature::Signature;
+pub use terms::Terms;

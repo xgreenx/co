@@ -13,13 +13,14 @@ use co_core::daemon::{Daemon, Unanswered, ask};
 use co_core::details::{Belongs, Choice, Details, Draft, His, Hold, Say};
 use co_core::{Build, MANAGER, PullRequestRef, Refusal, Repo, RunRef};
 use co_messages::awaited::{
-    Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link,
-    ListRoute, NotListed, OwnersBlocker,
+    Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Join, JoinRoute,
+    Line, Link, ListRoute, NotListed, OwnersBlocker,
 };
 use co_messages::queue::QueueCheck;
 
 use self::button::{Acts, ButtonArgs, Now};
 use super::msg::{ANSWER, ANSWER_MARGIN, Print as _, Wait};
+use super::question::{AlikeArgs, Joined};
 use crate::{Checked, Command, Context, NO};
 use co_store::called::called;
 
@@ -67,6 +68,10 @@ pub struct WaitAdd {
     /// The button it gets on the owner's page.
     #[command(flatten)]
     pub button: ButtonArgs,
+    /// What you say of the open items that may ask the same. `--holds` doesn't go with `--same-as`: `co wait edit` writes
+    /// it on that item.
+    #[command(flatten)]
+    pub alike: AlikeArgs,
 }
 
 /// `co wait done`.
@@ -249,6 +254,15 @@ impl WaitAdd {
     /// The item `daemon` added, and what ends it. No event of a repository whose account `build` names no installation of
     /// the GitHub App for reaches the daemon.
     fn run(self, daemon: &dyn Daemon, build: &Build, acts: &impl Acts) -> Result<String, Refusal> {
+        if let Some(n) = self.alike.same_as {
+            if !self.details.holds.is_empty() {
+                return Err(Refusal::new(format!(
+                    "nothing is added with --same-as: write who else waits on that item, `co wait edit {n} --holds …`"
+                )));
+            }
+            let item = ask::<JoinRoute>(daemon, &Join { n, others: None }, ANSWER)?;
+            return Ok(Joined(&item).to_string());
+        }
         let link = self.pr.map(Link::PullRequest).or(self.run.map(Link::Run));
         let wanted = self.button.wanted(link.as_ref())?;
         let mut details = self.details.draft(self.task);
@@ -266,6 +280,7 @@ impl WaitAdd {
             link,
             details,
             button: wanted.map(|wanted| acts.act(&wanted)).transpose()?,
+            unlike: self.alike.unlike,
         };
         let item = ask::<AddRoute>(daemon, &add, ANSWER)?;
         let heard = |repo: &Repo| {

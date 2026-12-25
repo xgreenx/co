@@ -103,15 +103,13 @@ pub struct NewArgs {
 
 impl NewArgs {
     /// Opens the task through `store` as the caller's, pinned to the commit named or to main's head fetched now, and
-    /// returns it with its pin. Beside a `CO_STORE` folder nothing is fetched: a clone of `co` itself with the sample's
-    /// settings has an `origin` that is not the sample company's.
+    /// returns it with its pin.
     fn write(self, company: &Company<'_>, store: &Store) -> Result<(Task, Pin), Refusal> {
         let main = company.main_checkout()?;
         let head = MainHead::of(company.env(), &main);
         let pin = match self.pin {
             Some(pin) => pin,
-            None if company.copy_folder().is_some() => head.pin()?.parse::<Pin>()?,
-            None => head.fetched()?.parse::<Pin>()?,
+            None => company.head_pin(&head)?,
         };
         let mut co = company.acting(store)?;
         let handed = |id| HandedFile::of(&company.state_dir()?).read()?.chatted(id);
@@ -124,6 +122,26 @@ impl NewArgs {
         };
         let task = co.new_task(&new, head.git(), &main)?;
         Ok((task, pin))
+    }
+}
+
+impl Company<'_> {
+    /// Main's head, fetched now, as the pin of a task to open.
+    pub(crate) fn new_pin(&self) -> Result<Pin, Refusal> {
+        let main = self.main_checkout()?;
+        let head = MainHead::of(self.env(), &main);
+        let pin = self.head_pin(&head)?;
+        pin.merged(head.git(), &main)?;
+        Ok(pin)
+    }
+
+    /// Main's head as `head` fetches it. Beside a `CO_STORE` folder nothing is fetched: a clone of `co` itself with the
+    /// sample's settings has an `origin` that is not the sample company's.
+    fn head_pin(&self, head: &MainHead) -> Result<Pin, Refusal> {
+        match self.copy_folder() {
+            Some(_) => head.pin()?.parse(),
+            None => head.fetched()?.parse(),
+        }
     }
 }
 

@@ -560,6 +560,7 @@ impl Company {
             reach: Some(Reach::of(level, Ends::Task)?),
             word: None,
             keeps: None,
+            wanted: None,
         })
     }
 

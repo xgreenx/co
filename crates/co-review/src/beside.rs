@@ -1,28 +1,38 @@
-//! The small free rows that fit in one pull request with a row on offer.
+//! The small free rows that fit in one pull request with another one.
 
+use co_core::Routing;
 use co_store::Row;
 use co_store::roster::Member;
 use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
+use co_store::task::{Task, Tasks as _};
 
+use crate::allowance::InWork;
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
 
-/// The most points that rows of one pull request have together, and the most rows.
-const MOST: u8 = 5;
+/// A row whose pull request has room for small ones.
+pub(crate) struct Group<'a> {
+    /// Its task.
+    pub(crate) task: &'a Task,
+    /// The row.
+    pub(crate) first: &'a Row,
+    /// The points that it and the others may have together.
+    pub(crate) left: u32,
+    /// Which reviews a change asks for.
+    pub(crate) routing: &'a Routing,
+}
 
-impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The rows that `member` can take now beside the offered `first`: small ones of the same task and the same one
-    /// repository that ask for no reviewer beyond the usual, with `first` at most [`MOST`] points and as many rows. Those
-    /// that share a file with it come first, then the order of `co_store::order::Orders::by_row`.
-    pub fn small_rows_with(&self, member: &Member, first: &FreeRow) -> Result<Vec<Row>, CompanyError> {
-        let Some(mut left) = first.row.points.and_then(|points| MOST.checked_sub(points.into())) else {
-            return Ok(Vec::new());
-        };
-        let store = self.store.as_ref();
-        let task = store.load(&first.task)?;
-        let [repo] = &first.row.repos_in(&task.repos)[..] else {
-            return Ok(Vec::new());
+impl Group<'_> {
+    /// Those of `free`, rows of its task that its taker can take now, that go with it: of the same one repository, with
+    /// no reviewer beyond the usual and no open pull request, as many as the points hold. Those that share a file with
+    /// it come first, then the order they have.
+    pub(crate) fn beside(&self, mut free: Vec<Row>) -> Vec<Row> {
+        let Group {
+            task, first, routing, ..
+        } = *self;
+        let left = first.points.and_then(|_| self.left.checked_sub(InWork::weight(first)));
+        let (Some(mut left), [repo]) = (left, &first.repos_in(&task.repos)[..]) else {
+            return Vec::new();
         };
         // A files cell may name the repository too, which reads as a path.
         let files_of = |row: &Row| {
@@ -30,31 +40,54 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             paths.retain(|path| path != repo);
             paths
         };
-        let usual = self.config.routing.review_groups(repo, &[]).len();
+        let requested = |row: &Row| {
+            let mut open = task.unsettled();
+            open.any(|request| task.rows_of(request).iter().any(|one| one == row.id()))
+        };
+        if requested(first) {
+            return Vec::new();
+        }
+        let usual = routing.review_groups(repo, &[]).len();
+        free.retain(|row| {
+            let paths = files_of(row);
+            row.id() != first.id()
+                && row.points.is_some()
+                && !paths.is_empty()
+                && row.repos_in(&task.repos) == [repo.as_str()]
+                && routing.review_groups(repo, &paths).len() == usual
+                && !requested(row)
+        });
+        let files = files_of(first);
+        free.sort_by_key(|row| !files_of(row).iter().any(|path| files.contains(path)));
+        free.retain(|row| match left.checked_sub(InWork::weight(row)) {
+            Some(rest) => {
+                left = rest;
+                true
+            }
+            None => false,
+        });
+        free
+    }
+}
+
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The rows that a take of `first` gives `member` with it now.
+    pub fn small_rows_with(&self, member: &Member, first: &FreeRow) -> Result<Vec<Row>, CompanyError> {
+        let store = self.store.as_ref();
+        let task = store.load(&first.task)?;
         let limits = self.build.limits()?;
         let roster = self.staff()?;
-        let mut free: Vec<Row> = self
-            .board(&roster, store.now())?
-            .free(member, &limits, None)
-            .into_iter()
-            .filter(|free| free.task == first.task && free.row.id() != first.row.id())
-            .map(|free| free.row)
-            .filter(|row| {
-                let paths = files_of(row);
-                let known = !paths.is_empty() && row.repos_in(&task.repos) == [repo.as_str()];
-                known && self.config.routing.review_groups(repo, &paths).len() == usual
-            })
-            .collect();
-        let files = files_of(&first.row);
-        free.sort_by_key(|row| !files_of(row).iter().any(|path| files.contains(path)));
-        let mut beside = Vec::new();
-        for row in free {
-            let rest = row.points.and_then(|points| left.checked_sub(points.into()));
-            if let Some(rest) = rest.filter(|_| beside.len() + 1 < usize::from(MOST)) {
-                left = rest;
-                beside.push(row);
-            }
-        }
-        Ok(beside)
+        let now = store.now();
+        let board = self.board(&roster, now)?;
+        let on_offer = board.on_offer(member, (&first.task, first.row.id()), now);
+        let free = board.free(member, &limits, None).into_iter();
+        let free = free.filter(|free| free.task == first.task && !on_offer.contains(&free.id()));
+        let group = Group {
+            task: &task,
+            first: &first.row,
+            left: board.in_work(member).left(),
+            routing: &self.config.routing,
+        };
+        Ok(group.beside(free.map(|free| free.row).collect()))
     }
 }

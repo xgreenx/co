@@ -69,6 +69,7 @@ impl Desk {
             reach: Some(Reach::of(Level::Task { task, rows: Vec::new() }, Ends::Task)?),
             word: None,
             keeps: None,
+            wanted: None,
         };
         let store = self.store();
         let draft = draft.checked(&self.config().approvals, store)?;

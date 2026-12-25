@@ -44,6 +44,7 @@ impl Desk {
                 supersedes: None,
                 reach: reach.clone(),
                 keeps: None,
+                wanted: None,
                 word: None,
                 asked: None,
             };

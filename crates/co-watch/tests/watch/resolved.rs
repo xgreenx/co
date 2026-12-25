@@ -54,7 +54,7 @@ impl Offering for AtWork {
 
 impl Desk {
     /// The desk with the staffed task's developer, peer and team lead on the staff, its plan the rows `lines`, each a
-    /// label, an owner, an `after` cell and a state.
+    /// label, an owner, an `after` cell and a state; each has one point.
     fn waits(lines: &[&str]) -> Desk {
         let desk = Desk::planned(&[]);
         desk.hire(PEER, "dry-peer", "developer");
@@ -64,9 +64,10 @@ impl Desk {
 
     /// Writes the plan's rows anew.
     fn after(&self, lines: &[&str]) {
+        let rows = lines.join("\n") + "\n";
         let text = format!(
-            "| task | owner | after | state |\n|---|---|---|---|\n{}\n",
-            lines.join("\n")
+            "| task | owner | after | state | points |\n|---|---|---|---|---|\n{}",
+            rows.replace(" |\n", " | 1 |\n")
         );
         fs::write(self.store.root().join(TASK).join("plan.md"), text).unwrap();
     }
@@ -280,6 +281,24 @@ fn a_row_is_offered_once_whenever_somebody_can_take_it_who_could_not_before() {
     assert_eq!(offers(twice), [""; 0]);
     let renamed = twice.replace("New two", "Next two");
     assert_eq!(offers(&renamed), [free, "T-0001 Next is free"]);
+}
+
+/// Breaks: offer a row that has no points; ask for each row by itself or at each pass; or forget the row once its lead
+/// wrote them.
+#[test]
+fn free_rows_without_points_are_asked_for_once_and_offered_once_they_have_them() {
+    let desk = Desk::waits(&[]);
+    assert_eq!(desk.heard(), []);
+    let [first, second] = ["First", "Second"].map(|id| format!("| {id} | free (developer) | | open |"));
+    desk.after(&[&format!("{first} |"), &format!("{second} |")]);
+    let [(to, _, text)] = &desk.heard()[..] else {
+        panic!("one message")
+    };
+    assert_eq!(to, LEAD);
+    assert!(text.ends_with("\n- T-0001 `First`\n- T-0001 `Second`"), "{text}");
+    assert_eq!(desk.heard(), []);
+    desk.after(&[&first, &format!("{second} |")]);
+    assert_eq!(desk.heard(), [told(PEER, "T-0001 First is free")]);
 }
 
 /// Breaks: offer the rows as the plan has them, or the tasks by their numbers; or read the place a task or a row was given
