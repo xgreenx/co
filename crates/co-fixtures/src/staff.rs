@@ -28,6 +28,7 @@ pub fn held(at: &str, entry: &str, words: &str) -> String {
         at: at.parse().expect("a moment"),
         entry: entry.to_owned(),
         words: words.to_owned(),
+        except: Default::default(),
     })
 }
 

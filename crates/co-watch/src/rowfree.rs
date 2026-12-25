@@ -320,8 +320,8 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         let steps = steps.filter(|step| step.session != WATCHER).map(|step| step.at.into());
         // No pass runs while a hold stands, so each is over.
         let mut still = Still::between(steps, now);
-        for (from, to) in Roster::of(&*self.store)?.ended_holds {
-            still.add(from.into(), to.into());
+        for ended in Roster::of(&*self.store)?.ended_holds {
+            still.add(ended.began.into(), ended.ended.into());
         }
         let staff = self.attendance.rows()?;
         let waits = Waits::of(all, |id| self.store.text(id, TaskFile::Plan), now, &questions)?;

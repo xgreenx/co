@@ -647,6 +647,7 @@ fn a_hold_of_all_work_counts_for_no_row() {
         at: at("2026-12-17T12:00:00Z"),
         entry: "entry-1".to_owned(),
         words: "Everybody stops.".to_owned(),
+        except: Default::default(),
     };
     case.desk.roster(held, "held");
     let lifted = Change::Lifted {
