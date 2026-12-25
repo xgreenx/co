@@ -655,6 +655,26 @@ fn what_github_refuses_is_not_done() {
     assert!(why.contains("not mergeable"), "{why}");
 }
 
+/// Breaks, each in turn: leave the commit out, and GitHub takes the approval for the newest one; send a merge as well.
+#[test]
+fn an_approval_is_sent_for_the_commit_that_was_read_and_merges_nothing() {
+    let answers = [
+        open(),
+        Answer::ok("[]"),
+        Answer::ok("{}"),
+        open(),
+        approved(41, HEAD, &OWNER_LOGIN),
+    ];
+    let script = ScriptedGh::new(&answers);
+    let company = Company::new(script.gh());
+    let seen = company.doers().start(&approve(), &doer("owner"), &before(&OWNER_LOGIN));
+    assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
+    assert_eq!(script.writes(), 1);
+    let sent = script.calls()[2].join(" ");
+    assert!(sent.contains("repos/acme/site/pulls/12/reviews"), "{sent}");
+    assert_eq!(script.body(3), format!(r#"{{"commit_id":"{HEAD}","event":"APPROVE"}}"#));
+}
+
 /// Break: leave out the comparison with the login, with the newest review before the start, or with the commit.
 #[test]
 fn another_approval_is_not_the_one_that_was_started() {
