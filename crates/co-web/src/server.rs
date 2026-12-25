@@ -298,8 +298,8 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
                 Answer::Without(reason)
             },
             |text| {
-                let page = self.server.page.as_ref().map(|page| page.sum().to_owned());
-                Answer::Json { text, gzip, page }
+                let page_sum = self.server.page.as_ref().map(|page| page.sum().to_owned());
+                Answer::Json { text, gzip, page_sum }
             },
         ))
     }
