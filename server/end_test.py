@@ -100,7 +100,8 @@ class RowOfCalls(unittest.TestCase):
             [sys.executable, "-c", CALL.format(host=str(HOST), row=self.folder)],
             stdin=subprocess.PIPE, stdout=out, stderr=subprocess.DEVNULL,
         )
-        self.addCleanup(call.communicate)
+        # Closes its pipes and waits for it, after the kill below; Python 3.12's communicate() fails on a closed stdin.
+        self.enterContext(call)
         self.addCleanup(call.kill)
         return call
 
