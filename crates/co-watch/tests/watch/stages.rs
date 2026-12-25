@@ -80,12 +80,18 @@ impl Epic {
 
     /// The task records the request at `url` as merged.
     fn merges(&self, url: &str) {
-        let merged = PrSettled {
-            url: pull(url),
-            state: PrState::Merged,
-        };
+        self.settles(url, PrState::Merged);
+    }
+
+    /// The task records the request at `url` as closed.
+    fn closes(&self, url: &str) {
+        self.settles(url, PrState::Closed);
+    }
+
+    fn settles(&self, url: &str, state: PrState) {
+        let settled = PrSettled { url: pull(url), state };
         self.folder
-            .append(&self.task, &session("co-watch"), merged.into(), None)
+            .append(&self.task, &session("co-watch"), settled.into(), None)
             .expect("a settle");
     }
 
@@ -221,9 +227,9 @@ fn the_approves_its_files_ask_for_come_first() {
 #[test]
 fn a_merge_of_the_program_waits_for_its_version() {
     let program = format!("https://github.com/{PROGRAM_REPOSITORY}/pull/7");
-    for (holds, expected) in [(true, Stage::Live), (false, Stage::Merged)] {
+    for (holds, expected) in [(true, Stage::Live), (false, Stage::Unreleased)] {
         let epic = Epic::open();
-        epic.merges(URL);
+        epic.closes(URL);
         epic.links(&program);
         epic.merges(&program);
         let mut github = github();
@@ -236,6 +242,42 @@ fn a_merge_of_the_program_waits_for_its_version() {
         reads.learn().expect("the merges");
         assert_eq!(reads.github.count(&of), 1);
     }
+}
+
+/// Nothing here tells whether the merge of another repository serves, so its row is not live. Break: take it for one that
+/// serves.
+#[test]
+fn a_merge_of_another_repository_is_not_called_live() {
+    let epic = Epic::open();
+    epic.merges(URL);
+    let stages = epic.reads(github()).serve(Ask::default()).expect("the store reads");
+    assert_eq!(stage(&stages, "Oven"), Some(Stage::Merged), "{stages:#?}");
+}
+
+/// A merge that GitHub did not tell of is asked for again five minutes later, whatever changes in the store until then.
+/// Breaks: keep no failure; never ask again.
+#[test]
+fn a_failed_read_waits_whatever_changes() {
+    let program = format!("https://github.com/{PROGRAM_REPOSITORY}/pull/7");
+    let epic = Epic::open();
+    epic.links(&program);
+    epic.merges(&program);
+    let mut github = github();
+    let of = merge(&mut github, &program, true);
+    github.holds.clear();
+    let hands = Hands::at(AT.parse().expect("a moment"));
+    let reads = StageReads {
+        clock: Arc::new(hands.clone()),
+        ..epic.unread(github)
+    };
+    reads.learn().expect_err("GitHub does not tell");
+    epic.links("https://github.com/ada/company/pull/8");
+    reads.learn().expect("nothing is due");
+    assert_eq!(reads.github.count(&of), 1);
+
+    hands.pass(Duration::from_secs(5 * 60));
+    reads.learn().expect_err("GitHub still does not tell");
+    assert_eq!(reads.github.count(&of), 2);
 }
 
 /// Before the first look at GitHub the answer says so. A request that no look told of leaves its row out, and the answer

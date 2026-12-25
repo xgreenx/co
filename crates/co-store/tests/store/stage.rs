@@ -2,7 +2,7 @@
 
 use co_core::PullRequestRef;
 use co_github::Checks;
-use co_store::{Lacks, Need, Needed, Next, OwnerCell, Requested, RowRequest, RowState, Stage, Stands, Wait};
+use co_store::{Lacks, Need, Needed, Next, OwnerCell, Requested, RowRequest, RowState, Served, Stage, Stands, Wait};
 
 fn requests(stands: &[Requested]) -> Vec<RowRequest> {
     let pr: PullRequestRef = "https://github.com/ada/company/pull/9".parse().expect("a link");
@@ -65,12 +65,13 @@ fn a_taken_row_is_as_far_as_its_requests() {
             Stage::ReadyToMerge,
             "the merge",
         ),
-        (vec![Requested::Merged { serves: false }], Stage::Merged, "a version"),
+        (vec![Requested::Merged(Served::Lacking)], Stage::Unreleased, "a version"),
         (
-            vec![Requested::Merged { serves: true }],
-            Stage::Live,
-            "looks at it live",
+            vec![Requested::Merged(Served::Untold)],
+            Stage::Merged,
+            "looks whether it serves",
         ),
+        (vec![Requested::Merged(Served::Held)], Stage::Live, "looks at it live"),
     ] {
         let found = Next::of(&taken, &requests(&stands));
         assert_eq!(found.stage(), stage, "{stands:?}");
@@ -81,10 +82,15 @@ fn a_taken_row_is_as_far_as_its_requests() {
 /// The request furthest behind says the stage. Break: take the first one, or the one furthest ahead.
 #[test]
 fn the_request_furthest_behind_says_the_stage() {
-    let live = Requested::Merged { serves: true };
+    let live = Requested::Merged(Served::Held);
+    let untold = Requested::Merged(Served::Untold);
     let ready = open(Checks::Passing, Lacks::Nothing);
     for (stands, stage) in [
-        (vec![live.clone(), Requested::Merged { serves: false }], Stage::Merged),
+        (
+            vec![live.clone(), untold.clone(), Requested::Merged(Served::Lacking)],
+            Stage::Unreleased,
+        ),
+        (vec![live.clone(), untold], Stage::Merged),
         (vec![live.clone(), Requested::Draft], Stage::Working),
         (vec![live, ready.clone()], Stage::ReadyToMerge),
         (vec![Requested::Draft, ready.clone()], Stage::ReadyToMerge),

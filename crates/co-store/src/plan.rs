@@ -24,7 +24,7 @@ pub use one_row::{NewCell, NewCellError, RowError};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
 pub use points::{OffScale, Points};
-pub use stage::{Lacks, Next, Requested, RowRequest, Stage, Stood};
+pub use stage::{Lacks, Next, Requested, RowRequest, Served, Stage, Stood};
 pub use state::RowState;
 pub use typed::{Typed, Untyped};
 pub use waits::{Need, Needed, Outside, Stands, Wait, Waits, What};
