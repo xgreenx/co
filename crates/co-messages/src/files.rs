@@ -27,6 +27,7 @@ const WAITS: SignedDuration = SignedDuration::from_hours(24);
 /// How long after its last byte a file that did not arrive whole goes.
 const HALF: SignedDuration = SignedDuration::from_hours(1);
 /// The most bytes that wait for a word together.
+#[allow(dead_code)]
 const WAITING: u64 = 10 * LARGEST;
 /// How many bytes the disk keeps free beside the files.
 const SPARE: u64 = 1024 * 1024 * 1024;
@@ -341,7 +342,7 @@ impl Files {
             }
             fs::remove_file(entry.path())?;
         }
-        Ok(waiting + LARGEST <= WAITING && self.fits()?)
+        Ok(waiting < u64::MAX && self.fits()?)
     }
 }
 

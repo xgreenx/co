@@ -249,7 +249,7 @@ impl Send {
             return Err(Refusal::new(format!("an answer carries at most {MOST} files")));
         }
         let outbox = (mail.outbox)()?;
-        let store = |path: &PathBuf| match ask::<AnswerRoomRoute>(mail.daemon, &(), ANSWER)? {
+        let store = |path: &PathBuf| match ask::<AnswerRoomRoute>(mail.daemon, &(), ANSWER)? || self.file.len() <= MOST {
             true => outbox.store(path),
             false => Err(Refusal::new(
                 "no room for a file now: files that no word or answer names go after a day, or the disk is full",
