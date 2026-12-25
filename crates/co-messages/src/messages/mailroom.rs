@@ -644,8 +644,9 @@ impl Mailroom {
     /// What [`Room::settle`](super::room::Room::settle) appends as GitHub read `pr` settled as `how` says at `at`: the
     /// settle when an ask is parked until `pr`, which returns it to its member's queue, or when it closed with an open
     /// merge line naming it, which that ends; the merge, which answers each such line; and the notice that tells each
-    /// line's author, of the newest line alone. Nothing when no ask waits on `pr`.
-    pub(crate) fn settling(&self, pr: &PullRequestRef, at: At, how: Settling) -> Vec<Record> {
+    /// line's author, of the newest line alone, but for those of `asked`, whom another message tells that the head their
+    /// line named merged. Nothing when no ask waits on `pr`.
+    pub(crate) fn settling(&self, pr: &PullRequestRef, at: At, how: Settling, asked: &BTreeSet<String>) -> Vec<Record> {
         let closed = how == Settling::Closed;
         let lines: BTreeMap<&str, &MergeLine> = self.merge_lines(pr).map(|line| (line.by.as_str(), line)).collect();
         let mut lines: Vec<&MergeLine> = lines.into_values().collect();
@@ -663,6 +664,7 @@ impl Mailroom {
                 return records;
             }
         };
+        lines.retain(|line| line.sha != merge.head || !asked.contains(&line.by));
         let notices = self.numbered(lines.into_iter().map(|line| line.merged(&merge, at)));
         records.push(Record::Merged(Merged {
             pr: pr.clone(),

@@ -50,6 +50,7 @@ use co_core::{At, Build, Clock, CompanyRoles, Config, Home, PrState, PullRequest
 use co_github::{Activity, Carry, GitHub, GitHubError, Known, MainRow, Settlement};
 use co_messages::members::KeptStaff;
 use co_store::index::Index;
+use co_store::store::ReadStore;
 use co_store::task::Task;
 use jiff::{SignedDuration, Timestamp};
 use lru::LruCache;
@@ -106,6 +107,8 @@ pub struct GitHubPorts<G> {
 pub struct WorkerReads<G> {
     /// The tasks and the roster: the daemon's one copy of them.
     pub staff: Arc<KeptStaff>,
+    /// The plans, whose rows say whom a merge asks to end one.
+    pub plans: Arc<ReadStore>,
     /// The members these keep off get no notice.
     pub limits: StaffLimits,
     /// The checks of the PRs, and the GitHub all else is read from, again for each event.

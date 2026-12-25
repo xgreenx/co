@@ -1,0 +1,1 @@
+- **A merge that asks you whether your row is done sends no notice of the same merge beside it.** The notice stays where nothing is asked, and where another head merged than the one you named.
