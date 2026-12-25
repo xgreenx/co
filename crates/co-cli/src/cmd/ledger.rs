@@ -24,6 +24,7 @@ use co_ledger::{Day, Guide, Projects};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::queue::QueueCheck;
+use co_review::plan::Planned;
 use co_store::called::called;
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::{ReadStore, Store};
@@ -163,6 +164,21 @@ impl Command for LedgerArgs {
         let company = &ctx.company;
         let writes = || Pen::of(company, company.store(&checked)?);
         let reads = || Office::of(company, company.reader()?);
+        // What was written stands: a failure to tell of it never reads as one that wrote nothing.
+        let built = |planned: Option<&(TaskId, Vec<Planned>)>| -> Result<String, Refusal> {
+            let Some((task, planned)) = planned else {
+                return Ok(String::new());
+            };
+            let mut told = Vec::new();
+            let post = company.tell_planned(&mut told, company.store(&checked)?, task, planned);
+            let mut printed = String::from_utf8_lossy(&told).into_owned();
+            if let Err(error) = post {
+                printed.push_str(&format!(
+                    "the rows of {task} stand, and their members are not told: {error}\n"
+                ));
+            }
+            Ok(printed)
+        };
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
                 let recorded = match add.run(&writes()?, company.daemon()?, || company.new_pin())? {
@@ -173,17 +189,7 @@ impl Command for LedgerArgs {
                     Added::Recorded(recorded) => recorded,
                 };
                 let mut printed = recorded.to_string();
-                if let Some((task, planned)) = &recorded.planned {
-                    let mut told = Vec::new();
-                    // The decision stands: a failure here never reads as one that recorded nothing.
-                    let post = company.tell_planned(&mut told, company.store(&checked)?, task, planned);
-                    printed.push_str(&String::from_utf8_lossy(&told));
-                    if let Err(error) = post {
-                        printed.push_str(&format!(
-                            "the rows of {task} stand, and their members are not told: {error}\n"
-                        ));
-                    }
-                }
+                printed.push_str(&built(recorded.planned.as_ref())?);
                 for member in recorded.woken.iter().filter(|_| company.copy_folder().is_none()) {
                     printed.push_str(&match recorded.wake(member, company) {
                         Ok(sent) => format!("woken: {sent}\n"),
@@ -191,6 +197,10 @@ impl Command for LedgerArgs {
                     });
                 }
                 printed
+            }
+            LedgerArgs::Decision(DecisionCommand::Work(work)) => {
+                let worked = work.run(&writes()?, || company.new_pin())?;
+                format!("{}: recorded\n{}", worked.id, built(worked.planned.as_ref())?)
             }
             LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,

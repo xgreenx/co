@@ -16,6 +16,7 @@ use co_disk::RunLog;
 use co_docker::OwnersMachine;
 use co_github::{Carry, FetchLogin, Gh, KeptCarry, Mirrors, Source};
 use co_ledger::Projects;
+use co_ledger::decisions::KeptLedger;
 use co_ledger::notes::Showings;
 use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
@@ -598,6 +599,7 @@ impl<'d> Routes<'d> {
             items: Arc::new(reading.clone()),
             questions: Arc::new(questioning.clone()),
             raised: Arc::new(questioning.clone()),
+            ledger: KeptLedger::of(Arc::clone(store.reading())),
             taken: Arc::new(reading.clone()),
             records: Records::of(home, id),
         };

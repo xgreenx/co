@@ -52,8 +52,9 @@ use co_store::Row;
 use co_store::called::{self, called};
 use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Roster};
+use co_store::spec::Spec;
 use co_store::store::{ReadStore, Store};
-use co_store::task::{Carries, CarryError, Step, Task, Tasks, Who};
+use co_store::task::{Carries, CarryError, Step, Task, TaskFile, Tasks, Who};
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{ApprovedRoute, GitHubEvent, GitHubRoute};
 use co_watch::leftapprovals::LeftApprovals;
@@ -500,6 +501,16 @@ impl Command for ForwardArgs {
             }
             ForwardArgs::Step { id, step, note } => {
                 co.step(id.as_str(), step, &note)?;
+                if step == Step::Done {
+                    let unbuilt = Company::unbuilt(&**store, &id)?;
+                    if !unbuilt.is_empty() {
+                        out.print(format_args!(
+                            "{id} is closed with features that no row built: {}. Each still wanted goes to an open \
+                             task, by `co plan <task> spec.md --features <file>`.\n",
+                            unbuilt.join(", ")
+                        ))?;
+                    }
+                }
             }
         }
         Ok(ExitCode::SUCCESS)
@@ -1979,6 +1990,15 @@ impl Post<'_, '_> {
             return Ok(());
         }
         let task = co.store.load(id.as_str())?;
+        let featureless = planned.featureless();
+        let spec: Spec = co.store.text(id.as_str(), TaskFile::Spec)?.parse().unwrap_or_default();
+        if !featureless.is_empty() && !spec.features().is_empty() {
+            self.out.print(format_args!(
+                "{id}: rows {} say nothing of a feature: name in the column `feature` the one each builds, or `–` \
+                 for none.\n",
+                featureless.join(", ")
+            ))?;
+        }
         let undone = planned.undone(&task, &Roster::of(co.store)?);
         self.out
             .print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;

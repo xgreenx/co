@@ -3,6 +3,7 @@
 use clap::Subcommand;
 use co_core::{Refusal, daemon};
 use co_github::NoCarry;
+use co_ledger::decisions::Ledger;
 use co_messages::queue::QueueCheck;
 use co_store::raised::TaskQuestions;
 use co_store::task::KeptFiles;
@@ -75,7 +76,9 @@ impl Company<'_> {
         if self.copy_folder().is_none() {
             return daemon::ask::<NextRoute>(self.daemon()?, &(), NEXT).map_err(|error| refused(error.to_string()));
         }
+        let ledger = Ledger::of(self.reader()?).map_err(|error| refused(error.to_string()))?;
         let reads = Reads {
+            ledger: Some(&ledger),
             store: self.reader()?,
             merge: &self.config()?.approvals.merge,
             github: None,

@@ -18,6 +18,7 @@ use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, commit_id, pull, se
 use co_github::{
     Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState, Tips,
 };
+use co_ledger::decisions::{KeptLedger, Ledger};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
@@ -30,7 +31,7 @@ use co_store::roster::FOLDER;
 use co_store::task::{Carries, Judge, KeptFiles, NoCarry, Said};
 use co_watch::conflicts::{Conflict, ConflictsTold, Request};
 use co_watch::duty::Records;
-use co_watch::next::{Halted, Move, Next, NextError, NextRoute, Nexts, Reads, Unknown, Unread};
+use co_watch::next::{Halted, Move, Next, NextError, NextRoute, Nexts, Reads, Unbuilt, Unknown, Unread, Unsaid};
 use tempfile::TempDir;
 
 /// The head a merge of main made on top of [`HEAD`].
@@ -94,7 +95,9 @@ impl Desk {
 
     /// What waits on `local_<key>`, reading `github` and counting what `carry` carries.
     fn next(&self, key: &str, github: Option<&dyn GitHub>, carry: &mut impl Carries) -> Result<Next, NextError> {
+        let ledger = Ledger::of(self.folder.store()).expect("the decisions");
         let reads = Reads {
+            ledger: Some(&ledger),
             store: self.folder.store(),
             merge: &self.config.approvals.merge,
             github,
@@ -274,6 +277,15 @@ fn every() -> Next {
             hold: hold("https://github.com/o/r/pull/6"),
         }],
         red: vec![pull("https://github.com/o/r/pull/9")],
+        unbuilt: vec![Unbuilt {
+            task: "T-0071".to_owned(),
+            features: vec!["Talk".to_owned(), "Files".to_owned()],
+        }],
+        unsaid: vec![Unsaid {
+            task: "T-0071".to_owned(),
+            id: "P-0007".parse().expect("a decision"),
+            settles: "Pictures open in place".to_owned(),
+        }],
         unread: vec![
             Unread {
                 task: "T-0071".to_owned(),
@@ -316,6 +328,9 @@ fn the_report_prints_a_line_each() {
          ask: M-0001 from dev-4, unanswered\n\
          ask: M-0002 from dev-4, unanswered\n\
          learned: T-0073: say what you learned (co memory learned T-0073 <N-… or nothing>)\n\
+         what to build: T-0071: P-0007: Pictures open in place: co decision work P-0007 --feature <none or names>, \
+         or --features <file>\n\
+         nobody builds: T-0071: Talk, Files: give each a row that names it\n\
          held: T-0071: dev-4 holds https://github.com/o/r/pull/6 since 2026-12-17T10:00:00+00:00: it drops a store\n\
          CI red: https://github.com/o/r/pull/9\n\
          unread: T-0071 https://github.com/o/r/pull/7: GitHub did not tell its merge state, so its move may be \
@@ -419,6 +434,44 @@ fn a_head_that_only_merged_main_shows_no_review_move() {
         .next("security-auditor", Some(&github), &mut NoCarry)
         .expect("the moves");
     assert_eq!(uncarried.moves.len(), 1, "{uncarried}");
+}
+
+/// Breaks: show them to every member, or count a feature that an open row names or a decision that says what it asks.
+#[test]
+fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
+    let desk = Desk::open();
+    let own = desk.folder.root().join(&desk.task);
+    let spec = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. |  |\n\
+                | Files | Pictures open in it. |  |\n";
+    std::fs::write(own.join("spec.md"), spec).expect("the features");
+    let plan = "| task | owner | feature | state |\n|---|---|---|---|\n| Room | dev-1 | Talk | open |\n";
+    std::fs::write(own.join("plan.md"), plan).expect("the plan");
+    let decision = |id: &str, wanted: &str| {
+        format!(
+            "{{\"v\":1,\"kind\":\"added\",\"id\":\"{id}\",\"at\":\"{AT}\",\"said\":\"2026-12-17\",\"words\":\"Open them.\",\
+             \"settles\":\"Pictures open\",\"task\":\"{}\",\"source\":\"chat:1\",\"supersedes\":\"\",\"wanted\":\"{wanted}\"}}\n",
+            desk.task
+        )
+    };
+    let log = desk.folder.root().join("decisions");
+    std::fs::create_dir_all(&log).expect("the ledger's folder");
+    let lines = decision("P-0001", "unsaid") + &decision("P-0002", "nothing");
+    std::fs::write(log.join("events.jsonl"), lines).expect("the ledger");
+
+    let lead = desk.next("team-lead", None, &mut NoCarry).expect("the moves");
+    let other = desk.next("developer", None, &mut NoCarry).expect("the moves");
+
+    let unbuilt = Unbuilt {
+        task: desk.task.clone(),
+        features: vec!["Files".to_owned()],
+    };
+    let unsaid = Unsaid {
+        task: desk.task.clone(),
+        id: "P-0001".parse().expect("a decision"),
+        settles: "Pictures open".to_owned(),
+    };
+    assert_eq!((lead.unbuilt, lead.unsaid), (vec![unbuilt], vec![unsaid]));
+    assert_eq!((other.unbuilt, other.unsaid), (Vec::new(), Vec::new()));
 }
 
 /// CI red at the head of a move's PR shows; passed at the head, and a red of jobs GitHub never started for the
@@ -672,6 +725,7 @@ fn a_second_ask_makes_no_compare() {
         items: Arc::new(Items(vec![item("M-0008", true)])),
         questions: Arc::new(OneQuestion),
         raised: Arc::new(OneQuestion),
+        ledger: KeptLedger::of(Arc::clone(desk.folder.shared().reading())),
         taken: Arc::new(Taken(vec![taken("M-0009", "dev-9")])),
         records: Records {
             folder: cache.path().join("none"),
@@ -809,6 +863,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
         github: None,
         files: &KeptFiles::default(),
         conflicts: Some(&ConflictsTold::default()),
+        ledger: None,
         holds: &|_| Ok(Vec::new()),
         questions: &|_| Ok(TaskQuestions::default()),
     };

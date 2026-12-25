@@ -221,7 +221,7 @@ impl Reader {
         let ids = [id.to_string(), source.to_string()].into_iter();
         let features = match wanted {
             Some(Wanted::Features(features)) => features.iter().map(ToString::to_string).collect(),
-            Some(Wanted::Nothing) | None => Vec::new(),
+            Some(Wanted::Nothing | Wanted::Unsaid) | None => Vec::new(),
         };
         let made: Vec<String> = ids
             .chain(supersedes.map(|id| id.to_string()))

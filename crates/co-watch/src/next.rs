@@ -6,14 +6,18 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::daemon::Route;
-use co_core::{MergeTable, Minute, PrState, PullRequestRef, Refusal, Refuses, Ruling, SubjectError, TaskId};
+use co_core::{
+    DecisionId, MergeTable, Minute, PrState, PullRequestRef, Refusal, Refuses, Ruling, SubjectError, TaskId,
+};
 use co_github::{ByPr, Gh, GitHub, KeptCarry};
+use co_ledger::decisions::{KeptLedger, Ledger};
 use co_messages::answer::{Answer, Asking};
 use co_messages::msg::taken::{ByMember, TakenBy, Takers};
 use co_messages::question::{RaisedRoute, Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Roster, RosterError};
+use co_store::spec::{Building, Spec};
 use co_store::store::{ReadStore, Snapshot, StoreError};
 use co_store::task::{
     Ahead as _, Carries, Judge, KeptFiles, Listing, MergeState, Merger, Merges, Moves, Step, Task, TaskFile,
@@ -57,6 +61,8 @@ pub struct Nexts {
     pub questions: Arc<dyn Waits>,
     /// Those that hold a task's moves.
     pub raised: Arc<dyn Answer<RaisedRoute>>,
+    /// The decisions.
+    pub ledger: KeptLedger,
     /// Who has the caller's messages.
     pub taken: Arc<dyn Takers>,
     /// The duties' records, for the conflicts.
@@ -69,7 +75,11 @@ impl Answer<NextRoute> for Nexts {
         let conflicts = self.records.told::<Conflicts<Gh>>().inspect_err(|error| {
             tracing::warn!(%error, "co_watch::next::Nexts::answer: the conflicts were not read");
         });
+        let ledger = self.ledger.read().inspect_err(|error| {
+            tracing::warn!(%error, "co_watch::next::Nexts::answer: the decisions were not read");
+        });
         let reads = Reads {
+            ledger: ledger.as_ref().ok().map(|read| &*read.ledger),
             store: &self.store,
             merge: &self.merge,
             github: Some(&*self.github),
@@ -208,6 +218,43 @@ impl fmt::Display for Conflicting {
     }
 }
 
+/// The features of a task that no row builds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unbuilt {
+    /// The task's id.
+    pub task: String,
+    /// Their names, in the order of its `spec.md`.
+    pub features: Vec<String>,
+}
+
+impl fmt::Display for Unbuilt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Unbuilt { task, features } = self;
+        write!(f, "{task}: {}: give each a row that names it", features.join(", "))
+    }
+}
+
+/// A decision of which nobody has said yet what it asks to be built.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unsaid {
+    /// The task that recorded it.
+    pub task: String,
+    /// The decision.
+    pub id: DecisionId,
+    /// What it settles.
+    pub settles: String,
+}
+
+impl fmt::Display for Unsaid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Unsaid { task, id, settles } = self;
+        write!(
+            f,
+            "{task}: {id}: {settles}: co decision work {id} --feature <none or names>, or --features <file>"
+        )
+    }
+}
+
 /// A member's next moves, the questions and asks waiting on it, the answers it owes on what it
 /// learned, its move PRs red at their head, and the PRs
 /// GitHub did not tell.
@@ -235,6 +282,12 @@ pub struct Next {
     /// Whether nobody could say which requests conflict.
     #[serde(default)]
     pub conflicts_unread: bool,
+    /// Those of the tasks it leads.
+    #[serde(default)]
+    pub unbuilt: Vec<Unbuilt>,
+    /// Those of the tasks it leads.
+    #[serde(default)]
+    pub unsaid: Vec<Unsaid>,
     /// Who has a message of its own and says no more to it, of the last while.
     #[serde(default)]
     pub taken: Vec<TakenBy>,
@@ -281,6 +334,8 @@ pub struct Reads<'r> {
     pub files: &'r KeptFiles,
     /// The requests that conflict with their base; none where the record of them did not read.
     pub conflicts: Option<&'r ConflictsTold>,
+    /// The decisions; none where they did not read.
+    pub ledger: Option<&'r Ledger>,
     /// The holds that stand on the PRs asked, or why nobody tells them.
     pub holds: &'r dyn Fn(Vec<PullRequestRef>) -> Result<Vec<HeldPr>, Refusal>,
     /// The questions asked in some tasks.
@@ -306,6 +361,18 @@ impl Reads<'_> {
                     .map_or(author, |author| &author.name)
                     .to_owned(),
                 since: conflict.since,
+            })
+            .collect()
+    }
+
+    /// The decisions of `task` of which nobody has said yet what they ask to be built.
+    fn unsaid(&self, task: &Task) -> Vec<Unsaid> {
+        let decisions = self.ledger.into_iter().flat_map(|ledger| ledger.unsaid(&task.id));
+        decisions
+            .map(|decision| Unsaid {
+                task: task.id.clone(),
+                id: decision.id,
+                settles: decision.settles.clone(),
             })
             .collect()
     }
@@ -368,6 +435,10 @@ impl Next {
                 why: why.iter().cloned().collect(),
             }));
             next.conflicts.extend(reads.conflicting(task, member, &around.roster));
+            if task.lead(staffing.gone) == Some(member) {
+                next.unbuilt.extend(around.unbuilt(task, &listing)?);
+                next.unsaid.extend(reads.unsaid(task));
+            }
             let managed = task.managed_by(member);
             next.held.extend(
                 merging
@@ -452,6 +523,7 @@ impl Next {
 impl fmt::Display for Next {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let none = self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
+        let none = none && self.unbuilt.is_empty() && self.unsaid.is_empty();
         let none = none && self.questions.is_empty() && self.conflicts.is_empty() && self.held.is_empty();
         let read = self.unread.is_empty() && !self.conflicts_unread;
         if none && self.red.is_empty() && read {
@@ -478,6 +550,12 @@ impl fmt::Display for Next {
                 f,
                 "learned: {task}: say what you learned (co memory learned {task} <N-… or nothing>)"
             )?;
+        }
+        for unsaid in &self.unsaid {
+            writeln!(f, "what to build: {unsaid}")?;
+        }
+        for unbuilt in &self.unbuilt {
+            writeln!(f, "nobody builds: {unbuilt}")?;
         }
         for Halted { task, hold } in &self.held {
             writeln!(f, "held: {task}: {hold}")?;
@@ -515,6 +593,32 @@ impl Around<'_> {
             return Ok(Vec::new());
         }
         Ok(Plan::from(self.snapshot.text(&task.id, TaskFile::Plan)?.as_str()).open_rows())
+    }
+
+    /// The features of `task`, one of `listing`, that no row builds; none before its execution, whose plan gives them
+    /// their rows, and none of a file that does not read, which every write of it refuses.
+    fn unbuilt(&self, task: &Task, listing: &Listing) -> Result<Option<Unbuilt>, NextError> {
+        if task.step() < Step::Execution {
+            return Ok(None);
+        }
+        let spec: Spec = self
+            .snapshot
+            .text(&task.id, TaskFile::Spec)?
+            .parse()
+            .unwrap_or_default();
+        if spec.features().is_empty() {
+            return Ok(None);
+        }
+        let text = |id: &str| self.snapshot.text(id, TaskFile::Plan);
+        let building = Building::of(&BTreeSet::from([task.id.as_str()]), &listing.tasks, text)?;
+        let features: Vec<String> = building
+            .missing(&task.id, &spec)
+            .map(|feature| feature.name.clone())
+            .collect();
+        Ok((!features.is_empty()).then(|| Unbuilt {
+            task: task.id.clone(),
+            features,
+        }))
     }
 }
 
