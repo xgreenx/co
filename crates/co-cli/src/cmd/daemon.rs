@@ -852,8 +852,6 @@ impl Daemon {
                 machine: Machine::of(self.home.clone(), Arc::clone(kept), Arc::new(SystemClock)),
                 co: self.home.co(),
             },
-            owes: Arc::default(),
-            rest: Duration::from_secs(60),
         }
     }
 
