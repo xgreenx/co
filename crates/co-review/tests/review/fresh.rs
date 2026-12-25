@@ -113,9 +113,8 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
     desk.plan(&[("A", free, "any", "open"), ("B", free, "any", "open")])?;
     desk.begins("dev-row", "c-1", HEARD, false)?;
     let desk = desk.later();
-    for row in ["A", "B"] {
-        desk.co("dev-row").take(desk.id(), row)?;
-    }
+    // It takes B with it: both fit into what a member may hold.
+    desk.co("dev-row").take(desk.id(), "A")?;
     desk.logs_end("dev-row", "A", None)?;
     fs::write(
         desk.path("plan.md"),
