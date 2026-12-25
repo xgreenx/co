@@ -4,8 +4,10 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use indexmap::{IndexMap, IndexSet};
+use jiff::Timestamp;
 use serde::Deserialize;
 
+use crate::at::At;
 use crate::company::OWNER_WORD;
 use crate::event::RouteName;
 use crate::globs::Globs;
@@ -87,6 +89,51 @@ pub struct Routing {
     pub topic: IndexMap<String, String>,
     /// Whether a plan's save asks what each row it opens needs from the open rows it waits for.
     pub ask_waits: bool,
+    /// Whom `co` names the next piece of work as a turn ends.
+    pub next_piece: ForWhom,
+    /// From when a row that names a member is open to the others of its role; never where nothing says it.
+    pub named_rows_free: Option<At>,
+}
+
+impl Routing {
+    /// Whether at `now` a row that names a member who has not begun it is open to the others of its role.
+    pub fn frees_named_rows(&self, now: Timestamp) -> bool {
+        self.named_rows_free.is_some_and(|from| Timestamp::from(from) <= now)
+    }
+}
+
+/// The members that a rule is on for: a list of names or `all`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum ForWhom {
+    /// These alone.
+    Members(Vec<String>),
+    /// Every member.
+    Every(Every),
+}
+
+/// The word for every member.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Every {
+    /// `all`.
+    All,
+}
+
+impl Default for ForWhom {
+    fn default() -> ForWhom {
+        ForWhom::Members(Vec::new())
+    }
+}
+
+impl ForWhom {
+    /// Whether it is on for the member called `name`.
+    pub fn serves(&self, name: &str) -> bool {
+        match self {
+            ForWhom::Members(names) => names.iter().any(|one| one == name),
+            ForWhom::Every(Every::All) => true,
+        }
+    }
 }
 
 impl Routing {
@@ -168,6 +215,10 @@ pub(crate) struct RoutingFile {
     /// Off where the file does not hold it.
     #[serde(default)]
     ask_waits: bool,
+    /// For nobody where the file does not hold it.
+    #[serde(default)]
+    next_piece: ForWhom,
+    named_rows_free: Option<At>,
     triage: Triage,
     review: Review,
     escalation: Escalation,
@@ -233,6 +284,8 @@ impl TryFrom<RoutingFile> for Routing {
             next: raw.escalation.next,
             topic: raw.escalation.topic,
             ask_waits: raw.ask_waits,
+            next_piece: raw.next_piece,
+            named_rows_free: raw.named_rows_free,
         })
     }
 }

@@ -23,6 +23,7 @@ use serde::de::DeserializeOwned;
 
 use crate::entry::{Entry, Out, State, VERSION, What};
 use crate::lanes::Lane;
+use crate::parts::Parts;
 
 /// Held for the moment in which a run gets its number or its turn, so two never decide at once. It holds the last
 /// number given.
@@ -366,23 +367,27 @@ impl Runs {
     pub(crate) fn standing(&self, mine: &Entry, places: NonZeroUsize) -> Result<Standing, RunsError> {
         let (mut ahead, mut barred) = (Vec::new(), false);
         let (mut clones, mut taken) = (BTreeSet::new(), BTreeSet::new());
+        let mut others = Vec::new();
         for id in self.ids()?.into_iter().filter(|id| *id != mine.id) {
-            let Ok(Seen { entry, alive, .. }) = self.one(id) else {
+            if let Ok(seen) = self.one(id) {
+                others.push(seen);
+            } else if self.lives(id)? && Runs::held(&self.file(id, "build"))? {
                 // Its locks alone tell of a run whose file does not read. One that only waits blocks nobody: it may
                 // wait for `mine` itself.
-                if self.lives(id)? && Runs::held(&self.file(id, "build"))? {
-                    ahead.push((id, mine.what.lane));
-                    barred = true;
-                }
-                continue;
-            };
+                ahead.push((id, mine.what.lane));
+                barred = true;
+            }
+        }
+        let parts = Parts::beside(mine, &others);
+        for Seen { entry, alive, .. } in others {
             let same_lane = entry.what.lane == mine.what.lane;
             let away = [entry.what.lane, mine.what.lane].contains(&Lane::Away);
             let alone = (entry.what.alone || mine.what.alone) && !away;
-            if !alive || !(same_lane || alone) || !(entry.started.is_some() || entry.precedes(mine)) {
+            if !alive || !(same_lane || alone) || !(entry.started.is_some() || parts.place(&entry) < parts.place(mine))
+            {
                 continue;
             }
-            ahead.push((id, entry.what.lane));
+            ahead.push((entry.id, entry.what.lane));
             barred |= alone || entry.what.clone == mine.what.clone;
             if entry.started.is_some() {
                 // A run started before places were written has the first.
@@ -410,9 +415,14 @@ impl Runs {
         lock.lock_shared().map_err(RunsError::io(&path))?;
         drop(lock);
         if !self.lives(id)? && self.one(id).is_ok_and(|seen| seen.alive) {
-            Runs::freed(&self.file(id, "build"))?;
+            self.built(id)?;
         }
         Ok(())
+    }
+
+    /// Waits until nothing that run `id` started lives.
+    pub(crate) fn built(&self, id: u64) -> Result<(), RunsError> {
+        Runs::freed(&self.file(id, "build"))
     }
 
     /// Takes run `id` out: its process and all it started end, by force once they had `grace`, in a command [`GRACE`].

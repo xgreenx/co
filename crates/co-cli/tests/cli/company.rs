@@ -18,6 +18,7 @@ use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{
     At, Blocker, Body, Build, Env, Pid, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock, TaskId,
+    WATCHER,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
@@ -33,14 +34,16 @@ use co_messages::files::Picked;
 use co_messages::messages::record::Wake;
 use co_messages::msg::answer_files::NoteFilesRoute;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
+use co_messages::msg::taken::{Marked, TakenRoute};
 use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_messages::word::AnswerRoomRoute;
+use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
-use co_store::store::{Store, StoreError};
-use co_store::task::{Step, TaskFile, Tasks};
+use co_store::store::{Store, StoreError, Writer};
+use co_store::task::{LoadError, NoCarry, Step, TaskFile, Tasks};
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -87,13 +90,18 @@ struct Queue {
     open: Vec<Item>,
     /// Each resolution the daemon took.
     resolved: Vec<Resolve>,
+    /// Each message marked taken.
+    taken: Vec<MessageId>,
     /// Whether the caller asked for the owner's decisions new to it.
     decided: bool,
     /// Whether a member's file has room.
     roomy: bool,
 }
 
-/// What a route is asked: a message, a resolution of an ask, the id of a message to show, or a task.
+/// The line of a next piece.
+const PIECE: &str = "Your next piece";
+
+/// What a route is asked: a message, a resolution of an ask, the id of a message to show, a task, or when a next piece is asked for.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
@@ -103,6 +111,7 @@ enum Written {
     Shown(MessageId),
     Read(Vec<MessageId>),
     Tasks(Vec<TaskId>),
+    Piece(PieceAsk),
     Files(Vec<Picked>),
 }
 
@@ -250,6 +259,7 @@ impl Case {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
                 }
+                (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(PIECE)),
                 (NoteFilesRoute::NAME, Some(Written::Files(files)), _) => {
                     match files.iter().any(|file| file.name.to_string() == "hidden.txt") {
                         true => Answer::refused("the page may not show hidden.txt"),
@@ -258,6 +268,13 @@ impl Case {
                 }
                 (AnswerRoomRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").roomy),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
+                (TakenRoute::NAME, Some(Written::Shown(id)), _) => {
+                    taken.1.lock().expect("the queue").taken.push(id);
+                    Answer::of(&Marked {
+                        sender: WATCHER.to_owned(),
+                        question: None,
+                    })
+                }
                 (ReadRoute::NAME, Some(Written::Read(ids)), _) => {
                     let read = |item: &Item| matches!(item, Item::Unread { id, .. } if ids.contains(id));
                     taken.1.lock().expect("the queue").open.retain(|item| !read(item));
@@ -485,6 +502,45 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take() {
     assert_eq!(ran.code, Some(2), "a task needs its row: {}", ran.err);
 }
 
+/// Break: print the free rows alone, and nobody hears of a merged pull request to read.
+#[test]
+fn a_take_without_a_row_names_the_merged_requests_to_read() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("arch-9", "architect");
+    let linked = PrLinked {
+        url: pull(URL),
+        author: String::new(),
+    };
+    let merged = PrSettled {
+        url: pull(URL),
+        state: PrState::Merged,
+    };
+    // The command reads the clock of the machine, so the merge is as new as that says.
+    let store = Store::folder(case.folder.root());
+    for body in [Body::PrLinked(linked), Body::PrSettled(merged)] {
+        let writer = Writer {
+            session: &session("local_developer"),
+            routing: case.folder.routing(),
+            carry: &mut NoCarry,
+        };
+        store
+            .append(&case.task, |_| Ok::<_, LoadError>(body), writer, None)
+            .expect("the merge");
+    }
+    let ran = case.co("arch-9", &["take"], "");
+    let line = format!(
+        "\n- `co pr diff {URL}`, then `co verdict {} {URL} --findings <file> --sha ",
+        case.task
+    );
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(
+        ran.out.starts_with("No row is free for you now.\nOr read one") && ran.out.contains(&line),
+        "{}",
+        ran.out
+    );
+}
+
 /// A member whose last row ends is woken with the rows it can take next. Breaks: send it as a notice, and the member
 /// sleeps on; send it to one with a row left, and a member at work is woken.
 #[test]
@@ -517,7 +573,8 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
 }
 
 /// Breaks: leave the learned question to a plan that somebody writes, and a member that ends its row is asked nothing; run
-/// a second end as the first; take a message that no log holds as a proof.
+/// a second end as the first; take a message that no log holds as a proof; keep the next piece from the member that ended
+/// its row.
 #[test]
 fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     let case = Case::new();
@@ -542,6 +599,7 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     let plan = case.file("plan.md");
     assert!(plan.contains("| A. the docs | dev-9 | | done |"), "{plan}");
     assert!(ran.out.contains("Did you learn"), "{}", ran.out);
+    assert!(ran.out.ends_with(&format!("{PIECE}\n")), "{}", ran.out);
     let again = case.co("dev-9", &["finish", task, "A", "--result", &report], "");
     assert!(
         again.out.starts_with("row A was over already: done, since "),
@@ -2007,8 +2065,22 @@ fn review_ask(id: &str, key: &str, pr: &str) -> Item {
     }
 }
 
+/// The open ask `id` of the watcher, for a review of PR 9.
+fn watcher_ask(id: &str) -> Item {
+    Item::Ask {
+        id: id.parse::<MessageId>().expect("an id"),
+        from: member_name(WATCHER),
+        at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
+        review: Some(ReviewAsk {
+            pr: URL.parse().expect("a pull request"),
+            sender: WATCHER.to_owned(),
+        }),
+    }
+}
+
 /// Breaks: leave the author's ask open, and the reviewer answers it by hand after its verdict; answer each ask that
-/// names the PR, and the lead's question is closed by a verdict that does not answer it.
+/// names the PR, and the lead's question is closed by a verdict that does not answer it; or answer the watcher, which
+/// reads nothing.
 #[test]
 fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
     for decision in ["approve", "changes"] {
@@ -2017,6 +2089,7 @@ fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
             review_ask("M-0011", "developer", URL),
             review_ask("M-0012", "team-lead", URL),
             review_ask("M-0013", "developer", &format!("https://github.com/{REPO}/pull/10")),
+            watcher_ask("M-0014"),
         ];
         let printed = desk.judge("peer", &[decision]);
         let answer = Resolve::Re {
@@ -2027,8 +2100,15 @@ fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
             ask: false,
             files: Vec::new(),
         };
-        assert_eq!(desk.sent.1.lock().expect("the queue").resolved, [answer], "{decision}");
-        assert_eq!(settled(&printed), [SETTLED], "{decision}");
+        let queue = desk.sent.1.lock().expect("the queue");
+        assert_eq!(queue.resolved, [answer], "{decision}");
+        assert_eq!(
+            queue.taken,
+            ["M-0014".parse::<MessageId>().expect("an id")],
+            "{decision}"
+        );
+        let watcher = SETTLED.replace("M-0011 from dry-developer", "M-0014 from co-watch");
+        assert_eq!(settled(&printed), [SETTLED, &watcher], "{decision}");
     }
 }
 
@@ -2120,4 +2200,37 @@ fn a_plan_s_save_asks_what_an_opened_row_waits_for_where_the_routing_table_says_
 
     let question = "`C` waits for `A`. What does it need from it: a type, a trait, an endpoint?";
     assert_eq!(out.matches(question).count(), 1, "{out}");
+}
+
+/// Breaks: tell the team lead alone, and the member that the row named goes on to begin it; leave the row as it is
+/// without a moment in the settings, and nobody but that member ever takes it.
+#[test]
+fn who_a_taken_row_named_hears_who_took_it() {
+    let desk = Desk::new();
+    desk.case.hire("dev-9", "developer");
+    desk.case.hire("dev-8", "developer");
+    let plan = PLAN.replace("free (developer)", "dev-8");
+    fs::write(desk.case.path("plan.md"), plan).expect("a plan");
+    let take = || {
+        let env = desk.env("dev-9");
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: co_cli::Company::new(&env, Build::at(&desk.build), SystemClock),
+            out: &mut out,
+        };
+        ctx.run(action(&["take", &desk.case.task, "A"]))
+    };
+    take().expect_err("a row that waits for dev-8");
+    assert_eq!(desk.inbox("dev-8"), Vec::<String>::new());
+
+    let routing = desk.build.join("routing.toml");
+    let shipped = fs::read_to_string(&routing).expect("the shipped table");
+    fs::remove_file(&routing).expect("the link to it");
+    let opened = format!("named_rows_free = \"2026-01-01T00:00:00+00:00\"\n{shipped}");
+    fs::write(&routing, opened).expect("a table that opens such rows");
+    assert_eq!(take().expect("the row"), ExitCode::SUCCESS);
+
+    let told = format!("{}: dev-9 took row A.", desk.case.task);
+    assert_eq!(desk.inbox("dev-8"), [format!("{told} It named you.")]);
+    assert_eq!(desk.inbox("team-lead"), [told]);
 }

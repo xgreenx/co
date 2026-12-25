@@ -64,7 +64,7 @@ impl Staffed for StoreStaffed {
         let directory = &members.directory;
         let counted: BTreeSet<&String> = directory
             .staff
-            .iter()
+            .keys()
             .chain(directory.roles.get(MANAGER).into_iter().flatten())
             .collect();
         counted

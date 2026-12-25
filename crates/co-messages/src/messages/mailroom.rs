@@ -1510,6 +1510,12 @@ impl Index {
             Record::DecisionsShown(shown) => {
                 self.decisions_shown.insert(shown.member.clone(), shown.clone());
             }
+            Record::Taken(taken) if taken.by == WATCHER => {
+                for inbox in self.inboxes.values_mut().filter(|inbox| inbox.ask(taken.id).is_some()) {
+                    inbox.withdrawn(taken.id);
+                    self.answered.insert(taken.id);
+                }
+            }
             Record::Taken(taken) => {
                 let inbox = self.inbox(&taken.by);
                 if inbox.ask(taken.id).is_some() {
@@ -1583,10 +1589,9 @@ impl Index {
                 asked.map(|open| (answered(open.ask), ended.at)).into_iter().collect()
             }
             Record::Taken(taken)
-                if self
-                    .inboxes
-                    .get(&taken.by)
-                    .is_some_and(|inbox| inbox.ask(taken.id).is_some()) =>
+                if self.inboxes.iter().any(|(member, inbox)| {
+                    (*member == taken.by || taken.by == WATCHER) && inbox.ask(taken.id).is_some()
+                }) =>
             {
                 vec![(Came::Answered(taken.id), taken.at)]
             }

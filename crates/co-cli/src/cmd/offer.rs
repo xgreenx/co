@@ -145,9 +145,17 @@ impl Offering for LiveOffers {
             co: &self.co,
         }
         .to_string();
-        let tells: Vec<Tell> = takers
+        let resting: Vec<&Member> = takers.iter().filter(|member| idle.hears(member)).collect();
+        // The member who let the row go goes on with it first, while it can: the others find it free in `co take`.
+        let former = task.row_lefts.get(row.id()).map(|left| left.name.as_str());
+        let first: Vec<&Member> = resting
             .iter()
-            .filter(|member| idle.hears(member))
+            .copied()
+            .filter(|member| Some(member.name.as_str()) == former)
+            .collect();
+        let hearing = if first.is_empty() { resting } else { first };
+        let tells: Vec<Tell> = hearing
+            .into_iter()
             .map(|member| Tell::notice(&member.session, text.clone(), Wake::Now))
             .collect();
         Ok(match tells.is_empty() {

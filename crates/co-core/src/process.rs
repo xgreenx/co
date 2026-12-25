@@ -31,7 +31,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::lenient::Lenient;
 use crate::pattern;
 
-pub use launcher::{LauncherRecord, LauncherRoots, LimitWindow, PlanLimit};
+pub use launcher::{CliTokens, LauncherRecord, LauncherRoots, LimitWindow, PlanLimit};
 pub use own::{HoldError, Own, Owned};
 pub use run::{Command, CommandRunner, Done, Exited, RunError, System};
 pub use sessions::{Attendance, Presence, Sessions, SessionsError, Wakes};
@@ -406,16 +406,19 @@ impl Env {
 
     /// The first `tool` on this PATH that is not a company shim, a relative entry read from `cwd`.
     pub fn which_real(&self, tool: &str, cwd: &Path) -> Option<PathBuf> {
-        let path = self.0.get(OsStr::new("PATH"))?;
-        env::split_paths(path)
-            .map(|d| {
-                cwd.join(if d.as_os_str().is_empty() { Path::new(".") } else { &d })
-                    .join(tool)
-            })
-            .find(|candidate| {
-                fs::metadata(candidate).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-                    && !candidate.is_shim()
-            })
+        self.on_path(tool, cwd).find(|candidate| !candidate.is_shim())
+    }
+
+    /// Each program `tool` on this PATH in its order, a relative entry read from `cwd`.
+    pub(crate) fn on_path(&self, tool: &str, cwd: &Path) -> impl Iterator<Item = PathBuf> {
+        let folders = self.0.get(OsStr::new("PATH")).into_iter().flat_map(env::split_paths);
+        let candidates = folders.map(move |d| {
+            cwd.join(if d.as_os_str().is_empty() { Path::new(".") } else { &d })
+                .join(tool)
+        });
+        candidates.filter(|candidate| {
+            fs::metadata(candidate).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
     }
 
     /// The program `tool` that [`Env::which_real`] finds from `cwd` on the PATH of [`Env::real`]; its bare name where

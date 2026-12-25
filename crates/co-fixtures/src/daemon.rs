@@ -2,10 +2,12 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::os::fd::AsRawFd as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
 use co_core::daemon::{Reply, Request, Socket};
+use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, bind, socket};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
@@ -43,6 +45,15 @@ impl Played {
         let listener = UnixListener::bind(&staged).expect("the socket binds");
         fs::rename(&staged, path).expect("the socket takes its name");
         listener
+    }
+
+    /// Leaves at `path` the socket file a stopped listener leaves, which refuses every connect: bound and never
+    /// listening. A listener bound and dropped would keep listening while a child that another test spawns at that moment
+    /// holds a copy of it, until the child's exec closes it; a connect then reaches it.
+    pub fn ended(path: &Path) {
+        let socket = socket(AddressFamily::Unix, SockType::Stream, SockFlag::empty(), None).expect("a socket");
+        let address = UnixAddr::new(path).expect("a short path");
+        bind(socket.as_raw_fd(), &address).expect("the socket binds");
     }
 
     /// Takes one connection on `listener` and its request line.

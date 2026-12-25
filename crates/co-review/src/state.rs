@@ -8,7 +8,7 @@ use std::{fmt, slice, thread};
 
 use co_core::{
     At, Beginning as _, Decision, Group, MANAGER, PrState, PullRequestRef, Refusal, RoleKey, ScopedAnswer as _, Sha,
-    ShortSha, Verdict,
+    ShortSha,
 };
 use co_github::{
     Activity, Ci, FileDiff, GitHub, GitHubError, Look, MergeState, MergeStatus, Note, RequiredChecks, RollupState, Tips,
@@ -234,21 +234,6 @@ impl fmt::Display for Quoted<'_> {
         match Standing::opening(&note.text) {
             opening if opening.is_empty() => Ok(()),
             opening => writeln!(f, "  > {opening}"),
-        }
-    }
-}
-
-/// The members behind a task's verdicts.
-trait Reviewers {
-    /// The name of `member`, who gave `verdict`.
-    fn reviewer<'t>(&'t self, member: &'t str, verdict: &'t Verdict) -> &'t str;
-}
-
-impl Reviewers for Task {
-    fn reviewer<'t>(&'t self, member: &'t str, verdict: &'t Verdict) -> &'t str {
-        match verdict.name.as_str() {
-            "" => self.names.get(member).map_or(member, String::as_str),
-            name => name,
         }
     }
 }

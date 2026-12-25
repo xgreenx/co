@@ -253,7 +253,7 @@ impl StoreHearing {
         let directory = &company.directory;
         let counted: BTreeSet<String> = directory
             .staff
-            .iter()
+            .keys()
             .chain(directory.roles.get(MANAGER).into_iter().flatten())
             .cloned()
             .collect();

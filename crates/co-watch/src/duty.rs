@@ -53,6 +53,8 @@ pub struct Tell {
     pub text: String,
     /// A notice asks no answer; any other message waits on one.
     pub notice: bool,
+    /// Whether it stays in its reader's queue as an ask until they answer it or the duty takes it back.
+    pub owed: bool,
     /// When it reaches its recipients, as the duty that names it decides.
     pub wake: Wake,
 }
@@ -64,6 +66,7 @@ impl Tell {
             address: address.into(),
             text: text.into(),
             notice: true,
+            owed: false,
             wake,
         }
     }
@@ -79,7 +82,24 @@ impl Tell {
             address: address.into(),
             text: text.into(),
             notice: false,
+            owed: false,
             wake,
+        }
+    }
+
+    /// [`Tell::ask`], held in its reader's queue until they answer it or the duty takes it back.
+    pub(crate) fn owed(address: impl Into<String>, text: impl Into<String>, wake: Wake) -> Tell {
+        Tell {
+            owed: true,
+            ..Tell::ask(address, text, wake)
+        }
+    }
+
+    /// Logs it by `sends`, to `address` with `text`.
+    fn log(&self, sends: &WatcherSends, address: &str, text: &str) -> Result<MessageId, NoticeError> {
+        match self.owed {
+            true => sends.ask(address, text, self.wake),
+            false => sends.send(address, text, self.notice, self.wake),
         }
     }
 }
@@ -347,7 +367,7 @@ impl Duties {
 
     /// Sends `tell`, to a team lead where its address can't be reached.
     fn tell_or_lead<D: Duty>(&self, tell: &Tell) -> Result<(), NoticeError> {
-        let Err(error) = self.sends.send(&tell.address, &tell.text, tell.notice, tell.wake) else {
+        let Err(error) = tell.log(&self.sends, &tell.address, &tell.text) else {
             return Ok(());
         };
         if tell.address == TEAM_LEAD {
@@ -358,7 +378,7 @@ impl Duties {
             "**{} can't be reached: {error}.** For them:\n\n{}",
             tell.address, tell.text
         );
-        self.sends.send(TEAM_LEAD, &text, tell.notice, tell.wake).map(drop)
+        tell.log(&self.sends, TEAM_LEAD, &text).map(drop)
     }
 
     fn pass<D: Duty>(&self, duty: &mut D) -> Result<Passed, TurnError> {
@@ -381,7 +401,7 @@ impl Duties {
                 posted.push(out);
                 continue;
             }
-            sent.push(self.sends.send(&tell.address, &tell.text, tell.notice, tell.wake)?);
+            sent.push(tell.log(&self.sends, &tell.address, &tell.text)?);
             posted.push(out);
             record.posted(&posted, &earlier).map_err(TurnError::Posted)?;
         }

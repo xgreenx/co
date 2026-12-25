@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use co_core::Sha;
 use co_messages::files::{Stored, StoredAs as _};
 use serde::Serialize;
 
@@ -38,6 +39,8 @@ pub(crate) enum Answer {
     },
     /// 200: a step at the door, as JSON, and the cookies it sets.
     AtDoor { json: String, cookies: Vec<String> },
+    /// 200: the commit whose page the server serves.
+    Commit(Sha),
     /// 400 where the question does not fit its route, 502 where the daemon has no answer, 503 where too many wait, 507
     /// where no file has room; each with its reason.
     Without(NoAnswer),
@@ -83,6 +86,7 @@ impl Answer {
                 more.extend(cookies.iter().map(|set| format!("Set-Cookie: {set}\r\n")));
                 ("200 OK", "application/json", json.into_bytes())
             }
+            Answer::Commit(commit) => ("200 OK", "text/plain", commit.as_str().into()),
             Answer::Without(reason @ NoAnswer::Unfit) => {
                 ("400 Bad Request", "text/plain", reason.to_string().into_bytes())
             }

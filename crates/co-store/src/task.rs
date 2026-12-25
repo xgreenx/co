@@ -19,7 +19,7 @@ use std::str::FromStr;
 use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
-    At, Blocker, Body, Chatted, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
+    At, Blocker, Body, Chatted, Event, Group, Left, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
     Refusal, Refuses, ReleaseRef, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Told, Verdict,
     WordId,
 };
@@ -260,6 +260,8 @@ pub struct Task {
     pub scopes: IndexMap<String, Vec<String>>,
     /// Each plan row's last take, by row id.
     pub row_takes: IndexMap<String, Take>,
+    /// How far its member came with each plan row it last let go, by row id.
+    pub row_lefts: IndexMap<String, Left>,
     /// The member each joined Claude session runs as, by that session.
     pub aliases: IndexMap<String, String>,
     /// Each bound peer reviewer, with the author whose PRs it reviews.
@@ -423,6 +425,11 @@ impl Task {
                 };
                 self.row_takes.insert(Row::id_of(&taken.row).to_owned(), take);
             }
+            Body::Left(left) => {
+                let row = Row::id_of(&left.row).to_owned();
+                self.row_takes.shift_remove(&row);
+                self.row_lefts.insert(row, left.clone());
+            }
             Body::Unassigned(unassigned) => {
                 let member = &unassigned.member;
                 self.members.shift_remove(member);
@@ -537,7 +544,7 @@ impl Task {
             Body::Chatted(chatted) => self.chatted = Some(chatted.clone()),
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
-            // A grant, a window, what they ran, what its leads heard and an old landing order stay in `events`; the
+            // A grant, a window, what they ran, what its leads or a member heard and an old landing order stay in `events`; the
             // task's state does not turn on them.
             Body::Granted(_)
             | Body::Dispatched(_)
@@ -551,6 +558,7 @@ impl Task {
             | Body::PrHeld(_)
             | Body::Finished(_)
             | Body::LastRows(_)
+            | Body::PieceNamed(_)
             | Body::Message(_) => {}
         }
         if let Some(subject) = Entry::threaded(&event) {
@@ -821,6 +829,14 @@ impl Task {
         given
             .or_else(|| staff.by_session(id).map(|member| member.name.as_str()))
             .unwrap_or(id)
+    }
+
+    /// The name of `member`, who gave `verdict`.
+    pub fn reviewer<'t>(&'t self, member: &'t str, verdict: &'t Verdict) -> &'t str {
+        match verdict.name.as_str() {
+            "" => self.names.get(member).map_or(member, String::as_str),
+            name => name,
+        }
     }
 
     /// Who runs the task among the members of `roster`: [`Task::lead`] with everyone else gone.

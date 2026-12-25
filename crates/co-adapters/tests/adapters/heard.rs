@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use co_adapters::{Adapter, Ended, Heard, Output};
+use co_adapters::{Adapter, Counted, Ended, Heard, Output};
 
 /// What the launcher heard, as tests compare it.
 #[derive(Debug, PartialEq)]
@@ -11,19 +11,19 @@ pub(crate) enum Got {
     Started(String),
     Ended(Ended),
     Finished(String),
-    Halt(String),
+    SignedOut,
     Unread(String),
     Lost,
 }
 
 impl Got {
-    /// `heard`, with an error as its text.
+    /// `heard`, comparable.
     pub(crate) fn of(heard: Heard) -> Got {
         match heard {
             Heard::Started(conversation) => Got::Started(conversation.0),
             Heard::Ended(ended) => Got::Ended(ended),
             Heard::Finished(conversation) => Got::Finished(conversation.0),
-            Heard::Halt(error) => Got::Halt(error.to_string()),
+            Heard::SignedOut => Got::SignedOut,
             Heard::Unread(line) => Got::Unread(line),
             Heard::Lost => Got::Lost,
         }
@@ -34,6 +34,9 @@ impl Got {
 pub(crate) trait Recorded {
     /// Every line of each file of the vendor's folder of recordings, in turn, as the launcher hears it.
     fn hear(&mut self, files: &[(Output, &str)]) -> Vec<Got>;
+
+    /// What the lines of a recorded standard output count.
+    fn count(&self, file: &str) -> Vec<Counted>;
 }
 
 impl Recorded for dyn Adapter {
@@ -47,5 +50,14 @@ impl Recorded for dyn Adapter {
             got.extend(text.lines().filter_map(|line| self.heard(*from, line)).map(Got::of));
         }
         got
+    }
+
+    fn count(&self, file: &str) -> Vec<Counted> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(self.vendor().to_string())
+            .join(file);
+        let text = fs::read_to_string(path).expect("a recording");
+        text.lines().filter_map(|line| self.counted(line)).collect()
     }
 }

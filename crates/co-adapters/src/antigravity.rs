@@ -6,9 +6,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{Command, CommandRunner, Env, LimitWindow, PlanLimit, System, pattern};
+use co_core::{CliTokens, Command, CommandRunner, Env, LimitWindow, PlanLimit, System, pattern};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -17,7 +18,8 @@ use yaml_rust2::{Yaml, YamlEmitter};
 
 use crate::usage::{ReadUsage, USAGE_WITHIN, UsageRead};
 use crate::{
-    Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, MemberEnv as _, Output, Turn, Vendor, Written,
+    Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Install, MemberEnv as _, Output, Turn, Vendor,
+    Written,
 };
 
 /// The folder of agy's agents under the CLI's home: the member's card is the main agent there, named by its role.
@@ -32,15 +34,24 @@ const SETTINGS: &str = ".gemini/antigravity-cli/settings.json";
 /// The main agent's tools: an agent file that names none gets a small read-only set, with no command to run.
 const TOOLS: [&str; 4] = ["read_file", "edit_file", "write_file", "run_command"];
 
-/// How agy 1.5.29, the release `build/harness.toml` pins, starts its stderr line when it holds no sign-in. A new
+/// How agy 1.5.29, the release `build/harness.toml` pins, starts its stderr line when it holds no sign-in, or did not
+/// get to check it in time. A new
 /// release is recorded again (`tests/antigravity/RECORDING.md`), and the tests show a change to this text.
 const SIGNED_OUT: &str = "Error: authentication required.";
+
+/// How `antigravity login --status` starts its stderr line when it finds no sign-in. It exits 1 for any trouble.
+const NO_SIGN_IN: &[u8] = b"Error: not signed in";
+/// How long `antigravity login --status` may run.
+const STATUS_WITHIN: Duration = Duration::from_secs(30);
 
 /// How a turn's error reads when the conversation the summon resumes is gone, around the conversation's id.
 const NO_CONVERSATION: (&str, &str) = ("conversation \"", "\" not found");
 
 /// The status of a turn that ended as the member finished it.
 const SUCCESS: &str = "SUCCESS";
+
+/// The state of a step that is over.
+const DONE: &str = "DONE";
 
 /// Words of a turn's error that mean the plan's usage limit refused it.
 static LIMITED: LazyLock<Regex> = pattern!(r"(?i)quota|rate.?limit|usage limit|exhausted|\b429\b");
@@ -104,6 +115,28 @@ impl TurnResult {
         }
         Heard::Ended(Ended::Failed(error))
     }
+}
+
+/// What a line `--output-format stream-json` prints counts. A `result` counts the whole conversation once more, and
+/// is left out.
+#[derive(Deserialize)]
+struct Count {
+    step_update: Option<Step>,
+}
+
+/// A step of the turn; its `state` turns [`DONE`] once, and a model call's step names its tokens then.
+#[derive(Deserialize)]
+struct Step {
+    state: String,
+    usage: Option<CallUsage>,
+}
+
+/// One model call's tokens: the input without its cached part, the output with the thinking.
+#[derive(Deserialize)]
+struct CallUsage {
+    input_tokens: u64,
+    cache_read_tokens: u64,
+    output_tokens: u64,
 }
 
 /// What `agy usage --json` prints: the command's data holds each model group's limits.
@@ -215,8 +248,6 @@ impl ReadUsage for AgyUsage {
 struct Antigravity {
     executable: PathBuf,
     model: String,
-    /// The member's home, once set up.
-    home: Option<PathBuf>,
 }
 
 impl Antigravity {
@@ -225,7 +256,6 @@ impl Antigravity {
         Ok(Antigravity {
             executable: install.executable,
             model: install.model,
-            home: None,
         })
     }
 }
@@ -293,8 +323,7 @@ impl Adapter for Antigravity {
         vec![("AGY_CLI_DISABLE_AUTO_UPDATE", "true".to_owned())]
     }
 
-    fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError> {
-        self.home = Some(home.to_owned());
+    fn setup(&mut self, card: &Card, _home: &Path) -> Result<Vec<Written>, AdapterError> {
         let agent = FrontMatter { card };
         let settings = Settings {
             enable_terminal_sandbox: false,
@@ -312,6 +341,33 @@ impl Adapter for Antigravity {
                 text: settings + "\n",
             },
         ])
+    }
+
+    /// By `antigravity login --status`.
+    fn signed_in(&self, _card: &Card, home: &Path) -> Result<(), AdapterError> {
+        let argv = [
+            self.executable.display().to_string(),
+            "login".to_owned(),
+            "--status".to_owned(),
+        ];
+        let ran = |source| AdapterError::Run {
+            vendor: Vendor::Antigravity,
+            source,
+        };
+        let done = System::default()
+            .run(&Command::new(argv, STATUS_WITHIN).env(Env::of_member(home, &self.env())))
+            .map_err(ran)?;
+        if done.stderr.starts_with(NO_SIGN_IN) {
+            return Err(AdapterError::SignIn {
+                vendor: Vendor::Antigravity,
+                why: format!(
+                    "is missing: the member needs `antigravity login` with its own HOME={}, which {OWNER} runs in a \
+                     terminal",
+                    home.display()
+                ),
+            });
+        }
+        done.checked().map(drop).map_err(ran)
     }
 
     fn skills(&self) -> PathBuf {
@@ -352,19 +408,7 @@ impl Adapter for Antigravity {
 
     fn heard(&mut self, from: Output, line: &str) -> Option<Heard> {
         match from {
-            Output::Stderr => line.starts_with(SIGNED_OUT).then(|| {
-                let home = self
-                    .home
-                    .as_ref()
-                    .map_or_else(String::new, |home| format!("={}", home.display()));
-                Heard::Halt(AdapterError::SignIn {
-                    vendor: Vendor::Antigravity,
-                    why: format!(
-                        "is missing: the member needs `antigravity login` with its own HOME{home}, which {OWNER} runs \
-                         in a terminal"
-                    ),
-                })
-            }),
+            Output::Stderr => line.starts_with(SIGNED_OUT).then_some(Heard::SignedOut),
             Output::Stdout => match serde_json::from_str::<Event>(line) {
                 Ok(Event::Init { conversation_id }) if !conversation_id.is_empty() => {
                     Some(Heard::Started(Conversation(conversation_id)))
@@ -374,6 +418,24 @@ impl Adapter for Antigravity {
                 Err(_) => Heard::unread(line),
             },
         }
+    }
+
+    fn model(&self) -> &str {
+        &self.model
+    }
+
+    fn counted(&self, line: &str) -> Option<Counted> {
+        let Count { step_update } = serde_json::from_str(line).ok()?;
+        let CallUsage {
+            input_tokens,
+            cache_read_tokens,
+            output_tokens,
+        } = step_update.filter(|step| step.state == DONE)?.usage?;
+        Some(Counted::Call(CliTokens {
+            input: input_tokens,
+            cache_read: cache_read_tokens,
+            output: output_tokens,
+        }))
     }
 
     fn usage(&self) -> Box<dyn ReadUsage> {

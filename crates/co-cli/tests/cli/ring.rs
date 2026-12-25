@@ -177,7 +177,7 @@ fn a_member_whose_newest_record_names_no_conversation_is_judged_in_none() {
         aliases: [(CONVERSATION.to_owned(), "local_peer".to_owned())]
             .into_iter()
             .collect(),
-        staff: ["local_peer".to_owned()].into(),
+        staff: [("local_peer".to_owned(), "developer".to_owned())].into(),
         ..Directory::default()
     };
     let staff = Machine::staff(&Home::at(dir.root()), &directory, &Roster::default()).expect("the cuts");

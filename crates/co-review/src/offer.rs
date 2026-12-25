@@ -54,6 +54,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             unnamed: line.unnamed.clone(),
             read: None,
             decision: None,
+            reverts: None,
         };
         let stops = self.stops(github, &request, &state)?;
         let standing = &state.standing;

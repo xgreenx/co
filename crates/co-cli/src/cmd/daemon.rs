@@ -5,6 +5,7 @@ pub mod hearing;
 pub mod managers;
 pub mod now;
 pub mod parts;
+pub mod pieces;
 pub mod present;
 pub mod pressing;
 pub mod routes;
@@ -26,14 +27,13 @@ use std::time::{Duration, Instant};
 
 use clap::Args;
 use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
-use co_command::git::GitValue;
 use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
     StaffLimits, System, SystemClock, WATCHER, Wakes,
 };
-use co_github::{Carry, FetchLogin, Gh, Known, Mirrors, Source};
+use co_github::{Carry, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
@@ -75,6 +75,8 @@ use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{
     GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable, WorkerReads,
 };
+use co_watch::leadlast::{LeadLast, Looked};
+use co_watch::leadless::Leadless;
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::offers::{OfferNews, Offers};
@@ -112,6 +114,7 @@ use routes::{Followed, Routes};
 use spent::TallySpending;
 use staffed::StoreStaffed;
 
+use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::Print;
 use crate::cmd::reading::AppReads;
 use crate::unwound::Unwound;
@@ -672,8 +675,9 @@ impl Daemon {
                 staff,
                 limits: self.limits()?,
                 checks,
-                merges: self.config.approvals.merge.clone(),
+                config: self.config.clone(),
                 roles: self.config.roles.clone(),
+                build: self.build.clone(),
                 reach,
                 known: self.known.clone(),
                 clock,
@@ -913,6 +917,14 @@ impl Daemon {
             clocks: Clocks::default(),
         };
         running.start(&duties, unbegun).map_err(started)?;
+        let leads = LeadLast {
+            staff: Arc::clone(&kept),
+            sends: duties.sends.clone(),
+            github: self.github(),
+            known: self.known.clone(),
+            looked: Looked::default(),
+        };
+        running.start(&duties, leads).map_err(started)?;
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(self.store.reading()));
         running.start(&duties, Safeguards { staff }).map_err(started)?;
         let store = self.store.clone();
@@ -978,6 +990,11 @@ impl Daemon {
             owes: Arc::default(),
         };
         running.start(&duties, resolved).map_err(started)?;
+        let leadless = Leadless {
+            store: Arc::clone(self.store.reading()),
+            room: Arc::clone(room),
+        };
+        running.start(&duties, leadless).map_err(started)?;
         running
             .start(
                 &duties,
@@ -1050,14 +1067,9 @@ impl Daemon {
     /// The copies of the repositories in which git tries merges, in the folder `name` of the daemon's state, signed in as
     /// the App where it is installed.
     pub fn mirrors(&self, name: &str) -> Mirrors {
-        let login = if AppConfig::named(&self.build) {
-            FetchLogin::Helper(GitValue::AppHelper.to_string())
-        } else {
-            FetchLogin::Home
-        };
         Mirrors {
             folder: self.home.state_dir(&self.id).join(name),
-            source: Source::github(login),
+            source: Source::github(self.build.fetches_as()),
         }
     }
 

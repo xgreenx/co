@@ -14,8 +14,9 @@ use co_github::github::Result;
 use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Compare, FileDiff,
     Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, Headline, HeldBack, Issue, IssueText, JobAttempt, Landed,
-    LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText,
-    PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement, Tips, Touched, WorkflowRun,
+    LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note, PR_FILES, PinState,
+    PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement, TakenBack, Tips,
+    Touched, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -109,6 +110,8 @@ pub struct FakeGitHub {
     pub writer_reads: AtomicUsize,
     /// Each merge asked for: the PR's link, the head and the method.
     pub merged: Mutex<Vec<(String, String, MergeMethod)>>,
+    /// The merged PR that each PR takes back and nothing else, both by their links.
+    pub reverts: BTreeMap<String, (String, At)>,
     /// Each PR's state by its link.
     pub states: BTreeMap<String, PrState>,
     /// Each PR's opener and whether it is a bot; a PR not here is the App's.
@@ -645,8 +648,28 @@ pub fn nothing_before(at: At) -> Before {
 
 /// Each start of a merge is kept in [`FakeGitHub::merged`] and done; no other act is.
 impl Acting for FakeGitHub {
-    fn before(&self, _: &Act, _: &Doer, _: bool) -> std::result::Result<Before, ActError> {
-        Ok(nothing_before(tasks::AT.parse().expect("the fixtures' time")))
+    fn before(&self, act: &Act, _: &Doer, pressed: bool) -> std::result::Result<Before, ActError> {
+        if let Act::Merge { pr, .. } = act
+            && !pressed
+            && let Some(merge) = self.merge_state.get(&pr.to_string())
+            && merge.status == MergeStatus::Blocked
+        {
+            return Err(ActError::Stands("a rule holds it back".to_owned()));
+        }
+        Ok(Before {
+            pressed,
+            ..nothing_before(tasks::AT.parse().expect("the fixtures' time"))
+        })
+    }
+
+    fn takes_back(&self, act: &Act, back: &TakenBack<'_>) -> std::result::Result<(), ActError> {
+        let fits = |(undone, merged): &(String, At)| {
+            *undone == back.undone.to_string() && back.said.is_none_or(|said| said >= *merged)
+        };
+        match act {
+            Act::Merge { pr, .. } if self.reverts.get(&pr.to_string()).is_some_and(fits) => Ok(()),
+            _ => Err(ActError::Stands("it is more than a revert".to_owned())),
+        }
     }
 
     fn start(&self, act: &Act, _: &Doer, before: &Before) -> Seen {
