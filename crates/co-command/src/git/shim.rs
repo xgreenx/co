@@ -1,0 +1,211 @@
+//! The git shim: what is refused of a git call, and the real git run with the rest. git gets the https and file
+//! transports alone, so no `ext::` address runs a command, and traces that hide credentials.
+//!
+//! - A push that skips the search of a clone strangers read is refused, by whichever name it goes.
+//! - The company's checkout, its worktrees and the task store share one address and one file of settings: a push from
+//!   there reaches the company's repository alone, and no command changes either.
+
+use std::ffi::OsString;
+use std::io;
+use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::process::CommandExt as _;
+use std::path::{Path, PathBuf};
+use std::process;
+use std::time::Duration;
+use std::{fs, iter, str};
+
+use co_core::company::{BOT_LOGIN, OWNER, REPOSITORY};
+use co_core::{Command, CommandRunner as _, Done, Env, GitDir, Refuses, RunError, System};
+use thiserror::Error;
+
+use super::call::{GitCall, Kind};
+
+/// The transports git may use, as `GIT_ALLOW_PROTOCOL` takes them: it wins over each setting.
+const TRANSPORTS: (&str, &str) = ("GIT_ALLOW_PROTOCOL", "https:file");
+/// The variable that makes git's traces show credentials.
+const SHOWS: &str = "GIT_TRACE_REDACT";
+/// How long git has to tell a setting.
+const TIMEOUT: Duration = Duration::from_secs(10);
+/// What the App's login ends with, which a name set by hand may lack.
+const BOT: &str = "[bot]";
+
+/// Why a git call does not run.
+#[derive(Debug, Error)]
+pub enum GitShimError {
+    /// It may skip the search of a clone strangers read.
+    #[error(
+        "strangers read this repository, so each push is searched first: run `git push` itself, without `--no-verify` \
+         and by no alias. Nothing was sent."
+    )]
+    Unsearched,
+    /// It would change what the checkout, its worktrees and the task store share.
+    #[error(
+        "`git {command}` would change the settings that the main checkout, each worktree and the task store share. Run \
+         it in a clone of your own, `git clone https://github.com/{REPOSITORY}` in your work folder. Nothing was changed."
+    )]
+    Settings {
+        /// The command.
+        command: String,
+    },
+    /// It pushes from there past the check of the address.
+    #[error("a push from this checkout is checked for its address: run it without `--no-verify`. Nothing was sent.")]
+    Unchecked,
+    /// An alias, or a command that runs no hook, there.
+    #[error(
+        "`git {command}` may push past the check of the address: run `git push` or the command itself, by no alias. \
+         Nothing was run."
+    )]
+    MayPush {
+        /// The command.
+        command: String,
+    },
+    /// The hook that checks the address is not there.
+    #[error("the check of a push's address, {}, cannot be found: {source}. Nothing was sent.", hooks.display())]
+    NoHook {
+        /// The folder it belongs in.
+        hooks: PathBuf,
+        /// Why not.
+        source: io::Error,
+    },
+    /// git did not answer a question about the call.
+    #[error("git does not answer what this call would do: {0}")]
+    Asked(#[from] RunError),
+    /// One of git's own options, or its program, is no text.
+    #[error("`{0}` is no UTF-8 text, so git cannot be asked what this call would do")]
+    NoText(String),
+    /// git did not start in place of this process.
+    #[error("git: {0}")]
+    Start(#[from] io::Error),
+}
+
+impl Refuses for GitShimError {}
+
+/// The real git, and where a call of it runs.
+#[derive(Clone, Copy, Debug)]
+pub struct GitShim<'a> {
+    /// The real git.
+    pub real: &'a Path,
+    /// The environment of the call.
+    pub env: &'a Env,
+    /// The company's main checkout.
+    pub checkout: &'a Path,
+}
+
+impl GitShim<'_> {
+    /// What of `call` stands on standard error before it runs, though it runs: a commit whose author would be the App.
+    pub fn advice(&self, call: &GitCall) -> Result<Option<String>, GitShimError> {
+        if call.kind() != Some(Kind::Commit) {
+            return Ok(None);
+        }
+        let author = self.ask(call, &["var", "GIT_AUTHOR_IDENT"])?;
+        let app = BOT_LOGIN.trim_end_matches(BOT);
+        Ok(author.stdout.starts_with(app.as_bytes()).then(|| {
+            format!(
+                "this commit's author is the App, and commits are {OWNER}'s. Drop the name and email you set (`-c \
+                 user.name`, `GIT_AUTHOR_NAME`, or this clone's `git config --unset user.name` and `user.email`), then \
+                 `git commit --amend --reset-author --no-edit` before you push."
+            )
+        }))
+    }
+
+    /// `call` as git runs it. It is refused where it may push past the search of a clone strangers read, and in the
+    /// company's checkout, a worktree of it or the task store, where it would change what they share or push past the
+    /// check of the address; a push from there gets the hook that makes this check.
+    pub fn judged(&self, call: GitCall) -> Result<GitCall, GitShimError> {
+        let Some(kind) = call.kind() else {
+            return Ok(call);
+        };
+        // What an alias runs shows in no one place: it may name another one, quote its words, or start a shell, whose git
+        // is no shim.
+        let hookless = kind == Kind::Pusher || kind == Kind::Other && self.is_alias(&call)?;
+        // git may take a mistyped command for a push.
+        let skips = hookless || matches!(kind, Kind::Push | Kind::Other) && call.skips_hooks();
+        if skips && self.is_searched(&call)? {
+            return Err(GitShimError::Unsearched);
+        }
+        let command = call.command().unwrap_or_default().to_string_lossy().into_owned();
+        let refused = match kind {
+            Kind::Push => skips.then_some(GitShimError::Unchecked),
+            _ if hookless => Some(GitShimError::MayPush { command }),
+            _ if call.writes_settings() => Some(GitShimError::Settings { command }),
+            _ => return Ok(call),
+        };
+        if !self.is_shared(&call)? {
+            return Ok(call);
+        }
+        if let Some(refused) = refused {
+            return Err(refused);
+        }
+        let hooks = self.checkout.join("build/git-hooks/company");
+        if let Err(source) = fs::metadata(hooks.join("pre-push")) {
+            return Err(GitShimError::NoHook { hooks, source });
+        }
+        let mut setting = OsString::from("core.hooksPath=");
+        setting.push(&hooks);
+        Ok(call.with_own("-c", setting))
+    }
+
+    /// Runs git with `call` in place of this process; returns only why it could not.
+    pub fn exec(&self, call: &GitCall) -> GitShimError {
+        let mut git = process::Command::new(self.real);
+        git.args(call.words()).env_clear().envs(self.env().0);
+        GitShimError::Start(git.exec())
+    }
+
+    /// Whether `call` runs in a clone whose pushes are searched.
+    fn is_searched(&self, call: &GitCall) -> Result<bool, GitShimError> {
+        let told = self.ask(call, &["config", "--type=path", "--get", "core.hooksPath"])?;
+        let hooks = PathBuf::from(String::from_utf8_lossy(&told.stdout).trim_end());
+        Ok(told.succeeded() && fs::canonicalize(hooks).is_ok_and(|hooks| hooks.ends_with("build/git-hooks/program")))
+    }
+
+    /// Whether the command is an alias, in either way git writes one.
+    fn is_alias(&self, call: &GitCall) -> Result<bool, GitShimError> {
+        let Some(command) = call.command() else {
+            return Ok(false);
+        };
+        let command = command
+            .to_str()
+            .ok_or_else(|| GitShimError::NoText(command.to_string_lossy().into_owned()))?;
+        for key in [format!("alias.{command}"), format!("alias.{command}.command")] {
+            if self.ask(call, &["config", "--get", &key])?.succeeded() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether `call` runs in the company's checkout, a worktree of it or the task store.
+    fn is_shared(&self, call: &GitCall) -> Result<bool, GitShimError> {
+        let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        let there = self.ask(call, &common)?;
+        let there = str::from_utf8(&there.stdout)
+            .ok()
+            .map(|folder| Path::new(folder.trim_end_matches('\n')));
+        let here = GitDir::shared(self.checkout, &System::default())?;
+        let file = |folder: &Path| fs::metadata(folder).ok().map(|folder| (folder.dev(), folder.ino()));
+        Ok(there.and_then(file).is_some_and(|there| file(&here) == Some(there)))
+    }
+
+    /// The environment git runs with.
+    fn env(&self) -> Env {
+        let mut env = self.env.clone();
+        let (name, transports) = TRANSPORTS;
+        env.0.insert(name.into(), transports.into());
+        env.0.remove(&OsString::from(SHOWS));
+        env
+    }
+
+    /// What git ends with for `question`, with the options of `call`.
+    fn ask(&self, call: &GitCall, question: &[&str]) -> Result<Done, GitShimError> {
+        let mut words = Vec::new();
+        for word in iter::once(self.real.as_os_str()).chain(call.own().iter().map(OsString::as_os_str)) {
+            let text = word
+                .to_str()
+                .ok_or_else(|| GitShimError::NoText(word.to_string_lossy().into_owned()))?;
+            words.push(text.to_owned());
+        }
+        words.extend(question.iter().map(|word| (*word).to_owned()));
+        Ok(System::default().run(&Command::new(words, TIMEOUT).env(self.env()))?)
+    }
+}

@@ -21,6 +21,7 @@ mod daemon;
 mod deciding;
 mod desk;
 mod done;
+mod git;
 mod heard;
 mod hearing;
 mod held_but;
