@@ -12,6 +12,7 @@
 
 pub mod alertwatch;
 pub mod approved;
+pub mod authorless;
 pub mod checks;
 pub mod conflicts;
 mod day;
