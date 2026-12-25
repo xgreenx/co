@@ -1483,7 +1483,7 @@ fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_i
 }
 
 /// Breaks, each in turn: answer 304 whatever tag comes; look at the tag before the sign-in; let the browser keep the
-/// answer; leave the sum of the page's files out of a 304.
+/// answer; leave the sum of the page's files, or the missing speech program, out of a 304.
 #[test]
 fn an_answer_the_page_holds_is_not_sent_again() {
     let laid = Laid::small();
@@ -1511,7 +1511,7 @@ fn an_answer_the_page_holds_is_not_sent_again() {
     );
     assert!(!same.headers.contains_key("Content-Length"));
     assert_eq!(same.headers["Cache-Control"], "no-store");
-    for kept in ["ETag", "Page-Sum", "Cache-Control", "Content-Security-Policy"] {
+    for kept in ["ETag", "Page-Sum", "Speech", "Cache-Control", "Content-Security-Policy"] {
         assert_eq!(same.headers[kept], first.headers[kept], "{kept}");
     }
 
