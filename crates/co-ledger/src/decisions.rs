@@ -213,6 +213,14 @@ impl Decision {
         }
     }
 
+    /// The rows of `task` alone it holds for; none for one that holds for the whole task, or elsewhere.
+    pub fn rows_of(&self, task: &TaskId) -> &[RowName] {
+        match self.reach.as_ref().map(Reach::level) {
+            Some(Level::Task { task: of, rows }) if of == task => rows,
+            _ => &[],
+        }
+    }
+
     /// Whether it was recorded in `task` or holds for it alone.
     pub fn concerns(&self, task: &TaskId) -> bool {
         self.task.as_deref() == Some(task.as_str()) || self.reaches_only() == Some(task.as_str())

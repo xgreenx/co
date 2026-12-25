@@ -5,6 +5,7 @@ use std::fmt;
 
 use co_core::daemon::Route;
 use co_core::{At, Hex as _, Lenient, MANAGER, MemberName, Orbit, Refuses, TaskId, Way, WordId};
+use co_ledger::decisions::RowName;
 use co_store::called::called;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
@@ -12,6 +13,7 @@ use thiserror::Error;
 use crate::button::Mark;
 use crate::door::{Pass, Through};
 use crate::files::{Attached, Picked};
+use crate::question::About;
 
 mod change;
 mod log;
@@ -22,7 +24,7 @@ mod tell;
 pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use mail::WordMail;
-pub use said::{Answered, Came, Company, FileRooms, LONGEST, NotSaid, Speakers, Words};
+pub use said::{Answered, Came, Company, FileRooms, LONGEST, NotSaid, RowNow, Speakers, Words};
 pub use tell::PauseNotices;
 
 /// What the owner says with a form of the page.
@@ -63,6 +65,9 @@ pub enum Word {
     About {
         /// The task.
         task: TaskId,
+        /// The row of its plan it is about; none for the whole task.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<RowName>,
         /// What it is.
         text: String,
     },
@@ -213,7 +218,10 @@ impl Word {
             Word::AskBack { text, .. } => format!("“{about}”, asks back: {}", written(text)),
             Word::Task { text } => format!("A new task: {}", written(text)),
             Word::Line { to, text } => format!("To {}: {}", called(to.as_str()), written(text)),
-            Word::About { task, text } => format!("About {task}: {}", written(text)),
+            Word::About { task, row, text } => {
+                let (task, row) = (task.clone(), row.clone());
+                format!("About {}: {}", About { task, row }, written(text))
+            }
             Word::Staff { role, more: true } => format!("One more {:#}.", called(role.as_str())),
             Word::Staff { role, more: false } => format!("Remove one {:#}.", called(role.as_str())),
             Word::Assign { member, task } => format!("Move {} to {task}.", called(member.as_str())),

@@ -393,6 +393,9 @@ impl StepTaken {
 pub struct Told {
     /// The text.
     pub text: String,
+    /// The row of the plan it is about; none for the whole task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
     /// The files it carries, as the machine of the page holds them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Attached>,

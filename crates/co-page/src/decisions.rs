@@ -15,6 +15,7 @@ use co_store::store::ReadStore;
 use co_store::task::Task;
 use serde::{Deserialize, Serialize};
 
+use crate::plans::Plans;
 use crate::reader::{Links as _, Reader};
 
 /// `page.decisions`: the owner's decisions, the last recorded first.
@@ -63,6 +64,10 @@ pub struct OwnerSaid {
     pub day: Day,
     /// The task it was recorded in.
     pub task: Option<TaskId>,
+    /// The rows of the asked task it holds for alone, less those the page never shows. None for one of the whole task,
+    /// and where no task is asked for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<Line>,
     /// The owner's words, cut where they are long.
     pub words: Option<Line>,
     /// The line it settles.
@@ -93,6 +98,7 @@ impl Serves for EveryDecision {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let ledger = Ledger::of(&*self.store)?;
         let projects = Projects::of(&self.build)?;
+        let plans = Plans::of(&self.store, ask.task.iter().cloned());
         self.staff.read(|index, _| {
             let places = Places::of(index, projects);
             let asked: Vec<(&Decision, Option<&Decision>)> = ledger
@@ -109,7 +115,14 @@ impl Serves for EveryDecision {
                 .iter()
                 .filter(|(decision, _)| ask.before.is_none_or(|before| decision.id < before))
                 .filter(|(decision, by)| !held(decision) && by.is_none_or(|by| reads(by) && !held(by)))
-                .filter_map(|(decision, by)| Some(reader.said(decision, *by, &places.of_decision(decision)?)));
+                .filter_map(|(decision, by)| {
+                    let mut said = reader.said(decision, *by, &places.of_decision(decision)?);
+                    if let Some(task) = &ask.task {
+                        let repos = places.of_task(task.as_str()).unwrap_or_default();
+                        said.rows = reader.rows_of(decision, task, plans.get(task), repos)?;
+                    }
+                    Some(said)
+                });
             let decisions: Vec<OwnerSaid> = shown.by_ref().take(DecisionsRoute::MOST).collect();
             let next = shown.next().and(decisions.last()).map(|last| last.id);
             let unread = asked
@@ -177,6 +190,7 @@ impl Reader {
             id: decision.id,
             day: decision.said.day(),
             task: decision.task.as_deref().and_then(|task| task.parse().ok()),
+            rows: Vec::new(),
             words: self.line(&decision.words, repos),
             settles: self.line(&decision.settles, repos),
             replaced_by: by.map(|by| by.id),

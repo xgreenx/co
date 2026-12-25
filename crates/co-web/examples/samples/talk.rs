@@ -12,16 +12,15 @@ use co_core::{
     StaffLimits, TaskId, Told as Note, Way, WordId,
 };
 use co_fixtures::tasks::pull;
-use co_ledger::decisions::Draft;
+use co_ledger::decisions::{Draft, RowName};
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::questions::{Asked, PutToOwner, Question};
 use co_messages::messages::record::{Awaited, Ending, MessageId, Read, Record, RunNow, Sent, Settling};
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::msg::wait::{Heard, Hearing};
-use co_messages::question::About;
 use co_messages::send::{Sending, Settlements};
-use co_messages::word::{Came, Company as WordCompany, Form, PauseNotices, Word, WordMail, Worded, Words};
+use co_messages::word::{Came, Company as WordCompany, Form, PauseNotices, RowNow, Word, WordMail, Worded, Words};
 use co_page::mail::{Mail as Signs, Unread};
 use co_page::seen::Seen;
 use co_page::talk::{Ask, Talk, TaskTalk};
@@ -53,6 +52,10 @@ impl WordCompany for Led {
 
     fn known(&self, _: &TaskId) -> Result<bool, Refusal> {
         Ok(true)
+    }
+
+    fn row(&self, _: &TaskId, _: &RowName) -> Result<Option<RowNow>, Refusal> {
+        Ok(None)
     }
 
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
@@ -155,6 +158,7 @@ impl Desk {
         self.clock.set(at)?;
         let word = Word::About {
             task: task.parse()?,
+            row: None,
             text: text.into(),
         };
         let form = Form {
@@ -226,7 +230,7 @@ pub(crate) fn mail() -> Outcome<Signs> {
 pub(crate) fn sample() -> Outcome<Talk> {
     let ask = Ask {
         task: Some("T-0001".parse()?),
-        before: None,
+        ..Ask::default()
     };
     Ok(told()?.talk().serve(ask)?)
 }
@@ -249,10 +253,7 @@ fn sundays(ask: MessageId) -> Outcome<Vec<Record>> {
         id: "Q-0001".parse()?,
         at: item.at,
         asker: LEAD.into(),
-        about: About {
-            task: "T-0001".parse()?,
-            row: None,
-        },
+        about: "T-0001/Calendar".parse()?,
         what: item.what.clone(),
         why: "One in five orders asks for a Sunday.".into(),
         choices: Vec::new(),
@@ -333,6 +334,7 @@ fn told() -> Outcome<Told> {
 
     let note = Note {
         text: "The calendar shows each open day. The shop's hours come from one list now.".into(),
+        row: Some("Calendar".into()),
         files: vec![Attached {
             sum: Sum::from([7; 32]),
             name: FileName::from("calendar.png".to_owned()),

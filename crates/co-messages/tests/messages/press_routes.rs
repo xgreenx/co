@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
-use co_core::{At, Refusal, TaskId, Way};
+use co_core::{At, Refusal, Way};
 use co_docker::{OwnersMachine, Stands, Wish};
 use co_fixtures::tasks::AT;
 use co_github::Seen;
@@ -19,6 +19,7 @@ use co_messages::messages::record::{ByItself, MergeLine, PrHold, Record, Sent as
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::{Became, Challenges, FreesDisk, FromBrowser, KeepsSeen, Presses, Unanswered};
 use co_messages::msg::press::words_alone::WordsAlone;
+use co_messages::question::About;
 use co_messages::queue::SelfMergeSwitch;
 use co_messages::word::{Asked, FileRoom, FileRooms, Form, Word, Worded};
 use co_store::roster::{FOLDER as STAFF, Roster};
@@ -67,9 +68,9 @@ impl FreesDisk for Disk {
 pub(crate) struct Marked;
 
 impl KeepsSeen for Marked {
-    fn seen(&self, task: &TaskId, place: &str) -> Result<(), Refusal> {
-        match (task.as_str(), place) {
-            ("T-0001", "first") => Ok(()),
+    fn seen(&self, about: &About, place: &str) -> Result<(), Refusal> {
+        match (about.to_string().as_str(), place) {
+            ("T-0001/Menu", "first") => Ok(()),
             _ => Err(Refusal::new("no such place")),
         }
     }
@@ -541,6 +542,7 @@ fn what_the_owner_read_is_marked_by_a_browser_that_signed_in() {
     };
     let read = |place: &str| Sent::Seen {
         task: "T-0001".parse().expect("a task"),
+        row: Some("Menu".parse().expect("a row")),
         place: place.to_owned(),
     };
     let on_copy = |pass: &Pass, sent| {

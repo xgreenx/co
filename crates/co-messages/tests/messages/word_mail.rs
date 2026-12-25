@@ -8,13 +8,14 @@ use std::sync::{Arc, Mutex};
 use co_core::company::OWNER;
 use co_core::{Build, Config, Limit, MemberName, Never, Refusal, StaffLimits, TaskId, Way, WordId};
 use co_fixtures::tasks::TaskFolder;
+use co_ledger::decisions::RowName;
 use co_messages::awaited::Item;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute};
 use co_messages::files::{Attached, Files, Picked, Sum};
 use co_messages::messages::record::Sent;
 use co_messages::msg::answer_files::{NoteFiles, NoteFilesRoute};
 use co_messages::queue::{Resolve, Resolved};
-use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Words};
+use co_messages::word::{Came, Company, Form, PauseNotices, RowNow, Said, Word, WordMail, Words};
 use co_store::called::called;
 use co_store::task::{Task, Tasks as _};
 use tempfile::TempDir;
@@ -51,6 +52,17 @@ impl Company for Everybody {
 
     fn known(&self, _: &TaskId) -> Result<bool, Refusal> {
         Ok(true)
+    }
+
+    /// Each task has the row Menu, which lead-1 took, and the row Till, which nobody did.
+    fn row(&self, _: &TaskId, row: &RowName) -> Result<Option<RowNow>, Refusal> {
+        Ok(match row.to_string().as_str() {
+            "Menu" => Some(RowNow {
+                taker: Some("lead-1".to_owned()),
+            }),
+            "Till" => Some(RowNow { taker: None }),
+            _ => None,
+        })
     }
 
     /// The first task has a team lead.
@@ -190,6 +202,7 @@ pub(crate) fn line(to: &str, text: &str) -> Word {
 fn about(task: &str, text: &str) -> Word {
     Word::About {
         task: task.parse().expect("a task"),
+        row: None,
         text: text.to_owned(),
     }
 }
@@ -239,28 +252,34 @@ fn a_word_the_last_daemon_wrote_down_goes_out_with_the_next() {
     assert_eq!(to, [Some(said.id)]);
 }
 
-/// Break: skip a word whose form does not read, and what the owner said with a form of a later co reaches nobody.
+/// Break: skip a word whose form does not read, and what the owner said with a form of a later co reaches nobody; or read
+/// a form without a field of it that is new, and it reaches somebody else.
 #[test]
 fn a_word_with_a_form_of_a_later_co_asks_the_managers() {
-    let post = Post::new();
-    let said = post
-        .mail
-        .words
-        .press(SAFARI, 1, about("T-0001", "hello"))
-        .expect("a word");
-    let log = post.folder.path().join("words.jsonl");
-    let written = fs::read_to_string(&log).expect("the log");
-    let later = written.replace(r#""says":"about""#, r#""says":"sing""#);
-    assert_ne!(later, written);
-    fs::write(&log, later).expect("the log");
-    post.next().deliver().expect("it goes");
-    let sent = post.messages(said.id);
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(sent[0].text, "About T-0001: hello");
-    assert_eq!(
-        (sent[0].to.as_slice(), sent[0].notice),
-        ([BOSS.to_owned()].as_slice(), false)
-    );
+    for (known, later) in [
+        (r#""says":"about""#, r#""says":"sing""#),
+        (r#""says":"about""#, r#""says":"about","verse":"two""#),
+    ] {
+        let post = Post::new();
+        let said = post
+            .mail
+            .words
+            .press(SAFARI, 1, about("T-0001", "hello"))
+            .expect("a word");
+        let log = post.folder.path().join("words.jsonl");
+        let written = fs::read_to_string(&log).expect("the log");
+        let changed = written.replace(known, later);
+        assert_ne!(changed, written);
+        fs::write(&log, changed).expect("the log");
+        post.next().deliver().expect("it goes");
+        let sent = post.messages(said.id);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].text, "About T-0001: hello");
+        assert_eq!(
+            (sent[0].to.as_slice(), sent[0].notice),
+            ([BOSS.to_owned()].as_slice(), false)
+        );
+    }
 }
 
 /// Break: make every word an ask, and a manager has to answer what the program did.
@@ -304,6 +323,42 @@ fn a_sentence_about_a_task_asks_its_team_lead_or_else_the_managers() {
     let sent = post.say(2, about("T-0002", "is the oven off?"));
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!((sent[0].to.as_slice(), sent[0].notice), (boss.as_slice(), false));
+}
+
+/// Breaks: ask the lead beside the member who took the row, or leave the lead's copy out; ask nobody on a row that
+/// nobody took; write a word on a row the plan does not have, or lose the row from the sentence.
+#[test]
+fn a_sentence_about_a_row_asks_who_took_it_and_the_lead_reads_along() {
+    let post = Post::new();
+    let on = |form: u8, row: &str| {
+        let word = Word::About {
+            task: "T-0001".parse().expect("a task"),
+            row: Some(row.parse().expect("a row")),
+            text: "is it dry?".to_owned(),
+        };
+        post.mail.words.press(SAFARI, form, word)
+    };
+    let to = |said: Said| -> Vec<(String, bool, String)> {
+        post.mail.deliver().expect("it goes");
+        let sent = post.messages(said.id).into_iter();
+        sent.map(|sent| (sent.address, sent.notice, sent.text)).collect()
+    };
+    let told = "About T-0001/Menu: is it dry?";
+    let copy = format!("From co: lead-1 answers this, and you read along.\n{told}");
+    let expected = [
+        ("lead-1".to_owned(), false, told.to_owned()),
+        ("me".to_owned(), true, copy.clone()),
+        ("manager".to_owned(), true, copy),
+    ];
+    assert_eq!(to(on(1, "Menu").expect("a word")), expected);
+    let told = "About T-0001/Till: is it dry?";
+    let expected = [
+        ("me".to_owned(), false, told.to_owned()),
+        ("manager".to_owned(), true, format!("{COPY}{told}")),
+    ];
+    assert_eq!(to(on(2, "Till").expect("a word")), expected);
+    let none = on(3, "Oven").expect_err("no such row").to_string();
+    assert_eq!(none, "the plan of T-0001 has no row Oven");
 }
 
 /// Break: tell the sentence alone, and its reader takes a yes from the internet for one from inside.

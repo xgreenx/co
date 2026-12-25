@@ -9,6 +9,7 @@ use std::{fmt, iter};
 use co_core::{At, TaskId};
 use co_docker::Wish;
 pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
+use co_ledger::decisions::RowName;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -342,6 +343,9 @@ pub enum Sent {
     Seen {
         /// The task.
         task: TaskId,
+        /// The row of its plan whose entries alone were shown; none for all of the talk.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<RowName>,
         /// The place of the newest entry shown, as `page.talk` names it.
         place: String,
     },

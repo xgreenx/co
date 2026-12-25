@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex};
 
 use co_core::{At, Build, Config, MemberName, Orbit, Refusal, TaskId, Way, WordId};
 use co_fixtures::clock::Hands;
+use co_ledger::decisions::RowName;
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
 use co_messages::files::{FileKind, Files, LARGEST, MOST, Picked, Sum};
-use co_messages::word::{Came, Company, Form, FormId, NotSaid, Said, Word, Words};
+use co_messages::word::{Came, Company, Form, FormId, NotSaid, RowNow, Said, Word, Words};
 use co_store::called::called;
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
@@ -47,6 +48,12 @@ impl Company for Studio {
     /// The second is closed.
     fn known(&self, task: &TaskId) -> Result<bool, Refusal> {
         Ok(["T-0001", "T-0002"].contains(&task.to_string().as_str()))
+    }
+
+    /// Each task has the row Menu alone, which me took.
+    fn row(&self, _: &TaskId, row: &RowName) -> Result<Option<RowNow>, Refusal> {
+        let taker = Some("me".to_owned());
+        Ok((row.to_string() == "Menu").then_some(RowNow { taker }))
     }
 
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
@@ -212,6 +219,7 @@ fn line(text: &str) -> Word {
 fn about(id: &str, text: &str) -> Word {
     Word::About {
         task: task(id),
+        row: None,
         text: text.to_owned(),
     }
 }

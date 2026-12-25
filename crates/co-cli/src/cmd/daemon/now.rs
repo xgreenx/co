@@ -4,13 +4,16 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use co_core::{Build, MANAGER, MemberName, Refusal, StaffLimits, TEAM_LEAD, TaskId};
+use co_ledger::decisions::RowName;
 use co_messages::awaited::Item;
 use co_messages::files::Sum;
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::Room;
-use co_messages::word::Company;
+use co_messages::word::{Company, RowNow};
 use co_roles::roles::Catalog;
-use co_store::task::Task;
+use co_store::Plan;
+use co_store::store::ReadStore;
+use co_store::task::{Task, TaskFile, Tasks as _};
 
 /// The owner's list, the members, the tasks and the roles, each read as it is asked for.
 pub struct Now {
@@ -18,6 +21,8 @@ pub struct Now {
     pub room: Arc<Room>,
     /// The members and the tasks.
     pub staff: Arc<KeptStaff>,
+    /// The store, for the plans.
+    pub store: Arc<ReadStore>,
     /// Which members are off.
     pub limits: Arc<StaffLimits>,
     /// The settings that name the roles.
@@ -61,6 +66,16 @@ impl Company for Now {
             // Without a team lead, the manager runs the task.
             (found.members.get(lead)? == TEAM_LEAD).then(|| lead.to_owned())
         })
+    }
+
+    /// Of two rows of one name the open one, as when a member takes it. Nobody holds one that is over.
+    fn row(&self, task: &TaskId, row: &RowName) -> Result<Option<RowNow>, Refusal> {
+        let plan = Plan::from(self.store.text(task.as_str(), TaskFile::Plan)?.as_str());
+        let rows = plan.unfinished().into_iter().chain(plan.rows());
+        let named = rows.into_iter().find(|written| row.names(written));
+        Ok(named.map(|named| RowNow {
+            taker: named.taker().filter(|_| named.open()).map(str::to_owned),
+        }))
     }
 
     fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {

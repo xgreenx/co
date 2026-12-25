@@ -5,6 +5,7 @@ mod named;
 use std::collections::{BTreeMap, HashMap};
 
 use co_core::{MemberName, Refusal, Repo, TaskId};
+use co_ledger::decisions::{Decision, RowName};
 use co_messages::members::KeptStaff;
 use co_shown::Line;
 use co_store::index::Index;
@@ -167,6 +168,47 @@ impl Places {
 }
 
 impl Reader {
+    /// The row `name` of `task`, a task with the repositories `repos` and this `plan`. None where the page never shows
+    /// it, and where the plan was not read.
+    pub(crate) fn row_line(
+        &self,
+        name: &RowName,
+        task: &TaskId,
+        plan: Option<&Planned>,
+        repos: &[Repo],
+    ) -> Option<Line> {
+        let shown = !self.hides_row(name, task, plan?, repos);
+        shown.then(|| self.line(&name.to_string(), repos)).flatten()
+    }
+
+    /// The rows of `task` alone for which `decision` holds, less those the page never shows; none in the list for one
+    /// of the whole task. None at all where the page shows none of its rows.
+    pub(crate) fn rows_of(
+        &self,
+        decision: &Decision,
+        task: &TaskId,
+        plan: Option<&Planned>,
+        repos: &[Repo],
+    ) -> Option<Vec<Line>> {
+        let rows = decision.rows_of(task);
+        let shown: Vec<Line> = rows
+            .iter()
+            .filter_map(|row| self.row_line(row, task, plan, repos))
+            .collect();
+        (rows.is_empty() || !shown.is_empty()).then_some(shown)
+    }
+
+    /// Whether the page never shows the row `name` of `task`, a task with the repositories `repos` and this `plan`. It
+    /// is judged as `page.rows` does, by all of its line beside the task; one the plan does not have, by its name.
+    pub(crate) fn hides_row(&self, name: &RowName, task: &TaskId, plan: &Planned, repos: &[Repo]) -> bool {
+        let named = plan.rows.iter().filter(|row| name.names(row));
+        let lines: Vec<&str> = named.map(|row| row.line.as_str()).collect();
+        let name = name.to_string();
+        let texts = if lines.is_empty() { vec![name.as_str()] } else { lines };
+        let mut texts = texts.into_iter();
+        texts.any(|text| self.screen.names([task.as_str(), text], repos))
+    }
+
     /// The parts of the label of `row`; none where the page may not show all of it.
     pub(crate) fn label(&self, row: &Row, repos: &[Repo]) -> Option<Label> {
         self.line(&row.label, repos)?;

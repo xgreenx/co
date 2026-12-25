@@ -19,7 +19,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::question::{Answered, Asking, Reply};
 use co_messages::send::Sending;
-use co_messages::word::{Company, Form, PauseNotices, Said, Word, WordMail, Worded, Words};
+use co_messages::word::{Company, Form, PauseNotices, RowNow, Said, Word, WordMail, Worded, Words};
 use co_store::task::{Step, Tasks as _};
 use jiff::SignedDuration;
 
@@ -90,6 +90,10 @@ impl Company for Listed {
 
     fn known(&self, _: &TaskId) -> Result<bool, Refusal> {
         Ok(true)
+    }
+
+    fn row(&self, _: &TaskId, _: &RowName) -> Result<Option<RowNow>, Refusal> {
+        Ok(None)
     }
 
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {

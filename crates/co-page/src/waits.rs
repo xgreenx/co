@@ -8,7 +8,7 @@ use co_core::daemon::{Route, Serves};
 use co_core::details::{Details, His, Hold};
 use co_core::{At, Blocker, Build, Clock, DecisionId, MemberName, Refusal, Repo, TaskId};
 use co_ledger::Projects;
-use co_ledger::decisions::{Decision, Ledger};
+use co_ledger::decisions::{Decision, Ledger, RowName};
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
 use co_messages::members::KeptStaff;
@@ -22,6 +22,7 @@ use co_store::task::{Recorded, Task};
 use serde::{Deserialize, Serialize};
 
 use crate::decisions::Places;
+use crate::plans::Plans;
 use crate::reader::{Links as _, Reader};
 
 pub mod button;
@@ -94,6 +95,10 @@ pub struct WaitingItem {
     /// open. None once an answer follows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrote: Option<WaitingAnswer>,
+    /// The row of its task's plan whose question it asks; none for one of a whole task, and where the page never shows
+    /// the row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<Line>,
     /// Whether it asks a question of a task, which the owner's first answer ends: nothing is left to change then.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub question: bool,
@@ -323,9 +328,12 @@ impl Serves for OwnerWaits {
                 let asked = mailroom.asked_at(*n);
                 answers.retain(|answer| asked.is_some_and(|asked| asked <= answer.at));
             }
-            let awaited: Vec<(Awaited, Item)> = mailroom
+            let awaited: Vec<(Awaited, Option<RowName>, Item)> = mailroom
                 .awaited_items()
-                .map(|awaited| (awaited.clone(), mailroom.item(awaited)))
+                .map(|awaited| {
+                    let row = mailroom.row_of_item(awaited.n).cloned();
+                    (awaited.clone(), row, mailroom.item(awaited))
+                })
                 .collect();
             let off = mailroom.items().filter(|item| !item.waits(now));
             let off: Vec<(At, u32)> = off.filter_map(|item| Some((item.until?, item.n))).collect();
@@ -338,10 +346,13 @@ impl Serves for OwnerWaits {
         // Outside a read of the staff, as each looks into the mailroom.
         let awaited: Vec<Marked> = awaited
             .into_iter()
-            .map(|(awaited, item)| Marked::of(awaited, &item, self.buttons.as_deref(), &mut answers))
+            .map(|(awaited, row, item)| Marked::of(awaited, row, &item, self.buttons.as_deref(), &mut answers))
             .collect::<Result<_, _>>()
             .map_err(|error| Refusal::new(format!("an item gives no mark: {error}")))?;
         let ended = self.ended(&awaited)?;
+        let rowed = awaited.iter().filter(|marked| marked.row.is_some());
+        let rowed = rowed.filter_map(|marked| marked.awaited.details.as_ref()?.task.clone());
+        let plans = Plans::of(&self.store, rowed);
         // Without the projects no decision can be judged; each reads as an earlier one, and the list still stands.
         let projects = Projects::of(&self.build)
             .inspect_err(|error| tracing::warn!(%error, "co-page: the waiting list names no decision"))
@@ -373,7 +384,10 @@ impl Serves for OwnerWaits {
                     Some(task) => task.repos(),
                     None => index.tasks().flat_map(Task::repos).collect(),
                 };
-                reader.awaited(marked, repos, &ended)
+                let row = marked.row.as_ref().zip(named);
+                let row = row.and_then(|(row, task)| reader.row_line(row, task, plans.get(task), &repos));
+                let item = reader.awaited(marked, repos, &ended)?;
+                Ok(WaitingItem { row, ..item })
             };
             let waiting = awaited
                 .iter()
@@ -409,6 +423,8 @@ impl Serves for OwnerWaits {
 /// An item of the owner's list with what an answer or a press needs.
 struct Marked {
     awaited: Awaited,
+    /// The row whose question it asks.
+    row: Option<RowName>,
     /// Whether it asks a question of a task.
     question: bool,
     mark: Mark,
@@ -424,6 +440,7 @@ impl Marked {
     /// `awaited`, which reads as `item`, with its answer of `answers`, each given since its item was last written.
     fn of(
         awaited: Awaited,
+        row: Option<RowName>,
         item: &Item,
         buttons: Option<&KeptButtons>,
         answers: &mut HashMap<u32, Vec<Answered>>,
@@ -447,6 +464,7 @@ impl Marked {
             mark,
             stand: buttons.and_then(|buttons| buttons.stand(item)),
             awaited,
+            row,
         })
     }
 }
@@ -503,6 +521,7 @@ impl Reader {
     fn awaited(&self, marked: &Marked, mut repos: Vec<Repo>, ended: &Named) -> Result<WaitingItem, Held> {
         let Marked {
             awaited: item,
+            row: _,
             question,
             mark,
             stand,
@@ -537,6 +556,7 @@ impl Reader {
             unread: button.is_some_and(|(now, _)| !now.told),
             answered: answered.as_ref().map(|answer| said(answer, &repos)),
             wrote: wrote.as_ref().map(|wrote| said(wrote, &repos)),
+            row: None,
             question: *question,
         })
     }

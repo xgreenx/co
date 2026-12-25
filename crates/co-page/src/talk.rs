@@ -4,6 +4,7 @@
 pub(crate) mod pieces;
 
 use std::collections::BTreeMap;
+use std::mem;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
@@ -11,13 +12,14 @@ use co_core::{
     At, Build, Clock, DecisionId, MemberName, Presence, PullRequestRef, Refusal, Repo, StaffRoute, StaffRow, TaskId,
     Told, WordId,
 };
-use co_ledger::decisions::{Decision, Ledger, Saying};
+use co_ledger::decisions::{Decision, Ledger, RowName, Saying};
 use co_ledger::{Day, Projects};
 use co_messages::files::Attached;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::{Awaited, Sent, Until};
 use co_messages::messages::room::Room;
+use co_messages::question::About;
 use co_messages::word::{Said, Word, Words};
 use co_shown::{Line, Passage, Screens};
 use co_store::store::ReadStore;
@@ -26,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::decisions::Places;
 use crate::place::{Number, Place};
+use crate::plans::{Planned, Plans};
 use crate::reader::Reader;
 use pieces::{Logged, Piece, Pieces, Recorded};
 
@@ -50,12 +53,14 @@ impl Route for TalkRoute {
 pub struct Ask {
     /// The task; the general talk, of no task, without one.
     pub task: Option<TaskId>,
+    /// The row of the task's plan whose entries alone are asked for; the whole talk without one.
+    pub row: Option<RowName>,
     /// The entry below which the answer starts; the newest without one.
     pub before: Option<Place>,
 }
 
 /// A part of a talk.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Talk {
     /// Its entries, the newest first.
     pub entries: Vec<Entry>,
@@ -74,6 +79,8 @@ pub struct Entry {
     pub day: Day,
     /// Its moment; none where only the day was written down.
     pub at: Option<At>,
+    /// The row of the task's plan it is about; none for one of the whole task.
+    pub row: Option<Line>,
     /// What was said, its kind and fields beside the ones above.
     #[serde(flatten)]
     pub what: What,
@@ -243,8 +250,9 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
     type Error = Refusal;
 
     /// A part of the talk. An entry with any text that names what the page never shows is in `hidden` alone, and a task
-    /// the page never shows is refused in the words of one that does not exist.
-    fn serve(&self, Ask { task, before }: Ask) -> Result<Talk, Refusal> {
+    /// the page never shows is refused in the words of one that does not exist. A row the page never shows has an empty
+    /// talk, as one that nobody spoke of.
+    fn serve(&self, Ask { task, row, before }: Ask) -> Result<Talk, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let projects = Projects::of(&self.build)?;
         let (known, places) = self.staff.read(|index, _| {
@@ -259,6 +267,19 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
             let title = known.as_ref().map(|known| known.title.as_str());
             reader.may_show(TalkRoute::NAME, task, title, repos)?;
         }
+        let plans = Plans::of(&self.store, task.iter().cloned());
+        let plan = task.as_ref().and_then(|task| plans.get(task));
+        let of = match (&task, &row) {
+            (Some(task), Some(row)) => {
+                let plan = plan.ok_or_else(|| Refusal::new(format!("page.talk: the plan of {task} cannot be read")))?;
+                if reader.hides_row(row, task, plan, repos) {
+                    return Ok(Talk::default());
+                }
+                Some((task, row))
+            }
+            (None, Some(row)) => return Err(Refusal::new(format!("page.talk: {row} is a row of no task"))),
+            (_, None) => None,
+        };
         let sayings = match &task {
             Some(task) => Saying::all(&self.store.text(task.as_str(), TaskFile::Intake)?),
             None => Vec::new(),
@@ -271,14 +292,21 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
             words: self.of_task(task.as_ref(), &words),
             history: ledger.history(),
         };
+        let concerns = |piece: &Piece<'_>| of.is_none_or(|(task, row)| piece.concerns(task, row));
         let mut all = pieces.placed();
+        all.retain(|_, piece| concerns(piece));
         self.add_answers(&mut all)?;
         if let Some(task) = &task {
-            all.extend(self.questions(task));
+            all.extend(self.questions(task).into_iter().filter(|(_, piece)| concerns(piece)));
         }
-        if let Some(Logged { merges, notes, .. }) = known {
-            all.extend(notes);
-            all.extend(Piece::by_day(reader.shown_merges(merges, repos)));
+        if let Some(mut known) = known {
+            let notes = mem::take(&mut known.notes);
+            all.extend(notes.into_iter().filter(|(_, piece)| concerns(piece)));
+            let mut merges = reader.shown_merges(mem::take(&mut known.merges), repos);
+            if let Some((_, row)) = of {
+                merges = known.of_row(&merges, row);
+            }
+            all.extend(Piece::by_day(merges));
         }
 
         let list = self.at_work.serve(()).map_err(Refusal::of)?;
@@ -288,6 +316,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
             places: &places,
             repos,
             task: task.as_ref(),
+            plan,
         };
         let part = Place::part(all, before.as_ref(), TalkRoute::MOST, |place, piece| {
             self.entry(place.clone(), &piece, &judge)
@@ -301,35 +330,51 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
 }
 
 impl<S> TaskTalk<S> {
-    /// The words of `all` that belong to `task`, or to no task.
-    pub(crate) fn of_task<'w>(&self, task: Option<&TaskId>, all: &'w [Said]) -> Vec<&'w Said> {
-        let mut tasks: BTreeMap<WordId, TaskId> = BTreeMap::new();
+    /// The words of `all` that belong to `task`, each with the row it is about, or to no task.
+    pub(crate) fn of_task<'w>(&self, task: Option<&TaskId>, all: &'w [Said]) -> Vec<(&'w Said, Option<RowName>)> {
+        let mut tasks: BTreeMap<WordId, About> = BTreeMap::new();
         self.room.read(|mailroom| {
             for said in all {
                 let Some(word) = &said.word else { continue };
                 let of = match word {
                     Word::Answer { item, .. } | Word::AskBack { item, .. } | Word::Later { item, .. } => {
-                        mailroom.task_of_item(*item).cloned()
+                        mailroom.task_of_item(*item).map(|task| About {
+                            task: task.clone(),
+                            row: mailroom.row_of_item(*item).cloned(),
+                        })
                     }
                     Word::Undo { word } => tasks.get(word).cloned(),
-                    named => named.task().cloned(),
+                    Word::About { task, row, .. } => Some(About {
+                        task: task.clone(),
+                        row: row.clone(),
+                    }),
+                    named => named.task().cloned().map(|task| About { task, row: None }),
                 };
                 tasks.extend(of.map(|of| (said.id, of)));
             }
         });
-        all.iter().filter(|said| tasks.get(&said.id) == task).collect()
+        let own = all.iter().filter_map(|said| match (tasks.remove(&said.id), task) {
+            (Some(about), Some(task)) if about.task == *task => Some((said, about.row)),
+            (None, None) => Some((said, None)),
+            _ => None,
+        });
+        own.collect()
     }
 
     /// Puts each answer to a word among `pieces` beside them.
     pub(crate) fn add_answers<'p>(&self, pieces: &mut BTreeMap<Place, Piece<'p>>) -> Result<(), Refusal> {
-        let words: Vec<&'p Said> = pieces.values().filter_map(Piece::word).collect();
-        for word in words {
+        let words: Vec<_> = pieces
+            .values()
+            .filter_map(|piece| Some((piece.word()?, piece.row())))
+            .collect();
+        for (word, row) in words {
             // The lines are found under the mailroom's lock and read off the disk without it.
             let (_, answers) = self.room.read(|mailroom| mailroom.word_lines(word.id));
             for line in answers {
                 let message = Box::new(line.message().map_err(|error| Self::unread(word, &error))?);
                 let place = Place::logged(message.at, Number::Message(message.id));
-                pieces.entry(place).or_insert(Piece::Answer { to: word, message });
+                let row = row.clone();
+                pieces.entry(place).or_insert(Piece::Answer { to: word, row, message });
             }
         }
         Ok(())
@@ -344,16 +389,21 @@ impl<S> TaskTalk<S> {
                 .filter_map(|open| {
                     let item = mailroom.awaited_item(open.item?)?;
                     let place = Place::logged(open.since, Number::Item(item.n));
-                    Some((place, Piece::Question(Box::new(item.clone()))))
+                    let (item, row) = (Box::new(item.clone()), open.question.about.row.clone());
+                    Some((place, Piece::Question { item, row }))
                 });
             asked.collect()
         })
     }
 
-    /// The entry of `piece`; none where the page may not show it.
+    /// The entry of `piece`; none where the page may not show it, or the row it is about.
     fn entry(&self, place: Place, piece: &Piece<'_>, judge: &Judge<'_>) -> Result<Option<Entry>, Refusal> {
+        let row = match piece.row().map(|row| judge.row(&row)) {
+            Some(None) => return Ok(None),
+            row => row.flatten(),
+        };
         let (at, what) = match piece {
-            Piece::Word { said, recorded } => {
+            Piece::Word { said, recorded, .. } => {
                 let (Some(text), Some(settled)) = (judge.word(said), judge.settled(recorded)) else {
                     return Ok(None);
                 };
@@ -372,12 +422,13 @@ impl<S> TaskTalk<S> {
             Piece::Saying { saying, recorded } => (saying.said.moment(), judge.saying(saying, recorded)),
             Piece::Decided { first, recorded } => (first.said.moment(), judge.decided(first, recorded)),
             Piece::Answer { message, .. } => (Some(message.at), judge.mail(piece)),
-            Piece::Note { .. } | Piece::Question(_) | Piece::Merged(_) => (Some(place.at()), judge.mail(piece)),
+            Piece::Note { .. } | Piece::Question { .. } | Piece::Merged(_) => (Some(place.at()), judge.mail(piece)),
         };
         Ok(what.map(|what| Entry {
             day: place.day(),
             place,
             at,
+            row,
             what,
         }))
     }
@@ -434,9 +485,15 @@ pub(crate) struct Judge<'j> {
     /// The repositories of the talk's task.
     pub(crate) repos: &'j [Repo],
     pub(crate) task: Option<&'j TaskId>,
+    /// The task's plan; none for the general talk, and where it was not read.
+    pub(crate) plan: Option<&'j Planned>,
 }
 
 impl Judge<'_> {
+    fn row(&self, row: &RowName) -> Option<Line> {
+        self.reader.row_line(row, self.task?, self.plan, self.repos)
+    }
+
     /// What the owner typed as `said`, or the sentence of a form without text; none where a file's name may not show
     /// either.
     fn word(&self, said: &Said) -> Option<Passage> {
@@ -470,10 +527,12 @@ impl Judge<'_> {
     /// `piece` where it is one the owner reads as mail; none for their own words, and where the page may not show it.
     pub(crate) fn mail(&self, piece: &Piece<'_>) -> Option<What> {
         match piece {
-            Piece::Answer { to, message } => self.answer(to, message),
+            Piece::Answer { to, message, .. } => self.answer(to, message),
             Piece::Note { by, told } => Some(self.note(by, told)),
-            Piece::Question(item) => self.question(item),
-            Piece::Merged(prs) => Some(What::Merged { prs: prs.clone() }),
+            Piece::Question { item, .. } => self.question(item),
+            Piece::Merged(prs) => Some(What::Merged {
+                prs: prs.iter().map(|(_, pr)| pr.clone()).collect(),
+            }),
             Piece::Word { .. } | Piece::Saying { .. } | Piece::Decided { .. } => None,
         }
     }

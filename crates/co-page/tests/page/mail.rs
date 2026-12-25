@@ -10,6 +10,7 @@ use co_core::{TaskId, Told};
 use co_fixtures::clock::Hands;
 use co_messages::messages::room::Part;
 use co_messages::msg::press::routes::KeepsSeen as _;
+use co_messages::question::About;
 use co_messages::word::Word;
 use co_page::mail::{Mail, TaskMail, Unread};
 use co_page::seen::Seen;
@@ -20,15 +21,15 @@ use crate::day::HIDDEN;
 use crate::talk::{Said, question, task};
 
 /// What the owner said and got, and how far they read, by a clock of its own.
-struct Desk {
-    said: Said,
+pub(crate) struct Desk {
+    pub(crate) said: Said,
     clock: Hands,
-    seen: Arc<Seen>,
+    pub(crate) seen: Arc<Seen>,
 }
 
 impl Desk {
     /// The file of the marks begins at `began`, and it is past every entry then.
-    fn open(began: &str) -> Desk {
+    pub(crate) fn open(began: &str) -> Desk {
         let said = Said::open();
         let clock = Hands::at(began.parse().expect("a moment"));
         let seen = Arc::new(Desk::marks(&said, &clock));
@@ -42,11 +43,11 @@ impl Desk {
     }
 
     /// The daemon starts anew.
-    fn again(&mut self) {
+    pub(crate) fn again(&mut self) {
         self.seen = Arc::new(Desk::marks(&self.said, &self.clock));
     }
 
-    fn mail(&self) -> Vec<TaskMail> {
+    pub(crate) fn mail(&self) -> Vec<TaskMail> {
         let route = Unread {
             talk: Arc::new(self.said.route()),
             seen: Arc::clone(&self.seen),
@@ -59,6 +60,7 @@ impl Desk {
     fn answered(&self, n: u32, text: &str) {
         let word = Word::About {
             task: task("T-0001"),
+            row: None,
             text: "Is it dry?".into(),
         };
         let id = self.said.say(n, word);
@@ -71,14 +73,22 @@ impl Desk {
     }
 
     fn reads(&self, entry: &Entry) {
-        let marked = self.seen.seen(&task("T-0001"), &entry.place.to_string());
+        let marked = self.seen.seen(&about("T-0001"), &entry.place.to_string());
         marked.expect("a mark");
     }
 }
 
+pub(crate) fn about(text: &str) -> About {
+    text.parse().expect("a task or a row")
+}
+
 fn unread(unread: usize) -> Vec<TaskMail> {
     let task: TaskId = task("T-0001");
-    vec![TaskMail { task, unread }]
+    vec![TaskMail {
+        task,
+        unread,
+        rows: Vec::new(),
+    }]
 }
 
 /// Breaks: count the owner's own word, or forget a mark when the daemon starts anew.
@@ -143,6 +153,7 @@ fn a_members_note_stands_in_the_talk_and_is_unread() {
     };
     let told = Told {
         text: "The oven is in.".into(),
+        row: None,
         files: vec![picture.clone()],
     };
     desk.said.page.log("T-0001", 60, "local_dev", told.into());
@@ -186,7 +197,7 @@ fn a_mark_stands_at_a_moment_that_has_passed() {
     let desk = Desk::open("2026-01-01T00:00:00Z");
     desk.answered(1, "It is.");
     for place in ["2027-03-01T00:00:00/M-0001", "9999-12-31T23:59:59/M-0001", "tomorrow"] {
-        desk.seen.seen(&task("T-0001"), place).expect_err("no mark");
+        desk.seen.seen(&about("T-0001"), place).expect_err("no mark");
     }
     assert_eq!(desk.mail(), unread(1));
 }

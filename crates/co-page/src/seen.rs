@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use co_core::{At, Clock, Refusal, TaskId, Whole as _};
+use co_ledger::decisions::RowName;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::KeepsSeen;
+use co_messages::question::About;
 use co_sys::OwnFolder as _;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -40,6 +42,8 @@ enum Line {
     Began(At),
     /// The newest entry of a task's talk that the owner was shown.
     Seen { task: TaskId, place: Place },
+    /// The newest entry of a row's talk that the owner was shown: what else is said in its task may be unread.
+    SeenRow { task: TaskId, row: RowName, place: Place },
 }
 
 /// How far each talk is read.
@@ -47,12 +51,19 @@ enum Line {
 pub(crate) struct Upto {
     began: Place,
     marks: BTreeMap<TaskId, Place>,
+    rows: BTreeMap<TaskId, BTreeMap<RowName, Place>>,
 }
 
 impl Upto {
     /// The place in the talk of `task` up to which it is read.
     pub(crate) fn of(&self, task: &TaskId) -> &Place {
         self.marks.get(task).unwrap_or(&self.began)
+    }
+
+    /// The place in the talk of the `row` of `task` up to which it is read, there or with all of the task's.
+    pub(crate) fn of_row(&self, task: &TaskId, row: &RowName) -> &Place {
+        let own = self.rows.get(task).and_then(|rows| rows.get(row));
+        own.map_or(self.of(task), |own| own.max(self.of(task)))
     }
 }
 
@@ -94,6 +105,7 @@ impl Log {
             upto: Upto {
                 began: Place::logged(now, Number::Line(0)),
                 marks: BTreeMap::new(),
+                rows: BTreeMap::new(),
             },
         };
         for (number, line) in (1..).zip(text[..whole].lines()) {
@@ -113,6 +125,9 @@ impl Log {
             Line::Began(at) => self.upto.began = Place::logged(at, Number::Line(0)),
             Line::Seen { task, place } => {
                 self.upto.marks.insert(task, place);
+            }
+            Line::SeenRow { task, row, place } => {
+                self.upto.rows.entry(task).or_default().insert(row, place);
             }
         }
     }
@@ -167,19 +182,27 @@ impl Seen {
 }
 
 impl KeepsSeen for Seen {
-    /// Marks the talk of `task` as read up to `place`; one that is read as far already stays so. A place that is still to
-    /// come is refused, or what comes before it would never count as unread.
-    fn seen(&self, task: &TaskId, place: &str) -> Result<(), Refusal> {
+    /// Marks the talk of `about` as read up to `place`; one that is read as far already stays so. A place that is still
+    /// to come is refused, or what comes before it would never count as unread.
+    fn seen(&self, about: &About, place: &str) -> Result<(), Refusal> {
         let place: Place = place.parse().map_err(Refusal::of)?;
         if place.comes_after(self.clock.now()) {
             return Err(Refusal::new("no entry of a talk stands there yet"));
         }
         let mut log = self.log()?.lock().whole();
-        if place <= *log.upto.of(task) {
+        let About { task, row } = about.clone();
+        let read = match &row {
+            Some(row) => log.upto.of_row(&task, row),
+            None => log.upto.of(&task),
+        };
+        if place <= *read {
             return Ok(());
         }
-        let task = task.clone();
-        log.add(Line::Seen { task, place }).map_err(Refusal::of)?;
+        let line = match row {
+            Some(row) => Line::SeenRow { task, row, place },
+            None => Line::Seen { task, place },
+        };
+        log.add(line).map_err(Refusal::of)?;
         drop(log);
         self.room.moved(Part::Answers);
         Ok(())

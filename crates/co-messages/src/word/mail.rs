@@ -144,7 +144,8 @@ impl WordMail {
     }
 
     /// An answer to a question of a task ends it. A line goes to its member, a question back to who asked the item's,
-    /// and a sentence about a task to the task's team lead, each with a copy to the managers that says who answers.
+    /// and a sentence about a task to the task's team lead, or about a row to the member that took it with a copy to that
+    /// lead, each with a copy to the managers that says who answers.
     /// Words that are none of an item's answers go as a question back does, with a line that the item stays open. An
     /// answer to an item that asks no question goes to the managers, who read who else got it, and to the members the
     /// item names as waiting for it. One whose reader is off or left since goes to the managers alone, as every other
@@ -156,16 +157,19 @@ impl WordMail {
         }
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
-        let mut managers = reach.directory.resolve(MANAGER)?;
-        let reader = match &said.word {
-            Some(Word::About { task, .. }) => self.words.lead(task)?,
-            Some(Word::AskBack { item, .. } | Word::Answer { item, .. }) => self.questions.asker(*item)?,
-            _ => said.reader().map(MemberName::to_string),
+        let managers = reach.directory.resolve(MANAGER)?;
+        let readers = match &said.word {
+            Some(Word::About { task, row, .. }) => self.words.readers(task, row.as_ref())?,
+            Some(Word::AskBack { item, .. } | Word::Answer { item, .. }) => {
+                self.questions.asker(*item)?.into_iter().collect()
+            }
+            _ => said.reader().map(MemberName::to_string).into_iter().collect(),
         };
-        let member = reader.as_deref().and_then(|name| {
+        let mut reached = readers.iter().filter_map(|name| {
             let to = reach.directory.resolve(name).ok()?;
             Some((reach.directory.label(name), reach.but_off(to, &self.limits).ok()?))
         });
+        let member = reached.next();
         let left = self.questions.left_open(said);
         let heard = match &said.word {
             Some(Word::Answer { item, .. }) if left.is_none() => self.questions.heard(*item, &managers)?,
@@ -183,24 +187,26 @@ impl WordMail {
         let open = left.map(|left| left.to_string()).unwrap_or(about);
         let letters = match member {
             Some((address, to)) => {
-                managers.retain(|manager| !to.contains(manager));
-                let copy = Letter {
-                    address: MANAGER,
-                    to: managers,
-                    asks: false,
-                    head: format!("From co: {address} answers this, and you read along.\n"),
+                let mut told = to.clone();
+                let mut letters = vec![Letter {
+                    address,
+                    to,
+                    asks: true,
+                    head: String::new(),
                     note: open.clone(),
-                };
-                vec![
-                    Letter {
-                        address,
+                }];
+                for (along, mut to) in reached.chain([(MANAGER, managers)]) {
+                    to.retain(|reader| !told.contains(reader));
+                    told.extend(to.iter().cloned());
+                    letters.push(Letter {
+                        address: along,
                         to,
-                        asks: true,
-                        head: String::new(),
-                        note: open,
-                    },
-                    copy,
-                ]
+                        asks: false,
+                        head: format!("From co: {address} answers this, and you read along.\n"),
+                        note: open.clone(),
+                    });
+                }
+                letters
             }
             None => {
                 let own = Letter {

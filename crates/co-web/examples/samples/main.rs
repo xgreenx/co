@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 use co_core::daemon::{Route as _, Serves};
 use co_core::{
     Assigned, At, AtError, Blocker, Body, Build, Clock, Config, Created, Decision, Event, Moved, NoteId, Orbit,
-    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, Taken, TaskId, Verdict, Whole as _,
+    PrLinked, PrRow, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, Taken, TaskId, Verdict, Whole as _,
 };
 use co_ledger::Signature;
 use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line, Reach};
@@ -355,8 +355,8 @@ impl Company {
         }
         company.pull_request("T-0001", "https://github.com/acme/site/pull/12", "local_dev", true)?;
         company.pull_request("T-0002", "https://github.com/acme/app/pull/7", "local_dev", false)?;
-        company.decide("2026-05-02", "The shop opens in one country first.")?;
-        company.decide("2026-05-04", "Seeds are sold by weight.")?;
+        company.decide("2026-05-02", "The shop opens in one country first.", &[])?;
+        company.decide("2026-05-04", "Seeds are sold by weight.", &["Basket"])?;
         let blocker = Blocker {
             id: "B1".into(),
             role: "developer".into(),
@@ -498,6 +498,14 @@ impl Company {
             author: String::new(),
         };
         self.log(task, "2026-05-03T09:00:00+00:00", author, link.into())?;
+        if let Some((row, _)) = TASKS.iter().find(|one| one.id == task).and_then(|one| one.open.first()) {
+            let (row, _) = row.split_once(':').unwrap_or((row, ""));
+            let named = PrRow {
+                url: pull(url),
+                row: row.to_owned(),
+            };
+            self.log(task, "2026-05-03T09:00:00+00:00", author, named.into())?;
+        }
         let verdict = |role: &str| Verdict {
             subject: subject(url),
             sha: Some(commit_id(HEAD)),
@@ -523,11 +531,11 @@ impl Company {
         Ok(())
     }
 
-    /// Records what the owner said on `said` for the first task.
-    fn decide(&self, said: &str, settles: &str) -> Outcome {
+    /// Records what the owner said on `said` for `rows` of the first task, or for all of it.
+    fn decide(&self, said: &str, settles: &str, rows: &[&str]) -> Outcome {
         let level = Level::Task {
             task: "T-0001".parse()?,
-            rows: Vec::new(),
+            rows: rows.iter().map(|row| row.parse()).collect::<Result<_, _>>()?,
         };
         self.record(Draft {
             said: said.parse()?,

@@ -19,6 +19,7 @@ use co_core::{
     At, ChatTaskId, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, Whole as _, WordId,
 };
 use co_github::Act;
+use co_ledger::decisions::RowName;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
 use jiff::civil::Date;
@@ -736,6 +737,12 @@ impl Mailroom {
         self.index.item_tasks.get(&n)
     }
 
+    /// The row whose question the item `n` of the owner's list asks, on the list still or not; none for one of a whole
+    /// task or of no question.
+    pub fn row_of_item(&self, n: u32) -> Option<&RowName> {
+        self.index.item_rows.get(&n)
+    }
+
     /// The items of `task` that left the owner's list, by their numbers.
     pub fn ended_items(&self, task: &TaskId) -> impl Iterator<Item = &EndedItem> {
         let of = move |ended: &&EndedItem| self.task_of_item(ended.item.n) == Some(task);
@@ -1278,6 +1285,8 @@ struct Index {
     rewritten: BTreeMap<u32, At>,
     /// The task of each item that ever stood on that list, by the item's number.
     item_tasks: BTreeMap<u32, TaskId>,
+    /// The row of each item that ever asked a row's question there, by the item's number.
+    item_rows: BTreeMap<u32, RowName>,
     /// Each time an item on it was put off or taken back, by its number.
     later: BTreeMap<u32, Vec<AwaitedLater>>,
     /// The number of the last item put on the owner's list; 0 before the first.
@@ -1511,6 +1520,10 @@ impl Index {
                 self.moved_on(ask);
             }
             Record::QuestionPutToOwner(put) => {
+                let asked = self.questions.get(put.id);
+                if let Some(row) = asked.and_then(|asked| asked.question.about.row.clone()) {
+                    self.item_rows.insert(put.item, row);
+                }
                 let ask = self.questions.put_to_owner(put);
                 self.moved_on(ask);
             }

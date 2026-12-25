@@ -16,6 +16,7 @@ use crate::button::list::{NotNow, PressedList};
 use crate::button::{Grade, Mark, Sent, Stand};
 use crate::door::{Browser, Encoded, Pass, Purpose, SignInError, SignIns, Signed, Through};
 use crate::msg::buttons::KeptButtons;
+use crate::question::About;
 use crate::queue::SelfMergeSwitch;
 use crate::word::{Came, WordMail, Worded};
 
@@ -93,13 +94,15 @@ pub trait FreesDisk: Send + Sync {
 
 /// What keeps how far the owner read.
 pub trait KeepsSeen: Send + Sync {
-    /// Marks the talk of `task` as read up to the entry at `place`.
-    fn seen(&self, task: &TaskId, place: &str) -> Result<(), Refusal>;
+    /// Marks the talk of `about`, a task or a row of one, as read up to the entry at `place`.
+    fn seen(&self, about: &About, place: &str) -> Result<(), Refusal>;
 
     /// What marking it became, for the page.
-    fn became(&self, task: &TaskId, place: &str) -> Became {
-        match self.seen(task, place) {
-            Ok(()) => Became::Seen { seen: task.clone() },
+    fn became(&self, about: &About, place: &str) -> Became {
+        match self.seen(about, place) {
+            Ok(()) => Became::Seen {
+                seen: about.task.clone(),
+            },
             Err(why) => Became::Word(Worded::Refused(why.to_string())),
         }
     }
@@ -191,8 +194,9 @@ impl Presses {
                     Err(why) => Became::Word(Worded::Refused(why.to_string())),
                 });
             }
-            Sent::Seen { task, place } => {
-                return Ok(self.seen.became(task, place));
+            Sent::Seen { task, row, place } => {
+                let (task, row) = (task.clone(), row.clone());
+                return Ok(self.seen.became(&About { task, row }, place));
             }
             Sent::Docker { wish } => {
                 let none = || Refusal::new("no settings describe a machine for Docker");

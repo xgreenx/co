@@ -6,8 +6,9 @@ use std::str::FromStr;
 
 use co_core::daemon::Route;
 use co_core::details::{Choice, Draft, Hold, Say};
-use co_core::{At, DecisionId, MemberName, QuestionId, REVIEWER, TaskId, WordId};
+use co_core::{At, DecisionId, MemberName, QuestionId, REVIEWER, Refuses, TaskId, WordId};
 use co_ledger::decisions::{RowName, RowNameError};
+use co_store::Plan;
 use co_store::called::{called, names};
 use co_store::raised::TaskQuestions;
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,32 @@ impl FromStr for About {
             task: task.parse().map_err(|_| refused())?,
             row,
         })
+    }
+}
+
+/// The plan of the task has no such row.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the plan of {task} has no row {row}")]
+pub struct NoRow {
+    /// The task.
+    pub task: TaskId,
+    /// The row.
+    pub row: RowName,
+}
+
+impl Refuses for NoRow {}
+
+impl About {
+    /// Refuses a row that `plan`, the plan of its task, does not have.
+    pub fn in_plan(&self, plan: &str) -> Result<(), NoRow> {
+        let About { task, row } = self;
+        match row {
+            Some(row) if !Plan::from(plan).rows().iter().any(|written| row.names(written)) => Err(NoRow {
+                task: task.clone(),
+                row: row.clone(),
+            }),
+            _ => Ok(()),
+        }
     }
 }
 

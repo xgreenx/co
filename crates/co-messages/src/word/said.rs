@@ -8,6 +8,7 @@ use std::{io, iter};
 use co_core::company::OWNER;
 use co_core::daemon::Serves;
 use co_core::{Approvals, At, Clock, MemberName, Refusal, Refuses, TaskId, Way, Whole as _, WordId};
+use co_ledger::decisions::RowName;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
@@ -18,6 +19,7 @@ use crate::awaited::{Item, NotListed};
 use crate::button::Mark;
 use crate::door::{Pass, SignIns, Through};
 use crate::files::{Attached, Described, FileName, Files, MOST as MOST_FILES, Picked, Sum};
+use crate::question::NoRow;
 
 /// The most characters the owner types into one form.
 pub const LONGEST: usize = 4_000;
@@ -40,6 +42,13 @@ pub struct Came<'b> {
     pub way: Way,
 }
 
+/// A row of a plan as it stands now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowNow {
+    /// The name of the member that took it; none for one that nobody took, or that is over.
+    pub taker: Option<String>,
+}
+
 /// What a word may name: the owner's list, the members and the tasks as they stand now.
 pub trait Company: Send + Sync {
     /// The item with this number on the owner's list; none once it is off.
@@ -59,6 +68,9 @@ pub trait Company: Send + Sync {
 
     /// The session of the team lead at work on the task; none without one, and none for a closed task.
     fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal>;
+
+    /// The row of this name in the task's plan; none where the plan has no such row.
+    fn row(&self, task: &TaskId, row: &RowName) -> Result<Option<RowNow>, Refusal>;
 
     /// The files that go with the members' answers and notes, every one of them or none told.
     fn files(&self) -> Result<BTreeSet<Sum>, Refusal>;
@@ -125,6 +137,9 @@ pub enum NotSaid {
     /// There is no such task.
     #[error("there is no task {0}")]
     NoTask(TaskId),
+    /// The plan of the task has no such row.
+    #[error(transparent)]
+    NoRow(#[from] NoRow),
     /// The time to come back is over already.
     #[error("{0} is over already")]
     Past(At),
@@ -248,9 +263,12 @@ impl Words {
         self.asked(&word, files, &log, self.clock.now())
     }
 
-    /// The session of the team lead at work on `task`, as [`Company::lead`] finds it.
-    pub(crate) fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
-        self.company.lead(task)
+    /// Who answers a word about `task`, or about its `row`, the first of them that is at work: the member that took the
+    /// row, then the team lead at work on the task, as [`Company::lead`] finds it.
+    pub(crate) fn readers(&self, task: &TaskId, row: Option<&RowName>) -> Result<Vec<String>, Refusal> {
+        let row = row.map(|row| self.company.row(task, row)).transpose()?.flatten();
+        let taker = row.and_then(|row| row.taker);
+        Ok(taker.into_iter().chain(self.company.lead(task)?).collect())
     }
 
     /// Writes down what the owner sent with `form`, as it `came` in, and answers it with its number. The same form sent
@@ -378,6 +396,12 @@ impl Words {
             }
             Word::Line { to, .. } => self.member(to)?,
             Word::About { task, .. } if !self.company.known(task)? => return Err(NotSaid::NoTask(task.clone())),
+            Word::About {
+                task, row: Some(row), ..
+            } if self.company.row(task, row)?.is_none() => {
+                let (task, row) = (task.clone(), row.clone());
+                return Err(NoRow { task, row }.into());
+            }
             Word::Assign { member, task } => {
                 self.member(member)?;
                 self.task(task)?;

@@ -202,6 +202,7 @@ impl<'d> Routes<'d> {
             Arc::new(Now {
                 room: Arc::clone(&room),
                 staff: Arc::clone(&staff),
+                store: Arc::clone(daemon.store.reading()),
                 limits: Arc::clone(&limits),
                 build: daemon.build.clone(),
             }),
@@ -247,6 +248,7 @@ impl<'d> Routes<'d> {
         Now {
             room: Arc::clone(&self.room),
             staff: Arc::clone(&self.staff),
+            store: Arc::clone(self.daemon.store.reading()),
             limits: Arc::clone(&self.limits),
             build: self.daemon.build.clone(),
         }

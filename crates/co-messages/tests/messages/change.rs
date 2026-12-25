@@ -8,13 +8,14 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{At, Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, TaskId, WordId};
 use co_fixtures::tasks::{AT, Stopped, TaskFolder, session, step};
+use co_ledger::decisions::RowName;
 use co_messages::awaited::Item;
 use co_messages::envelope::SentTo;
 use co_messages::files::Sum;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record};
 use co_messages::messages::room::Room;
-use co_messages::word::{Applied, Changes, Company, NotChanged, NotSaid, PauseNotices, Said, Word, Words};
+use co_messages::word::{Applied, Changes, Company, NotChanged, NotSaid, PauseNotices, RowNow, Said, Word, Words};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER, Roster};
 use co_store::store::StoreError;
@@ -46,6 +47,10 @@ impl Company for Open {
 
     fn known(&self, _: &TaskId) -> Result<bool, Refusal> {
         Ok(true)
+    }
+
+    fn row(&self, _: &TaskId, _: &RowName) -> Result<Option<RowNow>, Refusal> {
+        Ok(None)
     }
 
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {

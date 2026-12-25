@@ -1140,10 +1140,11 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     assert_eq!(read, switches);
     assert_eq!(company.asked::<SwitchesRoute>(), [()]);
 
-    let answer = page.get("/answers/page.talk?task=T-0001&before=2026-05-04T09%3A30%3A00%2FW-0001");
+    let answer = page.get("/answers/page.talk?task=T-0001&row=Menu&before=2026-05-04T09%3A30%3A00%2FW-0001");
     assert_eq!(serde_json::from_str::<Talk>(&answer.body).expect("the answer"), talk);
     let ask = talk::Ask {
         task: Some("T-0001".parse().expect("a task")),
+        row: Some("Menu".parse().expect("a row")),
         before: talk.next,
     };
     assert_eq!(company.asked::<TalkRoute>(), [ask]);

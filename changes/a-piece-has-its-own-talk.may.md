@@ -1,0 +1,2 @@
+- **A row of a plan has a talk of its own on the owner's page:** `co tell T-0001/Menu --body-file -` writes a note for the row Menu, and `co tell T-0001` for the whole task, as before. The task's talk shows both.
+- **A word the owner writes on a row** asks the member who took it; the task's lead and the managers read along. On a row that nobody took, or that is over, it asks the lead.

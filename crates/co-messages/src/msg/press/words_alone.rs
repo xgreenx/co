@@ -9,6 +9,7 @@ use super::judged::Judges;
 use super::routes::{Became, FromBrowser, KeepsSeen, PressRoute};
 use crate::button::Sent;
 use crate::door::{Browser, SignInError, SignIns, Through};
+use crate::question::About;
 use crate::word::{Came, WordMail, Worded};
 
 /// What each press is refused with.
@@ -31,7 +32,10 @@ impl WordsAlone {
     /// What `sent` of `browser`, which came by `way`, became.
     fn take(&self, way: Way, browser: &Browser, sent: &Sent) -> Became {
         let worded = match sent {
-            Sent::Seen { task, place } => return self.seen.became(task, place),
+            Sent::Seen { task, row, place } => {
+                let (task, row) = (task.clone(), row.clone());
+                return self.seen.became(&About { task, row }, place);
+            }
             Sent::Ask { word, files } => self.words.ask(word, files),
             Sent::Word(form) => {
                 let came = Came {

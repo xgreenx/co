@@ -10,7 +10,7 @@ use co_core::{
     WordId,
 };
 use co_fixtures::tasks::assigned;
-use co_ledger::decisions::{Draft, Spoken};
+use co_ledger::decisions::{Draft, RowName, Spoken};
 use co_messages::awaited::Item;
 use co_messages::button::Mark;
 use co_messages::doubles::{OpenPrs, Unasked};
@@ -21,9 +21,8 @@ use co_messages::messages::questions::{Asked, PutToOwner, Question};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, Sent, Until};
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
-use co_messages::question::About;
 use co_messages::send::Sending;
-use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Worded, Words};
+use co_messages::word::{Came, Company, Form, PauseNotices, RowNow, Word, WordMail, Worded, Words};
 use co_page::talk::{Ask, Entry, Settled, Stands, Talk, TalkRoute, TaskTalk, What, WordReader};
 use co_page::waits::{OwnerWaits, WaitingItem};
 use co_shown::Line;
@@ -66,6 +65,10 @@ impl Company for Everybody {
 
     fn known(&self, _: &TaskId) -> Result<bool, Refusal> {
         Ok(true)
+    }
+
+    fn row(&self, _: &TaskId, _: &RowName) -> Result<Option<RowNow>, Refusal> {
+        Ok(Some(RowNow { taker: None }))
     }
 
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
@@ -172,7 +175,7 @@ impl Said {
     }
 
     /// The list's item `n`, as the page tells it.
-    fn item(&self, n: u32) -> WaitingItem {
+    pub(crate) fn item(&self, n: u32) -> WaitingItem {
         let route = OwnerWaits {
             store: Arc::new(ReadStore::folder(self.page.home.path().join("tasks"))),
             room: Arc::clone(&self.mail.room),
@@ -193,14 +196,16 @@ impl Said {
 
     /// Has dev-1 ask `item` on T-0001, straight on the owner's list.
     pub(crate) fn asks(&self, item: Awaited) {
+        self.asks_on(item, "T-0001");
+    }
+
+    /// Has dev-1 ask `item` on `about`, a task or a row of one.
+    pub(crate) fn asks_on(&self, item: Awaited, about: &str) {
         let question = Question {
             id: "Q-0001".parse().expect("a question"),
             at: item.at,
             asker: DEV.into(),
-            about: About {
-                task: task("T-0001"),
-                row: None,
-            },
+            about: about.parse().expect("a task or a row"),
             what: item.what.clone(),
             why: "Two menus are ready.".into(),
             choices: Vec::new(),
@@ -310,14 +315,14 @@ impl Said {
         }
     }
 
-    fn talk(&self, ask: Ask) -> Result<Talk, Refusal> {
+    pub(crate) fn talk(&self, ask: Ask) -> Result<Talk, Refusal> {
         self.route().serve(ask)
     }
 
     /// The newest part of the talk of `task`.
     pub(crate) fn of(&self, task: &str) -> Talk {
         let task = Some(task.parse().expect("a task"));
-        self.talk(Ask { task, before: None }).expect("a talk")
+        self.talk(Ask { task, ..Ask::default() }).expect("a talk")
     }
 
     /// The newest part of the general talk.
@@ -568,7 +573,7 @@ fn a_held_task_is_refused_like_none() {
     let refused = |id: &str| {
         let ask = Ask {
             task: Some(task(id)),
-            before: None,
+            ..Ask::default()
         };
         said.talk(ask)
             .expect_err("no such task")
@@ -594,6 +599,7 @@ fn a_long_talk_comes_in_parts_the_newest_first() {
     let rest = said.talk(Ask {
         task: Some(task("T-0001")),
         before: Some(place.parse().expect("a place")),
+        row: None,
     });
     let rest = rest.expect("a talk");
     assert_eq!((texts(&rest), &rest.next), (vec!["line 0"], &None));
@@ -775,6 +781,7 @@ fn an_answer_and_a_note_show_their_files_as_they_show_their_text() {
     let notes = |second, text: &str| {
         let told = Told {
             text: text.into(),
+            row: None,
             files: vec![file("oven.png"), file("T-0008.png")],
         };
         said.page.log("T-0001", second, "local_dev", told.into());
@@ -818,6 +825,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
     said.say(5, blue);
     let about = Word::About {
         task: task("T-0001"),
+        row: None,
         text: "Is it dry?".into(),
     };
     said.say(6, about);

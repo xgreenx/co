@@ -4,10 +4,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Args;
+use co_core::Refusal;
 use co_core::daemon::ask;
-use co_core::{Refusal, TaskId};
 use co_messages::files::Picked;
 use co_messages::msg::answer_files::NoteFilesRoute;
+use co_messages::question::About;
 use co_messages::queue::QueueCheck;
 
 use crate::cmd::msg::{ANSWER, BodyFile, Print as _};
@@ -17,8 +18,9 @@ use crate::{Checked, Command, Context};
 /// without them, a changed plan. It stands in the task's talk on their page. It asks nothing: a question is `co ask`.
 #[derive(Debug, Args)]
 pub struct TellArgs {
-    /// The task.
-    pub task: TaskId,
+    /// The task, or a row of its plan: T-0001 or T-0001/Menu. A note about a row stands in the talk of both.
+    #[arg(value_name = "TASK[/ROW]")]
+    pub about: About,
     /// The note; - reads standard input.
     #[arg(long)]
     pub body_file: BodyFile,
@@ -36,7 +38,7 @@ impl Command for TellArgs {
         let text = self.body_file.read()?.trim().to_owned();
         let company = &ctx.company;
         let store = company.store(&checked)?;
-        let again = company.acting(store)?.tell_owner(self.task.as_str(), text, || {
+        let again = company.acting(store)?.tell_owner(&self.about, text, || {
             if self.files.is_empty() {
                 return Ok(Vec::new());
             }
@@ -50,7 +52,7 @@ impl Command for TellArgs {
             false => "",
         };
         ctx.out
-            .print(format_args!("told the owner in {}{already}\n", self.task))?;
+            .print(format_args!("told the owner in {}{already}\n", self.about))?;
         Ok(ExitCode::SUCCESS)
     }
 }

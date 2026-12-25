@@ -5,12 +5,13 @@ mod decisions;
 mod prs;
 
 use std::collections::BTreeMap;
+use std::mem;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, MemberName, Orbit, Refusal, Repo, TaskId};
 use co_ledger::Projects;
-use co_ledger::decisions::{Ledger, Moment};
+use co_ledger::decisions::{Decision, Ledger, Moment, RowName};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
 use co_store::raised::{TaskQuestions, TellsQuestions};
@@ -27,7 +28,7 @@ pub use decisions::Decided;
 pub use prs::{Next, OpenPr};
 
 use crate::decisions::Places;
-use crate::plans::ids;
+use crate::plans::{Planned, ids};
 use crate::reader::{Links as _, Reader};
 use crate::written::Written;
 
@@ -181,11 +182,11 @@ impl Serves for OpenTasks {
             .map(|ledger| ledger.standing_by_task(&moment))
             .zip(places);
         let read = shown.into_iter().map(|head| {
-            let decided = standing.as_ref().map(|(standing, places)| {
+            let standing = standing.as_ref().map(|(standing, places)| {
                 let own = standing.get(head.id.as_str()).map_or(&[][..], Vec::as_slice);
-                reader.decided(own, places)
+                (own, places)
             });
-            self.open_task(head, decided, &reader)
+            self.open_task(head, standing, &reader)
         });
         let read: Vec<(OpenTask, bool)> = read.collect();
         let mut unread_in: Vec<TaskId> = missing;
@@ -199,17 +200,32 @@ impl Serves for OpenTasks {
 }
 
 impl OpenTasks {
-    /// The task of `head` with what its files say and what was `decided` in it, and whether each of them could be read.
-    fn open_task(&self, head: Head, decided: Option<Vec<Decided>>, reader: &Reader) -> (OpenTask, bool) {
+    /// The task of `head` with what its files say and the decisions `standing` in it, and whether each of them could be
+    /// read.
+    fn open_task(
+        &self,
+        mut head: Head,
+        standing: Option<(&[&Decision], &Places)>,
+        reader: &Reader,
+    ) -> (OpenTask, bool) {
         let text = |file| {
             let text = self.store.text(head.id.as_str(), file);
             text.inspect_err(|error| tracing::warn!(task = %head.id, %error, "co-page: a file of the task is not read"))
                 .ok()
         };
         let (plan, intake) = (text(TaskFile::Plan), text(TaskFile::Intake));
-        let whole = plan.is_some() && intake.is_some() && decided.is_some();
+        let whole = plan.is_some() && intake.is_some() && standing.is_some();
         let written = self.written.lines(&self.store, &head.id);
-        let (rows, filled) = reader.rows(&head, &Plan::from(plan.unwrap_or_default().as_str()), &written);
+        let plan = Plan::from(plan.unwrap_or_default().as_str());
+        let (rows, filled) = reader.rows(&head, &plan, &written);
+        let planned = Planned::from(&plan);
+        let decided = standing.map(|(own, places)| reader.decided(own, places, &head.id, &planned));
+        let linked = mem::take(&mut head.prs);
+        let of_row = |(pr, row): (OpenPr, Option<RowName>)| OpenPr {
+            row: row.and_then(|row| reader.row_line(&row, &head.id, Some(&planned), &head.repos)),
+            ..pr
+        };
+        let prs = linked.into_iter().map(of_row).collect();
         let task = OpenTask {
             title: reader.line(&head.title, &head.repos),
             goal: intake.as_deref().and_then(|intake| reader.goal(&head, intake)),
@@ -221,7 +237,7 @@ impl OpenTasks {
             rows,
             filled,
             decisions: decided.unwrap_or_default(),
-            prs: head.prs,
+            prs,
             blockers: head.blockers,
             last: head.last,
             id: head.id,
@@ -239,7 +255,8 @@ struct Head {
     place: Option<Place>,
     paused: Option<At>,
     merges_without_owner: bool,
-    prs: Vec<OpenPr>,
+    /// Each beside the row its log names.
+    prs: Vec<(OpenPr, Option<RowName>)>,
     blockers: Vec<OpenBlocker>,
     /// The last take of each row of its plan.
     takes: IndexMap<String, Take>,

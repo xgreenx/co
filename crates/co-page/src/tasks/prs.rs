@@ -1,6 +1,8 @@
 //! A task's open pull requests.
 
 use co_core::{At, MemberName, Repo};
+use co_ledger::decisions::RowName;
+use co_shown::Line;
 use co_store::task::{NoCarry, Task, Who};
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +18,8 @@ pub struct OpenPr {
     pub repo: String,
     /// Its number.
     pub number: u64,
+    /// The row of the task's plan it is for; none for one of no row, and where the page never shows the row.
+    pub row: Option<Line>,
     /// The member that linked it, who need not be its author.
     pub registered_by: Option<MemberName>,
     /// Whose move it is.
@@ -51,8 +55,9 @@ impl Next {
 }
 
 impl Reader {
-    /// The open pull requests of `task`, in the order linked.
-    pub(crate) fn prs(&self, task: &Task, repos: &[Repo]) -> Vec<OpenPr> {
+    /// The open pull requests of `task`, in the order linked, each beside the row its log names, which only the plan can
+    /// judge: `row` is none in each.
+    pub(crate) fn prs(&self, task: &Task, repos: &[Repo]) -> Vec<(OpenPr, Option<RowName>)> {
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         let mut open = Vec::new();
@@ -71,14 +76,16 @@ impl Reader {
                 continue;
             }
             let PrLink { owner, repo, number } = PrLink::from(pr.clone());
-            open.push(OpenPr {
+            let open_pr = OpenPr {
                 owner,
                 repo,
                 number,
+                row: None,
                 registered_by,
                 next,
                 since: turn.since,
-            });
+            };
+            open.push((open_pr, task.pr_rows.get(pr).and_then(|row| row.parse().ok())));
         }
         open
     }

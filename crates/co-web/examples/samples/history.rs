@@ -17,8 +17,8 @@ pub(crate) fn sample() -> Outcome<Past> {
     let company = Company::of(&MEMBERS)?;
     company.set("page.toml", "unnamed = [\"T-0008\"]\n")?;
     company.open(&TASKS[0], 0)?;
-    company.decide("2026-05-02", "The shop opens as in T-0008.")?;
-    company.decide("2026-05-04", "Seeds are sold by weight.")?;
+    company.decide("2026-05-02", "The shop opens as in T-0008.", &[])?;
+    company.decide("2026-05-04", "Seeds are sold by weight.", &[])?;
     let url = "https://github.com/acme/site/pull/12";
     let link = PrLinked {
         url: pull(url),

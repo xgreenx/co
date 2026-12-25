@@ -83,6 +83,7 @@ impl Office {
             now: Now {
                 room: Arc::new(Room::of(mailroom)),
                 staff: Arc::new(KeptStaff::of(Arc::clone(company.shared().reading()))),
+                store: Arc::clone(company.shared().reading()),
                 limits: Arc::new(StaffLimits::default()),
                 build: Build::compiled(),
             },
