@@ -129,7 +129,7 @@ impl Takes for Task {
             Some(OwnerCell::Wish(one)) if row.open() && one != OWNER => staff.map(|staff| staff.member(one)),
             _ => None,
         };
-        let shared = meant.flatten().is_some_and(|other| other.role == member.role);
+        let shared = meant.flatten().is_some();
         if !begins && !shared && row.free_for() != Some(member.role.as_str()) {
             let why = match row.free_for() == Some(role) {
                 true => format!(" ({}s take no {} rows)", called(&member.role), called(role)),

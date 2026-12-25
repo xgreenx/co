@@ -162,7 +162,7 @@ impl Company<'_> {
         let lately = now.checked_sub(OFFERED).unwrap_or(Timestamp::MIN);
         let offered = |piece: &FreeRow| named.iter().any(|one| one.at >= lately && one.is(piece));
         let mut free: Vec<FreeRow> = free.into_iter().filter(new).collect();
-        free.sort_by_key(|piece| (piece.meant_for().is_some(), offered(piece)));
+        free.sort_by_key(|piece| offered(piece));
         let Some(FreeRow { task, row }) = own.into_iter().find(new).or_else(|| free.into_iter().next()) else {
             return Ok(None);
         };
