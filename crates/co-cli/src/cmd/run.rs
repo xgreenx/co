@@ -682,7 +682,9 @@ impl TurnArgs {
                 Err(error) => tracing::warn!(%error, "co run: GitHub's answer did not read, so the command runs"),
             }
             if let Some(least) = least.filter(|_| turn.lane() != Lane::Away)
-                && let Err(error) = queue.runs.spare_programs(least)
+                && let Err(error) = queue
+                    .runs
+                    .spare_programs(SystemClock.now().into(), || queue.runs.short_of(least))
             {
                 tracing::warn!(%error, "co run: programs of ended runs stay");
             }
