@@ -805,6 +805,24 @@ fn a_merge_by_hand_is_refused_where_co_alone_merges() {
     }
 }
 
+/// GitHub reads the escapes of each step of a route, and an escaped slash as a part of its step. Breaks: read the escapes
+/// before the steps; or leave them as they are.
+#[test]
+fn an_escaped_slash_stays_in_its_step_of_the_route() {
+    let folder = GhFolder::new(Some("acme/engine"));
+    let acts = acts("[act]\nonly_co_merges = ['acme/site']\n", true);
+    for route in [
+        "repos/acme/site/pulls/9%2Fx/merge",
+        "repos/acme/site/pulls/9%2F..%2F..%2F..%2Fengine%2Fx/merge",
+        "repos/acme/site/pulls/9.json/merge",
+        "repos/acme/%73ite/pulls/9/m%65rge?of=x",
+        "HTTPS://api.github.com/repos/acme/site/pulls/9/merge/",
+    ] {
+        let env = folder.env_by(&acts, &["api", "-X", "PUT", route], &[], &App::default());
+        assert!(matches!(env, Err(ShimError::OnlyCo(_))), "{route}: {env:?}");
+    }
+}
+
 /// GraphQL names a pull request by an id that tells no repository: the App's token opens the folder's alone, the owner's
 /// login each. Breaks, each in turn: look at the words alone, not at a file or the standard input; read a body's bytes
 /// without its escapes, or the route as it is written; or refuse every call of GraphQL.

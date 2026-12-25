@@ -294,7 +294,12 @@ fn an_api_call_opens_a_pull_request_too() {
     assert_eq!(opens(&["api", "graphql?of=x", "-f", ready], ""), api(None));
     let post = ["api", "repos/Acme/shop/pulls", "-f", "title=x"];
     assert_eq!(opens(&post, ""), api(Some("acme/shop")));
-    let post = ["api", "repos/acme/other/../shop/%70ulls?of=x", "-f", "title=x"];
+    let post = [
+        "api",
+        "HTTPS://api.github.com/repos/acme/sho%70/%70ulls/?of=x",
+        "-f",
+        "title=x",
+    ];
     assert_eq!(opens(&post, ""), api(Some("acme/shop")));
     for other in [
         &["api", "graphql", "-f", "query={ viewer { login } }"][..],
