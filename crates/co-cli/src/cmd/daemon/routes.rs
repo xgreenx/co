@@ -100,7 +100,7 @@ use super::hearing::StoreHearing;
 use super::managers::Managers;
 use super::now::Now;
 use super::pressing::{PressNews, Takes, Tended};
-use super::{BUILD, Daemon};
+use super::{BUILD, Daemon, MIRRORS};
 use crate::cmd::slack::members::Members;
 use crate::cmd::slack::released::ReleasedTasks;
 use crate::cmd::slack::shelf::{ShelfSources, ToldPages};
@@ -553,7 +553,7 @@ impl<'d> Routes<'d> {
         };
         let givens = Givens {
             records: Records::of(home, id),
-            mirrors: self.daemon.mirrors(),
+            mirrors: self.daemon.mirrors(MIRRORS),
         };
         let mut handlers: Handlers = vec![
             Arc::new(Managers::of(&sending, home, &state)),

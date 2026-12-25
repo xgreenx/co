@@ -284,6 +284,7 @@ fn an_item_stays_on_the_list_while_a_press_of_it_is_open() {
         browser: "the laptop".to_owned(),
         button: Some(merge(13, 'a')),
         step: 0,
+        head: None,
         before: nothing_before(at),
     });
     let waits = Seen::Waits {

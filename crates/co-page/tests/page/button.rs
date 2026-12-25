@@ -75,6 +75,10 @@ impl Looks for Told {
             }),
         }
     }
+
+    fn mended(&self, _: &Act) -> Result<Option<Sha>, Refusal> {
+        Ok(None)
+    }
 }
 
 /// A clock that stands still.
@@ -216,6 +220,7 @@ fn failed(button: Option<Act>, why: &str) -> [Record; 2] {
         browser: "the laptop".to_owned(),
         button,
         step: 0,
+        head: None,
         before,
     };
     let seen = PressSeen {
