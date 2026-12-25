@@ -59,7 +59,7 @@ pub struct Standing {
 pub struct OpenTask {
     /// Its id.
     pub id: TaskId,
-    /// Its number, which no other open task holds and which stays while it is open: its place among the planets.
+    /// Its number, which no other open task holds and which stays while it is open.
     pub number: usize,
     /// Its title.
     pub title: Option<Line>,
