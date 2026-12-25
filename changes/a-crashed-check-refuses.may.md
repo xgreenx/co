@@ -1,0 +1,1 @@
+- `refuse_crashed = true` in `build/shell.toml` refuses a command whose check by `co hook write` crashes, and says that the check is at fault, not the command.

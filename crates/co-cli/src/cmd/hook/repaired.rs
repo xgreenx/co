@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use co_core::{At, Build, Clock as _, ConfigError, Home, Refusal, SystemClock, ToolUseId};
+use co_core::{At, Build, ConfigError, Home, Refusal, ToolUseId};
 use co_watch::listed::FirstFew;
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +32,9 @@ pub struct ShellToml {
     /// Whether a line that names a path `.claude/settings.json` closes is refused.
     #[serde(default)]
     pub(crate) closed: bool,
+    /// Whether a command whose check crashes is refused.
+    #[serde(default)]
+    pub(crate) refuse_crashed: bool,
     /// What a member does instead of using a path that a rule closes, by the rule as `.claude/settings.json` spells it.
     #[serde(default)]
     pub(crate) instead: BTreeMap<String, String>,
@@ -107,7 +110,7 @@ impl Repaired {
             return Ok(None);
         };
         let repaired = Repaired {
-            at: At::from(SystemClock.now()),
+            at: At::from(company.now()),
             member,
             conversation: call.conversation.map(str::to_owned),
             call: call.id.cloned(),
