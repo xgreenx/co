@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use co_core::{DEVELOPER, Decision, Globs, PullRequestRef, Sha, Subject, TEAM_LEAD, Verdict};
+use co_core::{DEVELOPER, Decision, PullRequestRef, Sha, Subject, TEAM_LEAD, Verdict};
 use co_github::Step;
 use indexmap::IndexMap;
 
 use super::turn::Tally;
-use super::{Carries, Entry, Turns};
+use super::{BackFiles, Carries, Entry, Turns};
 
 /// Why a reviewer whose approve was given at an earlier commit reads the request again.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,11 +69,6 @@ pub(crate) struct Recalls<'a, 't> {
 }
 
 impl<'t> Recalls<'_, 't> {
-    fn names(verdict: &Verdict, file: &str) -> bool {
-        // A list that co took holds patterns alone; one that no longer reads names every file.
-        Globs::new(verdict.back.clone()).map_or(true, |back| back.holds(file))
-    }
-
     /// Who reads for all what no approve names: whoever last asked for a change, else a team lead, else a developer, of
     /// those that approved; none where nobody did.
     fn one(&self) -> Option<Seat<'t>> {
@@ -127,10 +122,12 @@ impl<'t> Recalls<'_, 't> {
             .copied()
             .chain(self.tally.stepped.values().map(|(verdict, _)| *verdict))
             .collect();
-        let named = |file: &str| given.iter().any(|verdict| Self::names(verdict, file));
+        let given: Vec<BackFiles<'_>> = given.iter().map(|verdict| BackFiles::of(&verdict.back)).collect();
+        let named = |file: &str| given.iter().any(|back| back.hold(file));
         let stepped = self.tally.stepped.iter();
         stepped
             .map(|(&(member, role), (verdict, step))| {
+                let back = BackFiles::of(&verdict.back);
                 let recall = || {
                     if refusing.contains(role) {
                         return Some(Recall::Refused);
@@ -144,7 +141,7 @@ impl<'t> Recalls<'_, 't> {
                     if let Some(file) = step.new.first() {
                         return Some(Recall::New(file.clone()));
                     }
-                    if let Some(file) = step.changed.iter().find(|file| Self::names(verdict, file)) {
+                    if let Some(file) = step.changed.iter().find(|file| back.hold(file)) {
                         return Some(Recall::Named(file.clone()));
                     }
                     let unnamed = step.changed.iter().find(|file| !named(file))?;
