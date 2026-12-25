@@ -8,6 +8,7 @@ use co_core::{Globs, IfThere as _, Refusal, Replace as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use super::kinds::Kinds;
 use super::{Closed, Disk, Rule, WILDCARDS, is_deep};
 
 /// The list, in the daemon's own folder.
@@ -76,6 +77,14 @@ pub(crate) fn ending(rest: &str) -> Result<Globs, <Globs as TryFrom<Vec<String>>
     Globs::try_from(vec![format!("**/{rest}")])
 }
 
+/// A closed path.
+#[derive(Serialize, Deserialize)]
+struct Place {
+    path: PathBuf,
+    /// What a folder closed with all that is in it holds, where that can be said.
+    kinds: Option<Kinds>,
+}
+
 /// The places that the rules with a `**` close, as one walk found them.
 #[derive(Serialize, Deserialize)]
 pub struct Places {
@@ -85,7 +94,7 @@ pub struct Places {
     rules: Vec<Deep>,
     /// The folders that failed to read.
     unread: Vec<PathBuf>,
-    places: Vec<PathBuf>,
+    places: Vec<Place>,
 }
 
 impl Places {
@@ -135,7 +144,7 @@ impl Places {
             return None;
         }
         let ends = ending(&rule.rest).ok()?;
-        let places = self.places.iter().filter(|place| {
+        let places = self.places.iter().map(|place| &place.path).filter(|place| {
             place
                 .strip_prefix(folder)
                 .is_ok_and(|below| ends.holds(&below.to_string_lossy().to_lowercase()))
@@ -145,6 +154,13 @@ impl Places {
             true => places.cloned().collect(),
             false => places.map(|place| place.join(within)).collect(),
         })
+    }
+
+    /// Whether the closed folder `path` surely holds no file with one of `endings`.
+    pub(crate) fn lack(&self, path: &Path, endings: &[String]) -> bool {
+        let place = self.places.iter().find(|place| place.path == path);
+        let kinds = place.and_then(|place| place.kinds.as_ref());
+        kinds.is_some_and(|kinds| kinds.lack(path, endings))
     }
 }
 
@@ -194,7 +210,11 @@ impl Closed {
                     && !PASSED.iter().any(|passed| name == *passed)
                     && disk.is_open(&path);
                 if closed {
-                    places.push(path.clone());
+                    let kinds = if shut { Kinds::of(&path) } else { None };
+                    places.push(Place {
+                        path: path.clone(),
+                        kinds,
+                    });
                 }
                 if goes_in {
                     left.push(path);

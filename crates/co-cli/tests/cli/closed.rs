@@ -61,6 +61,15 @@ impl Desk {
         Ok(fs::write(self.main.path().join("build/shell.toml"), shell)?)
     }
 
+    /// Puts the daemon's list there, made by a walk that begins at `began`, and says in which folder.
+    fn listed(&self, began: Timestamp) -> Result<PathBuf, Box<dyn Error>> {
+        let home = self.home.path();
+        let state = Home::at(home).state_dir(&StoreId::of(self.tasks.path())?);
+        fs::create_dir_all(&state)?;
+        Closed::of(self.main.path(), home)?.places(began)?.save(&state)?;
+        Ok(state)
+    }
+
     /// What the hook answers to the Bash call of `line` in the checkout; none when it says nothing.
     fn answer(&self, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
         // The real path: macOS's temporary folder is a link.
@@ -1177,13 +1186,11 @@ fn the_daemon_s_list_says_what_lies_deeper_than_a_line_looks() -> Outcome {
     for name in 0..=40_000 {
         fs::write(many.join(name.to_string()), "")?;
     }
-    let state = Home::at(home).state_dir(&StoreId::of(desk.tasks.path())?);
-    fs::create_dir_all(&state)?;
-    let listed = |began: Timestamp| Closed::of(desk.main.path(), home)?.places(began)?.save(&state);
+    let listed = |began: Timestamp| desk.listed(began);
     let search = "grep -r key ~/work/a";
 
     let now = Timestamp::now();
-    listed(now)?;
+    let state = listed(now)?;
     assert!(Places::read(&state, now + SignedDuration::from_hours(3)).is_none());
     assert!(desk.refuses(search)?);
     assert!(!desk.refuses("grep -r --exclude-dir=.box key ~/work/a")?);
@@ -1245,6 +1252,58 @@ fn a_search_from_above_a_folder_closed_by_name_is_stopped_whatever_files_it_name
         assert!(desk.refuses(line)?, "runs: {line}");
     }
     assert!(!desk.refuses("grep -r --exclude-dir=.box --include='*.js' key ~/work")?);
+    Ok(())
+}
+
+/// Breaks: count no `--include`, and each of the first lines is refused; take one that isn't the whole filter; or trust
+/// the list for a folder that changed since the walk.
+#[test]
+fn a_search_for_files_of_a_kind_that_no_closed_folder_holds_passes() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
+    let place = desk.home.path().join("work/tool/.box");
+    fs::create_dir_all(&place)?;
+    fs::write(place.join("a.JS"), "key")?;
+    let source = "grep -r --include='*.rs' key ~/work";
+    assert!(desk.refuses(source)?, "no list says what the folder holds");
+
+    desk.listed(Timestamp::now())?;
+    for line in [
+        source,
+        "grep -rn key ~/work --include '*.rs' --include=*.md",
+        "grep -rlE -m 1 -e key --exclude-dir=target --include='*.{rs,md}' ~/work",
+        "cd ~/work && grep -rn --color=never --include='*.rs' key . | head -5",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    for line in [
+        "grep -r --include='*.js' key ~/work",
+        "grep -r --include='*.rs' --include='*.js' key ~/work",
+        "grep -r --include='*s' key ~/work",
+        "grep -r --include='*.*' key ~/work",
+        "grep -r --exclude='*.md' --include='*.rs' key ~/work",
+        "grep -r -e '--include=*.rs' key ~/work",
+        "grep -r -A '--include=*.rs' key ~/work",
+        "grep -r -f '--include=*.rs' ~/work",
+        "grep -r key -- '--include=*.rs' ~/work",
+        "grep -r $MORE --include='*.rs' key ~/work",
+        "rg -. --iglob '*.js' -g '*.rs' key ~/work",
+        "grep -r --include='*.rs' key ~/work; grep -r key ~/work",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+
+    let keys = "grep -r --include='*.pem' key ~/work";
+    assert!(!desk.refuses(keys)?);
+    fs::write(place.join("x.pem"), "key")?;
+    assert!(desk.refuses(keys)?, "it came after the walk");
+    desk.listed(Timestamp::now())?;
+    assert!(desk.refuses(keys)?);
+    assert!(!desk.refuses(source)?);
+
+    // Whose files another folder in it holds, nobody says.
+    fs::create_dir(place.join("more"))?;
+    desk.listed(Timestamp::now())?;
+    assert!(desk.refuses(source)?);
     Ok(())
 }
 

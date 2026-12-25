@@ -21,9 +21,11 @@ use serde::Deserialize;
 use thiserror::Error;
 
 mod find;
+mod kinds;
 mod places;
 
 use find::{Find, NAMES, PATHS, Pattern, RUNNERS};
+use kinds::kept_to;
 pub use places::Places;
 
 use crate::cmd::hook::heard::{Asked, SAYS, SHELLS, is_interpreter};
@@ -1266,16 +1268,25 @@ impl Look<'_> {
                             })
                     }
                 };
-                kept && ends.iter().any(|end| {
-                    let (written, searched) = search.written(&spelled, &folder, &run_in, end);
-                    let first = search
-                        .left
-                        .iter()
-                        .find(|left| left.holds(&written, searched, rule.folder));
-                    first.is_none_or(|first| first.taken)
-                        && (search.hidden || !is_hidden(end))
-                        && !(rule.whole && self.leads_nowhere(rule, &spelled))
-                })
+                let no_such_file = || {
+                    let endings = search.endings.as_ref().filter(|_| rule.folder);
+                    let places = endings.zip(self.disk.places());
+                    places.is_some_and(|(endings, listed)| {
+                        let places = rule.places(&folder, self.disk).unwrap_or_default();
+                        !places.is_empty() && places.iter().all(|place| listed.lack(&place.path, endings))
+                    })
+                };
+                kept && !no_such_file()
+                    && ends.iter().any(|end| {
+                        let (written, searched) = search.written(&spelled, &folder, &run_in, end);
+                        let first = search
+                            .left
+                            .iter()
+                            .find(|left| left.holds(&written, searched, rule.folder));
+                        first.is_none_or(|first| first.taken)
+                            && (search.hidden || !is_hidden(end))
+                            && !(rule.whole && self.leads_nowhere(rule, &spelled))
+                    })
             })?;
             Some(rule.named())
         })
@@ -1501,6 +1512,8 @@ struct Search<'r> {
     hidden: bool,
     /// The names of the files it keeps to: every file where it says none.
     names: Vec<String>,
+    /// The endings that each file it reads has, where its options say so and nothing else.
+    endings: Option<Vec<String>>,
     /// Whether it prints files of these names alone: a closed folder counts then where one of them stands right in it.
     by_name: bool,
     /// What it leaves out, and what it takes all the same: the first that matches decides.
@@ -1700,6 +1713,7 @@ impl<'r> Search<'r> {
             folders,
             hidden,
             names,
+            endings: kept_to(ran),
             left,
         })
     }
