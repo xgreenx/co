@@ -5,6 +5,7 @@ pub mod deciding;
 mod givesback;
 pub mod hearing;
 pub mod managers;
+pub mod news;
 pub mod now;
 pub mod own_runs;
 pub mod parts;
@@ -126,6 +127,7 @@ use staffed::StoreStaffed;
 use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::Print;
 use crate::cmd::reading::AppReads;
+use crate::cmd::update::Job;
 use crate::unwound::Unwound;
 use crate::{Checked, Command as CliCommand, Context};
 
@@ -188,6 +190,9 @@ impl CliCommand for DaemonArgs {
     /// signal's exit status.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let unwound = Unwound::hold().map_err(|e| Refusal::new(format!("co daemon: the signals: {e}")))?;
+        if self.tasks.is_none() {
+            Job::Daemon.begin(ctx.company.build());
+        }
         let daemon = Daemon::of(ctx.company.build(), self.tasks)?;
         if daemon.lacks_app() {
             ctx.out.print(format_args!("{NO_APP}\n"))?;
@@ -847,8 +852,6 @@ impl Daemon {
                 machine: Machine::of(self.home.clone(), Arc::clone(kept), Arc::new(SystemClock)),
                 co: self.home.co(),
             },
-            owes: Arc::default(),
-            rest: Duration::from_secs(60),
         }
     }
 

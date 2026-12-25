@@ -451,7 +451,8 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         decision: "8080".into(),
     };
     folder.append(&task, "manager", resolved, None)?;
-    let plan = "| task | owner | state |\n|---|---|---|\n| A the gate | ada | open |\n| B the lamp | bea | done |\n";
+    let plan = "| task | owner | points | state |\n|---|---|---|---|\n| A the gate | ada | 3 | open |\n\
+                | B the lamp | bea |  | done |\n| C the oven | bea |  | open |\n";
     fs::write(folder.store.root().join(&task).join("plan.md"), plan)?;
     let mut github = FakeGitHub::new();
     github.states.insert(URL.into(), PrState::Merged);
@@ -465,7 +466,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         format!(
             "{task}  {step}  Gate dry run\nmembers\n  developer: ada, bea\n  manager: manager\npull requests, 1 open of \
              2\n  {FIRST}  waiting on author since {since}\nopen blockers\n  B2 to team-lead: which name\nopen rows, \
-             1\n  A the gate  ada\n",
+             2\n  A the gate  ada  points 3\n  C the oven  bea\n",
             step = loaded.step(),
         )
     );

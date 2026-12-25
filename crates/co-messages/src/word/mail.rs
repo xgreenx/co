@@ -2,6 +2,7 @@
 
 use std::iter;
 use std::sync::Arc;
+use std::sync::mpsc::SyncSender;
 
 use co_core::company::OWNER_WORD;
 use co_core::{At, Clock, MANAGER, MemberName, Refusal, Routing, StaffLimits};
@@ -38,6 +39,8 @@ pub struct WordMail {
     pub routing: Routing,
     /// The time each message is logged at.
     pub clock: Arc<dyn Clock + Send + Sync>,
+    /// Wakes what calls [`WordMail::tend`]: putting an answer on record waits for the store, and the owner does not.
+    pub wakes: SyncSender<()>,
 }
 
 /// A message of a word: whom it is addressed to, whom that names, whether it asks for an answer, and what co adds above
@@ -59,7 +62,8 @@ impl WordMail {
     }
 
     /// Writes down the word that the owner sent, as it `came` in, changes what it says, and sends it to who reads it.
-    /// One that is done and did not go is said all the same: the next [`WordMail::deliver`] sends it.
+    /// One that is done and did not go is said all the same: the next [`WordMail::deliver`] sends it, and puts an answer
+    /// on record as a decision.
     pub fn say(&self, came: Came<'_>, form: &Form) -> Worded {
         let said = match self.words.say(came, form.clone()) {
             Ok(said) => said,
@@ -82,7 +86,10 @@ impl WordMail {
             Err(why) => Worded::Refused(why.to_string()),
         };
         let finished = self.finish(&said, done);
-        self.questions.decide();
+        if self.questions.undecided() {
+            // A wake that waits already covers this one.
+            let _ = self.wakes.try_send(());
+        }
         match finished {
             Ok(None) => answer,
             Ok(Some(NotListed(n))) => Worded::Refused(format!(

@@ -1,5 +1,5 @@
 //! The questions of a change put to its author by `co pr link`, and to the one reviewer that judges the answers by
-//! `co verdict`.
+//! `co verdict`, with the questions of each reviewer's role.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -15,13 +15,16 @@ use serde::Serialize;
 
 use super::given::Says;
 use super::{
-    AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, Given, GivenAnswers, GivenGrounds, Grounds, Half,
+    AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, GivenAnswers, GivenGrounds, Grounds, Half,
     Judged, Judgement, Question, RowBody, SetName, Standing, Waiting,
 };
 use crate::company::{Company, CompanyError};
 use crate::outside::{CallId, ChangedFile, OutsideCalls, QuestionName};
+use crate::scope::InScope;
 use crate::sets::Questions;
 use crate::verdict::Judgment;
+
+mod reviewing;
 
 /// A pull request at the head its change is asked about, on the task that links it.
 #[derive(Clone, Copy, Debug)]
@@ -67,6 +70,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         };
         let Some(files) = self.github.whole_files(self.at.pr)? else {
             asked.unread.push("the files past the end of GitHub's list".to_owned());
+            asked.scopes = Some(Vec::new());
             return Ok(asked);
         };
         let mut read = Vec::new();
@@ -91,7 +95,9 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             .iter()
             .map(|(path, patch, text)| ChangedFile { path, patch, text })
             .collect();
-        asked.points = questions.points(&read, asked.half);
+        let touched = questions.touched(&read);
+        asked.points = questions.points(&read, &touched, asked.half);
+        asked.scopes = Some(InScope::of(&touched));
         for AskedPoint { set, place, .. } in &mut asked.points {
             place.keep_new(&log.touched(set));
         }
@@ -127,7 +133,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
     }
 
     /// The grounds `given` names, its shown line found at the head.
-    fn grounds(&mut self, given: &Given, grounds: &GivenGrounds) -> Result<Grounds, CompanyError> {
+    fn grounds(&mut self, given: &impl fmt::Display, grounds: &GivenGrounds) -> Result<Grounds, CompanyError> {
         match grounds {
             GivenGrounds::Cannot(why) => Ok(Grounds::Cannot(why.to_string())),
             GivenGrounds::Shown { file, line } => {
@@ -299,11 +305,20 @@ impl Company<'_, Store> {
 
     /// The author's answers weighed for the verdict `asked` by the one reviewer that judges them: the security auditor
     /// where a review group is the auditor's alone, else a developer that isn't the author. The verdict records its
-    /// judgements. Nothing for any other verdict, and for one that does not stand at the live head.
+    /// judgements, and each reviewer's answers to the questions of its role. Nothing for one that does not stand at the
+    /// live head.
     pub fn weigh(&self, github: &impl GitHub, asked: &Judgment<'_>) -> Result<Weighed, CompanyError> {
         let (questions, unread) = Questions::of_approve(self.build)?;
         let mut weighed = match questions {
-            Some(questions) => self.weigh_by(github, asked, &questions)?,
+            Some(questions) => {
+                let mut weighed = self.weigh_by(github, asked, &questions)?;
+                if weighed.refused.is_none() {
+                    let (said, rows) = self.weigh_own(github, asked, &questions);
+                    weighed.said.push_str(&said);
+                    weighed.judged.extend(rows);
+                }
+                weighed
+            }
             None => Weighed::default(),
         };
         if let Some(why) = unread {

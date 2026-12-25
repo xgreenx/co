@@ -35,6 +35,7 @@ use co_messages::envelope::{COMPACT_WINDOW, EndedRoute, PostAsk, PostRoute, Stan
 use co_messages::msg::shown::Shown;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use co_review::at_rest::RestRoute;
+use co_review::news::NewsRoute;
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_session::transcript::Transcript;
 use serde::{Deserialize, Serialize};
@@ -308,7 +309,7 @@ impl StopHook {
 
 impl StopInput {
     /// What a turn that ends goes on with: what the caller left with nobody, and its next piece, unless that names a
-    /// row, which comes first.
+    /// row, which comes first; then the news of the tasks it runs that the owner has not been told.
     fn goes_on(&self, daemon: &impl Daemon) -> Vec<String> {
         let rest = ask::<RestRoute>(daemon, &(), DEADLINE)
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: what the caller left with nobody was not read"))
@@ -316,7 +317,16 @@ impl StopInput {
             .flatten();
         let begun = rest.as_ref().is_some_and(|rest| !rest.rows.is_empty());
         let piece = if begun { None } else { self.next_piece(daemon) };
-        rest.map(|rest| rest.line).into_iter().chain(piece).collect()
+        let news = ask::<NewsRoute>(daemon, &(), DEADLINE)
+            .inspect_err(|error| tracing::warn!(%error, "co hook stop: the news of the caller's tasks was not read"))
+            .ok()
+            .flatten()
+            .map(|news| news.line);
+        rest.map(|rest| rest.line)
+            .into_iter()
+            .chain(piece)
+            .chain(news)
+            .collect()
     }
 
     /// The caller's next piece of work, which the turn goes on with; none for a conversation that is nearly full, which

@@ -83,6 +83,20 @@ fn each_row_says_how_far_it_is_and_which_come_first() {
     assert_eq!(owners, [1, 1, 1, 0, 1, 1, 1, 1]);
 }
 
+/// Break: give a row off the scale the nearest number, or a row without one 0.
+#[test]
+fn each_row_says_how_much_work_it_is_where_its_plan_does() {
+    let page = Page::open();
+    page.hire("local_dev", "dev-1");
+    let plan = "| task | owner | points | state |\n|---|---|---|---|\n| Core | dev-1 | 0 | open |\n\
+                | Cart | dev-1 | 13 | open |\n| Till | dev-1 |  | open |\n| Sign | dev-1 | 4 | open |\n";
+    page.write("T-0001", "plan.md", plan);
+
+    let rows = page.rows("T-0001").expect("the rows");
+    let points: Vec<Option<u8>> = rows.iter().map(|row| row.points.map(u8::from)).collect();
+    assert_eq!(points, [Some(0), Some(13), None, None]);
+}
+
 /// A piece waits for no piece that is done with a note behind it, and a plan's word for work holds none back. Breaks: take
 /// every row that is not closed for one others wait for; or take `working` for a hold.
 #[test]

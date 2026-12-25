@@ -143,10 +143,7 @@ impl Company<'_, Store> {
             )));
         }
         let mergeable = self.mergeable(by.github, request, &state)?;
-        mergeable.merge(by, |method, yes| {
-            announce(request, method);
-            Ok(self.unstopped(by.github, request, yes)?)
-        })
+        self.land(by, mergeable, announce)
     }
 
     /// Whether an approval from the owner's account stands at the commit that `request` names.

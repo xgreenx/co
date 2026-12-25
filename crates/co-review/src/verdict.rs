@@ -152,10 +152,10 @@ impl Word {
 }
 
 /// The task, position and name a record on one of a task's PRs or pushes is written as.
-struct Writer {
-    task: Task,
-    role: RoleKey,
-    name: String,
+pub(crate) struct Writer {
+    pub(crate) task: Task,
+    pub(crate) role: RoleKey,
+    pub(crate) name: String,
 }
 
 /// The task linking a PR, and the member and position a verdict on it is recorded as.
@@ -649,7 +649,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// The task, position and name a record on one of its PRs or pushes is written as: a member's own or a
     /// subagent's, else a standing member's role position under its staff name.
-    fn pr_writer(
+    pub(crate) fn pr_writer(
         &self,
         tasks: &impl Tasks,
         task_id: &str,

@@ -108,36 +108,109 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         );
         Ok(match ruling {
             Ruling::Company => said.company(),
-            _ if asked && self.pinned(&pr.repo, files)?.is_some() => said.company(),
+            _ if asked && self.pin(&pr.repo, files)?.groups().is_some() => said.company(),
             ruling => ruling,
         })
     }
 
-    /// The review groups that a change of `files` in `repo` needs in place of all others, where it moves one pinned
-    /// line alone, to a later commit that GitHub proves. None for any other change.
-    pub fn pinned(&self, repo: &Repo, files: &[FileDiff]) -> Result<Option<Vec<Group>>, GitHubError> {
-        let [file] = files else {
-            return Ok(None);
+    /// The four facts on which a change of `files` in `repo` moves a pinned line on that line's reviews alone: it
+    /// changes that one line and nothing else, its new commit is on main of the line's repository, only ahead of the
+    /// one it named, and every check passed there.
+    pub fn pin(&self, repo: &Repo, files: &[FileDiff]) -> Result<Pin, GitHubError> {
+        let pinned = |file: &FileDiff| {
+            self.table
+                .pins
+                .iter()
+                .find(|pin| pin.repo == *repo && pin.path == file.filename)
         };
-        let Some(PinMove { line, from, to }) = PinMove::made(self.table, repo, file) else {
-            return Ok(None);
+        let Some(line) = files.iter().find_map(pinned) else {
+            return Ok(Pin::Not);
+        };
+        let made = match files {
+            [file] => PinMove::made(self.table, repo, file),
+            _ => None,
+        };
+        let Some(PinMove { line, from, to }) = made else {
+            return Ok(Pin::Unproven(format!(
+                "it changes more than the `{}` line of {}",
+                line.key, line.path
+            )));
         };
         if !self.github.contains(&line.of, &from, to.as_str())? {
-            tracing::info!(of = %line.of, %from, %to, "the pinned commit does not follow");
-            return Ok(None);
+            return Ok(Pin::Unproven(format!("{}@{to} is not only ahead of {from}", line.of)));
         }
         let commit = Commit {
             repo: line.of.clone(),
             rev: to,
         };
         match commit.prove(self.github) {
-            Ok(_) => Ok(Some(vec![line.requires.clone()])),
+            Ok(_) => Ok(Pin::Proven(Proven {
+                path: line.path.clone(),
+                key: line.key.clone(),
+                from,
+                commit,
+                // `requires = []` asks for no review: an empty group would wait for an approve nobody can give.
+                groups: Some(line.requires.clone())
+                    .filter(|group| !group.is_empty())
+                    .into_iter()
+                    .collect(),
+            })),
             Err(CommitError::Unread { error, .. }) => Err(*error),
-            Err(why) => {
-                tracing::info!(%why, "the pinned commit is not proven");
-                Ok(None)
-            }
+            Err(why) => Ok(Pin::Unproven(why.to_string())),
         }
+    }
+}
+
+/// What [`Judge::pin`] found of a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pin {
+    /// It changes no pinned line's file.
+    Not,
+    /// It changes one, and a fact fails: which.
+    Unproven(String),
+    /// All four facts hold.
+    Proven(Proven),
+}
+
+impl Pin {
+    /// The review groups the change needs in place of all others; none unless all four facts hold.
+    pub fn groups(self) -> Option<Vec<Group>> {
+        match self {
+            Pin::Proven(proven) => Some(proven.groups),
+            Pin::Not | Pin::Unproven(_) => None,
+        }
+    }
+}
+
+/// A pinned line's move whose four facts hold, in the words its thread keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proven {
+    /// The line's file.
+    pub path: String,
+    /// The line's key.
+    pub key: String,
+    /// The commit it named.
+    pub from: Sha,
+    /// The commit it names now.
+    pub commit: Commit,
+    /// The review groups the move needs in place of all others.
+    pub groups: Vec<Group>,
+}
+
+impl fmt::Display for Proven {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Proven {
+            path,
+            key,
+            from,
+            commit,
+            ..
+        } = self;
+        writeln!(f, "It moves the `{key}` line of {path} to {commit}, as GitHub says:")?;
+        writeln!(f, "- it changes that line and nothing else;")?;
+        writeln!(f, "- {} is on main of {};", commit.rev, commit.repo)?;
+        writeln!(f, "- it is only ahead of {from}, the commit the line named;")?;
+        write!(f, "- every check passed there.")
     }
 }
 

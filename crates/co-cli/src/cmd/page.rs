@@ -25,6 +25,7 @@ use secret::PageSecretAt;
 use super::listening::Listening;
 use super::msg::{ANSWER, Print as _};
 use super::update::live::LiveArgs;
+use crate::cmd::update::Job;
 use crate::{Checked, Command, Company, Context};
 
 pub mod secret;
@@ -205,6 +206,7 @@ impl Company<'_> {
     /// the internet where the settings name an address there.
     fn page(&self) -> Result<ExitCode, Refusal> {
         let refused = |why: &dyn fmt::Display| Refusal::new(format!("co page: {why}"));
+        Job::Page.begin(self.build());
         let site = Site::of(self.build())
             .map_err(|e| refused(&e))?
             .ok_or_else(|| refused(&"page.toml has no [site], so nobody is the page's owner"))?;

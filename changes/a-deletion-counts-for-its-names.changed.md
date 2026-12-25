@@ -1,1 +1,1 @@
-- `co hook write` counts a deletion for the names that reach it, by a pipe, a loop, a `$(…)` or a variable, and no longer for each name that its line prints. A line that searches files and then removes a file of its own runs again.
+- `co hook write` counts a deletion for the names that reach it, by a pipe, a loop, a `$(…)` or a variable. A line that searches files and then removes a file of its own runs.

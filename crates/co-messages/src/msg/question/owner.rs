@@ -23,8 +23,9 @@ use crate::messages::record::{Awaited, Record, Sent, Wake};
 use crate::question::{About, Answered, Asking, Placed, Whom};
 use crate::word::{Said, Word, Words};
 
-/// How long an answer of the owner's may stay without its decision before the managers hear of it.
-const UNDECIDED: SignedDuration = SignedDuration::from_mins(10);
+/// How long an answer of the owner's may stay without its decision before the managers hear of it: the third try fails
+/// then.
+const UNDECIDED: SignedDuration = SignedDuration::from_mins(2);
 
 /// Puts the owner's answers on record.
 pub trait Decides: Send + Sync {
@@ -484,6 +485,12 @@ impl Questioning {
             },
         };
         self.settle(by.into(), scene, open, given)
+    }
+
+    /// Whether an answer of the owner's is no decision yet.
+    pub(crate) fn undecided(&self) -> bool {
+        let room = &self.sending.room;
+        room.read(|mailroom| mailroom.questions().undecided().next().is_some())
     }
 
     /// Puts each answer of the owner's that is no decision yet on record as one. One that fails is tried again

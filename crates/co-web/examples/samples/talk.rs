@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 use co_core::attached::{Attached, FileKind, FileName, Sum};
 use co_core::company::OWNER;
@@ -146,6 +146,7 @@ impl Desk {
             questions,
             routing,
             clock: clock.clone(),
+            wakes: mpsc::sync_channel(1).0,
         };
         Ok(Desk { mail, clock })
     }
