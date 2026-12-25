@@ -1,0 +1,1 @@
+- **A version is out as soon as GitHub has built it,** marked as a pre-release until somebody tried it and takes the mark off. `releases/latest` leads to the newest one without the mark.
