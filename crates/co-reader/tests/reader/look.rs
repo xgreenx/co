@@ -146,6 +146,7 @@ impl Desk {
                 reach: None,
                 word: None,
                 keeps: None,
+                wanted: None,
             };
             let checked = draft.checked(&self.approvals, &self.store).expect("a sound draft");
             let ledger = lines.parse::<Ledger>().expect("a ledger");

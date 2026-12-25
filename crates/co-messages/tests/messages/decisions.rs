@@ -83,6 +83,7 @@ impl Company {
             reach: Some(Reach::of(level, Ends::Task)?),
             word: None,
             keeps: None,
+            wanted: None,
         };
         let approvals = Config::load(&Build::compiled())?.approvals;
         let (_, line) = Ledger::of(store)?.add(draft.checked(&approvals, store)?, AT.parse()?)?;

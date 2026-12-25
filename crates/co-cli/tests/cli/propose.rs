@@ -157,6 +157,7 @@ impl Member {
                 supersedes: None,
                 reach: None,
                 keeps: None,
+                wanted: None,
                 word: None,
                 asked: None,
             };

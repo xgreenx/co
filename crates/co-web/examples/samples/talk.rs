@@ -314,6 +314,7 @@ fn told() -> Outcome<Told> {
             reach: None,
             word: None,
             keeps: None,
+            wanted: None,
         })
     };
     // The page shows no mail address.

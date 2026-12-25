@@ -27,15 +27,16 @@ use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL, pull, session, subject, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{Association, Login, SearchHit, SearchKind};
-use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach};
+use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach, Wanted};
 use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
 use co_ledger::{Day, Signature};
 use co_messages::awaited::{Item, Link, ListRoute};
 use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
 use co_messages::word::{self, ShowRoute, Word};
+use co_review::new_features::Touches;
 use co_store::log::LogRow as _;
 use co_store::store::Writer;
-use co_store::task::{LoadError, NoCarry};
+use co_store::task::{LoadError, NoCarry, TaskFile, Tasks as _};
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
 
@@ -45,6 +46,9 @@ type Outcome = Result<(), Box<dyn Error>>;
 
 /// The moment each command runs at.
 const NOW: &str = "2026-12-17T16:00:00+00:00";
+
+/// Main's head, to which a task opened now is pinned.
+const MAIN: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// A PR of a repository the owner merges, by the build's merge table.
 const INFRA: &str = "https://github.com/acme/infra/pull/46";
@@ -150,7 +154,7 @@ impl Desk {
     /// As [`Desk::recorded`], with `daemon` to look a word up.
     fn recorded_on(&self, key: &str, add: DecisionAdd, daemon: &Scripted) -> Result<Recorded, Refusal> {
         self.by(key, |office| {
-            Ok(match add.run(office, daemon)? {
+            Ok(match add.run(office, daemon, || MAIN.parse())? {
                 Added::Recorded(recorded) => *recorded,
                 Added::Asked(asked) => return Err(Refusal::new(asked.to_string())),
             })
@@ -272,7 +276,120 @@ fn decision(words: &str) -> DecisionAdd {
         words_file: None,
         word: None,
         keeps: None,
+        feature: Some(Touches(Vec::new())),
+        features: None,
     }
+}
+
+impl Desk {
+    /// [`decision`] with a file of one new feature, the work of `task`, built by `row`.
+    fn asks_for(&self, task: &str, row: &str) -> Result<DecisionAdd, Box<dyn Error>> {
+        let file = self.folder.root().join("features.toml");
+        let feature = "area = \"Chat\"\nname = \"Files\"\nfeature = \"Pictures open in place.\"";
+        fs::write(&file, format!("task = {task}\n[[feature]]\n{feature}\nrow = {row}\n"))?;
+        Ok(DecisionAdd {
+            feature: None,
+            features: Some(file),
+            ..decision("Show me the pictures")
+        })
+    }
+
+    /// What the last recorded decision asks to be built.
+    fn wanted(&self) -> Result<Option<Wanted>, Box<dyn Error>> {
+        let ledger: Ledger = self.log("decisions")?.parse()?;
+        Ok(ledger.history().first().and_then(|(last, _)| last.wanted.clone()))
+    }
+}
+
+/// A row that builds a feature.
+const FILEVIEW: &str = "{ word = \"Fileview\", text = \"pictures open\", owner = \"free (developer)\", files = \"page/\", \
+                        after = \"any\", points = 3 }";
+
+/// Break: record the words without an answer, or leave the question out of the line to send again.
+#[test]
+fn a_decision_that_says_not_what_to_build_records_nothing() -> Outcome {
+    let desk = Desk::open();
+    let unsaid = DecisionAdd {
+        feature: None,
+        ..decision("Show me the pictures")
+    };
+    let asked = desk.add("manager", unsaid).expect_err("a question").to_string();
+    assert!(asked.starts_with("Nothing is recorded yet."), "{asked}");
+    assert!(asked.trim_end().ends_with(" --replaces none --feature '…'"), "{asked}");
+    assert_eq!(desk.log("decisions")?, "");
+    let unknown = DecisionAdd {
+        feature: Some(format!("{}/Talk", desk.task).parse()?),
+        ..decision("Show me the pictures")
+    };
+    let refused = desk.add("manager", unknown).expect_err("no such feature").to_string();
+    assert!(
+        refused.contains("has no feature `Talk`: a new one comes with its work"),
+        "{refused}"
+    );
+    assert_eq!(desk.log("decisions")?, "");
+    desk.add("manager", decision("Be brief"))?;
+    assert_eq!(desk.wanted()?, Some(Wanted::Nothing));
+    Ok(())
+}
+
+/// Break: record the words and leave the line or the row to a later write.
+#[test]
+fn a_decided_feature_becomes_a_subtask_at_once() -> Outcome {
+    let desk = Desk::open();
+    let add = desk.asks_for(&format!("{:?}", desk.task), FILEVIEW)?;
+
+    let recorded = desk.recorded("manager", add)?;
+
+    let id = recorded.decision.id;
+    let store = desk.folder.store();
+    let spec = store.text(&desk.task, TaskFile::Spec)?;
+    assert!(spec.contains("## Chat\n"), "{spec}");
+    assert!(spec.ends_with("| Files | Pictures open in place. |  |\n"), "{spec}");
+    let plan = store.text(&desk.task, TaskFile::Plan)?;
+    assert!(
+        plan.contains(&format!("| **Fileview: pictures open** ({id}). |")),
+        "{plan}"
+    );
+    let named = format!("{}/Files", desk.task).as_str().into();
+    assert_eq!(desk.wanted()?, Some(Wanted::Features(vec![named])));
+    Ok(())
+}
+
+/// Break: open the task in a write of its own, so a refused row leaves it behind.
+#[test]
+fn a_decided_feature_becomes_a_task_or_nothing() -> Outcome {
+    let desk = Desk::open();
+    let store = desk.folder.store();
+    let before = store.folders()?;
+    let own = "{ title = \"Pictures\", repos = [\"acme/shop\"] }";
+    let refused = desk
+        .add("manager", desk.asks_for(own, "\"Fileview\"")?)
+        .expect_err("no such row")
+        .to_string();
+    assert!(refused.contains("the plan has no open row `Fileview`"), "{refused}");
+    assert_eq!((store.folders()?, desk.log("decisions")?), (before, String::new()));
+
+    let add = DecisionAdd {
+        reach: reach("task", Some("all"), "task"),
+        ..desk.asks_for(own, FILEVIEW)?
+    };
+    let recorded = desk.recorded("manager", add)?;
+
+    let (task, _) = recorded.planned.expect("the new task");
+    assert_eq!(recorded.decision.task.as_deref(), Some(task.as_str()));
+    let opened = store.load(task.as_str())?;
+    assert_eq!((opened.title.as_str(), opened.id == desk.task), ("Pictures", false));
+    assert!(
+        store
+            .text(task.as_str(), TaskFile::Spec)?
+            .contains("| Files | Pictures open in place. |")
+    );
+    assert!(
+        store
+            .text(task.as_str(), TaskFile::Plan)?
+            .contains("| **Fileview: pictures open**")
+    );
+    Ok(())
 }
 
 /// The owner's word 12 from the page, `sentence` made by `word`.
@@ -730,6 +847,7 @@ fn recall_prints_the_decision_of_the_callers_task_first() -> Outcome {
             reach: Some(Reach::of(level, ends)?),
             word: None,
             keeps: None,
+            wanted: None,
         };
         let draft = draft.checked(&desk.config.approvals, store)?;
         let (_, line) = Ledger::of(store)?.add(draft, NOW.parse()?)?;

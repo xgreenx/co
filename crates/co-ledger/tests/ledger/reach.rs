@@ -94,6 +94,7 @@ impl Office {
             reach,
             word: None,
             keeps: None,
+            wanted: None,
         };
         let checked = draft.checked(&self.approvals, self.folder.store())?;
         let (decision, line) = self.ledger()?.add(checked, AT.parse()?)?;

@@ -165,7 +165,7 @@ impl Command for LedgerArgs {
         let reads = || Office::of(company, company.reader()?);
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
-                let recorded = match add.run(&writes()?, company.daemon()?)? {
+                let recorded = match add.run(&writes()?, company.daemon()?, || company.new_pin())? {
                     Added::Asked(asked) => {
                         ctx.out.write_all(asked.to_string().as_bytes()).ok();
                         return Ok(ExitCode::FAILURE);
@@ -173,6 +173,17 @@ impl Command for LedgerArgs {
                     Added::Recorded(recorded) => recorded,
                 };
                 let mut printed = recorded.to_string();
+                if let Some((task, planned)) = &recorded.planned {
+                    let mut told = Vec::new();
+                    // The decision stands: a failure here never reads as one that recorded nothing.
+                    let post = company.tell_planned(&mut told, company.store(&checked)?, task, planned);
+                    printed.push_str(&String::from_utf8_lossy(&told));
+                    if let Err(error) = post {
+                        printed.push_str(&format!(
+                            "the rows of {task} stand, and their members are not told: {error}\n"
+                        ));
+                    }
+                }
                 for member in recorded.woken.iter().filter(|_| company.copy_folder().is_none()) {
                     printed.push_str(&match recorded.wake(member, company) {
                         Ok(sent) => format!("woken: {sent}\n"),

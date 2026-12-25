@@ -1138,6 +1138,8 @@ fn a_free_row_citing_a_decision_of_late_is_offered_with_a_mark() {
             "replaced",
             "--replaces",
             "none",
+            "--feature",
+            "none",
         ];
         let ran = case.co("manager", &args, "");
         assert_eq!(ran.code, Some(0), "{}", ran.err);

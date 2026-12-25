@@ -138,6 +138,25 @@ impl Pin {
     pub fn commit(&self) -> &Sha {
         &self.0
     }
+
+    /// Refused unless `checkout` finds it on origin's main in the `main` checkout, since only main's commits passed
+    /// review.
+    pub fn merged(&self, checkout: &impl GitReads, main: &Path) -> Result<(), Refusal> {
+        let Pin(commit) = self;
+        let pin = commit.as_str();
+        let state = checkout
+            .pin_state(main, commit)
+            .map_err(|e| Refusal::new(format!("cannot read {pin} in {}: {e}", main.display())))?;
+        match state {
+            PinState::Merged => Ok(()),
+            PinState::Unmerged => Err(Refusal::new(format!(
+                "{pin} is not on origin's main; a pin is a merged commit, main's head at intake"
+            ))),
+            PinState::Unknown => Err(Refusal::new(format!(
+                "{pin} is not a commit of this repository; a pin is a company commit on main"
+            ))),
+        }
+    }
 }
 
 impl FromStr for Pin {
@@ -337,49 +356,52 @@ impl Company<'_> {
     /// moved, so no write reverts them.
     pub fn plan(&mut self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         let store = self.store;
-        store.write(|write| {
-            let task = write.load(rewrite.task_id.as_str())?;
-            self.member(&task, rewrite.file.writers())?;
-            self.clean(rewrite.text)?;
-            if let Some(refusal) = rewrite.refusal() {
+        store.write(|write| self.planned(write, rewrite))
+    }
+
+    /// [`Company::plan`] inside `write`.
+    pub(crate) fn planned(&mut self, write: &mut Write<'_>, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
+        let task = write.load(rewrite.task_id.as_str())?;
+        self.member(&task, rewrite.file.writers())?;
+        self.clean(rewrite.text)?;
+        if let Some(refusal) = rewrite.refusal() {
+            return Err(refusal.into());
+        }
+        let file = rewrite.file.file();
+        let roster = task.paused.map(|_| Roster::of(self.store.as_ref())).transpose()?;
+        let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_ref()?);
+        let names = self.build.role_names()?;
+        // A missing plan reads as an empty text, so each fault here is one of the store.
+        let others = |id: &str| {
+            let text = self.store.as_ref().text(id, TaskFile::Plan)?;
+            Ok::<_, CompanyError>(Plan::from(text.as_str()))
+        };
+        let over = |held: &str| -> Result<String, CompanyError> {
+            if let Some(refusal) = given(held) {
                 return Err(refusal.into());
             }
-            let file = rewrite.file.file();
-            let roster = task.paused.map(|_| Roster::of(self.store.as_ref())).transpose()?;
-            let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_ref()?);
-            let names = self.build.role_names()?;
-            // A missing plan reads as an empty text, so each fault here is one of the store.
-            let others = |id: &str| {
-                let text = self.store.as_ref().text(id, TaskFile::Plan)?;
-                Ok::<_, CompanyError>(Plan::from(text.as_str()))
-            };
-            let over = |held: &str| -> Result<String, CompanyError> {
-                if let Some(refusal) = given(held) {
-                    return Err(refusal.into());
-                }
-                let text = rewrite.over(held)?;
-                if let Some(refusal) = rewrite.typed(held, others)? {
-                    return Err(refusal.into());
-                }
-                Ok(rewrite.keyed(text, &names))
-            };
-            if rewrite.file == HandFile::Plan
-                && let Some(refusal) = Company::unknown_features(write, rewrite)?
-            {
+            let text = rewrite.over(held)?;
+            if let Some(refusal) = rewrite.typed(held, others)? {
                 return Err(refusal.into());
             }
-            let (before, after) = write.replace(rewrite.task_id.as_str(), file, over, file.name())?;
-            if rewrite.file == HandFile::Plan {
-                self.print_decisions(write, rewrite.task_id.as_str())?;
-            }
-            if rewrite.file == HandFile::Spec {
-                self.said_anew(write, rewrite, (&before, &after))?;
-            }
-            Ok(Planned {
-                file: rewrite.file,
-                before,
-                after,
-            })
+            Ok(rewrite.keyed(text, &names))
+        };
+        if rewrite.file == HandFile::Plan
+            && let Some(refusal) = Company::unknown_features(write, rewrite)?
+        {
+            return Err(refusal.into());
+        }
+        let (before, after) = write.replace(rewrite.task_id.as_str(), file, over, file.name())?;
+        if rewrite.file == HandFile::Plan {
+            self.print_decisions(write, rewrite.task_id.as_str())?;
+        }
+        if rewrite.file == HandFile::Spec {
+            self.said_anew(write, rewrite, (&before, &after))?;
+        }
+        Ok(Planned {
+            file: rewrite.file,
+            before,
+            after,
         })
     }
 }
@@ -658,67 +680,51 @@ impl Company<'_> {
     /// its first from any session. One message of a chat gives one task. Refuses a title that holds a credential, and a
     /// pin that `checkout` does not find on origin's main in the `main` checkout, since only main's commits passed review.
     pub fn new_task(&mut self, new: &NewTask<'_>, checkout: &impl GitReads, main: &Path) -> Result<Task, CompanyError> {
+        new.pin.merged(checkout, main)?;
+        let store = self.store;
+        store.write(|write| self.open_task(write, new))
+    }
+
+    /// [`Company::new_task`] inside `write`, its pin read already ([`Pin::merged`]).
+    pub(crate) fn open_task(&mut self, write: &mut Write<'_>, new: &NewTask<'_>) -> Result<Task, CompanyError> {
         let NewTask {
             title,
             repos,
-            pin,
+            pin: Pin(commit),
             chatted,
         } = *new;
         self.clean(title)?;
         let names = named_repos(repos)?;
-        let Pin(commit) = pin;
-        let pin = commit.as_str();
-        let state = checkout
-            .pin_state(main, commit)
-            .map_err(|e| Refusal::new(format!("cannot read {pin} in {}: {e}", main.display())))?;
-        match state {
-            PinState::Merged => {}
-            PinState::Unmerged => {
-                return Err(Refusal::new(format!(
-                    "{pin} is not on origin's main; a pin is a merged commit, main's head at intake"
-                ))
-                .into());
-            }
-            PinState::Unknown => {
-                return Err(Refusal::new(format!(
-                    "{pin} is not a commit of this repository; a pin is a company commit on main"
-                ))
-                .into());
-            }
+        let staff = self.staff()?;
+        let listing = write.tasks()?;
+        let empty = listing.tasks.is_empty() && listing.broken.is_empty();
+        let manages = listing
+            .tasks
+            .iter()
+            .any(|task| task.open() && self.role(task, &staff) == Some(MANAGER));
+        if !empty && !manages {
+            return Err(Refusal::new(format!(
+                "only the {} opens a task: this session manages no open task.",
+                called(MANAGER)
+            ))
+            .into());
         }
-        let store = self.store;
-        store.write(|write| {
-            let staff = self.staff()?;
-            let listing = write.tasks()?;
-            let empty = listing.tasks.is_empty() && listing.broken.is_empty();
-            let manages = listing
-                .tasks
-                .iter()
-                .any(|task| task.open() && self.role(task, &staff) == Some(MANAGER));
-            if !empty && !manages {
-                return Err(Refusal::new(format!(
-                    "only the {} opens a task: this session manages no open task.",
-                    called(MANAGER)
-                ))
-                .into());
-            }
-            let given = |task: &Task| {
-                task.chatted
-                    .as_ref()
-                    .is_some_and(|of| Some(&of.message) == chatted.map(|of| &of.message))
-            };
-            if let Some(task) = listing.tasks.iter().find(|task| given(task)) {
-                return Err(Refusal::new(format!("{} is open for that message already.", task.id)).into());
-            }
-            let build = self.build;
-            let task = write.create(title, &names, self.writer(), build)?;
-            // In the write that opens it: a task without it would never be told of in its thread.
-            if let Some(chatted) = chatted {
-                self.append(write, &task.id, chatted.clone().into(), None)?;
-            }
-            let pinned = Pinned { commit: commit.clone() };
-            self.append(write, &task.id, pinned.into(), None)
-        })
+        let given = |task: &Task| {
+            task.chatted
+                .as_ref()
+                .is_some_and(|of| Some(&of.message) == chatted.map(|of| &of.message))
+        };
+        if let Some(task) = listing.tasks.iter().find(|task| given(task)) {
+            return Err(Refusal::new(format!("{} is open for that message already.", task.id)).into());
+        }
+        let build = self.build;
+        let task = write.create(title, &names, self.writer(), build)?;
+        // In the write that opens it: a task without it would never be told of in its thread.
+        if let Some(chatted) = chatted {
+            self.append(write, &task.id, chatted.clone().into(), None)?;
+        }
+        let pinned = Pinned { commit: commit.clone() };
+        self.append(write, &task.id, pinned.into(), None)
     }
 
     /// Gives the session `assignment.member` a role on a task, as its manager: one role per session per task, a role

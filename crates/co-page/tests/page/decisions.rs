@@ -25,6 +25,7 @@ pub(crate) fn cart() -> Draft {
         reach: None,
         word: None,
         keeps: None,
+        wanted: None,
     }
 }
 
