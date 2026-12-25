@@ -297,7 +297,10 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
                 tracing::debug!(question = question.name, %reason, "co web: a question has no answer");
                 Answer::Without(reason)
             },
-            |text| Answer::Json { text, gzip },
+            |text| {
+                let page_sum = self.server.page.as_ref().map(|page| page.sum().to_owned());
+                Answer::Json { text, gzip, page_sum }
+            },
         ))
     }
 

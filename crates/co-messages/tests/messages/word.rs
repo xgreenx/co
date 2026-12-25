@@ -23,8 +23,8 @@ const NOW: &str = "2026-12-23T18:00:00+00:00";
 /// A company of one member, one kind of worker, one open task and one item on its owner's list.
 struct Studio {
     item: Mutex<Option<Item>>,
-    /// The files of its members' answers.
-    answers: Mutex<BTreeSet<Sum>>,
+    /// The files of its members' answers and notes; none where the notes do not read.
+    files: Mutex<Option<BTreeSet<Sum>>>,
 }
 
 impl Company for Studio {
@@ -53,8 +53,9 @@ impl Company for Studio {
         Ok(None)
     }
 
-    fn files(&self) -> BTreeSet<Sum> {
-        self.answers.lock().expect("the files").clone()
+    fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        let files = self.files.lock().expect("the files").clone();
+        files.ok_or_else(|| Refusal::new("a log does not load"))
     }
 }
 
@@ -71,7 +72,7 @@ impl Desk {
         let folder = tempfile::tempdir().expect("a folder");
         let studio = Arc::new(Studio {
             item: Mutex::new(Some(question("Which colour?"))),
-            answers: Mutex::default(),
+            files: Mutex::new(Some(BTreeSet::new())),
         });
         let clock = Arc::new(Hands::at(at(NOW).into()));
         let words = Desk::words(folder.path(), &studio, &clock);
@@ -660,7 +661,7 @@ fn a_word_keeps_the_files_it_was_sent_with() {
     let [file] = said.files.as_slice() else {
         panic!("{:?}", said.files)
     };
-    assert!(file.is(&note));
+    assert!(note.names(file));
     assert_eq!((file.kind, file.size), (FileKind::Text, 6));
     assert_eq!(desk.again().get(said.id).expect("the word"), said);
     let mark = desk.words.ask(line("Look here."), &[]).expect("a sentence").mark;
@@ -747,18 +748,14 @@ fn a_file_has_room_while_fewer_than_ten_of_the_largest_wait() {
     assert!(!room(), "ten wait");
 }
 
-/// Break: delete by age alone, or by the words alone, and a file of the talk is gone a day later.
+/// Breaks: delete by age alone, or by the words alone, and a file of the talk is gone a day later; or take notes that do
+/// not read for none.
 #[test]
 fn a_file_no_word_or_answer_names_goes_after_a_day() {
     let desk = Desk::open();
     let (sent, left) = (desk.picked("sent.txt", b"sent"), desk.picked("left.txt", b"left"));
     let answered = desk.picked("answered.txt", b"answered");
     desk.send(1, line("Look."), vec![sent.clone()]).expect("written");
-    desk.studio
-        .answers
-        .lock()
-        .expect("the files")
-        .insert(answered.sum.clone());
     let half = desk.folder.path().join("files/00.part");
     fs::write(&half, "half").expect("a file cut short");
     let age = |hours: i64| {
@@ -779,6 +776,11 @@ fn a_file_no_word_or_answer_names_goes_after_a_day() {
     desk.words.room().expect("the files read");
     assert!(held(&left) && !half.exists());
     age(25);
+    let files = |files| *desk.studio.files.lock().expect("the files") = files;
+    files(None);
+    desk.words.room().expect("the files read");
+    assert!(held(&answered) && held(&left), "a note may carry them");
+    files(Some(BTreeSet::from([answered.sum.clone()])));
     desk.words.room().expect("the files read");
     assert!(held(&sent) && held(&answered) && !held(&left));
 }
