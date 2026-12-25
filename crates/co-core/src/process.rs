@@ -289,10 +289,8 @@ impl SessionRecords {
         }
     }
 
-    /// The Claude conversation the outermost Claude Code process in `chain` runs: the id its `--resume` or
-    /// `--session-id` names, else its own record's. After a `/clear` the two name two conversations, as the flags stay
-    /// those it started with: then it is the record's, a file the user can write, only where `began`, the one the
-    /// staff log says the session began last, is the same; else none.
+    /// The conversation of the outermost claude in `chain`: its flag's, else its record's. A `/clear` changes only the
+    /// record, a file the user can write: it then counts where `began`, the staff log's last, names the same one.
     pub fn conversation(&self, chain: &[Proc], began: Option<&str>) -> Option<String> {
         let (p, record) = self.outermost(chain)?;
         let given = |a: &&str| !a.is_empty();
