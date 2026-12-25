@@ -62,6 +62,11 @@ impl<'r> From<&'r Roster> for Stops<'r> {
 }
 
 impl Stops<'_> {
+    /// Whether all of `task` stands still now.
+    fn hold(&self, task: &str) -> bool {
+        self.stands.is_some_and(|stop| stop.holds_all(task))
+    }
+
     /// How long `task` could move between `last` and `now`.
     fn free(&self, task: &str, last: Timestamp, now: Timestamp) -> SignedDuration {
         let ended = self.ended.iter().filter(|stop| stop.holds_all(task));
@@ -115,6 +120,8 @@ pub enum Spared {
     Standing,
     /// The owner paused it.
     Paused,
+    /// The owner's stop holds all of it.
+    Stopped,
     /// A question of it waits for the owner.
     Owner,
     /// It was moved to [`Orbit::Later`].
@@ -130,6 +137,7 @@ impl fmt::Display for Spared {
         match self {
             Spared::Standing => f.write_str("standing"),
             Spared::Paused => write!(f, "paused by {OWNER}"),
+            Spared::Stopped => write!(f, "stopped by {OWNER}"),
             Spared::Owner => write!(f, "waits for {OWNER}"),
             Spared::Later => f.write_str("moved to later"),
             Spared::Day(day) => write!(f, "waits for {day}"),
@@ -156,6 +164,9 @@ impl Kept<'_> {
     /// Whether its lead is asked at `now`, with `stops` left out of the time that it stands.
     pub fn asking(&self, stops: &Stops<'_>, now: Timestamp) -> Asking {
         let said = self.said();
+        if stops.hold(&self.task.id) {
+            return Asking::Spared(Spared::Stopped);
+        }
         if let Some(spared) = self.spared(said, now) {
             return Asking::Spared(spared);
         }

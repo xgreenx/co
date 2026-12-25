@@ -247,7 +247,7 @@ fn the_owner_is_asked_about_three_tasks_at_a_time() {
     assert_eq!(case.asked().last().map(String::as_str), Some("T-0004"));
 }
 
-/// Break: count the hours of a stop that held all of the task.
+/// Breaks: count the hours of a stop that held all of the task; or ask while one stands.
 #[test]
 fn the_hours_of_a_stop_are_no_quiet_ones() {
     let mut case = Case::new();
@@ -270,5 +270,9 @@ fn the_hours_of_a_stop_are_no_quiet_ones() {
     case.desk.roster(hold(40, "P-3", "T-0001/Menu").into(), "hold");
     case.desk.roster(lift(50, "P-4"), "lift");
     assert_eq!(case.told(143), []);
-    assert_eq!(case.told(144).len(), 1);
+    case.desk.roster(hold(143, "P-5", "T-0002/Bread").into(), "hold");
+    assert_eq!(case.told(400), []);
+    case.desk.roster(lift(400, "P-6"), "lift");
+    assert_eq!(case.told(400), []);
+    assert_eq!(case.told(401).len(), 1);
 }

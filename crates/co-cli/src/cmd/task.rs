@@ -359,10 +359,18 @@ impl TellArgs {
 
 /// `co task needed`.
 #[derive(Debug, Args)]
-#[group(id = "answer", required = true, multiple = false, args = ["because", "unsure"])]
 pub struct NeededArgs {
     /// the task
     pub id: TaskId,
+    /// the answer
+    #[command(flatten)]
+    pub answer: NeededAnswer,
+}
+
+/// Whether a task is still needed, as its lead says it.
+#[derive(Debug, Args)]
+#[group(required = true, multiple = false)]
+pub struct NeededAnswer {
     /// it is needed, and why: the owner's words or the open row that asks for it; you are asked again after two weeks at
     /// the earliest
     #[arg(long, value_name = "why")]
@@ -377,11 +385,11 @@ impl NeededArgs {
     fn run(self, ctx: &mut Context<'_>, checked: &Checked<TaskArgs>) -> Result<ExitCode, Refusal> {
         let company = &ctx.company;
         let mut co = company.acting(company.store(checked)?)?;
-        let follows = match self.unsure {
+        let follows = match self.answer.unsure {
             true => format!("{OWNER} is asked whether {} is still needed", self.id),
             false => format!("{} is needed", self.id),
         };
-        co.needed(self.id.as_str(), self.because)?;
+        co.needed(self.id.as_str(), self.answer.because)?;
         ctx.out
             .write_all(format!("{follows}\n").as_bytes())
             .map_err(|e| Refusal::new(format!("co task needed: {e}")))?;
