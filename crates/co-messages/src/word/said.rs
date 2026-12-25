@@ -61,7 +61,7 @@ pub trait Company: Send + Sync {
     /// The session of the team lead at work on the task; none without one, and none for a closed task.
     fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal>;
 
-    /// The files that members' notes to the owner carry.
+    /// The files that members' notes to the owner carry, every one of them or none told.
     fn carried(&self) -> Result<BTreeSet<Sum>, Refusal>;
 }
 
@@ -320,12 +320,20 @@ impl Words {
 
     /// Deletes the files that waited too long for a word or a note, and says whether there is room for one more.
     pub fn room(&self) -> Result<bool, NotSaid> {
-        let carried = self.company.carried()?;
+        let carried = self
+            .company
+            .carried()
+            .inspect_err(|why| tracing::warn!(%why, "the notes do not read: every file stays"))
+            .ok();
         let log = self.log()?;
-        let named = log.said().iter().flat_map(|said| &said.files).map(|file| &file.sum);
-        self.files
-            .tidy(&named.chain(&carried).collect(), self.clock.now())
-            .map_err(NotSaid::Files)
+        let sent: BTreeSet<&Sum> = log
+            .said()
+            .iter()
+            .flat_map(|said| &said.files)
+            .map(|file| &file.sum)
+            .collect();
+        let named = |sum: &Sum| sent.contains(sum) || carried.as_ref().is_none_or(|notes| notes.contains(sum));
+        self.files.tidy(named, self.clock.now()).map_err(NotSaid::Files)
     }
 
     /// `text`, which `said` became, as a member gets it: below it each file with the path to read it at.

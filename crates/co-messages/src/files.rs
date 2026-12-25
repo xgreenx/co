@@ -1,6 +1,5 @@
 //! The files the owner sends with a word, as this machine keeps them: each once, under the sum of its bytes.
 
-use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -112,9 +111,9 @@ impl Files {
         })
     }
 
-    /// Deletes each file that no word of `named` names for a day, and each that stopped arriving an hour ago. Whether
+    /// Deletes each file that that `named` does not say yes to for a day, and each that stopped arriving an hour ago. Whether
     /// there is room for one more that waits, on the disk too.
-    pub(crate) fn tidy(&self, named: &BTreeSet<&Sum>, now: Timestamp) -> io::Result<bool> {
+    pub(crate) fn tidy(&self, named: impl Fn(&Sum) -> bool, now: Timestamp) -> io::Result<bool> {
         self.make()?;
         let mut waiting = 0;
         for entry in fs::read_dir(&self.folder)? {
@@ -125,7 +124,7 @@ impl Files {
             };
             let stays = match (ending, stem.parse::<Sum>()) {
                 (PART, _) => HALF,
-                (_, Ok(sum)) if !named.contains(&sum) => WAITS,
+                (_, Ok(sum)) if !named(&sum) => WAITS,
                 _ => continue,
             };
             // An upload that ends meanwhile takes its part with it.

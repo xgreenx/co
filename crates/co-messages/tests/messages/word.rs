@@ -23,6 +23,8 @@ const NOW: &str = "2026-12-23T18:00:00+00:00";
 /// A company of one member, one kind of worker, one open task and one item on its owner's list.
 struct Studio {
     item: Mutex<Option<Item>>,
+    /// The files its members' notes carry; none where the notes do not read.
+    carried: Mutex<Option<BTreeSet<Sum>>>,
 }
 
 impl Company for Studio {
@@ -52,7 +54,8 @@ impl Company for Studio {
     }
 
     fn carried(&self) -> Result<BTreeSet<Sum>, Refusal> {
-        Ok(BTreeSet::new())
+        let carried = self.carried.lock().expect("the notes").clone();
+        carried.ok_or_else(|| Refusal::new("a log does not load"))
     }
 }
 
@@ -69,6 +72,7 @@ impl Desk {
         let folder = tempfile::tempdir().expect("a folder");
         let studio = Arc::new(Studio {
             item: Mutex::new(Some(question("Which colour?"))),
+            carried: Mutex::new(Some(BTreeSet::new())),
         });
         let clock = Arc::new(Hands::at(at(NOW).into()));
         let words = Desk::words(folder.path(), &studio, &clock);
@@ -717,7 +721,8 @@ fn a_file_of_a_later_co_s_kind_keeps_its_word_and_stays() {
     assert_eq!(desk.files().path(&sent.sum).expect("the folder reads"), Some(named));
 }
 
-/// Break: delete by age alone, and a file the owner sent is gone a day later.
+/// Breaks: delete by age alone, and a file the owner sent or a note carries is gone a day later; or take notes that do
+/// not read for none.
 #[test]
 fn a_file_no_word_names_goes_after_a_day() {
     let desk = Desk::open();
@@ -743,6 +748,14 @@ fn a_file_no_word_names_goes_after_a_day() {
     desk.words.room().expect("the files read");
     assert!(held(&left) && !half.exists());
     age(25);
+    let notes = |carried| *desk.studio.carried.lock().expect("the notes") = carried;
+    notes(None);
+    desk.words.room().expect("the files read");
+    assert!(held(&left), "it may be a note's");
+    notes(Some(BTreeSet::from([left.sum.clone()])));
+    desk.words.room().expect("the files read");
+    assert!(held(&left), "a note carries it");
+    notes(Some(BTreeSet::new()));
     desk.words.room().expect("the files read");
     assert!(held(&sent) && !held(&left));
 }
