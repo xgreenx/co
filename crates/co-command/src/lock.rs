@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use co_core::{Home, IfThere as _, Replace as _};
+use co_store::hooks::ReplaceAs as _;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -282,14 +283,14 @@ impl LockFolder {
     /// Writes down the sessions whose commands are locked, by their ids.
     pub fn sessions<'s>(&self, ids: impl IntoIterator<Item = &'s str>) -> io::Result<()> {
         let lines: String = ids.into_iter().map(|id| format!("{id}\n")).collect();
-        self.folder.join("sessions").replace_as(lines.as_bytes(), 0o600)
+        self.folder.join("sessions").replace_with(lines.as_bytes())
     }
 
     /// Takes the lock off for every command from now on, or puts it back.
     pub fn switch(&self, on: bool) -> io::Result<()> {
         let off = self.folder.join("off");
         match on {
-            false => off.replace_as(b"", 0o600),
+            false => off.replace_with(b""),
             true => match fs::remove_file(off) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
                 done => done,
