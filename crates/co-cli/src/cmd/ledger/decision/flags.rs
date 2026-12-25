@@ -61,6 +61,12 @@ pub enum Replaces {
 pub struct FlagError(String, &'static str);
 
 impl ReachFlags {
+    /// Whether one of them is missing.
+    pub fn lacks(&self) -> bool {
+        let rows = matches!(self.whom, Some(Whom::Wider(_))) || self.rows.is_some();
+        self.whom.is_none() || self.ends.is_none() || !rows
+    }
+
     /// The reach the flags name; `task` is the task that records the decision. None while one is missing.
     pub fn reach(&self, task: Option<&TaskId>) -> Result<Option<Reach>, Refusal> {
         let Some(whom) = &self.whom else {

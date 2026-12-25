@@ -230,6 +230,7 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
             supersedes: None,
             reach: None,
             keeps: None,
+            wanted: None,
             word: None,
             asked: None,
         };

@@ -2,6 +2,7 @@
 //! owner's list. Who manages is the daemon's to know, from the caller's process and the staff, never the ask's to say.
 
 use std::fmt;
+use std::iter;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -15,9 +16,10 @@ use crate::awaited::{
     NotListed, OwnersBlocker,
 };
 use crate::button::Act;
+use crate::messages::TakenOff;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::presses::PressedAct;
-use crate::messages::record::{Awaited, AwaitedDone, AwaitedEdited, AwaitedRun, Ending, Record, RunEnding};
+use crate::messages::record::{Awaited, AwaitedDone, AwaitedEdited, AwaitedRun, Ending, Record, RunEnding, Wake};
 use crate::msg::question::QuestionError;
 use crate::send::Sending;
 
@@ -117,7 +119,8 @@ impl Sending {
 impl Answer<AddRoute> for Sending {
     /// Puts the item on the list for a manager, as no question. A text of more than one line, an empty one or one with a
     /// credential is refused, and so are details that are not whole and a link that ended already or does not read. An
-    /// item with a button and no link ends with what the button is about; one with another link is refused.
+    /// item with a button and no link ends with what the button is about; one with another link is refused, and so is one
+    /// that may ask what an open item asks while the manager did not say that it doesn't.
     fn answer(&self, asking: &Asking, add: Add) -> Result<Item, Refusal> {
         self.managers_alone(asking)?;
         let what = add.what.trim();
@@ -145,6 +148,7 @@ impl Answer<AddRoute> for Sending {
                 details: Some(details.clone()),
                 button: add.button.clone(),
             };
+            mailroom.asked_once(&item, &add.unlike)?;
             let added = mailroom.item(&item);
             Ok::<_, Refusal>((vec![Record::from(item)], added))
         };
@@ -230,22 +234,31 @@ impl Mailroom {
 }
 
 impl Answer<DoneRoute> for Sending {
-    /// Takes the item off the list for a manager; refused for a number that names none on it.
+    /// Takes the item off the list for a manager; refused for a number that names none on it. Who joined it reads so at
+    /// the next turn.
     fn answer(&self, asking: &Asking, n: u32) -> Result<Item, Refusal> {
         self.managers_alone(asking)?;
         let staged = |mailroom: &Mailroom| {
-            let item = mailroom.awaited_item(n).ok_or(NotListed(n))?;
-            let item = mailroom.item(item);
+            let listed = mailroom.awaited_item(n).ok_or(NotListed(n))?;
+            let item = mailroom.item(listed);
             mailroom.press_ended(n)?;
             if let Some(open) = mailroom.questions().on_item(n) {
                 return Err(QuestionError::Asks(n, open.question.id).into());
             }
+            let at = self.clock.now().into();
             let done = AwaitedDone {
                 n,
-                at: self.clock.now().into(),
+                at,
                 ending: Ending::Removed(asking.member.to_string()),
             };
-            Ok::<_, Refusal>((vec![Record::AwaitedDone(done)], item))
+            let items = [listed];
+            let joined = mailroom.joined(n).filter(|member| *member != asking.member.as_str());
+            let told = joined.map(|by| {
+                let what = format!("Item {n} was taken off by a {}", called(MANAGER));
+                TakenOff { by, items: &items }.off(what, at, Wake::Ride)
+            });
+            let records = iter::once(Record::AwaitedDone(done)).chain(mailroom.numbered(told));
+            Ok::<_, Refusal>((records.collect(), item))
         };
         self.room
             .append(staged, |_, item| item)
