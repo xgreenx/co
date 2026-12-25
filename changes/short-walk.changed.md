@@ -1,1 +1,0 @@
-- The hourly walk for the closed places opens only the folders that changed since the last one, and takes a fraction of the time.
