@@ -100,5 +100,147 @@ fn a_line_that_does_not_read_to_its_end_stays() {
         "cat $H:crates; echo $((1 + 2)",
         "cat $H:crates; echo `ls",
         "cat $H:crates \\",
+        "echo ====; echo \"open",
+        "LIST=\"a b\"; for x in $LIST; do echo \"open",
+        "[[ a == b",
+    ]);
+}
+
+/// Break: leave a non-command `=word` unescaped, miss assignment values or array items, or overlap with `$NAME:path`.
+#[test]
+fn a_leading_equals_that_cannot_be_a_command_is_escaped() {
+    for (line, runs) in [
+        ("echo ====", "echo \\===="),
+        ("echo === Header ===", "echo \\=== Header \\==="),
+        ("[ \"$a\" == \"$b\" ]", "[ \"$a\" \\== \"$b\" ]"),
+        ("test \"$a\" == \"$b\"", "test \"$a\" \\== \"$b\""),
+        (
+            "echo =123 =-x =+1 =.env =a=b =a/b =/api/v1",
+            "echo \\=123 \\=-x \\=+1 \\=.env \\=a=b \\=a/b \\=/api/v1",
+        ),
+        ("echo =$HOME =\"ls\" ='ls'", "echo \\=$HOME \\=\"ls\" \\='ls'"),
+        ("SEP=====; echo \"$SEP\"", "SEP=\\====; echo \"$SEP\""),
+        (
+            "export SEP=====; X+===; echo \"$SEP\"",
+            "export SEP=\\====; X+=\\==; echo \"$SEP\"",
+        ),
+        ("arr=(=== ---)", "arr=(\\=== ---)"),
+        ("case $x in ==) echo eq;; esac", "case $x in \\==) echo eq;; esac"),
+        (
+            "case $x in a|==) echo a;; ===) echo b;; esac",
+            "case $x in a|\\==) echo a;; \\===) echo b;; esac",
+        ),
+        ("echo hi > ===", "echo hi > \\==="),
+        ("> === echo hi", "> \\=== echo hi"),
+        (
+            "[[ \"$a\" == === ]] && [ \"$b\" == \"$c\" ]",
+            "[[ \"$a\" == \\=== ]] && [ \"$b\" \\== \"$c\" ]",
+        ),
+        ("echo ===$REV:crates/a.rs", "echo \\===${REV}:crates/a.rs"),
+        ("echo =$REV:crates/a.rs", "echo \\=${REV}:crates/a.rs"),
+    ] {
+        assert_eq!(ran(line), runs, "{line}");
+    }
+}
+
+/// Break: escape command-like `=cmd`, conditional `==`/`=~`, process substitution `=(…)`, or quoted text.
+#[test]
+fn a_leading_equals_that_may_be_meant_stays() {
+    stays(&[
+        "echo =",
+        "X==; echo \"$X\"",
+        "ls -l =git",
+        "file =python3.13 =cargo-clippy =g++ =my_cmd",
+        "=ls -la",
+        "X=1 =git status",
+        "GIT==git",
+        "[[ \"$a\" == \"$b\" ]]",
+        "[[ \"$a\" =~ ^foo ]]",
+        "[[ \"$a\" == \"$b\" && \"$c\" =~ ^d ]]",
+        "[[ ( \"$a\" == \"$b\" ) || \"$c\" == \"$d\" ]]",
+        "diff -u =(echo a) =(echo b)",
+        "echo '====' \"====\" \\==== \"=\"===",
+        "echo a==b --flag==bar",
+        "bash -c \"echo ====\"",
+        "ssh host echo ====",
+        "cat <<'EOF'\n====\nEOF",
+        "ls # ====",
+    ]);
+}
+
+/// Break: miss plain literal scalar assignments, braced `${LIST}`, or multi-variable `for … in` headers.
+#[test]
+fn a_loop_over_a_plain_word_list_splits_it() {
+    for (line, runs) in [
+        (
+            "LIST=\"a b c\"; for x in $LIST; do echo \"$x\"; done",
+            "LIST=\"a b c\"; for x in ${=LIST}; do echo \"$x\"; done",
+        ),
+        (
+            "LIST='a b c'; for x in ${LIST}; do echo \"$x\"; done",
+            "LIST='a b c'; for x in ${=LIST}; do echo \"$x\"; done",
+        ),
+        (
+            "export LIST=\"a b\"; for x in $LIST; do echo \"$x\"; done",
+            "export LIST=\"a b\"; for x in ${=LIST}; do echo \"$x\"; done",
+        ),
+        (
+            "A=\"one two\"; B='three four'; for x in $A $B; do echo \"$x\"; done",
+            "A=\"one two\"; B='three four'; for x in ${=A} ${=B}; do echo \"$x\"; done",
+        ),
+        (
+            "LIST=\"a b\"; if true; then for x in $LIST; do echo \"$x\"; done; fi",
+            "LIST=\"a b\"; if true; then for x in ${=LIST}; do echo \"$x\"; done; fi",
+        ),
+        (
+            "LIST=\"a b\"; (for x in $LIST; do echo \"$x\"; done)",
+            "LIST=\"a b\"; (for x in ${=LIST}; do echo \"$x\"; done)",
+        ),
+        (
+            "LIST=\"a b\" && for x in $LIST; do echo \"$x\"; done",
+            "LIST=\"a b\" && for x in ${=LIST}; do echo \"$x\"; done",
+        ),
+    ] {
+        assert_eq!(ran(line), runs, "{line}");
+    }
+}
+
+/// Break: split an array, command output, quoted or unset variable, or a branch-dependent assignment.
+#[test]
+fn a_loop_whose_variable_may_be_an_array_or_unknown_stays() {
+    stays(&[
+        "for x in $LIST; do echo \"$x\"; done",
+        "for d in $path; do echo \"$d\"; done",
+        "LIST=(a b c); for x in $LIST; do echo \"$x\"; done",
+        "LIST=\"a b\"; LIST+=(c); for x in $LIST; do echo \"$x\"; done",
+        "LIST=$(git diff --name-only); for f in $LIST; do echo \"$f\"; done",
+        "LIST=\"$OTHER a\"; for x in $LIST; do echo \"$x\"; done",
+        "LIST=\"one\"; for x in $LIST; do echo \"$x\"; done",
+        "LIST=a\\ b; for x in $LIST; do echo \"$x\"; done",
+        "L=\"'a /p/x b'\"; for f in $L",
+        "L='a \"b\" c'; for f in $L; do echo \"$f\"; done",
+        "L='a \\ b'; for f in $L; do echo \"$f\"; done",
+        "L=\"a \\\"b\\\" c\"; for f in $L; do echo \"$f\"; done",
+        "L=\"a \\\\ b\"; for f in $L; do echo \"$f\"; done",
+        "LIST=$'a\\nb\\nc'\nfor x in $LIST\ndo echo \"$x\"\ndone",
+        "L=\"a\nb\"; for f in $L; do echo \"$f\"; done",
+        "L=\"a b\"'c d'; for f in $L; do echo \"$f\"; done",
+        "L='a $x b'; for f in $L; do echo \"$f\"; done",
+        "L=\"a;b c\"; for f in $L; do echo \"$f\"; done",
+        "L=\"a # b\"; for f in $L; do echo \"$f\"; done",
+        "LIST=\"a b\"; for x in \"$LIST\"; do echo \"$x\"; done",
+        "LIST=\"a b\"; for x in ${=LIST}; do echo \"$x\"; done",
+        "LIST=\"a b\"; for x in $LIST/sub; do echo \"$x\"; done",
+        "LIST=\"a b\"; echo $LIST",
+        "LIST=\"a b\" env; for x in $LIST; do echo \"$x\"; done",
+        "(LIST=\"a b\"); for x in $LIST; do echo \"$x\"; done",
+        "if cond; then LIST=(a b); else LIST=\"c d\"; fi; for x in $LIST; do echo \"$x\"; done",
+        "if cond; then LIST=\"a b\"; fi; for x in $LIST; do echo \"$x\"; done",
+        "LIST=\"a b\"; if cond; then LIST=(c d); fi; for x in $LIST; do echo \"$x\"; done",
+        "LIST=\"a b\"; unset LIST; for x in $LIST; do echo \"$x\"; done",
+        "LIST=\"a b\"; read LIST; for x in $LIST; do echo \"$x\"; done",
+        "LIST=\"a b\"; for LIST in 1 2; do for y in $LIST; do echo \"$y\"; done; done",
+        "LIST=\"a b\"; echo for x in $LIST",
+        "bash -c 'LIST=\"a b\"; for x in $LIST; do echo $x; done'",
     ]);
 }
