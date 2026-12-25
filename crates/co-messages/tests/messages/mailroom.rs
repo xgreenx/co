@@ -558,13 +558,19 @@ fn the_watcher_s_texts_since_a_moment_name_who_heard_each() {
 }
 
 /// A message's line is found by its id in the history or the daemon's file, the open's or an append's. Break: an
-/// append's lines placed from the file's start.
+/// append's lines placed from the file's start; in `ById::put`, each new id put at the end.
 #[test]
 fn a_message_is_found_by_its_id_in_the_history_or_the_daemons_file() {
     let log = Log::started();
     let room = log.opened();
-    room.add(vec![sent(5, LEAD, DEV), sent(6, DEV, LEAD)])
-        .expect("an append");
+    // The eighth is logged before the seventh.
+    room.add(vec![
+        sent(5, LEAD, DEV),
+        sent(6, DEV, LEAD),
+        sent(8, LEAD, DEV),
+        sent(7, DEV, LEAD),
+    ])
+    .expect("an append");
     let reopened = log.opened();
     for room in [&room, &reopened] {
         let found = |n| {
@@ -576,6 +582,8 @@ fn a_message_is_found_by_its_id_in_the_history_or_the_daemons_file() {
         assert_eq!(found(3), Some((id(3), DEV.to_owned())));
         assert_eq!(found(5), Some((id(5), LEAD.to_owned())));
         assert_eq!(found(6), Some((id(6), DEV.to_owned())));
+        assert_eq!(found(7), Some((id(7), DEV.to_owned())));
+        assert_eq!(found(8), Some((id(8), LEAD.to_owned())));
         assert_eq!(found(9), None);
     }
 }
