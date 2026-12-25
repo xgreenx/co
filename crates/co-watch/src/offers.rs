@@ -268,8 +268,8 @@ impl<G, J> Offers<G, J> {
 
 impl<G, J: Judges> Offers<G, J> {
     /// Takes a merge of an older commit than `head` off the owner's list, and puts the one that `line` asks for there
-    /// where it is the owner's and nothing else is missing; answers when it is read again without an event, never where
-    /// the company merges it. A request without a `head` is not open.
+    /// where it is the owner's and nothing else is missing, or tells its author what the line lacks; answers when it is
+    /// read again without an event, never where the company merges it. A request without a `head` is not open.
     fn look(
         &self,
         pr: &PullRequestRef,
@@ -290,6 +290,7 @@ impl<G, J: Judges> Offers<G, J> {
             Whose::Company => Ok(None),
             Whose::NotYet => Ok(Some(WHOLE)),
             Whose::Untold => Ok(Some(AGAIN)),
+            Whose::Unsaid => self.sending.return_merge(line).map(|()| Some(WHOLE)),
             Whose::Owner(offer) => self.sending.offer_merge(line, *offer).map(|_| Some(WHOLE)),
         }
     }

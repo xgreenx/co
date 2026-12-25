@@ -4,7 +4,7 @@ use co_core::details::{Choice, Details, His, Say};
 use co_core::{At, PrState, PullRequestRef, Refusal, Ruling, Sha, ShortSha as _, TaskId};
 use co_github::{GitHub, MergeStatus, RequiredChecks};
 use co_messages::button::fixed::Look;
-use co_messages::button::{Act, Buttons};
+use co_messages::button::{Buttons, Shown};
 use co_messages::messages::record::MergeLine;
 use co_messages::msg::merge::{Offer, Whose};
 use co_store::store::ReadStore;
@@ -74,18 +74,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             true => self.approval_of(github, pr)?,
             false => self.merge_of(github, pr, approves)?,
         };
-        let ready = matches!(self.before_press(github, buttons, &act)?, Some(Look::Ready(_)));
-        if *act.head() != sha || !ready {
+        let Some(Look::Ready(shown)) = self.before_press(github, buttons, &act)? else {
+            return Ok(Whose::NotYet);
+        };
+        if *act.head() != sha {
             return Ok(Whose::NotYet);
         }
-        let title = github.settlements(std::slice::from_ref(pr))?.remove(pr);
-        let title = title.map(|read| read.title).filter(|title| !title.outside);
+        let Some(what) = &line.what else {
+            return Ok(Whose::Unsaid);
+        };
         let offer = Offer {
-            what: Self::asks(pr, title.map(|title| title.text)),
+            what: what.to_string(),
             recommend: Self::say("yes")?,
             details: Read {
-                line,
-                act: &act,
+                pr,
+                shown: &shown,
                 at: state.at,
                 checks,
             }
@@ -105,14 +108,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(first.iter().all(|other| states.get(other) == Some(&PrState::Merged)))
     }
 
-    /// What the owner is to do for `pr`, whose title is `title`; without one where a stranger wrote it.
-    fn asks(pr: &PullRequestRef, title: Option<String>) -> String {
-        match title {
-            Some(title) => format!("Merge {pr}: \u{201c}{title}\u{201d}"),
-            None => format!("Merge {pr}"),
-        }
-    }
-
     fn say(text: &str) -> Result<Say, Refusal> {
         text.parse()
             .map_err(|e| Refusal::new(format!("the answer {text:?}: {e}")))
@@ -121,8 +116,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
 /// What was read of a request before its merge went to the owner.
 struct Read<'r> {
-    line: &'r MergeLine,
-    act: &'r Act,
+    pr: &'r PullRequestRef,
+    shown: &'r Shown,
     /// When.
     at: At,
     checks: RequiredChecks,
@@ -132,12 +127,8 @@ impl Read<'_> {
     /// What the owner reads beside the act, which is the owner's for `why`. It stays as written, so what may change
     /// says when it was so.
     fn details(&self, task: TaskId, why: String) -> Result<Details, Refusal> {
-        let Read { line, act, at, checks } = self;
+        let Read { pr, shown, at, checks } = self;
         let at = at.civil().strftime("%-d %B %Y at %H:%M");
-        let follows = match act {
-            Act::Approve { .. } => "It is approved, and GitHub merges it.",
-            _ => "It merges.",
-        };
         let choice = |say: &str, then: &str| -> Result<Choice, Refusal> {
             Ok(Choice {
                 say: <Company<'_>>::say(say)?,
@@ -147,19 +138,18 @@ impl Read<'_> {
         };
         Ok(Details {
             task: Some(task),
-            step: format!(
-                "On {at} its reviews approved commit {}. Its checks: {checks}.",
-                act.head().as_str().short_sha()
+            step: format!("Commit {}, as it was on {at}.", shown.act.head().as_str().short_sha()),
+            why: format!(
+                "The sentence is its author's. Ready since {at}: its reviews approved it. Its checks: {checks}. {pr}"
             ),
-            why: match &line.what {
-                Some(what) => what.to_string(),
-                None => "Its author asks for this merge, and does not say what it is good for.".to_owned(),
-            },
-            act: vec![format!("Press the button. {follows}")],
+            act: vec!["Press the button.".to_owned()],
             because: format!("On {at} each review it needs approved this commit, and nobody held it."),
-            choices: vec![choice("yes", follows)?, choice("no", "It stays open.")?],
+            choices: vec![
+                choice("yes", shown.does().unwrap_or("It merges."))?,
+                choice("no", "It stays open.")?,
+            ],
             takes: "One press.".to_owned(),
-            by: Some("It names no date.".to_owned()),
+            by: None,
             undo: "A new pull request takes the change back. What it did until then stays done.".to_owned(),
             holds: Vec::new(),
             his: Some(His::Act(why)),
