@@ -466,6 +466,30 @@ fn a_run_waits_for_the_last_one_of_its_clone_alone() {
     );
 }
 
+/// Break: name the last run alone in `standing`.
+#[test]
+fn a_further_part_hears_that_the_part_before_it_was_taken_out() {
+    let machine = Machine::new();
+    let add = |what| machine.runs.add(what, SystemClock.now().into()).expect("a place");
+    let part = || What {
+        front: Some("measurement".to_owned()),
+        alone: true,
+        ..machine.what(&["true"])
+    };
+    let longest = add(machine.what(&["true"]));
+    let (first, second) = (add(part()), add(part()));
+    let look = || {
+        let standing = machine
+            .runs
+            .standing(second.entry(), NonZeroUsize::MIN, &mut Over::default());
+        standing.expect("a look")
+    };
+    let behind = [longest.id(), first.id()].map(|id| (id, Lane::Main));
+    assert_eq!(look(), Standing::Behind(behind.to_vec()));
+    drop(first);
+    assert_eq!(look(), Standing::First(1));
+}
+
 /// Break: remember no run that is over.
 #[test]
 fn a_run_that_is_over_is_read_once() {

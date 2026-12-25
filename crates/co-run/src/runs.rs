@@ -466,7 +466,14 @@ impl Runs {
             return Ok(Standing::Behind(unread));
         }
         if let Some(last) = ahead.iter().find(|run| run.bars) {
-            return Ok(Standing::Behind(vec![lane(last)]));
+            let last = lane(last);
+            // Once its owner's earlier parts are taken out `mine` is no further part, and goes in front.
+            let earlier = |Ahead { entry, .. }: &&Ahead| {
+                parts.further(mine) && entry.what.alone && entry.what.owner == mine.what.owner && entry.id != last.0
+            };
+            let mut before = vec![last];
+            before.extend(ahead.iter().filter(earlier).map(lane));
+            return Ok(Standing::Behind(before));
         }
         let mut clones = BTreeSet::new();
         // Each clone's last run: the clone holds its place until that one is gone.
