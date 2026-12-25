@@ -66,10 +66,10 @@ use crate::stand_in::{Answer, StandIn};
 
 /// A plan with one row free for a developer.
 const PLAN: &str = concat!(
-    "| row | owner | files | state |\n|---|---|---|---|\n\
+    "| row | owner | files | points | state |\n|---|---|---|---|---|\n\
 | A. the docs | free (developer) | ",
     name!(),
-    ": docs/flow.md | open |\n"
+    ": docs/flow.md | 2 | open |\n"
 );
 
 /// A plan with one row free for a team lead.
@@ -669,8 +669,8 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
     let post = case.daemon();
     case.hire("dev-ring", "developer");
     case.plan(
-        "| task | owner | state |\n|---|---|---|\n| C. ring | free (developer) | open |\n| A. lock | dev-ring | open \
-         |\n| B. bell | dev-ring | open |\n",
+        "| task | owner | points | state |\n|---|---|---|---|\n| C. ring | free (developer) | 1 | open |\n| A. lock | dev-ring \
+         | 1 | open |\n| B. bell | dev-ring | 1 | open |\n",
     );
     post.mail("dev-ring");
     let list = format!(
@@ -1027,6 +1027,10 @@ fn a_closed_task_takes_what_a_member_learned() {
 const OWNED: &str = "| task | owner | files it owns |\n|---|---|---|\n\
 | A. `next_owners` | dry-developer | `build/co/task.py` |\n";
 
+/// As [`OWNED`], with the points of each row.
+const POINTED: &str = "| task | owner | files it owns | points |\n|---|---|---|---|\n\
+| A. `next_owners` | dry-developer | `build/co/task.py` | 5 |\n";
+
 /// Row A of [`OWNED`].
 const ROW_A: &str = "| A. `next_owners` | dry-developer | `build/co/task.py` |";
 
@@ -1130,8 +1134,8 @@ fn a_free_row_is_offered_by_the_daemon_alone_to_one_developer_who_can_take_it() 
     case.hire_in("neon-ring", "developer", "kimi");
     case.hire("manager", "manager");
     let mut offers = case.offers();
-    let row = "| C. ring | free (developer) | `build/co/cli.py` |";
-    case.plan(&format!("{OWNED}{row}\n"));
+    let row = "| C. ring | free (developer) | `build/co/cli.py` | 5 |";
+    case.plan(&format!("{POINTED}{row}\n"));
     for key in ["dev-ring", "dev-two"] {
         assert_eq!(post.inbox(key), Vec::<String>::new(), "the command offers nothing");
     }
@@ -1151,9 +1155,9 @@ fn a_free_row_goes_to_the_next_member_as_the_turn_of_the_one_before_ends_without
         case.hire(key, "developer");
     }
     let mut offers = case.offers();
-    let rows = ["C", "D"].map(|id| format!("| {id}. ring | free (developer) | `build/co/{id}.py` |"));
+    let rows = ["C", "D"].map(|id| format!("| {id}. ring | free (developer) | `build/co/{id}.py` | 5 |"));
     let (c, d) = (case.offer("", "C", &rows[0]), case.offer("", "D", &rows[1]));
-    case.plan(&format!("{OWNED}{}\n", rows.join("\n")));
+    case.plan(&format!("{POINTED}{}\n", rows.join("\n")));
     case.commit_plan();
     assert_eq!(
         offers.next(),
@@ -1213,11 +1217,11 @@ fn a_free_row_citing_a_decision_of_late_is_offered_with_a_mark() {
         assert_eq!(ran.code, Some(0), "{}", ran.err);
     }
     let rows = [
-        "| C. older | free (developer) | `build/co/cli.py`, P-0001 |",
-        "| D. plain | free (developer) | `build/co/plan.py`, P-00021 |",
-        "| E. asked | free (developer) | `build/co/staff.py`, the owner's P-0002 |",
+        "| C. older | free (developer) | `build/co/cli.py`, P-0001 | 5 |",
+        "| D. plain | free (developer) | `build/co/plan.py`, P-00021 | 5 |",
+        "| E. asked | free (developer) | `build/co/staff.py`, the owner's P-0002 | 5 |",
     ];
-    case.plan(&format!("{OWNED}{}\n", rows.join("\n")));
+    case.plan(&format!("{POINTED}{}\n", rows.join("\n")));
     let marked = format!("{OWNER}'s recent ask (P-0002): ");
     let offered = [
         ("dev-b", "", "C", rows[0]),
@@ -1238,8 +1242,8 @@ fn a_ledger_that_does_not_read_marks_no_offer_and_still_offers_the_row() {
     let ledger = case.folder.root().join("decisions/events.jsonl");
     fs::create_dir_all(ledger.parent().expect("a folder")).expect("the ledger's folder");
     fs::write(&ledger, "{\"v\": 2, \"kind\": \"added\", \"id\": \"P-0001\"}\n").expect("a ledger");
-    let row = "| C. ring | free (developer) | `build/co/cli.py`, P-0001 |";
-    case.plan(&format!("{OWNED}{row}\n"));
+    let row = "| C. ring | free (developer) | `build/co/cli.py`, P-0001 | 5 |";
+    case.plan(&format!("{POINTED}{row}\n"));
     assert_eq!(offers.next(), [("dev-ring".to_owned(), case.offer("", "C", row))]);
 }
 
@@ -1250,8 +1254,8 @@ fn an_offer_names_the_orbit_its_row_was_placed_on() {
     case.daemon();
     case.hire("dev-ring", "developer");
     let mut offers = case.offers();
-    let row = "| C. ring | free (developer) | `build/co/cli.py` |";
-    case.plan(&format!("{OWNED}{row}\n"));
+    let row = "| C. ring | free (developer) | `build/co/cli.py` | 5 |";
+    case.plan(&format!("{POINTED}{row}\n"));
     let moved = case.co("manager", &["task", "move", &format!("{}/C", case.task), "later"], "");
     assert_eq!(moved.code, Some(0), "{}", moved.err);
     let offer = case
@@ -1271,40 +1275,39 @@ fn an_offer_skips_a_member_a_person_stopped() {
     }
     case.stop("dev-a");
     let mut offers = case.offers();
-    let row = "| C. ring | free (developer) | `build/co/cli.py` |";
-    case.plan(&format!("{OWNED}{row}\n"));
+    let row = "| C. ring | free (developer) | `build/co/cli.py` | 5 |";
+    case.plan(&format!("{POINTED}{row}\n"));
     assert_eq!(offers.next(), [("dev-c".to_owned(), case.offer("", "C", row))]);
 }
 
-/// Break: leave the small rows out of the offer, or name them without their take lines or the sum.
+/// Breaks: leave the small rows out of the offer, or name them without the sum; offer them again by themselves, and
+/// dev-two is woken for row B.
 #[test]
 fn an_offer_ends_with_the_small_rows_for_the_same_pull_request() {
     let case = Case::new();
     let _post = case.daemon();
     case.hire("dev-ring", "developer");
+    case.hire("dev-two", "developer");
     let head = "| row | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
     let small = "| B | free (developer) | a.rs | | 1 | open |\n";
-    case.plan(&format!("{head}{small}"));
+    case.plan(head);
     case.commit_plan();
     let mut offers = case.offers();
     let row = "| A | free (developer) | a.rs | | 2 | open |";
     case.plan(&format!("{head}{row}\n{small}"));
     case.commit_plan();
-    let co = case.home.path().join(&*CHECKOUT).join("bin/co");
     let beside = format!(
-        "{}\nSmall free rows for the same pull request, 3 points with this one: `{} take {} B`.",
-        case.offer("", "A", row),
-        co.display(),
-        case.task
+        "{}\nThe take gives you these small ones for the same pull request too, 3 points in all: `B`.",
+        case.offer("", "A", row)
     );
     assert_eq!(offers.next(), [("dev-ring".to_owned(), beside)]);
 }
 
 /// A freed row goes from one developer to the next, but for the one at work with a row to work on; one whose request
-/// waits for its reviews hears it, and so does one at rest, with fewer than three rows to work on. Breaks: offer every developer, and dev-row hears row
+/// waits for its reviews hears it, and so does one at rest, whose points leave room for the row. Breaks: offer every developer, and dev-row hears row
 /// D; count an open request as work, and dev-pr hears nothing; ask nobody who is at rest, and dev-rest hears nothing;
 /// count a session that is down as one at rest, and dev-down hears row D;
-/// ask one at rest whatever it has open, and dev-full, with three rows, hears row D.
+/// ask one at rest whatever it has open, and dev-full, with five points in work, hears row D.
 #[test]
 fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     let case = Case::new();
@@ -1322,18 +1325,20 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
         .append(&case.task, &session("local_dev-pr"), Body::from(linked), None)
         .expect("dev-pr's open PR");
     let free = [
-        "C. ring", "E. bell", "F. gate", "G. door", "H. roof", "I. wall", "J. lamp",
+        ("C. ring", 5),
+        ("E. bell", 5),
+        ("F. gate", 3),
+        ("G. door", 5),
+        ("H. roof", 5),
     ]
-    .map(|label| format!("| {label} | free (developer) | `build/co/cli.py` |\n"));
-    case.plan(&format!("{OWNED}{}", free.concat()));
+    .map(|(label, points)| format!("| {label} | free (developer) | `build/co/cli.py` | {points} |\n"));
+    case.plan(&format!("{POINTED}{}", free.concat()));
     for (key, row) in [
         ("dev-row", "C"),
         ("dev-pr", "E"),
         ("dev-rest", "F"),
         ("dev-down", "G"),
         ("dev-full", "H"),
-        ("dev-full", "I"),
-        ("dev-full", "J"),
     ] {
         let ran = case.co(key, &["take", &case.task, row], "");
         assert_eq!(ran.code, Some(0), "{}", ran.err);
@@ -1341,7 +1346,7 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     case.commit_plan();
     let mut offers = case.offers();
     let held = case.file("plan.md");
-    let row = "| D. docs | free (developer) | `docs/flow.md` |";
+    let row = "| D. docs | free (developer) | `docs/flow.md` | 2 |";
     case.plan(&format!("{held}{row}\n"));
     case.commit_plan();
     let offer = case.offer("", "D", row);
@@ -1358,7 +1363,9 @@ fn a_row_an_unassign_gives_back_is_offered_to_all_but_the_member_it_removed() {
     case.daemon();
     case.hire("dev-new", "developer");
     case.hire("dev-ring", "developer");
-    case.plan(&format!("{OWNED}| C. ring | free (developer) | `build/co/cli.py` |\n"));
+    case.plan(&format!(
+        "{POINTED}| C. ring | free (developer) | `build/co/cli.py` | 5 |\n"
+    ));
     let ran = case.co("dev-new", &["take", &case.task, "C"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let mut offers = case.offers();
@@ -1376,7 +1383,9 @@ fn a_row_only_the_removed_member_could_take_is_said_to_the_lead() {
     case.daemon();
     case.hire("manager", "manager");
     case.hire("dev-new", "developer");
-    case.plan(&format!("{OWNED}| C. ring | free (developer) | `build/co/cli.py` |\n"));
+    case.plan(&format!(
+        "{POINTED}| C. ring | free (developer) | `build/co/cli.py` | 5 |\n"
+    ));
     let ran = case.co("dev-new", &["take", &case.task, "C"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let mut offers = case.offers();
@@ -1397,7 +1406,7 @@ fn a_free_row_no_member_can_take_is_said_to_the_lead() {
     case.hire("manager", "manager");
     let mut offers = case.offers();
     case.plan(&format!(
-        "{OWNED}| C. audit | free (security-auditor) | `build/co/cli.py` |\n"
+        "{POINTED}| C. audit | free (security-auditor) | `build/co/cli.py` | 5 |\n"
     ));
     let text = format!(
         "{} row `C` is free, and no member can take it: send it to one.",
@@ -1508,7 +1517,7 @@ fn a_plan_write_prints_its_diff_and_refuses_a_base_that_moved() {
         ran.out.contains(concat!(
             "\n+| A. the docs | free (developer) | ",
             name!(),
-            ": docs/flow.md | open |\n"
+            ": docs/flow.md | 2 | open |\n"
         )),
         "{}",
         ran.out
