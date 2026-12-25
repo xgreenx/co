@@ -131,7 +131,10 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
             rev: to,
         };
         match commit.prove(self.github) {
-            Ok(_) => Ok(Some(vec![line.requires.clone()])),
+            // `requires = []` asks for no review: an empty group would wait for an approve nobody can give.
+            Ok(_) => Ok(Some(
+                Some(line.requires.clone()).filter(|group| !group.is_empty()).into_iter().collect(),
+            )),
             Err(CommitError::Unread { error, .. }) => Err(*error),
             Err(why) => {
                 tracing::info!(%why, "the pinned commit is not proven");

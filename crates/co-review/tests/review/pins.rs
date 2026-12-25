@@ -112,9 +112,14 @@ impl Case {
 
     /// The groups it needs, and whose merge it is while nobody reviewed it.
     fn stands(&self) -> Outcome<(Vec<Group>, Ruling)> {
+        self.stands_by(PINS)
+    }
+
+    /// The groups it needs under the pin table `pins`, and whose merge it is while nobody reviewed it.
+    fn stands_by(&self, pins: &str) -> Outcome<(Vec<Group>, Ruling)> {
         let build = Build::compiled();
         let config = Config::load(&build)?;
-        let approvals = build.text("approvals.toml")? + PINS;
+        let approvals = build.text("approvals.toml")? + pins;
         let config = config.with_merge_gate(&approvals, &build.text("routing.toml")?)?;
         let github = self.github();
         let head: Sha = commit_id(HEAD);
@@ -215,5 +220,32 @@ fn a_pinned_line_moves_on_its_own_review_only_to_a_later_commit_with_passed_chec
         );
         assert!(asked, "{what}: {ruling:?}");
     }
+    Ok(())
+}
+
+/// Break: give `Judge::pinned` the line's empty group as it stands, and the move waits for a group nobody fills.
+#[test]
+fn a_pinned_line_that_requires_no_role_moves_on_no_review() -> Outcome {
+    let unreviewed = PINS.replace(r#"requires = ["team-lead"]"#, "requires = []");
+    let (needs, ruling) = Case::good().stands_by(&unreviewed)?;
+    assert!(needs.is_empty(), "{needs:?}");
+    assert_eq!(ruling, Ruling::Company);
+
+    let (needs, _) = Case { main: vec![], ..Case::good() }.stands_by(&unreviewed)?;
+    assert!(needs.contains(&vec!["security-auditor".to_owned()]), "{needs:?}");
+    Ok(())
+}
+
+/// Break: give `PinnedLine::requires` a default, and a pin whose table forgot the key moves on no review.
+#[test]
+fn a_pinned_line_without_its_roles_does_not_read() -> Outcome {
+    let build = Build::compiled();
+    let config = Config::load(&build)?;
+    let approvals = build.text("approvals.toml")? + &PINS.replace("requires = [\"team-lead\"]\n", "");
+    let read = config.with_merge_gate(&approvals, &build.text("routing.toml")?);
+    let Err(error) = read else {
+        return Err("a pin without `requires` was read".into());
+    };
+    assert!(error.to_string().contains("requires"), "{error}");
     Ok(())
 }
