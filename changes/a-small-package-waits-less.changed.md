@@ -1,0 +1,1 @@
+- **A small package of your own waits less.** In a clone without a remote, a `cargo` command for one package that takes no code but its own and the registry's goes to the short lane.

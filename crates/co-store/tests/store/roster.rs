@@ -884,6 +884,44 @@ fn a_hold_with_excepted_rows_holds_every_other_row() {
     );
 }
 
+/// Breaks: look for a row by its own name alone, and a row written into an excepted task later waits; read `T-0001` as the
+/// start of `T-00012`; hold a request of an excepted task that is linked for no row; or keep the task's rows in the list
+/// beside it.
+#[test]
+fn a_hold_that_excepts_a_task_lets_every_row_of_it_go_on() {
+    let hold = held_but(
+        "2026-12-17T14:24:00+00:00",
+        "u-1",
+        &["T-0001", "T-0001/Row", "T-0002/Row"],
+    );
+    let hold = [hold].roster().hold.expect("the hold stands");
+
+    assert!(!hold.holds("T-0001", "Written later"));
+    assert!(!hold.holds_all("T-0001"));
+    assert!(!hold.holds_request("T-0001", &[]));
+    assert!(hold.holds("T-00012", "Row"));
+    assert!(hold.holds("T-0002", "Other"));
+    assert!(hold.holds_request("T-0002", &[]));
+    assert!(hold.to_string().contains(" but for T-0001, T-0002/Row: "), "{hold}");
+}
+
+/// Breaks: compare the lists by their names alone, and naming fewer rows of a task that goes on whole asks for newer words;
+/// or read a whole task as its rows named so far, and the owner's old words let the rest of it go on.
+#[test]
+fn a_whole_task_goes_on_only_on_newer_words_and_its_rows_need_none() {
+    let typed = [typed("u-0", "2026-12-17T14:00:00+00:00", "stop all but these")];
+    let old = spoken("stop all but these", &typed);
+    let now = moment("2026-12-17T15:00:00Z");
+    let said_again = |stands: &str, next: &str| {
+        let roster = [held_but("2026-12-17T14:24:00+00:00", "u-1", &[stands])].roster();
+        roster.hold(&old, [next.to_owned()].into(), now)
+    };
+
+    assert!(said_again("T-0001", "T-0001/Row").is_ok());
+    assert!(said_again("T-0001/Row", "T-0001").is_err());
+    assert!(said_again("T-0001", "T-0002").is_err());
+}
+
 /// Break: write `except: []` into a full hold's line, and an older line no longer writes back byte for byte.
 #[test]
 fn a_hold_line_without_exceptions_is_one_of_every_turn() {

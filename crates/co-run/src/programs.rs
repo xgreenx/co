@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use cargo_metadata::Message;
 use co_core::{At, IfThere as _};
 use jiff::{SignedDuration, Timestamp};
+use rustix::fs::statvfs;
 
 use crate::entry::Entry;
 use crate::runs::{Runs, RunsError};
@@ -20,6 +21,9 @@ const KIND: &str = "programs";
 const EXAMPLES: &str = "examples";
 /// How long a run's programs stay once it is over.
 const STAY: SignedDuration = SignedDuration::from_hours(24);
+
+/// The bytes of a GB, as `df -g` counts it.
+const GB: u64 = 1 << 30;
 
 impl Runs {
     /// The programs that run `id` built and that are still there.
@@ -101,6 +105,19 @@ impl Runs {
             if Timestamp::from(now).duration_since(Timestamp::from(over)) >= STAY {
                 self.drop_programs(run.id)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Removes the programs of every run that is over, where the disk has under `least` GB free.
+    pub fn spare_programs(&self, least: u64) -> Result<(), RunsError> {
+        let folder = self.folder();
+        let disk = statvfs(folder).map_err(|error| RunsError::io(folder)(error.into()))?;
+        if disk.f_bavail.saturating_mul(disk.f_frsize) >= least.saturating_mul(GB) {
+            return Ok(());
+        }
+        for run in self.with_programs()?.into_iter().filter(|run| run.ended.is_some()) {
+            self.drop_programs(run.id)?;
         }
         Ok(())
     }
