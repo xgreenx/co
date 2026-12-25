@@ -202,7 +202,7 @@ fn the_approves_its_files_ask_for_come_first() {
     let epic = Epic::open();
     let group = |role: &str| vec![role.to_owned()];
     let own = Verdict {
-        required: vec![group("team-lead"), group("security-auditor")],
+        required: [group("team-lead"), group("security-auditor")].into(),
         ..verdict_of("developer", Decision::Approve)
     };
     epic.folder
