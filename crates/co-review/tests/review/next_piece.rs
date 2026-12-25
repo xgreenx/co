@@ -182,7 +182,7 @@ fn an_own_row_comes_first_and_a_recent_ask_before_the_others() -> Outcome {
     let rows = [
         ("F", "free (developer)", "any", "open"),
         ("A", "dev-row", "any", "open"),
-        ("B", "dev-row", "P-0012", "open"),
+        ("B by P-0009", "dev-row", "any", "open"),
     ];
     let named = |beside: &Beside| -> Outcome<Option<String>> {
         let piece = desk.piece_beside("dev-row", Ended, beside)?;
@@ -190,7 +190,7 @@ fn an_own_row_comes_first_and_a_recent_ask_before_the_others() -> Outcome {
     };
     desk.plan(&rows)?;
     let asked = Beside {
-        asked: BTreeSet::from(["P-0012".parse()?]),
+        asked: BTreeSet::from(["P-0009".parse()?]),
         ..Beside::default()
     };
     assert_eq!(named(&asked)?.as_deref(), Some("B"));
@@ -208,7 +208,7 @@ fn an_own_row_comes_first_and_a_recent_ask_before_the_others() -> Outcome {
 fn the_own_row_on_the_soonest_orbit_comes_first_after_a_recent_ask() -> Outcome {
     let desk = desk()?;
     desk.plan(&[
-        ("A", "dev-row", "P-0012", "open"),
+        ("A by P-0009", "dev-row", "any", "open"),
         ("B", "dev-row", "any", "open"),
         ("C", "dev-row", "any", "open"),
     ])?;
@@ -216,7 +216,7 @@ fn the_own_row_on_the_soonest_orbit_comes_first_after_a_recent_ask() -> Outcome 
         desk.co("manager").place_row(&desk.task, row, to)?;
     }
     let asked = Beside {
-        asked: BTreeSet::from(["P-0012".parse()?]),
+        asked: BTreeSet::from(["P-0009".parse()?]),
         ..Beside::default()
     };
     let piece = desk.piece_beside("dev-row", Ended, &asked)?;
@@ -262,6 +262,7 @@ fn nothing_is_named_while_the_owner_stops_all_work() -> Outcome {
         at: "2026-12-17T10:00:00+00:00".parse()?,
         entry: "P-1".to_owned(),
         words: "stop".to_owned(),
+        except: Default::default(),
     })?;
     assert_eq!(desk.piece("dev-row", Ended)?, None);
     Ok(())
