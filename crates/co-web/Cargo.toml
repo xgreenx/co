@@ -24,12 +24,14 @@ co-shown.workspace = true
 co-watch.workspace = true
 # flate2: packs an answer as gzip, which every browser reads.
 flate2.workspace = true
-# hex, sha2: the sum by which an open page learns that the server has other files.
 hex.workspace = true
 percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# hex, sha2: the sum by which an open page learns that the server has other files, and the speech program's sum.
 sha2.workspace = true
+# tempfile: the speech program's own temporary folder, made for each recording and removed with it.
+tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
@@ -41,7 +43,6 @@ co-run.workspace = true
 co-messages = { workspace = true, features = ["test-helpers"] }
 co-store.workspace = true
 jiff.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

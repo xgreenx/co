@@ -1,13 +1,11 @@
 //! The page's microphone: one process of the speech program for each recording, fed the sound as it arrives, and the one
 //! line of text it prints at the end. Nothing of the sound or the text is written to a file or a log.
 
-use std::env;
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io::{self, Read};
-use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::process::{self, Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Mutex, MutexGuard};
@@ -20,6 +18,7 @@ use co_shown::Speech;
 use co_watch::request::{Connection, RequestError};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
+use tempfile::TempDir;
 
 /// The largest piece of sound one request carries.
 pub(crate) const PIECE_MAX: usize = 64 * 1024;
@@ -87,7 +86,8 @@ struct Recording {
     heard: usize,
     text: Receiver<io::Result<Vec<u8>>>,
     fault: Receiver<Vec<u8>>,
-    folder: PathBuf,
+    /// Taken only as the recording ends.
+    folder: Option<TempDir>,
 }
 
 impl Microphone {
@@ -168,8 +168,8 @@ impl Recording {
         if Sum::from(<[u8; 32]>::from(Sha256::digest(&program))) != speech.sum {
             return Err(Unheard::Changed(speech.program.clone()));
         }
-        let folder = env::temp_dir().join(format!("co-speech-{}-{id}", process::id()));
-        DirBuilder::new().mode(0o700).create(&folder)?;
+        // Its own, mode 700, under the server's temporary folder.
+        let folder = tempfile::Builder::new().prefix("co-speech-").tempdir()?;
         let started = Command::new(SANDBOX)
             .arg("-f")
             .arg(&speech.sandbox)
@@ -185,18 +185,12 @@ impl Recording {
             .arg(&speech.program)
             .arg(&speech.model)
             .env_clear()
-            .env("TMPDIR", &folder)
+            .env("TMPDIR", folder.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn();
-        let mut child = match started {
-            Ok(child) => child,
-            Err(error) => {
-                drop(fs::remove_dir_all(&folder));
-                return Err(error.into());
-            }
-        };
+        let mut child = started?;
         let (out, err) = (child.stdout.take(), child.stderr.take());
         let (told, text) = mpsc::channel();
         if let Some(out) = out {
@@ -224,7 +218,7 @@ impl Recording {
             heard: 0,
             text,
             fault,
-            folder,
+            folder: Some(folder),
         })
     }
 
@@ -251,8 +245,11 @@ impl Drop for Recording {
     fn drop(&mut self) {
         drop(self.child.kill());
         drop(self.child.wait());
-        if let Err(error) = fs::remove_dir_all(&self.folder) {
-            tracing::warn!(folder = %self.folder.display(), %error, "co web: the speech program's folder stays");
+        if let Some(folder) = self.folder.take() {
+            let path = folder.path().to_owned();
+            if let Err(error) = folder.close() {
+                tracing::warn!(folder = %path.display(), %error, "co web: the speech program's folder stays");
+            }
         }
     }
 }
