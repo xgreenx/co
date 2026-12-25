@@ -1529,6 +1529,7 @@ fn nothing_merges_while_the_owners_stop_of_all_work_stands() -> Outcome {
         at: BETWEEN.parse()?,
         entry: "p1".to_owned(),
         words: "stop all work".to_owned(),
+        except: Default::default(),
     })?;
     let second = attempts.next().ok_or("the second")?.merged;
     let refused = second.err().ok_or("a merge while all work is stopped")?.to_string();

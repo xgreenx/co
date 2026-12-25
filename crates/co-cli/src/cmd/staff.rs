@@ -215,7 +215,8 @@ impl CliCommand for StaffArgs {
             StaffArgs::Staff(StaffCommand::Quiet(quiet)) => quiet.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Hold(hold)) => {
                 let words = Words::of(ctx, &checked, &hold.words, "a hold belongs", Said::quote)?;
-                let held = words.change(HOLD, Roster::hold);
+                let except = hold.except.iter().cloned().collect();
+                let held = words.change(HOLD, |roster, proof, now| roster.hold(proof, except, now));
                 let held = held.map(|hold| hold.to_string());
                 let told = words.tell(ctx);
                 Words::print(ctx, held, told)
@@ -376,12 +377,15 @@ impl FireArgs {
     }
 }
 
-/// `co staff hold`: stops all work on the owner's words.
+/// `co staff hold`: stops all work on the owner's words, or all but the rows it excepts.
 #[derive(Debug, Args)]
 pub struct HoldArgs {
     /// where the owner said it
     #[command(flatten)]
     pub words: SpokenArgs,
+    /// a row that goes on, `T-0001/Row`; with any, turns run and only other rows wait
+    #[arg(long, value_name = "TASK/ROW")]
+    pub except: Vec<String>,
 }
 
 /// `co staff lift`: ends the hold, or a person's stops of members, on the owner's words.
