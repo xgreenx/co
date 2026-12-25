@@ -1,0 +1,122 @@
+//! What the end of a row asks its owner about: the reviews and the red runs that took long, the dearest first.
+
+use co_core::{At, Body, Decision, Event, Verdict};
+use co_fixtures::pr;
+use co_fixtures::tasks::pull;
+use co_review::hindsight::{Met, RedRun, met};
+use jiff::{SignedDuration, Timestamp};
+
+use crate::fixture::approve;
+
+const ONE: &str = pr!(21);
+const TWO: &str = pr!(22);
+/// The row's owner.
+const OWNER: &str = "local_owner";
+
+/// So many minutes after the row was taken.
+fn minute(minutes: i64) -> Timestamp {
+    Timestamp::UNIX_EPOCH + SignedDuration::from_mins(minutes)
+}
+
+/// `by`'s word on `url`, so many minutes after the take.
+fn says(by: &str, url: &str, decision: Decision, minutes: i64) -> Event {
+    let verdict = Verdict {
+        decision,
+        name: by.to_owned(),
+        ..approve(url, "reviewer", &[])
+    };
+    Event {
+        at: At::from(minute(minutes)),
+        session: format!("local_{by}"),
+        body: Body::from(verdict),
+    }
+}
+
+/// `times` red runs of `command`, each of so many minutes.
+fn red(command: &str, times: usize, minutes: i64) -> Vec<RedRun> {
+    vec![
+        RedRun {
+            command: command.to_owned(),
+            took: SignedDuration::from_mins(minutes),
+        };
+        times
+    ]
+}
+
+/// What is told of a row that leaves [`ONE`] and ends 100 minutes after its take.
+fn told(events: &[Event], red: &[RedRun]) -> Vec<String> {
+    let met = met(events, OWNER, &[pull(ONE)], red, minute(100));
+    met.iter().map(Met::to_string).collect()
+}
+
+/// Break: count from the reviewer's last no, and a round of three noes is as short as its last.
+#[test]
+fn a_round_counts_from_the_first_no_to_the_yes() {
+    let rounds = [
+        says("ada", ONE, Decision::Changes, 10),
+        says("ada", ONE, Decision::Changes, 35),
+        says("ada", ONE, Decision::Approve, 40),
+    ];
+    assert_eq!(told(&rounds, &[]), [format!("ada asked for changes on {ONE}: 30 min")]);
+    let short = [
+        says("ada", ONE, Decision::Changes, 10),
+        says("ada", ONE, Decision::Approve, 39),
+    ];
+    assert!(told(&short, &[]).is_empty());
+}
+
+/// Break: count any reviewer's yes as the end, and a no that stands is not told.
+#[test]
+fn a_no_ends_with_the_yes_of_its_own_reviewer() {
+    let events = [
+        says("ada", ONE, Decision::Changes, 10),
+        says("bob", ONE, Decision::Approve, 12),
+    ];
+    assert_eq!(told(&events, &[]), [format!("ada asked for changes on {ONE}: 90 min")]);
+}
+
+/// Break: take a no after a yes for a round, and a short one is not told.
+#[test]
+fn a_yes_taken_back_is_told_however_short_it_was() {
+    let events = [
+        says("ada", ONE, Decision::Approve, 10),
+        says("ada", ONE, Decision::Changes, 20),
+        says("ada", ONE, Decision::Approve, 25),
+    ];
+    assert_eq!(told(&events, &[]), [format!("ada took a yes on {ONE} back: 5 min")]);
+}
+
+/// Break: read every verdict of the task, and an owner is asked about another row's review, or its own.
+#[test]
+fn another_request_and_the_owner_s_own_word_are_not_asked_about() {
+    let events = [
+        says("ada", TWO, Decision::Changes, 10),
+        says("owner", ONE, Decision::Changes, 10),
+    ];
+    assert!(told(&events, &[]).is_empty());
+}
+
+/// Break: count the runs of all commands together, and five different red tests read as one that failed five times.
+#[test]
+fn a_command_is_told_at_its_fifth_red_run() {
+    assert!(told(&[], &[red("cargo test", 4, 1), red("cargo clippy", 4, 1)].concat()).is_empty());
+    let runs = red("cargo test", 5, 1);
+    assert_eq!(told(&[], &runs), ["`cargo test` ended red 5 times: 5 min"]);
+}
+
+/// Break: leave out the sort, and the dearest stands last.
+#[test]
+fn the_dearest_stands_first() {
+    let events = [
+        says("ada", ONE, Decision::Changes, 10),
+        says("ada", ONE, Decision::Approve, 50),
+    ];
+    let runs = red("cargo test", 3, 20);
+    assert_eq!(
+        told(&events, &runs),
+        [
+            "3 runs ended red: 60 min".to_owned(),
+            format!("ada asked for changes on {ONE}: 40 min"),
+        ]
+    );
+}
