@@ -30,6 +30,29 @@ A company runs on a Mac. Its members work through your Claude Code, which needs 
 
 A member hears of a message from `co msg wait`. Its card, the short text that `co staff card` prints at each start of its session, has it run that in the background. A mod, a change to Claude Code's own interface, can deliver the messages instead: `co msg prompt` gives it what to say, and `co msg read` marks them read.
 
+## Download
+
+[Each version](https://github.com/xgreenx/co/releases) has a program for a Mac with an Apple chip. On any other machine, [build it](#build).
+
+```sh
+curl -fLO https://github.com/xgreenx/co/releases/latest/download/co-aarch64-apple-darwin
+curl -fLO https://github.com/xgreenx/co/releases/latest/download/co-aarch64-apple-darwin.sha256
+shasum -a 256 -c co-aarch64-apple-darwin.sha256
+gh attestation verify co-aarch64-apple-darwin --repo xgreenx/co
+chmod +x co-aarch64-apple-darwin
+./co-aarch64-apple-darwin --version
+```
+
+`shasum` says `OK` when the file arrived whole. `gh attestation verify` checks GitHub's signed record that this repository built it; it needs [`gh`](https://cli.github.com), signed in.
+
+**With a browser** in place of `curl`, macOS marks the file and blocks it, since the program is not signed with an Apple certificate. After the two checks, and before you start it for the first time, take the mark off:
+
+```sh
+xattr -d com.apple.quarantine co-aarch64-apple-darwin
+```
+
+`--version` and `--help` work at once. Every other command needs a company's settings beside the program: [set one up](#set-up-a-company). To [try `co`](#try-it) with the sample company, build it.
+
 ## Build
 
 You need git, a C linker and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`. On a Mac, `xcode-select --install` brings git and the linker. Git needs your `user.name` and `user.email`: `co` commits too.
@@ -163,7 +186,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
    - **Without an App,** `[app]` in `company.toml` stays: its `login` is the App's name, and any name stands in for it. `since` is the moment from which a comment under your own login counts as yours, not as a member's.
    - **More of the settings:** copy the file from `crates/co-fixtures/build` and replace what is the example's: `grep -rnwiE 'ada|acme' build` finds it. An `alerts.toml` without a cluster says `cluster = []`. A member that runs another vendor's program (`harness.toml`) does not start without an App.
    - **More roles:** `co` knows nine by name: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Of these a company needs only `manager`: it has the duties of each one that `roles.toml` leaves out, and without a `reviewer` a developer reads a colleague's pull request by the developer's text. `co` refuses settings that ask a review or an agreement of a role `roles.toml` lacks. Any other role is yours to name. To call one of the nine otherwise, write `called = "captain"` in its row, `[role.team-lead]`: every message, card and page then says captain, and `co` takes either word. Settings, `--json` and what `co` stores keep the key. A new name holds after the next `co update`. Each stands in `roles.toml` and in one row of `docs/org.md`, and has a text of its own in `agents` and a part of its brief in `build/templates/brief/<role>.md`. One that takes tasks or gives verdicts also stands in the list `roles` of `approvals.toml`, beside each rule there that names it.
-2. **Program:** build it in your clone of `co` and put it into the company's `bin`, where the members' texts name it. The link beside it gives it your settings; it finds the other files in the company's `build`.
+2. **Program:** build it in your clone of `co`, or [download it](#download), and put it into the company's `bin` as `co`, where the members' texts name it. For a download, leave out the first line and copy `co-aarch64-apple-darwin` in place of `target/release/co`. The link beside it gives it your settings; it finds the other files in the company's `build`.
    ```sh
    cargo build --release --locked -p co-cli
    mkdir -p /path/to/company/bin && cp target/release/co /path/to/company/bin/co

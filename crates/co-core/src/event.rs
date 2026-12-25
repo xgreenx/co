@@ -295,6 +295,19 @@ pub struct Unplaced {
     pub word: WordId,
 }
 
+/// An open row of the task's plan was placed on an orbit, last of those there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowMoved {
+    /// The row's id.
+    pub row: String,
+    /// The orbit it stands on since; none where the owner took back its first move, and it stands where the plan has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<Orbit>,
+    /// The owner's word that says so; none from a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<WordId>,
+}
+
 /// The owner paused the task: nothing new starts in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paused {
@@ -1055,6 +1068,7 @@ bodies! {
     Paused => "paused",
     Resumed => "resumed",
     Unplaced => "unplaced",
+    RowMoved => "row-moved",
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",
     KeptBack => "kept-back",

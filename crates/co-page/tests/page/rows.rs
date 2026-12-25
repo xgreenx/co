@@ -4,8 +4,8 @@ use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 
-use co_core::PrRow;
 use co_core::daemon::Serves as _;
+use co_core::{Orbit, PrRow, RowMoved};
 use co_fixtures::tasks::{linked, step};
 use co_page::plans::Progress;
 use co_page::rows::{Ask, PlanRow, Rows, TaskPlan};
@@ -267,6 +267,28 @@ fn a_row_is_begun_once_all_it_waits_for_has_come() {
     assert_eq!(states("T-0002"), [waiting, waiting, waiting, waiting, done]);
     let refused = page.rows("T-0004").expect_err("its own plan");
     assert!(refused.contains("cannot be read"), "{refused}");
+}
+
+/// Break: leave out the place of a row, or show the one that a closed row had.
+#[test]
+fn a_row_says_on_which_orbit_it_was_placed() {
+    let page = Page::open();
+    page.write(
+        "T-0001",
+        "plan.md",
+        &plan(&["Cart | dev-1 | open", "Till | dev-1 | open", "Sign | dev-1 | done"]),
+    );
+    for row in ["Till", "Sign"] {
+        let moved = RowMoved {
+            row: row.into(),
+            to: Some(Orbit::Later),
+            word: None,
+        };
+        page.log("T-0001", 1, "local_manager", moved.into());
+    }
+    let rows = page.rows("T-0001").expect("the rows");
+    let orbits: Vec<Option<Orbit>> = rows.iter().map(|row| row.orbit).collect();
+    assert_eq!(orbits, [None, Some(Orbit::Later), None]);
 }
 
 /// Break: tell a listed task from one that does not exist, or show a row that names what the list holds.

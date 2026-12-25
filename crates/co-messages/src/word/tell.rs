@@ -1,21 +1,24 @@
-//! The notices of a pause and of its end to the task's members and the managers, each told once.
+//! The notices to those at work of what a word of the owner's changed for them, each told once: a pause of a task and
+//! its end, and the move of a row that somebody has begun.
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
-use co_core::{Body, Clock, MANAGER, Refusal, Whole as _, WordId};
+use co_core::{Body, Clock, MANAGER, Refusal, TEAM_LEAD, Whole as _, WordId};
+use co_store::Row;
+use co_store::roster::Directory;
 use co_store::task::Task;
 
-use super::Said;
+use super::{Applied, Said};
 use crate::envelope::SentTo;
 use crate::members::Staff;
 use crate::messages::WatcherNotice;
 use crate::messages::record::Wake;
 use crate::messages::room::Room;
 
-/// Tells who works in a task that the owner paused it, or let it go on.
-pub struct PauseNotices {
+/// Tells who works in a task that the owner paused it or let it go on, and who works on a row that the owner moved it.
+pub struct WorkNotices {
     /// The daemon's mailroom.
     pub room: Arc<Room>,
     /// Who the members are, and which of them manage.
@@ -26,24 +29,29 @@ pub struct PauseNotices {
     pub turn: Mutex<()>,
 }
 
-/// What a word did to a task's pause.
-struct Turned<'t> {
-    task: &'t Task,
-    word: WordId,
-    /// Whether it paused the task, not ended its pause.
-    paused: bool,
+/// What a word changed for those at work.
+struct News {
+    /// Who hears it, in words.
+    address: String,
+    /// Their sessions, those that left among them.
+    to: BTreeSet<String>,
+    text: String,
 }
 
-impl PauseNotices {
-    /// Tells the members of `task` and the managers what `said` did to its pause, but who heard it already; none for a
-    /// word that did nothing to it.
-    pub fn tell(&self, said: &Said, task: &Task) -> Result<Option<SentTo>, Refusal> {
-        let Some(turned) = Turned::by(said.id, task) else {
-            return Ok(None);
-        };
-        let text = turned.text();
+impl WorkNotices {
+    /// Tells those it concerns what `said` did, as `applied` has it, but who heard it already; none for a word that
+    /// changed nothing for anybody at work.
+    pub fn tell(&self, said: &Said, applied: &Applied) -> Result<Option<SentTo>, Refusal> {
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
+        let news = match applied {
+            Applied::Task(task) => News::paused(said.id, task, directory),
+            Applied::Row { task, row: Some(row) } => News::moved(said.id, task, row, directory),
+            _ => None,
+        };
+        let Some(News { address, to, text }) = news else {
+            return Ok(None);
+        };
         let turn = self.turn.lock().whole();
         let told = self
             .room
@@ -55,16 +63,17 @@ impl PauseNotices {
             .filter(|(told, _)| told.starts_with(&text))
             .flat_map(|(_, to)| to)
             .collect();
-        let managers = directory.roles.get(MANAGER).into_iter().flatten();
         let working: BTreeSet<&String> = directory.roles.values().flatten().collect();
-        let members = task.members.keys().filter(|member| working.contains(member));
-        let hear: BTreeSet<&String> = managers.chain(members).filter(|m| !heard.contains(*m)).collect();
-        if hear.is_empty() {
+        let to: Vec<String> = to
+            .into_iter()
+            .filter(|member| working.contains(member) && !heard.contains(member))
+            .collect();
+        if to.is_empty() {
             return Ok(None);
         }
         let notice = WatcherNotice {
-            address: format!("the members of {}", task.id),
-            to: hear.into_iter().cloned().collect(),
+            address,
+            to,
             text,
             at: self.clock.now().into(),
             wake: Wake::Now,
@@ -75,33 +84,47 @@ impl PauseNotices {
     }
 }
 
-impl<'t> Turned<'t> {
-    /// What `word` did to the pause of `task`; none where it did nothing to it.
-    fn by(word: WordId, task: &'t Task) -> Option<Turned<'t>> {
-        task.events.iter().find_map(|event| match &event.body {
-            Body::Paused(paused) if paused.word == word => Some(Turned {
-                task,
-                word,
-                paused: true,
-            }),
-            Body::Resumed(resumed) if resumed.word == word => Some(Turned {
-                task,
-                word,
-                paused: false,
-            }),
+impl News {
+    /// What `word` did to the pause of `task`, for its members and the managers; none where it did nothing to it.
+    fn paused(word: WordId, task: &Task, directory: &Directory) -> Option<News> {
+        let id = &task.id;
+        let text = task.events.iter().find_map(|event| match &event.body {
+            Body::Paused(paused) if paused.word == word => Some(format!(
+                "{OWNER} paused {id} ({word}): nobody starts anything new in it until {OWNER} lets it go on. What runs \
+                 goes on to its end, its reviews and merges too."
+            )),
+            Body::Resumed(resumed) if resumed.word == word => Some(format!(
+                "{OWNER} lets {id} go on ({word}): its rows can be taken again."
+            )),
             _ => None,
+        })?;
+        let managers = directory.roles.get(MANAGER).into_iter().flatten();
+        Some(News {
+            address: format!("the members of {id}"),
+            to: managers.chain(task.members.keys()).cloned().collect(),
+            text,
         })
     }
 
-    /// The text every member hears.
-    fn text(&self) -> String {
-        let (task, word) = (&self.task.id, self.word);
-        match self.paused {
-            true => format!(
-                "{OWNER} paused {task} ({word}): nobody starts anything new in it until {OWNER} lets it go on. What runs \
-                 goes on to its end, its reviews and merges too."
-            ),
-            false => format!("{OWNER} lets {task} go on ({word}): its rows can be taken again."),
-        }
+    /// Where `word` moved `row` of `task`, for the member who took it and the team leads of the task; none where nobody
+    /// has taken it. The managers read every word themselves.
+    fn moved(word: WordId, task: &Task, row: &Row, directory: &Directory) -> Option<News> {
+        let take = task.take_of(row)?;
+        let to = task.events.iter().find_map(|event| match &event.body {
+            Body::RowMoved(moved) if moved.word == Some(word) => Some(moved.to),
+            _ => None,
+        })?;
+        let (id, name) = (&task.id, row.id());
+        let text = match to {
+            Some(orbit) => format!("{OWNER} moved row {name} of {id} to {orbit} ({word})."),
+            None => format!("{OWNER} took back the move of row {name} of {id} ({word}): it stands as its plan has it."),
+        };
+        let leads = task.members.iter().filter(|(_, role)| *role == TEAM_LEAD);
+        let holder = directory.resolve(&take.name).unwrap_or_default();
+        Some(News {
+            address: format!("those at work on {name} of {id}"),
+            to: leads.map(|(member, _)| member.clone()).chain(holder).collect(),
+            text: format!("{text} It stays with {}: a move stops nobody.", take.name),
+        })
     }
 }

@@ -240,6 +240,14 @@ impl Desk {
         }
     }
 
+    /// A desk of its own at the store in `root`, as another process has one.
+    pub(crate) fn beside(root: &Path, task: &str) -> Outcome<Desk> {
+        let mut desk = Desk::empty()?;
+        desk.later = Some(Store::folder(root));
+        task.clone_into(&mut desk.task);
+        Ok(desk)
+    }
+
     /// The task store.
     pub(crate) fn store(&self) -> &Store {
         if let Some(later) = &self.later {
