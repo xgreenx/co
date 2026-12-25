@@ -1,11 +1,12 @@
 //! Every message's moment and id, by the member who sent it and by each member it was sent to, folded with the log, so
 //! an answer about a member's past messages reads memory, not the log.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use co_core::At;
 use jiff::Timestamp;
 
+use super::by_id::ById;
 use super::record::{MessageId, Sent};
 
 /// Every message's moment and id, by its sender and by each of its recipients.
@@ -14,7 +15,7 @@ pub struct Traffic {
     /// The messages each member sent, in the order folded, with when each was logged.
     sent: HashMap<String, Vec<(Timestamp, MessageId)>>,
     /// The messages sent to each member.
-    received: HashMap<String, HashSet<MessageId>>,
+    received: HashMap<String, ById<()>>,
     /// When a message first named each member, as its sender or a recipient.
     first: HashMap<String, Timestamp>,
 }
@@ -32,12 +33,8 @@ impl Traffic {
         self.named(&sent.sender, at);
         for to in &sent.to {
             match self.received.get_mut(to) {
-                Some(ids) => {
-                    ids.insert(sent.id);
-                }
-                None => {
-                    self.received.insert(to.clone(), HashSet::from([sent.id]));
-                }
+                Some(ids) => ids.put(sent.id, ()),
+                None => self.received.entry(to.clone()).or_default().put(sent.id, ()),
             }
             self.named(to, at);
         }
@@ -68,12 +65,12 @@ impl Traffic {
 
     /// The messages sent to `member`, by their ids' order.
     pub fn reached(&self, member: &str) -> BTreeSet<MessageId> {
-        self.received.get(member).into_iter().flatten().copied().collect()
+        self.received.get(member).into_iter().flat_map(ById::ids).collect()
     }
 
     /// Whether `id` is a message sent to `member`.
     pub fn received(&self, member: &str, id: MessageId) -> bool {
-        self.received.get(member).is_some_and(|ids| ids.contains(&id))
+        self.received.get(member).is_some_and(|ids| ids.holds(id))
     }
 
     /// Whether a message named `member`, as its sender or a recipient, at `at` or before.
