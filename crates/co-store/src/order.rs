@@ -436,6 +436,11 @@ impl Places {
         let place = self.0.get(&format!("{task}/{}", row.id()));
         place.copied().unwrap_or(usize::MAX)
     }
+
+    /// The place of `key`, counted from 0; none for what is no open row.
+    pub fn place(&self, key: &Subtask) -> Option<usize> {
+        self.0.get(&key.to_string()).copied()
+    }
 }
 
 /// The orders by which work is offered: the tasks among each other, the rows of each, and the rows set to a place of their
