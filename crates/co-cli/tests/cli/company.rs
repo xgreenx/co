@@ -434,7 +434,6 @@ fn a_take_without_a_row_names_the_merged_requests_to_read() {
     let case = Case::new();
     let _post = case.daemon();
     case.hire("arch-9", "architect");
-    let store = case.folder.store();
     let linked = PrLinked {
         url: pull(URL),
         author: String::new(),
@@ -444,7 +443,7 @@ fn a_take_without_a_row_names_the_merged_requests_to_read() {
         state: PrState::Merged,
     };
     for body in [Body::PrLinked(linked), Body::PrSettled(merged)] {
-        store
+        case.folder
             .append(&case.task, &session("local_developer"), body, None)
             .expect("the merge");
     }
