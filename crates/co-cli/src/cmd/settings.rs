@@ -340,7 +340,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 37] = [
+    pub const ALL: [Setting; 38] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,

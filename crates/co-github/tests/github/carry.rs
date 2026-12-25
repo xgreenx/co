@@ -1012,10 +1012,7 @@ mod solved {
             all_read: Some("new.toml".to_owned()),
         };
         let (pr, b) = (pull(URL), commit_id(&b));
-        assert_eq!(
-            Carries::step(&mut carry, &pr, &b, &given).expect("told"),
-            Some(step.clone())
-        );
+        assert_eq!(Carries::step(&mut carry, &pr, &b, &given).expect("told"), Some(step));
         let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic()).looking(looking(true));
         assert_eq!(Carries::step(&mut carry, &pr, &b, &given).expect("told"), None);
         let merged = carry.step(&pr, &commit_id(&merged), &given);
