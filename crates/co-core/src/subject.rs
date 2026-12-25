@@ -21,6 +21,8 @@ static PR_LINK: LazyLock<Regex> = pattern!(r"https://github\.com/[\w.-]+/[\w.-]+
 static RUN_URL: LazyLock<Regex> =
     pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/(\d+)(?:/(?:attempts|job)/\d+)*$");
 static RELEASE: LazyLock<Regex> = pattern!(r"^release:([\w.-]+/[\w.-]+)@(\S+)$");
+/// The page of a release on GitHub.
+static RELEASE_PAGE: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/releases/tag/([^\s?#]+)$");
 static PUSH: LazyLock<Regex> = pattern!(r"^push:([\w.-]+/[\w.-]+)@(\S+)$");
 static REPO: LazyLock<Regex> = pattern!(r"^[\w.-]+/[\w.-]+$");
 /// A git remote's address of a repository on GitHub, in each form git takes.
@@ -223,6 +225,23 @@ pub struct ReleaseRef {
     pub tag: String,
 }
 
+crate::as_text!(ReleaseRef);
+
+/// `release:owner/name@tag`, or the link of its page on GitHub.
+impl FromStr for ReleaseRef {
+    type Err = SubjectError;
+
+    fn from_str(text: &str) -> Result<ReleaseRef, SubjectError> {
+        let error = || SubjectError::Subject(text.to_owned());
+        let found = RELEASE.captures(text).or_else(|| RELEASE_PAGE.captures(text));
+        let found = found.ok_or_else(error)?;
+        Ok(ReleaseRef {
+            repo: found[1].parse().map_err(|_| error())?,
+            tag: found[2].to_owned(),
+        })
+    }
+}
+
 impl fmt::Display for ReleaseRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "release:{}@{}", self.repo, self.tag)
@@ -320,11 +339,8 @@ impl FromStr for Subject {
             return Ok(Subject::Route);
         }
         let error = || SubjectError::Subject(text.to_owned());
-        if let Some(found) = RELEASE.captures(text) {
-            return Ok(Subject::Release(ReleaseRef {
-                repo: found[1].parse().map_err(|_| error())?,
-                tag: found[2].to_owned(),
-            }));
+        if RELEASE.is_match(text) {
+            return text.parse().map(Subject::Release);
         }
         if let Some(found) = PUSH.captures(text) {
             return Ok(Subject::Push(PushRef {

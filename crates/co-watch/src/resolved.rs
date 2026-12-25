@@ -173,6 +173,7 @@ impl Look {
             let how = match need.what {
                 What::Row { .. } => "is done",
                 What::Request(_) => "is merged",
+                What::Release(_) => "is published",
                 What::Day(_) => "has begun",
             };
             let left = self.end(task, need).map(|end| end.results.join(", "));
@@ -359,12 +360,13 @@ impl<O: Offering> Duty for Resolved<O> {
 struct Seen {
     /// Each open task's plan file, and whether the owner paused the task.
     plans: BTreeMap<String, (Option<FileStamp>, bool)>,
-    /// How many pull requests the tasks link, how many of these are settled, and how many merged.
-    requests: [usize; 3],
+    /// How many pull requests the tasks link, how many of these are settled, how many merged, and how many
+    /// releases are out.
+    outside: [usize; 4],
 }
 
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, or a pull
-/// request linked, settled or opened again.
+/// request linked, settled or opened again, or a release published.
 struct PlanNews {
     store: Arc<ReadStore>,
     room: Arc<Room>,
@@ -387,10 +389,11 @@ impl PlanNews {
         let merged = settled.clone().filter(|settled| settled.body.state == PrState::Merged);
         Ok(Seen {
             plans: plans.collect::<Result<_, StoreError>>()?,
-            requests: [
+            outside: [
                 tasks.iter().map(|task| task.prs.len()).sum(),
                 settled.count(),
                 merged.count(),
+                tasks.iter().map(|task| task.published.len()).sum(),
             ],
         })
     }

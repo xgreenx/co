@@ -28,6 +28,7 @@ mod opening;
 mod pace;
 mod power;
 mod prs;
+mod published;
 mod quiet;
 mod quote;
 mod refusals;

@@ -52,12 +52,17 @@ fn a_name_that_never_comes_holds_the_row() {
     );
 }
 
-/// Break: take a day for a row's name, or open the row while the day is still ahead.
+/// Break: take a day or a release's page for a row's name, or open the row while the day is still ahead.
 #[test]
-fn a_day_and_an_unknown_request_hold_the_row() {
-    let request = "https://github.com/o/r/pull/7";
-    let own = rows(&[&format!("| Last | dev-1 | 2026-12-31 and <{request}> | waiting |")]);
-    let said = format!("waits for `2026-12-31`, `{request}` (linked in no task)");
+fn a_day_a_release_and_an_unknown_request_hold_the_row() {
+    let (request, release) = (
+        "https://github.com/o/r/pull/7",
+        "https://github.com/o/r/releases/tag/v1.2",
+    );
+    let own = rows(&[&format!(
+        "| Last | dev-1 | 2026-12-31, {release} and <{request}> | waiting |"
+    )]);
+    let said = format!("waits for `2026-12-31`, `{release}`, `{request}` (linked in no task)");
     assert_eq!(wait(&own, &[], "Last"), said);
 }
 

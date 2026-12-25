@@ -25,7 +25,7 @@ use crate::pr_state::PrState;
 use crate::role::RoleKey;
 use crate::row_id::{DecisionId, NoteId, WordId};
 use crate::sha::Sha;
-use crate::subject::{PullRequestRef, RunRef, Subject};
+use crate::subject::{PullRequestRef, ReleaseRef, RunRef, Subject};
 
 /// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
 pub fn json_lines(text: &str) -> Vec<&str> {
@@ -434,6 +434,13 @@ pub struct PrSettled {
     pub url: PullRequestRef,
     /// Merged or closed, or open again.
     pub state: PrState,
+}
+
+/// A release that a row of the plan names is out on GitHub.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Published {
+    /// The release.
+    pub release: ReleaseRef,
 }
 
 /// A linked PR that was to merge only once another linked PR settled, as logs of the past hold it.
@@ -939,6 +946,7 @@ bodies! {
     PrRow => "pr-row",
     PrOutside => "outside",
     PrSettled => "settled",
+    Published => "published",
     PrHeld => "held",
     PrTagged => "tagged",
     PrUntagged => "untagged",

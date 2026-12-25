@@ -63,8 +63,8 @@ pub use event::{
     ActGranted, Assigned, Blocker, Body, Chatted, Created, Decision, Deployed, DispatchStarted, Dispatched, Event,
     EventError, Finished, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed, Merged,
     MergesWithoutOwner, Message, Moved, Paused, Pinned, PrHeld, PrLinked, PrOutside, PrRow, PrSettled, PrTagged,
-    PrUntagged, Ran, Released, ReposAdded, ReposRemoved, Resolved, Resumed, RouteName, Routed, RunGranted, Scope,
-    Standing, StepTaken, Tags, Taken, Trigger, Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
+    PrUntagged, Published, Ran, Released, ReposAdded, ReposRemoved, Resolved, Resumed, RouteName, Routed, RunGranted,
+    Scope, Standing, StepTaken, Tags, Taken, Trigger, Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
 };
 pub use file_stamp::{FileStamp, LastChange};
 pub use git_dir::GitDir;
