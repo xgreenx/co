@@ -117,7 +117,7 @@ impl Simple {
 }
 
 /// A member, by the name its takes hold.
-pub(crate) struct Taker<'m>(pub(super) &'m str);
+pub(crate) struct Taker<'m>(pub(crate) &'m str);
 
 impl Taker<'_> {
     /// The open task of the row it took last and has not ended; none where it has none.
