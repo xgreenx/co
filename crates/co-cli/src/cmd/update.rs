@@ -474,7 +474,8 @@ impl Page for CompanyDaemon {
     fn serves(&self, commit: &Sha, within: Duration) -> Result<Served, Refusal> {
         let home = StoreKind::Company.home().map_err(NoSocket::NoHome)?;
         let socket = PageSocket(home.page_socket(&StoreId::of(&self.tasks)?));
-        socket.serves(commit, within).map_err(|e| Refusal::new(e.to_string()))
+        let said = socket.serves(commit, within);
+        said.map_err(|e| Refusal::new(format!("{}: {e}", socket.0.display())))
     }
 }
 

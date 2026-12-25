@@ -472,7 +472,7 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     assert_eq!(page.started(), [(merge(false), true)]);
 }
 
-/// Break: tell of a hold, that of a request it joins too, or of a conflict alone, and the owner never learns that his
+/// Break: tell of a hold, or that of a request it joins too, alone, and the owner never learns that his
 /// last press failed, when, nor where to look.
 #[test]
 fn a_merge_that_waits_for_a_member_keeps_how_its_last_press_failed() {
@@ -487,10 +487,10 @@ fn a_merge_that_waits_for_a_member_keeps_how_its_last_press_failed() {
     };
     let by = "dev-2".to_owned();
     page.pressing.room.conflicts([(pr, Mending { head, by })].into());
-    let Stand::Conflict { why, failed, .. } = page.stand() else {
-        panic!("it conflicts: {:?}", page.stand());
+    let Stand::Failed { next: Some(next), .. } = page.stand() else {
+        panic!("it can be pressed again: {:?}", page.stand());
     };
-    assert_eq!((why, failed), (Vec::new(), last.clone()));
+    assert_eq!(next.shown.notes, ["Conflict, dev-2 is fixing it."]);
     page.pressing.room.conflicts(BTreeMap::new());
     page.is_held();
     let Stand::Held { why: more, failed, .. } = page.stand() else {
@@ -667,6 +667,27 @@ fn a_press_that_waits_goes_on_at_the_commit_that_mends_the_conflict() {
     page.pressing.read_again(signed_in);
     let at_the_new_one = merge_at(LATER, true).steps().into_iter().map(|act| (act, true));
     assert_eq!(page.started()[2..], at_the_new_one.collect::<Vec<_>>());
+    assert_eq!(page.item(), None);
+}
+
+/// Breaks, each in turn: refuse it, and the owner has to come back; take it for less than the passkey, which nobody can
+/// tell then whether it needs; or end it at an approval that is there already, and the merge never comes.
+#[test]
+fn a_merge_is_pressed_while_github_says_nothing() {
+    let page = Page::with(merge(true), vec![waits(WaitsOn::Github)]);
+    let press = page.read();
+    *page.world.silent.lock().expect("the silence") = true;
+    let clicked = page.pressing.press(&press, &laptop(), Grade::Click);
+    assert!(matches!(clicked, Err(NotPressed::Passkey(1))));
+    let begun = page.pressing.press(&press, &laptop(), Grade::Full).expect("a press");
+    begun.finish();
+    page.shows(None, vec![done(), done()], vec![done()]);
+    page.pressing.read_again(signed_in);
+    page.pressing.read_again(signed_in);
+    assert_eq!(
+        page.started(),
+        [(approval(), true), (approval(), true), (merge(false), true)]
+    );
     assert_eq!(page.item(), None);
 }
 
