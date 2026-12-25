@@ -5,12 +5,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use co_core::{
-    At, Body, Build, Config, Left, PrLinked, PrRow, Presence, PushRef, Refusal, StaffRow, System, Taken, TaskId,
-    WATCHER,
+    At, Body, Build, Config, Left, Paused, PrLinked, PrRow, Presence, PushRef, Refusal, StaffRow, System, Taken,
+    TaskId, WATCHER,
 };
 use co_fixtures::store::{Clones, git};
 use co_fixtures::tasks::{AT, pull, session, step};
-use co_messages::messages::record::Wake;
+use co_messages::messages::questions::{Asked, Question};
+use co_messages::messages::record::{Record, Wake};
+use co_messages::question::About;
 use co_run::{End, Entry, Lane, Runs, What};
 use co_store::Row;
 use co_store::store::{Store, Writer};
@@ -199,6 +201,33 @@ impl Case {
         fs::write(file, serde_json::to_string(&entry).unwrap()).unwrap();
     }
 
+    /// The peer's question to the lead, open since [`AT`].
+    fn ask(&self, what: &str) {
+        let question = Question {
+            id: "Q-0001".parse().unwrap(),
+            at: AT.parse().unwrap(),
+            asker: PEER.to_owned(),
+            about: About {
+                task: TASK.parse().unwrap(),
+                row: None,
+            },
+            what: what.to_owned(),
+            why: "Two are ready.".to_owned(),
+            choices: Vec::new(),
+            recommend: None,
+            because: String::new(),
+            blocks: false,
+            needs: Vec::new(),
+            told: Vec::new(),
+        };
+        let asked = Asked {
+            question,
+            to: "team-lead".to_owned(),
+            ask: "M-0001".parse().unwrap(),
+        };
+        self.desk.room.add(vec![Record::QuestionAsked(asked)]).unwrap();
+    }
+
     /// Whom a pass told, and what.
     fn told(&self) -> Vec<(String, String)> {
         self.told_at(NOW)
@@ -310,6 +339,12 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
     let due = Case::with("| Menu: the page, due 2026-12-18 | dry-peer (took; was free (developer)) | | open |");
     let held = Case::with("| Menu: the page | dry-peer (took; was free (developer)) | | held (the owner's word) |");
 
+    let asked = Case::new();
+    asked.ask("Which menu goes live?");
+    let paused = Case::new();
+    let word = "W-0001".parse().unwrap();
+    paused.log(Paused { word });
+
     let cases = [
         ("a run", ran),
         ("a commit", committed),
@@ -318,6 +353,8 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         ("a wait", waits),
         ("a day", due),
         ("a hold", held),
+        ("a question", asked),
+        ("a pause", paused),
     ];
     for (what, case) in cases {
         assert_eq!(case.told(), [], "{what}");
