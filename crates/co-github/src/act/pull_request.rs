@@ -66,7 +66,7 @@ impl<'a> OnPull<'a> {
     fn passes(self, pull: &Pulled, before: &Before) -> Option<HeldBack> {
         let base = self.goes_into(before);
         let same = pull.head.sha == *self.head && base.is_none_or(|base| base == pull.base.name);
-        if self.merges.is_none() || !before.passes_rules() || pull.merged || pull.state != PrState::Open || !same {
+        if !self.may_wait(before) || pull.merged || pull.state != PrState::Open || !same {
             return None;
         }
         let into = &pull.base.name;
@@ -133,7 +133,7 @@ impl OnGitHub for OnPull<'_> {
     /// waits for stops nothing here, and neither does a GitHub that gives no answer.
     fn before(&self, github: &Gh, again: AskAgain, before: Before) -> Result<Before, ActError> {
         let mut pull = match github.pulled(self.pr) {
-            Err(e) if self.merges.is_some() && before.passes_rules() && !e.hidden() => return Ok(before),
+            Err(e) if self.may_wait(&before) && !e.hidden() => return Ok(before),
             pull => pull?,
         };
         if self.merges.is_some() {
@@ -229,10 +229,14 @@ impl OnGitHub for OnPull<'_> {
         Ok(why.map(|why| format!("it was marked ready, and {why}")))
     }
 
+    fn may_wait(&self, before: &Before) -> bool {
+        self.merges.is_some() && before.passes_rules()
+    }
+
     fn waits(&self, github: &Gh, before: &Before) -> Option<HeldBack> {
         match github.pulled(self.pr) {
             Ok(pull) => self.passes(&pull, before),
-            Err(e) if self.merges.is_some() && before.passes_rules() && !e.hidden() => Some(HeldBack {
+            Err(e) if self.may_wait(before) && !e.hidden() => Some(HeldBack {
                 on: WaitsOn::Github,
                 why: format!("GitHub gave no answer: {e}"),
                 rules: None,

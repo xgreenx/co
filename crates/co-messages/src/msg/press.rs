@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::{iter, slice};
 
 use co_core::{Acts, At, Clock, Doer, Refusal, Whole as _};
-use co_github::{Act, ActError, Acting, Before, HeldBack, Seen};
+use co_github::{Act, ActError, Acting, Before, HeldBack, Seen, WaitsOn};
 use co_store::called::called;
 use co_store::roster::RosterError;
 use co_store::store::ReadStore;
@@ -628,13 +628,14 @@ impl Begun {
             let step = now.nth + 1;
             let seen = pressing.acting.start(&now.act, &now.doer, &now.before);
             let done = matches!(seen, Seen::Done { .. });
-            if let Seen::Waits { .. } = &seen {
+            if let Seen::Waits { on, .. } = &seen {
                 pressing.waiting.put(WaitingPress {
                     item: item.clone(),
                     browser: browser.clone(),
                     since,
                     step: now.clone(),
-                    tried: tried.clone(),
+                    // A try that GitHub didn't answer judged no rule.
+                    tried: tried.clone().filter(|_| *on != WaitsOn::Github),
                 });
             }
             pressing.tell(item.n, seen);
