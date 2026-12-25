@@ -97,6 +97,7 @@ use co_watch::leadless::Leadless;
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::offers::{OfferNews, Offers};
+use co_watch::overtime::Overtime;
 use co_watch::pace::{Budget, Pace};
 use co_watch::passedkeys::PassedKeys;
 use co_watch::power::{Pmset, Power};
@@ -107,6 +108,7 @@ use co_watch::resolved::Resolved;
 use co_watch::ring::RingState;
 use co_watch::rowfree::Rowfree;
 use co_watch::runends::RunEnds;
+use co_watch::runsover::RunsOver;
 use co_watch::runwatch::Runs;
 use co_watch::safeguards::Safeguards;
 use co_watch::selfmerge::Unmerged;
@@ -1189,6 +1191,13 @@ impl Daemon {
             attendance: Present(self.standings(room, self.limits()?)),
         };
         running.start(&duties, unjudged).map_err(started)?;
+        let overtime = Overtime {
+            store: Arc::clone(self.store.reading()),
+            room: Arc::clone(room),
+            runs: Queue::home(&self.home).map_err(|error| Refusal::new(format!("co daemon: {error}")))?,
+            build,
+        };
+        running.start(&duties, overtime).map_err(started)?;
         let rowfree = Rowfree {
             store: Arc::clone(self.store.reading()),
             sends: duties.sends.clone(),
@@ -1271,6 +1280,13 @@ impl Daemon {
         let runs = Queue::home(&self.home).map(Some);
         if let Some(runs) = starts.part("no member is told how its run ended", runs) {
             let staff = Arc::clone(&kept);
+            let over = RunsOver {
+                runs: runs.clone(),
+                store: store.clone(),
+                room: Arc::clone(room),
+                routing: self.config.routing.clone(),
+            };
+            running.start(&duties, over).map_err(started)?;
             let room = Arc::clone(room);
             running.start(&duties, RunEnds { runs, staff, room }).map_err(started)?;
         }
