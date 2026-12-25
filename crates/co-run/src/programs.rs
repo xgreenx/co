@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use cargo_metadata::Message;
 use co_core::company::Settings;
 use co_core::{At, IfThere as _};
+use co_sys::FreeSpace as _;
 use jiff::{SignedDuration, Timestamp};
-use rustix::fs::statvfs;
 
 use crate::entry::Entry;
 use crate::runs::{Runs, RunsError};
@@ -140,8 +140,8 @@ impl Runs {
     /// Whether the disk has under `least` GB free.
     pub fn short_of(&self, least: u64) -> Result<bool, RunsError> {
         let folder = self.folder();
-        let disk = statvfs(folder).map_err(|error| RunsError::io(folder)(error.into()))?;
-        Ok(disk.f_bavail.saturating_mul(disk.f_frsize) < least.saturating_mul(GB))
+        let free = folder.free_space().map_err(RunsError::io(folder))?;
+        Ok(free < least.saturating_mul(GB))
     }
 
     /// The runs whose programs are kept.
