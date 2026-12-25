@@ -30,7 +30,7 @@ use co_core::company::OWNER;
 use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
 use co_core::{At, Build, CompanySession, Env, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock, Way};
 use co_fixtures::staff::{held, hired};
-use co_fixtures::store::GitStore;
+use co_fixtures::store::{GitStore, git};
 use co_messages::button::Sent;
 use co_messages::door::{Errand, StartRoute, Through};
 use co_messages::envelope::{
@@ -41,7 +41,7 @@ use co_messages::messages::Prompt;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::press::routes::{FromBrowser, PressRoute};
-use co_messages::word::{Said, Word};
+use co_messages::word::{FileRoom, FileRoomRoute, Said, Word};
 use co_session::conversation::Reads;
 use co_session::session::SessionId;
 use co_staff::wake::CLAUDE_CHILD;
@@ -54,6 +54,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
+use crate::context::copy;
 use crate::ran::short_home;
 
 /// The test that runs as a daemon child or a sender child, by the variable set below.
@@ -84,6 +85,8 @@ const OWN_HOME: &str = "daemon::a_daemon_knows_its_callers_by_the_session_record
 const SERVE_HOME: &str = "CO_DAEMON_TEST_SERVE_HOME";
 /// Set in a daemon child: the store it serves.
 const SERVE_TASKS: &str = "CO_DAEMON_TEST_SERVE_TASKS";
+/// The settings folder a daemon child reads in place of the compiled one.
+const SERVE_BUILD: &str = "CO_DAEMON_TEST_SERVE_BUILD";
 /// Set in a sender child: the home whose session records name it.
 const SEND_HOME: &str = "CO_DAEMON_TEST_SEND_HOME";
 /// Set in a sender child: the socket it sends through.
@@ -1668,6 +1671,52 @@ fn a_page_without_a_sign_in_takes_no_browser_and_no_press() {
             "{answer:?}"
         );
     }
+}
+
+/// The page over a copy of a store takes the owner's words, and a word can name a file: so the daemon says whether one
+/// may come. Break: serve `word.file_room` beside the presses alone; the page answers each file with an error.
+#[test]
+fn a_page_over_a_copy_is_told_whether_a_file_may_come() -> Result<(), Box<dyn Error>> {
+    if let (Some(build), Some(home), Some(tasks)) = (
+        env::var_os(SERVE_BUILD),
+        env::var_os(SERVE_HOME),
+        env::var_os(SERVE_TASKS),
+    ) {
+        serve(Daemon::at(&Build::at(build), Home::at(home), Some(tasks.into()))?);
+        return Ok(());
+    }
+    let lab = Lab::open();
+    let main = lab.home.path().join("main");
+    let build = main.join("build");
+    copy(Build::compiled().path(), &build);
+    fs::write(
+        build.join("page.toml"),
+        "unnamed = []\n[site]\nhost = \"mac.example\"\nowner = \"ada@example\"\nasked = \"Host\"\n\
+         login = \"Proxy-Login\"\noutside = \"Proxy-Outside\"\n[site.sign_in]\nnew = 1\nknown = 1\n",
+    )?;
+    git(&main, &["init", "-q", "-b", "main"]);
+    git(&main, &["add", "-A"]);
+    git(&main, &["commit", "-q", "-m", "The settings"]);
+    git(&main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let serving = Serving::spawn(
+        Command::new(env::current_exe()?)
+            .args([
+                "--exact",
+                "daemon::a_page_over_a_copy_is_told_whether_a_file_may_come",
+                "--nocapture",
+            ])
+            .env(SERVE_BUILD, &build)
+            .env(SERVE_HOME, lab.home.path())
+            .env(SERVE_TASKS, lab.store.root()),
+    );
+    let ask_of_stranger = Through {
+        way: Way::Inside,
+        ask: "a".repeat(64).try_into()?,
+    };
+    let told = ask::<FileRoomRoute>(&Socket::at(lab.socket.clone())?, &ask_of_stranger, DEADLINE);
+    serving.crash();
+    assert!(matches!(told, Ok(FileRoom::Stranger)), "{told:?}");
+    Ok(())
 }
 
 /// `co usage --json` through a real daemon: it reads the board's tasks and staff on standard input and prints the

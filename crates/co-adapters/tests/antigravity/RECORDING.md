@@ -8,6 +8,7 @@ one, and the stdin line `{"message":{"content":"Summon: M-1"},"event":"user"}`.
 | file | command | exit |
 |---|---|---|
 | `signed-out.stdout`, `signed-out.stderr` | `antigravity --agent red-team --model gemini-4-neon-high …` with no sign-in | 1 |
+| `status.stderr` | `antigravity login --status` with no sign-in | 1 |
 | `lost.stdout`, `lost.stderr` | `antigravity --conversation 0b4cd6a8-0000-4000-8000-000000000000 --agent red-team …` | 1 |
 
 `…` is the rest of the summon's flags: `--mode accept-edits --dangerously-skip-permissions --input-format stream-json
