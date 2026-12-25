@@ -9,9 +9,9 @@ use std::thread;
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Serves};
 use co_core::{
-    At, Clock, Config, PrState, PullRequestRef, Refusal, ScopedAnswer as _, Sha, StaffLimits, TaskId, Whole as _,
+    At, Clock, Config, PrState, PullRequestRef, Refusal, ScopedAnswer, Sha, StaffLimits, TaskId, Whole as _,
 };
-use co_github::{ByPr, Checks, Ci, GitHub, GitHubError, KeptCarry};
+use co_github::{ByPr, Carry, Checks, Ci, GitHub, GitHubError, KeptCarry};
 use co_messages::members::KeptStaff;
 use co_store::order::Subtask;
 use co_store::raised::TellsQuestions;
@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::headchecks::HeadChecks;
 use crate::hook::left::{Left, Reviewed};
 
-/// The most questions GitHub is asked at once.
+/// How many requests GitHub is asked about side by side.
 const AT_ONCE: usize = 8;
 
 /// `stages.read`: how far the open rows are.
@@ -219,6 +219,22 @@ fn moved(task: &Task, row: &Row, requests: &[&PullRequestRef]) -> Option<At> {
     of_requests.flatten().chain(taken).max()
 }
 
+/// What `ask` answers for each of `items`, [`AT_ONCE`] of them side by side, in their order.
+fn at_once<T: Send, A: Send>(items: Vec<T>, ask: impl Fn(T) -> A + Sync) -> Vec<A> {
+    let mut answers = Vec::with_capacity(items.len());
+    let mut items = items.into_iter();
+    loop {
+        let some: Vec<T> = items.by_ref().take(AT_ONCE).collect();
+        if some.is_empty() {
+            return answers;
+        }
+        thread::scope(|scope| {
+            let asked: Vec<_> = some.into_iter().map(|item| scope.spawn(|| ask(item))).collect();
+            answers.extend(asked.into_iter().map(ScopedAnswer::joined));
+        });
+    }
+}
+
 impl<G: GitHub + Send + Sync> StageReads<G> {
     /// How each open one of `prs` stands, by its checks and its approves.
     fn open(&self, prs: &[PullRequestRef], told: &mut Told) -> Result<(), Refusal> {
@@ -241,15 +257,19 @@ impl<G: GitHub + Send + Sync> StageReads<G> {
             checks.iter().map(of).collect()
         })?;
         let github = self.checks.github();
+        let mut open = Vec::with_capacity(reviewed.len());
         for (pr, ci, reviewed) in reviewed {
-            if ci.draft {
-                told.stands.insert(pr.clone(), Requested::Draft);
-                continue;
+            match reviewed {
+                _ if ci.draft => drop(told.stands.insert(pr.clone(), Requested::Draft)),
+                Some(reviewed) => open.push((pr, ci, reviewed)),
+                None => {}
             }
-            let Some(reviewed) = reviewed else { continue };
-            let left = self
-                .carry
-                .lend(|carry| reviewed.left(&ci.head, &self.config, &*github, carry));
+        }
+        let lefts = at_once(open, |(pr, ci, reviewed)| {
+            let ask = |carry: &mut Carry<'_>| reviewed.left(&ci.head, &self.config, &*github, carry);
+            (pr, Checks::from(ci), self.carry.lend(ask))
+        });
+        for (pr, checks, left) in lefts {
             let lacks = match left {
                 Ok(Left::Changes(_)) => Lacks::Changes,
                 Ok(Left::Reviews(groups)) => Lacks::Approves(groups.unwrap_or_default()),
@@ -259,7 +279,6 @@ impl<G: GitHub + Send + Sync> StageReads<G> {
                     continue;
                 }
             };
-            let checks = Checks::from(ci);
             told.stands.insert(pr.clone(), Requested::Open { checks, lacks });
         }
         Ok(())
@@ -310,17 +329,10 @@ impl<G: GitHub + Send + Sync> StageReads<G> {
             .into_iter()
             .filter_map(|(pr, settlement)| Some((pr, settlement.commit?)))
             .collect();
-        let mut found = Vec::with_capacity(merges.len());
-        for some in merges.chunks(AT_ONCE) {
-            thread::scope(|scope| {
-                let asked: Vec<_> = some
-                    .iter()
-                    .map(|(pr, commit)| (pr, scope.spawn(|| github.contains(&pr.repo, commit, built))))
-                    .collect();
-                found.extend(asked.into_iter().map(|(pr, asked)| (pr.clone(), asked.joined())));
-            });
-        }
-        Ok(found)
+        Ok(at_once(merges, |(pr, commit)| {
+            let holds = github.contains(&pr.repo, &commit, built);
+            (pr, holds)
+        }))
     }
 }
 
