@@ -120,12 +120,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
         }
         merged.retain(|pr, one| {
-            one.since.iter().all(|(id, name)| one.known_to(id, name))
-                && !one.known_to(&member.session, &member.name)
+            one.since.iter().all(|(id, name)| one.known_to(id, name) || !id.is_empty())
                 && limits.over(&member.name, Work::Seat(pr)).is_none()
         });
         let mut unread: Vec<(&PullRequestRef, Merged<'_>)> = merged.into_iter().collect();
-        unread.sort_by_key(|(_, one)| (Reverse(one.weight()), one.at));
+        unread.sort_by_key(|(_, one)| (Reverse(one.weight()), Reverse(one.at)));
         let shown = unread.into_iter().take(SHOWN).map(|(pr, one)| UnreadMerge {
             task: one.task.to_owned(),
             pr: pr.clone(),
