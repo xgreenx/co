@@ -2323,10 +2323,10 @@ fn a_verdict_on_no_pr_prints_only_what_it_recorded() {
     assert_eq!(desk.sent.waiting(), 0);
 }
 
-/// Breaks: let a `changes` wait on the queue, and a reviewer with an open ask cannot stop a PR; let an approve or a
-/// diff skip it, and a member steps forward past its asks.
+/// Breaks: let a `changes` wait on the queue, and a reviewer with an open ask cannot stop a PR; let an approve
+/// skip it, and a member steps forward past its asks; or let a diff wait, and who is asked to read a change can't.
 #[test]
-fn a_changes_verdict_stops_at_once_an_approve_waits_on_the_queue_and_a_diff_reads() {
+fn a_changes_verdict_stops_at_once_an_approve_waits_on_the_queue_and_a_diff_never() {
     let suite = TempDir::new().expect("a folder");
     let changes = suite.path().join("changes.json");
     fs::write(
@@ -2343,7 +2343,7 @@ fn a_changes_verdict_stops_at_once_an_approve_waits_on_the_queue_and_a_diff_read
             QueueCheck::Stop(Stop::Changes),
         ),
         (&["verdict", "T-0001", "route", "approve"], QueueCheck::Forward),
-        (&["pr", "diff", URL], QueueCheck::Read),
+        (&["pr", "diff", URL], QueueCheck::Resolve),
     ];
     for (args, check) in cases {
         assert_eq!(action(args).queue(), check, "{args:?}");

@@ -290,11 +290,13 @@ impl<'c> Cargo<'c> {
     }
 }
 
-/// A `cargo run` of a program: a build, and the start of what it made. One of an example is a run of its own.
+/// A `cargo run` of a program: a build, and the start of what it made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProgramRun {
     /// The build in it.
     pub build: Vec<String>,
+    /// The words the program gets.
+    args: Vec<String>,
 }
 
 impl ProgramRun {
@@ -302,18 +304,27 @@ impl ProgramRun {
     pub fn of(command: &[String]) -> Option<ProgramRun> {
         let words = command.strip_prefix(&["cargo".to_owned(), "run".to_owned()])?;
         let mut build = vec!["cargo".to_owned(), "build".to_owned()];
-        let mut words = words.iter();
+        let mut words = words.iter().peekable();
         // The first word that is none of cargo's own begins the program's.
-        while let Some(word) = words.next().filter(|word| word.starts_with('-') && *word != "--") {
-            if word.split('=').next() == Some("--example") {
-                return None;
-            }
+        while let Some(word) = words.next_if(|word| word.starts_with('-') && *word != "--") {
             build.push(word.clone());
             if VALUED.contains(&word.as_str()) {
                 build.extend(words.next().cloned());
             }
         }
-        Some(ProgramRun { build })
+        words.next_if(|word| *word == "--");
+        let args = words.cloned().collect();
+        Some(ProgramRun { build, args })
+    }
+
+    /// How the program is started once it is built.
+    pub fn start(&self) -> String {
+        let args = shlex::try_join(self.args.iter().map(String::as_str)).unwrap_or_default();
+        format!(
+            "The message of its end names the program's path. Start that in the background, as often as you like: `{}`. \
+             Cargo's own variables, such as `CARGO_MANIFEST_DIR`, are not set there.",
+            format!("<path> {args}").trim_end()
+        )
     }
 }
 
@@ -399,9 +410,9 @@ impl Lanes {
         }
         if let Some(run) = ProgramRun::of(command).filter(|run| self.starts(&run.build)) {
             return Err(Refusal::new(format!(
-                "the queue builds a program and you start it: queue `{}`, and the message of its end names the program's \
-                 path",
-                run.build.join(" ")
+                "the queue builds a program and you start it: `co run add --task <task> -- {}`. {}",
+                shlex::try_join(run.build.iter().map(String::as_str)).unwrap_or_default(),
+                run.start()
             )));
         }
         let known: Vec<String> = self.programs.iter().map(Program::to_string).collect();

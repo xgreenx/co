@@ -1212,6 +1212,34 @@ fn the_build_of_one_package_with_no_code_but_the_registry_s_is_short() {
     assert_eq!(ours.lane(&build), Lane::Main);
 }
 
+/// Break: keep an example where a program of its name stands.
+#[test]
+fn an_example_and_a_program_of_one_name_are_both_kept() {
+    let machine = Machine::new();
+    let (clone, target) = (machine.clone(), machine.path("target"));
+    let package = "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
+    fs::write(clone.join("Cargo.toml"), package).expect("a package");
+    for (folder, file) in [("src", "main.rs"), ("examples", "tool.rs")] {
+        fs::create_dir(clone.join(folder)).expect("a folder");
+        let says = format!("fn main() {{ print!(\"{folder}\") }}");
+        fs::write(clone.join(folder).join(file), says).expect("its source");
+    }
+    let what = machine.what(&["cargo", "build", "--bins", "--examples"]);
+
+    let run = machine.add_with(what, &[("CARGO_TARGET_DIR", &target)]);
+
+    assert_eq!(machine.ended(run), State::Ended(End::Passed), "{}", machine.output(run));
+    let programs = machine.runs.programs(run).expect("a folder");
+    let said = programs
+        .iter()
+        .map(|program| Command::new(program).output().expect("it starts").stdout);
+    assert_eq!(
+        said.collect::<Vec<_>>(),
+        [b"examples".to_vec(), b"src".to_vec()],
+        "{programs:?}"
+    );
+}
+
 /// Break: name every run whose turn has come running.
 #[test]
 fn a_run_whose_script_waits_for_its_own_lock_is_not_called_running() {
