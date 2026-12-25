@@ -177,19 +177,16 @@ impl Sending {
             Seen::NotDone { why } | Seen::Unknown { why, .. } | Seen::Waits { why, .. } => format!(": {why}"),
             Seen::Done { by: None, .. } | Seen::Runs { .. } => String::new(),
         };
-        let (text, wake) = match end {
-            MergeEnd::Merged => (format!("{pr} merged by itself{why}"), Wake::Ride),
-            MergeEnd::Refused => (
-                format!("{pr} was to merge by itself and did not{why}\nIt merges by hand at this head."),
-                Wake::Now,
-            ),
-            MergeEnd::Otherwise => (
-                format!(
-                    "Merging by itself is off: {pr} was started, and GitHub shows something else{why}\n`co self-merge \
-                     on` turns it on again."
-                ),
-                Wake::Now,
-            ),
+        let text = match end {
+            // Its author hears of it as of every merge.
+            MergeEnd::Merged => None,
+            MergeEnd::Refused => Some(format!(
+                "{pr} was to merge by itself and did not{why}\nIt merges by hand at this head."
+            )),
+            MergeEnd::Otherwise => Some(format!(
+                "Merging by itself is off: {pr} was started, and GitHub shows something else{why}\n`co self-merge on` \
+                 turns it on again."
+            )),
         };
         let off = (end == MergeEnd::Otherwise).then(|| {
             Record::SelfMergeOff(SelfMergeOff {
@@ -205,12 +202,12 @@ impl Sending {
         });
         let staged = |mailroom: &Mailroom| {
             let left = off.as_ref().and_then(|_| mailroom.left_to_managers(Some(pr)));
-            let told = managers.ok().map(|to| WatcherNotice {
+            let told = managers.ok().zip(text).map(|(to, text)| WatcherNotice {
                 address: MANAGER.to_owned(),
                 to,
                 text: iter::once(text).chain(left).collect::<Vec<_>>().join("\n"),
                 at,
-                wake,
+                wake: Wake::Now,
             });
             let told = told.map(|notice| Record::Sent(notice.sent(mailroom.next_id())));
             Ok::<_, Refusal>((iter::once(ended).chain(off).chain(told).collect(), ()))
