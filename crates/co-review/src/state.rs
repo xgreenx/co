@@ -238,21 +238,6 @@ impl fmt::Display for Quoted<'_> {
     }
 }
 
-/// The members behind a task's verdicts.
-trait Reviewers {
-    /// The name of `member`, who gave `verdict`.
-    fn reviewer<'t>(&'t self, member: &'t str, verdict: &'t Verdict) -> &'t str;
-}
-
-impl Reviewers for Task {
-    fn reviewer<'t>(&'t self, member: &'t str, verdict: &'t Verdict) -> &'t str {
-        match verdict.name.as_str() {
-            "" => self.names.get(member).map_or(member, String::as_str),
-            name => name,
-        }
-    }
-}
-
 impl LastVerdict {
     /// Each reviewer's last verdict on `pr` in `task`, by member and position, in the order they first spoke. One given
     /// beside the seats stands next to the member's last that counts.
