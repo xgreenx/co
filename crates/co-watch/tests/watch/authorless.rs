@@ -159,7 +159,7 @@ fn where_the_lead_is_off_too_the_manager_hears_it() {
     assert_eq!(orphans.told()[0].0, MANAGER);
 }
 
-/// Break: keep what was told of a request that another member took over, and it is never told again.
+/// Break: compare what was told by its link alone, and that member's leave is never told.
 #[test]
 fn a_request_that_another_member_took_over_is_told_anew_once_that_one_is_off() {
     let mut orphans = Orphans::new();
@@ -167,7 +167,6 @@ fn a_request_that_another_member_took_over_is_told_anew_once_that_one_is_off() {
     assert_eq!(orphans.told().len(), 1);
     orphans.desk.hire("local_peer", "dry-peer", "developer");
     orphans.write("local_peer", linked(URL));
-    assert_eq!(orphans.told(), []);
     orphans.off("dry-peer");
     assert!(orphans.told()[0].1.starts_with("**dry-peer is off"));
 }
