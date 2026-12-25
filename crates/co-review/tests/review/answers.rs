@@ -921,6 +921,10 @@ fn a_verdict_records_its_reviewer_s_own_answers_and_waits_for_none() -> Outcome 
     assert_eq!(case.recorded("review-asked")?.len(), 1, "it is asked by its verdict");
     assert!(case.recorded("review-answered")?.is_empty());
 
+    let found = Found {
+        place: "src/net.rs:1",
+        ..DROPPED
+    };
     let wrong = [
         OwnEntry {
             finding: Some(2),
@@ -935,7 +939,7 @@ fn a_verdict_records_its_reviewer_s_own_answers_and_waits_for_none() -> Outcome 
             ..READS
         },
     ];
-    let said = case.own("peer", &[DROPPED], &wrong)?;
+    let said = case.own("peer", &[found], &wrong)?;
     let lines: Vec<&str> = said.lines().take(3).collect();
     let at = &case.head;
     assert_eq!(
@@ -956,7 +960,7 @@ fn a_verdict_records_its_reviewer_s_own_answers_and_waits_for_none() -> Outcome 
             finding: None,
         },
     ];
-    assert_eq!(case.own("peer", &[DROPPED], &right)?, "", "nothing is open");
+    assert_eq!(case.own("peer", &[found], &right)?, "", "nothing is open");
     let [answered] = &case.recorded("review-answered")?[..] else {
         return Err("one line of answers".into());
     };
