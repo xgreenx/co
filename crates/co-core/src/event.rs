@@ -618,6 +618,13 @@ pub struct Published {
     pub release: ReleaseRef,
 }
 
+/// A run of the machine's queue that a row of the plan names is over, or the queue has none of its number.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunOver {
+    /// The run's number.
+    pub run: u64,
+}
+
 /// A linked PR that was to merge only once another linked PR settled, as logs of the past hold it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrHeld {
@@ -1132,6 +1139,7 @@ bodies! {
     PrOutside => "outside",
     PrSettled => "settled",
     Published => "published",
+    RunOver => "run-over",
     PrHeld => "held",
     PrTagged => "tagged",
     PrUntagged => "untagged",

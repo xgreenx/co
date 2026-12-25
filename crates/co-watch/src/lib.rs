@@ -13,6 +13,7 @@
 pub mod alertwatch;
 pub mod approved;
 pub mod authorless;
+mod awaited;
 pub mod calls;
 pub mod checks;
 pub mod conflicts;
@@ -54,6 +55,7 @@ pub mod ringing;
 pub mod rowfree;
 pub mod runends;
 pub mod runqueue;
+pub mod runsover;
 pub mod runwatch;
 pub mod safeguards;
 pub mod selfmerge;
