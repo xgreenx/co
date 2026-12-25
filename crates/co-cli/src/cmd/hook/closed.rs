@@ -3,13 +3,14 @@
 //! It judges a line as it is written. A path that no program may reach is closed in the system.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
 use std::io;
 use std::iter;
 use std::mem;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use co_core::{Globs, IfThere as _, Refusal, pattern};
@@ -241,7 +242,7 @@ impl Closed {
 
     /// The first closed path that `line`, run in `folder`, reads or changes.
     pub fn named(&self, line: &str, folder: &Path, home: &Path) -> Option<Named> {
-        let disk = Disk::default();
+        let disk = Disk::beside(&self.0);
         let mut named = self.first(line, folder, home, &disk)?;
         named.mended = self.mended(line, &named, |line| self.first(line, folder, home, &disk));
         Some(named)
@@ -361,7 +362,7 @@ impl Rule {
         let path = self.spelled.strip_suffix(')')?.trim_end_matches("/**");
         let name = path.rsplit(['/', '(']).next()?;
         let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
-        (self.whole && !name.starts_with('-') && !name.is_empty() && name.chars().all(plain)).then_some(name)
+        (!name.starts_with('-') && !name.is_empty() && name.chars().all(plain)).then_some(name)
     }
 
     fn named(&self) -> Named {
@@ -370,6 +371,65 @@ impl Rule {
             rule: self.spelled.clone(),
             mended: None,
         }
+    }
+
+    /// The ends of the closed path below `folder` that a search through it reaches, in the settings' own letters. A star
+    /// of the rule's own stands in an end as the settings have it.
+    fn ends(&self, folder: &str, disk: &Disk) -> Vec<String> {
+        if self.whole {
+            let small = folder.to_lowercase();
+            let below = self.below(&small).filter(|below| !below.is_empty());
+            return below.map(|below| self.spelled_out(below)).into_iter().collect();
+        }
+        let folders = disk.filled(folder);
+        folders
+            .iter()
+            .filter_map(|folder| self.starred_end(folder, disk))
+            .collect()
+    }
+
+    /// The end below `folder`, which has no wildcard, of a rule with a star in its middle. Few of the folders that a `**`
+    /// leads into hold what is closed, so an end counts there only where it stands right in `folder`.
+    fn starred_end(&self, folder: &Path, disk: &Disk) -> Option<String> {
+        let own = self.path.to_string_lossy();
+        let own = own.split('/').filter(|part| !part.is_empty()).collect::<Vec<_>>();
+        let small = folder.to_string_lossy().to_lowercase();
+        // How many parts of the rule the folder has met, and whether a `**` was filled in for it.
+        let mut met = BTreeSet::from([(0, false)]);
+        for part in small.split('/').filter(|part| !part.is_empty()) {
+            let mut next = BTreeSet::new();
+            for (mut at, deep) in met {
+                while own.get(at) == Some(&"**") {
+                    next.insert((at, true));
+                    at += 1;
+                }
+                let holds = |own: &&str| Globs::try_from(vec![own.to_lowercase()]).is_ok_and(|own| own.holds(part));
+                if own.get(at).is_some_and(holds) {
+                    next.insert((at + 1, deep));
+                }
+            }
+            met = next;
+        }
+        met.into_iter().find_map(|(at, deep)| {
+            let mut rest = own.get(at..).filter(|rest| !rest.is_empty())?;
+            if deep {
+                while let ["**", after @ ..] = rest {
+                    rest = after;
+                }
+                let near = folder.join(rest.join("/"));
+                let found = disk.filled(&near.to_string_lossy());
+                found.iter().find(|path| !disk.lacks(path.to_path_buf()))?;
+            }
+            Some(rest.join("/"))
+        })
+    }
+
+    /// Whether the shell fills `path`, in small letters, in with a path that a rule with a star in its middle closes.
+    fn fills(&self, path: &str, spelled: &str, disk: &Disk) -> bool {
+        let fixed = path.split(WILDCARDS).next().unwrap_or_default();
+        let near = fixed.starts_with(&self.stem) || self.stem.starts_with(fixed);
+        let closed = |path: &PathBuf| self.paths.holds(&path.to_string_lossy().to_lowercase());
+        self.reads && !self.whole && near && disk.filled(spelled).iter().any(closed)
     }
 
     /// `below`, the end of the closed path, in the settings' own letters.
@@ -419,18 +479,74 @@ fn stands_for(part: &str, name: &str) -> bool {
     part == name || part.contains(WILDCARDS) && fills() && holds()
 }
 
+/// The most names that are read for one wildcard, so that a line is judged in time.
+const MOST_NAMES: usize = 20_000;
+
 /// What stands on the disk, each path asked for once.
 #[derive(Default)]
-struct Disk(RefCell<HashMap<PathBuf, bool>>);
+struct Disk {
+    lacks: RefCell<HashMap<PathBuf, bool>>,
+    filled: RefCell<HashMap<String, Rc<[PathBuf]>>>,
+    /// The folders closed with all that is in them, in small letters: no name in them is read.
+    shut: Vec<String>,
+}
 
 impl Disk {
+    fn beside(rules: &[Rule]) -> Disk {
+        let shut = rules.iter().filter(|rule| rule.reads && rule.whole && rule.folder);
+        Disk {
+            shut: shut.map(|rule| rule.stem.clone()).collect(),
+            ..Disk::default()
+        }
+    }
+
     /// Whether nothing stands at `path`; one that cannot be asked for counts as there.
     fn lacks(&self, path: PathBuf) -> bool {
-        let mut asked = self.0.borrow_mut();
+        let mut asked = self.lacks.borrow_mut();
         *asked.entry(path).or_insert_with_key(|path| {
             let found = fs::symlink_metadata(path);
             found.is_err_and(|e| matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory))
         })
+    }
+
+    /// The paths that a shell fills `path` in with, and `path` itself where it has no wildcard. A `**` stands for one
+    /// folder, as in a shell that gives it no meaning of its own.
+    fn filled(&self, path: &str) -> Rc<[PathBuf]> {
+        if !path.contains(WILDCARDS) {
+            return Rc::from([PathBuf::from(path)]);
+        }
+        let mut asked = self.filled.borrow_mut();
+        if let Some(paths) = asked.get(path) {
+            return Rc::clone(paths);
+        }
+        let mut paths = vec![PathBuf::from("/")];
+        for part in path.split('/').filter(|part| !part.is_empty()) {
+            if !part.contains(WILDCARDS) {
+                paths.iter_mut().for_each(|path| path.push(part));
+                continue;
+            }
+            let Ok(globs) = Globs::try_from(vec![part.to_owned()]) else {
+                return Rc::from([]);
+            };
+            let open = |folder: &&PathBuf| {
+                let folder = folder.to_string_lossy().to_lowercase();
+                !self.shut.iter().any(|shut| Path::new(&folder).starts_with(shut))
+            };
+            // A folder that does not read gives the shell no names either.
+            let names = |folder: &PathBuf| fs::read_dir(folder).into_iter().flatten().flatten();
+            let fits = |name: &str| (!name.starts_with('.') || part.starts_with('.')) && globs.holds(name);
+            paths = paths
+                .iter()
+                .filter(open)
+                .flat_map(names)
+                .take(MOST_NAMES)
+                .filter(|file| file.file_name().to_str().is_some_and(fits))
+                .map(|file| file.path())
+                .collect();
+        }
+        let paths = Rc::<[PathBuf]>::from(paths);
+        asked.insert(path.to_owned(), Rc::clone(&paths));
+        paths
     }
 }
 
@@ -733,11 +849,11 @@ impl Look<'_> {
             let path = if spelled == EVERY_FOLDER { "/" } else { start(&spelled) };
             let folder = at(self.home, &self.folder, path);
             let folder = folder.to_string_lossy();
-            let small = folder.to_lowercase();
-            let mut rules = self.closed.0.iter().filter(|rule| rule.reads && rule.whole);
+            let mut rules = self.closed.0.iter().filter(|rule| rule.reads);
             let rule = rules.find(|rule| {
-                let below = rule.below(&small).filter(|below| !below.is_empty());
-                let name = rule.stem.rsplit('/').next().unwrap_or_default();
+                let ends = rule.ends(&folder, self.disk);
+                let name = rule.path.file_name().unwrap_or_default();
+                let name = name.to_string_lossy().to_lowercase();
                 let names = &search.names;
                 let kept = match rule.folder {
                     true => {
@@ -745,16 +861,22 @@ impl Look<'_> {
                             |name: &String| !name.contains(WILDCARDS) && !self.disk.lacks(rule.path.join(name));
                         !search.by_name || names.iter().any(stands)
                     }
-                    false => names.is_empty() || names.iter().any(|kept| stands_for(&kept.to_lowercase(), name)),
+                    false => {
+                        names.is_empty()
+                            || names.iter().map(|kept| kept.to_lowercase()).any(|kept| {
+                                // Either may have a wildcard.
+                                stands_for(&kept, &name) || !rule.whole && stands_for(&name, &kept)
+                            })
+                    }
                 };
-                kept && below.is_some_and(|below| {
-                    let (written, searched) = search.written(&spelled, &folder, &run_in, &rule.spelled_out(below));
+                kept && ends.iter().any(|end| {
+                    let (written, searched) = search.written(&spelled, &folder, &run_in, end);
                     let first = search
                         .left
                         .iter()
                         .find(|left| left.holds(&written, searched, rule.folder));
                     first.is_none_or(|first| first.taken)
-                        && (search.hidden || !is_hidden(below))
+                        && (search.hidden || !is_hidden(end))
                         && !self.leads_nowhere(rule, &spelled)
                 })
             })?;
@@ -922,13 +1044,18 @@ impl Look<'_> {
         if path == EVERY_FOLDER {
             return None;
         }
-        let whole = at(self.home, &self.folder, path);
-        let whole = whole.to_string_lossy().to_lowercase();
+        let spelled = at(self.home, &self.folder, path);
+        let spelled = spelled.to_string_lossy();
+        let whole = spelled.to_lowercase();
         let mut rules = self.closed.0.iter().filter(|rule| rule.reads || changes);
         let wild = whole.contains(WILDCARDS);
         let rule = rules.find(|rule| {
             let closed = whole.starts_with(&rule.stem) && rule.paths.holds(&whole);
-            closed || wild && !self.lists && rule.whole && rule.below(&whole) == Some("") && !spared(rule)
+            let filled = || match rule.whole {
+                true => rule.below(&whole) == Some("") && !spared(rule),
+                false => rule.fills(&whole, &spelled, self.disk),
+            };
+            closed || wild && !self.lists && filled()
         })?;
         Some(Named {
             path: path.to_owned(),

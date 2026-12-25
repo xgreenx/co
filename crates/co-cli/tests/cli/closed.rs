@@ -938,6 +938,70 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
     Ok(())
 }
 
+/// Breaks: leave the rules with a star in their middle out of the searches, or out of the paths that a wildcard of the
+/// line fills in; or refuse each search below a folder whose `**` may hold a closed name anywhere.
+#[test]
+fn a_rule_with_a_star_holds_for_searches_and_copies_too() -> Outcome {
+    let desk = Desk::open(
+        r#"{"permissions":{"deny":["Read(~/work/**/.seal)","Read(~/.press/*.json)","Read(~/work/lab/**/*.wax)"]}}"#,
+    )?;
+    let home = desk.home.path();
+    for folder in ["work/closed/src", "work/open/src", "work/lab/a", "work/lab/b", ".press"] {
+        fs::create_dir_all(home.join(folder))?;
+    }
+    for file in [
+        "work/closed/.seal",
+        "work/open/src/a.rs",
+        "work/lab/a/red.wax",
+        "work/lab/b/a.rs",
+        ".press/one.json",
+    ] {
+        fs::write(home.join(file), "made up")?;
+    }
+    for line in [
+        "grep -r key ~/work",
+        "grep -r key ~/work/closed",
+        "grep -rn key ~/work/*",
+        "cd ~/work/closed && grep -r key .",
+        "rg --hidden key ~/work/closed",
+        "cp -R ~/work/closed /tmp/there",
+        "tar czf /tmp/a.tgz -C ~/work closed",
+        "find ~/work/closed -type f -exec cat {} +",
+        "cat ~/work/closed/.s*",
+        "cat ~/work/*/.seal",
+        "grep -r key ~/.press",
+        "grep -r key --include='*.json' ~/.press",
+        "cp -R ~/.press /tmp/there",
+        "cat ~/.press/*",
+        "cat ~/.press/on?.json",
+        "grep -r key ~/work/lab/a",
+        "cat ~/work/lab/a/*",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "grep -r key ~/work/open",
+        "grep -rn key ~/work/closed/src",
+        "grep -r --exclude=.seal key ~/work/closed",
+        "grep -r --include='*.rs' key ~/work",
+        "rg key ~/work/closed",
+        "cp -R ~/work/open /tmp/there",
+        "cat ~/work/open/src/*",
+        "cat ~/work/closed/*",
+        "grep -r key ~/work/lab/b",
+        "cat ~/work/lab/b/*",
+        "grep -r key --include='*.txt' ~/.press",
+        "ls ~/.press/*",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    let line = "grep -r key ~/work/closed";
+    let why = desk.answer(line)?.and_then(|answer| answer.permission_decision_reason);
+    let mended = "grep --exclude=.seal -r key ~/work/closed";
+    assert!(why.as_ref().is_some_and(|why| why.contains(mended)), "{why:?}");
+    Ok(())
+}
+
 /// Break: judge a line while the switch is off.
 #[test]
 fn nothing_is_refused_while_the_switch_is_off() -> Outcome {
