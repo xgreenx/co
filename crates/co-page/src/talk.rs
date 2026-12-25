@@ -294,7 +294,7 @@ impl<S> TaskTalk<S> {
             // The lines are found under the mailroom's lock and read off the disk without it.
             let (_, answers) = self.room.read(|mailroom| mailroom.word_lines(word.id));
             for line in answers {
-                let message = line.message().map_err(|error| Self::unread(word, &error))?;
+                let message = Box::new(line.message().map_err(|error| Self::unread(word, &error))?);
                 let place = Place::logged(message.at, Number::Message(message.id));
                 pieces.entry(place).or_insert(Piece::Answer { to: word, message });
             }

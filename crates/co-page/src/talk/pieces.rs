@@ -31,7 +31,7 @@ pub(crate) enum Piece<'p> {
         recorded: Vec<Recorded<'p>>,
     },
     /// An answer to a word.
-    Answer { to: &'p Said, message: Sent },
+    Answer { to: &'p Said, message: Box<Sent> },
 }
 
 impl<'p> Piece<'p> {
