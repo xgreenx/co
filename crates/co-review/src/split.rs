@@ -82,15 +82,20 @@ impl fmt::Display for Asks {
     }
 }
 
-/// How a task's plan was split last.
-pub trait LastSplit {
-    /// The newest line on it; none where no write needed the answer.
-    fn last_split(&self) -> Option<&PlanSplit>;
+/// How a task's plan was split.
+pub trait Splits {
+    /// The lines on it, the newest first.
+    fn splits(&self) -> impl Iterator<Item = &PlanSplit>;
+
+    /// The newest one; none where no write needed the answer.
+    fn last_split(&self) -> Option<&PlanSplit> {
+        self.splits().next()
+    }
 }
 
-impl LastSplit for Task {
-    fn last_split(&self) -> Option<&PlanSplit> {
-        self.events.iter().rev().find_map(|event| match &event.body {
+impl Splits for Task {
+    fn splits(&self) -> impl Iterator<Item = &PlanSplit> {
+        self.events.iter().rev().filter_map(|event| match &event.body {
             Body::PlanSplit(split) => Some(&**split),
             _ => None,
         })
@@ -112,14 +117,14 @@ impl Rewrite<'_> {
     /// The line on the split that this rewrite, which makes `text` of the plan `held`, writes to the log of `task`; none
     /// for a write that needs no answer and gives none.
     pub(crate) fn split_line(&self, task: &Task, held: &str, text: &str) -> Result<Option<PlanSplit>, Unanswered> {
-        let last = task.last_split();
-        let anew = Plan::from(text).split_since(&Plan::from(held));
-        let mut rows: Vec<String> = anew.iter().map(|row| row.id().to_owned()).collect();
-        if let Some(owed) = last.filter(|last| last.answer.is_none()) {
-            let new: Vec<String> = owed.rows.iter().filter(|id| !rows.contains(id)).cloned().collect();
-            rows.extend(new);
-        }
-        let said = last.and_then(|last| last.answer.as_deref());
+        let plan = Plan::from(text);
+        let anew = plan.split_since(&Plan::from(held));
+        let owed = task.last_split().filter(|last| last.answer.is_none());
+        let owed = owed.map_or(&[][..], |last| &last.rows);
+        let mut rows = plan.open_rows();
+        rows.retain(|row| anew.contains(row) || owed.iter().any(|id| id == row.id()));
+        let rows: Vec<String> = rows.iter().map(|row| row.id().to_owned()).collect();
+        let said = task.splits().find_map(|split| split.answer.as_deref());
         let why = match self.split {
             SplitAnswer::Given(answer) if answer.trim().is_empty() => "the answer on the split is empty",
             SplitAnswer::Given(answer) if said == Some(answer.trim()) => {

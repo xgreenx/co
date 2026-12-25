@@ -14,7 +14,7 @@ use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::{QueueCheck, Stop};
 use co_review::company::{Merges, NewTask, Pin};
 use co_review::decided::Holdings as _;
-use co_review::split::LastSplit as _;
+use co_review::split::Splits as _;
 use co_store::board::{BoardRoute, Form};
 use co_store::origin::Origin;
 use co_store::page::Page;
@@ -224,7 +224,9 @@ impl ShowArgs {
         let split = match task.last_split() {
             Some(last) => {
                 let plan = store.text(id, TaskFile::Plan).map_err(|e| refused(&e))?;
-                let split = company.looking()?.split_of(&self.id, &plan).map_err(|e| refused(&e))?;
+                let split = company.looking()?.split_of(&self.id, &plan);
+                let split = split.inspect_err(|error| tracing::warn!(%error, "co task show: the counts of its split"));
+                let split = split.map_or("- its counts were not read\n".to_owned(), |split| split.to_string());
                 let answer = last
                     .answer
                     .as_deref()

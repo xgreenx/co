@@ -235,3 +235,46 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
     );
     Ok(())
 }
+
+/// Breaks: refuse the owner's words for want of an answer; ask of the plan's next write nothing, or go on asking of rows
+/// that closed; or take the words of the answer before the owner's for a new one.
+#[test]
+fn rows_that_a_decision_opened_are_answered_for_at_the_plan_s_next_write() -> Outcome {
+    let desk = Desk::open()?.asking_split();
+    let id = desk.task.parse()?;
+    let held = plan("Files");
+    let answer = SplitAnswer::Given("Cart alone.");
+    let plans = |held: &str, text: &str, split: SplitAnswer<'_>| {
+        desk.co("team-lead").plan(&Rewrite {
+            split,
+            ..desk.rewrite(HandFile::Plan, text, Some(held))
+        })
+    };
+    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    desk.co("team-lead").plan(&Rewrite {
+        split: answer,
+        ..desk.rewrite(HandFile::Plan, &held, None)
+    })?;
+    let new: NewFeatures = new_features(&desk.task).parse()?;
+
+    let written = desk.co("team-lead").plan_features(&id, &new, SplitAnswer::Owed)?;
+
+    let opened = written.last().ok_or("the plan")?;
+    assert_eq!(opened.owes, ["Find"]);
+    let held = &opened.after;
+    let words = held.replace("words are found", "each word is found");
+    for (split, why) in [
+        (SplitAnswer::Missing, "nothing is written yet."),
+        (answer, "the answer on the split repeats the last one"),
+    ] {
+        let refused = plans(held, &words, split).refused();
+        assert!(refused.starts_with(why) && refused.contains("anew: Find."), "{refused}");
+    }
+    let line = held
+        .lines()
+        .find(|line| line.contains("words are found"))
+        .ok_or("the row")?;
+    let closed = held.replace(line, &line.replace("| open |", "| dropped |"));
+    assert!(plans(held, &closed, SplitAnswer::Missing)?.owes.is_empty());
+    Ok(())
+}

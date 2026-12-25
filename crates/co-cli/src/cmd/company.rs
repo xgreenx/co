@@ -2050,10 +2050,15 @@ impl Post<'_, '_> {
             .print(astray.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
         self.brief_changed(co, id, planned)?;
         if !planned.owes.is_empty() {
-            let asks = co.asks_split(id, &planned.owes, &planned.after)?;
-            self.out.print(format_args!(
-                "The rows stand, and the next write of the plan answers:\n{asks}\n"
-            ))?;
+            let asks = co.asks_split(id, &planned.owes, &planned.after);
+            let printed = asks.map_err(Refusal::from).and_then(|asks| {
+                let told = format_args!("The rows stand, and the next write of the plan answers:\n{asks}\n");
+                self.out.print(told)
+            });
+            Post::landed(
+                printed,
+                format!("the question on the split of {id}, which its next write answers,"),
+            );
         }
         Ok(())
     }

@@ -386,6 +386,12 @@ impl Desk {
         self
     }
 
+    /// The same desk where a write that splits a plan anew says why no other split is faster.
+    pub(crate) fn asking_split(mut self) -> Desk {
+        self.config.routing.asks_split = true;
+        self
+    }
+
     /// The same desk where a row that names a member who has not begun it is open to the others of its role.
     pub(crate) fn sharing(mut self) -> Desk {
         self.config.routing.named_rows_free = Some(Timestamp::UNIX_EPOCH.into());
