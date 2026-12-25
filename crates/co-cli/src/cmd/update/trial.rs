@@ -194,6 +194,14 @@ impl Place {
         )
         .and_then(|()| fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)))
         .map_err(|e| Refusal::new(format!("{}: {e}", gh.display())))?;
+        // macOS checks a new program at its first start. On a busy machine that can take longer than co waits for gh.
+        let first = [
+            gh.display().to_string(),
+            "api".to_owned(),
+            "repos/trial/trial".to_owned(),
+        ];
+        let first = Command::new(first, CALL).cwd(&self.folder).env(self.env().real());
+        System::default().run(&first).and_then(Done::checked)?;
         Ok(base)
     }
 
