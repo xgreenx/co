@@ -1,11 +1,13 @@
 //! Docker's own disk. What is deleted in it stays taken from the machine until Docker gives the space back.
 
+use std::fmt;
+use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::RunError;
 use serde::{Deserialize, Serialize};
 
-use crate::containers::Docker;
+use crate::containers::{Docker, DockerError, LOOK};
 
 /// How long the giving back may take where nothing waits on it.
 pub const UNHURRIED: Duration = Duration::from_secs(600);
@@ -56,7 +58,78 @@ pub enum TrimError {
     Unread(String),
 }
 
+/// What Docker keeps of one type.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Kept {
+    /// The type, as Docker names it: `Images`, `Containers`, `Local Volumes`, `Build Cache`.
+    #[serde(rename = "Type")]
+    pub kind: String,
+    /// How much it is.
+    pub size: Size,
+}
+
+/// A size as Docker counts it, in GB of 10^9 bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Size(pub f64);
+
+/// Text that is no size of Docker's.
+#[derive(Debug, thiserror::Error)]
+#[error("{0:?} is no size as Docker writes it")]
+pub struct NoSize(String);
+
+impl FromStr for Size {
+    type Err = NoSize;
+
+    /// The size Docker writes, such as `9.253MB`.
+    fn from_str(text: &str) -> Result<Size, NoSize> {
+        let no_size = || NoSize(text.to_owned());
+        let unit = text.find(|sign: char| sign.is_ascii_alphabetic()).ok_or_else(no_size)?;
+        let (number, unit) = text.split_at(unit);
+        let gb = match unit {
+            "B" => 1e-9,
+            "kB" => 1e-6,
+            "MB" => 1e-3,
+            "GB" => 1.0,
+            "TB" => 1e3,
+            _ => return Err(no_size()),
+        };
+        number
+            .parse()
+            .map(|number: f64| Size(number * gb))
+            .map_err(|_| no_size())
+    }
+}
+
+impl TryFrom<String> for Size {
+    type Error = NoSize;
+
+    fn try_from(text: String) -> Result<Size, NoSize> {
+        text.parse()
+    }
+}
+
+impl fmt::Display for Size {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:.1}", self.0)
+    }
+}
+
 impl Docker<'_> {
+    /// What it keeps, by type; none while Docker is off. A layer that an image and the build cache share counts in both,
+    /// and the containers' logs in neither.
+    pub fn kept(&self) -> Result<Option<Vec<Kept>>, DockerError> {
+        let printed = match self.call(["system", "df", "--format", "{{json .}}"], LOOK) {
+            Ok(done) => done.stdout,
+            // A Docker that answers nothing else is off; one that does has a fault to tell.
+            Err(_) if self.kernel().is_err() => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let kept = serde_json::Deserializer::from_slice(&printed).into_iter();
+        Ok(Some(kept.collect::<Result<_, _>>()?))
+    }
+
     /// Gives the machine the space that Docker no longer uses, given up on after `within`, and answers how many bytes
     /// that was.
     pub fn give_back(&self, within: Duration) -> Result<u64, TrimError> {

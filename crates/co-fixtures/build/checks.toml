@@ -3,8 +3,18 @@
 # up to 4,000 characters, goes to `to` as one notice, as `co msg send` addresses it; one that prints nothing sends
 # nothing. One that fails or takes over two minutes is written to the daemon's log and tried again after five.
 #
+# In place of `run` a row may hold one check of co's own, with every figure it asks for:
+# - `docker_disk = { gb = 59.8, percent = 80 }` tells once that what Docker keeps is over `percent` of a disk that takes
+#   `gb` GB of 10^9 bytes, and again only after it was under it. While Docker is off it tells nothing.
+#
 # [[check]]
 # name = "backups"
 # run = "backups"
 # every = "1d"
+# to = "manager"
+#
+# [[check]]
+# name = "docker-disk"
+# docker_disk = { gb = 59.8, percent = 80 }
+# every = "10m"
 # to = "manager"
