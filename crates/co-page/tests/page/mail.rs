@@ -132,8 +132,8 @@ fn a_question_waits_until_it_ends_read_or_not() {
     assert_eq!(desk.mail(), unread(0, true));
     let later = AwaitedLater {
         n: 1,
-        at: "2027-02-01T00:00:00Z".parse().expect("a moment"),
-        until: Some("2027-02-02T00:00:00Z".parse().expect("a moment")),
+        at: "2027-02-01T00:00:00+00:00".parse().expect("a moment"),
+        until: Some("2027-02-02T00:00:00+00:00".parse().expect("a moment")),
         word: "W-0001".parse().expect("a word's number"),
     };
     let put_off = desk.said.mail.room.add(vec![Record::AwaitedLater(later)]);
