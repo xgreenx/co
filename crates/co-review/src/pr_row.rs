@@ -161,7 +161,7 @@ impl Company<'_> {
     }
 
     /// Records which row of `task_id`'s plan `pr`, linked by this session's member, is for: `named`, with those
-    /// beside it that are recorded already and in place of any other; or else the ones recorded before, or the member's
+    /// beside it that the request was last for and in place of any other; or else the ones recorded before, or the member's
     /// only open row there. A standing member takes the row with it where nobody has begun it. What is recorded already is
     /// written no second time. Refused where the member's link does not stand, and where the owner's stop holds a row that
     /// the request would be for no more.
@@ -232,6 +232,8 @@ impl Company<'_> {
             let mut rows = held.to_vec();
             let named = |one: &String| *one == row || beside.contains(one);
             if !rows.contains(&row) || !rows.iter().all(named) {
+                // Of a request that another member linked before, the rows named beside this one stay in the same write.
+                rows = task.last_rows.get(pr).cloned().unwrap_or_default();
                 rows.retain(|one| *one != row && beside.contains(one));
                 let named = PrRow {
                     url: pr.clone(),
