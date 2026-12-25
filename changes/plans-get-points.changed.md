@@ -1,1 +1,1 @@
-- **`co plans-after` also gives each table of rows an empty column `points`,** behind `after`.
+- **`co plans-after` also gives each table of rows two empty columns,** `points` and `feature`, behind `after`.

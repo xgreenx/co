@@ -1,5 +1,5 @@
-//! Every open task's plan given the columns `after` and `points` at once: `after` filled from what the rows said of
-//! their order, with the cells their leads gave by hand, `points` empty.
+//! Every open task's plan given the columns `after`, `points` and `feature` at once: `after` filled from what the
+//! rows said of their order, with the cells their leads gave by hand, the other two empty.
 
 use std::cell::RefCell;
 
@@ -51,10 +51,10 @@ pub enum Left {
 }
 
 impl Company<'_> {
-    /// Gives each open task's plan the columns `after` and `points`, as [`Plan::ordered`] makes it from the plan as it stands, with
-    /// the rows of `given`; with `write`, all of them in one write under the store lock, so no plan moves between its
-    /// read and its write; else nothing is written. A plan whose rows given by hand [`Plan::typed`] refuses, as it
-    /// refuses a hand write, is left as it stands. For the manager and the team leads.
+    /// Gives each open task's plan the columns `after`, `points` and `feature`, as [`Plan::ordered`] makes it from the
+    /// plan as it stands, with the rows of `given`; with `write`, all of them in one write under the store lock, so no
+    /// plan moves between its read and its write; else nothing is written. A plan whose rows given by hand
+    /// [`Plan::typed`] refuses, as it refuses a hand write, is left as it stands. For the manager and the team leads.
     pub fn order(&self, given: &[Given], write: bool) -> Result<Orders, CompanyError> {
         let staff = self.staff()?;
         let member = self.standing(&staff)?;

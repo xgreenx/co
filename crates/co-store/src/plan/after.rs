@@ -1,6 +1,6 @@
 //! The column `after` given to a plan written before it had one: each row's cell holds what its other cells order it
 //! after, as `co` read them until then, with what `co` can watch that its old order or its state names; and its state
-//! reads as `co` reads a state. A table that has `after` gets the empty column `points` behind it.
+//! reads as `co` reads a state. A table that has `after` gets the empty columns `points` and `feature` behind it.
 
 use std::ops::Deref;
 
@@ -8,7 +8,7 @@ use jiff::civil::Date;
 use serde::Deserialize;
 
 use super::typed::{NOTHING, OPEN, WAITING, retyped, waits};
-use super::{NEEDS, Need, Outside, POINTS, Plan, RowState, What, pipes};
+use super::{FEATURE, NEEDS, Need, Outside, POINTS, Plan, RowState, What, pipes};
 
 /// States that hold a row without saying for what: its lead says it.
 const UNSAID: [&str; 3] = ["waiting", "waits", "held"];
@@ -144,11 +144,11 @@ pub struct Ordered {
 
 impl Plan {
     /// The text with the column `after`, ahead of `state`, in each table of rows that lacks it, and an empty `points`
-    /// behind each `after`, with what each row given `after` became; none where every such table has both. A row that has not ended has its state read as a hand write's
-    /// is, but where its state names what `co` can watch, which goes to `after` and opens it, and `waiting` or `waits`:
-    /// open with something named, else held, since nothing would end that wait. A day counts from `today` on. A row of
-    /// `given` has its cells as given on the open row of its word, what its `after` names waited for; one the plan has
-    /// no open row for, or two, refuses it all.
+    /// and `feature` behind each `after`, with what each row given `after` became; none where every such table has all
+    /// three. A row that has not ended has its state read as a hand write's is, but where its state names what `co` can
+    /// watch, which goes to `after` and opens it, and `waiting` or `waits`: open with something named, else held, since
+    /// nothing would end that wait. A day counts from `today` on. A row of `given` has its cells as given on the open
+    /// row of its word, what its `after` names waited for; one the plan has no open row for, or two, refuses it all.
     pub fn ordered(&self, today: Date, given: &[Given]) -> Result<Option<(String, Vec<Ordered>)>, Ungiven> {
         let rows = self.rows();
         let outside = Outside::default();
@@ -255,19 +255,28 @@ impl Plan {
         Ok((text != self.text).then_some((text, found)))
     }
 
-    /// The text with an empty column `points` behind `after` in each table of rows that has `after` alone.
+    /// The text with the empty columns `points` and `feature`, in that order, behind `after` in each table of rows that
+    /// has `after`; one that has either gets the other alone.
     fn pointed(&self) -> String {
         let mut lines: Vec<String> = self.text.split_inclusive('\n').map(str::to_owned).collect();
         for table in &self.tables {
             let column = |heading: &str| table.header.iter().position(|name| name == heading);
-            let (Some(_), Some(after), None) = (column("owner"), column(NEEDS), column(POINTS)) else {
+            let (Some(_), Some(after)) = (column("owner"), column(NEEDS)) else {
                 continue;
             };
-            let mut put = |line: usize, piece: &str| put(&mut lines[line], |line| inserted(line, after + 1, piece));
-            put(table.rule - 1, &format!(" {POINTS} "));
-            put(table.rule, "---");
-            for (line, _) in &table.body {
-                put(*line, "  ");
+            let mut last = after;
+            for heading in [POINTS, FEATURE] {
+                if let Some(there) = column(heading) {
+                    last = there;
+                    continue;
+                }
+                last += 1;
+                let mut put = |line: usize, piece: &str| put(&mut lines[line], |line| inserted(line, last, piece));
+                put(table.rule - 1, &format!(" {heading} "));
+                put(table.rule, "---");
+                for (line, _) in &table.body {
+                    put(*line, "  ");
+                }
             }
         }
         lines.concat()
