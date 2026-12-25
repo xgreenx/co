@@ -2,15 +2,14 @@
 
 use std::sync::Arc;
 
-use co_core::config::Limit;
-use co_core::{Body, Decision, MemberName, Never, PrState, RollupState, StaffLimits};
+use co_core::{Body, Decision, Limit, MemberName, Never, PrState, StaffLimits};
 use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, linked, session, verdict_of};
-use co_github::{Known, MergeMethods, MergeState, MergeStatus};
+use co_github::{Known, MergeMethods, MergeState, MergeStatus, RollupState};
 use co_messages::members::KeptStaff;
 use co_watch::authorless::Authorless;
-use co_watch::duty::{Duty as _, Passed};
+use co_watch::duty::Passed;
 
 use crate::duties::Desk;
 

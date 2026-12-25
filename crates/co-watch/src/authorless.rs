@@ -9,7 +9,7 @@ use std::time::Duration;
 use co_core::{Decision, MANAGER, PrState, PullRequestRef, Refusal, StaffLimits};
 use co_github::github::GitHub;
 use co_github::{Carry, CarryError, Ci, GitHubError, Known, MergeState, MergeStatus, ReviewDecision};
-use co_messages::members::{KeptStaff, Staff as _};
+use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::WatcherSends;
 use co_store::index::Index;
