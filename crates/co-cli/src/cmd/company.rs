@@ -761,8 +761,8 @@ impl fmt::Display for BeforeCode<'_> {
         if let Some(left) = task.row_lefts.get(self.row.id()) {
             self.left(f, left)?;
         }
-        let requests = task.pr_rows.iter().filter(|(_, row)| *row == self.row.id());
-        for (request, _) in requests.filter(|(request, _)| !task.settled.contains_key(*request)) {
+        let requests = task.unsettled_links().map(|(request, _)| request);
+        for request in requests.filter(|request| task.rows_of(request).iter().any(|row| row == self.row.id())) {
             writeln!(f, "Open request: {request}")?;
         }
         for question in self.questions {
@@ -1020,9 +1020,10 @@ pub enum PrArgs {
         /// The checkout's branch, empty when detached; goes with --head.
         #[arg(long, requires = "head")]
         branch: Option<String>,
-        /// The row of the task's plan it is for; your only open row there without it. The link takes it for you.
+        /// The row of the task's plan it is for, once for each of several, in place of those named before; your only open
+        /// row there without it. The link takes it for you.
         #[arg(long)]
-        row: Option<String>,
+        row: Vec<String>,
         /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
         #[arg(long)]
         answers: Option<BodyFile>,
@@ -1388,12 +1389,13 @@ impl PrArgs {
                     .transpose()
                     .map_err(|e| Refusal::new(format!("--answers {e}")))?;
                 let co = &mut acting()?;
-                let row = row.map(|row| co.open_row(&id, &row)).transpose()?;
+                let open = row.iter().map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
+                let rows = open.collect::<Result<Vec<OpenRow>, Refusal>>()?;
                 let linking = co.may_link(id.as_str(), &url)?;
                 if linking == Linking::Again {
                     post.out
                         .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
-                    post.row_of(co, &id, &url, row)?;
+                    post.rows_of(co, &id, &url, rows)?;
                     if answers.is_some() || co.asks_authors()? {
                         let sha = github.pull_request(Some(&url.to_string()), None, cwd)?.head_sha;
                         let at = AskedAt {
@@ -1440,7 +1442,7 @@ impl PrArgs {
                     let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
                     post.routed(task, &url, linker)?;
                 }
-                post.row_of(co, &id, &url, row)?;
+                post.rows_of(co, &id, &url, rows)?;
                 let author = co.session.id.clone();
                 post.last_row(co, &id, &author, &[]);
                 if let Linking::Corrects(before) = linking {
@@ -1872,6 +1874,22 @@ impl Post<'_, '_> {
             (false, true) => self.tell(member, text, Kind::Notice),
             (false, false) => self.tell(member, text, Kind::Offer),
         }
+    }
+
+    /// Records which rows of `task`'s plan `pr` is for, each of `named` or the linker's only open one, and says them.
+    fn rows_of(
+        &mut self,
+        co: &mut Company<'_>,
+        task: &TaskId,
+        pr: &PullRequestRef,
+        named: Vec<OpenRow>,
+    ) -> Result<(), Refusal> {
+        if named.is_empty() {
+            return self.row_of(co, task, pr, None);
+        }
+        named
+            .into_iter()
+            .try_for_each(|row| self.row_of(co, task, pr, Some(row)))
     }
 
     /// Records which row of `task`'s plan `pr` is for, `named` or the linker's only open one, and says it, or asks for it.

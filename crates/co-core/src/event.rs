@@ -475,9 +475,21 @@ pub struct PrLinked {
     pub author: String,
 }
 
-/// The plan row a linked PR is for.
+/// The plan rows a linked PR is for, in place of those named before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrRow {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The row's id.
+    pub row: String,
+    /// The ids of its other rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<String>,
+}
+
+/// A plan row that leaves a linked PR, which goes on for its other rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrRowLeft {
     /// The PR's link.
     pub url: PullRequestRef,
     /// The row's id.
@@ -915,25 +927,15 @@ struct Head {
 /// What a line is on and the commits it names, as their texts.
 #[derive(Deserialize)]
 struct Named {
-    #[serde(default)]
     url: Option<String>,
-    #[serde(default)]
     until: Option<String>,
-    #[serde(default)]
     subject: Option<String>,
-    #[serde(default)]
     sha: Option<String>,
-    #[serde(default)]
     base_sha: Option<String>,
-    #[serde(default)]
     since_base: Option<String>,
-    #[serde(default)]
     since: Option<String>,
-    #[serde(default)]
     commit: Option<String>,
-    #[serde(default)]
     head: Option<String>,
-    #[serde(default)]
     release: Option<String>,
 }
 
@@ -948,7 +950,9 @@ impl Named {
             text.as_ref().is_some_and(|text| !text.is_empty()) && names_no::<Sha>(text)
         }
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
-            "pr" | "pr-row" | "outside" | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
+            "pr" | "pr-row" | "pr-row-left" | "outside" | "settled" | "tagged" | "untagged" => {
+                names_no::<PullRequestRef>(&named.url)
+            }
             "held" => names_no::<PullRequestRef>(&named.url) || names_no::<PullRequestRef>(&named.until),
             "published" => names_no::<ReleaseRef>(&named.release),
             "act-granted" => names_no::<PullRequestRef>(&named.subject),
@@ -1035,6 +1039,7 @@ bodies! {
     Learned => "learned",
     PrLinked => "pr",
     PrRow => "pr-row",
+    PrRowLeft => "pr-row-left",
     PrOutside => "outside",
     PrSettled => "settled",
     Published => "published",

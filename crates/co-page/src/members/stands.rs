@@ -190,10 +190,14 @@ impl Reasons {
         let mut turns = task.turns(&mut carry);
         for (pr, by) in task.unsettled_links() {
             let Some(name) = reader.member(by) else { continue };
-            let row = task.pr_rows.get(pr).map(String::as_str);
+            let rows = task.rows_of(pr);
             let shown = |what, since, whom| {
                 let link = pr.to_string();
-                reader.wait(task, row, &[&link], Wait::of(what, since, whom))
+                let mut texts = vec![link.as_str()];
+                texts.extend(rows.iter().map(String::as_str));
+                // A request for several rows waits at its first one.
+                let row = rows.first().map(String::as_str);
+                reader.wait(task, row, &texts, Wait::of(what, since, whom))
             };
             if let Some(since) = tests.checking(pr) {
                 let wait = shown(WaitsFor::Run, since, Vec::new());

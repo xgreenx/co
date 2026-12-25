@@ -196,6 +196,7 @@ fn a_free_row_with_an_open_request_is_offered_and_taken() -> Outcome {
         PrRow {
             url,
             row: "Oven".into(),
+            beside: Vec::new(),
         },
     )?;
     let free = format!("Free for you, the one to take first at the top:\n- `co take {task} Oven`: Bake it");

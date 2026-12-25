@@ -10,11 +10,11 @@ use co_store::{OwnerCell, Plan, Row, Waits};
 use crate::company::{Company, CompanyError};
 use crate::take::Taking;
 
-/// The row a pull request is for, as far as the plan tells it.
+/// The rows a pull request is for, as far as the plan tells it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowOfPr {
-    /// This row, which the task's log holds.
-    Named(String),
+    /// These rows, which the task's log holds.
+    Named(Vec<String>),
     /// This row, which the link took for the member who linked it, and the task after it.
     Taken(Box<(Task, Row)>),
     /// This row, which the log holds and the link could not take for the member, and why.
@@ -27,7 +27,21 @@ pub enum RowOfPr {
 
 /// An open row of a task's plan, which [`Company::open_row`] found there.
 #[derive(Clone, Debug)]
-pub struct OpenRow(String);
+pub struct OpenRow {
+    id: String,
+    beside: Vec<String>,
+}
+
+impl OpenRow {
+    /// This row, and `rows`, which the request is for too.
+    #[must_use]
+    pub fn beside(self, rows: &[String]) -> OpenRow {
+        OpenRow {
+            beside: rows.to_vec(),
+            ..self
+        }
+    }
+}
 
 /// Who began a row that a link names.
 #[derive(Clone, Debug)]
@@ -53,10 +67,10 @@ impl Begun {
         }
     }
 
-    /// What the link says of the row `id`.
-    fn row(self, id: String) -> RowOfPr {
+    /// What the link says of the row `id`, one of `rows`, all that the request is for.
+    fn row(self, id: String, rows: Vec<String>) -> RowOfPr {
         match self {
-            Begun::Before => RowOfPr::Named(id),
+            Begun::Before => RowOfPr::Named(rows),
             Begun::Now(taken) => RowOfPr::Taken(taken),
             Begun::Refused(why) => RowOfPr::Untaken(id, why),
         }
@@ -78,8 +92,24 @@ impl fmt::Display for RowLine<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let RowLine { task, pr, row } = self;
         match row {
-            RowOfPr::Named(row) => writeln!(f, "{pr} is for row {row}."),
-            RowOfPr::Taken(taken) => writeln!(f, "{pr} is for row {}, which is yours now.", taken.1.id()),
+            RowOfPr::Named(rows) => match rows.as_slice() {
+                [row] => writeln!(f, "{pr} is for row {row}."),
+                rows => writeln!(f, "{pr} is for rows {}.", rows.join(", ")),
+            },
+            RowOfPr::Taken(taken) => {
+                let (after, row) = (&taken.0, taken.1.id());
+                writeln!(f, "{pr} is for row {row}, which is yours now.")?;
+                let mut before = after
+                    .rows_of(pr)
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|one| *one != row)
+                    .peekable();
+                match before.peek() {
+                    Some(_) => writeln!(f, "It is for {} too.", before.collect::<Vec<_>>().join(", ")),
+                    None => Ok(()),
+                }
+            }
             RowOfPr::Untaken(row, why) => writeln!(f, "{pr} is for row {row}, which you have not taken: {why}"),
             RowOfPr::OneOf(rows) => writeln!(
                 f,
@@ -105,7 +135,10 @@ impl Company<'_> {
             ))
             .into());
         }
-        Ok(OpenRow(named.to_owned()))
+        Ok(OpenRow {
+            id: named.to_owned(),
+            beside: Vec::new(),
+        })
     }
 
     /// The row `named` of `task`'s `plan`, open and taken by nobody else of `roster`.
@@ -127,9 +160,10 @@ impl Company<'_> {
         Ok(row)
     }
 
-    /// Records which row of `task_id`'s plan `pr`, linked by this session's member, is for: `named`, or else the one
-    /// recorded before, or the member's only open row there, which a standing member takes with it where nobody has begun
-    /// it. A row recorded already is written no second time. Refused where the member's link does not stand.
+    /// Records which row of `task_id`'s plan `pr`, linked by this session's member, is for: `named`, with those
+    /// beside it that are recorded already and in place of any other; or else the ones recorded before, or the member's
+    /// only open row there. A standing member takes the row with it where nobody has begun it. What is recorded already is
+    /// written no second time. Refused where the member's link does not stand.
     pub fn row_of(
         &mut self,
         task_id: &TaskId,
@@ -145,19 +179,19 @@ impl Company<'_> {
             if task.prs.get(pr).is_none_or(|by| by != member) {
                 return Err(Refusal::new(format!("{task_id} links no {pr} of yours.")).into());
             }
-            let held = task.pr_rows.get(pr);
+            let held = task.rows_of(pr);
             let plan = write.text(task_id.as_str(), TaskFile::Plan)?;
-            let row = match named {
-                Some(OpenRow(id)) => self.linkable_row((&task, &roster), &plan, &id)?,
+            let (row, beside) = match named {
+                Some(OpenRow { id, beside }) => (self.linkable_row((&task, &roster), &plan, &id)?, beside),
                 None => {
-                    if let Some(held) = held {
-                        return Ok(RowOfPr::Named(held.clone()));
+                    if !held.is_empty() {
+                        return Ok(RowOfPr::Named(held.to_vec()));
                     }
                     let name = task.names.get(member).map_or("", String::as_str);
                     let mut own = Plan::from(plan.as_str()).unfinished();
                     own.retain(|row| row.owned_by(name));
                     match <[Row; 1]>::try_from(own) {
-                        Ok([row]) => row,
+                        Ok([row]) => (row, Vec::new()),
                         Err(own) if own.is_empty() => return Ok(RowOfPr::NoRow),
                         Err(own) => return Ok(RowOfPr::OneOf(own.iter().map(|row| row.id().to_owned()).collect())),
                     }
@@ -189,14 +223,19 @@ impl Company<'_> {
                 }
                 None => Begun::Before,
             };
-            if held != Some(&row) {
+            let mut rows = held.to_vec();
+            let named = |one: &String| *one == row || beside.contains(one);
+            if !rows.contains(&row) || !rows.iter().all(named) {
+                rows.retain(|one| *one != row && beside.contains(one));
                 let named = PrRow {
                     url: pr.clone(),
                     row: row.clone(),
+                    beside: rows.clone(),
                 };
                 self.append(write, task_id.as_str(), named.into(), None)?;
+                rows.push(row.clone());
             }
-            Ok(begun.row(row))
+            Ok(begun.row(row, rows))
         })
     }
 }
