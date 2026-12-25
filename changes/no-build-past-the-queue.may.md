@@ -1,0 +1,1 @@
+- `by_hand` in `build/lanes.toml` names the programs that a member may start past the queue. With the list, `co hook write` refuses every other command that the queue starts, however the line spells it, with the `co run add` line to use; without it nothing is refused. A call for help, a version or a list of tests goes through.
