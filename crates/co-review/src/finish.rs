@@ -6,7 +6,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use co_core::{At, Body, DecisionId, Finished, MANAGER, PrState, PullRequestRef, Refusal, TEAM_LEAD, TaskId};
+use co_core::{At, Body, DecisionId, Finished, MANAGER, PrLinked, PrState, PullRequestRef, Refusal, TEAM_LEAD, TaskId};
 use co_github::GitHub;
 use co_ledger::decisions::Ledger;
 use co_messages::envelope::MessageId;
@@ -204,41 +204,35 @@ impl Kept<'_> {
     }
 }
 
-/// The pull requests of a row's owner in its task.
+/// The pull requests of a task that may be a row's: those linked for it, and those its owner linked for no row.
 struct Requests<'t> {
     task: &'t Task,
+    row: &'t Row,
     /// The owner's member id.
     owner: &'t str,
-    /// Those it linked, each with when.
-    linked: Vec<(&'t PullRequestRef, At)>,
 }
 
 impl<'t> Requests<'t> {
-    fn of(task: &'t Task, owner: &'t str) -> Requests<'t> {
-        let links = task.events.iter().filter_map(|event| match &event.body {
-            Body::PrLinked(link) if task.prs.get(&link.url).is_some_and(|by| by == owner) => {
-                Some((&link.url, event.at))
-            }
-            _ => None,
-        });
-        Requests {
-            task,
-            owner,
-            linked: links.collect(),
+    /// Whether `pr` was linked for the row; none where its owner linked it and it names no row.
+    fn own(&self, pr: &PullRequestRef) -> Option<bool> {
+        match self.task.pr_rows.get(pr) {
+            Some(row) => Some(row == self.row.id()),
+            None if self.task.prs.get(pr).is_some_and(|by| by == self.owner) => None,
+            None => Some(false),
         }
     }
 
-    /// Those the store has as open.
-    fn open(&self) -> Vec<PullRequestRef> {
-        let open = self.task.unsettled_links().filter(|(_, by)| *by == self.owner);
-        open.map(|(pr, _)| pr.clone()).collect()
+    /// Those the store has as open, less those that name no row where `rowless` is false.
+    fn open(&self, rowless: bool) -> impl Iterator<Item = &'t PullRequestRef> {
+        let open = self.task.unsettled_links().map(|(pr, _)| pr);
+        open.filter(move |pr| self.own(pr).unwrap_or(rowless))
     }
 
-    /// Those merged that it linked since it took `row` or that the row names, less those an earlier row left: a row
-    /// nobody took does not say which of its owner's are its own.
-    fn merged(&self, row: &Row, states: &States) -> Vec<PullRequestRef> {
-        let since = self.task.take_of(row).map(|take| take.at);
-        let named: BTreeSet<PullRequestRef> = PullRequestRef::linked(&row.line).collect();
+    /// Those merged, less those an earlier row left. Of its owner's that name no row, those linked since the row was
+    /// taken and those its text names: nothing says that another is this row's.
+    fn merged(&self, states: &States) -> Vec<PullRequestRef> {
+        let since = self.task.take_of(self.row).map(|take| take.at);
+        let named: BTreeSet<PullRequestRef> = PullRequestRef::linked(&self.row.line).collect();
         let left: BTreeSet<&str> = self
             .task
             .events
@@ -250,11 +244,14 @@ impl<'t> Requests<'t> {
             .flatten()
             .collect();
         let mut found: Vec<PullRequestRef> = Vec::new();
-        for (pr, at) in &self.linked {
-            let theirs = since.is_some_and(|since| *at >= since) || named.contains(*pr);
-            let own = theirs && !left.contains(pr.to_string().as_str());
+        for event in &self.task.events {
+            let Body::PrLinked(PrLinked { url: pr, .. }) = &event.body else {
+                continue;
+            };
+            let taken = || since.is_some_and(|since| event.at >= since) || named.contains(pr);
+            let own = self.own(pr).unwrap_or_else(taken) && !left.contains(pr.to_string().as_str());
             if own && states.of(pr) == Some(PrState::Merged) && !found.contains(pr) {
-                found.push((*pr).clone());
+                found.push(pr.clone());
             }
         }
         found
@@ -328,12 +325,12 @@ impl Ending<'_> {
         })
     }
 
-    /// The pull requests to settle first: those its state names, and those its owner linked, but where `named` says
-    /// what the row leaves and they may belong to another row.
+    /// The pull requests to settle first: those its state names, those linked for it, and those its owner linked for no
+    /// row, but where `named` says what the row leaves and they may belong to another row.
     fn open(&self, requests: &Requests<'_>, named: bool) -> Vec<PullRequestRef> {
         let mut open: Vec<PullRequestRef> = Vec::new();
         let in_state = PullRequestRef::linked(self.row.state.as_deref().unwrap_or_default());
-        let theirs = requests.open().into_iter().filter(|_| !named || !self.another());
+        let theirs = requests.open(!named || !self.another()).cloned();
         for pr in in_state.chain(theirs) {
             if self.states.is_open(&pr) && !open.contains(&pr) {
                 open.push(pr);
@@ -345,15 +342,21 @@ impl Ending<'_> {
     /// What it leaves: what `proofs` names, else its owner's merged pull requests. Refused while something is missing.
     fn results(&self, proofs: &[Proof]) -> Result<Vec<String>, Refusal> {
         let (id, row) = (&self.task.id, self.row.id());
-        let requests = Requests::of(self.task, self.owner.map_or("", |owner| owner.id));
+        let requests = Requests {
+            task: self.task,
+            row: self.row,
+            owner: self.owner.map_or("", |owner| owner.id),
+        };
         let open = self.open(&requests, !proofs.is_empty());
         if !open.is_empty() {
             let or = match self.another() && proofs.is_empty() {
                 true => {
-                    "\nOne that belongs to another row of yours there may stay: then name what this one leaves with \
-                     --result."
+                    format!(
+                        "\nOne that belongs to another row of yours there may stay: say so with `co pr link {id} <link> \
+                         --row <row>`."
+                    )
                 }
-                false => "",
+                false => String::new(),
             };
             return Err(Refusal::new(format!(
                 "row {row} of {id} has open pull requests. Each is merged or closed first:{}{or}",
@@ -362,15 +365,15 @@ impl Ending<'_> {
         }
         let results: Vec<String> = match proofs.is_empty() {
             true => {
-                let merged = requests.merged(self.row, self.states);
+                let merged = requests.merged(self.states);
                 merged.iter().map(ToString::to_string).collect()
             }
             false => proofs.iter().map(ToString::to_string).collect(),
         };
         if results.is_empty() {
             return Err(Refusal::new(format!(
-                "nothing shows what row {row} of {id} leaves: no merged pull request of its owner is named in it or \
-                 was linked since it was taken. Name it: --result <link, file, M-id or P-id>."
+                "nothing shows what row {row} of {id} leaves: no merged pull request is linked for it, and none of its \
+                 owner's is named in it or was linked since it was taken. Name it: --result <link, file, M-id or P-id>."
             )));
         }
         Ok(results)
@@ -387,9 +390,10 @@ impl Company<'_> {
     /// owner, or for the task's team lead or manager, who alone gives one up: its state reads `done` or `dropped`, and
     /// the task records what it leaves, in one write.
     ///
-    /// A row is done once each pull request its owner linked in the task is merged or closed, and it leaves something:
-    /// a merged one that its owner linked since the take or that the row names, or what [`How::Done`] names. An owner with another row there may have one
-    /// open for that, so then a named result is enough. A row that is over is left as it is.
+    /// A row is done once each pull request linked for it, and each its owner linked for no row, is merged or closed, and
+    /// it leaves something: a merged one linked for it, one for no row that its owner linked since the take or that the
+    /// row names, or what [`How::Done`] names. An owner with another row there may have one for no row open for that, so
+    /// then a named result is enough. A row that is over is left as it is.
     pub fn finish(
         &mut self,
         task_id: &TaskId,
