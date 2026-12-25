@@ -7,7 +7,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{MANAGER, TEAM_LEAD};
+use co_core::{FileStamp, MANAGER, TEAM_LEAD};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_store::Plan;
@@ -97,7 +97,7 @@ impl Lack {
                     .unwrap_or(&Step::Done);
                 format!(
                     "{id} has no unfinished row left in its plan. Move it on with `co step {id} {next}`, or write the rows \
-                 that are left with `co plan {id}`."
+                 that are left with `co plan {id} plan.md --base-file <copy> --body-file <file>`."
                 )
             }
         }
@@ -115,7 +115,9 @@ impl Duty for Leadless {
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(Some(Box::new(Changes {
+            store: Arc::clone(&self.store),
             room: Arc::clone(&self.room),
+            moves: None,
             seen: None,
         })))
     }
@@ -124,7 +126,7 @@ impl Duty for Leadless {
         let tasks = self.store.tasks()?.tasks;
         let roster = Roster::of(&*self.store)?;
         let mut now = BTreeMap::new();
-        let mut tells = Vec::new();
+        let mut list = String::new();
         for task in &tasks {
             let lacks = self.lacks(task, &roster)?;
             if lacks.is_empty() {
@@ -134,31 +136,80 @@ impl Duty for Leadless {
             let new = lacks
                 .iter()
                 .filter(|lack| before.is_none_or(|before| !before.contains(lack)));
-            tells.extend(new.map(|lack| Tell::notice(MANAGER, lack.said(task), Wake::Now)));
+            list.extend(new.map(|lack| format!("- {}\n", lack.said(task))));
             now.insert(task.id.clone(), lacks);
         }
         told.told = now;
-        Ok(tells)
+        if list.is_empty() {
+            return Ok(Vec::new());
+        }
+        let text = format!("Tasks nobody leads on:\n{list}");
+        Ok(vec![Tell::notice(MANAGER, text, Wake::Now)])
     }
 }
 
-/// What wakes the duty: a change of the store or of the staff.
+/// What a pass reads, as far as a change of it may change what the tasks lack.
+#[derive(PartialEq)]
+struct Seen {
+    /// Each open task's step, whether it is paused, its plan file, and the sessions it names with their roles.
+    tasks: BTreeMap<String, (Step, bool, Option<FileStamp>, Vec<(String, String)>)>,
+    /// The sessions on the staff.
+    staff: BTreeSet<String>,
+}
+
+/// What wakes the duty: a change of the store or of the staff that may change what a task lacks. A session that only
+/// begins or ends a turn changes nothing of it.
 struct Changes {
+    store: Arc<ReadStore>,
     room: Arc<Room>,
-    /// The counts of both at the last wake.
-    seen: Option<[u64; 2]>,
+    /// The counts of the store's and the staff's changes at the last look.
+    moves: Option<[u64; 2]>,
+    /// None before the first look, and after one that failed, which the pass tells of.
+    seen: Option<Seen>,
+}
+
+impl Changes {
+    fn look(&self) -> Result<Seen, LeadlessError> {
+        let stands = |task: &Arc<Task>| {
+            let path = self.store.root().join(&task.id).join(TaskFile::Plan.to_string());
+            let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
+            let members = task
+                .members
+                .iter()
+                .map(|(session, role)| (session.clone(), role.clone()));
+            let stands = (task.step(), task.paused.is_some(), stamp, members.collect());
+            Ok((task.id.clone(), stands))
+        };
+        let tasks = self.store.tasks()?.tasks;
+        let roster = Roster::of(&*self.store)?;
+        Ok(Seen {
+            tasks: tasks
+                .iter()
+                .filter(|task| task.open())
+                .map(stands)
+                .collect::<Result<_, StoreError>>()?,
+            staff: roster.members().iter().map(|member| member.session.clone()).collect(),
+        })
+    }
 }
 
 impl News for Changes {
     fn wait(&mut self) -> io::Result<()> {
-        let seen = self.seen;
-        let moves = self.room.wait(Instant::now() + IDLE, |_| {
-            let moves = [self.room.moves(Part::Store), self.room.moves(Part::Staff)];
-            (seen != Some(moves)).then_some(moves)
-        });
-        if let Some(moves) = moves {
-            self.seen = Some(moves);
+        loop {
+            let seen = self.moves;
+            let moves = self.room.wait(Instant::now() + IDLE, |_| {
+                let moves = [self.room.moves(Part::Store), self.room.moves(Part::Staff)];
+                (seen != Some(moves)).then_some(moves)
+            });
+            let Some(moves) = moves else {
+                return Ok(());
+            };
+            self.moves = Some(moves);
+            let look = self.look().ok();
+            if look.is_none() || look != self.seen {
+                self.seen = look;
+                return Ok(());
+            }
         }
-        Ok(())
     }
 }
