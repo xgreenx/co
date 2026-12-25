@@ -46,7 +46,7 @@ use notes::NotesFile;
 pub use roles::{Effort, RoleSettings};
 use roles::{RolePrompt, Roles};
 use routing::RoutingFile;
-pub use routing::{Every, PathRule, Question, Route, Routing, Served};
+pub use routing::{Every, ForWhom, PathRule, Question, Route, Routing};
 pub use runs::MainRow;
 pub use slack::{
     SlackAnswers, SlackChannel, SlackConversation, SlackGrant, SlackIdError, SlackLevel, SlackLimits, SlackLink,

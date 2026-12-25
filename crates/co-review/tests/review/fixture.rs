@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, MANAGER, MergeTable, PinnedLine, PullRequestRef,
-    Refusal, ReposAdded, Served, TaskId, Verdict,
+    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, ForWhom, MANAGER, MergeTable, PinnedLine,
+    PullRequestRef, Refusal, ReposAdded, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
@@ -308,7 +308,7 @@ impl Desk {
     }
 
     /// The same desk where the company names next pieces to `served`.
-    pub(crate) fn naming(mut self, served: Served) -> Desk {
+    pub(crate) fn naming(mut self, served: ForWhom) -> Desk {
         self.config.routing.next_piece = served;
         self
     }

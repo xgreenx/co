@@ -168,7 +168,7 @@ impl<'r> Board<'r> {
         self.tasks.iter().flat_map(of).collect()
     }
 
-    /// The rows of its own that `member` can work on now. Where some of its open pull requests name no row, those of a task
+    /// The rows of its own that `member` can work on now, none of a paused task. Where some of its open pull requests name no row, those of a task
     /// with more ready rows than such requests are all here: nothing tells which of them the requests are for.
     pub(crate) fn to_start(&self, member: &Member) -> Vec<FreeRow> {
         let of = |open: &OpenTask<'_>| {
@@ -180,7 +180,8 @@ impl<'r> Board<'r> {
             });
             rows.collect::<Vec<_>>()
         };
-        self.tasks.iter().flat_map(of).collect()
+        let going = self.tasks.iter().filter(|open| open.task.paused.is_none());
+        going.flat_map(of).collect()
     }
 
     /// What the logs of its tasks hold, each line with its task.

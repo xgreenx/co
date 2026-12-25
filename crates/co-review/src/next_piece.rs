@@ -124,7 +124,7 @@ impl Board<'_> {
 
 impl Company<'_> {
     /// The next piece of the member that `looking` names, which the log of its task records first. Only for a member the
-    /// company names next pieces to: its own rows that it can start, else the free ones that `co take` gives it, those
+    /// company names next pieces to, and none while the owner stops all work: its own rows that it can start, else the free ones that `co take` gives it, those
     /// citing a recent ask first and then in the order of the company's list of tasks.
     pub fn next_piece(&mut self, looking: &Looking<'_>) -> Result<Option<NextPiece>, CompanyError> {
         let Looking {
@@ -138,6 +138,9 @@ impl Company<'_> {
             return Ok(None);
         }
         let (roster, limits) = (self.staff()?, self.build.limits()?);
+        if roster.hold.is_some() {
+            return Ok(None);
+        }
         let snapshot = self.store.as_ref().snapshot()?;
         let board = Board::of(roster.members(), snapshot.tasks()?, |id| snapshot.planned(id), now)?;
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));

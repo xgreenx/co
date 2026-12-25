@@ -88,13 +88,13 @@ pub struct Routing {
     /// Whether a plan's save asks what each row it opens needs from the open rows it waits for.
     pub ask_waits: bool,
     /// Whom `co` names the next piece of work as a turn ends.
-    pub next_piece: Served,
+    pub next_piece: ForWhom,
 }
 
 /// The members that a rule is on for: a list of names or `all`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
-pub enum Served {
+pub enum ForWhom {
     /// These alone.
     Members(Vec<String>),
     /// Every member.
@@ -109,18 +109,18 @@ pub enum Every {
     All,
 }
 
-impl Default for Served {
-    fn default() -> Served {
-        Served::Members(Vec::new())
+impl Default for ForWhom {
+    fn default() -> ForWhom {
+        ForWhom::Members(Vec::new())
     }
 }
 
-impl Served {
+impl ForWhom {
     /// Whether it is on for the member called `name`.
     pub fn serves(&self, name: &str) -> bool {
         match self {
-            Served::Members(names) => names.iter().any(|one| one == name),
-            Served::Every(Every::All) => true,
+            ForWhom::Members(names) => names.iter().any(|one| one == name),
+            ForWhom::Every(Every::All) => true,
         }
     }
 }
@@ -206,7 +206,7 @@ pub(crate) struct RoutingFile {
     ask_waits: bool,
     /// For nobody where the file does not hold it.
     #[serde(default)]
-    next_piece: Served,
+    next_piece: ForWhom,
     triage: Triage,
     review: Review,
     escalation: Escalation,
