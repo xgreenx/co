@@ -300,7 +300,7 @@ impl Company<'_> {
             Epic::of(write, &key.task)?;
             let all = Work::of(write)?.placed(&orders);
             if !all.iter().any(|one| one.key == *key) {
-                return Err(Refusal::new(format!("{} has no open row {}", key.task, key.row)).into());
+                return Err(Refusal::new(format!("{key} is no open row")).into());
             }
             let keys = list(&orders, &all)?;
             let written = self.stamp(write, base);

@@ -346,7 +346,7 @@ fn the_rows_that_come_free_at_once_are_offered_by_the_board_and_the_order_in_the
     let folder = desk.store.root().join("order");
     fs::create_dir_all(&folder).unwrap();
     let line = |kind: &str, keys: &str| {
-        format!(r#"{{"v":1,"kind":{kind},"at":"2026-12-18T09:00:00+00:00","by":"{MANAGER}","base":0,"keys":[{keys}]}}"#)
+        format!(r#"{{"v":1,"kind":{kind},"at":"2026-12-18T10:00:00+00:00","by":"{MANAGER}","base":0,"keys":[{keys}]}}"#)
             + "\n"
     };
     let board = line(r#""tasks""#, &format!(r#""{second}","{TASK}""#));

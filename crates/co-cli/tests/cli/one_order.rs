@@ -393,7 +393,7 @@ fn a_wrong_place_key_or_base_sets_nothing() {
     let none = ["order", "set", &b2, "--at", "0", "--base", &base];
     global.0.staffed.misused("manager", &none);
     let why = set("manager", &gone, "1", &base);
-    assert!(why.contains("no open row B9"), "{why}");
+    assert!(why.contains(&gone), "{why}");
     assert_eq!(global.reads(), "A1 A2 A3 B1 B2 B3");
     global.set("B2", "1");
     set("manager", &global.key("B3"), "1", &base);

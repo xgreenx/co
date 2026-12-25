@@ -309,6 +309,9 @@ fn a_row_says_when_its_line_was_last_written() {
         assert!(done.expect("git").success());
     }
 
+    fs::create_dir(git.root().join("order")).expect("the folder");
+    fs::write(git.root().join("order/events.jsonl"), "").expect("no order yet");
+
     let first = written();
     fs::rename(git.root().join(".git"), git.root().join("away")).expect("no history");
     fs::write(&file, plan(&["Cart | dev-1 | open", "Till | dev-1 | in review"])).expect("the plan");
