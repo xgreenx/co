@@ -203,12 +203,8 @@ impl Round<'_> {
 }
 
 impl LiveOffers {
-    /// What the next members hear as `member`'s turn is over: the free rows it heard of last and did not take. Nothing
-    /// while the owner stops all work.
+    /// What the next members hear as `member`'s turn is over: the free rows it heard of last and did not take.
     pub fn pass_on(&self, member: &Member, roster: &Roster) -> Result<Vec<Tell>, Refusal> {
-        if roster.hold.is_some() {
-            return Ok(Vec::new());
-        }
         let passed = self.looks.company().passed_on(member, roster)?;
         let rows: Vec<Vacancy<'_>> = passed
             .iter()

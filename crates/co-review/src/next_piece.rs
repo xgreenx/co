@@ -152,9 +152,8 @@ impl Board<'_> {
 
 impl Company<'_> {
     /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
-    /// it. Only for a member the company names next pieces to, none under the owner's hold, and none before
-    /// a fresh conversation that the company asks of it: its own rows
-    /// that it can start, else those that `co take` gives it, the free ones before those that name another member; of
+    /// it. Only for a member the company names next pieces to, none under the owner's hold, and none before a
+    /// fresh conversation that the company asks of it: its own rows that it can start, else those that `co take` gives it, the free ones before those that name another member; of
     /// each, those citing a recent ask first and then in the order of the company's list of tasks.
     pub fn next_piece(&self, looking: &Looking<'_>) -> Result<Option<NextPiece>, CompanyError> {
         let Looking {

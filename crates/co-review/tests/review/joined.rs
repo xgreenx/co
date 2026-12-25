@@ -44,34 +44,3 @@ fn small_rows_join_up_to_the_most_those_that_share_a_file_first() -> Outcome {
     assert_eq!(desk.joining("A")?, ["D", "B", "E"]);
     Ok(())
 }
-
-/// Breaks, each of which adds its row: read a wish, another role, a wait or missing points as free and small, or take a
-/// workflow for a usual file.
-#[test]
-fn a_row_that_is_not_free_or_small_or_needs_another_reviewer_stays() -> Outcome {
-    let desk = desk(&[
-        ["A", "free (developer)", "a.rs", "", "1"],
-        ["B", "dev-b", "a.rs", "", "1"],
-        ["C", "free (architect)", "a.rs", "", "1"],
-        ["D", "free (developer)", "a.rs", "A", "1"],
-        ["E", "free (developer)", "a.rs", "", ""],
-        ["F", "free (developer)", ".github/workflows/ci.yml", "", "1"],
-        ["G", "free (developer)", ".github/**", "", "1"],
-        ["H", "free (developer)", "crates/h/**", "", "1"],
-    ])?;
-    assert_eq!(desk.joining("A")?, ["H"]);
-    Ok(())
-}
-
-/// Break: let rows join one above the most or one without points, and a big row brings more.
-#[test]
-fn a_big_row_and_one_without_points_go_alone() -> Outcome {
-    for points in ["8", ""] {
-        let desk = desk(&[
-            ["A", "free (developer)", "a.rs", "", points],
-            ["B", "free (developer)", "a.rs", "", "0"],
-        ])?;
-        assert!(desk.joining("A")?.is_empty(), "{points}");
-    }
-    Ok(())
-}

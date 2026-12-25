@@ -19,7 +19,7 @@ use co_store::task::{Task, Tasks as _};
 use crate::fixture::{Desk, LATER, Outcome, Refused, question, unanswered};
 
 /// A plan with one row free for a developer.
-const PLAN: &str = "| row | owner | state |\n|---|---|---|\n| A. the gate | free (developer) | open |\n| B. the door | free (developer) | open |\n";
+const PLAN: &str = "| row | owner | state | points |\n|---|---|---|---|\n| A. the gate | free (developer) | open | 1 |\n| B. the door | free (developer) | open | 1 |\n";
 
 /// How far a member came, each part said.
 fn summary() -> HowFar {
@@ -452,8 +452,7 @@ fn a_row_waits_for_a_question_of_another_task() -> Outcome {
     desk.questions
         .2
         .replace(BTreeMap::from([("Q-0099".parse::<QuestionId>()?, another)]));
-    let plan =
-        "| row | owner | after | state |\n|---|---|---|---|\n| A. the gate | free (developer) | Q-0099 | open |\n";
+    let plan = "| row | owner | after | state | points |\n|---|---|---|---|---|\n| A. the gate | free (developer) | Q-0099 | open | 1 |\n";
     fs::write(desk.path("plan.md"), plan)?;
     desk.hire("dev-9", "developer", "claude")?;
     let ended = Stands::Ended(LATER.parse()?);

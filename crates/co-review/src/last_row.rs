@@ -204,7 +204,8 @@ impl<'r> Board<'r> {
         self.hold.is_none_or(|hold| !hold.holds(&task.id, row.id()))
     }
 
-    /// The rows of [`FreeRow::among`] that wait for nothing, that the owner's hold lets go on, have points and fit what `member` has in work, those of each task as [`Task::by_row_orbit`] has them.
+    /// The rows of [`FreeRow::among`] that wait for nothing, have points, fit what `member` has in work and are not under
+    /// the owner's hold, those of each task as [`Task::by_row_orbit`] has them.
     pub(crate) fn free(&self, member: &Member, limits: &StaffLimits, staff: Option<&Roster>) -> Vec<FreeRow> {
         let in_work = self.in_work(member);
         let of = |open: &OpenTask<'_>| {
@@ -269,14 +270,14 @@ impl<'r> Board<'r> {
         open.task.take_of(&one.row)
     }
 
-    /// The rows with points that are free for a role, wait for nothing and that the owner's hold lets go on, each with
-    /// its task, but for those of a paused task.
+    /// The rows with points that are free for a role and wait for nothing, each with its task, but for those of a paused
+    /// task or under the owner's hold.
     pub(crate) fn vacant(&self) -> impl Iterator<Item = (&Arc<Task>, &Row)> {
         let goes_on = self.tasks.iter().filter(|open| open.task.paused.is_none());
         let rows = goes_on.flat_map(|open| open.rows.iter().map(|row| (&open.task, row)));
         rows.filter(|(task, row)| {
-            let offered = row.free_for().is_some() && row.points.is_some() && self.goes_on(task, row);
-            offered && self.waits.state(&task.id, row).ready()
+            let offered = row.points.is_some() && self.goes_on(task, row);
+            offered && row.free_for().is_some() && self.waits.state(&task.id, row).ready()
         })
     }
 
