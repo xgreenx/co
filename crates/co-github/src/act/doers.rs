@@ -254,7 +254,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         }
     }
 
-    fn withdraw(&self, act: &Act, before: &Before) -> Result<(), ActError> {
+    fn withdraw(&self, act: &Act) -> Result<(), ActError> {
         let on = OnPull::of(act).ok_or(ActError::NoStart)?;
         let lock = match self.lock(&act.page()) {
             Ok(Some(lock)) => lock,
@@ -265,7 +265,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
             token: None,
             lock: lock.file().as_fd(),
         };
-        on.withdraw(self.github, before, sign)
+        on.withdraw(self.github, sign)
     }
 
     fn take_back_left(&self, pr: &PullRequestRef) -> Result<Vec<Sha>, ActError> {

@@ -151,13 +151,17 @@ impl OnPull<'_> {
         }))
     }
 
-    /// Takes back the approval that its start gave since the look `before` it, on the account of `sign`.
-    pub(crate) fn withdraw(self, github: &Gh, before: &Before, sign: Sign<'_>) -> Result<(), ActError> {
-        // A push dismisses it too, where the branch is set so.
-        let Some(given) = self.given(github, before)? else {
-            return Ok(());
-        };
-        self.pr.dismiss(github, given.id, sign)?;
+    /// Takes back the company's approval of this very commit on the account of `sign`, never one that the owner gave.
+    pub(crate) fn withdraw(self, github: &Gh, sign: Sign<'_>) -> Result<(), ActError> {
+        // None stands where a push dismissed it, as a branch can be set to.
+        let given = self
+            .pr
+            .by_company(github)?
+            .into_iter()
+            .find(|(_, head)| head == self.head);
+        if let Some((id, _)) = given {
+            self.pr.dismiss(github, id, sign)?;
+        }
         Ok(())
     }
 

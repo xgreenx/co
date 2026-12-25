@@ -134,8 +134,8 @@ impl Acting for CompanyDoers {
         self.doers().reserve(pr)
     }
 
-    fn withdraw(&self, act: &Act, before: &Before) -> Result<(), ActError> {
-        self.doers().withdraw(act, before)
+    fn withdraw(&self, act: &Act) -> Result<(), ActError> {
+        self.doers().withdraw(act)
     }
 
     fn take_back_left(&self, pr: &PullRequestRef) -> Result<Vec<Sha>, ActError> {

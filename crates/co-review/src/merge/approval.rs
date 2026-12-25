@@ -241,8 +241,8 @@ impl Company<'_, Store> {
             .is_ok_and(|states| states.get(pr).is_some_and(|merge| merge.state == PrState::Merged));
         let ends = match merged {
             true => format!("GitHub shows {pr} as merged now, so its approval stays."),
-            false => match by.acting.withdraw(&given.act, &given.before) {
-                Ok(()) => format!("GitHub shows no approval of {sha} from {OWNER}'s account any more."),
+            false => match by.acting.withdraw(&given.act) {
+                Ok(()) => format!("The approval of {sha} that `co` gave from {OWNER}'s account stands no more."),
                 Err(error) => format!(
                     "{sha} STAYS APPROVED from {OWNER}'s account, so anybody who may merge there can merge it: {error}. \
                      Dismiss that approval on {pr} now."

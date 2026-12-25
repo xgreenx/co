@@ -256,7 +256,7 @@ impl Acting for Shop<'_> {
         lock.ok_or_else(|| ActError::Stands("another run approves it now".to_owned()))
     }
 
-    fn withdraw(&self, act: &Act, _: &Before) -> Result<(), ActError> {
+    fn withdraw(&self, act: &Act) -> Result<(), ActError> {
         assert!(matches!(act, Act::Approve { .. }), "{act:?}");
         self.withdrawn.set(self.withdrawn.get() + 1);
         match self.keeps {
@@ -486,7 +486,7 @@ fn a_hold_or_a_push_after_the_approval_stops_the_merge_and_takes_it_back() -> Ou
     let why = held.stopped(&desk)?;
     assert!(why.contains("dev-1") && why.contains(HEAD), "{why}");
     assert_eq!((held.merges.get(), held.withdrawn.get()), (0, 1));
-    assert!(Shop::thread(&desk)?.contains("shows no approval of"));
+    assert!(Shop::thread(&desk)?.contains("stands no more"));
 
     let pushed = Shop {
         pushed: Some(commit_id(OLD)),

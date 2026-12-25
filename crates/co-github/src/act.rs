@@ -534,8 +534,9 @@ pub trait Acting {
         )))
     }
 
-    /// Takes back the approval that a start of `act` gave since the look `before` it, where GitHub still shows one.
-    fn withdraw(&self, act: &Act, _: &Before) -> Result<(), ActError> {
+    /// Takes back the approval that a start of `act` gave of its commit, where GitHub still shows one. One that the
+    /// owner gave himself stays.
+    fn withdraw(&self, act: &Act) -> Result<(), ActError> {
         Err(ActError::Stands(format!(
             "no approval of {} can be taken back here",
             act.page()
