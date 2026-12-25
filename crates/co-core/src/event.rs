@@ -904,25 +904,15 @@ struct Head {
 /// What a line is on and the commits it names, as their texts.
 #[derive(Deserialize)]
 struct Named {
-    #[serde(default)]
     url: Option<String>,
-    #[serde(default)]
     until: Option<String>,
-    #[serde(default)]
     subject: Option<String>,
-    #[serde(default)]
     sha: Option<String>,
-    #[serde(default)]
     base_sha: Option<String>,
-    #[serde(default)]
     since_base: Option<String>,
-    #[serde(default)]
     since: Option<String>,
-    #[serde(default)]
     commit: Option<String>,
-    #[serde(default)]
     head: Option<String>,
-    #[serde(default)]
     release: Option<String>,
 }
 
