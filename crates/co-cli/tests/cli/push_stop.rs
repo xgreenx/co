@@ -189,9 +189,9 @@ fn co_git_sends_no_push_that_the_stop_holds() {
     let said = String::from_utf8(asked.stderr).expect("text");
     assert_eq!(asked.status.code(), Some(1), "{said}");
     assert!(said.starts_with("co: nothing was sent: "), "{said}");
-    words[2..].copy_from_slice(&["branch", "--list", "lights"]);
+    words[2..].copy_from_slice(&["symbolic-ref", "--short", "HEAD"]);
     let asked = case.command("grace", &words).output().expect("co runs");
-    assert_eq!(String::from_utf8(asked.stdout).expect("text").trim(), "* lights");
+    assert_eq!(String::from_utf8(asked.stdout).expect("text"), "lights\n");
 }
 
 /// Break: answer none for a stop of every row.
