@@ -30,7 +30,8 @@ use std::sync::{Arc, Mutex};
 use co_core::daemon::{Route, Serves};
 use co_core::{
     Assigned, At, AtError, Blocker, Body, Build, Clock, Config, Created, Decision, Event, Moved, NoteId, Orbit,
-    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, Taken, TaskId, Verdict, Whole as _,
+    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, TakeSaid, Taken, TaskId, Verdict,
+    Whole as _,
 };
 use co_ledger::Signature;
 use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line, Reach};
@@ -495,6 +496,7 @@ impl Company {
                 name: "dev-1".into(),
                 row: row.split(' ').next().unwrap_or_default().into(),
                 repos: Vec::new(),
+                said: TakeSaid::default(),
             };
             self.log(task.id, "2026-05-04T09:35:00+00:00", "local_dev", taken.into())?;
         }

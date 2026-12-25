@@ -1,12 +1,13 @@
 //! The live `Gh` reads GitHub's answers whole, within its deadline, through a `gh` that prints recorded answers.
 
-use co_fixtures::tasks::commit_id;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER_LOGIN;
 use co_core::{At, Changed, Conclusion, PrState, RunError};
 use co_fixtures::github::{Answer, ScriptedGh, opened};
-use co_github::{Compare, FileDiff, GitHub, GitHubError, PullRequest, PushKind, SearchKind};
+use co_fixtures::tasks::commit_id;
+use co_github::{Commit, Compare, FileDiff, GitHub, GitHubError, PullRequest, PushKind, SearchKind};
 
 use crate::{repo, sha};
 
@@ -426,6 +427,43 @@ mod times {
         };
         assert!(note("2026-10-31T23:59:59+00:00").ours());
         assert!(!note("2026-11-01T00:00:00+00:00").ours());
+    }
+}
+
+/// `Gh::built` reads GitHub's signed record of what built a program.
+mod built {
+    use super::*;
+
+    /// Breaks: leave out the signer, the branch or the commit, name the signer by `--signer-workflow`, which takes the
+    /// beginning of a name too, or take a refusal for a yes.
+    #[test]
+    fn a_program_is_proven_by_its_workflow_on_main_and_its_commit() {
+        let commit = Commit {
+            repo: "o/r".parse().expect("a repository"),
+            rev: "0123456789".repeat(4).parse().expect("a commit"),
+        };
+        let refused = Answer::failed("Error: verifying with issuer \"sigstore.dev\"");
+        let script = ScriptedGh::new(&[Answer::ok(""), refused]);
+        let gh = script.gh();
+        let built = || gh.built(Path::new("/a/program"), &commit, ".github/workflows/release.yml");
+        built().expect("a record");
+        assert!(built().is_err());
+        let signer = "https://github.com/o/r/.github/workflows/release.yml@refs/heads/main";
+        let asked = [
+            "attestation",
+            "verify",
+            "/a/program",
+            "--repo",
+            "o/r",
+            "--cert-identity",
+            signer,
+            "--source-ref",
+            "refs/heads/main",
+            "--source-digest",
+            commit.rev.as_str(),
+            "--deny-self-hosted-runners",
+        ];
+        assert_eq!(script.calls()[0], asked);
     }
 }
 

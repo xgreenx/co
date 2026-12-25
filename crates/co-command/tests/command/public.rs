@@ -179,6 +179,32 @@ fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
     }
 }
 
+/// GitHub reads the escapes of a JSON body, so the search does; a body it can't read stops the call, and a text that is no
+/// JSON goes to the routes that take one. Breaks: search the bytes alone; let a body that does not read pass; or refuse
+/// each text that is no JSON.
+#[test]
+fn a_json_body_is_searched_as_github_reads_it() {
+    let folder = Folder::new("ada/co");
+    let issue = ["api", "repos/ada/co/issues", "--input", "-"];
+    for body in [
+        r#"{"title": "\u0068idden"}"#,
+        r#"{"labels": [{"\u0068idden": 1}]}"#,
+        r#"{"title": "x", "title": "\u0068idden"}"#,
+    ] {
+        let found = folder.run(&issue, body);
+        assert!(matches!(found, Err(ShimError::Public { .. })), "{body}: {found:?}");
+    }
+    let graphql = ["api", "graphql", "--input", "-"];
+    for (args, body) in [(issue, r#"{"title": "x",}"#), (graphql, "query { viewer }")] {
+        let refused = folder.run(&args, body);
+        assert!(matches!(refused, Err(ShimError::Body(_))), "{body}: {refused:?}");
+    }
+    for body in [r#"{"title": "x", "ids": [1, 2.5, null, true]}"#, "a plain text"] {
+        let goes = folder.run(&issue, body);
+        assert!(goes.is_ok(), "{body}: {goes:?}");
+    }
+}
+
 /// Break: leave the folder's repository unread for a merge, or for a call that names none.
 #[test]
 fn a_call_that_names_no_repository_is_the_folders() {

@@ -9,6 +9,7 @@ use co_store::{OwnerCell, Plan, Row, Waits};
 
 use crate::company::{Company, CompanyError, Took};
 use crate::take::Taking;
+use crate::wanted::Wanted;
 
 /// The rows a pull request is for, as far as the plan tells it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,7 +222,7 @@ impl Company<'_> {
                         member,
                         limits: &limits,
                         staff: self.sharing(&roster, write.now()),
-                        named: &row,
+                        wanted: &Wanted::from(row.as_str()),
                         waits: &waits,
                         board: None,
                     };

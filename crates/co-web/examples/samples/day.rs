@@ -1,7 +1,7 @@
 //! `page.day`: what happened in one morning.
 
 use co_core::daemon::Serves as _;
-use co_core::{Blocker, Created, Moved, Orbit, PrLinked, PrSettled, PrState, Taken};
+use co_core::{Blocker, Created, Moved, Orbit, PrLinked, PrSettled, PrState, TakeSaid, Taken};
 use co_fixtures::tasks::pull;
 use co_page::day::{Ask, Day, Days};
 
@@ -53,6 +53,7 @@ pub(crate) fn sample() -> Outcome<Day> {
         name: "dev-1".into(),
         row: "Map".into(),
         repos: Vec::new(),
+        said: TakeSaid::default(),
     };
     for (task, minute, session, body) in [
         ("T-0001", "00", DEV, link.into()),
