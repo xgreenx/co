@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use co_core::daemon::Route;
 use co_core::{DecisionId, Minute, PrState, PullRequestRef, Refusal, Refuses, SubjectError, TaskId};
@@ -25,7 +26,7 @@ use thiserror::Error;
 
 use crate::conflicts::{Conflicts, ConflictsTold};
 use crate::duty::Records;
-use crate::standings::{OpenRequests, Told};
+use crate::standings::{OpenRequests, PERIOD, Told};
 
 /// `watch.next`: what waits on the caller.
 pub struct NextRoute;
@@ -321,16 +322,16 @@ pub enum Behind {
 }
 
 impl Behind {
-    /// The minutes after which the age is told.
-    const LATE: i64 = 2;
+    /// The age that is told: a minute past the one that every look which came through stays under.
+    const LATE: Duration = PERIOD.saturating_add(Duration::from_secs(60));
 
     /// How far `told` is behind at `now`.
     fn of(told: &Told, now: Timestamp) -> Option<Behind> {
         let Some(at) = told.at() else {
             return Some(Behind::Starting);
         };
-        let minutes = now.duration_since(at).as_mins();
-        (minutes >= Behind::LATE).then_some(Behind::Minutes(minutes))
+        let age = now.duration_since(at);
+        (age.unsigned_abs() >= Behind::LATE).then(|| Behind::Minutes(age.as_mins()))
     }
 }
 
@@ -647,14 +648,14 @@ impl fmt::Display for Next {
 }
 
 /// What a task's owners are read against besides its events: the staff's roster and the files of its folder.
-pub(crate) struct Around<'s> {
-    pub(crate) roster: Roster,
-    pub(crate) store: &'s ReadStore,
+struct Around<'s> {
+    roster: Roster,
+    store: &'s ReadStore,
 }
 
 impl Around<'_> {
     /// The open rows of a task's plan at execution; none at any other step.
-    pub(crate) fn rows(&self, task: &Task) -> Result<Vec<Row>, StoreError> {
+    fn rows(&self, task: &Task) -> Result<Vec<Row>, StoreError> {
         if task.step() != Step::Execution {
             return Ok(Vec::new());
         }
@@ -687,7 +688,7 @@ impl Around<'_> {
 /// What GitHub and the merge table tell the owner watch: the merge state of each PR at its merge turn, and who merges
 /// it, by the files it changes.
 #[derive(Default)]
-pub(crate) struct Merging {
+struct Merging {
     states: ByPr<MergeState>,
     /// The holds on each open one somebody holds: it is nobody's to merge.
     held: BTreeMap<PullRequestRef, Vec<HeldPr>>,
@@ -698,16 +699,6 @@ pub(crate) struct Merging {
 }
 
 impl Merging {
-    /// Every merge `told` knows, whoever asks and holds it.
-    pub(crate) fn of_all(told: &Told) -> Merging {
-        let mut merging = Merging::default();
-        for (pr, merge) in told.merges() {
-            merging.states.insert(pr.clone(), merge.state.clone());
-            merging.mergers.extend(merge.merger.map(|merger| (pr.clone(), merger)));
-        }
-        merging
-    }
-
     /// The merge states of the open `tasks`' PRs at their merge turn, as `reads.told` has them; none without it. A PR
     /// whose turn the carry cannot tell is not at it: its task's owners tell it unread. A PR's state moves its developer
     /// and its task's managers alone, so it is told where `member`, with the staff but `gone`, is one of them, and whose
