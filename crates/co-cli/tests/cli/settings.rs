@@ -495,6 +495,39 @@ fn a_company_without_a_pin_needs_the_pre_push_hook_alone() -> Outcome {
     Ok(())
 }
 
+/// A company whose settings name no `[owner] email`, as before co laid the clones' settings, still runs, and so does the
+/// check: the one laid file that holds the address is told as not laid and is no fault, and `co settings lay` leaves it.
+/// Break: refuse settings without the key; or check that file whatever the settings hold.
+#[test]
+fn a_company_without_the_owner_s_email_runs_and_is_told_what_is_not_laid() -> Outcome {
+    let email = "email = \"your-login@users.noreply.github.com\"\n";
+    let checkout = Checkout::open()?.turned("build/company.toml", email, "")?;
+    let config = checkout.0.path().join("build/git-hooks/program/config");
+    let before = fs::read(&config)?;
+    let installed = Installed::with(&settings("office").replace("email = \"lin@users.noreply.github.com\"\n", ""))?;
+    let run = |args: &[&str]| -> Result<Output, Box<dyn Error>> {
+        Ok(Command::new(installed.program()?)
+            .args(["settings"])
+            .args(args)
+            .arg(checkout.0.path())
+            .env("HOME", checkout.1.path())
+            .output()?)
+    };
+
+    let checked = run(&["check"])?;
+    let said = String::from_utf8(checked.stdout)?;
+    assert!(!said.lines().any(|line| line.starts_with("- ")), "{said}");
+    assert!(
+        said.contains("build/git-hooks/program/config: co lays it once `email` under `[owner]`"),
+        "{said}"
+    );
+    let laid = run(&["lay"])?;
+    assert!(laid.status.success(), "{}", String::from_utf8_lossy(&laid.stderr));
+    assert!(String::from_utf8(laid.stdout)?.is_empty());
+    assert_eq!(fs::read(&config)?, before);
+    Ok(())
+}
+
 /// A skill lies in the home, no part of the checkout: a command it names that this program lacks is told apart, and the
 /// checkout has no fault. Break: add the skills' lines to `Found::wrong`.
 #[test]
