@@ -1,6 +1,7 @@
 //! `co pr merge` where a manager's merge brings the approval that GitHub still asks for, from the owner's account.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::{fs, slice};
 
 use co_core::company::OWNER_LOGIN;
@@ -42,6 +43,8 @@ struct Shop<'d> {
     lands: bool,
     /// Whether GitHub refuses to take an approval back.
     keeps: bool,
+    /// What GitHub says of the reviews in its first two answers after the approval, the merge blocked still.
+    late: Option<ReviewDecision>,
     /// What happens once the approval stands.
     meanwhile: Box<dyn Fn() + 'd>,
     approvals: RefCell<Vec<Sha>>,
@@ -82,6 +85,7 @@ impl Shop<'_> {
             merge: done("acme[bot]"),
             lands: false,
             keeps: false,
+            late: None,
             meanwhile: Box::new(|| ()),
             approvals: RefCell::default(),
             merges: Cell::new(0),
@@ -235,6 +239,16 @@ impl Acting for Shop<'_> {
                 merges: [(self.pr.to_string(), self.clean.clone())].into(),
                 pushed: self.pushed.clone(),
             });
+        }
+        if let Some(decision) = self.late {
+            let late = MergeState {
+                status: MergeStatus::Blocked,
+                decision: Some(decision),
+                ..self.clean.clone()
+            };
+            let late: BTreeMap<_, _> = [(self.pr.to_string(), late)].into();
+            let mut first = self.github.merge_states_first.lock().expect("the fake");
+            first.extend([late.clone(), late]);
         }
         (self.meanwhile)();
         self.approval.clone()
@@ -495,6 +509,20 @@ fn a_hold_or_a_push_after_the_approval_stops_the_merge_and_takes_it_back() -> Ou
     let why = pushed.stopped(&pushed.desk()?)?;
     assert!(why.contains(HEAD), "{why}");
     assert_eq!((pushed.merges.get(), pushed.withdrawn.get()), (0, 1));
+    Ok(())
+}
+
+/// Break: end the wait at an answer that counts the approval and still calls the merge blocked.
+#[test]
+fn an_approval_waits_until_github_weighed_it() -> Outcome {
+    for decision in [ReviewDecision::ReviewRequired, ReviewDecision::Approved] {
+        let shop = Shop {
+            late: Some(decision),
+            ..Shop::open()?
+        };
+        let merged = shop.merged(&shop.desk()?, "manager", &shop.request()?)?;
+        assert_eq!((merged, shop.withdrawn.get()), (Ok(true), 0), "{decision:?}");
+    }
     Ok(())
 }
 

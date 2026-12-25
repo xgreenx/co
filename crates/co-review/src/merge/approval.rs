@@ -5,7 +5,7 @@ use std::{fmt, slice};
 
 use co_core::company::OWNER;
 use co_core::{Account, Decision, Doer, MANAGER, Message, PrState, RoleKey, Sha};
-use co_github::{Before, GitHubReview};
+use co_github::{Before, GitHubReview, MergeState};
 use co_store::store::{Store, Write};
 
 use super::{
@@ -120,12 +120,17 @@ impl Company<'_, Store> {
         announce: impl Fn(&MergeRequest, MergeMethod),
     ) -> Result<Merged, Refusal> {
         let one = slice::from_ref(&request.pr);
+        // Every required check passed before the approval, so one that GitHub still names is its look from before.
+        let late = |merge: &MergeState| {
+            merge.status == MergeStatus::Unknown
+                || matches!(
+                    Blocked::of(Some(merge)),
+                    Some(Blocked::NeedsApproval | Blocked::RequiredCheck)
+                )
+        };
         let settled = || {
-            by.github.merge_states(one).is_ok_and(|states| {
-                states.values().all(|merge| {
-                    merge.status != MergeStatus::Unknown && Blocked::of(Some(merge)) != Some(Blocked::NeedsApproval)
-                })
-            })
+            let states = by.github.merge_states(one);
+            states.is_ok_and(|states| !states.values().any(late))
         };
         if !settled() {
             by.again.until(settled);
