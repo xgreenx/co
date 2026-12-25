@@ -248,6 +248,7 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
     assert_eq!(case.journal(), "");
 }
 
+/// Break: say that the run waits before the line on GitHub, and who reads the last line alone takes it for refused.
 #[test]
 fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
     let case = Case::new();
@@ -268,7 +269,14 @@ fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
     fs::write(case.path("clone/engine.rs"), "fn main() { }\n").expect("a change");
     let named = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
     let said = case.passes("ada", &named);
-    assert!(said.contains("GitHub has not tested these files"), "{said}");
+    assert!(
+        said.starts_with("GitHub has not tested these files, so this run does"),
+        "{said}"
+    );
+    assert!(
+        said.lines().last().is_some_and(|line| line.starts_with("run 2 waits")),
+        "{said}"
+    );
     case.ended(2);
     assert_eq!(case.journal(), "cargo test\ncargo test -p engine a_name\n");
 }
