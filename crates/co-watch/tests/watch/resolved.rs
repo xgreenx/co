@@ -3,9 +3,8 @@
 use std::fs;
 use std::slice;
 use std::sync::Arc;
-use std::time::Duration;
 
-use co_core::{Finished, Moved, Orbit, Paused, PrLinked, PrSettled, PrState, Refusal, Resumed, RowMoved};
+use co_core::{Finished, Moved, Orbit, Paused, PrLinked, PrSettled, PrState, Refusal, Resumed, RowMoved, RunOver};
 use co_fixtures::pr;
 use co_fixtures::tasks::{pull, session, step};
 use co_messages::messages::record::Wake;

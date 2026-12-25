@@ -2,7 +2,6 @@
 
 use std::{fs, slice};
 
-use co_core::company::OWNER_WORD;
 use co_core::{Limit, Never, ReposAdded, StaffLimits};
 use co_fixtures::member_name;
 use co_review::plan::{Freed, HandFile, Planned};

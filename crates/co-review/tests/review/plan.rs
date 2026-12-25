@@ -6,7 +6,6 @@ use std::os::unix::fs::symlink;
 
 use co_core::Paused;
 use co_review::plan::HandFile;
-use jiff::civil::date;
 
 use crate::fixture::{Desk, Outcome, Refused};
 

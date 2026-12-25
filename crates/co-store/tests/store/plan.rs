@@ -697,7 +697,7 @@ fn a_table_without_after_keeps_its_states_and_keeps_after_once_it_has_it() {
             .as_str(),
         )
     };
-    let Ok(typed) = two("held (the rain)").typed(&two("open"), "T-0001", none);
+    let Ok(typed) = two("held (until run 128)").typed(&two("open"), "T-0001", none);
     assert_eq!(typed, []);
 
     let was = Plan::from(
