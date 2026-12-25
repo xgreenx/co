@@ -20,16 +20,16 @@ fn proxy() -> ProxyHeaders {
     ProxyHeaders { asked, login, outside }
 }
 
-/// What each gets of a server whose settings are `served`.
-fn entries(served: Site) -> Vec<Tried> {
+/// What each gets by `way` of a server whose settings are `served`.
+fn entries(way: Way, served: Site) -> Vec<Tried> {
     let page = Page::at(
         served,
-        Way::Inside,
+        way,
         Some(Laid::small().read().expect("a page")),
         Company::default(),
         None,
     );
-    PageSocket(page.socket).entries(&Page::site(), &proxy())
+    PageSocket(page.socket).entries(way, &Page::site(), &proxy())
 }
 
 fn wrong(tried: &[Tried]) -> Vec<String> {
@@ -40,7 +40,7 @@ fn wrong(tried: &[Tried]) -> Vec<String> {
 /// Break: ask by the names of the settings, and no wrong name shows.
 #[test]
 fn only_the_owner_gets_in_and_a_header_spelt_wrongly_shows() {
-    let tried = entries(Page::site());
+    let tried = entries(Way::Inside, Page::site());
     assert_eq!((tried.len(), wrong(&tried)), (6, Vec::new()));
     assert_eq!(tried[0].to_string(), "ok     the owner: 200");
     let owner = Page::site().owner.to_string();
@@ -51,25 +51,53 @@ fn only_the_owner_gets_in_and_a_header_spelt_wrongly_shows() {
         ..Page::site()
     };
     assert_eq!(
-        wrong(&entries(misspelt)),
+        wrong(&entries(Way::Inside, misspelt)),
         ["WRONG  the owner's login from the open internet: 200"]
     );
     let of_the_socket = Site {
         asked: "Host".parse().expect("a header"),
         ..Page::site()
     };
-    assert_eq!(wrong(&entries(of_the_socket)), ["WRONG  the owner: 403"]);
+    assert_eq!(wrong(&entries(Way::Inside, of_the_socket)), ["WRONG  the owner: 403"]);
+}
+
+/// Over the internet nobody gets the data without signing in. A page without an address there is not asked. Break: ask
+/// the page itself, which opens to all, in place of its data.
+#[test]
+fn nobody_gets_the_data_over_the_internet() {
+    let tried = entries(Way::Internet, Page::site());
+    assert_eq!((tried.len(), wrong(&tried)), (3, Vec::new()));
+
+    let site = Site {
+        sign_in: None,
+        ..Page::site()
+    };
+    let nowhere = PageSocket("page-internet.sock".into());
+    assert!(nowhere.entries(Way::Internet, &site, &proxy()).is_empty());
 }
 
 /// Break: leave the path of the data, or a stranger, out of what is asked.
 #[test]
 fn a_page_that_lets_everybody_in_is_wrong_for_all_but_the_owner() {
+    let (all, paths) = of_an_open_page(Way::Inside, 6);
+    assert_eq!(all.len(), 5, "{all:?}");
+    assert_eq!(all[0], "WRONG  the owner's data, for a browser not let in: 200");
+    assert_eq!(paths[1], "GET /answers/page.tasks HTTP/1.1");
+
+    let (all, paths) = of_an_open_page(Way::Internet, 3);
+    assert_eq!(all.len(), 3, "{all:?}");
+    assert_eq!(all[0], "WRONG  the owner's data, over the internet: 200");
+    assert_eq!(paths[0], "GET /answers/page.tasks HTTP/1.1");
+}
+
+/// What is wrong by `way` of a page that lets everybody in, and the first line of each of the `requests` it got.
+fn of_an_open_page(way: Way, requests: usize) -> (Vec<String>, Vec<String>) {
     let folder = tempfile::tempdir().expect("a folder");
     let socket = folder.path().join("page.sock");
     let listener = UnixListener::bind(&socket).expect("a socket");
     let server = thread::spawn(move || {
         let mut paths = Vec::new();
-        for stream in listener.incoming().take(6) {
+        for stream in listener.incoming().take(requests) {
             let mut stream = stream.expect("a caller");
             let lines = BufReader::new(&stream).lines().map(|line| line.expect("a line"));
             let head: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
@@ -80,18 +108,15 @@ fn a_page_that_lets_everybody_in_is_wrong_for_all_but_the_owner() {
         }
         paths
     });
-    let wrong = wrong(&PageSocket(socket).entries(&Page::site(), &proxy()));
-    assert_eq!(wrong.len(), 5, "{wrong:?}");
-    assert_eq!(wrong[0], "WRONG  the owner's data, for a browser not let in: 200");
-    let paths = server.join().expect("the server");
-    assert_eq!(paths[1], "GET /answers/page.tasks HTTP/1.1");
+    let wrong = wrong(&PageSocket(socket).entries(way, &Page::site(), &proxy()));
+    (wrong, server.join().expect("the server"))
 }
 
 /// Break: take a page that does not answer for one that refuses.
 #[test]
 fn a_page_that_does_not_answer_is_wrong_for_all() {
     let folder = tempfile::tempdir().expect("a folder");
-    let tried = PageSocket(folder.path().join("page.sock")).entries(&Page::site(), &proxy());
+    let tried = PageSocket(folder.path().join("page.sock")).entries(Way::Inside, &Page::site(), &proxy());
     let wrong = wrong(&tried);
     assert_eq!(wrong.len(), 6);
     assert!(wrong[0].starts_with("WRONG  the owner: no answer ("), "{wrong:?}");

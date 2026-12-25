@@ -6,7 +6,7 @@ use std::io::{self, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
-use co_core::{Command, CommandRunner, Deadline as _, Env};
+use co_core::{Command, CommandRunner, Deadline as _, Env, Way};
 use co_shown::{ProxyHeaders, Site};
 
 use crate::served::PageSocket;
@@ -50,8 +50,41 @@ impl Entry {
         }
     }
 
-    /// What the proxy could hand on to the socket.
-    fn at_the_socket(site: &Site, proxy: &ProxyHeaders) -> [Entry; 6] {
+    /// What the proxy could hand on to the socket of `way`; none where the page has no address there.
+    fn by(way: Way, site: &Site, proxy: &ProxyHeaders) -> Vec<Entry> {
+        match way {
+            Way::Inside => Entry::inside(site, proxy).into(),
+            Way::Internet => {
+                let hosts = site.hosts();
+                let host = hosts.at(way).map(|host| Entry::over_the_internet(host, site, proxy));
+                host.map(Vec::from).unwrap_or_default()
+            }
+        }
+    }
+
+    /// Without a cookie nobody there is signed in, whatever the request says. The way in itself stands open to all.
+    fn over_the_internet(host: &str, site: &Site, proxy: &ProxyHeaders) -> [Entry; 3] {
+        let (asked, outside) = ((&*proxy.asked, host), (&*proxy.outside, "?1"));
+        let data = |who, headers: &[(&str, &str)]| Entry {
+            path: DATA,
+            ..Entry::of(who, REFUSED, headers)
+        };
+        [
+            data("the owner's data, over the internet", &[asked, outside]),
+            data(
+                "the owner's data, for one who wrote the owner's login, over the internet",
+                &[asked, outside, (&proxy.login, &site.owner)],
+            ),
+            Entry::of(
+                "another address that leads here, over the internet",
+                REFUSED,
+                &[(&proxy.asked, STRANGER), outside],
+            ),
+        ]
+    }
+
+    /// What it could hand on from the owner's own network.
+    fn inside(site: &Site, proxy: &ProxyHeaders) -> [Entry; 6] {
         let (asked, login) = ((&*proxy.asked, &*site.host), (&*proxy.login, &*site.owner));
         [
             Entry::of("the owner", IN, &[asked, login]),
@@ -125,9 +158,9 @@ impl fmt::Display for Tried {
 }
 
 impl PageSocket {
-    /// What each who could come by `proxy` to `site` gets here.
-    pub fn entries(&self, site: &Site, proxy: &ProxyHeaders) -> Vec<Tried> {
-        let entries = Entry::at_the_socket(site, proxy);
+    /// What each who could come by `proxy` to `site` gets here, at the socket of `way`.
+    pub fn entries(&self, way: Way, site: &Site, proxy: &ProxyHeaders) -> Vec<Tried> {
+        let entries = Entry::by(way, site, proxy);
         let tried = |entry: &Entry| entry.tried(self.status(entry).map_err(|error| error.to_string()));
         entries.iter().map(tried).collect()
     }

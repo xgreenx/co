@@ -127,7 +127,13 @@ impl PageEntries {
         let proxy = ProxyHeaders::of(build).map_err(|e| refused(&e))?.ok_or_else(|| {
             refused(&"page.toml has no [proxy]: name there the headers that the proxy before the page writes")
         })?;
-        let mut tried = PageSocket(ctx.company.page_sockets()?.inside).entries(&site, &proxy);
+        let sockets = ctx.company.page_sockets()?;
+        let mut tried = Vec::new();
+        for way in [Way::Inside, Way::Internet] {
+            if let Some(socket) = sockets.at(way) {
+                tried.extend(PageSocket(socket.clone()).entries(way, &site, &proxy));
+            }
+        }
         if self.address {
             let runner = &System::default();
             let (site, proxy) = (&site, &proxy);
