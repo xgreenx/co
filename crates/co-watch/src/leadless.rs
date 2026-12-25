@@ -88,25 +88,27 @@ impl Leadless {
     }
 }
 
-/// What the managers read of `task`, which lacks `lack`.
-fn said(task: &Task, lack: Lack) -> String {
-    let id = &task.id;
-    match lack {
-        Lack::Lead => format!(
-            "{id} has no team lead or manager on the staff. Give it one: `co assign {id} {TEAM_LEAD} <session> --name \
+impl Lack {
+    /// What the managers read of `task`, which lacks this.
+    fn said(self, task: &Task) -> String {
+        let id = &task.id;
+        match self {
+            Lack::Lead => format!(
+                "{id} has no team lead or manager on the staff. Give it one: `co assign {id} {TEAM_LEAD} <session> --name \
              <name>`."
-        ),
-        Lack::Rows => {
-            let walk = task.walk();
-            let next = walk
-                .iter()
-                .skip_while(|step| **step != task.step())
-                .nth(1)
-                .unwrap_or(&Step::Done);
-            format!(
-                "{id} has no unfinished row left in its plan. Move it on with `co step {id} {next}`, or write the rows \
+            ),
+            Lack::Rows => {
+                let walk = task.walk();
+                let next = walk
+                    .iter()
+                    .skip_while(|step| **step != task.step())
+                    .nth(1)
+                    .unwrap_or(&Step::Done);
+                format!(
+                    "{id} has no unfinished row left in its plan. Move it on with `co step {id} {next}`, or write the rows \
                  that are left with `co plan {id}`."
-            )
+                )
+            }
         }
     }
 }
@@ -145,7 +147,7 @@ impl Duty for Leadless {
             let new = lacking.lacks.iter().filter(|lack| {
                 before.is_none_or(|before| before.events != lacking.events || !before.lacks.contains(lack))
             });
-            tells.extend(new.map(|lack| Tell::notice(MANAGER, said(task, *lack), Wake::Now)));
+            tells.extend(new.map(|lack| Tell::notice(MANAGER, lack.said(task), Wake::Now)));
             now.insert(task.id.clone(), lacking);
         }
         told.told = now;
