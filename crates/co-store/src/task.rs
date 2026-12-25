@@ -582,6 +582,7 @@ impl Task {
             | Body::Finished(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
+            | Body::NewsNamed(_)
             | Body::Message(_) => {}
         }
         if let Some(subject) = Entry::threaded(&event) {

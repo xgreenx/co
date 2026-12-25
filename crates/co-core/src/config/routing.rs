@@ -91,6 +91,8 @@ pub struct Routing {
     pub ask_waits: bool,
     /// Whom `co` names the next piece of work as a turn ends.
     pub next_piece: ForWhom,
+    /// Whom `co` names, as a turn ends, each task it runs with news the owner has not been told.
+    pub news: ForWhom,
     /// From when a row that names a member is open to the others of its role; never where nothing says it.
     pub named_rows_free: Option<At>,
 }
@@ -218,6 +220,9 @@ pub(crate) struct RoutingFile {
     /// For nobody where the file does not hold it.
     #[serde(default)]
     next_piece: ForWhom,
+    /// For nobody where the file does not hold it.
+    #[serde(default)]
+    news: ForWhom,
     named_rows_free: Option<At>,
     triage: Triage,
     review: Review,
@@ -285,6 +290,7 @@ impl TryFrom<RoutingFile> for Routing {
             topic: raw.escalation.topic,
             ask_waits: raw.ask_waits,
             next_piece: raw.next_piece,
+            news: raw.news,
             named_rows_free: raw.named_rows_free,
         })
     }

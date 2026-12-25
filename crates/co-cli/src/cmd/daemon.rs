@@ -5,6 +5,7 @@ pub mod deciding;
 mod givesback;
 pub mod hearing;
 pub mod managers;
+pub mod news;
 pub mod now;
 pub mod own_runs;
 pub mod parts;

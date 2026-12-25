@@ -27,6 +27,7 @@ pub mod notes;
 pub mod place;
 pub mod plans;
 mod reader;
+pub use reader::hidden_tasks;
 pub mod roles;
 pub mod rows;
 pub mod runs;
