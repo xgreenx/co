@@ -409,6 +409,17 @@ fn a_request_that_is_held_asks_nobody() {
     assert_eq!(asks.told(), []);
 }
 
+/// Break: read with a carry of its own at each pass, and GitHub is asked for the base at every line of the task's log.
+#[test]
+fn a_line_of_the_task_alone_asks_github_for_no_base_again() {
+    let mut asks = Asks::waiting();
+    assert_eq!(asks.told().len(), 1);
+    let read = asks.duty.github.pulls();
+    asks.verdict("peer", "developer", Decision::Approve);
+    asks.told();
+    assert_eq!((read, asks.duty.github.pulls()), (1, 1));
+}
+
 /// Break: ask beside the author's own open ask about it.
 #[test]
 fn a_lead_whose_queue_has_an_ask_about_it_gets_no_second() {
