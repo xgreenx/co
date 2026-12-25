@@ -231,8 +231,8 @@ fn a_taken_row_says_how_much_of_its_time_is_used() {
         let taken = epic.folder.append(&epic.task, &session(AUTHOR), taken.into(), None);
         taken.expect("a take");
     }
-    let shown = |minutes: i64| {
-        let mut reads = epic.reads(github());
+    let mut reads = epic.reads(github());
+    let mut shown = |minutes: i64| {
         let taken: Timestamp = AT.parse().expect("a moment");
         reads.clock = Arc::new(Hands::at(taken + SignedDuration::from_mins(minutes)));
         let stages = reads.serve(Ask::default()).expect("the store reads");
