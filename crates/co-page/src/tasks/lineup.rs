@@ -14,18 +14,18 @@ use crate::plans::RowsNow;
 
 /// The place of a task or of a row in its order.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Spot {
+pub(crate) struct Spot {
     /// Counted from 1.
-    pub place: usize,
+    pub(crate) place: usize,
     /// Whether it came after the order was written.
-    pub new: bool,
+    pub(crate) new: bool,
 }
 
 /// What the page's rows ask of the orders, for all open tasks at once.
-pub(super) struct Lineup {
-    pub orders: Orders,
+pub(crate) struct Lineup {
+    pub(crate) orders: Orders,
     /// The rows of the open tasks.
-    pub now: RowsNow,
+    pub(crate) now: RowsNow,
     tasks: HashMap<TaskId, Spot>,
     rows: HashMap<Subtask, Spot>,
     global: Places,
@@ -33,7 +33,12 @@ pub(super) struct Lineup {
 
 impl Lineup {
     /// That of `tasks`, with their questions as `told` tells them.
-    pub fn of(store: &ReadStore, orders: Orders, tasks: &[Arc<Task>], told: &TaskQuestions) -> Result<Lineup, Refusal> {
+    pub(crate) fn of(
+        store: &ReadStore,
+        orders: Orders,
+        tasks: &[Arc<Task>],
+        told: &TaskQuestions,
+    ) -> Result<Lineup, Refusal> {
         let now = RowsNow::told(store, tasks, told)?;
         let open = || tasks.iter().filter(|task| task.open());
         let mut rows = HashMap::new();
@@ -61,22 +66,22 @@ impl Lineup {
     }
 
     /// Where the open task `id` stands.
-    pub fn task(&self, id: &TaskId) -> Option<Spot> {
+    pub(crate) fn task(&self, id: &TaskId) -> Option<Spot> {
         self.tasks.get(id).copied()
     }
 
     /// Where the open row `key` stands in its task.
-    pub fn row(&self, key: &Subtask) -> Option<Spot> {
+    pub(crate) fn row(&self, key: &Subtask) -> Option<Spot> {
         self.rows.get(key).copied()
     }
 
     /// The place of the open row `key` among those of all tasks, counted from 1.
-    pub fn global(&self, key: &Subtask) -> Option<usize> {
+    pub(crate) fn global(&self, key: &Subtask) -> Option<usize> {
         self.global.place(key).map(|before| before + 1)
     }
 
     /// The base of the order of the rows of `task`.
-    pub fn base(&self, task: &TaskId) -> Base {
+    pub(crate) fn base(&self, task: &TaskId) -> Base {
         self.orders.of_task(task).base
     }
 }
