@@ -65,6 +65,27 @@ impl Epic {
         epic
     }
 
+    /// The plan is `plan`, and points give a time.
+    fn timed(&self, plan: &str) {
+        fs::write(self.folder.root().join(&self.task).join("plan.md"), plan).expect("a plan");
+        let times = "[points]\n1 = \"15m\"\n3 = \"40m\"\n";
+        fs::write(self._kept.path().join("times.toml"), times).expect("the times");
+    }
+
+    /// The author takes `row`.
+    fn takes(&self, row: &str) {
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: AUTHOR.to_owned(),
+            name: "dry-developer".to_owned(),
+            row: row.to_owned(),
+            repos: Vec::new(),
+            said: TakeSaid::default(),
+        };
+        let taken = self.folder.append(&self.task, &session(AUTHOR), taken.into(), None);
+        taken.expect("a take");
+    }
+
     /// The author links the request at `url` for `Oven`.
     fn links(&self, url: &str) {
         let row = PrRow {
@@ -213,24 +234,9 @@ fn a_taken_row_says_how_much_of_its_time_is_used() {
                 | Oven: it bakes | dry-developer (took; was free (developer)) | 3 | open |\n\
                 | Door: it opens | dry-developer (took; was free (developer)) | 1 | open |\n\
                 | Sign: it hangs | free (developer) | 3 | open |\n";
-    fs::write(epic.folder.root().join(&epic.task).join("plan.md"), plan).expect("a plan");
-    fs::write(
-        epic._kept.path().join("times.toml"),
-        "[points]\n1 = \"15m\"\n3 = \"40m\"\n",
-    )
-    .expect("the times");
-    for row in ["Oven", "Door"] {
-        let taken = Taken {
-            role: "developer".to_owned(),
-            member: AUTHOR.to_owned(),
-            name: "dry-developer".to_owned(),
-            row: row.to_owned(),
-            repos: Vec::new(),
-            said: TakeSaid::default(),
-        };
-        let taken = epic.folder.append(&epic.task, &session(AUTHOR), taken.into(), None);
-        taken.expect("a take");
-    }
+    epic.timed(plan);
+    epic.takes("Oven");
+    epic.takes("Door");
     let mut reads = epic.reads(github());
     let mut shown = |minutes: i64| {
         let taken: Timestamp = AT.parse().expect("a moment");
@@ -249,6 +255,30 @@ fn a_taken_row_says_how_much_of_its_time_is_used() {
     let merged = shown(70);
     assert_eq!(merged[0].1.as_deref(), Some("1 h 10 min of 55 min used, 15 min over"));
     assert_eq!(merged[1].1.as_deref(), Some("0 min of 55 min used, 55 min left"));
+}
+
+/// Break: let a merge from before the take end the time of the take.
+#[test]
+fn a_row_taken_again_after_its_merge_starts_its_time_anew() {
+    let epic = Epic::open();
+    let plan = "| task | owner | points | state |\n|---|---|---|---|\n\
+                | Oven: it bakes | dry-developer (took; was free (developer)) | 3 | open |\n";
+    epic.timed(plan);
+    epic.takes("Oven");
+    epic.merges(URL);
+    let taken: Timestamp = AT.parse().expect("a moment");
+    let again = taken + SignedDuration::from_hours(10);
+    epic.folder.clock().set(again);
+    epic.takes("Oven");
+
+    let mut reads = epic.reads(github());
+    reads.clock = Arc::new(Hands::at(again + SignedDuration::from_mins(5)));
+    let stages = reads.serve(Ask::default()).expect("the store reads");
+    let used = stages.rows.values().next().and_then(|row| row.time);
+    assert_eq!(
+        used.map(|used| used.to_string()).as_deref(),
+        Some("5 min of 40 min used, 35 min left")
+    );
 }
 
 /// The approves that a path of the request asks for come before those that every request needs. Break: pass over the

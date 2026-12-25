@@ -282,16 +282,19 @@ struct OpenRow<'t> {
 
 impl OpenRow<'_> {
     /// Its time by `times` and what it used of it at `now`, `plan` being its task's; one whose requests all merged used it
-    /// until the last merge.
+    /// until the last merge since its take.
     fn time(&self, times: &Times, plan: &[Row], roster: &Roster, now: Timestamp) -> Option<TimeUsed> {
         let taken = Taken::of(self.task, self.row.id())?;
         let given = taken.given(times, plan)?;
+        // A merge from before the take ended somebody's time before.
+        let since: Timestamp = taken.take.at.into();
         let merges = self.requests.iter().map(|pr| {
             let settled = self.task.settled.get(*pr)?;
             Some(Timestamp::from(settled.at))
         });
-        let last: Option<Vec<Timestamp>> = merges.collect();
-        let until = last.and_then(|merges| merges.into_iter().max()).unwrap_or(now);
+        let merges: Option<Vec<Timestamp>> = merges.collect();
+        let own = merges.into_iter().flatten().filter(|merged| *merged >= since);
+        let until = own.max().unwrap_or(now);
         let used = taken.clock(self.row, roster, Vec::new(), until).used().into();
         Some(TimeUsed { given, used })
     }
