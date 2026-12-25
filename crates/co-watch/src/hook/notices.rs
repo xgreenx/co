@@ -483,8 +483,11 @@ impl<G: GitHub> Teller<G> {
                 return Err(Untold);
             }
         };
-        let said = told.iter().map(|told| self.say(&linked, &url, told));
-        said.fold(Ok(()), |before, said| before.and(said))
+        let mut untold = Ok(());
+        for told in &told {
+            untold = self.say(&linked, &url, told).and(untold);
+        }
+        untold
     }
 
     /// Tells that `pr`, which no open task links, asks the owner's review, where somebody is told of such requests.
