@@ -253,12 +253,17 @@ pub struct Outside {
 impl Outside {
     /// What `rows` name, by the logs of `tasks`, at `now`.
     pub fn of<'t>(rows: impl IntoIterator<Item = &'t Row>, tasks: &[&Task], now: Timestamp) -> Outside {
-        let named = rows.into_iter().flat_map(|row| &row.needs);
-        let named = named.filter_map(|need| match &need.what {
+        let named = rows
+            .into_iter()
+            .flat_map(|row| row.needs.iter().cloned().chain(row.held_for()));
+        let named = named.filter_map(|need| match need.what {
             What::Request(request) => Some(request),
             What::Row { .. } | What::Release(_) | What::Draft(_) | What::Day(_) | What::Question { .. } => None,
         });
-        let requests = named.map(|request| (request.clone(), Outside::request(request, tasks)));
+        let requests = named.map(|request| {
+            let stands = Outside::request(&request, tasks);
+            (request, stands)
+        });
         Outside {
             requests: requests.collect(),
             published: tasks.iter().flat_map(|task| &task.published).cloned().collect(),
@@ -384,6 +389,14 @@ impl Row {
     /// Whether its state is [`WAITING`] alone: it stands ready once what it names has come.
     pub(crate) fn is_waiting(&self) -> bool {
         self.standing() == WAITING
+    }
+
+    /// What the words of its hold name that ends without a word of anybody: requests, releases, days and questions.
+    pub fn held_for(&self) -> Vec<Need> {
+        let words = self.on_hold().unwrap_or_default().split_whitespace();
+        let names = words.map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()));
+        let names = names.filter(|name| !name.is_empty()).map(Need::of);
+        names.filter(|need| !matches!(need.what, What::Row { .. })).collect()
     }
 
     /// What it names to wait for: of its plan's rows `own`, of those `others` gives of another task's plan, and of
@@ -581,6 +594,11 @@ impl Waits {
             one.stands = self.by_log(task, &one.need, one.stands);
         }
         needed
+    }
+
+    /// What the words that hold `row` name, and how each stands.
+    pub fn held_for(&self, row: &Row) -> Vec<Needed> {
+        row.held_for().into_iter().map(|need| self.alone(need)).collect()
     }
 
     /// How `need` stands, which no row names: a row it names is one of the task it gives, so of no plan where it gives

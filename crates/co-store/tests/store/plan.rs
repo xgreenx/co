@@ -363,6 +363,45 @@ fn typed(before: &[&str], after: &[&str], others: &[&str]) -> Vec<(String, Vec<U
     typed.into_iter().map(|one| (one.id, one.why, one.line)).collect()
 }
 
+/// Breaks: let a hand write end a row, or take a finished row that moves or gains a note for one that ends now.
+#[test]
+fn a_hand_write_ends_no_row_as_done() {
+    let before = [
+        "Cart | dev-1 | any | open",
+        "Till | dev-1 | any | held (the paint dries)",
+        "Sign | dev-1 | any | dropped",
+        "Lamp | dev-1 | any | done",
+        "Gate | dev-1 | any | done",
+        "Gate anew | dev-1 | any | open",
+    ];
+    let after = [
+        "Cart | dev-1 | any | done",
+        "Till | dev-1 | any | done, but for the lid",
+        "Sign | dev-1 | any | done",
+        "Shelf | dev-1 | any | done",
+        "Lamp of brass | dev-1 | any | done (it shines)",
+        "Gate | dev-1 | any | done",
+        "Gate anew | dev-1 | any | done",
+    ];
+    let done = |row: &str, line: &str| {
+        let why = Untyped::Done {
+            task: "T-0001".to_owned(),
+            row: row.to_owned(),
+        };
+        (row.to_owned(), vec![why], Some(format!("| {line} |")))
+    };
+    assert_eq!(
+        typed(&before, &after, &[]),
+        [
+            done("Cart", "Cart | dev-1 | any | open"),
+            done("Till", "Till | dev-1 | any | held (the paint dries)"),
+            done("Sign", "Sign | dev-1 | any | open"),
+            done("Shelf", "Shelf | dev-1 | any | open"),
+            done("Gate", "Gate anew | dev-1 | any | open"),
+        ]
+    );
+}
+
 /// Breaks: let a row of a new state through, or refuse `held (<why>)`, a closed row or a state as it stood; let a take
 /// be written, changed or taken away by hand, or a taken row be left out; let an owner cell no offer reaches through;
 /// hold a finished row's take against a new row of its word, or against its leaving; let a new row copy a finished
@@ -398,7 +437,7 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
         format!("Gate | {took} | any | open"),
         "Shelf | dev-1 | any | open".to_owned(),
         "Porch | whoever comes first | any | open".to_owned(),
-        "Roof | dev-1 | any | done".to_owned(),
+        "Roof | dev-1 | any | dropped".to_owned(),
         "Kiln again | free (developer) | any | open".to_owned(),
         format!("Rail | {took} | any | open"),
         "Rail | dev-2 | any | held (the paint dries)".to_owned(),
@@ -511,6 +550,7 @@ fn a_circle_of_waits_and_a_second_row_of_one_word_are_refused() {
         "Cart | dev-1 | any | open",
         "Till | dev-1 | any | open",
         "Till | dev-2 | any | open",
+        "Roof | dev-1 | Sign | done",
     ];
     let after = [
         "Cart | dev-1 | T-0002 Ink | open",
@@ -787,7 +827,7 @@ fn a_new_row_says_how_much_work_it_is() {
         "Sign | dev-1 | any |  | open",
         "Roof | dev-1 | any | 4 | open",
         "Gate | dev-1 | any | 0 | open",
-        "Vane | dev-1 | any |  | done",
+        "Vane | dev-1 | any |  | dropped",
     ]);
     let scale = "0, 1, 2, 3, 5, 8, 13, 21, 34";
     let missing = || vec![format!("its cell `points` says not how much work it is: {scale}.")];

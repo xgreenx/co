@@ -1,6 +1,7 @@
 //! The one place that offers a plan row: each free row that nobody could take at the last pass and somebody can now.
 //! The owners of a row that waits no more hear what came, and a task's lead hears which of its rows ended and which
-//! wait for something that never comes. An ask parked until such a thing comes back to its member's queue.
+//! wait for something that never comes, or are held for something that ended. An ask parked until such a thing comes
+//! back to its member's queue.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -74,6 +75,9 @@ pub struct ResolvedTold {
     /// What rows waited for then and never comes.
     #[serde(default)]
     never: BTreeSet<Never>,
+    /// The holds whose lead heard that all they name has ended.
+    #[serde(default)]
+    lapsed: BTreeSet<Lapsed>,
     /// How many ends of its rows each task's lead heard of.
     #[serde(default)]
     ended: BTreeMap<String, usize>,
@@ -127,6 +131,17 @@ struct Never {
     /// Why it never comes.
     stands: Stands,
     row: String,
+}
+
+/// A row that a person holds, with words that name only what has ended since.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct Lapsed {
+    task: String,
+    row: String,
+    /// Its state, with those words.
+    state: String,
+    /// How what they name ended, a line each.
+    ended: Vec<String>,
 }
 
 /// Why a pass told nothing.
@@ -245,6 +260,47 @@ impl Look {
         found
     }
 
+    /// The rows held for what has ended. A name that nobody can follow, as a request no task links, ends no hold.
+    fn lapsed(&self) -> BTreeSet<Lapsed> {
+        let mut found = BTreeSet::new();
+        for task in self.open().filter(|task| task.paused.is_none()) {
+            for row in self.rows(task) {
+                let named = self.waits.held_for(row);
+                let over = |one: &Needed| !matches!(one.stands, Stands::Open | Stands::Unknown);
+                if named.is_empty() || !named.iter().all(over) {
+                    continue;
+                }
+                let line = |one: &Needed| match one.stands {
+                    Stands::Dropped => format!("- `{}` was closed without a merge.", one.need.text),
+                    _ => self.ended_so(task, &one.need),
+                };
+                found.insert(Lapsed {
+                    task: task.id.clone(),
+                    row: row.id().to_owned(),
+                    state: row.state.clone().unwrap_or_default(),
+                    ended: named.iter().map(line).collect(),
+                });
+            }
+        }
+        found
+    }
+
+    /// Asks the lead of each of `lapsed` to let the row go on, or to say what holds it now.
+    fn let_go<'l>(&self, lapsed: impl Iterator<Item = &'l Lapsed>) -> Vec<Tell> {
+        let ask = |one: &Lapsed| {
+            let task = self.open().find(|task| task.id == one.task)?;
+            let text = format!(
+                "{} row `{}` is held for what has ended: {}\n{}\nWrite `open` as its state, or what holds it now.",
+                one.task,
+                one.row,
+                one.state,
+                one.ended.join("\n")
+            );
+            Some(Tell::ask(self.lead(task), text, Wake::Now))
+        };
+        lapsed.filter_map(ask).collect()
+    }
+
     /// Who hears of `task`'s rows.
     fn lead<'t>(&self, task: &'t Task) -> &'t str {
         task.standing_lead(&self.roster).unwrap_or(MANAGER)
@@ -274,23 +330,25 @@ impl Look {
         if needed.is_empty() {
             return "The plan names nothing more to wait for.\n".to_owned();
         }
-        let line = |need: &Need| {
-            let how = match &need.what {
-                What::Question { id, .. } if matches!(self.questions.answer(id), Some(Answer::TakenBack)) => {
-                    "was taken back"
-                }
-                what => what.come(),
-            };
-            let left = match &need.what {
-                What::Question { id, .. } => self.questions.answer(id).and_then(Answer::words).map(str::to_owned),
-                _ => self.end(task, need).map(|end| end.results.join(", ")),
-            };
-            match left.filter(|left| !left.is_empty()) {
-                Some(left) => format!("- `{}` {how}: {left}\n", need.text),
-                None => format!("- `{}` {how}.\n", need.text),
+        needed.iter().map(|one| self.ended_so(task, &one.need) + "\n").collect()
+    }
+
+    /// How `need` of a row of `task` ended, with what it left, as a line of a list.
+    fn ended_so(&self, task: &Task, need: &Need) -> String {
+        let how = match &need.what {
+            What::Question { id, .. } if matches!(self.questions.answer(id), Some(Answer::TakenBack)) => {
+                "was taken back"
             }
+            what => what.come(),
         };
-        needed.iter().map(|one| line(&one.need)).collect()
+        let left = match &need.what {
+            What::Question { id, .. } => self.questions.answer(id).and_then(Answer::words).map(str::to_owned),
+            _ => self.end(task, need).map(|end| end.results.join(", ")),
+        };
+        match left.filter(|left| !left.is_empty()) {
+            Some(left) => format!("- `{}` {how}: {left}", need.text),
+            None => format!("- `{}` {how}.", need.text),
+        }
     }
 
     /// A notice to `task`'s lead.
@@ -531,8 +589,8 @@ impl<O: Offering> Duty for Resolved<O> {
     fn pass(&mut self, told: &mut ResolvedTold, now: Timestamp) -> Result<Vec<Tell>, ResolvedError> {
         let look = Look::of(&self.store, &self.room, now)?;
         self.room.meet(&look.parked, now.into())?;
-        let (marks, never) = (look.marks(), look.never());
-        let tells = match told.before(&marks) {
+        let (marks, never, lapsed) = (look.marks(), look.never(), look.lapsed());
+        let mut tells = match told.before(&marks) {
             None => look.first(),
             Some(before) => {
                 let mut tells = look.turned(&marks, &before, &told.paused, &self.offers)?;
@@ -541,12 +599,14 @@ impl<O: Offering> Duty for Resolved<O> {
                 tells
             }
         };
+        tells.extend(look.let_go(lapsed.difference(&told.lapsed)));
         let ends = look.open().map(|task| (task.id.clone(), Look::ends(task).count()));
         let paused = look.open().filter(|task| task.paused.is_some());
         *told = ResolvedTold {
             rows: Some(marks),
             waiting: None,
             never,
+            lapsed,
             ended: ends.collect(),
             paused: paused.map(|task| task.id.clone()).collect(),
         };
