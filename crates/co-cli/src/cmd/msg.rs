@@ -25,11 +25,12 @@ pub use wait::{Timeout, Wait};
 use crate::Company;
 use clap::Subcommand;
 use co_core::daemon::{Daemon, Socket, StoreId, StoreKind};
-use co_core::{Build, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, QuestionId, Refusal, Sha};
+use co_core::{
+    Build, CLAUDE_CHILD, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, QuestionId, Refusal, Sha,
+};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_roles::knowledge::Checkout;
-use co_staff::wake::CLAUDE_CHILD;
 use co_store::roster::Session;
 use co_store::store::Store;
 use std::ffi::{OsStr, OsString};
