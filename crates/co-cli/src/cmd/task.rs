@@ -7,23 +7,26 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
-use co_core::{ChatTaskId, DecisionId, Home, Refusal, TaskId, daemon};
+use co_core::{ChatTaskId, DecisionId, Home, MANAGER, Refusal, TaskId, daemon};
 use co_github::github::GitHub;
 use co_ledger::Projects;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::{QueueCheck, Stop};
 use co_review::company::{Merges, NewTask, Pin};
 use co_review::decided::Holdings as _;
+use co_store::Plan;
 use co_store::board::{BoardRoute, Form};
 use co_store::origin::Origin;
 use co_store::page::Page;
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
 use co_store::raised::TellsQuestions as _;
-use co_store::roster::Directory;
+use co_store::roster::{Directory, Roster};
 use co_store::store::{ReadStore, Store};
-use co_store::task::{NoCarry, Task, Tasks, Telling};
+use co_store::task::{NoCarry, Task, TaskFile, Tasks, Telling};
+use co_usage::stamp::UtcDay as _;
 use co_watch::kernel::Kernel;
+use co_watch::stillneeded::{Asking, Kept};
 use co_watch::watcher::{Input, Next, Watch};
 
 use crate::cmd::order::{MoveArgs, OrderArgs};
@@ -63,6 +66,8 @@ pub enum TaskCommand {
     List(ListArgs),
     /// one task on one screen: its step, members, open PRs, blockers and open rows
     Show(ShowArgs),
+    /// each open task without a move for five days, whose lead is asked whether it is still needed, then those spared
+    Quiet,
     /// put an open task first or last among the tasks, or an open row of one first or last in it (manager)
     Move(MoveArgs),
     /// let a task be told of in the chat (its manager or team lead)
@@ -224,6 +229,62 @@ impl ShowArgs {
     }
 }
 
+/// `co task quiet`: each open task as the question whether it is still needed reads it.
+struct Quieted(Vec<QuietTask>);
+
+/// An open task, its lead, and whether that lead is asked.
+struct QuietTask {
+    id: String,
+    lead: String,
+    asking: Asking,
+}
+
+impl Quieted {
+    /// Every open task of `store`, at its clock's now.
+    fn read(store: &ReadStore) -> Result<Quieted, Refusal> {
+        let refused = |e: &dyn fmt::Display| Refusal::new(format!("co task quiet: {e}"));
+        let index = store.index().map_err(|e| refused(&e))?;
+        let roster = Roster::of(store).map_err(|e| refused(&e))?;
+        let now = store.now();
+        let mut tasks = Vec::new();
+        for task in index.open() {
+            let text = store.text(&task.id, TaskFile::Plan).map_err(|e| refused(&e))?;
+            let plan = Plan::from(text.as_str());
+            let changed = Kept::changed(&store.root().join(&task.id)).map_err(|e| refused(&e))?;
+            let kept = Kept {
+                task,
+                plan: &plan,
+                changed,
+            };
+            tasks.push(QuietTask {
+                id: task.id.clone(),
+                lead: task.standing_lead(&roster).unwrap_or(MANAGER).to_owned(),
+                asking: kept.asking(now),
+            });
+        }
+        tasks.sort_by_key(|task| match task.asking {
+            Asking::Due { last } => (0, Some(last)),
+            Asking::Spared(_) => (1, None),
+            Asking::Moving { last } => (2, Some(last)),
+        });
+        Ok(Quieted(tasks))
+    }
+}
+
+impl fmt::Display for Quieted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for task in &self.0 {
+            let QuietTask { id, lead, asking } = task;
+            match asking {
+                Asking::Due { last } => writeln!(f, "{id}: asks {lead}; last move {}", last.utc_day())?,
+                Asking::Spared(spared) => writeln!(f, "{id}: not asked, {spared}")?,
+                Asking::Moving { last } => writeln!(f, "{id}: moves; last move {}", last.utc_day())?,
+            }
+        }
+        Ok(())
+    }
+}
+
 /// `co queue`.
 #[derive(Debug, Args)]
 pub struct QueueArgs {
@@ -323,6 +384,7 @@ impl Command for TaskArgs {
         match self {
             TaskArgs::Task(TaskCommand::List(_)) => QueueCheck::Read,
             TaskArgs::Task(TaskCommand::Show(_)) => QueueCheck::Read,
+            TaskArgs::Task(TaskCommand::Quiet) => QueueCheck::Read,
             TaskArgs::Queue(_) => QueueCheck::Read,
             TaskArgs::Order(order) => order.queue(),
             TaskArgs::Task(TaskCommand::Move(_)) => QueueCheck::Forward,
@@ -353,6 +415,13 @@ impl Command for TaskArgs {
                 ctx.out
                     .write_all(page.as_bytes())
                     .map_err(|e| Refusal::new(format!("co task show: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
+            TaskArgs::Task(TaskCommand::Quiet) => {
+                let printed = Quieted::read(ctx.company.reader()?)?;
+                ctx.out
+                    .write_all(printed.to_string().as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task quiet: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Queue(args) => {
