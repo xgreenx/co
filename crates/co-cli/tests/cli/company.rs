@@ -2488,54 +2488,6 @@ fn a_verdict_at_an_earlier_commit_leaves_the_author_s_ask_open() {
     assert_eq!(settled(&desk.judge("peer", &["changes"])), [SETTLED]);
 }
 
-/// Breaks: ask with no line in the routing table; ask before the plan is saved.
-#[test]
-fn a_plan_s_save_asks_what_an_opened_row_waits_for_where_the_routing_table_says_so() {
-    let desk = Desk::new();
-    let head = "| task | owner | files it owns | after | points |\n|---|---|---|---|---|\n";
-    let core = "| A. core | dry-developer | `a.rs` | | 1 |\n";
-    let saves = |row: &str| {
-        let held = desk
-            .case
-            .folder
-            .store()
-            .text(&desk.case.task, TaskFile::Plan)
-            .expect("the held plan");
-        let text = format!("{head}{core}{row}");
-        let (base, body) = (desk.case.saved("base.md", &held), desk.case.saved("body.md", &text));
-        let line = [
-            "plan",
-            &desk.case.task,
-            "plan.md",
-            "--body-file",
-            &body,
-            "--base-file",
-            &base,
-        ];
-        let env = desk.env("manager");
-        let mut out = Vec::new();
-        let mut ctx = Context {
-            company: co_cli::Company::new(&env, Build::at(&desk.build), SystemClock),
-            out: &mut out,
-        };
-        let code = ctx.run(action(&line)).expect("a saved plan");
-        assert_eq!(code, ExitCode::SUCCESS);
-        let saved = desk.case.folder.store().text(&desk.case.task, TaskFile::Plan);
-        assert_eq!(saved.expect("the saved plan"), text);
-        String::from_utf8(out).expect("text")
-    };
-    assert!(!saves("| B. api | dry-developer | `b.rs` | A | 1 |\n").contains("waits for"));
-
-    let routing = desk.build.join("routing.toml");
-    let shipped = fs::read_to_string(&routing).expect("the shipped table");
-    fs::remove_file(&routing).expect("the link to it");
-    fs::write(&routing, shipped.replacen("ask_waits = false", "ask_waits = true", 1)).expect("a table that asks");
-    let out = saves("| C. page | dry-developer | `c.rs` | A | 1 |\n");
-
-    let question = "`C` waits for `A`. What does it need from it: a type, a trait, an endpoint?";
-    assert_eq!(out.matches(question).count(), 1, "{out}");
-}
-
 /// Breaks: tell the team lead alone, and the member that the row named goes on to begin it; leave the row as it is
 /// without a moment in the settings, and nobody but that member ever takes it.
 #[test]

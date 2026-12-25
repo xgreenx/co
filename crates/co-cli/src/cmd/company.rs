@@ -48,6 +48,7 @@ use co_review::new_features::NewFeatures;
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
+use co_review::split::SplitAnswer;
 use co_review::verdict::{Judgment, Word};
 use co_store::Row;
 use co_store::called::{self, called};
@@ -176,6 +177,10 @@ pub enum ForwardArgs {
         /// other changed sentence asks for something new.
         #[arg(long, value_delimiter = ',')]
         same: Vec<String>,
+        /// With a write that opens rows of the plan or splits them anew: why no other split delivers sooner in solid
+        /// quality. Without it the command prints what it counts in the plan and what to answer.
+        #[arg(long)]
+        split_file: Option<BodyFile>,
     },
     /// Record the triage answers (manager).
     Route {
@@ -476,10 +481,13 @@ impl Command for ForwardArgs {
                 base_file,
                 features,
                 same,
+                split_file,
             } => {
+                let split = split_file.map(|file| file.read()).transpose()?;
+                let split = split.as_deref().map_or(SplitAnswer::Missing, SplitAnswer::Given);
                 let planned = match (features, body_file, base_file) {
                     (Some(features), _, _) if file == HandFile::Spec => {
-                        co.plan_features(&id, &NewFeatures::read(&features)?)?
+                        co.plan_features(&id, &NewFeatures::read(&features)?, split)?
                     }
                     (None, Some(body_file), Some(base_file)) => {
                         let (text, base) = (body_file.read()?, base_file.read()?);
@@ -489,6 +497,7 @@ impl Command for ForwardArgs {
                             text: &text,
                             base: Some(&base),
                             same: &same,
+                            split,
                         })?]
                     }
                     _ => {
@@ -2040,10 +2049,11 @@ impl Post<'_, '_> {
         self.out
             .print(astray.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
         self.brief_changed(co, id, planned)?;
-        if co.config.routing.ask_waits {
-            let waits = planned.waits();
-            self.out
-                .print(waits.iter().map(|line| format!("{line}\n")).collect::<String>())?;
+        if !planned.owes.is_empty() {
+            let asks = co.asks_split(id, &planned.owes, &planned.after)?;
+            self.out.print(format_args!(
+                "The rows stand, and the next write of the plan answers:\n{asks}\n"
+            ))?;
         }
         Ok(())
     }

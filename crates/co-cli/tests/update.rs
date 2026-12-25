@@ -1951,7 +1951,7 @@ fn a_slip_in_a_switch_is_told() {
     let build = Build::at(sample.0.path());
     let unsaid = |setting: Setting| setting.unsaid(&build).expect("the file reads");
     let slips = [
-        (Setting::Routing, "ask_waits = false", "ask_wait = true", "ask_waits"),
+        (Setting::Routing, "asks_split = false", "ask_split = true", "asks_split"),
         (Setting::Shell, "closed = false", "close = true", "closed"),
     ];
     for (setting, line, slip, switch) in slips {

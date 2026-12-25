@@ -294,30 +294,6 @@ fn a_plan_write_says_what_becomes_of_each_day_its_new_rows_are_due() -> Outcome 
     Ok(())
 }
 
-/// Breaks: ask again at a write that opens nothing; ask about a discovery's table.
-#[test]
-fn a_plan_write_asks_once_what_an_opened_row_needs_from_the_rows_it_waits_for() -> Outcome {
-    let desk = Desk::open()?;
-    let head = "| task | owner | after | points | state |\n|---|---|---|---|---|\n";
-    let text = format!("{head}| Core | dev-1 | any | 1 | open |\n| Api | dev-1 | after Core | 2 | open |\n");
-    let planned = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &text, None))?;
-    assert_eq!(
-        planned.waits(),
-        [
-            "`Api` waits for `Core`. What does it need from it: a type, a trait, an endpoint? Make that a small first \
-             row with the simplest working body, and start both now. If it must wait, write why."
-        ]
-    );
-    let again = text.replace("| Core |", "| Core: the types |");
-    let again = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &again, None))?;
-    assert_eq!(again.waits(), Vec::<String>::new());
-    let discovery = desk
-        .co("manager")
-        .plan(&desk.rewrite(HandFile::Discovery, &text, None))?;
-    assert_eq!(discovery.waits(), Vec::<String>::new());
-    Ok(())
-}
-
 /// Breaks: name a row the write left as it was, or one whose table has the column; read a discovery's table.
 #[test]
 fn a_write_names_the_rows_it_opens_in_a_table_without_after() -> Outcome {

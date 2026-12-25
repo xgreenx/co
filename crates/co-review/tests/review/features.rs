@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use co_core::Body;
 use co_review::new_features::NewFeatures;
 use co_review::plan::{HandFile, Rewrite};
+use co_review::split::SplitAnswer;
 use co_store::task::{Step, Tasks as _};
 
 use crate::fixture::{Desk, Outcome, Refused as _};
@@ -152,7 +153,8 @@ fn a_new_feature_gets_its_line_and_the_row_that_builds_it() -> Outcome {
     desk.co("team-lead").plan(&desk.rewrite(HandFile::Plan, &held, None))?;
     let new: NewFeatures = new_features(&desk.task).parse()?;
 
-    desk.co("team-lead").plan_features(&desk.task.parse()?, &new)?;
+    desk.co("team-lead")
+        .plan_features(&desk.task.parse()?, &new, SplitAnswer::Missing)?;
 
     let spec = SPEC
         .replace("A task has a chat.", "Each task has its own chat.")
@@ -211,7 +213,10 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
         let text = file.replacen(was, now, 1);
         assert_ne!(text, file, "{was}");
         let refused = match text.parse::<NewFeatures>() {
-            Ok(new) => desk.co("team-lead").plan_features(&desk.task.parse()?, &new).refused(),
+            Ok(new) => desk
+                .co("team-lead")
+                .plan_features(&desk.task.parse()?, &new, SplitAnswer::Missing)
+                .refused(),
             Err(refusal) => refusal.to_string(),
         };
         assert!(refused.contains(why), "{refused}");
@@ -220,7 +225,10 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
     }
     let new: NewFeatures = file.parse()?;
     desk.co("manager").step(&desk.task, Step::Done, "stopped: a trial")?;
-    let refused = desk.co("team-lead").plan_features(&desk.task.parse()?, &new).refused();
+    let refused = desk
+        .co("team-lead")
+        .plan_features(&desk.task.parse()?, &new, SplitAnswer::Missing)
+        .refused();
     assert!(
         refused.contains("is closed, so nobody would build it there"),
         "{refused}"

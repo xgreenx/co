@@ -20,6 +20,7 @@ use co_messages::queue::HeldPr;
 use co_review::company::{Company, CompanyError};
 use co_review::holds::Holds;
 use co_review::plan::{HandFile, Rewrite};
+use co_review::split::SplitAnswer;
 use co_store::log::LogRow as _;
 use co_store::raised::{Answer, Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER, Session};
@@ -510,6 +511,7 @@ impl Desk {
             text,
             base,
             same: &[],
+            split: SplitAnswer::Missing,
         }
     }
 

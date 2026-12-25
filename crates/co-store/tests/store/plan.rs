@@ -210,49 +210,43 @@ fn a_row_waits_for_what_its_after_cell_names_alone() {
     }
 }
 
-/// Break: read a release's wait, a closed row's name, or a row the plan held open already; or take a row for another of
-/// its id.
+/// Break: leave one of the four cells out of the comparison; or name a row for its words, its state or the marks around a
+/// name, one that closed, or a row for another of its id.
 #[test]
-fn a_new_or_reopened_row_waits_for_the_open_rows_its_after_cell_names() {
-    let header = "| task | owner | after | state |\n|---|---|---|---|\n";
+fn a_row_is_split_anew_when_it_opens_or_its_owner_files_after_or_points_change() {
+    let header = "| task | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
     let plan = |rows: &[&str]| Plan::from((header.to_owned() + &rows.join("\n")).as_str());
     let before = plan(&[
-        "| Core: the types | dev-1 | any | open |",
-        "| Held | dev-1 | Core | open |",
-        "| Again | dev-1 | Core | done |",
-        "| Gone | dev-1 | any | done |",
-        "| Twin: the first | dev-1 | any | open |",
+        "| Core: the types | dev-1 | `a.rs` | any | 2 | open |",
+        "| Held | dev-1 | `a.rs` | Core | 2 | open |",
+        "| Ends | dev-1 | `a.rs` | any | 2 | open |",
+        "| Again | dev-1 | `a.rs` | any | 2 | done |",
+        "| Owner | dev-1 | `a.rs` | any | 2 | open |",
+        "| Files | dev-1 | `a.rs` | any | 2 | open |",
+        "| After | dev-1 | `a.rs` | any | 2 | open |",
+        "| Points | dev-1 | `a.rs` | any | 2 | open |",
+        "| Twin: the first | dev-1 | `a.rs` | any | 2 | open |",
     ]);
     let after = plan(&[
-        "| Core: the types | dev-1 | any | open |",
-        "| Held | dev-1 | `Core` | open |",
-        "| Again | dev-1 | Core | open |",
-        "| Gone | dev-1 | any | done |",
-        "| Api | dev-1 | Core, Again | open |",
-        "| Twin: the first | dev-1 | any | open |",
-        "| Twin: the second | dev-1 | Core | open |",
-        "| Closed | dev-1 | Gone | open |",
-        "| Theirs | dev-1 | T-0002 Core | open |",
-        "| **R. Release 1.2** | dev-1 | Core | open |",
-        "| Report: the numbers | dev-1 | Core | open |",
-        "| Reporter | dev-1 | Core | open |",
+        "| Core: the types and their names | dev-1 | `a.rs` | any | 2 | held (P-0001) |",
+        "| Held | dev-1 | `a.rs` | `Core` | 2 | open |",
+        "| Ends | dev-1 | `b.rs` | any | 3 | dropped |",
+        "| Again | dev-1 | `a.rs` | any | 2 | open |",
+        "| Owner | dev-2 | `a.rs` | any | 2 | open |",
+        "| Files | dev-1 | `b.rs` | any | 2 | open |",
+        "| After | dev-1 | `a.rs` | Core | 2 | open |",
+        "| Points | dev-1 | `a.rs` | any | 3 | open |",
+        "| Twin: the first | dev-1 | `a.rs` | any | 2 | open |",
+        "| Twin: the second | dev-1 | `a.rs` | any | 2 | open |",
+        "| New | dev-1 | `a.rs` | any | 2 | open |",
     ]);
-    let waiting = after.waiting_since(&before);
-    let waiting: Vec<_> = waiting
-        .iter()
-        .map(|(row, first)| (row.id(), first.iter().map(String::as_str).collect::<Vec<_>>().join(" ")))
-        .collect();
+    let anew = after.split_since(&before);
+    let anew: Vec<&str> = anew.iter().map(|row| row.label.as_str()).collect();
     assert_eq!(
-        waiting,
-        [
-            ("Again", "Core"),
-            ("Api", "Again Core"),
-            ("Twin", "Core"),
-            ("Reporter", "Core")
-        ]
-        .map(|(row, first)| (row, first.to_owned()))
+        anew,
+        ["Again", "Owner", "Files", "After", "Points", "Twin: the second", "New"]
     );
-    assert!(after.waiting_since(&after).is_empty());
+    assert!(after.split_since(&after).is_empty());
 }
 
 /// Break: name a closed row, or one whose table has the column.
