@@ -1,4 +1,4 @@
 # $id $title: plan
 
-| task | owner | files it owns | runs in parallel with | state |
+| task | owner | files it owns | after | state |
 |---|---|---|---|---|

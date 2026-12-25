@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 
-use co_store::{Became, Cell, Given, HandState, Label, OwnerCell, Plan, Split, Ungiven, Unstated, Untyped};
+use co_store::{Label, Outside, OwnerCell, Plan, Row, Untyped};
 use jiff::civil::date;
 
 /// The one row of a plan whose label is `label` and state `state`.
-fn row(label: &str, state: &str) -> co_store::Row {
+fn row(label: &str, state: &str) -> Row {
     let text = format!("| task | owner | state |\n|---|---|---|\n| {label} | dev-1 | {state} |\n");
     Plan::from(text.as_str()).rows().remove(0)
 }
@@ -85,7 +85,7 @@ fn a_new_row_goes_under_the_last_one() {
 }
 
 /// The one row of a plan whose owner cell is `owner` and files cell `files`.
-fn owned(owner: &str, files: &str) -> co_store::Row {
+fn owned(owner: &str, files: &str) -> Row {
     let text = format!("| task | owner | files | state |\n|---|---|---|---|\n| A | {owner} | {files} | open |\n");
     Plan::from(text.as_str()).rows().remove(0)
 }
@@ -145,66 +145,65 @@ fn a_row_names_a_branch_whole() {
     );
 }
 
-/// Break: read any name in the cell as a wait, though rows that run side by side name each other, a row it goes before
-/// waits for it, and a note in parentheses or the one row it cannot run beside says no order.
+/// Breaks: read an order from the column on the rows beside, from the owner or the state cell, or from the row's own
+/// words; or read a column under another name.
 #[test]
-fn a_row_waits_for_the_rows_it_names_beside_it_and_that_do_not_name_it() {
-    let rows = [
-        ("Mark", "any"),
-        ("Runs", "Mark"),
-        ("Bell", "after Mark and Runs"),
-        ("G1", "G2"),
-        ("G2", "G1"),
-        ("First", "before Bell"),
-        ("Alone", "every row but Mark"),
-        ("Free", "any (Mark waits for 501)"),
-        ("Apart", "not with Mark"),
-        ("Marker", "Mar"),
-    ];
-    let table = "| task | owner | files it owns | runs in parallel with | state |\n|---|---|---|---|---|\n".to_owned();
-    let lines = rows.map(|(id, beside)| format!("| **{id}: work** | dev-1 | a.rs | {beside} | open |\n"));
-    let rows = Plan::from((table + &lines.concat()).as_str()).open_rows();
-    let first = rows.iter().map(|row| (row.id(), row.first_of(&rows)));
-    let waiting: Vec<_> = first.filter(|(_, first)| !first.is_empty()).collect();
-    assert_eq!(waiting, [("Runs", vec!["Mark"]), ("Bell", vec!["Mark", "Runs"])]);
+fn a_row_waits_for_what_its_after_cell_names_alone() {
+    let first = |column: &str, row: &str| {
+        let text = format!(
+            "| task | owner | {column} | after | state |\n|---|---|---|---|---|\n| Core | dev-1 | | | open |\n{row}\n"
+        );
+        let plan = Plan::from(text.as_str());
+        let rows = plan.rows();
+        let waits = rows[1].waits_for(&rows[0]);
+        let needed = rows[1].needed(&rows, |_| None, &Outside::default());
+        assert_eq!(needed.len(), usize::from(waits), "{row}");
+        waits
+    };
+    assert!(first("files", "| Api | dev-1 | a.rs | Core | open |"));
+    for column in ["runs in parallel with", "parallel with", "waits for", "starts after"] {
+        for cell in ["Core", "after Core", "waits on **Core**"] {
+            assert!(
+                !first(column, &format!("| Api | dev-1 | {cell} | any | open |")),
+                "{column}: {cell}"
+            );
+        }
+    }
+    for row in [
+        "| Api after Core | dev-1 | any | any | open |",
+        "| Api | dev-1, after Core merges | any | any | open |",
+        "| Api | dev-1 | any | any | open (waits on Core) |",
+    ] {
+        assert!(!first("runs in parallel with", row), "{row}");
+    }
 }
 
-/// Break: read a release's wait, a wait of the files cell or the name, a closed row's name, a row named as running
-/// beside, or a row the plan held open already; stop at a link or a note between two names; take a row for another of
+/// Break: read a release's wait, a closed row's name, or a row the plan held open already; or take a row for another of
 /// its id.
 #[test]
-fn a_new_or_reopened_row_waits_for_the_open_rows_it_says_it_comes_after() {
-    let header = "| task | owner | files it owns | runs in parallel with | state |\n|---|---|---|---|---|\n";
+fn a_new_or_reopened_row_waits_for_the_open_rows_its_after_cell_names() {
+    let header = "| task | owner | after | state |\n|---|---|---|---|\n";
     let plan = |rows: &[&str]| Plan::from((header.to_owned() + &rows.join("\n")).as_str());
     let before = plan(&[
-        "| Core: the types | dev-1 | a.rs | any | open |",
-        "| Held | dev-1 | b.rs | after Core | open |",
-        "| Again | dev-1 | c.rs | after Core | done |",
-        "| Gone | dev-1 | d.rs | any | done |",
-        "| Twin: the first | dev-1 | d.rs | any | open |",
+        "| Core: the types | dev-1 | any | open |",
+        "| Held | dev-1 | Core | open |",
+        "| Again | dev-1 | Core | done |",
+        "| Gone | dev-1 | any | done |",
+        "| Twin: the first | dev-1 | any | open |",
     ]);
     let after = plan(&[
-        "| Core: the types | dev-1 | a.rs | any | open |",
-        "| Held | dev-1 | b.rs | after Core, still | open |",
-        "| Again | dev-1 | c.rs | after Core | open |",
-        "| Gone | dev-1 | d.rs | any | done |",
-        "| Api | dev-1 | a.rs | after Core and Again; parallel with Held | open |",
-        "| State | dev-1 | e.rs | any | open (waits on **Core**) |",
-        "| Owner | dev-1, after Core merges | e.rs | any | open |",
-        "| Prose | dev-1 | e.rs | after a day, when Core is in use | open |",
-        "| Linked | dev-1 | e.rs | after Core [7](https://github.com/acme/app/pull/7) and Held | open |",
-        "| Noted | dev-1 | e.rs | after Core (merged) and Held | open |",
-        "| Twin: the first | dev-1 | d.rs | any | open |",
-        "| Twin: the second | dev-1 | d.rs | after Core | open |",
-        "| Closed | dev-1 | e.rs | after Gone | open |",
-        "| Beside | dev-1 | e.rs | parallel with Core | open |",
-        "| Bare | dev-1 | e.rs | Core | open |",
-        "| Turned | dev-1 | e.rs | after Gone, not Core | open |",
-        "| Files | dev-1 | e.rs, after Core | any | open |",
-        "| Named after Core | dev-1 | e.rs | any | open |",
-        "| **R. Release 1.2** | dev-1 | e.rs | after Core | open |",
-        "| Report: the numbers | dev-1 | e.rs | after Core | open |",
-        "| Reporter | dev-1 | e.rs | after Core | open |",
+        "| Core: the types | dev-1 | any | open |",
+        "| Held | dev-1 | `Core` | open |",
+        "| Again | dev-1 | Core | open |",
+        "| Gone | dev-1 | any | done |",
+        "| Api | dev-1 | Core, Again | open |",
+        "| Twin: the first | dev-1 | any | open |",
+        "| Twin: the second | dev-1 | Core | open |",
+        "| Closed | dev-1 | Gone | open |",
+        "| Theirs | dev-1 | T-0002 Core | open |",
+        "| **R. Release 1.2** | dev-1 | Core | open |",
+        "| Report: the numbers | dev-1 | Core | open |",
+        "| Reporter | dev-1 | Core | open |",
     ]);
     let waiting = after.waiting_since(&before);
     let waiting: Vec<_> = waiting
@@ -216,10 +215,6 @@ fn a_new_or_reopened_row_waits_for_the_open_rows_it_says_it_comes_after() {
         [
             ("Again", "Core"),
             ("Api", "Again Core"),
-            ("State", "Core"),
-            ("Owner", "Core"),
-            ("Linked", "Core Held"),
-            ("Noted", "Core Held"),
             ("Twin", "Core"),
             ("Reporter", "Core")
         ]
@@ -228,24 +223,15 @@ fn a_new_or_reopened_row_waits_for_the_open_rows_it_says_it_comes_after() {
     assert!(after.waiting_since(&after).is_empty());
 }
 
-/// Break: read one name of the column alone, or a cell under `waits for` without the word.
+/// Break: name a closed row, or one whose table has the column.
 #[test]
-fn the_rows_that_come_first_stand_under_any_name_of_their_column() {
-    let first = |column: &str, cell: &str| {
-        let text = format!(
-            "| task | owner | {column} | state |\n|---|---|---|---|\n| Core | dev-1 | | open |\n| Api | dev-1 | {cell} | \
-             open |\n"
-        );
-        let waiting = Plan::from(text.as_str()).waiting_since(&Plan::from(""));
-        waiting.into_iter().flat_map(|(_, first)| first).collect::<Vec<_>>()
-    };
-    for column in ["waits for", "after", "starts after"] {
-        assert_eq!(first(column, "Core"), ["Core"], "{column}");
-    }
-    for column in ["runs in parallel with", "parallel with"] {
-        assert_eq!(first(column, "after Core"), ["Core"], "{column}");
-        assert!(first(column, "Core").is_empty(), "{column}");
-    }
+fn the_open_rows_of_a_table_without_after_are_named() {
+    let plan = Plan::from(
+        "| task | owner | state |\n|---|---|---|\n| Core | dev-1 | open |\n| Mark | dev-1 | done |\n\n\
+         | task | owner | after | state |\n|---|---|---|---|\n| Api | dev-1 | any | open |\n",
+    );
+    let rows = plan.unordered();
+    assert_eq!(rows.iter().map(Row::id).collect::<Vec<_>>(), ["Core"]);
 }
 
 /// Break: end the name inside its bold words, keep the id before a stop or before bold words, or show a part of a long
@@ -629,173 +615,6 @@ fn a_plan_that_does_not_read_ends_the_check_with_its_fault() {
     let fault = "the plan of T-0002 does not read";
     assert_eq!(after.typed(&planned(&[]), "T-0001", |_| Err(fault)), Err(fault));
 }
-
-/// Breaks: fill `after` from the `after` column alone, or leave out the rows that a row's other cells name; open a
-/// `waiting` row that names nothing, or write a hold that says not for what; give a table that has `after` a second one.
-#[test]
-fn a_plan_without_after_gets_it_filled_from_what_its_rows_said_of_their_order() {
-    let before = Plan::from(
-        "# Plan\n\n## Rows\n\n| task | owner | runs in parallel with | state |\n|---|---|---|---|\n\
-         | Core | dev-1 | – | open |\n| Mark | dev-2 | after Core | waiting |\n| Lamp | dev-3 | – | waiting |\n\
-         | Pipe | dev-3 | – | waiting on the paint |\n| Wall | dev-3 | – | held |\n\
-         | Rack | dev-1 | – | in review |\n| Sign | dev-1 | – | parked till Monday |\n\
-         | Gate | dev-1 | – | held (the paint) |\n| Roof | dev-1 | Core | done |\n\nA line after.\n",
-    );
-    let Ok(Some((text, rows))) = before.ordered(date(2026, 12, 25), &[]) else {
-        panic!("a plan without after is left as it was");
-    };
-    assert_eq!(
-        text,
-        "# Plan\n\n## Rows\n\n| task | owner | runs in parallel with | after | points | feature | state |\n|---|---|---|---|---|---|---|\n\
-         | Core | dev-1 | – | any |  |  | open |\n| Mark | dev-2 | after Core | Core |  |  | open |\n\
-         | Lamp | dev-3 | – | any |  |  | waiting |\n| Pipe | dev-3 | – | any |  |  | held (waiting on the paint) |\n\
-         | Wall | dev-3 | – | any |  |  | held |\n| Rack | dev-1 | – | any |  |  | open |\n\
-         | Sign | dev-1 | – | any |  |  | held (parked till Monday) |\n| Gate | dev-1 | – | any |  |  | held (the paint) |\n\
-         | Roof | dev-1 | Core | Core |  |  | done |\n\nA line after.\n"
-    );
-    let now = |state: &str| Became::Now(state.to_owned());
-    let changed: Vec<(&str, &Became)> = rows.iter().map(|row| (row.id.as_str(), &row.state)).collect();
-    assert_eq!(
-        changed,
-        [
-            ("Core", &Became::Kept),
-            ("Mark", &now("open")),
-            ("Lamp", &Became::Unsaid),
-            ("Pipe", &now("held (waiting on the paint)")),
-            ("Wall", &Became::Unsaid),
-            ("Rack", &now("open")),
-            ("Sign", &now("held (parked till Monday)")),
-            ("Gate", &Became::Kept),
-            ("Roof", &Became::Kept),
-        ]
-    );
-    let ordered = Plan::from(text.as_str());
-    let Ok(refused) = ordered.typed(&before, "T-0001", |_| Ok::<_, Infallible>(Plan::from("")));
-    assert_eq!(refused, []);
-    assert_eq!(ordered.ordered(date(2026, 12, 25), &[]), Ok(None));
-}
-
-/// A table that has `after` gets an empty `points` and `feature` behind it, whatever columns follow, and one that has
-/// either gets the other alone, `points` first; a table of no owners stays as it is. Breaks: put them at the end of the
-/// line, or the other way round.
-#[test]
-fn a_table_with_after_gets_an_empty_points_and_feature_behind_it() {
-    let owners = "| word | meaning | after |\n|---|---|---|\n| Kiln | the oven | any |\n";
-    let all = "| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n\
-               | Roof | dev-1 | any | 3 | cart | open |\n";
-    let before = Plan::from(
-        format!(
-            "{owners}\n{all}\n| task | owner | after | state |\n|---|---|---|---|\n| Core | dev-1 | any | open |\n\n\
-             | task | owner | after | points |\n|---|---|---|---|\n| Mark | dev-1 | Core | 5 |\n\n\
-             | task | owner | after | feature | state |\n|---|---|---|---|---|\n| Lamp | dev-1 | Core | cart | open |\n"
-        )
-        .as_str(),
-    );
-    assert_eq!(
-        before.ordered(date(2026, 12, 25), &[]),
-        Ok(Some((
-            format!(
-                "{owners}\n{all}\n| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n\
-                 | Core | dev-1 | any |  |  | open |\n\n\
-                 | task | owner | after | points | feature |\n|---|---|---|---|---|\n| Mark | dev-1 | Core | 5 |  |\n\n\
-                 | task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n\
-                 | Lamp | dev-1 | Core |  | cart | open |\n"
-            ),
-            Vec::new()
-        )))
-    );
-}
-
-/// Breaks: leave out of `after` a request, a question or a day that a state or an old order names, or keep its row
-/// held; take a day gone by, a row named in a state, or the link in a note on `open`.
-#[test]
-fn a_state_or_an_old_order_naming_what_co_watches_opens_its_row() {
-    let before = Plan::from(
-        "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n| Core | dev-1 | – | open |\n\
-         | Bolt | dev-1 | – | waiting for https://github.com/xgreenx/co/pull/7 |\n\
-         | Desk | dev-1 | – | open (due 2027-01-04) |\n| Mill | dev-1 | – | waits for Q-0016 |\n\
-         | Loft | dev-1 | after https://github.com/xgreenx/co/pull/9 | waiting |\n\
-         | Hall | dev-1 | – | closed 2026-12-01 |\n| Yard | dev-1 | – | waits for Core |\n\
-         | Shed | dev-1 | – | open (https://github.com/xgreenx/co/pull/3, a draft) |\n",
-    );
-    let Ok(Some((text, rows))) = before.ordered(date(2026, 12, 25), &[]) else {
-        panic!("a plan without after is left as it was");
-    };
-    let cells: Vec<(&str, &str, &Became)> = rows
-        .iter()
-        .map(|row| (row.id.as_str(), row.after.as_str(), &row.state))
-        .collect();
-    let open = Became::Now("open".to_owned());
-    assert_eq!(
-        cells,
-        [
-            ("Core", "any", &Became::Kept),
-            ("Bolt", "https://github.com/xgreenx/co/pull/7", &open),
-            ("Desk", "2027-01-04", &open),
-            ("Mill", "Q-0016", &open),
-            ("Loft", "https://github.com/xgreenx/co/pull/9", &open),
-            ("Hall", "any", &Became::Now("held (closed 2026-12-01)".to_owned())),
-            ("Yard", "Core", &open),
-            ("Shed", "any", &Became::Unsaid),
-        ]
-    );
-    assert!(
-        text.contains("| Bolt | dev-1 | – | https://github.com/xgreenx/co/pull/7 |  |  | open |"),
-        "{text}"
-    );
-}
-
-/// A row given by hand goes to the open row of its word, not to an ended one, and a word with only an ended row
-/// refuses the plan. Break: give the cells to every row of the word.
-#[test]
-fn a_given_row_goes_to_the_open_row_of_its_word() {
-    let before = Plan::from(
-        "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n| Core | dev-1 | – | open |\n\
-         | Kiln | dev-1 | – | done |\n| Kiln | dev-2 | – | waiting |\n| Gone | dev-1 | – | done |\n",
-    );
-    let given = |row: &str| Given {
-        task: "T-0001".to_owned(),
-        row: row.to_owned(),
-        after: Some(cell("Core")),
-        state: None,
-    };
-    let Ok(Some((text, _))) = before.ordered(date(2026, 12, 25), &[given("Kiln")]) else {
-        panic!("a plan without after is left as it was");
-    };
-    assert!(text.contains("| Kiln | dev-1 | – | any |  |  | done |"), "{text}");
-    assert!(text.contains("| Kiln | dev-2 | – | Core |  |  | open |"), "{text}");
-    assert_eq!(
-        before.ordered(date(2026, 12, 25), &[given("Gone")]),
-        Err(Ungiven::Unopen {
-            task: "T-0001".to_owned(),
-            row: "Gone".to_owned()
-        })
-    );
-}
-
-/// A row given by hand whose word two open rows share is for neither, and refuses the plan. Break: give the cells to
-/// the first open row of the word.
-#[test]
-fn a_given_row_whose_word_two_open_rows_share_is_refused() {
-    let before = Plan::from(
-        "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n| Core | dev-1 | – | open |\n\
-         | Lost | dev-1 | – | open |\n| Lost | dev-2 | – | open |\n",
-    );
-    let given = Given {
-        task: "T-0001".to_owned(),
-        row: "Lost".to_owned(),
-        after: Some(cell("Core")),
-        state: None,
-    };
-    assert_eq!(
-        before.ordered(date(2026, 12, 25), &[given]),
-        Err(Ungiven::Twice {
-            task: "T-0001".to_owned(),
-            row: "Lost".to_owned()
-        })
-    );
-}
-
 /// A row a hand write adds says how much work it is, in a number of the scale; one from before the column was there
 /// stays without it, and none gives its number up, nor a table its column. Breaks: ask an old row for its points, or let
 /// a new one go without; take a number off the scale; let a table lose `points`; read a finished row's points for those
@@ -851,159 +670,4 @@ fn a_new_row_says_how_much_work_it_is() {
     let lost = "the table loses its column `points`.".to_owned();
     assert_eq!(told(&without, &before), [("Rows".to_owned(), vec![lost])]);
     assert_eq!(told(&without, &Plan::from("")), []);
-}
-
-/// A state that holds the row keeps its hold whatever it names, and gives `after` nothing. Break: open a row by what
-/// any state names.
-#[test]
-fn a_state_that_holds_keeps_its_hold_whatever_it_names() {
-    let before = Plan::from(
-        "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n\
-         | Pair | dev-1 | – | rests: too slow; https://github.com/xgreenx/co/pull/3 stays a draft |\n",
-    );
-    let Ok(Some((text, rows))) = before.ordered(date(2026, 12, 25), &[]) else {
-        panic!("a plan without after is left as it was");
-    };
-    let held = "held (rests: too slow; https://github.com/xgreenx/co/pull/3 stays a draft)";
-    assert_eq!(rows[0].state, Became::Now(held.to_owned()));
-    assert!(
-        text.contains(&format!("| Pair | dev-1 | – | any |  |  | {held} |")),
-        "{text}"
-    );
-}
-
-/// Break: hold a row whose state notes something on `open`, or open it.
-#[test]
-fn a_note_on_open_keeps_its_state_for_the_lead_to_tell() {
-    let before = Plan::from(
-        "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n| Core | dev-1 | – | open |\n\
-         | Kiln | dev-1 | – | open (parked) |\n| Vane | dev-1 | – | open: its second half |\n",
-    );
-    let Ok(Some((text, rows))) = before.ordered(date(2026, 12, 25), &[]) else {
-        panic!("a plan without after is left as it was");
-    };
-    let states: Vec<(&str, &Became)> = rows.iter().map(|row| (row.id.as_str(), &row.state)).collect();
-    assert_eq!(
-        states,
-        [
-            ("Core", &Became::Kept),
-            ("Kiln", &Became::Unsaid),
-            ("Vane", &Became::Unsaid)
-        ]
-    );
-    assert!(
-        text.contains("| Kiln | dev-1 | – | any |  |  | open (parked) |"),
-        "{text}"
-    );
-    assert!(
-        text.contains("| Vane | dev-1 | – | any |  |  | open: its second half |"),
-        "{text}"
-    );
-}
-
-/// Break: decide the state of a waiting row before the order its lead gave it.
-#[test]
-fn a_wait_its_lead_gives_an_order_opens_its_row() {
-    let before = Plan::from(
-        "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n| Core | dev-1 | – | open |\n\
-         | Lamp | dev-1 | – | waiting |\n| Kiln | dev-1 | – | waiting |\n",
-    );
-    let given = |row: &str, after: &str| Given {
-        task: "T-0001".to_owned(),
-        row: row.to_owned(),
-        after: Some(cell(after)),
-        state: None,
-    };
-    let rows = [given("Lamp", "Core"), given("Kiln", "any")];
-    let Ok(Some((_, rows))) = before.ordered(date(2026, 12, 25), &rows) else {
-        panic!("a plan without after is left as it was");
-    };
-    let cells: Vec<(&str, &str, &Became)> = rows
-        .iter()
-        .map(|row| (row.id.as_str(), row.after.as_str(), &row.state))
-        .collect();
-    assert_eq!(
-        cells,
-        [
-            ("Core", "any", &Became::Kept),
-            ("Lamp", "Core", &Became::Now("open".to_owned())),
-            ("Kiln", "any", &Became::Unsaid),
-        ]
-    );
-}
-
-/// Breaks: let a row's own cells win over what its lead gave, or write a plan that lacks a given row.
-#[test]
-fn a_row_given_by_hand_has_its_cells_and_a_given_row_the_plan_lacks_leaves_it_alone() {
-    let before = Plan::from(
-        "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n| Core | dev-1 | – | open |\n\
-         | Mark | dev-1 | after Core | waiting |\n| Lamp | dev-1 | – | waiting |\n",
-    );
-    let given = |row: &str, after: Option<&str>, state: Option<&str>| Given {
-        task: "T-0001".to_owned(),
-        row: row.to_owned(),
-        after: after.map(cell),
-        state: state.map(stated),
-    };
-    let rows = [
-        given("Mark", Some("any"), None),
-        given("Lamp", None, Some("held (the paint dries)")),
-    ];
-    let Ok(Some((text, _))) = before.ordered(date(2026, 12, 25), &rows) else {
-        panic!("a plan without after is left as it was");
-    };
-    assert!(
-        text.contains("| Mark | dev-1 | after Core | any |  |  | open |"),
-        "{text}"
-    );
-    assert!(
-        text.contains("| Lamp | dev-1 | – | any |  |  | held (the paint dries) |"),
-        "{text}"
-    );
-    assert_eq!(
-        before.ordered(date(2026, 12, 25), &[given("Gone", None, Some("open"))]),
-        Err(Ungiven::Unopen {
-            task: "T-0001".to_owned(),
-            row: "Gone".to_owned()
-        })
-    );
-}
-
-/// `text` as a cell given by hand.
-fn cell(text: &str) -> Cell {
-    Cell::try_from(text.to_owned()).expect("one line without a pipe")
-}
-
-/// `text` as a state given by hand.
-fn stated(text: &str) -> HandState {
-    HandState::try_from(text.to_owned()).expect("open or held")
-}
-
-/// A state given by hand is `open` or `held (<why>)`: one that ends the row, tells it taken or that `co` reads as
-/// another is refused, and so is one that would split its row. Break: take any state as given.
-#[test]
-fn a_given_state_is_open_or_held() {
-    for other in ["done", "taken by dev-9", "waiting", "in review", "", "held"] {
-        assert_eq!(
-            HandState::try_from(other.to_owned()),
-            Err(Unstated::Other(other.to_owned()))
-        );
-    }
-    assert_eq!(
-        HandState::try_from("open | done".to_owned()),
-        Err(Unstated::Split(Split("open | done".to_owned())))
-    );
-    for state in ["open", "held (the owner's word)"] {
-        assert_eq!(String::from(stated(state)), state);
-    }
-}
-
-/// A cell given by hand that would split its row is refused; an escaped pipe stays in its cell. Break: take a given
-/// cell as it is.
-#[test]
-fn a_given_cell_that_would_split_its_row_is_refused() {
-    for split in ["Core | open", "Core\nopen", "Core\r"] {
-        assert_eq!(Cell::try_from(split.to_owned()), Err(Split(split.to_owned())));
-    }
-    assert_eq!(&*cell("Core, a \\| b"), "Core, a \\| b");
 }
