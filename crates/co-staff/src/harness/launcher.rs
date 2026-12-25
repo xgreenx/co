@@ -670,7 +670,7 @@ impl Launcher<'_> {
             .spawn();
         let mut child = match spawned {
             Ok(child) => child,
-            Err(error) => return self.failed(&format!("its CLI did not start: {error}")),
+            Err(error) => return self.failed(Why::Broke(format!("its CLI did not start: {error}"))),
         };
         let (Some(mut input), Some(output), Some(errors)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
