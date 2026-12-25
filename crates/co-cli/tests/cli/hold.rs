@@ -460,7 +460,7 @@ fn a_word_from_the_page_holds_and_lifts() {
         ("W-0003", "W-0003 is a line to ada: only one to the manager lifts"),
         ("W-0004", "W-0004 was pressed, not typed: its sentence is the program's"),
         ("W-0001", "a word lifts only what began before it"),
-        ("W-0009", "no word W-0009 is in this Mac's own log"),
+        ("W-0009", "we can't find W-0009 in this Mac's own log"),
     ] {
         let refused = staff("manager", "lift", word);
         assert_eq!(refused.code, Some(1));

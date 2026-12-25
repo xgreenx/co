@@ -32,6 +32,19 @@ pub struct MemberRow {
     /// Whether its launcher runs a postgres for it.
     #[serde(default)]
     pub postgres: bool,
+    /// What holds for this member alone: its card ends with it.
+    #[serde(default)]
+    note: Option<String>,
+}
+
+impl MemberRow {
+    /// `text`, the card of its role, with the member's own note as its last line.
+    pub fn card(&self, text: String) -> String {
+        match &self.note {
+            Some(note) => format!("{}\n{note}\n", text.trim_end()),
+            None => text,
+        }
+    }
 }
 
 /// `[launcher]`.

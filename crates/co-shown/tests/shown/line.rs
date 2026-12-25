@@ -6,13 +6,14 @@ use std::fmt::Debug;
 use std::fs;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::time::Duration;
 
 use co_core::{
     Build, Command, CommandRunner, Config, ConfigError, Done, Home, LONGEST_TEXT, ProviderId, Repo, RunError, TaskId,
     Way,
 };
 use co_fixtures::logs::Warnings;
-use co_shown::{Held, Line, PageFile, PageList, PageScreen, Passage, Shows, Site, Stored};
+use co_shown::{Held, Line, PageFile, PageList, PageScreen, Passage, Shows, Site, Speech, Stored};
 
 /// The pull request a task of the sample's list links.
 const LINKED: &str = "https://github.com/acme/site/pull/41";
@@ -427,6 +428,60 @@ fn the_quiet_file_is_the_one_the_settings_name() {
     ] {
         fs::write(folder.path().join("page.toml"), format!("unnamed = []\n{named}")).expect("the file");
         assert_eq!(PageFile::quiet(&build).expect("the settings read"), file, "{named}");
+    }
+}
+
+/// Break: take a path as written, and a program named from no folder is looked up wherever `co page` started.
+#[test]
+fn the_page_s_speech_program_is_named_by_full_paths_and_its_sum() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let build = Build::at(folder.path());
+    let read = |speech: &str| {
+        fs::write(folder.path().join("page.toml"), format!("unnamed = []\n{speech}")).expect("the file");
+        Speech::of(&build)
+    };
+    let sum = "a".repeat(64);
+    let speech = |program: &str, model: &str, sandbox: &str| {
+        read(&format!(
+            "[speech]\nprogram = {program:?}\nsum = {sum:?}\nmodel = {model:?}\nsandbox = {sandbox:?}\nsandbox_sum = {sum:?}\n"
+        ))
+    };
+    assert_eq!(read("").expect("the settings read"), None);
+    let named = speech("/opt/speech", "/opt/model.gguf", "/opt/speech.sb").expect("the settings read");
+    let named = named.expect("a program");
+    assert_eq!(
+        (
+            named.program.to_str(),
+            named.sum.to_string(),
+            named.model.to_str(),
+            named.sandbox.to_str(),
+            named.sandbox_sum.to_string()
+        ),
+        (
+            Some("/opt/speech"),
+            sum.clone(),
+            Some("/opt/model.gguf"),
+            Some("/opt/speech.sb"),
+            sum.clone()
+        )
+    );
+    assert_eq!(named.idle, Speech::IDLE);
+    let idle = read(&format!(
+        "[speech]\nprogram = \"/opt/speech\"\nsum = {sum:?}\nmodel = \"/m\"\nsandbox = \"/s\"\nsandbox_sum = {sum:?}\nidle = \"5s\"\n"
+    ));
+    assert_eq!(
+        idle.expect("the settings read").map(|speech| speech.idle),
+        Some(Duration::from_secs(5))
+    );
+    for refused in [
+        speech("speech", "/opt/model.gguf", "/opt/speech.sb"),
+        speech("/opt/speech", "model.gguf", "/opt/speech.sb"),
+        speech("/opt/speech", "/opt/model.gguf", "speech.sb"),
+        read(&format!(
+            "[speech]\nprogram = \"/opt/speech\"\nsum = \"abc\"\nmodel = \"/m\"\nsandbox = \"/s\"\nsandbox_sum = {sum:?}\n"
+        )),
+    ] {
+        assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
     }
 }
 

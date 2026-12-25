@@ -43,8 +43,8 @@ impl Room {
         let judged = Judged {
             reply: REPLY,
             open: &[
-                (12, "Merge the new menu"),
-                (14, "Say whether the shop opens on Sundays"),
+                "12: Merge the new menu".to_owned(),
+                "14: Say whether the shop opens on Sundays".to_owned(),
             ],
         };
         judged.verdict(&System::default(), &Home::at(home), &parent, home)

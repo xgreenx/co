@@ -9,11 +9,11 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use clap::{Args, Subcommand};
-use co_core::{At, Clock, MANAGER, Refusal, Repo, ShortSha as _, SystemClock, TEAM_LEAD, TaskId};
+use co_core::{At, Clock, MANAGER, Refusal, Repo, ShortSha as _, System, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
 use co_run::{
-    End, Entry, Files, Follow, GRACE, Lane, Lanes, Out, Parts, Place, Places, Runs, RunsError, Seen, State, Stop, Turn,
-    What,
+    End, Entry, Files, Follow, GRACE, Goes, Lane, Lanes, Out, Parts, Place, Places, Runs, RunsError, Seen, State, Stop,
+    Turn, What,
 };
 use co_store::called::called;
 use co_store::roster::{CLAUDE, Directory, FOLDER, Roster};
@@ -260,6 +260,15 @@ impl<'c, 'e> Queue<'c, 'e> {
         said.map(Some).map_err(Refusal::from)
     }
 
+    /// Whether the other machine takes `what`, by its repository's script; a run that stays here is asked nothing.
+    fn goes(&self, what: &What) -> Result<Goes, Refusal> {
+        let script = match what.lane {
+            Lane::Away => self.script(what.repo.as_ref(), Lane::Away)?,
+            Lane::Short | Lane::Main => None,
+        };
+        Ok(script.map_or(Goes::There, |script| Goes::ask(&script, what, &System::default())))
+    }
+
     /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.
     fn script(&self, repo: Option<&Repo>, lane: Lane) -> Result<Option<PathBuf>, Refusal> {
         let lanes = Lanes::of(self.company.build())?;
@@ -356,10 +365,24 @@ impl AddArgs {
                 Told(said).to_string()
             }
         };
+        let here = match queue.goes(&what)? {
+            Goes::There => String::new(),
+            Goes::Here(why) if what.server.is_some() => format!("it waits for the other machine: {why}\n"),
+            Goes::Here(why) => format!("it runs on this machine: {why}\n"),
+            Goes::Not(why) => {
+                let here = match &what.server {
+                    Some(server) => format!("it runs on another machine alone ({server})"),
+                    None => "what only this machine answers takes `--mac <reason>`".to_owned(),
+                };
+                return Err(Refusal::new(format!(
+                    "not queued: {why}. Mend that and add it again; {here}"
+                )));
+            }
+        };
         let id = queue.start(what)?;
         let log = queue.runs.log(id);
         Ok(format!(
-            "{github}run {id} waits in the {lane} lane, on the files as they are now, in {}; its output: {}\n",
+            "{github}{here}run {id} waits in the {lane} lane, on the files as they are now, in {}; its output: {}\n",
             starts.display(),
             log.display()
         ))

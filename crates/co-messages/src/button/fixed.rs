@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Repo, RunRef, Sha};
+use co_core::{Repo, RunRef, Sha, ShortSha as _};
 use co_github::{ActionsRun, FormError, Gh, GitHub as _, GitHubError, Placed, Publication, StartForm, WorkflowRef};
 
 use crate::button::{Act, Buttons, Doing, Meaning, Shown, ShownPart};
@@ -337,7 +337,11 @@ impl Fixed<'_> {
         Ok(match self.github.placed(repo, branch, head)? {
             Placed::Last => (Some(branch), Vec::new()),
             Placed::Behind(now) => {
-                let doubt = format!("{branch} has moved on to {now}, and this run is of {head}.");
+                let doubt = format!(
+                    "{branch} has changed since this run, from {} to {}. This run uses the old version.",
+                    head.short_sha(),
+                    now.short_sha()
+                );
                 (Some(branch), vec![doubt])
             }
             Placed::Elsewhere => (None, Vec::new()),

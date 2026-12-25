@@ -32,12 +32,12 @@ const BEFORE: [&str; 13] = [
 /// The programs that run the command after them, past options of their own.
 const RUNNERS: [&str; 2] = ["nice", "env"];
 /// A heredoc's operator and its end word.
-static HEREDOC: LazyLock<Regex> = pattern!(r#"(?:^|[^<])<<-?\s*['"]?(\w+)['"]?"#);
+static HEREDOC: LazyLock<Regex> = pattern!(r#"(?:^|[^<])(<<)-?\s*['"]?(\w+)['"]?"#);
 /// Standard error or output sent where the other goes, as in `2>&1`.
 static REDIRECT: LazyLock<Regex> = pattern!(r"\d?>&\d");
-/// Output and errors sent to one file, as in `&> log`, and a file written over whatever the shell's options say, as in
+/// Output and errors sent to one file, as in `&> log` and `>& log`, and a file written over whatever the shell's options say, as in
 /// `>| log`: operators the lexer would split.
-static WHOLE: LazyLock<Regex> = pattern!(r"&>|>\|");
+static WHOLE: LazyLock<Regex> = pattern!(r"&>|>&|>\|");
 /// A variable set before a program, as in `CI=1 cargo test`.
 static SET: LazyLock<Regex> = pattern!(r"^\w+=");
 /// A variable set on a line, and its value, with what a `$(…)` in it runs.
@@ -320,7 +320,7 @@ impl Ran {
 /// A line's heredoc.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Heredoc {
-    /// The text line that opens it.
+    /// The command that opens it, with each text line it stands on, one behind the heredoc's text included.
     line: String,
     /// Where on that line its operator stands.
     at: usize,
@@ -347,6 +347,74 @@ impl Heredoc {
     }
 }
 
+/// A text line, as [`Quotes`] read it.
+struct Row {
+    /// Without the quotes and backslashes of a comment behind a command.
+    text: String,
+    /// Where the command it ends in begins, as far as a bracket tells: behind the last one still open.
+    inner: Option<usize>,
+    /// Where all is closed that was open before it.
+    closed: usize,
+    /// Whether the next line goes on with its command.
+    goes_on: bool,
+}
+
+/// The quotes and brackets that are open, from one text line to the next.
+#[derive(Default)]
+struct Quotes {
+    /// Their signs, the innermost last; `$` for a `$'`, in which a backslash counts.
+    open: Vec<char>,
+}
+
+impl Quotes {
+    fn read(&mut self, text: &str) -> Row {
+        let mut closed = self.open.is_empty().then_some(0);
+        // How many signs were open at each bracket of this line, and where it ends.
+        let mut brackets = Vec::new();
+        let (mut read, mut before) = (String::with_capacity(text.len()), ' ');
+        let (mut escaped, mut comment) = (false, false);
+        for c in text.chars() {
+            let before = mem::replace(&mut before, c);
+            if comment && matches!(c, '\'' | '"' | '\\') {
+                continue;
+            }
+            read.push(c);
+            // A bracket holds commands as the line does.
+            let quote = self.open.last().copied().filter(|open| *open != '(');
+            match (quote, c) {
+                _ if comment => {}
+                _ if escaped => escaped = false,
+                (None | Some('"' | '$'), '\\') => escaped = true,
+                (None, '#') => comment = before.is_whitespace() || BETWEEN.contains(before),
+                (None, '\'') if before == '$' => self.open.push('$'),
+                (None, '\'' | '"' | '(') => self.open.push(c),
+                (Some('"'), '(') if before == '$' => self.open.push(c),
+                (None, ')') | (Some('$'), '\'') => _ = self.open.pop(),
+                (Some(open), _) if open == c => _ = self.open.pop(),
+                _ => {}
+            }
+            while brackets.last().is_some_and(|(open, _)| *open > self.open.len()) {
+                brackets.pop();
+            }
+            if c == '('
+                && self.open.last() == Some(&c)
+                && brackets.last().is_none_or(|(open, _)| *open < self.open.len())
+            {
+                brackets.push((self.open.len(), read.len()));
+            }
+            if closed.is_none() && self.open.is_empty() {
+                closed = Some(read.len());
+            }
+        }
+        Row {
+            text: read,
+            inner: brackets.last().map(|(_, at)| *at),
+            closed: closed.unwrap_or_default(),
+            goes_on: escaped || self.open.last().is_some_and(|open| *open != '('),
+        }
+    }
+}
+
 /// A command line taken apart.
 #[derive(Debug, Default)]
 pub struct Script {
@@ -362,8 +430,13 @@ impl From<&str> for Script {
     fn from(line: &str) -> Script {
         let mut script = Script::default();
         let mut open: VecDeque<(String, Heredoc)> = VecDeque::new();
+        let mut quotes = Quotes::default();
+        // The text lines of the command that goes on.
+        let mut before = String::new();
         for text in line.lines() {
-            if let Some((end, heredoc)) = open.front_mut() {
+            if before.is_empty()
+                && let Some((end, heredoc)) = open.front_mut()
+            {
                 if text.trim() != end {
                     heredoc.body.push_str(text);
                     heredoc.body.push('\n');
@@ -372,19 +445,52 @@ impl From<&str> for Script {
                 script.heredocs.extend(open.pop_front().map(|(_, heredoc)| heredoc));
                 continue;
             }
-            if text.trim_start().starts_with('#') {
+            if before.is_empty() && text.trim_start().starts_with('#') {
                 continue;
             }
-            open.extend(HEREDOC.captures_iter(text).map(|found| {
+            let row = quotes.read(text);
+            let (text, goes_on) = (row.text, row.goes_on);
+            // A command in a bracket begins there, and one behind the end of an earlier one's quote behind that.
+            let closed = if before.is_empty() { row.closed } else { 0 };
+            let from = row.inner.unwrap_or(closed);
+            let operators = HEREDOC
+                .captures_iter(&text)
+                .filter_map(|found| Some((found.get(1)?.start(), found[2].to_owned())));
+            let operators = operators.collect::<Vec<_>>();
+            // One that stands before it, or waits for its text, belongs to the command around.
+            let apart = open.is_empty() && operators.first().is_none_or(|(at, _)| *at >= from);
+            let from = if apart { from } else { 0 };
+            if from > 0 {
+                before.clear();
+            }
+            let start = before.len();
+            before.push_str(&text[from..]);
+            open.extend(operators.into_iter().map(|(at, end)| {
                 let heredoc = Heredoc {
-                    line: text.to_owned(),
-                    at: found.get_match().start(),
+                    line: String::new(),
+                    at: start + at - from,
                     body: String::new(),
                 };
-                (found[1].to_owned(), heredoc)
+                (end, heredoc)
             }));
-            script.commands.push_str(text);
+            script.commands.push_str(&text);
             script.commands.push('\n');
+            if goes_on {
+                before.push('\n');
+                continue;
+            }
+            let ended = script.heredocs.iter_mut().rev();
+            for heredoc in ended.take_while(|heredoc| heredoc.line.trim_end().ends_with('|')) {
+                heredoc.line = format!("{} {before}", heredoc.line);
+            }
+            for (_, heredoc) in &mut open {
+                heredoc.line.clone_from(&before);
+            }
+            before.clear();
+        }
+        // A command that still goes on at the end.
+        for (_, heredoc) in open.iter_mut().filter(|_| !before.is_empty()) {
+            heredoc.line.clone_from(&before);
         }
         script.unended = !open.is_empty();
         script.heredocs.extend(open.into_iter().map(|(_, heredoc)| heredoc));

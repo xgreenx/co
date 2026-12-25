@@ -327,7 +327,7 @@ fn a_yes_lifts_no_other_stop() -> Outcome {
         (with(|ci, _, _| ci.head = commit_id(OLD))?, "read what changed first"),
         (
             with(|ci, _, _| ci.failing = vec!["lint".to_owned()])?,
-            "failed checks: lint",
+            "these checks failed: lint",
         ),
     ] {
         let refused = desk.merge_with("manager", &github, &asked)?.unwrap_err();
@@ -344,7 +344,7 @@ fn a_yes_lifts_no_other_stop() -> Outcome {
     };
     desk.write_as("manager", changes)?;
     let refused = desk.merge_with("manager", &github(), &asked)?.unwrap_err();
-    assert!(refused.contains("their changes stand at its head"), "{refused}");
+    assert!(refused.contains("asked for changes on"), "{refused}");
     Ok(())
 }
 

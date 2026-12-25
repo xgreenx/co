@@ -127,9 +127,12 @@ fn a_build_that_began_since_the_look_keeps_its_folder() {
 #[test]
 fn a_folder_the_settings_name_no_more_stays() {
     let mut home = Home::new();
-    home.left_after(|home| home.rules.clones.clear(), "the settings do not name it");
+    home.left_after(
+        |home| home.rules.clones.clear(),
+        "we don't know what it is, so it stays",
+    );
     home.rules.clones.push("work/ada".into());
-    home.left_after(|home| home.rules.keep.push(TARGET.into()), "the settings keep it");
+    home.left_after(|home| home.rules.keep.push(TARGET.into()), "it is marked to be kept");
 }
 
 /// Break: look for the stop once, before the first thing.
@@ -219,7 +222,7 @@ fn a_kept_folder_holds_by_any_of_its_names_and_a_lost_one_stops_the_run() {
     let mut home = Home::new();
     symlink(home.path("work"), home.path("other")).expect("a link");
     home.rules.keep = vec!["other/ada/engine".into()];
-    home.stays("the settings keep it");
+    home.stays("it is marked to be kept");
 
     home.rules.keep = Vec::new();
     let seen = home.kind(KindName::Builds);
@@ -315,7 +318,7 @@ fn while_docker_is_off_a_folder_stays_only_where_a_container_can_see_it() {
         .expect("the folder")
         .join("debug/engine");
     let used = Off(format!("p7\ncengine\nn{}\n", open.display()));
-    home.stays_beside(&Users::now(&used, Some(Vec::new())), "engine uses it (process 7)");
+    home.stays_beside(&Users::now(&used, Some(Vec::new())), "engine is using it (process 7)");
 
     let another = Users::now(&Lsof(Some(0), "p1\ncinit\nn/\n"), Some(vec![home.path("work")]));
     home.stays_beside(&another, "a container can see it once Docker is on");
@@ -342,7 +345,7 @@ fn packages_that_a_process_reads_through_a_link_stay() {
     let users = Users::now(&Lsof(Some(0), &printed), None);
     let packages = home.look(&users).kinds.swap_remove(2);
     assert_eq!(packages.goes, []);
-    assert_eq!(packages.stays[0].why, "node uses it (process 7)");
+    assert_eq!(packages.stays[0].why, "node is using it (process 7)");
 }
 
 /// Break: take an answer without a number for nothing to give back.

@@ -842,7 +842,7 @@ fn a_word_is_looked_up_in_the_daemon_s_own_log_alone() -> Result<(), Box<dyn Err
     serving.crash();
     let shown = "W-0001 at 2026-12-23T18:00:00+00:00 from this Mac, Safari\n> Draw a map.\ntyped by the owner:\n> Draw a map.\n";
     assert_eq!((own.code, own.out.as_str()), (Some(0), shown), "{}", own.err);
-    let refused = "co: no word W-0002 is in this Mac's own log: it is no word of the owner's\n";
+    let refused = "co: we can't find W-0002 in this Mac's own log, so it is no word of the owner's\n";
     assert_eq!((foreign.code, foreign.err.as_str()), (Some(1), refused));
     Ok(())
 }

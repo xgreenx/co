@@ -4,17 +4,17 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
-use co_core::{CompanyRoles, Home, MANAGER, Refusal, TEAM_LEAD, TaskId, Whole as _};
+use co_core::{CompanyRoles, MANAGER, Refusal, TEAM_LEAD, TaskId, Whole as _};
 use co_messages::answer::Identify;
 use co_messages::messages::room::Room;
 use co_review::at_rest::{AtRest, GivenRest, Heard, RestRoute, Unheld};
 use co_review::free::FreeRow;
-use co_run::Runs;
 use co_store::roster::{Member, Roster};
 use co_store::store::Store;
 use jiff::Timestamp;
 use serde_json::value::RawValue;
 
+use super::own_runs::OwnRuns;
 use super::pressing::LiveLooks;
 use crate::cmd::msg::asking::asks;
 
@@ -26,8 +26,8 @@ pub struct Rests {
     pub store: Arc<Store>,
     /// The messages and the questions.
     pub room: Arc<Room>,
-    /// Whose folder of runs is the queue.
-    pub home: Home,
+    /// The members' runs.
+    pub runs: Arc<OwnRuns>,
     /// Which member asks.
     pub identify: Arc<dyn Identify>,
     /// What each member heard.
@@ -65,9 +65,7 @@ impl Rests {
     /// The tasks whose rows of `member` something moves on: a run of its own that waits or goes on, or an open question
     /// it asked. None where a run of its own names no task, which may be for any of them.
     fn moved(&self, member: &Member) -> Result<Option<BTreeSet<TaskId>>, Refusal> {
-        let queued = Runs::home(&self.home)
-            .and_then(|runs| runs.queued(&member.name))
-            .map_err(|error| Refusal::new(format!("the runs do not read: {error}")))?;
+        let queued = self.runs.queued(member)?;
         let Some(mut moved) = queued.into_iter().collect::<Option<BTreeSet<TaskId>>>() else {
             return Ok(None);
         };

@@ -10,7 +10,7 @@ use co_core::{At, Build, Clock, Config, PullRequestRef, Refusal, Repo, TaskId};
 use co_messages::envelope::{Kind, MessageId};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Parked, Read, Record, Sent, Until};
+use co_messages::messages::record::{Parked, Read, Record, Sent, Switch, Until};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::judged::Judges;
 use co_messages::msg::traffic::{Carried, Works};
@@ -282,6 +282,43 @@ fn an_open_ask_shows_who_waits_for_whom() {
         .collect();
     assert_eq!(asks, [(old, "peer", Waits::Waiting), (parked, "peer", Waits::Parked)]);
     assert_eq!(Desk::ids(&moves), [parked]);
+}
+
+/// Who holds the messages of an answer hears of the old asks by their number alone. Breaks: leave them out of the first
+/// answer too; or count one that is parked.
+#[test]
+fn an_answer_that_follows_another_counts_the_old_asks_and_lists_the_others() {
+    let desk = Desk::open();
+    let old = desk.send(MINUTE * 9, "an old lamp", |_| ());
+    let parked = desk.send(MINUTE * 8, "a lamp for later", |_| ());
+    desk.log(|_| {
+        vec![
+            Record::Gated(Switch {
+                by: DEV.to_owned(),
+                at: ago(MINUTE * 7),
+            }),
+            Record::Parked(Parked {
+                id: parked,
+                by: PEER.to_owned(),
+                at: ago(MINUTE * 6),
+                until: Until::Time(At::from(Noon.now()) + MINUTE),
+                reason: "the shop is shut".to_owned(),
+            }),
+        ]
+    });
+    let new = desk.send(MINUTE, "a new lamp", |_| ());
+    let stands = |moves: &Moves| moves.asks.iter().map(|ask| (ask.id, ask.state)).collect::<Vec<_>>();
+
+    let whole = desk.moves();
+    assert_eq!(
+        stands(&whole),
+        [(old, Waits::Old), (parked, Waits::Parked), (new, Waits::Waiting)]
+    );
+    assert_eq!(whole.older, None);
+
+    let next = desk.ask(Start::After(parked)).expect("an answer");
+    assert_eq!(stands(&next), [(parked, Waits::Parked), (new, Waits::Waiting)]);
+    assert_eq!((next.older, Desk::ids(&next)), (Some(1), vec![new]));
 }
 
 /// Break: drop the moment of a read, of one logged ahead of its message too, or take the last read for the first.

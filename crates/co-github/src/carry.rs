@@ -17,12 +17,17 @@ use co_core::{Home, NotASha, PullRequestRef, Refuses, Replace as _, Repo, Scoped
 use lru::LruCache;
 use thiserror::Error;
 
+mod announced;
+
+use announced::Announced;
+pub use announced::{News, STANDS};
+
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{Base, Compare, Tips};
 use crate::github::{GitHub, Result};
 
-/// How long a PR's base branch and a head's answer are reused: a PR can be retargeted, and a read that failed is asked
-/// again.
+/// How long a PR's base branch and a head's answer are reused where no event tells of a change, and how long a read that
+/// failed is.
 pub const FRESH: Duration = Duration::from_secs(60);
 /// The compares of commit pairs a [`Known`] keeps: they never change, and each pass asks for the same few.
 pub const KEPT_COMPARES: NonZeroUsize = NonZeroUsize::new(256).expect("not zero");
@@ -236,6 +241,12 @@ pub struct Carry<'a> {
 /// Each answer by what was asked, with when it was read.
 type Answers<Q, A> = Mutex<HashMap<Q, (Duration, A)>>;
 
+/// A PR's [`Base`], or why the read did not tell it.
+type KnownBase = Result<Base, Arc<GitHubError>>;
+
+/// Each PR's, by when it was asked for; one that failed, by when that was known.
+type Bases = HashMap<PullRequestRef, (Duration, KnownBase)>;
+
 /// What a carry has read of GitHub, by the clock it was read on. Each lock but [`Read::looks`]' and [`Read::bases`]' is
 /// held for no read of GitHub.
 struct Read {
@@ -243,7 +254,11 @@ struct Read {
     looks: Mutex<HashMap<PullRequestRef, Arc<Mutex<()>>>>,
     /// Each PR's [`Base`], from one read, or why that read did not tell it. Its lock is held through the read, which is
     /// one for all the PRs a caller expects.
-    bases: Answers<PullRequestRef, Result<Base, Arc<GitHubError>>>,
+    bases: Mutex<Bases>,
+    /// What GitHub's events told; nothing in a carry that hears none.
+    announced: Mutex<Announced>,
+    /// Each commit GitHub did not find in a branch, by repository and branch.
+    apart: Answers<(Repo, String, Sha), ()>,
     heads: Answers<(PullRequestRef, Sha), Vec<Sha>>,
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
     failed: Answers<(PullRequestRef, Sha), CarryError>,
@@ -287,6 +302,8 @@ impl Default for Read {
         Read {
             looks: Mutex::default(),
             bases: Mutex::default(),
+            announced: Mutex::default(),
+            apart: Mutex::default(),
             heads: Mutex::default(),
             failed: Mutex::default(),
             below: Mutex::new(LruCache::new(KEPT_COMPARES)),
@@ -331,6 +348,18 @@ impl KeptCarry {
             read: self.read.clone(),
             held: false,
         })
+    }
+
+    /// Takes in what an event of `repo` tells: what it moved is read again at the next ask, and what it did not stands
+    /// for [`STANDS`].
+    pub fn hear(&self, repo: &Repo, news: News<'_>) {
+        let at = (self.clock)();
+        self.read.announced.enter().hear(repo, news, at);
+    }
+
+    /// Forgets what the events told: some may not have come.
+    pub fn missed(&self) {
+        *self.read.announced.enter() = Announced::default();
     }
 
     /// `read`'s answer, which reads what a pass goes on to ask, once in [`FRESH`] and none in between: whoever comes
@@ -588,6 +617,29 @@ impl<'a> Carry<'a> {
         Ok(held)
     }
 
+    /// Whether `branch` holds `sha` at its tip. A no stands until a push to it, where events come.
+    fn in_branch(&self, repo: &Repo, branch: &str, sha: &Sha) -> Result<bool> {
+        let key = (repo.clone(), branch.to_owned(), sha.clone());
+        let now = (self.clock)();
+        let apart = self.read.apart.enter().get(&key).map(|(asked, ())| *asked);
+        if apart.is_some_and(|asked| self.stood(repo, branch, asked, now)) {
+            return Ok(false);
+        }
+        let held = self.github.contains(repo, sha, &format!("refs/heads/{branch}"))?;
+        if !held {
+            let mut apart = self.read.apart.enter();
+            apart.retain(|_, (asked, ())| now.saturating_sub(*asked) < STANDS);
+            apart.insert(key, (now, ()));
+        }
+        Ok(held)
+    }
+
+    /// Whether no push has moved `branch` since `asked`, and an event would have told.
+    fn stood(&self, repo: &Repo, branch: &str, asked: Duration, now: Duration) -> bool {
+        let announced = self.read.announced.enter();
+        announced.follows(repo, asked, now) && !announced.pushed(repo, branch, asked)
+    }
+
     /// The head `merge` carries on `pr`, or None.
     fn carried(&mut self, pr: &PullRequestRef, merge: &Sha) -> Result<Option<Sha>> {
         let repo = &pr.repo;
@@ -600,7 +652,7 @@ impl<'a> Carry<'a> {
         if let Some(judged) = JUDGED.enter().get(&key) {
             return Ok(judged.clone());
         }
-        if !self.github.contains(repo, merged, &format!("refs/heads/{base}"))? {
+        if !self.in_branch(repo, &base, merged)? {
             return Ok(None);
         }
         let kept = self.alike(repo, [(merged, merge), (merged, head)], false)?
@@ -737,18 +789,36 @@ impl<'a> Carry<'a> {
         Ok(parents)
     }
 
-    /// The PR's [`Base`], read once per `FRESH` unless held, so every comparison of a pass uses one tip.
+    /// The base of `pr` in `bases` that stands at `now`: past [`FRESH`] only one that the events bear out.
+    fn known_base<'b>(&self, bases: &'b Bases, pr: &PullRequestRef, now: Duration) -> Option<&'b KnownBase> {
+        let (asked, base) = bases.get(pr)?;
+        if self.held {
+            return Some(base);
+        }
+        let announced = self.read.announced.enter();
+        let stands = || {
+            let read = base.as_ref().ok();
+            announced.follows(&pr.repo, *asked, now) && read.is_some_and(|read| !announced.contradicts(pr, read))
+        };
+        let known = !announced.moved(pr, *asked) && (self.fresh(*asked, now) || stands());
+        known.then_some(base)
+    }
+
+    /// The PR's [`Base`], read once per `FRESH` unless held, or [`STANDS`] where events come, so every comparison of a
+    /// pass uses one tip.
     /// The read takes the bases of the expected PRs along, and one that fails or leaves a PR out is kept as an answer is,
     /// so a pass asks a GitHub that refuses once and not for each PR.
     fn base(&mut self, pr: &PullRequestRef) -> Result<Base> {
         let read = self.read.clone();
         let mut bases = read.bases.enter();
         let now = (self.clock)();
-        let kept = |pr: &PullRequestRef| bases.get(pr).filter(|(at, _)| self.fresh(*at, now));
-        if let Some((_, base)) = kept(pr) {
+        if let Some(base) = self.known_base(&bases, pr, now) {
             return base.clone().map_err(GitHubError::Kept);
         }
-        let due = self.expected.iter().filter(|pr| kept(pr).is_none());
+        let due = self
+            .expected
+            .iter()
+            .filter(|pr| self.known_base(&bases, pr, now).is_none());
         let asked: BTreeSet<&PullRequestRef> = due.chain([pr]).collect();
         let asked: Vec<PullRequestRef> = asked.into_iter().cloned().collect();
         let answer = self.github.bases(&asked).map_err(Arc::new);
@@ -763,9 +833,13 @@ impl<'a> Carry<'a> {
             }),
             Err(error) => Err(error.clone()),
         };
-        let kept = self.kept_at(at);
-        bases.retain(|_, (at, _)| kept(*at));
-        bases.extend(asked.iter().map(|asked| (asked.clone(), (at, told(asked)))));
+        bases.retain(|_, (at, _)| self.held || now.saturating_sub(*at) < STANDS);
+        // What an event moves during the read is read again; how long a failure stands counts from its answer.
+        let one = |pr: &PullRequestRef| {
+            let base = told(pr);
+            (if base.is_ok() { now } else { at }, base)
+        };
+        bases.extend(asked.iter().map(|asked| (asked.clone(), one(asked))));
         drop(bases);
         told(pr).map_err(GitHubError::Kept)
     }

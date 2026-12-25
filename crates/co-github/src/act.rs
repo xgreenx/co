@@ -463,6 +463,9 @@ pub enum ActError {
     /// The account that does it can't sign in.
     #[error("no sign-in for it: {0}")]
     SignIn(#[source] Box<dyn Error + Send + Sync>),
+    /// GitHub did not answer as the account signed in.
+    #[error("GitHub did not answer the sign-in: {0}")]
+    Unanswered(#[source] Box<dyn Error + Send + Sync>),
     /// No doer can start it, or it is several acts, each with a doer of its own.
     #[error("no single start does it")]
     NoStart,

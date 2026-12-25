@@ -438,6 +438,7 @@ fn event_as(kind: Kind, number: Option<u64>, going: bool) -> Box<RawValue> {
         change: None,
         branch: None,
         workflow: None,
+        base: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -455,6 +456,7 @@ fn changed(number: u64, change: PrChange, head: &str) -> Box<RawValue> {
         change: Some(change),
         branch: None,
         workflow: None,
+        base: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -475,6 +477,7 @@ fn outside(by: By, id: u64) -> Box<RawValue> {
         change: None,
         branch: None,
         workflow: None,
+        base: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -492,6 +495,7 @@ pub(crate) fn run_ended(sha: &str) -> Box<RawValue> {
         change: None,
         branch: None,
         workflow: None,
+        base: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -2111,6 +2115,7 @@ fn a_pr_that_is_linked_or_waits_on_no_review_of_the_owner_s_tells_no_lead() {
         change: None,
         branch: None,
         workflow: None,
+        base: None,
     };
     let taken = watched.ask(&to_raw_value(&event).expect("an event's JSON"));
     assert_eq!(taken, Reply::Answer(()));
@@ -3105,7 +3110,7 @@ fn passed_ci(draft: bool) -> FakeGitHub {
 fn decided(folder: &TaskFolder, task: &str, (member, role): (&str, &str), decision: Decision) {
     let required = ["developer", "team-lead"].map(|role| vec![role.to_owned()]).to_vec();
     let verdict = Verdict {
-        required,
+        required: required.into(),
         sha: Some(commit_id(HEAD)),
         ..verdict_of(role, decision)
     };
@@ -4086,6 +4091,7 @@ impl Merges for Watched {
             change: None,
             branch: None,
             workflow: None,
+            base: None,
         };
         let event = to_raw_value(&event).expect("an event's JSON");
         assert_eq!(self.notices.asked(&event), Reply::Answer(()));

@@ -14,9 +14,9 @@ use crate::msg::traffic::Works;
 use crate::word::{Asked, Worded};
 
 /// What stands in place of a reason that may not leave.
-const NO_REASON: &str = "The reason is not shown here.";
+const NO_REASON: &str = "The reason is hidden on this page. The manager can see it.";
 /// What stands in place of a word's sentence that may not leave.
-const NO_SENTENCE: &str = "The sentence is not shown here.";
+const NO_SENTENCE: &str = "The sentence is hidden on this page. The manager can see it.";
 
 /// Where each answer gets its judge.
 #[derive(Clone)]

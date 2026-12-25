@@ -22,7 +22,7 @@ use co_messages::msg::press::{Busy, Looks, Pressing, Waiting};
 use co_messages::msg::self_merge::{Complete, Standing};
 use co_messages::queue::HeldPr;
 use co_messages::send::Sending;
-use co_messages::word::FileRooms;
+use co_messages::word::{FileRooms, Speakers};
 use co_review::by_itself::MergeLines;
 use co_review::company::Company;
 use co_review::holds::Holds;
@@ -288,12 +288,14 @@ impl Takes {
         }
     }
 
-    /// What answers the page: whether a file may come, since a word can name one, and what became of what was sent.
+    /// What answers the page: whether a file may come, since a word can name one, who may speak, and what became of
+    /// what was sent.
     pub(crate) fn handlers(self) -> Vec<Arc<dyn Handler>> {
         let (door, mail) = match &self {
             Takes::All(presses) => (presses.door.clone(), &presses.words),
             Takes::Words(alone) => (Some(Arc::clone(&alone.door)), &alone.words),
         };
+        let speakers = Speakers { door: door.clone() };
         let rooms = FileRooms {
             door,
             words: Arc::clone(&mail.words),
@@ -302,7 +304,7 @@ impl Takes {
             Takes::All(presses) => Arc::new(presses),
             Takes::Words(alone) => Arc::new(alone),
         };
-        vec![Arc::new(rooms), sent]
+        vec![Arc::new(rooms), Arc::new(speakers), sent]
     }
 
     /// Where each button stands; none over a copy, which has none.

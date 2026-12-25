@@ -15,6 +15,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
@@ -362,6 +363,7 @@ impl Task {
         };
         let mut task = Task {
             id: id.to_owned(),
+            events: Vec::with_capacity(events.len()),
             ..Task::default()
         };
         for (number, event) in (1..).zip(events) {
@@ -370,7 +372,14 @@ impl Task {
         Ok(task)
     }
 
-    pub(crate) fn apply(&mut self, event: Event) -> Result<(), StepError> {
+    pub(crate) fn apply(&mut self, mut event: Event) -> Result<(), StepError> {
+        // Most verdicts of a task name the groups of the one before: they hold them together.
+        if let Body::Verdict(verdict) = &mut event.body
+            && let Some(before) = self.verdicts().next_back()
+            && before.body.required == verdict.required
+        {
+            verdict.required = Arc::clone(&before.body.required);
+        }
         let session = event.session.clone();
         match &event.body {
             Body::Created(created) => {
@@ -428,7 +437,7 @@ impl Task {
             Body::Left(left) => {
                 let row = Row::id_of(&left.row).to_owned();
                 self.row_takes.shift_remove(&row);
-                self.row_lefts.insert(row, left.clone());
+                self.row_lefts.insert(row, (**left).clone());
             }
             Body::Unassigned(unassigned) => {
                 let member = &unassigned.member;
@@ -541,7 +550,7 @@ impl Task {
                 self.telling = Some(Telling::KeptBack);
                 self.kept_by = kept.auditor.clone().or(self.kept_by.take());
             }
-            Body::Chatted(chatted) => self.chatted = Some(chatted.clone()),
+            Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
             // A grant, a window, what they ran, what its leads or a member heard and an old landing order stay in `events`; the

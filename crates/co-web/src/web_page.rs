@@ -12,6 +12,7 @@ use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
+use crate::body::Body;
 use crate::server::OWN;
 
 /// A page's own list, at the top of its folder.
@@ -46,6 +47,14 @@ impl Kind {
             Kind::Webp => "image/webp",
         }
     }
+
+    /// Whether gzip makes it smaller: a picture is packed already.
+    pub(crate) fn packs(self) -> bool {
+        match self {
+            Kind::Html | Kind::Css | Kind::Js => true,
+            Kind::Webp => false,
+        }
+    }
 }
 
 /// A file of a page.
@@ -54,7 +63,25 @@ pub(crate) struct File {
     /// What it is.
     pub(crate) kind: Kind,
     /// Its bytes.
-    pub(crate) body: Vec<u8>,
+    pub(crate) body: Body,
+}
+
+impl File {
+    fn new(kind: Kind, bytes: Vec<u8>) -> File {
+        File {
+            kind,
+            body: Body::from(bytes),
+        }
+    }
+
+    /// The tag by which a browser asks for it again. A document has none and is never kept: one that shows what the
+    /// owner may see would come back once he is signed out.
+    pub(crate) fn kept_by(&self) -> Option<&str> {
+        match self.kind {
+            Kind::Html => None,
+            Kind::Css | Kind::Js | Kind::Webp => Some(self.body.tag()),
+        }
+    }
 }
 
 /// `page.json`: which files of a page are what.
@@ -191,7 +218,7 @@ impl WebPage {
                         return Err(WebPageError::Large);
                     }
                     let body = fs::read(&path).map_err(unread(&path))?;
-                    files.insert(served, File { kind, body });
+                    files.insert(served, File::new(kind, body));
                 }
             }
         }
@@ -249,11 +276,11 @@ impl WebPage {
 
     fn sum_of(files: &BTreeMap<String, File>) -> String {
         let mut sum = Sha256::new();
-        for (path, File { body, .. }) in files {
-            // No path holds a zero byte, and the digest of a body has one length.
+        for (path, file) in files {
+            // No path holds a zero byte, and all tags have one length.
             sum.update(path);
             sum.update([0]);
-            sum.update(Sha256::digest(body));
+            sum.update(file.body.tag());
         }
         hex::encode(sum.finalize())
     }
@@ -272,6 +299,12 @@ impl WebPage {
     pub(crate) fn open(&self, address: &str) -> Option<Arc<File>> {
         let path = address.strip_prefix('/')?;
         self.open.get(path).and_then(|path| self.files.get(path)).cloned()
+    }
+
+    /// The page's own name of the script at `path`; none where it has none.
+    pub(crate) fn script(&self, path: &str) -> Option<&str> {
+        let (name, file) = self.files.get_key_value(path)?;
+        (file.kind == Kind::Js).then_some(name)
     }
 
     /// What a signed-in browser gets at `address`, compared as sent.

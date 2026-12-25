@@ -4,8 +4,9 @@ use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 
+use co_core::PrRow;
 use co_core::daemon::Serves as _;
-use co_fixtures::tasks::step;
+use co_fixtures::tasks::{linked, step};
 use co_page::plans::Progress;
 use co_page::rows::{Ask, PlanRow, Rows, TaskPlan};
 use co_shown::Line;
@@ -156,19 +157,24 @@ fn a_row_says_since_when_its_taker_holds_it() {
     assert_eq!(since, [Some(at(3)), None, None]);
 }
 
-/// Break: read a row of another task beside this one as one it waits for, or show one the list holds.
+/// Breaks: read a row of another task beside this one as one it waits for, show one the list holds, or look for what a
+/// row of another task waits for in this one.
 #[test]
 fn a_row_of_another_task_comes_first_where_a_clause_says_so() {
     let page = Page::open();
     page.log("T-0004", 0, "local_manager", created());
     let theirs = [
-        "Ink | dev-1 | done",
-        "Pen | dev-1 | open",
-        "Prices | dev-1 | open",
-        "Quill | dev-1 | open",
+        "Ink | dev-1 | any | done",
+        "Pen | dev-1 | any | open",
+        "Prices | dev-1 | any | open",
+        "Quill | dev-1 | any | open",
+        "Nib | dev-1 | any | open",
+        "Brush | dev-1 (took; was free (developer)) | after Nib | open",
     ];
-    page.write("T-0004", "plan.md", &plan(&theirs));
+    page.write("T-0004", "plan.md", &ordered(&theirs));
     let rows = [
+        "Nib | dev-1 | any | done",
+        "Shelf | dev-1 | after T-0004 Brush | open",
         "Cart | dev-1 | T-0004 Pen | open",
         "Till | dev-1 | after T-0004 Ink, `till.rs` after T-0004 Pen and T-0004 Ink | open",
         "Sign | dev-1 | after T-0004 Ink to Quill | open",
@@ -186,16 +192,23 @@ fn a_row_of_another_task_comes_first_where_a_clause_says_so() {
     let ink = ("T-0004".to_owned(), "Ink".to_owned(), Progress::Done);
     let pen = ("T-0004".to_owned(), "Pen".to_owned(), Progress::Waiting);
     let quill = ("T-0004".to_owned(), "Quill".to_owned(), Progress::Waiting);
-    let first: Vec<_> = rows.iter().map(elsewhere).collect();
+    let brush = ("T-0004".to_owned(), "Brush".to_owned(), Progress::Waiting);
+    let first: Vec<_> = rows[1..].iter().map(elsewhere).collect();
     assert_eq!(
         first,
-        [vec![], vec![ink.clone(), pen.clone()], vec![ink, pen, quill], vec![]]
+        [
+            vec![brush],
+            vec![],
+            vec![ink.clone(), pen.clone()],
+            vec![ink, pen, quill],
+            vec![]
+        ]
     );
-    assert_eq!(words(&rows[3].words), "Quill (T-0004)");
+    assert_eq!(words(&rows[5].words), "Quill (T-0004)");
 }
 
-/// Breaks: work a row's state out without the questions, ask for the rows of a closed task as for those of an open one,
-/// or let one plan that cannot be read end the answer for every task.
+/// Breaks: work a row's state out without the questions, call a row whose request is open one that waits, ask for the
+/// rows of a closed task as for those of an open one, or let one plan that cannot be read end the answer for every task.
 #[test]
 fn a_row_is_begun_once_all_it_waits_for_has_come() {
     let page = Page::open();
@@ -219,6 +232,13 @@ fn a_row_is_begun_once_all_it_waits_for_has_come() {
         };
         page.questions.add("T-0001", asked);
     }
+    let url = "https://github.com/acme/shop/pull/71";
+    let row = PrRow {
+        url: url.parse().expect("a link"),
+        row: "Shelf".into(),
+    };
+    page.log("T-0001", 1, "local_dev", linked(url));
+    page.log("T-0001", 1, "local_dev", row.into());
     page.log("T-0004", 0, "local_manager", created());
     page.write("T-0004", "plan.md", &plan(&["Ink | dev-1 | done"]));
     let shut = page.home.path().join("tasks/T-0004/plan.md");

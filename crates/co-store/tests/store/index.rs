@@ -121,7 +121,7 @@ fn approve(url: &str) -> Body {
         decision: Decision::Approve,
         checks: Vec::new(),
         note: String::new(),
-        required: vec![vec!["developer".into()]],
+        required: vec![vec!["developer".to_owned()]].into(),
         name: String::new(),
         base_sha: None,
         since: None,
@@ -556,5 +556,41 @@ fn the_kept_index_equals_a_whole_fold_after_any_appends() -> Outcome {
         index.broken().contains_key("T-0006"),
         "a step no task takes breaks its log"
     );
+    Ok(())
+}
+
+/// What a kept task takes in memory grows with what its events say: its list has room for them alone, an event takes
+/// there no more than a pointer to its body, and the groups that verdict after verdict names lie there once.
+#[test]
+fn a_kept_task_holds_its_events_without_spare_room() -> Outcome {
+    let logs = Logs::open()?;
+    let needing = |role: &str| {
+        let mut body = approve(URL);
+        if let Body::Verdict(verdict) = &mut body {
+            verdict.required = vec![vec![role.to_owned()]].into();
+        }
+        ("local_member", body)
+    };
+    let events = [
+        ("local_manager", created()),
+        needing("developer"),
+        ("local_manager", step("triage")),
+        needing("developer"),
+        needing("team-lead"),
+    ];
+    logs.write("T-0001", &events)?;
+    let index = logs.updated()?;
+    let task = index.tasks().next().ok_or("no task")?;
+    assert_eq!(
+        (task.events.len(), task.events.capacity()),
+        (events.len(), events.len())
+    );
+    assert_eq!(size_of::<Body>(), 2 * size_of::<usize>());
+    let needs: Vec<_> = task.verdicts().map(|given| &given.body.required).collect();
+    let [first, second, other] = needs.as_slice() else {
+        return Err(format!("{} verdicts", needs.len()).into());
+    };
+    assert!(Arc::ptr_eq(first, second), "the same groups lie there twice");
+    assert_ne!(first, other);
     Ok(())
 }
