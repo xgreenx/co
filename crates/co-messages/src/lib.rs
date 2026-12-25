@@ -11,6 +11,7 @@
     clippy::unwrap_used
 )]
 
+mod alike;
 pub mod answer;
 pub mod awaited;
 pub mod button;

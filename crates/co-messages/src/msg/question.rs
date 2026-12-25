@@ -23,10 +23,11 @@ use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use crate::answer::{self, Answer};
+use crate::awaited::NotListed;
 use crate::members::Reach;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::questions::{Asked, Ended, How, Open, Passed, Question};
-use crate::messages::record::{AwaitedDone, Ending, MessageId, Record, Sent, Wake};
+use crate::messages::record::{AwaitedDone, AwaitedJoined, Ending, MessageId, Record, Sent, Wake};
 use crate::question::{
     About, AnswerRoute, Answered, Answering, AskRoute, Asking, Mine, MineRoute, Placed, RaisedRoute, Reply, Waiting,
     Waits, Whom,
@@ -426,7 +427,16 @@ struct Given<'g> {
     struck: &'g [Whom],
     /// The question as it stood on the owner's list, where that is known.
     listed: Option<String>,
+    /// The item of the owner's list whose answer its asker and who needs it hear in its place.
+    joins: Option<u32>,
     how: How,
+}
+
+/// The end of a question to log.
+struct Closing {
+    ended: Ended,
+    /// Who hears an item's answer in its place.
+    joined: Option<AwaitedJoined>,
 }
 
 /// What an answer settles: its words, and what follows the choice they name.
@@ -691,6 +701,7 @@ impl Questioning {
             said,
             struck,
             listed,
+            joins,
             how,
         } = given;
         let question = &open.question;
@@ -718,6 +729,7 @@ impl Questioning {
         let needing = needs.iter().filter(kept).flat_map(|whom| scene.members(whom));
         let label = |member: &String| scene.directory().label(member).to_owned();
         // An answer to its own ask goes also to an asker that is off.
+        let needing = needing.chain(self.joined(scene, open));
         let mut woken = new(vec![asker]);
         let (off, on): (Vec<String>, Vec<String>) = new(needing.collect())
             .into_iter()
@@ -727,6 +739,11 @@ impl Questioning {
             .map(|member| Unheard::off(label(member)).to_string())
             .collect();
         woken.extend(on);
+        let joined = joins.map(|n| AwaitedJoined {
+            n,
+            at: self.now(),
+            members: woken.iter().chain(&off).cloned().collect(),
+        });
         let hearing = question.told.iter().filter(kept).flat_map(|whom| scene.members(whom));
         let managers = open.item.map(|_| scene.holding(MANAGER));
         let leads = scene.holding(TEAM_LEAD).into_iter();
@@ -776,8 +793,16 @@ impl Questioning {
             at,
             how,
         };
-        let heard = self.end(scene, open, ended, messages)?;
+        let heard = self.end(scene, open, Closing { ended, joined }, messages)?;
         Ok(Answered::Ended { heard, nobody })
+    }
+
+    /// The members who joined the item that asks `open`.
+    fn joined(&self, scene: &Scene, open: &Open) -> Vec<String> {
+        self.sending.room.read(|mailroom| {
+            let joined = open.item.into_iter().flat_map(|n| mailroom.joined(n));
+            joined.map(|member| scene.directory().heir(member).to_owned()).collect()
+        })
     }
 
     /// Those of `members` whose limits let a message through.
@@ -790,7 +815,7 @@ impl Questioning {
         &self,
         scene: &Scene,
         open: &Open,
-        ended: Ended,
+        Closing { ended, joined }: Closing,
         messages: impl IntoIterator<Item = Sent>,
     ) -> Result<Vec<MemberName>, Refusal> {
         let messages: Vec<Sent> = messages.into_iter().filter(|sent| !sent.to.is_empty()).collect();
@@ -808,6 +833,10 @@ impl Questioning {
                     ending: Ending::Removed(ended.by.clone()),
                 }));
             }
+            if let Some(joined) = joined {
+                mailroom.listed([joined.n])?;
+                records.push(Record::AwaitedJoined(joined));
+            }
             records.push(Record::QuestionEnded(ended));
             let numbered = messages.into_iter().zip(mailroom.next_ids());
             records.extend(numbered.map(|(sent, id)| Record::Sent(Sent { id, ..sent })));
@@ -816,8 +845,8 @@ impl Questioning {
         Ok(heard)
     }
 
-    /// Takes `open` back: who had it reads so at its next turn. Where a manager does it, its asker and who needs it hear
-    /// at once that it has no answer.
+    /// Takes `open` back: who had it reads so at its next turn. Who joined its item hears at once that it has no answer,
+    /// and where a manager does it, so do its asker and who needs it.
     fn take_back(&self, by: &answer::Asking, scene: &Scene, open: &Open) -> Result<Answered, Refusal> {
         let Question { id, about, what, .. } = &open.question;
         let at = self.now();
@@ -831,8 +860,13 @@ impl Questioning {
             let needing = needs.iter().flat_map(|whom| scene.members(whom));
             waiting.extend(self.reachable(scene, needing.collect()));
             waiting.insert(asker.to_owned());
-            waiting.remove(me);
         }
+        waiting.extend(self.reachable(scene, self.joined(scene, open)));
+        waiting.remove(me);
+        let taker = match asker == me {
+            true => "its asker".to_owned(),
+            false => format!("a {}", called(MANAGER)),
+        };
         let mut told = scene.holding(to);
         told.retain(|member| member != me && !waiting.contains(member));
         let unanswered = Sent {
@@ -843,8 +877,7 @@ impl Questioning {
                 by.into(),
                 scene.directory().label(&open.question.asker),
                 format!(
-                    "{id}, a question of {about}, is off {OWNER}'s list, without an answer: a {} took it back. {what}",
-                    called(MANAGER)
+                    "{id}, a question of {about}, is off {OWNER}'s list, without an answer: {taker} took it back. {what}"
                 ),
                 at,
             )
@@ -866,7 +899,7 @@ impl Questioning {
             at,
             how: How::TakenBack,
         };
-        let heard = self.end(scene, open, ended, [unanswered, told])?;
+        let heard = self.end(scene, open, Closing { ended, joined: None }, [unanswered, told])?;
         Ok(Answered::Ended {
             heard,
             nobody: Vec::new(),
@@ -1035,11 +1068,13 @@ impl Answer<AnswerRoute> for Questioning {
             Reply::Decision { .. } => Err(QuestionError::ManagersDecide.into()),
             Reply::Word { word } if manages || scene.asked(&open, me) => self.word(&scene, &open, word),
             Reply::Word { .. } => Err(QuestionError::NotToYou(id).into()),
-            Reply::Answer { .. } | Reply::Up { .. } if open.item.is_some() => Err(QuestionError::Owners(id).into()),
+            Reply::Answer { .. } | Reply::Up { .. } | Reply::Same { .. } if open.item.is_some() => {
+                Err(QuestionError::Owners(id).into())
+            }
             Reply::TakeBack if !scene.asked(&open, me) && !(manages && open.item.is_some()) => {
                 Err(QuestionError::NotYours(id).into())
             }
-            Reply::Answer { .. } | Reply::Up { .. } if !answers => {
+            Reply::Answer { .. } | Reply::Up { .. } | Reply::Same { .. } if !answers => {
                 Err(QuestionError::Elsewhere { id, to: open.to }.into())
             }
             Reply::Answer { words, strike } => {
@@ -1053,6 +1088,7 @@ impl Answer<AnswerRoute> for Questioning {
                     said: settled.to_string(),
                     struck: &strike,
                     listed: None,
+                    joins: None,
                     how: How::Answered {
                         words,
                         struck: strike.clone(),
@@ -1064,6 +1100,7 @@ impl Answer<AnswerRoute> for Questioning {
                 advice,
                 details,
                 recommend,
+                unlike,
             } => {
                 let bare = *details == Draft::default() && recommend.is_none();
                 match (open.to == MANAGER || manages && !bare, bare) {
@@ -1077,12 +1114,30 @@ impl Answer<AnswerRoute> for Questioning {
                                 advice,
                                 details,
                                 recommend,
+                                unlike,
                             },
                         )
                     }
                     (false, true) => self.up(by, &scene, &open, advice),
                     (false, false) => Err(QuestionError::NotToOwner(id, open.to).into()),
                 }
+            }
+            Reply::Same { item } => {
+                let read = |mailroom: &Mailroom| Some(mailroom.awaited_item(item)?.what.clone());
+                let what = self.sending.room.read(read).ok_or(NotListed(item))?;
+                let words =
+                    format!("item {item} of {OWNER}'s list asks it already, and its answer goes to you too: {what}");
+                let given = Given {
+                    said: words.clone(),
+                    struck: &[],
+                    listed: None,
+                    joins: Some(item),
+                    how: How::Answered {
+                        words,
+                        struck: Vec::new(),
+                    },
+                };
+                self.settle(by.into(), &scene, &open, given)
             }
             Reply::TakeBack => self.take_back(by, &scene, &open),
         }

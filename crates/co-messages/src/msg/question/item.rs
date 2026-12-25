@@ -4,9 +4,10 @@ use co_core::Refusal;
 use co_core::details::{Belongs, Draft};
 use co_store::task::Tasks as _;
 
-use super::Questioning;
+use super::{QuestionError, Questioning};
 use crate::answer::{self, Answer};
-use crate::awaited::{Add, AddRoute, Item};
+use crate::awaited::{Add, AddRoute, Item, Join, JoinRoute, NotListed, Others};
+use crate::messages::record::{AwaitedJoined, Record};
 use crate::question::{About, AskRoute, Asking, Placed, Whom};
 
 impl Add {
@@ -38,6 +39,7 @@ impl Add {
                 choices: None,
                 ..self.details.clone()
             })),
+            unlike: self.unlike.clone(),
             blocks: false,
         }))
     }
@@ -63,5 +65,30 @@ impl Answer<AddRoute> for Questioning {
             .room
             .read(|mailroom| Some(mailroom.item(mailroom.awaited_item(item?)?)));
         listed.ok_or_else(|| Refusal::new(format!("{id} is asked, and the owner's list does not show it yet")))
+    }
+}
+
+impl Answer<JoinRoute> for Questioning {
+    /// Has the caller, and whom they name, hear the answer to an item on the list: any member may.
+    fn answer(&self, by: &answer::Asking, join: Join) -> Result<Item, Refusal> {
+        let Join { n, others } = join;
+        let mut members = vec![by.member.to_string()];
+        if let Some(Others { task, whom }) = others {
+            let scene = self.scene(&task)?;
+            for whom in whom {
+                match scene.members(&whom) {
+                    named if named.is_empty() => return Err(QuestionError::Reaches(whom).into()),
+                    named => members.extend(named),
+                }
+            }
+        }
+        let at = self.now();
+        self.append(|mailroom| {
+            let item = mailroom.awaited_item(n).ok_or(NotListed(n))?;
+            Ok((
+                vec![Record::AwaitedJoined(AwaitedJoined { n, at, members })],
+                mailroom.item(item),
+            ))
+        })
     }
 }

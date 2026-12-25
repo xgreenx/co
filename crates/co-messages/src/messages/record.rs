@@ -741,6 +741,17 @@ pub struct AwaitedDone {
     pub ending: Ending,
 }
 
+/// Members who hear the answer to an item of the owner's list beside those it names: they would have asked the same.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedJoined {
+    /// The item.
+    pub n: u32,
+    /// When.
+    pub at: At,
+    /// Their sessions.
+    pub members: Vec<String>,
+}
+
 /// An item of the owner's list that the owner put off, or took back from there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AwaitedLater {
@@ -885,6 +896,9 @@ pub enum Record {
     /// An item on it written anew.
     #[serde(rename = "awaited_edited")]
     AwaitedEdited(AwaitedEdited),
+    /// Members who hear the answer to an item on it too. A `co` older than this kind passes over it.
+    #[serde(rename = "awaited_joined")]
+    AwaitedJoined(AwaitedJoined),
     /// An item on it put off, or taken back.
     #[serde(rename = "awaited_later")]
     AwaitedLater(AwaitedLater),

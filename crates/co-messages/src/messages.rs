@@ -197,10 +197,10 @@ impl fmt::Display for Came {
     }
 }
 
-/// Items that left the owner's list together, all of one member.
+/// Items that left the owner's list together, all heard of by one member.
 #[derive(Clone, Copy)]
 pub(crate) struct TakenOff<'a> {
-    /// Who added them.
+    /// Who added them, or joined them.
     pub(crate) by: &'a str,
     /// The items.
     pub(crate) items: &'a [&'a Awaited],
