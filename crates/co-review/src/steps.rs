@@ -28,7 +28,7 @@ impl Company<'_> {
         store.write(|write| {
             let points = self.stepped_row(write, row)?;
             self.fits(row, points, &list)?;
-            let before = RowSteps::of(&*write, row.task.as_str())?;
+            let before = RowSteps::written(&*write, row.task.as_str())?;
             let before = before.of_row(&row.row).cloned().unwrap_or_default();
             let lost = before.undone_by(&list).cloned().collect();
             let line = StepRow::written(At::from(write.now()), &self.session.id, &row.row, list);
@@ -53,6 +53,14 @@ impl Company<'_> {
             let step = steps
                 .numbered(number)
                 .ok_or_else(|| Refusal::new(format!("{row} has {} steps, and no step {number}", steps.all())))?;
+            if step.text.sight().is_some() {
+                return Err(Refusal::new(format!(
+                    "`co` marks `{}` by itself: a step `request:` with a request linked to the row, `merged:` with its \
+                     merge, `live:` with `co finish --seen`",
+                    step.text
+                ))
+                .into());
+            }
             let line = StepRow::done(At::from(write.now()), &self.session.id, &row.row, &step.text);
             Ok(Stepped {
                 steps: self.add_step(write, row, line)?,
