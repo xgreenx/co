@@ -1,11 +1,11 @@
 //! Which piece of work a member starts next, as the daemon answers it.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use co_core::Refusal;
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
+use co_core::{Refusal, Whole as _};
 use co_messages::answer::Identify;
-use co_review::next_piece::{GivenPiece, Looking, PieceAsk, PieceRoute};
+use co_review::next_piece::{GivenPiece, Looking, OnTheWay, PieceAsk, PieceRoute};
 use co_store::roster::Roster;
 use co_store::store::Store;
 use jiff::Timestamp;
@@ -13,7 +13,6 @@ use serde_json::value::RawValue;
 
 use super::own_runs::OwnRuns;
 use super::pressing::LiveLooks;
-use crate::cmd::offer::RecentAsks as _;
 
 /// Names members their next pieces, each written into the log of its task once the member has it.
 pub struct Pieces {
@@ -25,6 +24,8 @@ pub struct Pieces {
     pub runs: Arc<OwnRuns>,
     /// Which member asks.
     pub identify: Arc<dyn Identify>,
+    /// The pieces that their members don't have yet: many turns can end at once.
+    pub on_the_way: Mutex<OnTheWay>,
 }
 
 impl Pieces {
@@ -37,18 +38,22 @@ impl Pieces {
         let Some(member) = roster.by_session(asking.member.as_str()) else {
             return Ok(None);
         };
-        let asked = store
-            .recent_asks(now)
-            .map_err(|error| Refusal::new(format!("the owner's asks do not read: {error}")))?;
+        let queued = self.runs.queued(member)?.into_iter().flatten().collect();
+        // Held until the piece is counted, so two members that ask at once hear of two rows.
+        let mut on_the_way = self.on_the_way.lock().whole();
         let looking = Looking {
             member,
             ask,
-            asked: &asked,
-            queued: &self.runs.queued(member)?.into_iter().flatten().collect(),
+            queued: &queued,
+            on_the_way: &on_the_way,
             now,
         };
         let piece = self.looks.company().next_piece(&looking)?;
-        Ok(piece.map(|piece| piece.given(member)))
+        let piece = piece.map(|piece| piece.given(member));
+        if let Some(piece) = &piece {
+            on_the_way.add(piece.clone(), now);
+        }
+        Ok(piece)
     }
 }
 
@@ -65,7 +70,12 @@ impl Handler for Pieces {
         let recorded = serde_json::from_str::<Option<GivenPiece>>(answer.get())
             .map_err(|error| Refusal::new(format!("the named piece does not read: {error}")))
             .and_then(|piece| match piece {
-                Some(piece) => Ok(self.looks.company().piece_reached(piece)?),
+                Some(piece) => {
+                    self.looks.company().piece_reached(&piece)?;
+                    let mut on_the_way = self.on_the_way.lock().whole();
+                    on_the_way.reached(&piece);
+                    Ok(())
+                }
                 None => Ok(()),
             });
         if let Err(error) = recorded {

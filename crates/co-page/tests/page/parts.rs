@@ -317,6 +317,7 @@ fn a_task_whose_plan_cannot_be_read_comes_without_rows() {
         tasks,
         unread,
         unread_in,
+        ..
     } = page.whole();
 
     let [task] = tasks.as_slice() else {
@@ -341,6 +342,7 @@ fn a_task_whose_log_does_not_read_is_named() {
         tasks,
         unread,
         unread_in,
+        ..
     } = page.whole();
 
     assert_eq!((tasks.len(), unread), (1, 1));

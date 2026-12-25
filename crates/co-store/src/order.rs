@@ -410,7 +410,7 @@ impl SetRows {
                 .map(|at| set.remove(at).1)
                 .or_else(|| rest.next().map(|one| &one.key));
             let Some(key) = next else {
-                // Only rows set behind this place are left: they stand in the order of their places.
+                // Only rows set behind this place are left. Of two set past the end, the later is the last.
                 set.sort_by_key(|(place, _)| *place);
                 woven.extend(set.drain(..).map(|(_, key)| key.clone()));
                 break;
@@ -435,6 +435,11 @@ impl Places {
     pub fn of(&self, task: &str, row: &Row) -> usize {
         let place = self.0.get(&format!("{task}/{}", row.id()));
         place.copied().unwrap_or(usize::MAX)
+    }
+
+    /// The place of `key`, counted from 0; none for what is no open row.
+    pub fn place(&self, key: &Subtask) -> Option<usize> {
+        self.0.get(&key.to_string()).copied()
     }
 }
 
@@ -489,12 +494,6 @@ impl Orders {
     /// The orders `tasks` records, a write included.
     pub fn of(tasks: &(impl Tasks + ?Sized)) -> Result<Orders, OrderError> {
         Change::log_text(tasks)?.parse()
-    }
-
-    /// Whether the manager ever said which work of all tasks comes first: by an order of the tasks, or by a row's own place.
-    /// An order of one task's rows says it of that task alone.
-    pub fn stand(&self) -> bool {
-        self.tasks.stands() || self.set.base != Base::default()
     }
 
     /// The open rows of `tasks`, each task with its plan's rows, in the one order they are offered in: the tasks in

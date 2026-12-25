@@ -6,7 +6,7 @@ use co_cli::cmd::awaited::button::{Acts, ButtonArgs, Wanted};
 use co_cli::cmd::awaited::{DetailsArgs, WaitAdd, WaitCommand, WaitDone, WaitList, WaitShow};
 use co_cli::cmd::question::AlikeArgs;
 use co_core::daemon::Unanswered;
-use co_core::details::{Choice, Details, Draft, Say};
+use co_core::details::{Belongs, Choice, Details, Draft, Say};
 use co_core::{Build, Refusal};
 use co_github::MergeMethod;
 use co_messages::awaited::{
@@ -281,7 +281,7 @@ fn an_item_that_may_make_the_owner_ask_back_is_added_with_a_hint() {
         };
         let details = edit
             .details
-            .draft(edit.task)
+            .draft(Some(Belongs::None))
             .over(None, &"yes".parse().expect("an answer"));
         let item = Item {
             details: Some(details.expect("whole details")),
@@ -317,7 +317,7 @@ fn an_item_that_names_nobody_who_waits_is_written_with_a_hint() {
         };
         let details = edit
             .details
-            .draft(edit.task)
+            .draft(Some(Belongs::None))
             .over(None, &"yes".parse().expect("an answer"));
         let item = Item {
             details: Some(details.expect("whole details")),
@@ -353,18 +353,23 @@ fn an_edit_carries_what_was_given_alone() {
         assert!(now.starts_with("on the owner's list now: 4. "), "{now}");
         let edit = daemon.asked::<EditRoute>(0).0;
         assert_eq!((edit.n, &edit.what, &edit.recommend), (4, &None, &None));
-        edit.details
+        (edit.details, edit.row.map(|row| row.to_string()))
     };
     let why = Draft {
         why: Some("The printer left.".to_owned()),
         ..Draft::default()
     };
-    assert_eq!(edited(&["--why", "The printer left."]), why);
+    assert_eq!(edited(&["--why", "The printer left."]), (why, None));
     let free = Draft {
         holds: Some(Vec::new()),
         ..Draft::default()
     };
-    assert_eq!(edited(&["--holds-nothing"]), free);
+    assert_eq!(edited(&["--holds-nothing"]), (free, None));
+    let menu = Draft {
+        task: Some(Belongs::Task("T-0001".parse().expect("a task"))),
+        ..Draft::default()
+    };
+    assert_eq!(edited(&["--task", "T-0001/Menu"]), (menu, Some("Menu".to_owned())));
 }
 
 #[test]

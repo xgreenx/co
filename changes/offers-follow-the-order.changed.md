@@ -1,0 +1,1 @@
+- **A free row's offer says no more that the owner asked for it lately,** and a row that cites a decision of the last 24 hours goes before no other: `co order` alone says what comes first. A card's template `card/take.md` has the one blank `$co`.

@@ -325,6 +325,9 @@ pub struct Edit {
     pub recommend: Option<Say>,
     /// What the owner needs to decide on it.
     pub details: Draft,
+    /// The row of the task it goes to; none where the task stays, for none, and for a task without open rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<RowName>,
     /// What its button does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub button: Option<Act>,

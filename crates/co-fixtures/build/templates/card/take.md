@@ -1,1 +1,1 @@
-Take a free row with `$co take <task> <row>`, first one whose message opens `$recent_ask`, from the last $hours hours. With none, 
+Take a free row with `$co take <task> <row>`, first the one that stands first in `$co order --all`. With none, 

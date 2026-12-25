@@ -2,9 +2,10 @@
 
 mod blockers;
 mod decisions;
+mod lineup;
 mod prs;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
@@ -13,7 +14,7 @@ use co_ledger::Projects;
 use co_ledger::decisions::{Ledger, Moment};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
-use co_store::order::Orders;
+use co_store::order::{Base, Orders, Subtask};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::store::ReadStore;
 use co_store::task::{Place, Step, Take, Task, TaskFile, Tasks as _};
@@ -29,9 +30,11 @@ pub use prs::{Next, OpenPr};
 
 use crate::decisions::Places;
 use crate::features::{FeatureCounts, Specs, Told, Unread};
-use crate::plans::{RowsNow, ids};
+use crate::plans::ids;
 use crate::reader::{Links as _, Reader};
 use crate::written::Written;
+
+use self::lineup::Lineup;
 
 /// What the goal's item in an `intake.md` starts with; the item runs over the lines after it to the next item or heading.
 const GOAL: &str = "- **Goal**:";
@@ -49,12 +52,24 @@ impl Route for TasksRoute {
 /// The open tasks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Standing {
-    /// They, by orbit, those without a place last.
+    /// They, in the order of the board.
     pub tasks: Vec<OpenTask>,
+    /// Which orders their places are of.
+    #[serde(default)]
+    pub bases: Bases,
     /// How many tasks are missing or lack a part, as a file of theirs or the log of the owner's decisions cannot be read.
     pub unread: usize,
     /// Those tasks, the missing ones first.
     pub unread_in: Vec<TaskId>,
+}
+
+/// How many times each order over all tasks was written: a new one names the one it was made from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bases {
+    /// The order of the tasks.
+    pub board: Base,
+    /// The rows set to a place of their own.
+    pub global: Base,
 }
 
 /// An open task. A text the page may not show is none.
@@ -68,6 +83,15 @@ pub struct OpenTask {
     pub goal: Option<Line>,
     /// The step it is at.
     pub step: Step,
+    /// Its place on the board, counted from 1 over every open task, those the page leaves out too.
+    #[serde(default)]
+    pub place: Option<usize>,
+    /// Whether it came after the board's order was written, and so stands behind all it names.
+    #[serde(default)]
+    pub new: bool,
+    /// Which order of its rows their places are of.
+    #[serde(default)]
+    pub base: Base,
     /// How soon it is wanted; none for one without a place.
     pub orbit: Option<Orbit>,
     /// Since when it stands on its orbit.
@@ -115,6 +139,21 @@ pub struct OpenRow {
     pub free_for: Option<Line>,
     /// What it waits for, where its state says so.
     pub on_hold: Option<Line>,
+    /// How the orders name it, `T-0001/Menu`; none for a second open row of the same first word.
+    #[serde(default)]
+    pub key: Option<Subtask>,
+    /// Its place in its task, counted from 1.
+    #[serde(default)]
+    pub place: Option<usize>,
+    /// Whether it came after the order of its task was written.
+    #[serde(default)]
+    pub new: bool,
+    /// Its place among the open rows of all tasks, counted from 1: work is offered in this order.
+    #[serde(default)]
+    pub global: Option<usize>,
+    /// Whether it was set to that place, whatever the place of its task.
+    #[serde(default)]
+    pub set: bool,
     /// How much work it is; none where its plan says not.
     #[serde(default)]
     pub points: Option<Points>,
@@ -245,18 +284,27 @@ impl Serves for OpenTasks {
         let specs = Specs::of(&self.store, shown.iter().map(|head| &head.id), &tasks)
             .inspect_err(|error| tracing::warn!(%error, "co-page: how far the features are is not known"))
             .ok();
-        let now = RowsNow::of(&self.store, &self.staff, &*self.questions)?;
+        let lineup = Lineup::of(&self.store, orders, &tasks, &questions)?;
+        let around = Around {
+            specs: specs.as_ref(),
+            lineup: &lineup,
+            reader: &reader,
+        };
         let read = shown.into_iter().map(|head| {
             let decided = standing.as_ref().map(|(standing, places)| {
                 let own = standing.get(head.id.as_str()).map_or(&[][..], Vec::as_slice);
                 reader.decided(own, places)
             });
-            self.open_task(head, decided, specs.as_ref(), (&reader, &now))
+            self.open_task(head, decided, &around)
         });
         let read: Vec<(OpenTask, bool)> = read.collect();
         let mut unread_in: Vec<TaskId> = missing;
         unread_in.extend(read.iter().filter(|(_, whole)| !whole).map(|(task, _)| task.id.clone()));
         Ok(Standing {
+            bases: Bases {
+                board: lineup.orders.tasks.base,
+                global: lineup.orders.set.base,
+            },
             tasks: read.into_iter().map(|(task, _)| task).collect(),
             unread: unread_in.len(),
             unread_in,
@@ -266,13 +314,8 @@ impl Serves for OpenTasks {
 
 impl OpenTasks {
     /// The task of `head` with what its files say and what was `decided` in it, and whether each of them could be read.
-    fn open_task(
-        &self,
-        head: Head,
-        decided: Option<Vec<Decided>>,
-        specs: Option<&Specs>,
-        (reader, now): (&Reader, &RowsNow),
-    ) -> (OpenTask, bool) {
+    fn open_task(&self, head: Head, decided: Option<Vec<Decided>>, around: &Around<'_>) -> (OpenTask, bool) {
+        let Around { specs, lineup, reader } = *around;
         let text = |file| {
             let text = self.store.text(head.id.as_str(), file);
             text.inspect_err(|error| tracing::warn!(task = %head.id, %error, "co-page: a file of the task is not read"))
@@ -281,11 +324,16 @@ impl OpenTasks {
         let (plan, intake) = (text(TaskFile::Plan), text(TaskFile::Intake));
         let whole = plan.is_some() && intake.is_some() && decided.is_some();
         let written = self.written.lines(&self.store, &head.id);
-        let (rows, filled, points) = reader.rows(&head, &Plan::from(plan.unwrap_or_default().as_str()), &written, now);
+        let (rows, filled, points) =
+            reader.rows(&head, &Plan::from(plan.unwrap_or_default().as_str()), &written, lineup);
+        let spot = lineup.task(&head.id);
         let task = OpenTask {
             title: reader.line(&head.title, &head.repos),
             goal: intake.as_deref().and_then(|intake| reader.goal(&head, intake)),
             step: head.step,
+            place: spot.map(|spot| spot.place),
+            new: spot.is_some_and(|spot| spot.new),
+            base: lineup.base(&head.id),
             orbit: head.place.map(|place| place.orbit),
             placed: head.place.map(|place| place.since),
             paused: head.paused,
@@ -305,6 +353,14 @@ impl OpenTasks {
         };
         (task, whole)
     }
+}
+
+/// What every open task is read with.
+struct Around<'a> {
+    /// None where the features cannot be read.
+    specs: Option<&'a Specs>,
+    lineup: &'a Lineup,
+    reader: &'a Reader,
 }
 
 /// What a task's log says of it, its pull requests and blockers as the page shows them.
@@ -329,7 +385,8 @@ struct Numbered<'r> {
     /// Its id on the page.
     id: &'r str,
     written: Option<At>,
-    state: Stand,
+    /// Its name in the orders; none for a second open row of the same first word.
+    key: Option<Subtask>,
 }
 
 impl Head {
@@ -370,20 +427,22 @@ impl Reader {
         self.line(&unmarked(&paragraph[..end]), &head.repos)
     }
 
-    /// The open rows of `plan`, the plan of the task of `head` with its lines `written`, each where it stands `now`, how
-    /// many of its rows are done, and how much work they are. A row that names what the page never shows is in none.
+    /// The open rows of `plan`, the plan of the task of `head` with its lines `written`, each where it stands in
+    /// `lineup`, how many of its rows are done, and how much work they are. A row that names what the page never shows is in none.
     fn rows(
         &self,
         head: &Head,
         plan: &Plan,
         written: &BTreeMap<String, Timestamp>,
-        now: &RowsNow,
+        lineup: &Lineup,
     ) -> (Vec<OpenRow>, Option<Filled>, Work) {
         let mut open = Vec::new();
+        let mut named = HashSet::new();
         let mut work = Work::default();
         let mut filled = Filled { done: 0, all: 0 };
         let rows = plan.rows();
         for (row, id) in rows.iter().zip(ids(&rows)) {
+            let first = row.unfinished() && !row.id().is_empty() && named.insert(row.id());
             let names = self.screen.names([head.id.as_str(), &row.line], &head.repos);
             if names {
                 continue;
@@ -404,9 +463,13 @@ impl Reader {
                             row,
                             id: &id,
                             written: written.get(&row.line).map(|at| At::from(*at)),
-                            state: now.stand(&head.id, row),
+                            key: first.then(|| Subtask {
+                                task: head.id.clone(),
+                                row: row.id().to_owned(),
+                            }),
                         },
                         head,
+                        lineup,
                     ));
                 }
                 _ => continue,
@@ -416,26 +479,30 @@ impl Reader {
         (open, (filled.all > 0).then_some(filled), work)
     }
 
-    fn row(&self, numbered: &Numbered<'_>, head: &Head) -> OpenRow {
-        let Numbered {
-            row,
-            id,
-            written,
-            state,
-        } = *numbered;
+    fn row(&self, numbered: &Numbered<'_>, head: &Head, lineup: &Lineup) -> OpenRow {
+        let Numbered { row, id, written, key } = numbered;
+        let id = self.line(id, &head.repos);
+        // What the page may not name has no key either.
+        let key = key.as_ref().filter(|_| id.is_some());
+        let spot = key.and_then(|key| lineup.row(key));
         let repos = &head.repos;
         let label = self.label(row, repos);
         OpenRow {
-            id: self.line(id, repos),
+            id,
             label: label.as_ref().and_then(|label| self.line(&label.name, repos)),
             says: label.and_then(|label| self.line(&label.says?, repos)),
             owners: self.owners(row),
             taken: row.taken_in(&head.takes).map(|take| take.at),
-            written,
+            written: *written,
             free_for: row.free_for().and_then(|role| self.line(role, repos)),
             on_hold: row.on_hold().and_then(|state| self.line(&unmarked(state), repos)),
+            place: spot.map(|spot| spot.place),
+            new: spot.is_some_and(|spot| spot.new),
+            global: key.and_then(|key| lineup.global(key)),
+            set: key.is_some_and(|key| lineup.orders.set.holds(key)),
             points: row.points,
-            state,
+            state: lineup.now.stand(&head.id, row),
+            key: key.cloned(),
         }
     }
 }

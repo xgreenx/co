@@ -163,6 +163,10 @@ impl<'w> Thing<'w> {
             | Word::Staff { .. }
             | Word::Assign { .. }
             | Word::Cancel { .. }
+            | Word::PlaceTask { .. }
+            | Word::PlaceRow { .. }
+            | Word::SetRow { .. }
+            | Word::UnsetRow { .. }
             | Word::Stop
             | Word::GoOn
             | Word::Later { .. }

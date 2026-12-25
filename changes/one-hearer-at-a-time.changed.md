@@ -1,0 +1,1 @@
+- A free row that a member just heard of is named to nobody else for ten minutes, also when it is the only free one and several turns end at once.

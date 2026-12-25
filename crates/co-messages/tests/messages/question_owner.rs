@@ -18,7 +18,7 @@ use co_messages::messages::questions::{Asked, Question};
 use co_messages::messages::record::{Awaited, Ending, Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
-use co_messages::question::{Answered, Asking, Reply};
+use co_messages::question::{About, Answered, Asking, Reply};
 use co_messages::send::Sending;
 use co_messages::word::{Company, Form, Said, Word, WordMail, Worded, Words, WorkNotices};
 use co_store::task::{Step, Tasks as _};
@@ -221,6 +221,7 @@ impl Office {
             what: Some(TURNED.to_owned()),
             recommend: None,
             details: Draft::default(),
+            row: None,
             button: None,
             no_button: false,
         };
@@ -536,6 +537,7 @@ fn only_the_choice_that_replaces_a_decision_ends_it() {
             choices: Some(choices),
             ..Draft::default()
         },
+        row: None,
         button: None,
         no_button: false,
     };
@@ -587,7 +589,8 @@ fn a_choice_replaces_only_a_decision_in_force_that_reaches_no_further_than_its_q
 }
 
 /// Breaks: ask a question of a whole task that has open rows, from a member or on the owner's list; refuse it without
-/// the rows it can be asked of, or for a row that is closed; or refuse one of a task without rows.
+/// the rows it can be asked of, or for a row that is closed; or refuse one of a task without rows. Or let an edit put an item on
+/// a whole task, or on a row its question is not about; or leave the row out of what it holds up.
 #[test]
 fn a_question_belongs_to_a_row_of_a_task_that_has_some() {
     let office = Office::new();
@@ -601,27 +604,68 @@ fn a_question_belongs_to_a_row_of_a_task_that_has_some() {
     };
     let whole = task.to_string();
     let before = asks(&whole).expect("a task without rows");
-    office.kitchen.plans();
-
+    let puts = |add: &Add| Desk::ask::<AddRoute, _>(office.kitchen.questioning.clone(), MANAGER, add);
+    let moves = |n: u32, to: &str| {
+        let About { task, row } = to.parse().expect("a task or its row");
+        let edit = Edit {
+            n,
+            what: None,
+            recommend: None,
+            details: Draft {
+                task: Some(Belongs::Task(task)),
+                ..Draft::default()
+            },
+            row,
+            button: None,
+            no_button: false,
+        };
+        Desk::ask::<EditRoute, _>(office.kitchen.questioning.clone(), MANAGER, &edit)
+    };
+    let own = office.kitchen.question();
     let add = Add {
         what: "Choose a colour".to_owned(),
         recommend: "no".parse().expect("an answer"),
         link: None,
         details: Draft {
             task: Some(Belongs::Task(task.clone())),
+            why: Some(own.why),
+            act: Some(vec!["Look at the wall.".to_owned()]),
+            because: own.because,
+            choices: Some(own.choices),
+            takes: Some("a minute".to_owned()),
             ..beside()
         },
         row: None,
         button: None,
         unlike: Vec::new(),
     };
-    let listed = Desk::ask::<AddRoute, _>(office.kitchen.questioning.clone(), MANAGER, &add);
-    for refused in [asks(&whole).map(|_| ()), listed.map(|_| ())] {
+    let older = puts(&add).expect("an item of a task without rows").n;
+    let mut loose = add.clone();
+    loose.what = "Order the printer".to_owned();
+    loose.details.task = Some(Belongs::None);
+    let loose = puts(&loose).expect("an item of no task").n;
+    office.kitchen.plans();
+
+    let refused = [
+        asks(&whole).map(|_| ()),
+        puts(&add).map(|_| ()),
+        moves(loose, &whole).map(|_| ()),
+    ];
+    for refused in refused {
         let why = refused.expect_err("a whole task");
         let named = [format!("`{task}/Menu`"), format!("`{task}/Till`")].map(|row| why.contains(&row));
         assert_eq!((named, why.contains("Oven")), ([true, true], false), "{why}");
     }
     asks(&format!("{task}/Till")).expect("a row's question");
+    moves(older, &whole).expect("it stays where it stood");
+    let strays = moves(older, &format!("{task}/Till")).expect_err("its question is the whole task's");
+    assert!(strays.contains("another subtask"), "{strays}");
+    let moved = moves(loose, &format!("{task}/Till")).expect("a row's item").details;
+    let till = Hold::Row {
+        task: task.clone(),
+        row: "Till".to_owned(),
+    };
+    assert!(moved.expect("its details").holds.contains(&till));
     office
         .kitchen
         .act(LEAD, before, answer("Yes."))
@@ -1161,6 +1205,7 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
                 task,
                 ..Draft::default()
             },
+            row: None,
             button,
             no_button: false,
         };
@@ -1179,6 +1224,7 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
             holds: Some(vec!["dry-peer".parse().expect("a member")]),
             ..Draft::default()
         },
+        row: None,
         button: None,
         no_button: false,
     };
@@ -1352,21 +1398,18 @@ fn an_answer_to_an_item_that_left_the_list_meanwhile_says_so() {
     assert_eq!(office.kitchen.unread(PEER), []);
 }
 
-/// Breaks: add it beside the open one; let an item that the asker named hide another; compare the task alone; take two
-/// pull requests for one.
+/// Breaks: add it beside the open one; let an item that the asker named hide another; take another question of the task
+/// for a like one; take two pull requests for one.
 #[test]
 fn what_the_owners_list_asks_already_is_shown_and_not_added() {
     let office = Office::new();
     let (id, first) = office.with_the_owner();
     let again = Asking {
-        what: "May the oven be cleaned?".to_owned(),
+        what: "Does the menu go live on Monday?".to_owned(),
         owner: Some(Box::new(beside())),
         ..office.kitchen.question()
     };
-    let refused = office
-        .kitchen
-        .ask(MANAGER, &again)
-        .expect_err("one of the task is open");
+    let refused = office.kitchen.ask(MANAGER, &again).expect_err("one like it is open");
     let shown = format!("\n{}. Does the menu go live? ({}, since ", first.n, office.kitchen.task);
     assert!(refused.contains(&shown), "{refused}");
     assert!(
@@ -1375,6 +1418,15 @@ fn what_the_owners_list_asks_already_is_shown_and_not_added() {
     );
     assert_eq!((office.items().len(), office.kitchen.open()), (1, vec![id]));
 
+    let oven = Asking {
+        what: "May the oven be cleaned?".to_owned(),
+        ..again.clone()
+    };
+    office
+        .kitchen
+        .ask(MANAGER, &oven)
+        .expect("another question of the task");
+
     let other = Asking {
         unlike: vec![first.n],
         ..again
@@ -1382,7 +1434,10 @@ fn what_the_owners_list_asks_already_is_shown_and_not_added() {
     let second = office.kitchen.ask(MANAGER, &other).expect("another question").item;
     let second = second.expect("its item");
     let refused = office.kitchen.ask(MANAGER, &other).expect_err("the second is open too");
-    assert!(refused.contains(&format!("\n{second}. May the oven")), "{refused}");
+    assert!(
+        refused.contains(&format!("\n{second}. Does the menu go live on Monday?")),
+        "{refused}"
+    );
     assert!(!refused.contains("Does the menu go live?"), "{refused}");
     let third = office
         .kitchen

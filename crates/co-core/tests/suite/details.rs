@@ -1,6 +1,6 @@
 //! What an item that waits for the owner says of itself: read from a command's options, and whole or refused.
 
-use co_core::details::{Choice, ChoiceError, Details, Draft, DraftError, Hint, His, Hold, Say};
+use co_core::details::{Belongs, Choice, ChoiceError, Details, Draft, DraftError, Hint, His, Hold, Say};
 use co_core::{DecisionId, LONGEST_TEXT};
 
 /// The answer `text`.
@@ -12,7 +12,7 @@ fn say(text: &str) -> Say {
 fn draft(choices: &[&str]) -> Draft {
     let choices = choices.iter().map(|choice| choice.parse().expect("a choice"));
     Draft {
-        task: Some("T-0001".parse().expect("a task")),
+        task: Some(Belongs::Task("T-0001".parse().expect("a task"))),
         step: Some("Drawn.".to_owned()),
         why: Some("The printer waits.".to_owned()),
         act: Some(vec!["Press it.".to_owned()]),
@@ -174,7 +174,7 @@ fn details_whose_reason_this_co_does_not_know_are_read_without_it() {
 #[test]
 fn an_item_of_no_task_says_so() {
     let mut whole = draft(&["yes: it goes live", "no: it waits"]);
-    whole.task = Some("none".parse().expect("no task"));
+    whole.task = Some(Belongs::None);
     let details = whole.clone().over(None, &say("yes")).expect("whole details");
     assert_eq!(details.task, None);
     assert!(!serde_json::to_string(&details).expect("JSON").contains("task"));

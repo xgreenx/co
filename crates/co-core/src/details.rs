@@ -356,17 +356,6 @@ pub enum Belongs {
     None,
 }
 
-impl FromStr for Belongs {
-    type Err = <TaskId as FromStr>::Err;
-
-    fn from_str(text: &str) -> Result<Belongs, Self::Err> {
-        match text {
-            "none" => Ok(Belongs::None),
-            id => id.parse().map(Belongs::Task),
-        }
-    }
-}
-
 impl From<Belongs> for Option<TaskId> {
     fn from(belongs: Belongs) -> Option<TaskId> {
         match belongs {
