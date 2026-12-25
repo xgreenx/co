@@ -4,6 +4,7 @@
 use std::convert::Infallible;
 use std::slice;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER;
@@ -1261,17 +1262,25 @@ fn an_event_has_the_thread_look_again() {
     let standings = Arc::new(OpenRequests::of(room.clone()));
     let github = Arc::new(github(ci(HEAD, RollupState::Success, &[])));
     let reading = github.clone();
+    let looks_begun = Arc::new(AtomicUsize::new(0));
+    let begun = looks_begun.clone();
     let looks = RequestSources {
         store: Arc::clone(desk.folder.shared().reading()),
         merge: desk.config.approvals.merge.clone(),
         github: github.clone(),
         carry: Arc::new(KeptCarry::new(github, Known::new(cache.path()), Carry::monotonic())),
-        checks: Box::new(move |prs| reading.checks(prs)),
+        checks: Box::new(move |prs| {
+            begun.fetch_add(1, Ordering::SeqCst);
+            reading.checks(prs)
+        }),
     };
     Arc::clone(&standings).follow(looks).expect("a thread");
-    let looked = |times: u64| {
+    // Listing the files counts as told anew, so the looks are counted where each reads the checks.
+    let looked = |times: usize| {
         let deadline = Instant::now() + Duration::from_secs(20);
-        room.wait(deadline, |_| (standings.looked() >= times).then_some(()))
+        room.wait(deadline, |_| {
+            (looks_begun.load(Ordering::SeqCst) >= times).then_some(())
+        })
     };
     assert_eq!(looked(1), Some(()));
     standings.hear(&event(Kind::PullRequest));
