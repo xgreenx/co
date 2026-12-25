@@ -414,7 +414,7 @@ fn a_seat_that_nobody_can_fill_is_the_leads_once() {
 }
 
 /// Breaks: count a call whose reader closed it without a verdict, and the seat waits for good; or call again at once,
-/// and who said "taken" is rung while they read.
+/// and who said "taken" is rung while they read; or give it to a member at rest at a push, and two read one seat.
 #[test]
 fn a_call_closed_without_a_verdict_goes_out_again_at_a_push_or_after_an_hour() {
     let closed = || {
@@ -426,6 +426,8 @@ fn a_call_closed_without_a_verdict_goes_out_again_at_a_push_or_after_an_hour() {
         seats
     };
     let mut seats = closed();
+    seats.is(FIRST, "developer", Presence::Working);
+    seats.second("dry-second", Presence::Idle);
     seats.github(Told { sha: NEXT, ..READY });
     assert_eq!(seats.called(), [FIRST]);
 

@@ -1,7 +1,7 @@
 //! The reviewers' calls: once a linked request is no draft, each seat its route names gets one open ask with the link,
 //! for one member of it. A push before the verdict leaves the ask where it is; one after it calls the same member again
-//! at once, whatever the checks say. The ask ends with the verdict, and the watcher takes it back once the request merges,
-//! closes, turns draft or is held.
+//! at once, whatever the checks say. The ask ends with the verdict, and the watcher takes it back once the request
+//! merges, closes, turns draft or is held.
 
 mod board;
 
@@ -114,6 +114,18 @@ struct Call {
     closed: Option<At>,
 }
 
+impl Call {
+    /// Until when its reader may read on, though its ask is closed since `closed`.
+    fn until(closed: At) -> Timestamp {
+        Timestamp::from(closed) + EVERY
+    }
+
+    /// Whether its reader may still read at `now`.
+    fn read_on(&self, now: Timestamp) -> bool {
+        !self.nobody && self.closed.is_none_or(|closed| now < Call::until(closed))
+    }
+}
+
 /// Why a pass told nothing.
 #[derive(Debug, Error)]
 pub enum CallsError {
@@ -214,6 +226,17 @@ struct Round<'a> {
     rows: &'a [StaffRow],
     /// The sessions that work on it beside its author.
     helpers: BTreeSet<String>,
+}
+
+/// What decides whom a seat is called for.
+struct Choice<'a> {
+    vacant: &'a Vacant,
+    /// Whom its last call asked, where they may still read.
+    reads: Option<&'a str>,
+    /// Who holds another seat of the request.
+    busy: BTreeSet<String>,
+    /// Who got a call in this pass.
+    given: &'a BTreeSet<String>,
 }
 
 /// Whom a seat is called for.
@@ -461,7 +484,13 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     /// Whom `vacant` is called for: the lead for its own seat; who judged the request in that seat before; else the
     /// least loaded member at rest, and with nobody at rest the least loaded one. `busy` hold another seat of the
     /// request, and `given` were called in this pass.
-    fn reader(&self, round: &Round<'_>, vacant: &Vacant, busy: &BTreeSet<String>, given: &BTreeSet<String>) -> Reader {
+    fn reader(&self, round: &Round<'_>, choice: &Choice<'_>) -> Reader {
+        let Choice {
+            vacant,
+            reads,
+            busy,
+            given,
+        } = choice;
         let reader = |to: &str, nobody: bool| Reader {
             to: to.to_owned(),
             nobody,
@@ -477,10 +506,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .filter(|session| !busy.contains(*session))
             .filter(|session| round.state(session).is_some_and(|state| state != Presence::Off))
             .collect();
-        if let Some((before, _)) = vacant
-            .last
-            .as_ref()
-            .filter(|(before, _)| able.contains(&before.as_str()))
+        let judged = vacant.last.as_ref().map(|(before, _)| before.as_str());
+        if let Some(before) = [*reads, judged]
+            .into_iter()
+            .flatten()
+            .find(|before| able.contains(before))
         {
             return reader(before, false);
         }
@@ -546,7 +576,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             return None;
         }
         let closed = call.closed.unwrap_or_else(|| now.into());
-        let until = Timestamp::from(closed) + EVERY;
+        let until = Call::until(closed);
         (now < until).then(|| {
             self.wake(until);
             Call {
@@ -625,10 +655,15 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             let mut out: Vec<Call> = Vec::new();
             let mut seen = Vec::new();
             for seat in seats {
-                let busy = out.iter().map(|call| call.to.clone()).collect();
-                let reader = self.reader(&round, seat, &busy, &given);
                 let mut last = before.iter().filter(|call| call.group == seat.group);
                 let last = last.find(|call| !seat.ended(call));
+                let choice = Choice {
+                    vacant: seat,
+                    reads: last.filter(|call| call.read_on(now)).map(|call| call.to.as_str()),
+                    busy: out.iter().map(|call| call.to.clone()).collect(),
+                    given: &given,
+                };
+                let reader = self.reader(&round, &choice);
                 // An ask that moved to another member keeps its words, and its call goes with it.
                 let call = self.asked(&round, seat, last).or_else(|| match last? {
                     // The word that nobody can fill the seat stays until somebody can.
