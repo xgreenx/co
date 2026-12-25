@@ -43,8 +43,7 @@ pub trait StoredAs: Sized {
     /// The type a browser is told.
     fn content_type(self) -> &'static str;
 
-    /// Whether a browser shows it under a policy that lets it do nothing; any other is only saved. Chrome opens no PDF
-    /// there.
+    /// Whether a browser shows it under a policy that lets it do nothing; any other is only saved.
     fn shows(self) -> bool;
 
     /// The kind whose files begin as `head` does.
@@ -87,7 +86,7 @@ impl StoredAs for FileKind {
     }
 
     fn shows(self) -> bool {
-        !matches!(self, FileKind::Pdf | FileKind::Other)
+        self != FileKind::Other
     }
 
     fn begun(head: &[u8]) -> Option<FileKind> {
