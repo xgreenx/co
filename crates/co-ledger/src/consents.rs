@@ -111,7 +111,7 @@ impl Consent {
     }
 
     /// The lines `file` holds now and did not before: no comment, no line that only opens or closes a list, and none
-    /// that moved.
+    /// that moved. A file too large for GitHub to give its patch gives none.
     fn added(file: &FileDiff) -> Vec<String> {
         let patch = file.patch.as_deref().unwrap_or_default();
         let lines = |sign: char| {
