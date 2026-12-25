@@ -1,13 +1,13 @@
 //! The files a browser loads, and which of them it gets before it is signed in.
 
 use std::collections::{BTreeMap, HashSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use co_core::IfThere as _;
+use co_core::{IfThere as _, Sha};
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
@@ -18,6 +18,8 @@ use crate::server::OWN;
 const LIST: &str = "page.json";
 /// What the link to a program's page adds to the program's name.
 const BESIDE: &str = ".web";
+/// What the name of a commit's page begins with, before the commit.
+const NAMED: &str = "web-";
 /// Where a page keeps the samples of the answers it was built for, which no browser gets.
 const SAMPLES: &str = "answers/";
 /// The most bytes that the files of a page have together.
@@ -116,6 +118,8 @@ pub struct WebPage {
     owner: Arc<File>,
     stranger: Arc<File>,
     open: HashSet<String>,
+    /// The commit it is of; none for a folder that no commit names.
+    commit: Option<Sha>,
     /// The sum of all its files, each with its path.
     sum: String,
 }
@@ -139,12 +143,29 @@ impl WebPage {
         name.into()
     }
 
+    /// The name of the folder that holds the page of `commit`.
+    pub fn folder(commit: &Sha) -> String {
+        format!("{NAMED}{commit}")
+    }
+
+    /// The commit whose page a folder called `name` holds; none for any other name.
+    pub fn named(name: &OsStr) -> Option<Sha> {
+        name.to_str()?.strip_prefix(NAMED)?.parse().ok()
+    }
+
+    /// The commit it is of; none for a folder that no commit names.
+    pub(crate) fn commit(&self) -> Option<&Sha> {
+        self.commit.as_ref()
+    }
+
     /// The page in `folder`, read whole.
     pub fn read(folder: &Path) -> Result<WebPage, WebPageError> {
         let unread = |path: &Path| {
             let path = path.to_owned();
             |error| WebPageError::Unread { path, error }
         };
+        // The folder itself, so that its name and its files are of one page while a link to it turns.
+        let folder = &fs::canonicalize(folder).map_err(unread(folder))?;
         let list = folder.join(LIST);
         let list = serde_json::from_slice(&fs::read(&list).map_err(unread(&list))?)?;
         let mut files = BTreeMap::new();
@@ -174,7 +195,8 @@ impl WebPage {
                 }
             }
         }
-        WebPage::of(files, list)
+        let commit = folder.file_name().and_then(WebPage::named);
+        WebPage::of(files, list, commit)
     }
 
     /// The kind of the file at `path`; none for one that no browser loads.
@@ -190,7 +212,7 @@ impl WebPage {
         }
     }
 
-    fn of(files: BTreeMap<String, File>, list: List) -> Result<WebPage, WebPageError> {
+    fn of(files: BTreeMap<String, File>, list: List, commit: Option<Sha>) -> Result<WebPage, WebPageError> {
         if list.version != VERSION {
             return Err(WebPageError::Version(list.version));
         }
@@ -220,6 +242,7 @@ impl WebPage {
             owner,
             stranger,
             open: list.open.into_iter().collect(),
+            commit,
             sum,
         })
     }
