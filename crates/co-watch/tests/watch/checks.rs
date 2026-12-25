@@ -383,6 +383,27 @@ fn docker_s_disk_over_its_bar_is_told_once_until_it_was_under_it() {
     assert!(told[6][0].contains("By this count 0.0 GB are left"), "{told:?}");
 }
 
+/// Break: write a run without a bar passed as anything else than its time, and an older record no longer reads.
+#[test]
+fn a_record_of_times_alone_reads_and_writes_back_as_it_was() {
+    let record = format!("{{\"docker-disk\":\"{NOON}\"}}");
+    let mut told: ChecksTold = serde_json::from_str(&record).expect("the record");
+    let docker = Docker::keeping("45GB");
+    let checkout = Checkout::new();
+    let checks = checkout.load(DISK).expect("the check");
+    let mut duty = Checks::new(checks, checkout.root().to_owned(), docker, Env::current());
+    assert!(
+        duty.pass(&mut told, at("2026-12-08T12:09:00Z"))
+            .expect("a pass")
+            .is_empty()
+    );
+    assert_eq!(serde_json::to_string(&told).expect("a record"), record);
+    assert_eq!(
+        duty.pass(&mut told, at("2026-12-08T12:10:00Z")).expect("a pass").len(),
+        1
+    );
+}
+
 /// Break: take every failed look for Docker being off, and a check that no longer reads the disk is never noticed.
 #[test]
 fn a_docker_that_answers_but_not_what_it_keeps_is_a_failed_check() {
