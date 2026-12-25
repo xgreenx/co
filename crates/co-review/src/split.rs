@@ -188,33 +188,26 @@ impl<'r> Order<'r> {
     }
 
     /// Each file that two rows of `task` own which can run at the same time, with all such rows. Where one names a glob
-    /// that holds the other's path, the file is that path.
+    /// that holds the other's path, the file is that path. The same path in two repositories is two files, and only a
+    /// task of one repository leaves its name out.
     fn shared(&self, task: &Task) -> BTreeMap<String, Vec<String>> {
-        let files = |row: &Row| {
-            let repos = row.repos_in(&task.repos);
-            let paths: BTreeSet<String> = row.paths().into_iter().collect();
-            // A files cell names its repository too, which reads as a path: `owner/name: src/a.rs`.
-            let repo = |path: &String| repos.contains(path) || row.files.contains(&format!("{path}: "));
-            let paths = paths.into_iter().filter(|path| !repo(path));
-            paths.map(|path| (Globs::new(vec![path.clone()]).ok(), path)).collect()
-        };
-        let files: Vec<Vec<(Option<Globs>, String)>> = self.rows.iter().map(files).collect();
-        let holds = |glob: &Option<Globs>, path: &str| glob.as_ref().is_some_and(|glob| glob.holds(path));
-        let mut shared: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+        let files: Vec<Vec<Owned>> = self.rows.iter().map(|row| Owned::of(row, task)).collect();
+        let several = task.repos.len() > 1;
+        let mut shared: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
         for (one, first) in files.iter().enumerate() {
             for (other, second) in files.iter().enumerate().skip(one + 1) {
                 if !self.at_once(one, other) {
                     continue;
                 }
-                for (glob, path) in first {
-                    for (wide, name) in second {
-                        let file = match path == name || holds(wide, path) {
-                            true => path,
-                            false if holds(glob, name) => name,
-                            false => continue,
-                        };
-                        shared.entry(file).or_default().extend([one, other]);
-                    }
+                let pairs = first
+                    .iter()
+                    .flat_map(|file| second.iter().map(move |other| (file, other)));
+                for (repo, path) in pairs.filter_map(|(file, other)| file.shared_with(other)) {
+                    let file = match repo.filter(|_| several) {
+                        Some(repo) => format!("{repo}: {path}"),
+                        None => path.to_owned(),
+                    };
+                    shared.entry(file).or_default().extend([one, other]);
                 }
             }
         }
@@ -224,10 +217,46 @@ impl<'r> Order<'r> {
                 .map(|place| self.rows[place].id().to_owned())
                 .collect()
         };
-        shared
-            .into_iter()
-            .map(|(file, places)| (file.to_owned(), ids(places)))
-            .collect()
+        shared.into_iter().map(|(file, places)| (file, ids(places))).collect()
+    }
+}
+
+/// A path or a glob that a row owns.
+struct Owned {
+    /// The name of its repository; none where the plan doesn't say.
+    repo: Option<String>,
+    path: String,
+    /// The path as a glob, where it reads as one.
+    glob: Option<Globs>,
+}
+
+impl Owned {
+    /// Those of `row`, a row of `task`.
+    fn of(row: &Row, task: &Task) -> Vec<Owned> {
+        let paths: BTreeSet<_> = row.paths_in(&task.repos).into_iter().collect();
+        let owned = paths.into_iter().map(|(repo, path)| Owned {
+            glob: Globs::new(vec![path.clone()]).ok(),
+            repo,
+            path,
+        });
+        owned.collect()
+    }
+
+    fn holds(&self, path: &str) -> bool {
+        self.path == path || self.glob.as_ref().is_some_and(|glob| glob.holds(path))
+    }
+
+    /// The file that this and `other` both name, with its repository where one of them says it.
+    fn shared_with<'a>(&'a self, other: &'a Owned) -> Option<(Option<&'a str>, &'a str)> {
+        let (here, there) = (self.repo.as_deref(), other.repo.as_deref());
+        if here.is_some() && there.is_some() && here != there {
+            return None;
+        }
+        let path = match other.holds(&self.path) {
+            true => &self.path,
+            false => Some(&other.path).filter(|path| self.holds(path))?,
+        };
+        Some((here.or(there), path))
     }
 }
 

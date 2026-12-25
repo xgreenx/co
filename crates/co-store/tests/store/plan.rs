@@ -167,6 +167,26 @@ fn a_files_cell_names_a_repository_whole_in_any_case() {
     );
 }
 
+/// Breaks: give each path to the first repository; take a file before a colon for a repository; or name one for a path
+/// whose cell leaves it open.
+#[test]
+fn each_path_stands_in_the_repository_named_before_it() {
+    let two = ["acme/ai-site".to_owned(), "acme/bakery".to_owned()];
+    let paths = |repos: &[String], files: &str| {
+        let paths = owned("dev-1", files).paths_in(repos);
+        let paths = paths
+            .into_iter()
+            .map(|(repo, path)| format!("{} {path}", repo.unwrap_or_default()));
+        paths.collect::<Vec<_>>().join(", ")
+    };
+    let cell = "`a.rs`; AI-Site: `b.rs`, `docs/c.md`: its head; acme/bakery: `d.rs`; other/shop: `src/**`";
+    assert_eq!(
+        paths(&two, cell),
+        " a.rs, ai-site b.rs, ai-site docs/c.md, bakery d.rs, shop src/**"
+    );
+    assert_eq!(paths(&two[..1], "`a.rs`; bakery: `b.rs`"), "ai-site a.rs, ai-site b.rs");
+}
+
 /// Break: match a branch inside a longer one.
 #[test]
 fn a_row_names_a_branch_whole() {

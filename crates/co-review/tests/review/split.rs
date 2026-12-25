@@ -76,17 +76,25 @@ fn a_ring_is_named_and_an_unknown_name_adds_nothing() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name rows that wait for each other over a third one; compare the names alone, and the glob holds nothing; or
-/// take the repository's name for a file.
+/// Breaks: name rows that wait for each other over a third one; compare the names alone, and the glob holds nothing;
+/// take the repository's name for a file; or compare paths without their repository.
 #[test]
 fn a_file_is_shared_by_rows_that_can_run_at_the_same_time() -> Outcome {
-    let glob = format!("{REPO} `src/m*.rs`");
+    let here = |files: &str| format!("{REPO}: {files}");
+    let [mix, rest, knead, menu] = [
+        "`src/bowl.rs`, `src/menu.rs`",
+        "`src/rest.rs`",
+        "`src/bowl.rs`",
+        "`src/m*.rs`",
+    ]
+    .map(here);
     let split = Desk::staffed()?.split(&[
-        ("Mix", FREE, "1", "acme/widget: `src/bowl.rs`, `src/menu.rs`", "any"),
-        ("Rest", FREE, "1", "acme/widget: `src/rest.rs`", "Mix"),
-        ("Knead", FREE, "1", "acme/widget: `src/bowl.rs`", "Rest"),
-        ("Menu", FREE, "1", &glob, "any"),
+        ("Mix", FREE, "1", &mix, "any"),
+        ("Rest", FREE, "1", &rest, "Mix"),
+        ("Knead", FREE, "1", &knead, "Rest"),
+        ("Menu", FREE, "1", &menu, "any"),
         ("Label", FREE, "1", REPO, "any"),
+        ("Page", FREE, "1", "acme/widget: `src/menu.rs`, `src/bowl.rs`", "any"),
     ])?;
     let shared: Vec<(&str, Vec<&str>)> = split
         .shared
