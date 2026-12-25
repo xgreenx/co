@@ -9,6 +9,7 @@ use std::fmt;
 use serde::Deserialize;
 use thiserror::Error;
 
+use super::Group;
 use super::approvals::{Gate, GateName, GateRow};
 use crate::company::OWNER_WORD;
 use crate::globs::Globs;
@@ -187,6 +188,22 @@ impl TryFrom<TestedRow> for TestedRule {
     }
 }
 
+/// A file whose line `key = "<commit>"` may move to another commit on fewer reviews than the file's other lines take.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PinnedLine {
+    /// The repository that holds the file.
+    pub repo: Repo,
+    /// The file.
+    pub path: String,
+    /// The line's key.
+    pub key: String,
+    /// The repository whose commit the line names.
+    pub of: Repo,
+    /// The roles of which one must approve a move of the line, in place of every other review.
+    pub requires: Group,
+}
+
 /// How each repository merges (`[gate.merge]`).
 #[derive(Clone, Debug, Deserialize)]
 pub struct MergeTable {
@@ -199,6 +216,9 @@ pub struct MergeTable {
     /// The tasks of a repo whose pull requests merge on their author's own approve.
     #[serde(default)]
     own_checks: BTreeMap<Repo, Vec<String>>,
+    /// The lines that name a commit of another repository.
+    #[serde(default)]
+    pub pins: Vec<PinnedLine>,
     /// What merges by itself; none for nothing.
     #[serde(default, rename = "self")]
     by_itself: Option<SelfMerges>,
