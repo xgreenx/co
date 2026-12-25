@@ -1148,13 +1148,15 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
     Ok(())
 }
 
-/// A fault that main has stops no merge and is told; one the merge adds stops it, but for a merge by the owner's yes,
-/// which tells it. Breaks: refuse every fault of the merge; or refuse by the owner's yes too.
+/// A fault that main has stops no merge and is told, wherever its file is laid; one the merge adds stops it, but for a
+/// merge by the owner's yes, which tells it. Breaks: refuse every fault of the merge; compare faults with the folder
+/// they name; or refuse by the owner's yes too.
 #[test]
 fn a_fault_of_main_stops_no_merge() -> Outcome {
     let origin = Origin::open()?;
     let brief = "build/templates/brief/developer.md";
     origin.commit("main", brief, STALE.0)?;
+    origin.commit("main", "build/company.toml", "= a line toml doesn't read\n")?;
     let clean = origin.commit("main~0", "docs/org.md", "A line.\n")?;
     let told = origin
         .lets(COMPANY, &clean, false)?
