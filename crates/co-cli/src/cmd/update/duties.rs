@@ -14,8 +14,8 @@ use std::time::{Duration, SystemTime};
 use co_core::company::Settings;
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
 use co_core::{
-    At, Command, CommandRunner as _, DEVELOPER, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, Sha, System,
-    TEAM_LEAD, WATCHER,
+    At, Clock as _, Command, CommandRunner as _, DEVELOPER, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, Sha,
+    System, SystemClock, TEAM_LEAD, WATCHER,
 };
 use co_messages::messages::record::{MessageId, Record, Sent};
 use co_store::log::LogRow as _;
@@ -60,14 +60,14 @@ const LOG: &str = "events.jsonl";
 /// The home of the copy's processes in its folder, and the store in that home.
 const HOME: &str = "h";
 const STORE: &str = "store";
-/// What runs a program in a sandbox, and the one a rehearsal runs in.
+/// What runs a program in a sandbox.
 const SANDBOX: &str = "/usr/bin/sandbox-exec";
+/// The sandbox of a rehearsal.
 pub const PROFILE: &str = include_str!("duties/sandbox.sb");
 /// The log of its daemon, in its folder.
 const DAEMON_LOG: &str = "daemon.log";
-/// How often a call is tried until the daemon has read the messages, and the time between two tries.
+/// How often a call is tried until a daemon answers it.
 const TRIES: usize = 20;
-const TRY_AGAIN: Duration = Duration::from_secs(5);
 
 /// How long each part of a rehearsal lasts. Nothing tells that no message comes: the time has to pass.
 #[derive(Clone, Copy, Debug)]
@@ -78,6 +78,8 @@ pub struct Pace {
     pub rests: Duration,
     /// The rest, until an ask that nobody begins is told of.
     pub tells: Duration,
+    /// The time between two tries to reach a daemon.
+    pub again: Duration,
 }
 
 /// An ask that nobody begins is told of after ten minutes.
@@ -85,6 +87,7 @@ pub const PACE: Pace = Pace {
     begins: Duration::from_secs(60),
     rests: Duration::from_secs(8 * 60),
     tells: Duration::from_secs(3 * 60 + 30),
+    again: Duration::from_secs(5),
 };
 
 /// The most messages of a rehearsal's watcher: a first pass over the copy tells what every later day would too.
@@ -221,7 +224,7 @@ impl Company<'_> {
             commit,
             faults,
         };
-        let told = match lead.tell(&rehearsed) {
+        let told = match self.told(&rehearsed, lead) {
             Ok(()) => String::new(),
             Err(e) => format!("no team lead was told: {e}\n"),
         };
@@ -229,6 +232,17 @@ impl Company<'_> {
             "{rehearsed}\n{why}{told}its folder stays for a week: {}",
             folder.display()
         )))
+    }
+
+    /// Tells a team lead of `rehearsed`, again where that fails: the daemon may be starting anew, as the version goes live.
+    fn told(&self, rehearsed: &Rehearsed, lead: &dyn TellLead) -> Result<(), Refusal> {
+        for _ in 1..TRIES {
+            if lead.tell(rehearsed).is_ok() {
+                return Ok(());
+            }
+            SystemClock.sleep(self.pace.again);
+        }
+        lead.tell(rehearsed)
     }
 }
 
@@ -428,7 +442,7 @@ impl Copy {
         let name = "co daemon --rehearse".to_owned();
         let mut daemon = Running::start(name, daemon, &self.folder.join(DAEMON_LOG), &self.unwound)?;
         daemon.until(&["co daemon: serving on "])?;
-        let asked = self.asked(&mut daemon)?;
+        let asked = self.asked(&mut daemon, pace.again)?;
         daemon.runs(pace.begins)?;
         let began = Worked::of(&daemon)?;
         daemon.runs(pace.rests)?;
@@ -447,7 +461,7 @@ impl Copy {
     }
 
     /// The ask of the first team lead to the first developer, once the daemon has read the messages.
-    fn asked(&self, daemon: &mut Running<'_>) -> Result<MessageId, Refusal> {
+    fn asked(&self, daemon: &mut Running<'_>, again: Duration) -> Result<MessageId, Refusal> {
         let roster = Roster::of(&ReadStore::folder(self.store()))?;
         let first = |role: &str| {
             let member = roster.members().iter().find(|member| member.role == role);
@@ -458,7 +472,7 @@ impl Copy {
             if self.call(&lead.session, &["msg", "inbox"], "")?.succeeded() {
                 break;
             }
-            daemon.runs(TRY_AGAIN)?;
+            daemon.runs(again)?;
         }
         let send = ["msg", "send", &developer.session, "--body-file", "-"];
         let done = self.call(&lead.session, &send, "The rehearsal asks: is anybody there?\n")?;

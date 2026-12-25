@@ -674,7 +674,7 @@ impl<'d> Routes<'d> {
                 identify.clone(),
             )),
             Arc::new(Served::<awaited::DoneRoute, _>::of(sending.clone(), identify.clone())),
-            Arc::new(Served::<awaited::ListRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<awaited::ListRoute, _>::of(sending, identify.clone())),
             Arc::new(Served::<awaited::BlockersRoute, _>::of(
                 following.clone(),
                 identify.clone(),

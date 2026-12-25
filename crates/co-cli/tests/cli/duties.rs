@@ -109,7 +109,7 @@ fn the_folder_of_a_failed_rehearsal_goes_after_a_week() {
 /// macOS alone has the sandbox, and names a daemon's callers.
 #[cfg(target_os = "macos")]
 mod sandboxed {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::fs;
     use std::net::TcpListener;
     use std::path::{Path, PathBuf};
@@ -165,13 +165,19 @@ mod sandboxed {
         assert_eq!((connected, signalled, started), (false, false, false));
     }
 
-    /// The team lead of the test.
+    /// The team lead of the test, whom the first call does not reach.
     #[derive(Default)]
-    struct Lead(RefCell<Vec<Rehearsed>>);
+    struct Lead {
+        called: Cell<bool>,
+        told: RefCell<Vec<Rehearsed>>,
+    }
 
     impl TellLead for Lead {
         fn tell(&self, rehearsed: &Rehearsed) -> Result<(), Refusal> {
-            self.0.borrow_mut().push(rehearsed.clone());
+            if !self.called.replace(true) {
+                return Err(Refusal::new("the daemon starts anew"));
+            }
+            self.told.borrow_mut().push(rehearsed.clone());
             Ok(())
         }
     }
@@ -191,7 +197,7 @@ mod sandboxed {
 
     /// The daemon of this build serves the copy in the sandbox and takes the ask. Ten minutes are not over, so nobody was
     /// told of it, which the lead hears; the owner's hold stands in the store, and ends in the copy. Breaks: copy the
-    /// whole folder; copy links; leave the hold; tell nobody.
+    /// whole folder; copy links; leave the hold; tell nobody; call the lead once.
     #[test]
     fn a_rehearsal_serves_a_copy_and_tells_a_lead_what_it_found() {
         let company = Renamed::open().expect("a company");
@@ -206,6 +212,7 @@ mod sandboxed {
                 begins: second,
                 rests: second * 5,
                 tells: second,
+                again: second,
             },
         };
         let (version, commit) = (
@@ -218,7 +225,7 @@ mod sandboxed {
             .expect_err("nobody was told of the ask")
             .to_string();
 
-        let told = lead.0.take();
+        let told = lead.told.take();
         assert_eq!(told.len(), 1, "{why}");
         assert_eq!(told[0].faults, [Fault::Untold], "{why}");
         let left: Vec<PathBuf> = fs::read_dir(home.path().join(".cache/duties"))
