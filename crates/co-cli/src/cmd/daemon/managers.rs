@@ -1,8 +1,10 @@
-//! The daemon's `update.failed` route, which tells the managers what stopped an update.
+//! The daemon's `update.failed` route, which tells the managers what stopped an update, and `version.rehearsed`, which
+//! tells a team lead what the rehearsal of a version's duties found.
 
+use crate::cmd::update::duties::{Rehearsed, RehearsedRoute};
 use crate::cmd::update::{Failed, FailedRoute, Told};
 use co_core::daemon::Serves;
-use co_core::{At, Clock, Home, IfThere as _, MANAGER, Refusal, Replace as _, WATCHER, Whole as _};
+use co_core::{At, Clock, Home, IfThere as _, MANAGER, Refusal, Replace as _, TEAM_LEAD, WATCHER, Whole as _};
 use co_messages::members::Staff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Record, Sent, Wake};
@@ -57,9 +59,23 @@ impl Managers {
         if last.as_ref() == Some(failed) {
             return Ok(Told::Before);
         }
-        let at: At = self.clock.now().into();
-        let to = self.staff.reach()?.directory.resolve(MANAGER)?;
         let text = format!("{failed}\n\nThe last lines of {}:\n{}", self.log.display(), self.tail());
+        self.send(MANAGER, text.trim_end())?;
+        *last = Some(failed.clone());
+        if let Err(e) = self.keep(failed) {
+            tracing::warn!(
+                path = %self.told.display(),
+                error = %e,
+                "co daemon: update.failed: the failure told was not kept, so a restarted daemon tells it again"
+            );
+        }
+        Ok(Told::Now)
+    }
+
+    /// Sends `text` to `address` as the watcher's ask.
+    fn send(&self, address: &str, text: &str) -> Result<(), Refusal> {
+        let at: At = self.clock.now().into();
+        let to = self.staff.reach()?.directory.resolve(address)?;
         let staged = |mailroom: &Mailroom| {
             let sent = Sent {
                 id: mailroom.next_id(),
@@ -67,8 +83,8 @@ impl Managers {
                 sender: WATCHER.to_owned(),
                 name: WATCHER.to_owned(),
                 to,
-                address: MANAGER.to_owned(),
-                text: text.trim_end().to_owned(),
+                address: address.to_owned(),
+                text: text.to_owned(),
                 meeting: None,
                 notice: false,
                 no_deadline: false,
@@ -85,16 +101,7 @@ impl Managers {
         };
         self.room
             .append(staged, |_, ()| ())
-            .map_err(|e| e.or(|e| Refusal::new(format!("the message did not log: {e}"))))?;
-        *last = Some(failed.clone());
-        if let Err(e) = self.keep(failed) {
-            tracing::warn!(
-                path = %self.told.display(),
-                error = %e,
-                "co daemon: update.failed: the failure told was not kept, so a restarted daemon tells it again"
-            );
-        }
-        Ok(Told::Now)
+            .map_err(|e| e.or(|e| Refusal::new(format!("the message did not log: {e}"))))
     }
 
     /// The update log's last lines, from its last [`TAIL_BYTES`]: empty when there is no log, and left out when they
@@ -138,5 +145,17 @@ impl Serves for Managers {
 
     fn serve(&self, failed: Failed) -> Result<Told, Refusal> {
         self.tell(&failed)
+    }
+}
+
+/// The daemon's [`RehearsedRoute`] handler: the watcher's message to a team lead, worded from what was found.
+pub struct Leads(pub Arc<Managers>);
+
+impl Serves for Leads {
+    type Route = RehearsedRoute;
+    type Error = Refusal;
+
+    fn serve(&self, rehearsed: Rehearsed) -> Result<(), Refusal> {
+        self.0.send(TEAM_LEAD, &rehearsed.to_string())
     }
 }

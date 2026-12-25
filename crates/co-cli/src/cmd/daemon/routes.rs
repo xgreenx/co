@@ -112,7 +112,7 @@ use crate::main_head::MainSettings;
 
 use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
-use super::managers::Managers;
+use super::managers::{Leads, Managers};
 use super::now::Now;
 use super::present::{AtLimits, Present, RestingAtLimits};
 use super::pressing::{PressNews, Takes, Tended};
@@ -499,7 +499,7 @@ impl<'d> Routes<'d> {
         Arc::new(Walk::of(callers, self.staff.clone()))
     }
 
-    /// The handlers of `co msg`, the ringer, the managers' notice of a failed update, and what `takes` the page's
+    /// The handlers of `co msg`, the ringer, the notices of a failed update and of a rehearsal, and what `takes` the page's
     /// presses and words.
     fn messages(&self, takes: Option<Takes>) -> Handlers {
         let Daemon { home, store, id, .. } = self.daemon;
@@ -642,8 +642,10 @@ impl<'d> Routes<'d> {
             records: Records::of(home, id),
             mirrors: self.daemon.mirrors(MIRRORS),
         };
+        let managers = Arc::new(Managers::of(&sending, home, &state));
         let mut handlers: Handlers = vec![
-            Arc::new(Managers::of(&sending, home, &state)),
+            Arc::new(Leads(Arc::clone(&managers))),
+            managers,
             Arc::new(ringing),
             Arc::new(Served::<WaitRoute, _>::of(wait, identify.clone())),
             Arc::new(Served::<PromptRoute, _>::of(prompting.clone(), identify.clone())),

@@ -1,0 +1,17 @@
+; What a rehearsal of the duties may do. HOME is its folder, PROGRAM and MEMBER are the version under trial by its two
+; names, GIT is git's own program, and CORE the folder of the ones that it starts.
+(version 1)
+(allow default)
+
+(deny network*)
+(allow network* (local unix-socket (subpath (param "HOME"))) (remote unix-socket (subpath (param "HOME"))))
+
+(deny file-write*)
+(allow file-write* (subpath (param "HOME")) (literal "/dev/null"))
+
+(deny process-exec*)
+(allow process-exec* (literal (param "PROGRAM")) (literal (param "MEMBER")) (literal (param "GIT"))
+  (subpath (param "CORE")))
+
+(deny signal)
+(allow signal (target same-sandbox))

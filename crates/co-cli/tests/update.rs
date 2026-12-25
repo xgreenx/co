@@ -21,11 +21,12 @@ use std::time::Duration;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 use co_cli::cmd::daemon::Daemon;
-use co_cli::cmd::daemon::managers::Managers;
+use co_cli::cmd::daemon::managers::{Leads, Managers};
 use co_cli::cmd::settings::Setting;
+use co_cli::cmd::update::duties::{Fault, Rehearsed};
 use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
-use co_cli::cmd::update::trial::Tries;
+use co_cli::cmd::update::trial::{Candidate, Tries};
 use co_cli::cmd::update::version::{VersionArgs, Way};
 use co_cli::cmd::update::{
     CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Only, Page, Source, Step, Tell, Told, Tree,
@@ -35,7 +36,7 @@ use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
 use co_command::shim::Shim;
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
-use co_core::daemon::{Route, Socket, Unanswered, ask};
+use co_core::daemon::{Route, Serves as _, Socket, Unanswered, ask};
 use co_core::{
     Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, Sha, ShortSha as _, SystemClock, WATCHER,
     Whole as _,
@@ -3065,11 +3066,12 @@ struct Office {
     store: Arc<Store>,
 }
 
-/// Two managers and a developer.
+/// Two managers, a team lead and a developer.
 static STAFF: LazyLock<String> = LazyLock::new(|| {
     [
         hired("2026-12-17T10:00:00+00:00", "local_m1", "manager-1", "manager"),
         hired("2026-12-17T10:00:00+00:00", "local_m2", "manager-2", "manager"),
+        hired("2026-12-17T10:00:00+00:00", "local_lead", "lead-1", "team-lead"),
         hired("2026-12-17T10:00:00+00:00", "local_dev", "dev-1", "developer"),
     ]
     .map(|line| line + "\n")
@@ -3176,6 +3178,31 @@ fn a_failure_tells_each_manager_once_until_its_tree_or_step_changes() {
         );
     }
     assert_eq!(office.inbox("local_dev"), []);
+}
+
+/// Break: send it to the managers.
+#[test]
+fn a_team_lead_hears_what_the_rehearsal_of_a_version_found() {
+    let office = Office::open();
+    let leads = Leads(Arc::new(office.managers()));
+    let commit = "a".repeat(40);
+    let rehearsed = Rehearsed {
+        version: "0.3.0".parse().expect("a version"),
+        commit: commit.parse().expect("a commit"),
+        faults: vec![Fault::Flood(11), Fault::Restless(6)],
+    };
+
+    leads.serve(rehearsed).expect("it is told");
+
+    let inbox = office.inbox("local_lead");
+    let [sent] = inbox.as_slice() else {
+        panic!("one message: {inbox:?}");
+    };
+    assert!(sent.sender == WATCHER && !sent.notice, "{sent:?}");
+    for words in ["co 0.3.0 failed", "sent 11 messages", "took 6 % of a core", &commit] {
+        assert!(sent.text.contains(words), "{words}: {}", sent.text);
+    }
+    assert_eq!(office.inbox("local_m1"), []);
 }
 
 /// The failure told last is answered before the log is read, as each merge on main repeats it. Break: `Managers::tell`
@@ -3548,6 +3575,8 @@ struct Versions {
     gone: bool,
     /// The programs that were tried.
     tried: Mutex<Vec<PathBuf>>,
+    /// Each commit whose duties were rehearsed, with its program.
+    rehearsed: Mutex<Vec<(String, PathBuf)>>,
     /// Whether a trial fails.
     faulty: bool,
     /// Whether no link succeeds.
@@ -3636,6 +3665,7 @@ impl Versions {
             squashes: false,
             gone: false,
             tried: Mutex::default(),
+            rehearsed: Mutex::default(),
             faulty: false,
             unlinked: false,
             row: None,
@@ -3754,6 +3784,16 @@ impl Tries for Versions {
             false => Ok(()),
         }
     }
+
+    /// Notes the version whose duties are rehearsed.
+    fn rehearse(&self, candidate: &Candidate<'_>, _log: &Path) -> Result<(), Refusal> {
+        let commit = candidate.commit.to_string();
+        self.rehearsed
+            .lock()
+            .whole()
+            .push((commit, candidate.program.to_owned()));
+        Ok(())
+    }
 }
 
 /// A version is tried in a checkout of its own, gets a request, and serves once that has its approvals; the way back brings
@@ -3814,7 +3854,10 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
         assert!(own.join("tried.json").exists() && !own.join("checkout").exists());
     }
     // The version before is not tried again: it has served.
-    assert_eq!(versions.tried.lock().whole().len(), 1);
+    let tried = versions.tried.lock().whole().clone();
+    assert_eq!(tried.len(), 1);
+    let rehearsed = versions.rehearsed.lock().whole().clone();
+    assert_eq!(rehearsed, [(versions.commits[1].clone(), tried[0].clone())]);
 }
 
 /// A version's request says how to link it, or is linked to the row that the call names; either way it says what its author

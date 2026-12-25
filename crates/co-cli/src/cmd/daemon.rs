@@ -146,6 +146,7 @@ use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::msg::Print;
 use crate::cmd::settings::Setting;
 use crate::cmd::update::Job;
+use crate::cmd::update::duties::OldRehearsals;
 use crate::provenance::Provenance;
 use crate::unwound::Unwound;
 use crate::{Checked, Command as CliCommand, Context};
@@ -1305,6 +1306,7 @@ impl Daemon {
                 runner: System::default(),
             };
             running.start(&duties, Power { supply }).map_err(started)?;
+            running.start(&duties, OldRehearsals::of(&self.home)).map_err(started)?;
         }
         Ok(Some(running))
     }

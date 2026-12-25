@@ -13,7 +13,7 @@ use std::time::Duration;
 use co_command::ghapp::CurlQuoted;
 use co_core::{Command, CommandRunner as _, Env, Hex as _, IfThere as _, Repo, Sha, System, checked_text};
 use co_github::{Commit, GitHub, GitHubError};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
@@ -45,8 +45,8 @@ pub(crate) struct Release {
 }
 
 /// The number of a version: `0.2.0`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "String")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Version(String);
 
 checked_text!(Version, Version::holds, String, |text| format!(

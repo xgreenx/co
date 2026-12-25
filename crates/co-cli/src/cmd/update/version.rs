@@ -33,7 +33,7 @@ use super::fetch::{Release, Version};
 use super::live::{CompanyRequests, Offer, Offered, Requests};
 use super::main_git::MainGit;
 use super::pin::{FOLDER, PIN, Pin};
-use super::trial::{Trial, Tries};
+use super::trial::{Candidate, Trial, Tries};
 use super::{BUILDS, BUILT, CURRENT, CompanyDaemon, MIN_FREE, SETTINGS, Tree, Update};
 use crate::cmd::msg::Print as _;
 use crate::{Checked, Command as CliCommand, Context};
@@ -44,6 +44,8 @@ const FILE: &str = "version.toml";
 const LOCKED: &str = "build/co/Cargo.lock";
 /// What a trial passed on, in the folder of its version.
 const TRIAL: &str = "tried.json";
+/// What the rehearsal of its duties said, beside it.
+const REHEARSED: &str = "duties.log";
 /// The new faults that its looks named, beside it.
 const FAULTS: &str = "faults.json";
 /// How long one command of a trial or a look may take.
@@ -514,6 +516,19 @@ impl Way<'_> {
             back: matches!(next.made, Made::Merge(_)),
         };
         self.keep(&next.commit, TRIAL, &record).at(Stage::Trial)?;
+        if let Made::Release(version) = &next.made {
+            let candidate = Candidate {
+                version,
+                commit: &next.commit.rev,
+                program: &program,
+            };
+            let log = own.join(REHEARSED);
+            self.trial.rehearse(&candidate, &log).at(Stage::Trial)?;
+            let log = log.display();
+            out.print(format_args!(
+                "its duties are rehearsed beside it, for about 13 minutes: {log}\n"
+            ))?;
+        }
         main.git(&["fetch", "--quiet", "--no-write-fetch-head", &shown, "HEAD"])
             .at(Stage::Request)?;
         let to = format!("+{tried}:refs/heads/{}", next.branch);

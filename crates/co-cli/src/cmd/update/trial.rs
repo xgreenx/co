@@ -2,9 +2,11 @@
 //! read and answer, the gate holds a take and the end of a turn, a request is linked and gets its verdict, and the ringer
 //! ticks. It starts no claude and reaches neither GitHub nor the company's store.
 
+use std::env;
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -12,21 +14,22 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::company::Settings;
-use co_core::{At, Command, CommandRunner as _, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, System};
+use co_core::{At, Command, CommandRunner as _, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, Sha, System};
 use co_store::log::LogRow as _;
 use co_store::roster::{self, Change};
 use jiff::Timestamp;
 use rustix::process::{Pid, Signal, kill_process};
 
+use super::fetch::Version;
 use super::version::Tail;
 use crate::unwound::Unwound;
 
 /// Its folder under the home folder: short, for the address of the daemon's socket lies below it.
 const FOLDER: &str = ".cache/co-trial";
 /// Where its processes find the system's tools.
-const TOOLS: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+pub(crate) const TOOLS: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 /// How long one call may take.
-const CALL: Duration = Duration::from_secs(120);
+pub(crate) const CALL: Duration = Duration::from_secs(120);
 /// How long the daemon may take to serve, and the ringer to tick: on a busy machine a new program starts slowly.
 const START: Duration = Duration::from_secs(120);
 /// How long either may take to end once told.
@@ -48,6 +51,19 @@ const THREAD: &str = "threads/trial-trial-1.md";
 pub trait Tries {
     /// Tries `program`, which reads its settings beside it. Refused at the first step that fails, by its name.
     fn run(&self, program: &Path) -> Result<(), Refusal>;
+
+    /// Starts the rehearsal of the watcher's duties by `candidate`, which goes on beside the version, its words in `log`.
+    fn rehearse(&self, candidate: &Candidate<'_>, log: &Path) -> Result<(), Refusal>;
+}
+
+/// A version under trial.
+pub struct Candidate<'a> {
+    /// Its number.
+    pub version: &'a Version,
+    /// The commit it was built of.
+    pub commit: &'a Sha,
+    /// Its program, which reads its settings beside it.
+    pub program: &'a Path,
 }
 
 /// The trial in a folder of its own under a home, which holds the last one that failed until the next.
@@ -69,6 +85,28 @@ impl Tries for Trial {
             .steps()
             .map_err(|why| Refusal::new(format!("{why}\n{}its folder stays: {}", place.logs(), folder.display())))?;
         fs::remove_dir_all(&folder).map_err(at)
+    }
+
+    /// Calls `co update duties` of the program that runs, in a group of its own: the end of this command, or of the
+    /// session that called it, does not reach it.
+    fn rehearse(&self, candidate: &Candidate<'_>, log: &Path) -> Result<(), Refusal> {
+        let started = || -> io::Result<()> {
+            let says = File::create(log)?;
+            let mut call = Process::new(env::current_exe()?);
+            call.args([
+                "update",
+                "duties",
+                &candidate.version.to_string(),
+                candidate.commit.as_str(),
+            ])
+            .arg(candidate.program)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(says.try_clone()?)
+            .stderr(says);
+            call.spawn().map(drop)
+        };
+        started().map_err(|e| Refusal::new(format!("the rehearsal of the duties did not start: {e}")))
     }
 }
 
@@ -230,9 +268,23 @@ impl Place {
     }
 
     fn daemon(&self) -> Result<Running<'_>, Refusal> {
-        let mut daemon = Running::start(self, &DAEMON)?;
+        let mut daemon = self.starts(&DAEMON)?;
         daemon.until(&["co daemon: serving on "])?;
         Ok(daemon)
+    }
+
+    /// Starts `co <args>` over the store; its log goes into the folder too.
+    fn starts(&self, args: &[&str]) -> Result<Running<'_>, Refusal> {
+        let mut command = Process::new(&self.program);
+        command
+            .args(args)
+            .arg("--tasks")
+            .arg(self.store())
+            .current_dir(&self.folder)
+            .env_clear()
+            .envs(self.env().0);
+        let name = format!("co {}", args.join(" "));
+        Running::start(name, command, &self.folder.join(Place::log(args)), &self.unwound)
     }
 
     /// The manager opens a task with one free row, and turns the gate on.
@@ -309,7 +361,7 @@ impl Place {
 
     /// The ringer sees the message of a member that no wake reaches.
     fn ringer(&self) -> Result<(), Refusal> {
-        let mut ringer = Running::start(self, &RINGER)?;
+        let mut ringer = self.starts(&RINGER)?;
         self.asked(Who::Second)?;
         ringer.until(&["no wake reaches this member", Who::Second.name()])
     }
@@ -371,7 +423,7 @@ impl Place {
 }
 
 /// What a call said on both of its outputs.
-trait Told {
+pub(crate) trait Told {
     fn told(&self) -> String;
 }
 
@@ -392,8 +444,8 @@ enum Heard {
 }
 
 /// A process that runs beside the steps, ended when this drops.
-struct Running<'a> {
-    place: &'a Place,
+pub(crate) struct Running<'a> {
+    unwound: &'a Unwound,
     name: String,
     child: Child,
     /// Whether the end of its log was heard, which comes once.
@@ -403,17 +455,16 @@ struct Running<'a> {
 }
 
 impl<'a> Running<'a> {
-    /// Starts `co <args>` over the store; its log goes into the folder too.
-    fn start(place: &'a Place, args: &[&str]) -> Result<Running<'a>, Refusal> {
-        let name = format!("co {}", args.join(" "));
+    /// Starts `command`, which a message calls `name`; what it says on its standard error goes into `log` too.
+    pub(crate) fn start(
+        name: String,
+        mut command: Process,
+        log: &Path,
+        unwound: &'a Unwound,
+    ) -> Result<Running<'a>, Refusal> {
         let failed = |e: io::Error| Refusal::new(format!("`{name}` did not start: {e}"));
-        let mut child = Process::new(&place.program)
-            .args(args)
-            .arg("--tasks")
-            .arg(place.store())
-            .current_dir(&place.folder)
-            .env_clear()
-            .envs(place.env().0)
+        let mut kept = File::create(log).map_err(failed)?;
+        let mut child = command
             .env("RUST_LOG", "info")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -423,14 +474,13 @@ impl<'a> Running<'a> {
         let (says, heard) = mpsc::channel();
         let log = child.stderr.take();
         let running = Running {
-            place,
+            unwound,
             child,
             ended: false,
             heard,
             says: says.clone(),
-            name: name.clone(),
+            name,
         };
-        let mut kept = File::create(place.folder.join(Place::log(args))).map_err(failed)?;
         thread::spawn(move || {
             for line in log
                 .into_iter()
@@ -448,34 +498,83 @@ impl<'a> Running<'a> {
         Ok(running)
     }
 
+    /// Its process.
+    pub(crate) fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     /// Waits for the line of its log that holds each of `words`.
-    fn until(&mut self, words: &[&str]) -> Result<(), Refusal> {
-        let says = self.says.clone();
-        let signal = self.place.unwound.notify(move |signal| {
-            says.send(Heard::Signal(signal)).ok();
-        });
-        let began = Instant::now();
+    pub(crate) fn until(&mut self, words: &[&str]) -> Result<(), Refusal> {
         let mut last = String::new();
-        let why = loop {
-            match self.heard.recv_timeout(START.saturating_sub(began.elapsed())) {
-                Ok(Heard::Line(line)) if words.iter().all(|word| line.contains(word)) => {
-                    drop(signal);
-                    return Ok(());
-                }
-                Ok(Heard::Line(line)) => last = line,
-                Ok(Heard::End) => {
-                    self.ended = true;
-                    break "ended".to_owned();
-                }
-                Ok(Heard::Signal(signal)) => break format!("is left, for signal {signal} came,"),
-                Err(_) => break format!("ran {START:?}"),
-            }
+        let why = match self.hears(START, |line| {
+            last = line;
+            words.iter().all(|word| last.contains(word))
+        }) {
+            Waited::Heard => return Ok(()),
+            Waited::Passed => format!("ran {START:?}"),
+            Waited::Ended => "ended".to_owned(),
+            Waited::Signal(signal) => format!("is left, for signal {signal} came,"),
         };
         let (name, words) = (&self.name, words.join("…"));
         Err(Refusal::new(format!(
             "`{name}` {why} before it said `{words}`; its last line: {last}"
         )))
     }
+
+    /// Lets it run for `time`.
+    pub(crate) fn runs(&mut self, time: Duration) -> Result<(), Refusal> {
+        let mut last = String::new();
+        let why = match self.hears(time, |line| {
+            last = line;
+            false
+        }) {
+            Waited::Heard | Waited::Passed => return Ok(()),
+            Waited::Ended => "ended".to_owned(),
+            Waited::Signal(signal) => format!("is left, for signal {signal} came,"),
+        };
+        Err(Refusal::new(format!(
+            "`{}` {why} before {time:?} were over; its last line: {last}",
+            self.name
+        )))
+    }
+
+    /// Hands each line of its log to `heard` until that takes one, or `time` is over.
+    fn hears(&mut self, time: Duration, mut heard: impl FnMut(String) -> bool) -> Waited {
+        let says = self.says.clone();
+        let signal = self.unwound.notify(move |signal| {
+            says.send(Heard::Signal(signal)).ok();
+        });
+        let began = Instant::now();
+        let waited = loop {
+            match self.heard.recv_timeout(time.saturating_sub(began.elapsed())) {
+                Ok(Heard::Line(line)) => {
+                    if heard(line) {
+                        break Waited::Heard;
+                    }
+                }
+                Ok(Heard::End) => {
+                    self.ended = true;
+                    break Waited::Ended;
+                }
+                Ok(Heard::Signal(signal)) => break Waited::Signal(signal),
+                Err(_) => break Waited::Passed,
+            }
+        };
+        drop(signal);
+        waited
+    }
+}
+
+/// How a wait on a process ended.
+enum Waited {
+    /// With a line that was waited for.
+    Heard,
+    /// Its time was over.
+    Passed,
+    /// The process ended.
+    Ended,
+    /// By the signal that ends the trial.
+    Signal(i32),
 }
 
 impl Drop for Running<'_> {

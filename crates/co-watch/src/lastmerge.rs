@@ -28,6 +28,8 @@ use thiserror::Error;
 use crate::duty::{Duty, News, Tell};
 use crate::leadlast::TaskNews;
 
+/// How the question to a row's owner begins; its row and task follow, then ` is merged`.
+pub const ASKS_OF_A_ROW: &str = "Each request linked for your row ";
 /// How often the rows are read with no change of a task, at least: a plan that did not read is read again.
 const EVERY: Duration = Duration::from_secs(60 * 60);
 
@@ -215,7 +217,7 @@ impl Merged {
                     .find(|sentence| sentence.starts_with("Done:"));
                 let look = done.map_or(String::new(), |done| format!(" {}.", done.trim_end_matches('.')));
                 format!(
-                    "Each request linked for your row `{id}` of {task} is merged, and the co that serves holds them:\n\
+                    "{ASKS_OF_A_ROW}`{id}` of {task} is merged, and the co that serves holds them:\n\
                      {links}Look at it live: {}.{look} Seen it work? {finish} ends the row, and what waits for it \
                      starts. Is something left? Link its next request with `bin/co pr link`.",
                     label.name
@@ -227,7 +229,7 @@ impl Merged {
                     _ => "after the row's next merge",
                 };
                 format!(
-                    "Each request linked for your row `{id}` of {task} is merged:\n{links}Is it live, and did you see it \
+                    "{ASKS_OF_A_ROW}`{id}` of {task} is merged:\n{links}Is it live, and did you see it \
                  work? {finish} ends the row, and what waits for it starts. Is something left? Link its next request \
                  with `bin/co pr link`. Not live yet, or more to come? Answer `bin/co msg taken` with this message's \
                  id: you are asked again {again}."
