@@ -166,7 +166,6 @@ impl Board {
             branch: None,
             workflow: None,
             base: None,
-            base: None,
         }
     }
 
