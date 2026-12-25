@@ -54,7 +54,7 @@ impl PageSocket {
         let mut stream = UnixStream::connect(&self.0)?;
         if let Some(until) = until {
             let left = until.left().ok_or(io::ErrorKind::TimedOut)?;
-            stream.set_read_timeout(Some(left))?;
+            stream.set_read_timeout(Some(left.max(Duration::from_secs(5))))?;
             stream.set_write_timeout(Some(left))?;
         }
         write!(stream, "GET {COMMIT} HTTP/1.1\r\nHost: co\r\nConnection: close\r\n\r\n")?;
