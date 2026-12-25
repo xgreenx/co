@@ -14,7 +14,7 @@ use std::fmt;
 use clap::{ArgGroup, Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, ask};
-use co_core::{DecisionId, NoteId, OneLine as _, Refusal, TaskId, WordId};
+use co_core::{DEVELOPER, DecisionId, NoteId, OneLine as _, Refusal, TaskId, WordId};
 use co_github::Carry;
 use co_ledger::decisions::{self, Decision, Draft, Ledger, Level, Said, Settles as _, Spoken};
 use co_ledger::notes::{self, Move, Moving, Notes, Source, State};
@@ -145,6 +145,8 @@ pub struct Recorded {
     pub rechecked: Vec<NoteId>,
     /// The other shown notes nearest to it by their words, best first, each with its text on one line.
     pub near: Vec<(NoteId, String)>,
+    /// The task that records it, with a line for the row its plan lacks.
+    pub unbuilt: Option<(TaskId, String)>,
 }
 
 impl fmt::Display for Recorded {
@@ -163,6 +165,14 @@ impl fmt::Display for Recorded {
         }
         for (id, text) in &self.near {
             writeln!(f, "{id} {text}")?;
+        }
+        if let Some((task, row)) = &self.unbuilt {
+            writeln!(
+                f,
+                "No row of {task} names {id} yet. Does it ask for work? Write the row now with `co plan {task} \
+                 plan.md`, or name {id} in the open row that covers it:\n{row}",
+                id = decision.id
+            )?;
         }
         Ok(())
     }
@@ -268,12 +278,25 @@ impl DecisionAdd {
                 .collect();
             let replaced = decision.supersedes.and_then(|old| ledger.recorded(old));
             office.print_pages(write, [Some(&decision), replaced].into_iter().flatten())?;
+            let unbuilt = match &self.task {
+                Some(task) => {
+                    let plan = Plan::from(write.text(task.as_str(), TaskFile::Plan)?.as_str());
+                    let label = format!(
+                        "**Word: {}** ({}).",
+                        decision.settles.trim_end_matches('.'),
+                        decision.id
+                    );
+                    plan.row_to_fill(&label, DEVELOPER).map(|row| (task.clone(), row))
+                }
+                None => None,
+            };
             let woken = replaced.map(|old| office.owners_under(old)).transpose()?;
             Ok(Added::Recorded(Box::new(Recorded {
                 woken: woken.unwrap_or_default(),
                 decision,
                 rechecked,
                 near,
+                unbuilt,
             })))
         })
     }

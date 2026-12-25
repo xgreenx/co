@@ -278,6 +278,14 @@ pub struct NewsNamed {
     pub member: String,
 }
 
+/// The sentences of features in the task's `spec.md` changed in what they ask for: what was built before is no longer all
+/// of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeatureSaid {
+    /// The features, by their names there.
+    pub names: BTreeSet<String>,
+}
+
 /// The task was placed on an orbit, last of those there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moved {
@@ -1069,6 +1077,7 @@ bodies! {
     LastRows => "last-rows",
     PieceNamed => "piece-named",
     NewsNamed => "news-named",
+    FeatureSaid => "feature-said",
     Moved => "moved",
     Paused => "paused",
     Resumed => "resumed",

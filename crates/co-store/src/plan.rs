@@ -26,6 +26,7 @@ pub use state::RowState;
 pub use typed::{Typed, Untyped};
 pub use waits::{Need, Needed, Outside, Stands, Wait, Waits, What};
 
+use crate::spec::FeatureName;
 use crate::task::Take;
 
 /// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
@@ -68,7 +69,7 @@ const NEEDS: &str = WAITED_FOR[1];
 /// The column of how much work a row is.
 const POINTS: &str = "points";
 /// The column of which features of its task a row serves.
-const FEATURE: &str = "feature";
+pub(crate) const FEATURE: &str = "feature";
 /// The columns whose text says nothing of a row's order, beside its first: the files it owns.
 const FILES: [&str; 2] = ["files it owns", "files"];
 /// What a cell says a row comes after, to the end of the clause: `after Mark and Runs`, `waits on Mark`.
@@ -157,6 +158,8 @@ pub struct Row {
     pub needs: Vec<Need>,
     /// How much work it is; none where its `points` cell says none of the scale, or its table has no such column.
     pub points: Option<Points>,
+    /// The features it serves; empty in a table without that column.
+    pub features: Vec<FeatureName>,
 }
 
 impl Row {
@@ -570,6 +573,7 @@ impl Plan {
                         .collect(),
                     needs: get(NEEDS).map(|cell| Need::listed(&cell)).unwrap_or_default(),
                     points: get(POINTS).and_then(|cell| cell.parse().ok()),
+                    features: get(FEATURE).map(|cell| FeatureName::listed(&cell)).unwrap_or_default(),
                 });
             }
         }
@@ -679,6 +683,25 @@ impl Plan {
         text
     }
 
+    /// A line for a new row of its last table with an `owner` column, named `label` and free for `role`; its lead fills in
+    /// each `…`. None where the plan has no such table.
+    pub fn row_to_fill(&self, label: &str, role: &str) -> Option<String> {
+        let owned = |table: &&Table| table.header.iter().any(|name| name == "owner");
+        let table = self.tables.iter().rfind(owned)?;
+        let cells = table
+            .header
+            .iter()
+            .enumerate()
+            .map(|(at, name)| match (at, name.as_str()) {
+                (0, _) => label.cell(),
+                (_, "owner") => format!("free ({role})"),
+                (_, "state") => typed::OPEN.to_owned(),
+                (_, NEEDS) => typed::NOTHING.to_owned(),
+                _ => "…".to_owned(),
+            });
+        Some(format!("| {} |", cells.collect::<Vec<_>>().join(" | ")))
+    }
+
     /// The text with the first table row whose line, as [`Row::line`] holds it, is `line` replaced by `with`.
     pub fn with_line(&self, line: &str, with: &str) -> String {
         let mut left = Some(with);
@@ -698,8 +721,18 @@ impl Plan {
     /// Each table row whose cell count differs from its header's, by its first words and both counts: a `|` left
     /// unescaped inside a cell splits it, so every cell after it reads from the wrong column.
     pub fn misshapen(&self) -> Vec<String> {
+        Plan::split(self.tables.iter())
+    }
+
+    /// Those of [`Plan::misshapen`] in its tables with a column of that heading.
+    pub(crate) fn misshapen_with(&self, heading: &str) -> Vec<String> {
+        let with = |table: &&Table| table.header.iter().any(|name| name == heading);
+        Plan::split(self.tables.iter().filter(with))
+    }
+
+    fn split<'t>(tables: impl Iterator<Item = &'t Table>) -> Vec<String> {
         let mut found = Vec::new();
-        for table in &self.tables {
+        for table in tables {
             for (_, line) in &table.body {
                 let cells = cells(line);
                 if cells.len() != table.header.len() {
@@ -727,12 +760,16 @@ impl Plan {
     /// The first words of each `|` line with an `owner` cell that renders as text, with no `|---|` rule under it or
     /// inside a code fence: its table's rows are never read.
     pub fn unread_tables(&self) -> Vec<String> {
+        self.loose_with("owner").collect()
+    }
+
+    /// The first words of each `|` line that renders as text and has a cell reading `heading`.
+    pub(crate) fn loose_with(&self, heading: &str) -> impl Iterator<Item = String> {
         self.loose
             .iter()
             .map(|line| cells(line).into_iter().map(|c| c.to_lowercase()).collect::<Vec<_>>())
-            .filter(|cells| cells.iter().any(|c| c == "owner"))
+            .filter(move |cells| cells.iter().any(|c| c == heading))
             .map(|cells| format!("\"{}\"", first_words(&cells)))
-            .collect()
     }
 
     /// The rows whose `owner` cell names a member by its session name, as written.

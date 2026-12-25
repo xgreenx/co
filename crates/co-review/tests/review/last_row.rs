@@ -7,6 +7,7 @@ use co_core::{PrLinked, PrSettled, PrState};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::last_row::LastRow;
+use co_review::plan::HandFile;
 
 use crate::fixture::{Desk, Outcome};
 
@@ -257,5 +258,57 @@ fn a_free_row_that_waits_is_not_named() -> Outcome {
     desk.linked(ONE)?;
     let last = desk.heard(&[])?.ok_or("nobody heard")?;
     assert!(last.free.is_empty(), "{last}");
+    Ok(())
+}
+
+/// Two decided features; the plan's one open row serves `Files`.
+const SPEC: &str = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. | |\n\
+                    | Files | Pictures open in it. | |\n";
+
+/// Breaks: count dev-row among those who rest, or the members of another role, and `resting` is not 1; list a feature
+/// an open row names, and `Files` stands beside `Talk`; leave the features out of the text, and the line ends without
+/// them.
+#[test]
+fn the_leads_hear_how_many_of_the_role_rest_and_which_decided_features_have_no_row() -> Outcome {
+    let desk = desk()?;
+    desk.hire("rev-other", "reviewer", "claude")?;
+    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    fs::write(
+        desk.path("plan.md"),
+        "| task | owner | files it owns | runs in parallel with | feature | state |\n|---|---|---|---|---|---|\n\
+         | A. work | dev-row | docs/flow.md | any | Files | open |\n",
+    )?;
+    desk.linked(ONE)?;
+
+    let heard = desk.heard(&[])?.ok_or("the leads hear of dev-row's last row")?;
+
+    let talk = format!("{}/Talk", desk.task);
+    assert_eq!((heard.resting, heard.unbuilt.clone()), (1, vec![talk.clone()]));
+    let said = heard.to_string();
+    assert!(
+        said.ends_with(&format!(
+            "1 other of its role rests. Decided features without a row: {talk}."
+        )),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// Break: list every feature of the spec, and a plan whose rows serve them all still names some.
+#[test]
+fn with_every_decided_feature_in_a_row_none_is_named() -> Outcome {
+    let desk = desk()?;
+    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    fs::write(
+        desk.path("plan.md"),
+        "| task | owner | files it owns | runs in parallel with | feature | state |\n|---|---|---|---|---|---|\n\
+         | A. work | dev-row | docs/flow.md | any | Files | open |\n\
+         | B. talk | dev-two | docs/flow.md | any | Talk | open |\n",
+    )?;
+    desk.linked(ONE)?;
+
+    let heard = desk.heard(&[])?.ok_or("the leads hear of dev-row's last row")?;
+
+    assert_eq!(heard.unbuilt, Vec::<String>::new());
     Ok(())
 }

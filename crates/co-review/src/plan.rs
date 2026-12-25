@@ -1,4 +1,5 @@
-//! A task's hand files, which its own manager or team lead writes whole: the plan, the discovery and the threat model;
+//! A task's hand files, which its own manager or team lead writes whole: the plan, the discovery, the threat model and
+//! the features;
 //! and the intake, which takes the owner's words and only its manager writes.
 
 use std::collections::BTreeSet;
@@ -144,15 +145,18 @@ pub enum HandFile {
     ThreatModel,
     /// `intake.md`: the owner's words, which only the manager writes.
     Intake,
+    /// `spec.md`: the task's features.
+    Spec,
 }
 
 impl HandFile {
     /// Every hand file, in the order a refusal names them.
-    pub const ALL: [HandFile; 4] = [
+    pub const ALL: [HandFile; 5] = [
         HandFile::Plan,
         HandFile::Discovery,
         HandFile::ThreatModel,
         HandFile::Intake,
+        HandFile::Spec,
     ];
 
     /// The file it is in the task's folder.
@@ -162,6 +166,7 @@ impl HandFile {
             HandFile::Discovery => TaskFile::Discovery,
             HandFile::ThreatModel => TaskFile::ThreatModel,
             HandFile::Intake => TaskFile::Intake,
+            HandFile::Spec => TaskFile::Spec,
         }
     }
 
@@ -174,7 +179,7 @@ impl HandFile {
     pub fn writers(self) -> &'static [&'static str] {
         match self {
             HandFile::Intake => &[MANAGER],
-            HandFile::Plan | HandFile::Discovery | HandFile::ThreatModel => &[MANAGER, TEAM_LEAD],
+            HandFile::Plan | HandFile::Discovery | HandFile::ThreatModel | HandFile::Spec => &[MANAGER, TEAM_LEAD],
         }
     }
 }
@@ -211,6 +216,8 @@ pub struct Rewrite<'a> {
     pub text: &'a str,
     /// The text the body was built from.
     pub base: Option<&'a str>,
+    /// The features whose sentences a `spec.md` words anew and that ask for the same as before.
+    pub same: &'a [String],
 }
 
 impl Rewrite<'_> {

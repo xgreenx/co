@@ -148,7 +148,7 @@ fn a_decision_ends_by_the_day_the_store_tells() -> Outcome {
 #[test]
 fn a_log_that_does_not_read_stops_no_plan_write_and_no_brief() -> Outcome {
     let desk = Desk::with_decisions()?;
-    let co = desk.co("manager");
+    let mut co = desk.co("manager");
     let dropped = PLAN.replace("| dry-developer | open |", "| dry-developer | dropped |");
     co.plan(&desk.rewrite(HandFile::Plan, &dropped, Some(PLAN)))?;
     let page = desk.file(PAGE.name());
