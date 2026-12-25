@@ -8,6 +8,7 @@ use co_core::{Body, Finished, PrState, PullRequestRef, ReleaseRef, Repo, TaskId,
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use percent_encoding::percent_decode_str;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -23,9 +24,10 @@ const NOTHING: [&str; 7] = ["", "-", "–", "—", "none", "any", "now"];
 static OPENING: LazyLock<Regex> = pattern!(r"(?i)^(?:starts after|after|waits for|waits on)\s+");
 /// What stands between two names.
 static BETWEEN: LazyLock<Regex> = pattern!(r"\s*[,;]\s*(?:and\s+)?|\s+and\s+");
-
-/// The page of a draft, which names it by a mark of GitHub's in the place of a tag.
-static DRAFT: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/releases/tag/untagged-");
+/// The page of a release on GitHub: its repository, and its tag as a browser writes it.
+static RELEASE_PAGE: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/releases/tag/([^\s?#]+)$");
+/// What the page of a draft has in the place of a tag begins with.
+const DRAFT: &str = "untagged-";
 
 /// One thing a cell of names says a row waits for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +58,21 @@ pub enum What {
     Day(Date),
 }
 
+impl What {
+    /// The release that `name` is, as `release:owner/name@tag` or as the link of its page; none for another name.
+    fn release(name: &str) -> Option<What> {
+        let Some(page) = RELEASE_PAGE.captures(name) else {
+            return name.parse().ok().map(What::Release);
+        };
+        let repo = page[1].parse().ok()?;
+        if page[2].starts_with(DRAFT) {
+            return Some(What::Draft(repo));
+        }
+        let tag = percent_decode_str(&page[2]).decode_utf8().ok()?.into_owned();
+        Some(What::Release(ReleaseRef { repo, tag }))
+    }
+}
+
 impl Need {
     /// Those `cell` lists: `Mark, T-0002 Runs`.
     pub(crate) fn listed(cell: &str) -> Vec<Need> {
@@ -78,12 +95,7 @@ impl Need {
             let what = What::Request(request);
             return Need { text, what };
         }
-        if let Some(repo) = DRAFT.captures(name).and_then(|page| page[1].parse().ok()) {
-            let what = What::Draft(repo);
-            return Need { text, what };
-        }
-        if let Ok(release) = name.parse() {
-            let what = What::Release(release);
+        if let Some(what) = What::release(name) {
             return Need { text, what };
         }
         if let Some(day) = name.parse::<Date>().ok().filter(|day| day.to_string() == name) {

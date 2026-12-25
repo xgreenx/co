@@ -1,6 +1,6 @@
 //! What a plan's rows wait for, as their `after` column and their state say it.
 
-use co_store::{Outside, Plan, Row};
+use co_store::{Need, Outside, Plan, Row, What};
 
 /// The rows of a plan whose lines give the label, the owner, the `after` cell and the state.
 fn rows(lines: &[&str]) -> Vec<Row> {
@@ -72,6 +72,14 @@ fn a_drafts_page_never_comes() {
     let draft = "https://github.com/o/r/releases/tag/untagged-0a1b2c";
     let own = rows(&[&format!("| Last | dev-1 | {draft} | waiting |")]);
     assert_eq!(wait(&own, &[], "Last"), format!("waits for `{draft}` (a draft's page)"));
+}
+
+/// Break: keep the signs as a browser writes them, and GitHub is asked for a tag that no release has.
+#[test]
+fn a_releases_page_names_its_tag_as_git_has_it() {
+    let page = Need::of("https://github.com/acme/site/releases/tag/%40acme%2Fsite%401.2.0");
+    assert_eq!(page.what, Need::of("release:acme/site@@acme/site@1.2.0").what);
+    assert!(matches!(page.what, What::Release(_)), "{page:?}");
 }
 
 /// Break: open a parked row with what it names, or a waiting one whose table has no `after` column to read.

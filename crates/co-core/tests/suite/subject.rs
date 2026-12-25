@@ -1,7 +1,7 @@
 //! A repository's name parses only as `owner/name` and prints lowercase; a text links one pull request, or none that
 //! can be told; a subject is a PR, a release, a push or the route.
 
-use co_core::{PullRequestRef, ReleaseRef, Repo, Sha, Subject};
+use co_core::{PullRequestRef, Repo, Sha, Subject};
 
 /// `owner/name` in any case reads, and prints lowercase.
 #[test]
@@ -80,15 +80,6 @@ fn each_subject_reads_and_prints_as_written() {
         let subject: Subject = text.parse().unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(subject.to_string(), text);
     }
-}
-
-/// Break: keep the signs as a browser writes them, and GitHub is asked for a tag that no release has.
-#[test]
-fn a_releases_page_names_its_tag_as_git_has_it() {
-    let page = "https://github.com/acme/site/releases/tag/%40acme%2Fsite%401.2.0";
-    let release: ReleaseRef = page.parse().unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(release.to_string(), "release:acme/site@@acme/site@1.2.0");
-    assert_eq!(release.to_string().parse::<ReleaseRef>().ok(), Some(release));
 }
 
 /// Break: name the PR link alone, and a release without its tag is told to be a PR's link.

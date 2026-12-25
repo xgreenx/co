@@ -8,6 +8,7 @@ use co_fixtures::github::{Asked, FakeGitHub};
 use co_fixtures::tasks::{TaskFolder, session};
 use co_store::store::Store;
 use co_store::task::{TaskFile, Tasks as _};
+use co_store::{Need, What};
 use co_watch::duty::{Duty as _, Tell};
 use co_watch::published::Releases;
 
@@ -16,7 +17,10 @@ const OUT: &str = "https://github.com/ada/engine/releases/tag/v1.2.0";
 const DRAFT: &str = "https://github.com/ada/engine/releases/tag/v1.3.0";
 
 fn release(link: &str) -> ReleaseRef {
-    link.parse().expect("a release's page")
+    match Need::of(link).what {
+        What::Release(release) => release,
+        other => panic!("{link} is no release's page: {other:?}"),
+    }
 }
 
 /// A task whose rows wait for releases, and the duty that asks a GitHub for them.

@@ -392,7 +392,7 @@ mod published {
 
     fn read(answer: &str) -> (ScriptedGh, Result<bool, GitHubError>) {
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
-        let release = "https://github.com/o/r/releases/tag/v1.2".parse().expect("a release");
+        let release = "release:o/r@v1.2".parse().expect("a release");
         let found = script.gh().published(&release);
         (script, found)
     }
