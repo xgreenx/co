@@ -269,16 +269,19 @@ impl RealGh<'_> {
             public: public.as_ref(),
             acts: &acts,
         };
-        let Advice { lines, input } = match shim.advice(&self.args, &mut io::stdin()) {
+        let Advice { lines, mut input } = match shim.advice(&self.args, &mut io::stdin()) {
             Ok(advice) => advice,
             Err(e) => return format!("standard input could not be kept for gh: {e}"),
         };
-        let (opening, input) = match shim.opening(&self.args, input, &mut io::stdin()) {
-            Ok(opening) => opening,
-            Err(e) => return e.to_string(),
-        };
-        if let Some(why) = opening.and_then(|opening| self.stays_draft(&opening)) {
-            return why;
+        if self.is_a_members() {
+            let (opening, kept) = match shim.opening(&self.args, input, &mut io::stdin()) {
+                Ok(opening) => opening,
+                Err(e) => return e.to_string(),
+            };
+            input = kept;
+            if let Some(why) = opening.and_then(|opening| self.stays_draft(&opening)) {
+                return why;
+            }
         }
         for line in lines {
             // Standard error may be closed; gh still runs.
@@ -288,13 +291,15 @@ impl RealGh<'_> {
             .to_string()
     }
 
-    /// Why a call that opens a pull request to its reviewers does not run: its author has questions to answer first. A
-    /// person's call, that of [`OPENS`] and one in a repository where the caller has no open task run; so does one for
-    /// which the questions do not read, which standard error says.
+    /// Whether a member's session makes the call: no person does, and not [`OPENS`].
+    fn is_a_members(&self) -> bool {
+        self.company.session().is_ok() && !OPENS.started(&Pid::own().ancestors())
+    }
+
+    /// Why a member's call that opens a pull request to its reviewers does not run: its author has questions to answer
+    /// first. One in a repository where the caller has no open task runs; so does one for which the questions do not
+    /// read, which standard error says.
     fn stays_draft(&self, opening: &Opening) -> Option<String> {
-        if self.company.session().is_err() || OPENS.started(&Pid::own().ancestors()) {
-            return None;
-        }
         self.unasked(opening).unwrap_or_else(|why| {
             // Standard error may be closed; gh still runs.
             writeln!(io::stderr(), "gh-app: the author's questions were not looked at: {why}").ok();
