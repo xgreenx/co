@@ -369,6 +369,16 @@ fn of_two_rows_set_to_one_place_the_later_stands_first() {
     assert_eq!(global.reads(), "B2* B3* A1 A2 A3 B1");
 }
 
+/// Break: let two rows that wait for one place push down a row set behind them later.
+#[test]
+fn a_row_stands_where_it_was_set_last_whatever_was_set_before() {
+    let global = Global::new();
+    global.set("B2", "1");
+    global.set("B3", "1");
+    global.set("A3", "2");
+    assert_eq!(global.reads(), "B3* A3* B2* A1 A2 B1");
+}
+
 /// Breaks: let any member set a place; take a place of none, a wrong key or an old base.
 #[test]
 fn a_wrong_place_key_or_base_sets_nothing() {
