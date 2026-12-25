@@ -1027,3 +1027,43 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
     assert!(!company.tasks().join("T-0001").exists());
     Ok(())
 }
+
+/// Break: lay the lock without its switch, compare nothing in `settings check`, or lay a place that is not there.
+#[test]
+fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Outcome {
+    let checkout = Checkout::open()?;
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\", \"~/gone\"]\n";
+    fs::write(checkout.0.path().join("build/shell.toml"), table)?;
+    let home = tempfile::tempdir()?;
+    fs::create_dir(home.path().join("shut"))?;
+    let installed = Installed::with(&settings("office"))?;
+    let co = |args: &[&str], root: Option<&Path>| -> Result<(String, String), Box<dyn Error>> {
+        let ran = Command::new(installed.program()?)
+            .args(args)
+            .args(root)
+            .env("HOME", home.path())
+            .output()?;
+        Ok((String::from_utf8(ran.stdout)?, String::from_utf8(ran.stderr)?))
+    };
+    let root = Some(checkout.0.path());
+    let parts = home.path().canonicalize()?.join(".local/state/co/lock");
+    let differs = "it is not as co lays it";
+    assert_eq!(co(&["settings", "check"], root)?.0.matches(differs).count(), 3);
+
+    let (script, open) = co(&["settings", "lay", "--lock"], root)?;
+
+    assert_eq!(script, format!("{}\n", parts.join("run").display()), "{open}");
+    assert_eq!(open, "co settings lay: left open: ~/gone is not there\n");
+    let said = co(&["settings", "check"], root)?.0;
+    assert!(
+        !said.contains(differs) && said.contains("the lock leaves open: ~/gone"),
+        "{said}"
+    );
+    let profile = fs::read_to_string(parts.join("profile.sb"))?;
+    assert!(profile.contains("/shut\")") && !profile.contains("/gone"), "{profile}");
+    for (turn, off) in [("off", true), ("on", false)] {
+        co(&["lock", turn], None)?;
+        assert_eq!(parts.join("off").exists(), off, "co lock {turn}");
+    }
+    Ok(())
+}

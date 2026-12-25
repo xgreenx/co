@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use co_core::{IfThere as _, Replace as _};
+use co_core::{Home, IfThere as _, Replace as _};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -17,6 +17,10 @@ use thiserror::Error;
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lock {
+    /// Whether it holds at all.
+    pub on: bool,
+    /// Whose commands it holds.
+    pub who: LockedMembers,
     /// What no locked command reads, lists, writes, links or renames.
     pub places: Vec<LockedPath>,
     /// What a locked command reads and never writes: what decides on the lock, and what runs outside it.
@@ -29,6 +33,26 @@ pub struct Lock {
     /// it, and none with a lock of its own.
     #[serde(default)]
     pub free_programs: Vec<LockedPath>,
+}
+
+/// The members whose commands are locked.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LockedMembers {
+    /// Those of these names.
+    Only(BTreeSet<String>),
+    /// Each of the staff but these.
+    AllBut(BTreeSet<String>),
+}
+
+impl LockedMembers {
+    /// Whether the commands of the member `name` are.
+    pub fn holds(&self, name: &str) -> bool {
+        match self {
+            LockedMembers::Only(names) => names.contains(name),
+            LockedMembers::AllBut(names) => !names.contains(name),
+        }
+    }
 }
 
 /// A path of the lock: from the root, or below the home after `~/`. A `*` at its end stands for the rest of that name.
@@ -197,13 +221,18 @@ pub struct LockFolder {
 }
 
 impl LockFolder {
-    /// The folder `below` the home at `home`, which must stand.
-    pub fn at(home: &Path, below: &str) -> io::Result<LockFolder> {
-        let home = home.canonicalize()?;
+    /// The folder in what co keeps in `home`, which must stand.
+    pub fn of(home: &Home) -> io::Result<LockFolder> {
+        let home = home.path().canonicalize()?;
         Ok(LockFolder {
-            folder: home.join(below),
+            folder: Home::at(&home).state().join("lock"),
             home,
         })
+    }
+
+    /// The home that the lock's paths stand in.
+    pub fn home(&self) -> &Path {
+        &self.home
     }
 
     /// The script that starts a line, which Claude Code's `CLAUDE_CODE_SHELL_PREFIX` names.
@@ -211,18 +240,43 @@ impl LockFolder {
         self.folder.join("run")
     }
 
-    /// Lays the script, the profile of `lock` and the sign. Who is locked, and whether the lock is off, stay as they are.
+    /// Each file co lays there for `lock`: its name, its text and its mode.
+    fn files(&self, lock: &Lock) -> [(&'static str, String, u32); 3] {
+        let script = include_str!("lock/run.sh").replace("@FOLDER@", &self.folder.to_string_lossy());
+        [
+            ("profile.sb", self.profile(lock), 0o600),
+            ("sign", "read outside the lock alone\n".to_owned(), 0o600),
+            ("run", script, 0o700),
+        ]
+    }
+
+    /// Lays the profile of `lock`, the sign and the script, which comes last: it asks for the other two. A lock whose
+    /// table says it is off is switched off; one that somebody switched off stays so.
     pub fn lay(&self, lock: &Lock) -> io::Result<()> {
         fs::create_dir_all(&self.folder)?;
-        self.folder
-            .join("profile.sb")
-            .replace_as(self.profile(lock).as_bytes(), 0o600)?;
-        self.folder
-            .join("sign")
-            .replace_as(b"read outside the lock alone\n", 0o600)?;
-        let folder = self.folder.to_string_lossy();
-        let script = include_str!("lock/run.sh").replace("@FOLDER@", &folder);
-        self.script().replace_as(script.as_bytes(), 0o700)
+        if !lock.on {
+            self.switch(false)?;
+        }
+        for (name, text, mode) in self.files(lock) {
+            self.folder.join(name).replace_as(text.as_bytes(), mode)?;
+        }
+        Ok(())
+    }
+
+    /// Each file that stands otherwise than co lays it for `lock`.
+    pub fn unlike(&self, lock: &Lock) -> io::Result<Vec<PathBuf>> {
+        let mut unlike = Vec::new();
+        for (name, text, mode) in self.files(lock) {
+            let path = self.folder.join(name);
+            let stands = match fs::read(&path).if_there()? {
+                Some(bytes) => bytes == text.as_bytes() && fs::metadata(&path)?.permissions().mode() & 0o777 == mode,
+                None => false,
+            };
+            if !stands {
+                unlike.push(path);
+            }
+        }
+        Ok(unlike)
     }
 
     /// Writes down the sessions whose commands are locked, by their ids.

@@ -7,9 +7,10 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use co_command::laid::{Installed, InstalledUnlike, Laid, Places, Unlike};
+use co_command::lock::LockFolder;
 use co_core::company::Settings;
 use co_core::hooks::HookFolder;
-use co_core::{Build, Config, Env, IfThere as _, Refusal, pattern};
+use co_core::{Build, Config, Env, Home, IfThere as _, Refusal, pattern};
 use co_ledger::Guide;
 use co_roles::roles::Templates;
 use co_web::{WebPage, sample};
@@ -19,6 +20,7 @@ use super::checkout::{Checkout, Within as _};
 use super::expected::{Expected, FILE};
 use super::{SecretValue, Setting};
 use crate::cmd::hook::closed::SETTINGS;
+use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::settings::{Standing, Standings};
 use crate::cmd::update::beside::Folder;
 use crate::cmd::update::web::{WEB, Web};
@@ -51,7 +53,7 @@ pub struct Found {
 
 impl Found {
     /// What is wrong in the checkout `root`; the page it names is fetched with `env`.
-    pub fn at(root: &Path, env: &Env) -> Result<Found, Refusal> {
+    pub fn at(root: &Path, env: &Env, home: &Home) -> Result<Found, Refusal> {
         let root = root
             .canonicalize()
             .map_err(|e| Refusal::new(format!("{}: {e}", root.display())))?;
@@ -68,6 +70,7 @@ impl Found {
         found.company(&root, &build, env);
         found.texts(&root, &build);
         found.page(&root, env);
+        found.lock(&build, home);
         match Checkout::of(&root) {
             Ok(checkout) => {
                 found.briefs(&checkout);
@@ -183,6 +186,31 @@ impl Found {
                 )),
                 Err(e) => self.wrong.push(format!("{}: {e}", path.display())),
             }
+        }
+    }
+
+    /// The lock of macOS stands in `home` as `[lock]` of the checkout's `shell.toml` has it. What differs is told: a
+    /// change of the table is laid after it merged. A table that does not read is told with the others.
+    fn lock(&mut self, build: &Build, home: &Home) {
+        let Ok(Some(lock)) = ShellToml::of(build).map(|shell| shell.lock) else {
+            return;
+        };
+        let compared = LockFolder::of(home).and_then(|parts| {
+            let (lock, open) = lock.standing(parts.home())?;
+            Ok((parts.unlike(&lock)?, open))
+        });
+        match compared {
+            Ok((unlike, open)) => {
+                self.told.extend(unlike.iter().map(|part| {
+                    format!(
+                        "{}: it is not as co lays it; `co settings lay --lock` does",
+                        part.display()
+                    )
+                }));
+                self.told
+                    .extend(open.iter().map(|place| format!("the lock leaves open: {place}")));
+            }
+            Err(e) => self.told.push(format!("the lock is not checked: {e}")),
         }
     }
 

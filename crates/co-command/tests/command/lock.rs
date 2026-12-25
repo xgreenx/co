@@ -2,10 +2,13 @@
 
 use std::error::Error;
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
+#[cfg(target_os = "macos")]
 use std::process::Command;
 
 use co_command::lock::{LeftOpen, Lock, LockFolder, LockedPath, LockedPathError};
+use co_core::Home as HomeFolder;
 use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -18,6 +21,8 @@ struct Home {
 }
 
 const TABLE: &str = r#"
+on = true
+who = { only = ["one"] }
 places = ["~/keys/shut", "~/tool*"]
 kept = ["~/settings.json"]
 outside = ["/usr/bin/ssh"]
@@ -33,7 +38,7 @@ impl Home {
             fs::write(folder.join(own).join("word"), "made up")?;
         }
         fs::write(folder.join("settings.json"), "{}")?;
-        let lock = LockFolder::at(&folder, "state/lock")?;
+        let lock = LockFolder::of(&HomeFolder::at(&folder))?;
         lock.lay(&toml::from_str::<Lock>(TABLE)?)?;
         lock.sessions(["member"])?;
         Ok(Home {
@@ -44,6 +49,7 @@ impl Home {
     }
 
     /// What `line` prints in the home, started by the script for `session`, and whether it went well.
+    #[cfg(target_os = "macos")]
     fn runs(&self, session: &str, line: &str) -> Result<(bool, String), Box<dyn Error>> {
         let done = Command::new(self.lock.script())
             .arg(line)
@@ -88,11 +94,11 @@ fn nothing_under_the_lock_takes_it_off() -> Outcome {
     let home = Home::open()?;
     for line in [
         "echo x >> settings.json",
-        "echo x > state/lock/off",
-        "echo x > state/lock/sessions",
-        "rm state/lock/sign",
-        "mv state/lock state/other",
-        "mv state other",
+        "echo x > .local/state/co/lock/off",
+        "echo x > .local/state/co/lock/sessions",
+        "rm .local/state/co/lock/sign",
+        "mv .local/state/co/lock other",
+        "mv .local other",
     ] {
         let (went, said) = home.runs("member", line)?;
         assert!(!went, "{line}: {said}");
@@ -140,7 +146,7 @@ fn one_switch_takes_the_lock_off_and_puts_it_back() -> Outcome {
 fn a_missing_part_refuses_a_locked_session_alone() -> Outcome {
     for part in ["profile.sb", "sign"] {
         let home = Home::open()?;
-        fs::remove_file(home.folder.join("state/lock").join(part))?;
+        fs::remove_file(home.folder.join(".local/state/co/lock").join(part))?;
         let (went, said) = home.runs("member", "echo ran")?;
         assert!(!went && said.contains(part) && !said.contains("ran\n"), "{said}");
         assert_eq!(home.runs("owner", "echo ran")?, (true, "ran\n".to_owned()));
@@ -187,5 +193,37 @@ fn a_place_that_is_not_there_or_has_a_second_name_is_left_open_and_told() -> Out
         file: home.folder.join("tool-b/word"),
     };
     assert_eq!(open, [tool, LeftOpen::Missing("~/gone".parse()?)]);
+    Ok(())
+}
+
+/// Break: compare the texts alone, or lay with the switch left as it is.
+#[test]
+fn a_part_that_is_changed_missing_or_can_t_be_run_is_named_and_a_lay_mends_it() -> Outcome {
+    let home = Home::open()?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    assert!(home.lock.unlike(&lock)?.is_empty());
+    let parts = home.folder.join(".local/state/co/lock");
+    fs::write(parts.join("profile.sb"), "(version 1)")?;
+    fs::remove_file(parts.join("sign"))?;
+    fs::set_permissions(parts.join("run"), fs::Permissions::from_mode(0o600))?;
+    assert_eq!(
+        home.lock.unlike(&lock)?,
+        ["profile.sb", "sign", "run"].map(|part| parts.join(part))
+    );
+
+    lock.on = false;
+    home.lock.lay(&lock)?;
+
+    assert!(home.lock.unlike(&lock)?.is_empty());
+    assert!(parts.join("off").exists(), "the table says it is off");
+    Ok(())
+}
+
+#[test]
+fn a_member_is_locked_by_name_or_with_all_but_some() -> Outcome {
+    let all = TABLE.replace("only", "all-but");
+    let (only, but): (Lock, Lock) = (toml::from_str(TABLE)?, toml::from_str(&all)?);
+    assert!(only.who.holds("one") && !only.who.holds("two"));
+    assert!(!but.who.holds("one") && but.who.holds("two"));
     Ok(())
 }

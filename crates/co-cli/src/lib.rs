@@ -26,6 +26,7 @@ pub mod cmd {
     pub mod ledger;
     pub mod limits;
     pub mod listening;
+    pub mod lock;
     pub mod memory;
     pub mod msg;
     pub mod note;
@@ -78,11 +79,11 @@ use cmd::msg::outbox::Outbox;
 use cmd::{
     agent::AgentArgs, awaited::WaitCommand, claude::ClaudeArgs, company::CompanyArgs, daemon::DaemonArgs,
     disk::DiskArgs, docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs,
-    limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs,
-    question::AskArgs, roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand, settings::SettingsArgs,
-    shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs, task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs,
-    update::CommandsArgs, update::UpdateArgs, update::version::VersionArgs, usage::UsageArgs, watch::WatchArgs,
-    word::WordCommand,
+    limits::LimitsArgs, lock::LockArgs, memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs,
+    question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand,
+    settings::SettingsArgs, shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs, task::TaskArgs, tell::TellArgs,
+    timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, update::version::VersionArgs, usage::UsageArgs,
+    watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -897,6 +898,8 @@ pub enum Area {
     Update(UpdateArgs),
     /// Bring a version of co live, or go back to the one before, as far as the approvals allow; run it again to go on.
     Version(VersionArgs),
+    /// Switch the lock of macOS that members' commands start under on or off.
+    Lock(LockArgs),
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
     #[command(hide = true)]
     Commands(CommandsArgs),
@@ -961,6 +964,7 @@ impl Command for Area {
             Area::Page(args) => args.queue(),
             Area::Update(args) => args.queue(),
             Area::Version(args) => args.queue(),
+            Area::Lock(args) => args.queue(),
             Area::Commands(args) => args.queue(),
             Area::Settings(args) => args.queue(),
             Area::Staff(args) => args.queue(),
@@ -1014,6 +1018,7 @@ impl Command for Area {
             Area::Page(args) => checked.hand(ctx, args),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Version(args) => checked.hand(ctx, args),
+            Area::Lock(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),
             Area::Settings(args) => checked.hand(ctx, args),
             Area::Staff(args) => checked.hand(ctx, args),
