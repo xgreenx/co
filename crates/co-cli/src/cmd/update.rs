@@ -16,8 +16,8 @@ use std::process::{self, ExitCode};
 use std::str::FromStr;
 use std::time::Duration;
 
-use clap::{Args, CommandFactory};
-use co_core::company::{Settings, SettingsError};
+use clap::{Args, CommandFactory, Subcommand};
+use co_core::company::{PROGRAM_REPOSITORY, Settings, SettingsError};
 use co_core::{
     Acts, Command, CommandRunner, Done, Env, Hex as _, ORIGIN_MAIN, Refusal, Replace, RunError, Sha, System,
 };
@@ -31,6 +31,7 @@ use sha2::{Digest, Sha256};
 use crate::{Checked, Cli, Command as CliCommand, Context};
 use beside::{ACTS, APP, Folder, Listed, NoFile};
 use checked::Unfit;
+use fetch::{Release, Version};
 pub use noted::{Found, Noted, Source};
 use pin::{FOLDER, PIN, Pin, PinError};
 use stopped::{CompanyDaemon, Stop};
@@ -75,12 +76,36 @@ const START: Duration = Duration::from_secs(30);
 /// How long the daemon has to answer `update.failed`.
 const ANSWER: Duration = Duration::from_secs(30);
 
-/// `co update`: builds the co that main names into `bin/co-current`; it takes no arguments.
-#[derive(Debug, Args)]
-pub struct UpdateArgs {}
+/// `co update`: installs the co that main names as `bin/co-current`.
+#[derive(Debug, Default, Args)]
+pub struct UpdateArgs {
+    /// What it does in place of an update.
+    #[command(subcommand)]
+    pub only: Option<Only>,
+}
+
+/// What `co update` does without a change to what is installed.
+#[derive(Debug, Subcommand)]
+pub enum Only {
+    /// Print the name that a checkout's co gets in `bin`, by its files `build/co/Cargo.toml` and `build/company.toml`.
+    Name {
+        /// The checkout.
+        checkout: PathBuf,
+    },
+    /// Fetch the program GitHub built of a version that no pin names yet, check its signed record, and print the lines
+    /// that name it in `build/co/Cargo.toml`.
+    Fetch {
+        /// The version, such as 0.3.0.
+        version: Version,
+        /// The commit it was built of.
+        commit: Sha,
+        /// Where the program goes: a path where nothing stands.
+        file: PathBuf,
+    },
+}
 
 impl UpdateArgs {
-    /// Starts this update again with the company's settings, once it wrote them to `missing`, the file the program
+    /// Starts this command again, with the words it was called with and the company's settings, once it wrote them to `missing`, the file the program
     /// lacks beside it: they are those of origin's main, as the checkout around the program last saw it. Answers only
     /// why it did not.
     pub fn restored(missing: PathBuf) -> Refusal {
@@ -103,7 +128,7 @@ impl UpdateArgs {
             return refused(&e);
         }
         match env::current_exe() {
-            Ok(program) => refused(&process::Command::new(program).arg("update").exec()),
+            Ok(program) => refused(&process::Command::new(program).args(env::args_os().skip(1)).exec()),
             Err(e) => refused(&e),
         }
     }
@@ -118,6 +143,13 @@ impl CliCommand for UpdateArgs {
     /// Updates the binary of the main checkout of the context's build folder, telling the managers through that
     /// checkout's daemon what stops it.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        if let Some(only) = self.only {
+            let said = only.said(ctx)?;
+            return match ctx.out.write_all(said.as_bytes()) {
+                Ok(()) => Ok(ExitCode::SUCCESS),
+                Err(e) => Err(Refusal::new(format!("co update: {e}"))),
+            };
+        }
         let main = ctx.company.main_checkout()?;
         let tell = CompanyDaemon {
             tasks: Store::company_folder(&main),
@@ -137,6 +169,24 @@ impl CliCommand for UpdateArgs {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         })
+    }
+}
+
+impl Only {
+    /// Does it, and answers what it prints.
+    fn said(self, ctx: &Context<'_>) -> Result<String, Refusal> {
+        match self {
+            Only::Name { checkout } => Tree::in_files(&checkout).map(|tree| tree.binary() + "\n"),
+            Only::Fetch { version, commit, file } => {
+                let commit = Commit {
+                    repo: PROGRAM_REPOSITORY.parse()?,
+                    rev: commit,
+                };
+                let github = ctx.company.github()?;
+                let release = Release::unpinned(version, &commit, &github, ctx.company.env(), &file);
+                release.map(|release| release.to_string()).map_err(Refusal::of)
+            }
+        }
     }
 }
 
@@ -213,6 +263,27 @@ impl fmt::Display for CommandPath {
 pub struct Tree(String);
 
 impl Tree {
+    /// That of the co whose pin or sources, and then its settings' git id, are `named`, each on its line.
+    fn of(named: &str) -> Tree {
+        Tree(hex::encode(Sha256::digest(named)))
+    }
+
+    /// That of the co that the files of `checkout` pin, committed or not.
+    fn in_files(checkout: &Path) -> Result<Tree, Refusal> {
+        let pin = checkout.join(PIN);
+        let unread = |e| Refusal::new(format!("{}: {e}", pin.display()));
+        let pinned = Pin::of(&fs::read_to_string(&pin).map_err(unread)?).map_err(Refusal::of)?;
+        let Some(pinned) = pinned else {
+            return Err(Refusal::new(format!("{} pins no commit", pin.display())));
+        };
+        let hash = ["git", "hash-object", "--", SETTINGS].map(str::to_owned);
+        let id = System::default()
+            .run(&Command::new(hash, GIT).cwd(checkout))
+            .and_then(Done::checked)
+            .map_err(Refusal::of)?;
+        Ok(Tree::of(&(pinned.names() + &String::from_utf8_lossy(&id.stdout))))
+    }
+
     /// The binary built from it, a file of `bin`.
     fn binary(&self) -> String {
         format!("co-{}", self.0)
@@ -424,16 +495,15 @@ impl Update<'_> {
         let (folder, named) = match &pin {
             Some(pin) => {
                 let settings = self.printed(&["rev-parse", &settings])?;
-                (FOLDER, [pin.names().as_bytes(), &settings].concat())
+                (FOLDER, pin.names() + &String::from_utf8_lossy(&settings))
             }
             None => {
-                let sources = format!("{commit}:{WORKSPACE}");
-                (WORKSPACE, self.printed(&["rev-parse", &sources, &settings])?)
+                let ids = self.printed(&["rev-parse", &format!("{commit}:{WORKSPACE}"), &settings])?;
+                (WORKSPACE, String::from_utf8_lossy(&ids).into_owned())
             }
         };
-        let tree = Tree(hex::encode(Sha256::digest(&named)));
+        let tree = Tree::of(&named);
         // The settings' id is the last line of what the tree is named after.
-        let named = String::from_utf8_lossy(&named);
         let settings = named.lines().last().unwrap_or_default().to_owned();
         let branch = self.git(&["symbolic-ref", "-q", "--short", "HEAD"])?;
         let branch = String::from_utf8_lossy(&branch.stdout);

@@ -22,7 +22,7 @@ use co_messages::messages::held_but;
 use co_messages::messages::record::Wake;
 use co_messages::queue::{Item, OpenRoute, QueueCheck, Stop};
 use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER};
+use co_store::roster::{Change, Except, FOLDER};
 use co_store::store::StoreError;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -455,7 +455,7 @@ fn a_message_stops_a_step_that_it_may_be_about() {
     let pr = "https://github.com/acme/oven/pull/12".parse().expect("a pull request");
     let about = About::requests([&pr]).rows([&"Oven. bake".to_owned()]);
     let stops = |text: &str| about.stopped_by(&message(id, text));
-    let hold = held_but([&"T-0001/Door".to_owned()]);
+    let hold = held_but(&Except::from(BTreeSet::from(["T-0001/Door".to_owned()])));
     for text in [
         "https://github.com/acme/oven/pull/12 has a finding, and https://github.com/acme/oven/pull/13 none",
         "https://github.com/acme/oven/pull/13 goes in before #12",
@@ -824,6 +824,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "memory learned T-0001 nothing",
                 "memory read N-0001",
                 "memory propose --body-file -",
+                "pr diff https://github.com/ada/company/pull/9",
                 "wait add ask --recommend yes",
                 "wait edit 1 --why because",
                 "wait done 1",
@@ -879,6 +880,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "slack --door slack.sock",
                 "slack key",
                 "update",
+                "update name .",
+                "update fetch 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
                 "commands",
                 "settings",
                 "settings acts folder",
@@ -900,7 +903,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "needs",
                 "decision list T-0001",
                 "decision show P-0001",
-                "pr diff https://github.com/ada/company/pull/9",
                 "pr state https://github.com/ada/company/pull/9",
                 "pr halves",
                 "self-merge try https://github.com/ada/company/pull/9",

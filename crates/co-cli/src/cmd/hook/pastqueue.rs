@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::pattern;
-use co_run::Lanes;
+use co_run::{Lanes, ProgramRun};
 use co_usage::shell::{Heredoc, Ran, Script};
 use regex::Regex;
 
@@ -369,7 +369,6 @@ impl PastQueue {
             if verb < words.len() {
                 words[1..=verb].rotate_right(1);
             }
-            PastQueue::example_first(&mut words);
         }
         if words[0] == "pnpm" {
             if let Some(folder) = words.get(1).and_then(|word| word.strip_prefix("--dir=")) {
@@ -395,27 +394,6 @@ impl PastQueue {
         }
         words
     }
-
-    /// Puts the `--example <name>` of a `cargo run` right behind it, where the queue's settings have it.
-    fn example_first(words: &mut Vec<String>) {
-        if words.get(1).is_none_or(|verb| verb != "run") {
-            return;
-        }
-        let own = words.iter().take_while(|word| *word != "--");
-        let Some(at) = own
-            .into_iter()
-            .position(|word| word == "--example" || word.starts_with("--example="))
-        else {
-            return;
-        };
-        if let Some(name) = words[at].strip_prefix("--example=") {
-            let name = name.to_owned();
-            words.splice(at..=at, ["--example".to_owned(), name]);
-        }
-        if at + 1 < words.len() {
-            words[2..=at + 1].rotate_right(2);
-        }
-    }
 }
 
 impl Display for PastQueue {
@@ -430,17 +408,31 @@ impl Display for PastQueue {
                  step that builds nothing runs by its own command, as `cargo fmt` does."
             );
         }
-        f.write_str("Builds and tests go through the queue here. In the same folder: `")?;
+        let run = ProgramRun::of(&self.command);
+        f.write_str(match run {
+            Some(_) => "`cargo run` builds past the queue. Build the program there, in the same folder: `",
+            None => "Builds and tests go through the queue here. In the same folder: `",
+        })?;
         for set in &self.set {
             // Quoted as a whole it would be a program's name.
             let (name, value) = set.split_once('=').unwrap_or((set, ""));
             write!(f, "{name}={} ", shlex::try_quote(value).unwrap_or_default())?;
         }
         f.write_str("co run add --task <task> -- ")?;
-        f.write_str(&shlex::try_join(self.command.iter().map(String::as_str)).unwrap_or_default())?;
-        f.write_str("`. It tells you when the run has ended.")?;
+        let queued = run.as_ref().map_or(&self.command, |run| &run.build);
+        f.write_str(&shlex::try_join(queued.iter().map(String::as_str)).unwrap_or_default())?;
+        match &run {
+            Some(run) => write!(f, "`. {}", run.start())?,
+            None => f.write_str("`. It tells you when the run has ended.")?,
+        }
+        if run.is_none() && queued.starts_with(&["cargo".to_owned(), "build".to_owned()]) {
+            f.write_str(" Where you need no program, `cargo check` there is quicker.")?;
+        }
         if !self.set.is_empty() {
-            f.write_str(" A variable reaches a run on this machine alone, not one that goes to another.")?;
+            f.write_str(match run {
+                Some(_) => " The program needs the variables of your line too.",
+                None => " A variable reaches a run on this machine alone, not one that goes to another.",
+            })?;
         }
         Ok(())
     }

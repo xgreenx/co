@@ -1380,10 +1380,12 @@ impl MergeArgs {
 }
 
 impl Command for PrArgs {
-    /// `diff`, `state` and `halves` read; merging, linking, tagging a PR and letting it go step forward; holding it is a stop.
+    /// `state` and `halves` read, and `diff` does but for the questions it puts; merging, linking, tagging a PR and letting it go step forward; holding it is a stop.
     fn queue(&self) -> QueueCheck {
         match self {
-            PrArgs::Diff(_) | PrArgs::State { .. } | PrArgs::Halves => QueueCheck::Read,
+            // It records which questions it put, and waits on nothing.
+            PrArgs::Diff(_) => QueueCheck::Resolve,
+            PrArgs::State { .. } | PrArgs::Halves => QueueCheck::Read,
             PrArgs::Merge(_) | PrArgs::Link { .. } | PrArgs::Tag { .. } | PrArgs::Unhold { .. } => QueueCheck::Forward,
             PrArgs::Hold { .. } => QueueCheck::Stop(Stop::Hold),
         }
@@ -1450,7 +1452,7 @@ impl PrArgs {
         match self {
             PrArgs::Diff(diff) => {
                 let co = post.place.reviewing(github.as_ref())?;
-                post.out.print(diff.diff(&co, github.as_ref(), cwd)?)?;
+                post.out.print(diff.diff(&co, acting, github.as_ref(), cwd)?)?;
             }
             PrArgs::State { url } => {
                 let mut co = post.place.reviewing(github.as_ref())?;
@@ -1591,8 +1593,16 @@ impl PrArgs {
 }
 
 impl DiffArgs {
-    /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd`.
-    pub fn diff(self, co: &Company<'_, ReadStore>, github: &impl GitHub, cwd: &Path) -> Result<String, Refusal> {
+    /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd`, and behind it the
+    /// questions its reader has to answer with a verdict, recorded in what `acting` gives. Why they were not put stands
+    /// there in their place: the change is read all the same.
+    pub fn diff<'c>(
+        self,
+        co: &Company<'_, ReadStore>,
+        acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
+        github: &impl GitHub,
+        cwd: &Path,
+    ) -> Result<String, Refusal> {
         let DiffArgs {
             pr,
             clone,
@@ -1606,7 +1616,16 @@ impl DiffArgs {
             since,
             on_behalf: on_behalf.as_deref(),
         };
-        Ok(co.diff(&asked)?)
+        let change = co.diff(&asked)?;
+        let put = acting().and_then(|co| Ok(co.ask_reader(github, &pull, on_behalf.as_deref())?));
+        Ok(match put {
+            Ok(None) => change,
+            // Whoever sees the top of a long change alone knows of them too.
+            Ok(Some(questions)) => {
+                format!("your verdict answers the questions at the end of this\n{change}\n{questions}")
+            }
+            Err(why) => format!("{change}\nthe questions of your role were not put: {why}\n"),
+        })
     }
 }
 

@@ -115,6 +115,23 @@ impl RunEnds {
         )
     }
 
+    /// The path of each program that a run which passed built, as the message says it.
+    fn built(&self, seen: &Seen) -> String {
+        if seen.state != State::Ended(End::Passed) {
+            return String::new();
+        }
+        let id = seen.entry.id;
+        let programs = self.runs.programs(id).unwrap_or_else(|error| {
+            tracing::warn!(id, %error, "co_watch::runends::RunEnds::built: a run's programs do not read");
+            Vec::new()
+        });
+        if programs.is_empty() {
+            return String::new();
+        }
+        let named = programs.iter().map(|program| format!("`{}`", program.display()));
+        format!("it built {}; ", FirstFew::<NAMED>::of(named))
+    }
+
     /// What the owner of a run that is over reads; none where it knows, having ended the run itself.
     fn told(&self, seen: &Seen) -> Option<String> {
         let entry = &seen.entry;
@@ -132,7 +149,11 @@ impl RunEnds {
         };
         let ended = format!("**Run {} {}{ran}", entry.id, seen.state);
         let failed = failed.map(|failed| format!("{failed}; ")).unwrap_or_default();
-        let output = format!("{failed}its output: {}", self.runs.log(entry.id).display());
+        let output = format!(
+            "{failed}{}its output: {}",
+            self.built(seen),
+            self.runs.log(entry.id).display()
+        );
         let command = entry.what.command.join(" ");
         Some(match command.split_once('\n') {
             _ if command.is_empty() => format!("{ended}.** It was your hold of the queue."),

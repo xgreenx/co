@@ -16,9 +16,11 @@ defaults:
     shell: bash
 
 env:
-  # `yes`: a version and each state of main publish themselves. `no`: a version stays a draft, which a person publishes,
-  # and a push that changes no number builds nothing.
-  PUBLISHES_ITSELF: 'no'
+  # `yes`: a version publishes itself, marked as a pre-release until a person takes the mark off. `no`: it stays a draft,
+  # which a person publishes.
+  VERSIONS_PUBLISH: 'yes'
+  # `yes`: each state of main is built and publishes itself. `no`: a push that changes no number builds nothing.
+  MAIN_PUBLISHES: 'no'
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -61,7 +63,7 @@ jobs:
           [[ "$now" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           # The first run of this workflow builds the number it finds.
           if [ "$now" = "$before" ] && git cat-file -e "$BEFORE:.github/workflows/release.yml"; then
-            { echo version=no; echo "build=$PUBLISHES_ITSELF"; echo "tag=main-${GITHUB_SHA:0:8}"; } >> "$GITHUB_OUTPUT"
+            { echo version=no; echo "build=$MAIN_PUBLISHES"; echo "tag=main-${GITHUB_SHA:0:8}"; } >> "$GITHUB_OUTPUT"
             exit
           fi
           newest=$(grep -m1 '^## ' CHANGELOG.md)
@@ -348,7 +350,7 @@ jobs:
               echo "sha256.${PROGRAM#co-} = \"$SHA256\""
               echo '```'
             } >> notes.md
-            kind=(--title "$TAG")
+            kind=(--prerelease --title "$TAG")
           else
             kind=(--prerelease --title "main, $(date -u '+%-d %B %H:%M'), ${GITHUB_SHA:0:8}")
           fi
@@ -357,7 +359,11 @@ jobs:
 
       - name: Publish it
         run: |
-          if [ "$PUBLISHES_ITSELF" = yes ]; then
+          case "$VERSION" in
+            yes) publishes=$VERSIONS_PUBLISH ;;
+            *) publishes=$MAIN_PUBLISHES ;;
+          esac
+          if [ "$publishes" = yes ]; then
             gh release edit "$TAG" --draft=false
           else
             echo "$TAG stays a draft until a person publishes it" | tee -a "$GITHUB_STEP_SUMMARY"

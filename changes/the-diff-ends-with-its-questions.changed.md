@@ -1,0 +1,1 @@
+- **`co pr diff` ends with the questions its reader answers in the verdict.** They are recorded as asked, so `co verdict` asks the same ones and takes the answers at the first try. Its first line says that they are there. An author, and who has no role in the task, reads the change alone.
