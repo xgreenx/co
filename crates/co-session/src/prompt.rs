@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use std::time::SystemTime;
 
 use co_core::pattern;
+use jiff::Timestamp;
 use memchr::memmem;
 use regex::Regex;
 use regex::bytes::Regex as BytesRegex;
@@ -18,6 +19,7 @@ use crate::content::Content;
 use crate::loose::JsonLine;
 use crate::summon::Summon;
 use crate::transcript::Transcript;
+use crate::turns::By;
 
 /// The texts Claude Code writes as the one block of a turn that was interrupted, by the app or by a person.
 const INTERRUPTED: [&str; 2] = [
@@ -176,8 +178,10 @@ impl fmt::Display for Unparsed {
 /// A transcript line read for a prompt: its `type` picks what is read, and a line of another type is not read further.
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
-enum Line {
+pub(crate) enum Line {
     User(User),
+    /// The model's answer, of which the same fields count.
+    Assistant(User),
     Attachment(Attached),
     #[serde(other)]
     Other,
@@ -186,7 +190,7 @@ enum Line {
 /// A user entry: a person's or a peer's prompt, a cut marker, or context the app added.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct User {
+pub(crate) struct User {
     uuid: Option<String>,
     timestamp: Option<String>,
     cwd: Option<String>,
@@ -201,7 +205,7 @@ struct User {
 /// An attachment entry, a queued prompt among others.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Attached {
+pub(crate) struct Attached {
     uuid: Option<String>,
     timestamp: Option<String>,
     cwd: Option<String>,
@@ -276,7 +280,12 @@ impl Content<Block> {
 
     /// The words of the text blocks: their text outside the app's notes, folded.
     fn words(&self) -> String {
-        let joined = match self {
+        Words(&self.text()).folded()
+    }
+
+    /// The text blocks as written, without the app's notes.
+    fn text(&self) -> String {
+        match self {
             Self::Text(text) => REMINDER.replace_all(text, "").into_owned(),
             Self::Blocks(blocks) => blocks
                 .iter()
@@ -286,8 +295,7 @@ impl Content<Block> {
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
-        };
-        Words(&joined).folded()
+        }
     }
 }
 
@@ -337,6 +345,36 @@ impl Line {
                 origin: queued.origin.as_ref().and_then(|origin| origin.kind.as_deref()),
                 content: queued.prompt.as_ref(),
             }),
+            _ => None,
+        }
+    }
+
+    /// What a person or the model says in the main conversation, with the entry's id and time; none for any other line.
+    pub(crate) fn spoken(&self) -> Option<(String, Timestamp, By, String)> {
+        let of = |uuid: &str, at: &str, by, content: &Content<Block>| {
+            let text = content.text();
+            (!text.trim().is_empty()).then_some((uuid.to_owned(), at.parse().ok()?, by, text))
+        };
+        if let Self::Assistant(answer) = self {
+            let content = answer.message.as_ref()?.content.as_ref()?;
+            let main = answer.is_sidechain != Some(true) && answer.is_meta != Some(true);
+            return main
+                .then(|| {
+                    of(
+                        answer.uuid.as_deref()?,
+                        answer.timestamp.as_deref()?,
+                        By::Model,
+                        content,
+                    )
+                })
+                .flatten();
+        }
+        let asked = self.asked()?;
+        // Whatever the watcher's wake says, no person typed it, so its command's path does not matter here.
+        match asked.said("") {
+            Ok(Some(Said::Prompted(prompt))) if prompt.person && !prompt.words.is_empty() => {
+                of(asked.uuid?, asked.timestamp?, By::Person, asked.content?)
+            }
             _ => None,
         }
     }

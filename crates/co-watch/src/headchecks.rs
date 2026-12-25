@@ -7,7 +7,7 @@ use crate::event::{GitHubEvent, PrChange};
 use crate::hook::Kind;
 use crate::prs::Hears;
 use co_core::{At, PullRequestRef, Sha, Whole as _};
-use co_github::{ByPr, Ci, GitHub, GitHubError, RollupState};
+use co_github::{ByPr, Ci, GitHub, GitHubError};
 use co_messages::messages::room::{Part, Room};
 use jiff::Timestamp;
 use std::collections::HashMap;
@@ -70,11 +70,10 @@ impl Kept {
         let Some((ci, _)) = self.stood() else {
             return true;
         };
-        let waits = matches!(ci.state, Some(RollupState::Pending | RollupState::Expected));
         match event.kind {
             Kind::PullRequest => event.change != Some(PrChange::Aside),
             _ if event.head.as_ref().is_some_and(|head| *head != ci.head) => true,
-            _ if ci.running.is_empty() && !waits => true,
+            _ if ci.ended() => true,
             Kind::CheckRun => !event.going && !ci.red(),
             _ => !event.going,
         }

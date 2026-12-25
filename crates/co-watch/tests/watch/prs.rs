@@ -9,14 +9,14 @@ use co_core::{At, PrSettled, PrState, PullRequestRef};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Answer, Batch, FakeGitHub, ScriptedGh, ci_at};
 use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, commit_id, pull, session};
-use co_github::{Ci, RollupState, Settlement, Title};
+use co_github::{Checks, Ci, RollupState, Settlement, Title};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
 use co_shown::Line;
 use co_watch::event::GitHubEvent;
 use co_watch::headchecks::{HeadChecks, PERIOD};
 use co_watch::hook::Kind;
-use co_watch::prs::{Ask, Checks, Document, Hears as _, Prs, Standing, TITLES, Titled, VERSION};
+use co_watch::prs::{Ask, Document, Hears as _, Prs, Standing, TITLES, Titled, VERSION};
 use tempfile::TempDir;
 
 use crate::judge::Judge;

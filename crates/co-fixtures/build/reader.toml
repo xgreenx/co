@@ -5,3 +5,13 @@ dollars = 1.0
 [repositories]
 "ada/company" = "ada/company"
 "acme/site" = "acme/site"
+
+# What the owner, the manager and the leads said in a day, read once by a session without a tool as the day ends at 05:00
+# UTC. Its list of what a program could do by itself goes to `<day>.md` in `folder`, under the home. Without this table
+# no day is read, nor is one after `last`. A turn that names what page.toml never shows stays out, and so does one that a
+# pattern of `left_out` finds. The oldest hours go where the text would cost more than `dollars`.
+[day]
+last = "2026-01-01"
+dollars = 6.0
+folder = "ada/days"
+left_out = ['(?i)\bpayroll\b']

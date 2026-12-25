@@ -14,6 +14,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_cli::cmd::daemon::hearing::StoreHearing;
+use co_cli::cmd::daemon::locked::LockedSessions;
 use co_cli::cmd::daemon::staffed::StoreStaffed;
 use co_cli::cmd::msg::ANSWER;
 use co_core::company::OWNER;
@@ -29,6 +30,7 @@ use co_messages::msg::held::Present;
 use co_messages::msg::wait::Hearing;
 use co_session::conversation::Reads;
 use co_store::store::Store;
+use co_watch::duty::Duty as _;
 use co_watch::ring::{RingState, Waking};
 use co_watch::safeguards::{Row, Staffed};
 use co_watch::state::StateFile;
@@ -568,4 +570,36 @@ fn a_member_s_open_rows_name_their_task_s_team_lead() {
         lead: "dry-team-lead".to_owned(),
     };
     assert_eq!(staffed.rows("dry-developer"), [row("S1"), row("S2")]);
+}
+
+/// Under the lock are the app's session and each conversation of a member the table names; a manager is never, and a
+/// table that names nobody of the staff empties the list. Break: leave out the look at the managers, or at the records.
+#[test]
+fn the_lock_lists_the_sessions_of_the_members_its_table_names() -> Result<(), Box<dyn std::error::Error>> {
+    let company = Company::new();
+    let record = SessionRecord {
+        host_session_id: Some(DEV.to_owned()),
+        session_id: Some(CLAUDE.to_owned()),
+        ..SessionRecord::default()
+    };
+    company.record(1, &record);
+    let list = company.path(".local/state/co/lock/sessions");
+    let store = Arc::new(Store::folder(company.path("tasks")));
+    let mut duty = LockedSessions {
+        build: company.path("build"),
+        home: Home::at(company.home.path()),
+        staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+    };
+    let mut listed = |who: &str| -> Result<BTreeSet<String>, Box<dyn std::error::Error>> {
+        let table = format!("[lock]\non = true\nwho = {{ {who} }}\nplaces = []\n");
+        Company::write(&company.path("build/shell.toml"), &table);
+        duty.pass(&mut (), Timestamp::now())?;
+        Ok(fs::read_to_string(&list)?.lines().map(str::to_owned).collect())
+    };
+    let dev = BTreeSet::from([DEV.to_owned(), CLAUDE.to_owned()]);
+
+    assert_eq!(listed("only = [\"dev-1\"]")?, dev);
+    assert_eq!(listed("all-but = [\"dev-9\"]")?, dev, "the manager runs free");
+    assert_eq!(listed("all-but = [\"dev-1\"]")?, BTreeSet::new());
+    Ok(())
 }

@@ -3,6 +3,7 @@
 
 mod asks;
 mod caught;
+mod day;
 mod leaving;
 mod look;
 mod reading;
