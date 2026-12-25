@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{Build, Env, Home, System};
+use co_fixtures::github::FakeGitHub;
 use co_store::store::ReadStore;
 use co_watch::checks::{Check, Checks, ChecksTold, Costs, OwnChecks, OwnCosts, TestsOf};
 use co_watch::duty::{Duty as _, RETRY};
@@ -121,7 +122,11 @@ fn duty(costs: Box<dyn Costs>) -> Checks<System> {
         Path::new("/nowhere").to_owned(),
         System::default(),
         Env::current(),
-        OwnChecks { tests, costs },
+        OwnChecks {
+            tests,
+            costs,
+            github: Arc::new(FakeGitHub::default()),
+        },
     )
 }
 

@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use crate::{Command, CommandRunner as _, Env, IfThere as _, Replace as _, RunError, System};
+use co_core::replace::beside;
+use co_core::{Command, CommandRunner as _, Env, IfThere as _, RunError, System};
 
 /// The longest a git that reads a setting may take.
 const GIT: Duration = Duration::from_secs(10);
@@ -146,6 +147,27 @@ impl Hook {
     pub fn is_cos(&self, text: &str) -> bool {
         let marked = self.text.lines().nth(1).is_some_and(|line| line.starts_with(MARK));
         marked || code(&self.text).eq(code(text))
+    }
+}
+
+/// A file put in place by a rename, its mode set when it is made, so that no reader finds it half written or without
+/// its mode.
+pub trait ReplaceAs {
+    /// `bytes` in place of this path's file, of `mode`. A mode that lets others write is refused.
+    fn replace_as(&self, bytes: &[u8], mode: u32) -> io::Result<()>;
+}
+
+impl ReplaceAs for Path {
+    fn replace_as(&self, bytes: &[u8], mode: u32) -> io::Result<()> {
+        if mode & 0o022 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("mode {mode:o} lets others write"),
+            ));
+        }
+        let (spare, _) = beside(self, bytes, mode)?;
+        spare.persist(self).map_err(|error| error.error)?;
+        Ok(())
     }
 }
 

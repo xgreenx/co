@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "co-cli"
-version = "0.3.1"
+version = "0.3.3"
 dependencies = [
  "cargo_metadata",
  "clap",
@@ -486,6 +486,7 @@ dependencies = [
  "co-core",
  "co-fixtures",
  "co-shlex",
+ "co-store",
  "indexmap",
  "jiff",
  "nix",
@@ -885,6 +886,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -932,6 +934,7 @@ dependencies = [
  "co-ledger",
  "co-messages",
  "co-reader",
+ "co-roles",
  "co-run",
  "co-session",
  "co-shown",

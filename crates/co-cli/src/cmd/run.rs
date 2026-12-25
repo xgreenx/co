@@ -37,7 +37,9 @@ const TURN: &str = "turn";
 /// `co run`'s subcommands.
 #[derive(Debug, Subcommand)]
 pub enum RunCommand {
-    /// Add a build or a test to the queue; it runs by itself once its turn comes, on the files as they are now.
+    /// Add a build or a test to the queue; it runs by itself once its turn comes. A repository's own
+    /// script gives it the files as they are now; any other run starts in the folder, and only while no file there has
+    /// changed. The folder stays until the run ends.
     ///
     /// Everybody who may list the queue reads the command's words, so put no secret in them, and run no outsider's
     /// code here.
@@ -416,6 +418,17 @@ impl AddArgs {
             Some(_) => what.clone.clone(),
             None => what.clone.join(&what.folder),
         };
+        // One sent back by the other machine runs in the main lane.
+        let copied = [lane, Lane::Main].iter().all(|lane| {
+            let repo = what.repo.as_ref();
+            repo.is_some_and(|repo| lanes.script(repo, *lane).is_some())
+        });
+        let keep = if copied {
+            "on the files as they are now; keep the folder until it ends"
+        } else {
+            "in the folder itself: change no file there before it starts, or it may not start, and keep the folder until \
+             it ends"
+        };
         let github = match queue.github(&what) {
             Ok(Some(Said::Answered(answer))) => {
                 return Ok(format!(
@@ -451,7 +464,7 @@ impl AddArgs {
         let id = queue.start(what)?;
         let log = queue.runs.log(id);
         Ok(format!(
-            "{github}{here}run {id} waits in the {lane} lane, on the files as they are now, in {}; its output: {}\n",
+            "{github}{here}run {id} waits in the {lane} lane for {}, {keep}; its output: {}\n",
             starts.display(),
             log.display()
         ))

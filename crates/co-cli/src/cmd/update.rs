@@ -108,9 +108,9 @@ pub enum Only {
 }
 
 impl UpdateArgs {
-    /// Starts this command again, with the words it was called with and the company's settings, once it wrote them to `missing`, the file the program
-    /// lacks beside it: they are those of origin's main, as the checkout around the program last saw it. Answers only
-    /// why it did not.
+    /// Starts this command again, with the words it was called with and the company's settings, once it wrote them to
+    /// `missing`, the file the program lacks beside it: they are those of origin's main, as the checkout around the
+    /// program last saw it. Answers only why it did not.
     pub fn restored(missing: PathBuf) -> Refusal {
         let refused = |why: &dyn fmt::Display| {
             let e = SettingsError::Missing(missing.clone());

@@ -10,6 +10,7 @@ use std::{fs, slice};
 
 use co_core::{Build, Command, CommandRunner, Done, Env, Home, MANAGER, RunError, System};
 use co_fixtures::Program as _;
+use co_fixtures::github::FakeGitHub;
 use co_messages::messages::record::Wake;
 use co_store::store::ReadStore;
 use co_watch::checks::{Check, Checks, ChecksTold, OwnChecks, OwnCosts, TestsOf};
@@ -83,6 +84,7 @@ fn own() -> OwnChecks {
             labels: None,
         },
         costs: Box::new(OwnCosts),
+        github: Arc::new(FakeGitHub::default()),
     }
 }
 
@@ -493,6 +495,18 @@ fn a_row_names_one_check_with_all_its_figures() {
         ("daemon_cost = { mb = 0, percent = 3 }", "0 MB"),
         ("daemon_cost = { mb = 250, percent = -1 }", "-1 %"),
         ("daemon_cost = { mb = 250, percent = 3, gb = 1 }", "gb"),
+        (
+            &format!("role_pin = {{ branch = \"main\", mend = \"m\" }}\n{disk}"),
+            "exactly one",
+        ),
+        ("role_pin = { mend = \"m\" }", "branch"),
+        ("role_pin = { branch = \"main\" }", "mend"),
+        ("mcp_server = { entry = \"menu\" }", "url"),
+        (
+            "mcp_server = { entry = \"m\", url = \"menu/mcp\", helper = \"h\", answers = 401, mend = \"m\" }",
+            "no address",
+        ),
+        ("deployed_image = { called = \"the oven\" }", "pods"),
     ] {
         let refused = row(work).expect_err(work);
         assert!(refused.contains(says), "{work}: {refused}");

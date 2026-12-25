@@ -15,8 +15,8 @@ use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Commit, Compare,
     FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, HeadRecord, Headline, HeldBack, Issue, IssueText,
     JobAttempt, Landed, LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note,
-    PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement,
-    TakenBack, Tips, Touched, WorkflowRun,
+    Opened, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen,
+    Settlement, TakenBack, Tips, Touched, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -171,12 +171,16 @@ pub struct FakeGitHub {
     pub logs: BTreeMap<(String, u64), String>,
     /// A branch's commits, newest first, by repository.
     pub merged_in: BTreeMap<String, Vec<Landed>>,
+    /// The pull requests that an account opened, by repository and account; one not here is not found.
+    pub opened: BTreeMap<(String, String), Vec<Opened>>,
     /// The open and merged pull requests of each repository, the newest first.
     pub newest_in: BTreeMap<String, Vec<Headline>>,
     /// GitHub's compares by base and head.
     pub compares: BTreeMap<(String, String), Compare>,
     /// The compare every pair answers with where `compares` names none.
     pub compare_any: Option<Compare>,
+    /// How many commits a head has that its base lacks, by repository, base and head.
+    pub aheads: BTreeMap<(String, String, String), u64>,
     /// Each repository, ancestor and head whose history holds the ancestor.
     pub holds: BTreeSet<(String, String, String)>,
     /// The same for a history that does not hold it.
@@ -305,6 +309,8 @@ pub enum Asked {
     Contains(String, String, String),
     /// The merge base of a base and a head, in a repository.
     MergeBase(String, String, String),
+    /// How many commits a head has that its base lacks, of a repository, a base and a head.
+    Ahead(String, String, String),
     /// A file's text, by its repository, path and ref.
     FileText(String, String, String),
     /// Whether a release is out.
@@ -943,6 +949,13 @@ impl GitHub for FakeGitHub {
         }
     }
 
+    fn ahead(&self, repo: &RepoName, base: &Sha, head: &str) -> Result<u64> {
+        let of = (repo.to_string(), base.to_string(), head.to_owned());
+        self.read(Asked::Ahead(of.0.clone(), of.1.clone(), of.2.clone()))?;
+        let ahead = self.aheads.get(&of).copied();
+        ahead.ok_or_else(|| Self::none(format!("no compare of {base} with {head} in {repo}")))
+    }
+
     fn merge_base(&self, repo: &RepoName, base: &str, head: &str) -> Result<Sha> {
         let local = self.read(Asked::MergeBase(repo.to_string(), base.to_owned(), head.to_owned()))?;
         if let Some(compare) = self
@@ -1076,6 +1089,13 @@ impl GitHub for FakeGitHub {
             Some((of, by)) => Err(Self::none(format!("a record of {of} by {by}"))),
             None => Err(Self::none("no record".to_owned())),
         }
+    }
+
+    fn opened_by(&self, repo: &RepoName, author: &str) -> Result<Vec<Opened>> {
+        let opened = self.opened.get(&(repo.to_string(), author.to_owned()));
+        opened
+            .cloned()
+            .ok_or_else(|| Self::none(format!("no pull requests of {author} in {repo}")))
     }
 
     fn newest(&self, repo: &RepoName) -> Result<Vec<Headline>> {

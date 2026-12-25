@@ -662,7 +662,6 @@ fn a_message_that_does_not_go_out_leaves_the_record_so_the_next_turn_tells_again
     assert_eq!(desk.texts(desk.duties.turn(&mut alerts)), vec![fires()]);
 }
 
-/// A turn that panics is a failed turn: the record stands, and the next turn runs.
 /// Break: keep the checks' record under the name an older co reads as times alone, and none of its checks runs after a way
 /// back.
 #[test]
@@ -679,6 +678,7 @@ fn the_checks_leave_the_record_of_an_older_version_as_it_was() {
     assert_ne!(own.told, ChecksTold::default());
 }
 
+/// A turn that panics is a failed turn: the record stands, and the next turn runs.
 /// Break: no catch around the turn, and the panic ends the duty's thread.
 #[test]
 fn a_turn_that_panics_fails_and_the_record_stands() {
