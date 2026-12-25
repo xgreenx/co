@@ -3,12 +3,12 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 
 use co_core::{Config, Decision, Group, MANAGER, PullRequestRef, Sha};
-use co_github::{Carry, GitHub};
 use co_store::index::Index;
 use co_store::roster::Roster;
-use co_store::task::{MissingError, OwnChecks, Task, Turn};
+use co_store::task::{Carries, ChangedPaths, MissingError, OwnChecks, Task, Turn};
 
 /// What a pull request waits for once its checks passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +46,7 @@ impl Left {
 /// An open pull request in the task that holds its reviews.
 pub(crate) struct Reviewed {
     pr: PullRequestRef,
-    task: Task,
+    task: Arc<Task>,
     /// Whether its author may stand for the reviews every pull request needs.
     own: bool,
     /// Who takes its merge line, by name.
@@ -76,25 +76,27 @@ impl Reviewed {
                 .lead(&gone)
                 .map_or(MANAGER, |lead| task.name_of(lead, roster))
                 .to_owned(),
-            task: task.clone(),
+            task: index.share(task)?,
         })
     }
 
     /// What it waits for at `head`.
-    pub(crate) fn left<G: GitHub>(
+    pub(crate) fn left<F: ChangedPaths, C: Carries + ?Sized>(
         self,
         head: &Sha,
         config: &Config,
-        github: &G,
-        carry: &mut Carry<'_>,
-    ) -> Result<Left, MissingError> {
+        files: &F,
+        carry: &mut C,
+    ) -> Result<Left, MissingError<C::Error>> {
         let own = OwnChecks {
             config,
-            github,
+            files,
             allowed: self.own,
         };
         let mut turns = self.task.turns(carry);
-        let ballots = turns.ballots(&(&self.pr).into(), Some(head), None)?;
+        let ballots = turns
+            .ballots(&(&self.pr).into(), Some(head), None)
+            .map_err(MissingError::Carry)?;
         let against = ballots
             .iter()
             .filter(|(_, verdict)| verdict.decision != Decision::Approve);
