@@ -381,6 +381,11 @@ pub(crate) trait OnGitHub {
     /// What GitHub shows of the act since `before`. `link` is the run that its start gave.
     fn stood(&self, github: &Gh, before: &Before, link: Option<&str>) -> Result<Stood, GitHubError>;
 
+    /// Whether it waits, after the look `before` its start, for what can pass.
+    fn may_wait(&self, _: &Before) -> bool {
+        false
+    }
+
     /// What holds it back for a time only, where the owner pressed it, and how GitHub tells it.
     fn waits(&self, _: &Gh, _: &Before) -> Option<HeldBack> {
         None
@@ -436,6 +441,8 @@ pub(crate) enum Ended {
     Refused(String),
     /// GitHub didn't take it as it stands now, and why: that can pass.
     HeldBack(String),
+    /// Nothing was started, as GitHub takes no call for a while, and how it says so.
+    Limited(String),
     /// Nobody can tell from its end alone, and why.
     Open(String),
 }

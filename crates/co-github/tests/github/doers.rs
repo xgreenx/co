@@ -352,6 +352,26 @@ fn the_owners_press_ends_at_a_no_that_nothing_clears() {
     }
 }
 
+/// Break: take a used-up rate limit, which comes as a 403, for a no, and the owner has to press again.
+#[test]
+fn the_owners_press_waits_for_the_end_of_a_rate_limit() {
+    for state in ["clean", "blocked"] {
+        let held = || mergeable(state);
+        let limited = Answer::failed("gh: API rate limit exceeded for user (HTTP 403)");
+        let script = ScriptedGh::new(&[held(), held(), held(), limited, held()]);
+        let company = Company::new(script.gh());
+        let before = company
+            .doers()
+            .before(&merge(), &doer("owner"), true)
+            .expect("the press is taken");
+        let seen = company.doers().start(&merge(), &doer("owner"), &before);
+        assert!(
+            matches!(&seen, Seen::Waits { on: WaitsOn::Github, why } if why.contains("rate limit")),
+            "{state}: {seen:?}"
+        );
+    }
+}
+
 /// Break: refuse a draft, and the owner's press on one does nothing; or merge it as it stands, which GitHub refuses.
 #[test]
 fn a_draft_is_marked_ready_and_then_merged() {

@@ -107,6 +107,7 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
             Err(e) => {
                 let why = format!("GitHub did not make it ready for the act: {e}");
                 return match e.refused(refuses) {
+                    _ if e.limited() => Ended::Limited(why),
                     true => Ended::Refused(why),
                     false => Ended::HeldBack(why),
                 };
@@ -114,10 +115,13 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         }
         match on.send(self.github, self.again, sign) {
             Ok(link) => Ended::Took { link },
+            Err(e @ GitHubError::Paused { .. }) => Ended::Limited(e.to_string()),
             Err(ref e @ GitHubError::Failed { ref stderr, .. }) => {
                 let why = self.programs.told(stderr);
                 // An answer of 400 to 499 is GitHub's no; after any other failure the call may have arrived.
-                if e.refused(refuses) {
+                if e.limited() {
+                    Ended::Limited(format!("GitHub refused it: {why}"))
+                } else if e.refused(refuses) {
                     Ended::Refused(format!("GitHub refused it: {why}"))
                 } else if e.refused(|status| (400..500).contains(&status)) {
                     Ended::HeldBack(format!("GitHub refused it: {why}"))
@@ -277,6 +281,13 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         match (on.stood(self.github, before, link.as_deref()), ended) {
             (Ok(Stood::Waits(_)), Ended::Refused(why)) => not_done(why),
             (Ok(Stood::Waits(_)), Ended::HeldBack(why)) => self.held_back(on, before, why),
+            (Ok(Stood::Waits(_)) | Err(_), Ended::Limited(why)) => match on.may_wait(before) {
+                true => Seen::Waits {
+                    on: WaitsOn::Github,
+                    why,
+                },
+                false => not_done(why),
+            },
             (Ok(Stood::Waits(_)), Ended::Open(why)) => self.told(Stood::Unclear { why, again: true }, before),
             (Ok(Stood::Waits(_)), Ended::Took { .. }) => {
                 let why = "GitHub took it and doesn't show it yet".into();
