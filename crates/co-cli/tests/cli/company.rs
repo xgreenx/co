@@ -35,8 +35,8 @@ use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, Revi
 use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
-use co_store::store::{Store, StoreError};
-use co_store::task::{Step, TaskFile, Tasks};
+use co_store::store::{Store, StoreError, Writer};
+use co_store::task::{LoadError, NoCarry, Step, TaskFile, Tasks};
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -442,9 +442,16 @@ fn a_take_without_a_row_names_the_merged_requests_to_read() {
         url: pull(URL),
         state: PrState::Merged,
     };
+    // The command reads the clock of the machine, so the merge is as new as that says.
+    let store = Store::folder(case.folder.root());
     for body in [Body::PrLinked(linked), Body::PrSettled(merged)] {
-        case.folder
-            .append(&case.task, &session("local_developer"), body, None)
+        let writer = Writer {
+            session: &session("local_developer"),
+            routing: case.folder.routing(),
+            carry: &mut NoCarry,
+        };
+        store
+            .append(&case.task, |_| Ok::<_, LoadError>(body), writer, None)
             .expect("the merge");
     }
     let ran = case.co("arch-9", &["take"], "");
