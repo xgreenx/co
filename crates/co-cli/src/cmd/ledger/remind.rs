@@ -11,7 +11,7 @@ use co_ledger::reminders::{Found, Line, Look, Reminder};
 use co_messages::envelope::{Kind, Outgoing, SendRoute};
 use co_store::called::called;
 use co_store::order::Subtask;
-use co_store::roster::{Member, Roster};
+use co_store::roster::{Directory, Roster};
 use co_store::task::Tasks as _;
 
 use super::{Pen, RemindAdd, RemindCommand, RemindDone, RemindMove};
@@ -59,6 +59,27 @@ impl Broken {
     }
 }
 
+/// The member that runs the command.
+struct Caller {
+    name: String,
+    role: String,
+}
+
+impl Caller {
+    /// None for a session that is no member.
+    fn of(office: &Pen<'_>) -> Result<Option<Caller>, Refusal> {
+        let directory = Directory::load(office.office.store)?;
+        let Some(member) = directory.member(office.session) else {
+            return Ok(None);
+        };
+        let role = directory.roles.iter().find(|(_, held)| held.contains(member));
+        Ok(role.map(|(role, _)| Caller {
+            name: directory.label(member).to_owned(),
+            role: role.clone(),
+        }))
+    }
+}
+
 /// A change of the reminders before it is written.
 struct Change {
     line: Line,
@@ -73,7 +94,8 @@ impl RemindCommand {
         office.store.write(|write| {
             let open = Reminders::of(write)?;
             let roster = Roster::of(write)?;
-            let member = roster.by_session(&office.session.id);
+            let caller = Caller::of(office)?;
+            let member = caller.as_ref();
             let Change { line, kind, reminded } = match self {
                 RemindCommand::Add(add) => {
                     if let Some(row) = &add.row
@@ -107,12 +129,12 @@ impl RemindCommand {
 
 /// Whose a reminder is.
 trait Ends {
-    /// The open reminder `id`, where the caller, `member` of the staff, may move and end it.
-    fn may_end(&self, id: ReminderId, office: &Pen<'_>, member: Option<&Member>) -> Result<&Reminder, Refusal>;
+    /// The open reminder `id`, where `member`, who asks, may move and end it.
+    fn may_end(&self, id: ReminderId, office: &Pen<'_>, member: Option<&Caller>) -> Result<&Reminder, Refusal>;
 }
 
 impl Ends for Reminders {
-    fn may_end(&self, id: ReminderId, office: &Pen<'_>, member: Option<&Member>) -> Result<&Reminder, Refusal> {
+    fn may_end(&self, id: ReminderId, office: &Pen<'_>, member: Option<&Caller>) -> Result<&Reminder, Refusal> {
         let own = |look: &Look| member.is_some_and(|me| me.name == look.by || me.role == look.role);
         let of_the_owner = format!("reminders for {OWNER} belong");
         match self.open(id) {
@@ -134,7 +156,7 @@ impl Ends for Reminders {
 }
 
 impl RemindAdd {
-    fn change(self, office: &Pen<'_>, open: &Reminders, member: Option<&Member>) -> Result<Change, Refusal> {
+    fn change(self, office: &Pen<'_>, open: &Reminders, member: Option<&Caller>) -> Result<Change, Refusal> {
         let RemindAdd { due, text, link, row } = self;
         let (reminder, line) = match row {
             Some(row) => {
