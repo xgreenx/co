@@ -409,7 +409,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let own = OwnChecks {
             config: self.config,
-            github,
+            files: github,
             allowed: false,
         };
         Ok(task.turns(self.carry.as_mut()).missing(pr, head, &own)?)
@@ -510,7 +510,7 @@ impl<G: GitHub> StoredReviews<'_, G> {
         let links = listing.iter().filter(|task| task.prs.contains_key(pr));
         let own = OwnChecks {
             config: self.config,
-            github: self.github,
+            files: self.github,
             allowed: OwnChecks::<()>::allowed(&self.config.approvals.merge, pr, links),
         };
         let mut carry = self.carry.borrow_mut();

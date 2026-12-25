@@ -58,6 +58,7 @@ mod runs;
 mod runsover;
 mod safeguards;
 mod selfmerge;
+mod stages;
 mod state;
 mod stillneeded;
 mod storelink;
