@@ -1,6 +1,7 @@
 //! The run ends duty: tells each member once that its hold of the machine's queue began and how each run of its own ended,
 //! with how many tests ran and what failed, so nobody watches the queue or opens a log to learn that. What one pass finds
-//! for a member is one message.
+//! for a member is one message. It wakes the member, but for passed runs while another run of its own is not over: that
+//! one's end wakes it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -168,21 +169,34 @@ impl Duty for RunEnds {
         let begun: BTreeMap<u64, (&Entry, At)> = holds
             .filter_map(|seen| Some((seen.entry.id, (&seen.entry, seen.entry.started?))))
             .collect();
+        // A hold of the queue ends when its owner says so: nobody waits for its end.
+        let awaited = open.iter().filter(|seen| !seen.entry.what.command.is_empty());
+        let awaiting: BTreeSet<&String> = awaited.map(|seen| &seen.entry.what.owner).collect();
         let tells = self.staff.read(|_, roster| {
             let began = begun
                 .iter()
                 .filter(|(id, _)| !told.begun.contains(id))
-                .map(|(_, (entry, started))| (&entry.what.owner, RunEnds::began(entry, *started)));
-            let over = ended
-                .iter()
-                .filter_map(|seen| Some((&seen.entry.what.owner, self.told(seen)?)));
-            let mut texts: BTreeMap<&String, Vec<String>> = BTreeMap::new();
-            for (owner, text) in began.chain(over).filter(|(owner, _)| roster.member(owner).is_some()) {
-                texts.entry(owner).or_default().push(text);
+                .map(|(_, (entry, started))| (&entry.what.owner, RunEnds::began(entry, *started), Wake::Now));
+            let over = ended.iter().filter_map(|seen| {
+                let owner = &seen.entry.what.owner;
+                let passed = matches!(seen.state, State::Ended(End::Passed));
+                let wake = match passed && awaiting.contains(owner) {
+                    true => Wake::Ride,
+                    false => Wake::Now,
+                };
+                Some((owner, self.told(seen)?, wake))
+            });
+            let mut texts: BTreeMap<&String, (Vec<String>, Wake)> = BTreeMap::new();
+            for (owner, text, wake) in began.chain(over).filter(|(owner, ..)| roster.member(owner).is_some()) {
+                let (told, wakes) = texts.entry(owner).or_insert((Vec::new(), Wake::Ride));
+                told.push(text);
+                if wake == Wake::Now {
+                    *wakes = Wake::Now;
+                }
             }
             let tells = texts.into_iter();
             tells
-                .map(|(owner, texts)| Tell::notice(owner, texts.join("\n\n"), Wake::Now))
+                .map(|(owner, (texts, wake))| Tell::notice(owner, texts.join("\n\n"), wake))
                 .collect()
         })?;
         told.begun = begun.into_keys().collect();
