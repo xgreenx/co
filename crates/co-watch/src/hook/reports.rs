@@ -6,8 +6,7 @@
 //! up in fixed fields, and where it does not, the message says that a report came.
 
 use crate::duty::ON_CALL;
-use crate::hook::logged::Logged;
-use crate::hook::notices::Untold;
+use crate::hook::logged::{Logged, Untold};
 use co_core::company::OWNER;
 use co_core::{Build, Clock, ConfigError, PullRequestRef, Refusal, Repo, TEAM_LEAD};
 use co_github::{GitHub, Issue};
