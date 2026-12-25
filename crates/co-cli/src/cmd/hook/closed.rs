@@ -2,7 +2,6 @@
 //!
 //! It judges a line as it is written. A path that no program may reach is closed in the system.
 
-use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
@@ -515,9 +514,10 @@ impl Rule {
         })
     }
 
-    /// Whether `name` may stand right in a folder that this rule closes.
+    /// Whether `name` may stand right in a folder that this rule closes: one that is not on the disk stands for others.
     fn holds(&self, name: &str, disk: &Disk) -> bool {
-        disk.closed(&self.path.join(name)).is_none_or(|found| !found.is_empty())
+        self.whole && disk.lacks(self.path.clone())
+            || disk.closed(&self.path.join(name)).is_none_or(|found| !found.is_empty())
     }
 
     /// This rule for `path` alone, with no star left.
@@ -530,17 +530,13 @@ impl Rule {
         }
     }
 
-    /// This rule for each path that it closes on the disk below `folder`; itself where it has no star. None where the
-    /// disk has too many names to say.
-    fn places(&self, folder: &str, disk: &Disk) -> Option<Vec<Cow<'_, Rule>>> {
-        if self.whole {
-            return Some(vec![Cow::Borrowed(self)]);
-        }
+    /// This rule for each path that it closes on the disk below `folder`. None where the disk has too many names to say.
+    fn places(&self, folder: &str, disk: &Disk) -> Option<Vec<Rule>> {
         let mut places = Vec::new();
         for folder in disk.filled(folder)?.iter() {
             for rest in self.rests(folder) {
                 let found = disk.closed(&folder.join(rest))?;
-                places.extend(found.iter().map(|path| Cow::Owned(self.at(path.clone()))));
+                places.extend(found.iter().map(|path| self.at(path.clone())));
             }
         }
         Some(places)
@@ -1245,8 +1241,8 @@ impl Look<'_> {
             let folder = folder.to_string_lossy();
             let small = folder.to_lowercase();
             let printed = if spelled.starts_with('~') { &*folder } else { &spelled };
-            // What the disk does not list may lie at any depth, and is handed on with each folder above it.
-            let unlisted = |rule: &Rule| {
+            // At worst it lies at any depth, and is handed on with each folder above it.
+            let at_worst = |rule: &Rule| {
                 rule.anywhere(&folder, self.disk).into_iter().find_map(|(above, rule)| {
                     let own = [rule];
                     let above = above.to_string_lossy();
@@ -1257,7 +1253,7 @@ impl Look<'_> {
                     (handed || itself).then(|| rule.named())
                 })
             };
-            let listed = |rule: Cow<'_, Rule>| {
+            let listed = |rule: &Rule| {
                 let below = rule.below(&small).filter(|below| !below.is_empty())?;
                 let own = rule.spelled_out(below);
                 let mut parts = own.split('/').collect::<Vec<_>>();
@@ -1286,9 +1282,16 @@ impl Look<'_> {
                 }
             };
             let mut rules = self.closed.0.iter().filter(|rule| rule.reads);
-            rules.find_map(|rule| match rule.places(&folder, self.disk) {
-                Some(places) => places.into_iter().find_map(listed),
-                None => unlisted(rule),
+            rules.find_map(|rule| {
+                if rule.whole {
+                    return listed(rule);
+                }
+                // The disk is asked only for a line that this would refuse.
+                let worst = at_worst(rule)?;
+                match rule.places(&folder, self.disk) {
+                    Some(places) => places.iter().find_map(listed),
+                    None => Some(worst),
+                }
             })
         })
     }

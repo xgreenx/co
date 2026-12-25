@@ -1092,6 +1092,7 @@ fn what_a_rule_with_a_star_closes_is_found_at_any_depth() -> Outcome {
     }
     for line in [
         "find ~/work -type d | xargs grep -r key",
+        "find ~/work -type d | xargs grep -r --include=.a key",
         "find ~/work -name .hid | xargs grep -r key",
         "find ~/work -name .a | xargs cat",
         "find ~/deep -name b | xargs grep -r key",
