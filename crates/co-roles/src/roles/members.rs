@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::iter;
 use std::path::{Path, PathBuf};
 
-use co_core::{MANAGER, MemberName, RoleNames, Sha};
+use co_core::{MANAGER, MemberName, RoleNames, Sha, System};
 use co_store::roster::{Directory, Roster};
 use co_store::store::ReadStore;
 use co_store::task::Task;
@@ -175,7 +175,7 @@ impl Members<'_> {
             }
         }
         let removed = match name {
-            Some(name) => Folder::new(name, work)?.remove()?,
+            Some(name) => Folder::new(name, work, &System::default())?.remove()?,
             None => None,
         };
         if let Some(task) = task {

@@ -12,8 +12,8 @@ const PROFILE: &str = r#"(version 1)(allow default)
 (deny process-exec*)(allow process-exec* (literal (param "GIT")))
 (deny file-write*)(allow file-write* (literal "/dev/null"))
 (deny network*)"#;
-/// What [`SANDBOX`] ends with and says where it runs in a sandbox itself.
-const NESTED: (i32, &str) = (71, "sandbox_apply: Operation not permitted");
+/// What [`SANDBOX`] ends with where it starts no program, as inside a sandbox of its caller's own. Git never does.
+const UNSTARTED: i32 = 71;
 
 /// The settings of a clone that name a program, switched off, and its attributes, by which a file names one.
 const UNLED: [&str; 7] = [
@@ -43,9 +43,9 @@ impl<'a> OthersClone<'a> {
     /// What git answers to `args`, which only read. It asks the clone at this very folder, never one around it, takes
     /// no lock and fetches nothing.
     ///
-    /// On macOS no program starts but git: one that the clone's settings or attributes name is refused, and git fails
-    /// where it cannot do without it. On Linux, and under a sandbox of the caller's own, which allows no second one, git
-    /// runs with those settings and attributes switched off.
+    /// No program starts but git: one that the clone's settings or attributes name is refused, and git fails where it
+    /// cannot do without it. The clone is read in the sandbox or not at all: on Linux, and inside a sandbox of the
+    /// caller's own, which allows no second one, the answer is [`RunError::Unread`].
     pub fn git(&self, args: &[&str]) -> Result<Done, RunError> {
         let mut env = Env::current().real().for_repo();
         let around = self.top.parent().unwrap_or(self.top);
@@ -60,22 +60,24 @@ impl<'a> OthersClone<'a> {
         let git = env.real_tool("git", self.top);
         // The sandbox knows a program by its path without links.
         let git = git.canonicalize().unwrap_or(git).to_string_lossy().into_owned();
-        let run = |lead: &[&str]| {
-            let argv = [lead, &[git.as_str()], &UNLED, args].concat();
-            let command = Command::new(argv.into_iter().map(str::to_owned), self.deadline);
-            let done = self.runner.run(&command.cwd(self.top).env(env.clone()))?;
-            Ok(Done {
-                program: "git".to_owned(),
-                ..done
-            })
+        let param = format!("GIT={git}");
+        let lead = [SANDBOX, "-D", &param, "-p", PROFILE, &git];
+        let argv = [&lead[..], &UNLED, args].concat();
+        let command = Command::new(argv.into_iter().map(str::to_owned), self.deadline);
+        let unread = |why: String| RunError::Unread {
+            clone: self.top.to_path_buf(),
+            why,
         };
-        if cfg!(target_os = "macos") {
-            let done: Done = run(&[SANDBOX, "-D", &format!("GIT={git}"), "-p", PROFILE])?;
-            let (code, said) = NESTED;
-            if done.code != Some(code) || !done.said().ends_with(said) {
-                return Ok(done);
-            }
+        let done = match self.runner.run(&command.cwd(self.top).env(env)) {
+            Err(error @ RunError::Spawn { .. }) => return Err(unread(error.to_string())),
+            done => done?,
+        };
+        if done.code == Some(UNSTARTED) {
+            return Err(unread(done.said()));
         }
-        run(&[])
+        Ok(Done {
+            program: "git".to_owned(),
+            ..done
+        })
     }
 }

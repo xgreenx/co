@@ -5,9 +5,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use co_core::{OthersClone, System};
+use co_core::{Command, CommandRunner, Done, OthersClone, RunError, System};
 use co_fixtures::github::Repo;
-use co_fixtures::{Program as _, Suite};
+use co_fixtures::{AnySystem, Program as _, Suite};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -51,8 +51,7 @@ impl Bench {
     /// What git lists as changed, and that no program of the clone started.
     fn changed(&self) -> Outcome<String> {
         let clone = self.clone();
-        let asked =
-            OthersClone::at(&clone, &System::default(), Duration::from_secs(60)).git(&["status", "--porcelain"])?;
+        let asked = OthersClone::at(&clone, &AnySystem, Duration::from_secs(60)).git(&["status", "--porcelain"])?;
         assert!(!self.mark().exists(), "a program of the clone started");
         Ok(String::from_utf8(asked.checked()?.stdout)?)
     }
@@ -106,13 +105,45 @@ fn a_filter_of_the_clone_s_own_attributes_is_refused_and_a_required_one_ends_git
     Ok(())
 }
 
+/// A caller that itself runs in a sandbox; on Linux, one on a system without any.
+struct Boxed;
+
+impl CommandRunner for Boxed {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        if cfg!(not(target_os = "macos")) {
+            return System::default().run(command);
+        }
+        let around = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)"].map(str::to_owned);
+        let argv = around.into_iter().chain(command.argv().iter().cloned());
+        System::default().run(&command.clone().with_argv(argv))
+    }
+}
+
+/// Break: run git plainly where the sandbox does not start.
+#[test]
+fn a_clone_is_not_read_where_the_sandbox_does_not_start() -> Outcome {
+    let bench = Bench::open()?;
+    bench.sets("filter.mark.clean");
+    let info = bench.clone().join(".git/info");
+    fs::create_dir_all(&info)?;
+    fs::write(info.join("attributes"), "* filter=mark\n")?;
+    let clone = bench.clone();
+    let asked = OthersClone::at(&clone, &Boxed, Duration::from_secs(60)).git(&["status", "--porcelain"]);
+    assert!(
+        matches!(&asked, Err(RunError::Unread { clone: named, .. }) if *named == clone),
+        "{asked:?}"
+    );
+    assert!(!bench.mark().exists(), "a program of the clone started");
+    Ok(())
+}
+
 /// Break: let git look for a clone above the folder.
 #[test]
 fn a_folder_that_is_no_clone_is_none_of_the_clone_around_it() -> Outcome {
     let bench = Bench::open()?;
     let inner = bench.clone().join("inner");
     fs::create_dir(&inner)?;
-    let asked = OthersClone::at(&inner, &System::default(), Duration::from_secs(60)).git(&["status", "--porcelain"])?;
+    let asked = OthersClone::at(&inner, &AnySystem, Duration::from_secs(60)).git(&["status", "--porcelain"])?;
     assert!(!asked.succeeded());
     Ok(())
 }

@@ -43,6 +43,10 @@ kqueue.workspace = true
 # sysinfo: other processes of this user (`proc_pidinfo`); Linux reads `/proc`.
 sysinfo.workspace = true
 
+[features]
+# What the suites' drivers need of a command, enabled by the dev-dependencies alone.
+test-helpers = []
+
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 tempfile.workspace = true

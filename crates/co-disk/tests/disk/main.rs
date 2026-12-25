@@ -8,9 +8,8 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use co_core::System;
 use co_disk::{Cache, Disk, DiskRules, Kind, KindName, Look, Open, Stay, Users, UsersError};
-use co_fixtures::Program as _;
+use co_fixtures::{AnySystem, Program as _};
 use rustix::fs::{FlockOperation, flock};
 use tempfile::TempDir;
 
@@ -104,7 +103,7 @@ impl Home {
         let disk = Disk {
             rules: &self.rules,
             home: self.folder.path(),
-            runner: &System::default(),
+            runner: &AnySystem,
         };
         let now = "2026-12-23T00:00:00+00:00".parse().expect("a moment");
         disk.look(now, users).expect("a look")

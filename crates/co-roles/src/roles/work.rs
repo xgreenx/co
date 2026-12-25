@@ -243,7 +243,7 @@ impl Repo {
     }
 
     /// The files git would commit or lists as untracked; what it ignores is not work.
-    fn changed(&self) -> Result<Vec<String>, WorkError> {
+    fn changed(&self, runner: &dyn CommandRunner) -> Result<Vec<String>, WorkError> {
         if !self.files {
             return Ok(Vec::new());
         }
@@ -253,8 +253,7 @@ impl Repo {
             "--untracked-files=normal",
             "--ignore-submodules=none",
         ];
-        let run = System::default();
-        let done = OthersClone::at(&self.path, &run, LOCAL).git(&status);
+        let done = OthersClone::at(&self.path, runner, LOCAL).git(&status);
         let done = done.and_then(Done::checked).map_err(|error| WorkError::Git {
             cwd: self.path.clone(),
             command: "status".to_owned(),
@@ -446,19 +445,21 @@ impl Found {
 }
 
 /// One session's work folder.
-#[derive(Clone, Debug)]
-pub struct Folder {
+#[derive(Clone)]
+pub struct Folder<'a> {
     path: PathBuf,
+    runner: &'a dyn CommandRunner,
 }
 
-impl Folder {
-    /// The work folder of member `name` under `work`, or why it is refused.
-    pub fn new(name: &MemberName, work: &Path) -> Result<Folder, WorkError> {
+impl<'a> Folder<'a> {
+    /// The work folder of member `name` under `work`, whose changed files a git that `runner` starts lists; or why it is
+    /// refused.
+    pub fn new(name: &MemberName, work: &Path, runner: &'a dyn CommandRunner) -> Result<Folder<'a>, WorkError> {
         let path = work.join(name.as_str());
         if path.is_symlink() {
             return Err(WorkError::Link(path));
         }
-        Ok(Folder { path })
+        Ok(Folder { path, runner })
     }
 
     /// Removes the folder, each linked worktree of a repository outside it through that repository; none when there is
@@ -536,7 +537,7 @@ impl Folder {
 
 /// One check of a folder's repositories, with the ref lists each remote answered.
 struct Audit<'a> {
-    folder: &'a Folder,
+    folder: &'a Folder<'a>,
     /// The shas a remote's refs name, by url, or none when it did not answer.
     tips: HashMap<String, Option<HashSet<String>>>,
 }
@@ -545,7 +546,7 @@ impl Audit<'_> {
     /// What removing `repo` loses; `first`: no earlier repository shares its refs.
     fn lost(&mut self, repo: &Repo, first: bool) -> Result<Vec<String>, WorkError> {
         let mut lost = Vec::new();
-        let changed = repo.changed()?;
+        let changed = repo.changed(self.folder.runner)?;
         if let Some(line) = changed.first() {
             lost.push(format!("{} changed or untracked: {line}", changed.len()));
         }

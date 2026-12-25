@@ -9,11 +9,11 @@ use std::sync::{Arc, Mutex};
 
 use co_core::{
     At, Body, Build, Config, Event, Left, Paused, PrLinked, PrRow, PrSettled, PrState, Presence, PushRef, Refusal,
-    StaffRow, System, TakeSaid, Taken, TaskId, WATCHER,
+    StaffRow, TakeSaid, Taken, TaskId, WATCHER,
 };
-use co_fixtures::Program as _;
 use co_fixtures::store::{Clones, git};
 use co_fixtures::tasks::{AT, pull, session, step};
+use co_fixtures::{AnySystem, Program as _};
 use co_messages::envelope::MessageId;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::questions::{Asked, Question};
@@ -336,7 +336,7 @@ impl Case {
             },
             runs: Runs::at(self.queue.path()).unwrap(),
             work: self.clones.dir().join("work"),
-            runner: Arc::new(System::default()),
+            runner: Arc::new(AnySystem),
             co: PathBuf::from("bin/co"),
         };
         let passed = self.desk.duties.turn(&mut duty);

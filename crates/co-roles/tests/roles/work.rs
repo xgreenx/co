@@ -8,7 +8,7 @@ use std::process::Command;
 
 use co_core::Realpath;
 use co_fixtures::github::Repo as _;
-use co_fixtures::{Prepared, Program, Suite};
+use co_fixtures::{AnySystem, Prepared, Program, Suite};
 use co_roles::roles::Folder;
 use regex::Regex;
 
@@ -162,7 +162,7 @@ impl Bench {
     /// Asserts that removing the folder names each reason, a pattern, and removes nothing; the refusal.
     fn refused(&self, why: &[&str]) -> Outcome<String> {
         let before = self.work().entries();
-        let Err(refused) = Folder::new(&"dev".parse()?, &self.work())?.remove() else {
+        let Err(refused) = Folder::new(&"dev".parse()?, &self.work(), &AnySystem)?.remove() else {
             return Err("the folder was removed".into());
         };
         let text = refused.to_string();
@@ -174,7 +174,10 @@ impl Bench {
     }
 
     fn removed(&self) -> Outcome {
-        assert_eq!(Folder::new(&"dev".parse()?, &self.work())?.remove()?, Some(self.mine()));
+        assert_eq!(
+            Folder::new(&"dev".parse()?, &self.work(), &AnySystem)?.remove()?,
+            Some(self.mine())
+        );
         assert!(!self.mine().exists());
         Ok(())
     }
@@ -203,7 +206,7 @@ fn release_removes_the_work_folder_and_unregisters_its_worktrees() -> Outcome {
     fs::write(b.mine().join("notes.txt"), "scratch")?;
     b.removed()?;
     assert!(!b.repo().run(&["worktree", "list"]).contains(&b.mine().arg()));
-    assert_eq!(Folder::new(&"dev".parse()?, &b.work())?.remove()?, None);
+    assert_eq!(Folder::new(&"dev".parse()?, &b.work(), &AnySystem)?.remove()?, None);
     Ok(())
 }
 
@@ -211,7 +214,7 @@ fn release_removes_the_work_folder_and_unregisters_its_worktrees() -> Outcome {
 fn a_link_is_refused() -> Outcome {
     let b = Bench::new()?;
     symlink(b.repo(), b.work().join("linked"))?;
-    let refused = Folder::new(&"linked".parse()?, &b.work())
+    let refused = Folder::new(&"linked".parse()?, &b.work(), &AnySystem)
         .err()
         .map(|e| e.to_string())
         .unwrap_or_default();
