@@ -1,0 +1,1 @@
+- **`co plan` tells of a row that names a repository its task does not have,** with the open task that has it, where one alone does. It is told once and stops nothing.

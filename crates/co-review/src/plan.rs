@@ -4,9 +4,10 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use co_core::{
-    CompanyRoles, DecisionId, MANAGER, PassedOver, Refusal, RoleNames, StaffLimits, TEAM_LEAD, TaskId, Work,
+    CompanyRoles, DecisionId, MANAGER, PassedOver, Refusal, Repo, RoleNames, StaffLimits, TEAM_LEAD, TaskId, Work,
 };
 use co_store::called::called;
 use co_store::roster::{Member, Roster, Session};
@@ -494,6 +495,42 @@ impl Planned {
                      ask the manager to `co assign` them"
                 )
             }));
+        }
+        said
+    }
+
+    /// Each repository of `tasks` that an open row the write added or changed newly names, as `owner/name` or in a
+    /// link, and `task` does not have; with the open task that has it, where one alone does.
+    pub fn astray(&self, task: &Task, tasks: &[Arc<Task>]) -> Vec<String> {
+        if self.file != HandFile::Plan {
+            return Vec::new();
+        }
+        let has = |task: &Task, repo: &Repo| task.repos.iter().any(|own| own.eq_ignore_ascii_case(repo.as_str()));
+        let known = tasks.iter().flat_map(|other| &other.repos);
+        let known = known.filter_map(|repo| repo.parse::<Repo>().ok());
+        let foreign: BTreeSet<Repo> = known.filter(|repo| !has(task, repo)).collect();
+        let (added, before) = (self.added(), Plan::from(self.before.as_str()).rows());
+        let mut said = Vec::new();
+        for row in Plan::from(self.after.as_str()).open_rows() {
+            if !added.contains(&row.line) {
+                continue;
+            }
+            let id = row.id();
+            for repo in foreign.iter().filter(|repo| repo.named_in(&row.line)) {
+                if before.iter().any(|old| old.id() == id && repo.named_in(&old.line)) {
+                    continue;
+                }
+                let mut having = tasks.iter().filter(|other| other.open() && has(other, repo));
+                let holder = match (having.next(), having.next()) {
+                    (Some(one), None) => format!("; {} has it", one.id),
+                    _ => String::new(),
+                };
+                said.push(format!(
+                    "{id} names {repo}, which {0} does not have{holder}. Where the row changes it, the manager adds it: \
+                     `co task repos {0} add {repo}`",
+                    task.id
+                ));
+            }
         }
         said
     }
