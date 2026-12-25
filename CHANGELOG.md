@@ -31,6 +31,7 @@ What `main` has and no version yet.
 
 - `asks.toml` with `holds = ["manager"]`: a manager's turn then goes on until what a reply asks of the owner stands on the owner's list, the acts as well as the questions. A judge without tools reads each reply. The same reply again ends the turn, and so does the fourth reply in a row that leaves something open. Each one is a line in `asks.jsonl` in the state folder, with its price and without its words. Write your sessions' settings anew with `bin/co hook settings`: the hook gets 30 seconds.
 - `co wait add` without `--recommend` and `--choice`: an act alone, which the owner ends with `done`.
+- `co page live` brings the page's newest commit whose checks passed live: it opens the pull request that names it in `web.toml`, and run again once the approvals are in, it merges, pulls and asks the page's server for it. A pull that brings more than the page is refused.
 - **A second machine for your tests:** `away = "<script>"` under a repository in `lanes.toml`. A run then goes to that script first, in a lane of its own that takes no turn here; the script has the other machine run the command. Exit code 75 says that the machine did not take it, or that its files may not go there, and the run waits for its turn here, with its number. `away = 4` at the top of the file lets four go at once. A measurement and a run with `--mac` stay here.
 - `cargo build --profile work`: an optimised build for working on `co`, which after a changed line compiles again only what it reaches.
 

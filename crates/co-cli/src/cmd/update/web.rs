@@ -7,12 +7,14 @@ use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner as _, Done, IfThere as _, Refusal, Replace as _, Repo, Sha, System};
 use co_github::Commit;
 use co_web::{Served, WebPage};
 use serde::Deserialize;
+use toml::de::Error as TomlError;
 
 use super::beside::{Folder, Listed};
 use super::{CURRENT, Job, Sources, Step, Stop, Tree, Unfit, Update};
@@ -39,9 +41,26 @@ const FETCH: Duration = Duration::from_secs(10 * 60);
 /// [`WEB`].
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Web {
+pub(crate) struct Web {
     repository: Repo,
     commit: Sha,
+}
+
+impl FromStr for Web {
+    type Err = TomlError;
+
+    fn from_str(text: &str) -> Result<Web, TomlError> {
+        toml::from_str(text)
+    }
+}
+
+impl From<Web> for Commit {
+    fn from(Web { repository, commit }: Web) -> Commit {
+        Commit {
+            repo: repository,
+            rev: commit,
+        }
+    }
 }
 
 /// Where an update asks the page's server which commit it serves.
@@ -66,17 +85,14 @@ impl Update<'_> {
             return Ok(None);
         }
         let named = self.printed(&["show", &format!("{commit}:{WEB}")])?;
-        let web: Web = toml::from_str(&String::from_utf8_lossy(&named)).map_err(|e| {
+        let page: Web = String::from_utf8_lossy(&named).parse().map_err(|e| {
             Stop::new(
                 None,
                 Step::Page,
                 format!("{WEB} does not read: {e}; {CURRENT} still serves"),
             )
         })?;
-        Ok(Some(Commit {
-            repo: web.repository,
-            rev: web.commit,
-        }))
+        Ok(Some(page.into()))
     }
 
     /// Lays the page of `sources` beside its `binary` once `binary` read it, or takes away the one that no settings
