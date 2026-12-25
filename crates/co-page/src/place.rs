@@ -69,6 +69,13 @@ impl Place {
         Place::new(TimeZone::UTC.to_datetime(Timestamp::from(at)), number)
     }
 
+    /// Its moment, for the entry of a log.
+    pub(crate) fn at(&self) -> At {
+        TimeZone::UTC
+            .to_timestamp(self.at)
+            .map_or_else(|_| Timestamp::UNIX_EPOCH.into(), At::from)
+    }
+
     /// Its day, in UTC.
     pub(crate) fn day(&self) -> Day {
         self.at.date().into()
