@@ -24,6 +24,7 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, Refusal, StoreJson, WordId};
 use co_store::roster::Directory;
+use co_store::{Need, Needed, Stands};
 use serde::Serialize;
 
 use record::{Awaited, AwaitedLater, Ending, Merge, MergeLine, MessageId, Sent, Until, Wake};
@@ -147,6 +148,13 @@ pub(crate) enum Came {
     },
     /// A message needs no answer any more.
     Answered(MessageId),
+    /// Another thing that a plan's row can wait for too came, or never does.
+    Met {
+        /// The need, as its park names it.
+        until: String,
+        /// How it stands.
+        stands: Stands,
+    },
 }
 
 impl Came {
@@ -155,6 +163,7 @@ impl Came {
         match self {
             Came::Settled { pr, .. } => Until::Settled(pr.clone()),
             Came::Answered(id) => Until::Answer(*id),
+            Came::Met { until, .. } => Until::Need(Need::of(until)),
         }
     }
 
@@ -173,6 +182,16 @@ impl fmt::Display for Came {
             Came::Settled { pr, closed: false } => write!(f, "{pr} merged"),
             Came::Settled { pr, closed: true } => write!(f, "{pr} was closed unmerged"),
             Came::Answered(id) => write!(f, "{id} is settled"),
+            Came::Met { until, stands } => {
+                let needed = Needed {
+                    need: Need::of(until),
+                    stands: *stands,
+                };
+                match stands.never() {
+                    true => write!(f, "{needed} never comes"),
+                    false => write!(f, "{needed} {}", needed.need.what.come()),
+                }
+            }
         }
     }
 }

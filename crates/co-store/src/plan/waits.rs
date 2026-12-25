@@ -31,7 +31,7 @@ static RELEASE_PAGE: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/
 const DRAFT: &str = "untagged-";
 
 /// One thing a cell of names says a row waits for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Need {
     /// As written, without its marks.
     pub text: String,
@@ -61,7 +61,7 @@ impl Asked {
 }
 
 /// What a name in a cell stands for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum What {
     /// A row, until it is done.
     Row {
@@ -88,6 +88,17 @@ pub enum What {
 }
 
 impl What {
+    /// How a line tells that it has come.
+    pub fn come(&self) -> &'static str {
+        match self {
+            What::Row { .. } => "is done",
+            What::Request(_) => "is merged",
+            What::Release(_) | What::Draft(_) => "is published",
+            What::Day(_) => "has begun",
+            What::Question { .. } => "is answered",
+        }
+    }
+
     /// The release that `name` is, as `release:owner/name@tag` or as the link of its page; none for another name.
     fn release(name: &str) -> Option<What> {
         let Some(page) = RELEASE_PAGE.captures(name) else {
@@ -439,10 +450,21 @@ impl Waits {
         now: Timestamp,
         told: &TaskQuestions,
     ) -> Result<Waits, StoreError> {
+        Waits::with(tasks, text, now, told, &[])
+    }
+
+    /// Those of `tasks` as [`Waits::of`] reads them, and how each of `also` stands, which no row names.
+    pub fn with(
+        tasks: &[Arc<Task>],
+        text: impl Fn(&str) -> Result<String, StoreError>,
+        now: Timestamp,
+        told: &TaskQuestions,
+        also: &[Need],
+    ) -> Result<Waits, StoreError> {
         let read = |task: &Arc<Task>| Ok((task.id.clone(), Plan::from(text(&task.id)?.as_str()).rows()));
         let open = tasks.iter().filter(|task| task.open()).map(read);
         let open = open.collect::<Result<BTreeMap<_, _>, StoreError>>()?;
-        let needs = open.values().flatten().flat_map(|row| &row.needs);
+        let needs = open.values().flatten().flat_map(|row| &row.needs).chain(also);
         let named: BTreeSet<&str> = needs
             .filter_map(|need| match &need.what {
                 What::Row { task, .. } => task.as_ref().map(TaskId::as_str),
@@ -522,19 +544,35 @@ impl Waits {
             }
         }
         for one in &mut needed {
-            let Some((of, id)) = one.need.row(task) else {
-                continue;
-            };
-            match one.stands {
-                Stands::Open if self.closed.contains_key(of) => one.stands = Stands::Left,
-                Stands::Unknown => {
-                    let ended = self.ended.get(of).and_then(|rows| rows.get(id));
-                    one.stands = ended.copied().unwrap_or(Stands::Unknown);
-                }
-                _ => {}
-            }
+            one.stands = self.by_log(task, &one.need, one.stands);
         }
         needed
+    }
+
+    /// How `need` stands, which no row names: a row it names is one of the task it gives, so of no plan where it gives
+    /// none.
+    pub fn alone(&self, need: Need) -> Needed {
+        let stands = need.stands(&[], &|other: &TaskId| self.named(other), &self.outside);
+        Needed {
+            stands: self.by_log("", &need, stands),
+            need,
+        }
+    }
+
+    /// How `need` of the task `task` stands, where the plans say `stands`: a row left open in a closed task never ends,
+    /// and one no plan has any more stood last as its task's log says.
+    fn by_log(&self, task: &str, need: &Need, stands: Stands) -> Stands {
+        let Some((of, id)) = need.row(task) else {
+            return stands;
+        };
+        match stands {
+            Stands::Open if self.closed.contains_key(of) => Stands::Left,
+            Stands::Unknown => {
+                let ended = self.ended.get(of).and_then(|rows| rows.get(id));
+                ended.copied().unwrap_or(Stands::Unknown)
+            }
+            stands => stands,
+        }
     }
 
     /// The rows of a task that a row names.

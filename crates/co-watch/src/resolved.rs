@@ -199,15 +199,11 @@ impl Look {
             return "The plan names nothing more to wait for.\n".to_owned();
         }
         let line = |need: &Need| {
-            let how = match need.what {
-                What::Row { .. } => "is done",
-                What::Request(_) => "is merged",
-                What::Release(_) | What::Draft(_) => "is published",
-                What::Day(_) => "has begun",
-                What::Question { id, .. } if matches!(self.questions.answer(&id), Some(Answer::TakenBack)) => {
+            let how = match &need.what {
+                What::Question { id, .. } if matches!(self.questions.answer(id), Some(Answer::TakenBack)) => {
                     "was taken back"
                 }
-                What::Question { .. } => "is answered",
+                what => what.come(),
             };
             let left = match &need.what {
                 What::Question { id, .. } => self.questions.answer(id).and_then(Answer::words).map(str::to_owned),
