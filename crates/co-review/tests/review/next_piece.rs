@@ -1,8 +1,9 @@
 //! The piece of work a member hears of as a turn ends: its own rows first, then the free ones, each once a day.
 
 use std::collections::BTreeSet;
+use std::fs;
 
-use co_core::{DecisionId, Every, ForWhom, Orbit, Paused, TaskId};
+use co_core::{DecisionId, Every, ForWhom, Moved, Orbit, Paused, TaskId};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::next_piece::{Looking, NextPiece, PieceAsk};
@@ -203,26 +204,64 @@ fn an_own_row_comes_first_and_a_recent_ask_before_the_others() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name a member's own rows in the plan's order; or put the orbit before the owner's recent ask.
+/// Breaks: name a task's rows in the plan's order; go by the tasks' numbers; read an old place; or put the order before
+/// the owner's recent ask.
 #[test]
-fn the_own_row_on_the_soonest_orbit_comes_first_after_a_recent_ask() -> Outcome {
+fn the_next_piece_goes_by_the_board_and_then_by_the_order_in_the_task() -> Outcome {
     let desk = desk()?;
+    let second = desk.staffed_beside()?;
     desk.plan(&[
         ("A by P-0009", "dev-row", "any", "open"),
         ("B", "dev-row", "any", "open"),
         ("C", "dev-row", "any", "open"),
     ])?;
-    for (row, to) in [("A", Orbit::Later), ("C", Orbit::Now)] {
-        desk.co("manager").place_row(&desk.task, row, to)?;
-    }
+    let plan = fs::read_to_string(desk.path("plan.md"))?;
+    let till = plan.replace("| A by P-0009. work", "| Till. work");
+    let kept = till
+        .lines()
+        .filter(|line| !line.starts_with("| B") && !line.starts_with("| C"));
+    fs::write(
+        desk.store().root().join(&second).join("plan.md"),
+        kept.map(|line| format!("{line}\n")).collect::<String>(),
+    )?;
+    desk.ordered(&[&second, &desk.task], &[(&desk.task, &["C", "B", "A"])])?;
+    // A place that a task was given before counts for nothing.
+    desk.write_to(
+        &second,
+        "manager",
+        Moved {
+            to: Orbit::Later,
+            word: None,
+        },
+    )?;
     let asked = Beside {
         asked: BTreeSet::from(["P-0009".parse()?]),
         ..Beside::default()
     };
     let piece = desk.piece_beside("dev-row", Ended, &asked)?;
     assert_eq!(piece.map(|piece| piece.row.id().to_owned()).as_deref(), Some("A"));
-    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("C"));
-    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("B"));
+    for row in ["Till", "C", "B"] {
+        assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some(row));
+    }
+    Ok(())
+}
+
+/// Breaks: stop at a row that waits; or let it lose its place while it does.
+#[test]
+fn a_row_that_waits_is_passed_over_and_keeps_its_place() -> Outcome {
+    let desk = desk()?;
+    let rows = |oven: &'static str| {
+        [
+            ("Oven", "team-lead", "any", oven),
+            ("Late", "free (developer)", "any", "open"),
+            ("Bread", "free (developer)", "Oven", "open"),
+        ]
+    };
+    desk.ordered(&[&desk.task], &[(&desk.task, &["Bread", "Late", "Oven"])])?;
+    desk.plan(&rows("open"))?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("Late"));
+    desk.plan(&rows("done"))?;
+    assert_eq!(desk.piece("dev-two", Ended)?.as_deref(), Some("Bread"));
     Ok(())
 }
 

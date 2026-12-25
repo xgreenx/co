@@ -282,28 +282,48 @@ fn a_row_is_offered_once_whenever_somebody_can_take_it_who_could_not_before() {
     assert_eq!(offers(&renamed), [free, "T-0001 Next is free"]);
 }
 
-/// Break: offer the rows as the plan has them.
+/// Breaks: offer the rows as the plan has them, or the tasks by their numbers; or read the place a task or a row was given
+/// before.
 #[test]
-fn the_rows_that_come_free_at_once_are_offered_by_their_orbit() {
+fn the_rows_that_come_free_at_once_are_offered_by_the_board_and_the_order_in_the_task() {
     let desk = Desk::waits(&["| Old | free (developer) | | open |"]);
+    let second = desk.tasks.staffed().id;
     assert_eq!(desk.heard(), []);
-    let moved = RowMoved {
-        row: "Second".to_owned(),
-        to: Some(Orbit::Now),
-        word: None,
-    };
-    desk.tasks.append(TASK, &session(MANAGER), moved.into(), None).unwrap();
     let placed = Moved {
         to: Orbit::Now,
         word: None,
     };
     desk.tasks.append(TASK, &session(MANAGER), placed.into(), None).unwrap();
+    let moved = RowMoved {
+        row: "First".to_owned(),
+        to: Some(Orbit::Now),
+        word: None,
+    };
+    desk.tasks.append(TASK, &session(MANAGER), moved.into(), None).unwrap();
+    let folder = desk.store.root().join("order");
+    fs::create_dir_all(&folder).unwrap();
+    let line = |kind: &str, keys: &str| {
+        format!(r#"{{"v":1,"kind":{kind},"at":"{NOW}","by":"{MANAGER}","base":0,"keys":[{keys}]}}"#) + "\n"
+    };
+    let board = line(r#""tasks""#, &format!(r#""{second}","{TASK}""#));
+    let rows = line(
+        &format!(r#""subtasks","of":"{TASK}""#),
+        &format!(r#""{TASK}/Second","{TASK}/First""#),
+    );
+    fs::write(folder.join("events.jsonl"), board + &rows).unwrap();
     desk.after(&[
         "| First | free (developer) | | open |",
         "| Second | free (developer) | | open |",
     ]);
+    let till = "| task | owner | after | state |\n|---|---|---|---|\n| Till | free (developer) | | open |\n";
+    fs::write(desk.store.root().join(&second).join("plan.md"), till).unwrap();
     let texts: Vec<String> = desk.heard().into_iter().map(|(_, _, text)| text).collect();
-    assert_eq!(texts, ["T-0001 Second is free", "T-0001 First is free"]);
+    let order = [
+        format!("{second} Till is free"),
+        format!("{TASK} Second is free"),
+        format!("{TASK} First is free"),
+    ];
+    assert_eq!(texts, order);
 }
 
 /// Break: tell nobody, and a member whose own row was let go by the one who took it never hears that it is theirs.
