@@ -52,7 +52,7 @@ pub trait Looks: Send + Sync {
 #[derive(Debug, Error)]
 pub enum NotPressed {
     /// The item is off the list.
-    #[error("item {} is not on your list any more", .0.0)]
+    #[error("item {} is not on your list any more: it was answered or taken off", .0.0)]
     NotListed(#[from] NotListed),
     /// The item has no button.
     #[error("item {0} has no button")]
@@ -105,15 +105,30 @@ pub enum NotPressed {
     /// GitHub does not say how the act stands.
     #[error("GitHub did not say what stands there: {0}")]
     Unread(Refusal),
-    /// Whoever does the act can't start it.
+    /// GitHub shows something else than the act names, or did not say.
     #[error(transparent)]
-    Unable(#[from] ActError),
+    Unable(ActError),
+    /// Whoever does the act is not set up for it.
+    #[error("we couldn't start it: our tool is set up wrongly. The team lead has to mend it")]
+    Unready(#[source] ActError),
     /// The press was not written down.
     #[error(transparent)]
     Unlogged(#[from] MailroomError),
     /// What the owner read does not write.
     #[error("what the owner read does not write: {0}")]
     Unwritten(#[from] serde_json::Error),
+}
+
+impl From<ActError> for NotPressed {
+    fn from(error: ActError) -> NotPressed {
+        match error {
+            ActError::Stands(_) | ActError::GitHub(_) => NotPressed::Unable(error),
+            ActError::SignIn(_) | ActError::NoStart | ActError::Program { .. } => {
+                tracing::error!(%error, "co_messages::msg::press: nothing is set up to start an act");
+                NotPressed::Unready(error)
+            }
+        }
+    }
 }
 
 /// The buttons of the owner's list: where each stands, and a press on one.
