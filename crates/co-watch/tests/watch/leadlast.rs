@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use co_core::company::APP_LOGIN;
-use co_core::{Body, Decision, Group, PrSettled, PrState, Sha, Verdict};
+use co_core::{Body, Decision, Fix, Group, PrSettled, PrState, Sha, Tags, Trigger, Verdict};
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, assigned, blocker, commit_id, linked, pull, resolved, session, verdict_of};
@@ -20,6 +20,9 @@ use crate::duties::Desk;
 const TASK: &str = "T-0001";
 const LEAD: &str = "local_team-lead";
 const NOW: &str = "2026-12-17T10:05:00Z";
+/// A minute before the changes, written at 10:00, have stood long enough for the lead's call, and that moment.
+const STILL_FRESH: &str = "2026-12-17T10:29:00Z";
+const STOOD: &str = "2026-12-17T10:30:00Z";
 const MANAGER: &str = "local_manager";
 /// Another request of the task.
 const OTHER: &str = pr!(10);
@@ -77,6 +80,25 @@ impl Asks {
         for by in ["developer", "peer"] {
             self.verdict_at(by, "developer", Decision::Approve, commit_id(NEXT));
         }
+    }
+
+    /// PR 9 with the lead's approve, and an architect's `changes` after it.
+    fn contested() -> Asks {
+        let asks = Asks::waiting();
+        asks.verdict("team-lead", "team-lead", Decision::Approve);
+        let verdict = Verdict {
+            name: "dry-architect".into(),
+            findings: vec![Tags {
+                place: "src/count.rs:12".into(),
+                trigger: Trigger::Realistic,
+                fix: Fix::Small,
+                rule: "RC-01".into(),
+                text: "The count leaves out the last one.\nThe page shows it.".into(),
+            }],
+            ..verdict_of("architect", Decision::Changes)
+        };
+        asks.write("architect", verdict);
+        asks
     }
 
     /// Whom this turn asked about which request.
@@ -259,12 +281,14 @@ fn the_ask_moves_to_whoever_leads_the_task_now() {
     assert_eq!(asks.open(LEAD), (0, 0));
 }
 
-/// Break: name the lead's missing verdict where a call on another's `changes` is what the request waits for.
+/// Breaks: name the lead's missing verdict where a call on another's `changes` is what the request waits for; ask while
+/// the author may still answer them; or leave out what was found.
 #[test]
-fn changes_after_the_leads_approve_ask_for_the_leads_call() {
-    let mut asks = Asks::waiting();
-    asks.verdict("team-lead", "team-lead", Decision::Approve);
-    asks.verdict("architect", "architect", Decision::Changes);
+fn changes_that_stand_after_the_leads_approve_ask_for_the_leads_call() {
+    let mut asks = Asks::contested();
+    asks.desk.at(STILL_FRESH);
+    assert_eq!(asks.told(), [], "its author answers them first");
+    asks.desk.at(STOOD);
     let told = asks.told();
     let [(to, text)] = told.as_slice() else {
         panic!("one ask: {told:?}")
@@ -273,10 +297,20 @@ fn changes_after_the_leads_approve_ask_for_the_leads_call() {
     for says in [
         "waits for your call alone",
         "Changes asked by: dry-architect (architect).",
-        "Changes came after your approve, from architect.",
+        "- `src/count.rs:12`: The count leaves out the last one.\nChanges came after your approve, from architect.",
     ] {
         assert!(text.contains(says), "{says}: {text}");
     }
+    assert_eq!(asks.told(), [], "once");
+}
+
+/// Break: go by the time alone, and the lead is asked about a commit that the author has mended.
+#[test]
+fn changes_that_a_newer_commit_answered_ask_nobody() {
+    let mut asks = Asks::contested();
+    asks.github(NEXT, PrState::Open);
+    asks.desk.at(STOOD);
+    assert_eq!(asks.told(), []);
 }
 
 /// Breaks: ask without GitHub's word that the commit is the newest one of an open request; or go by a silent GitHub.

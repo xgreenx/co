@@ -63,7 +63,7 @@ impl<'t> Entry<'t> {
     }
 
     /// Whether it is the entry that recorded `verdict`, and not one that says the same.
-    fn records(&self, verdict: &Verdict) -> bool {
+    pub fn records(&self, verdict: &Verdict) -> bool {
         self.verdict().is_some_and(|own| ptr::eq(own, verdict))
     }
 
