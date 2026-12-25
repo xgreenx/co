@@ -5,7 +5,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::{Arg, Command};
-use co_core::Realpath as _;
 
 /// The text of a skill, in each skill's folder.
 const SKILL: &str = "SKILL.md";
@@ -59,10 +58,12 @@ impl Texts {
         )
     }
 
-    /// Whether `place` is there below `root`, through no link that leads out of it.
+    /// Whether `place` is there below `root`, through no link that leads out of it, as the system resolves both.
     fn within(root: &Path, place: &str) -> bool {
-        let path = root.join(place).realpath();
-        path.exists() && path.starts_with(root.realpath())
+        match (root.join(place).canonicalize(), root.canonicalize()) {
+            (Ok(path), Ok(root)) => path.starts_with(root),
+            _ => false,
+        }
     }
 
     /// Each command or option that a text names and `cli` lacks.

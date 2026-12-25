@@ -48,17 +48,26 @@ impl HeadFiles for HeadCheck<'_> {
 }
 
 impl HeadCheck<'_> {
-    /// Fetches `sha` into the main checkout and lays its files at `head`, through `archive`.
+    /// Fetches `sha` into the main checkout and lays its files at `head`, through `archive`. A head that holds a link is
+    /// not laid: a link laid in the folder would lead the check to a file the head does not hold.
     fn lay(&self, sha: &str, archive: &Path, head: &Path) -> Result<(), String> {
-        let git = |words: &[&str]| -> Result<(), String> {
+        let git = |words: &[&str]| -> Result<Vec<u8>, String> {
             let mut argv = vec!["git".to_owned(), "-C".to_owned(), self.checkout.display().to_string()];
             argv.extend(words.iter().map(|word| (*word).to_owned()));
             let done = System::default()
                 .run(&Command::new(argv, LAY))
                 .map_err(|e| e.to_string())?;
-            done.checked().map(drop).map_err(|e| e.to_string())
+            done.checked().map(|done| done.stdout).map_err(|e| e.to_string())
         };
         git(&["fetch", "--quiet", "origin", sha])?;
+        let tree = git(&["ls-tree", "-r", "-z", sha])?;
+        let link = tree.split(|byte| *byte == 0).find_map(|entry| {
+            let held = entry.strip_prefix(b"120000 ")?;
+            held.splitn(2, |byte| *byte == b'\t').nth(1)
+        });
+        if let Some(path) = link {
+            return Err(format!("{} is a link", String::from_utf8_lossy(path)));
+        }
         git(&["archive", "--output", &archive.display().to_string(), sha])?;
         let argv = [
             "tar",

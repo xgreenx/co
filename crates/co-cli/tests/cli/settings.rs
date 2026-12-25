@@ -291,6 +291,12 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
             "build/expected.toml: texts: docs/flow.md is not in the checkout",
         ),
         (
+            "build/expected.toml",
+            "files = [\"docs/org.md\"]\ngives = \"company\"",
+            "files = [\"docs/org.md\"]\napprove = { role = \"develoer\", check = \"tests\" }\ngives = \"person\"",
+            "`approve` names develoer, no role of build/roles.toml",
+        ),
+        (
             roles,
             "[role.reviewer]\ntitle = \"Reviewer\"\ncard = \"reviewer\"",
             "[role.reviewer]\ntitle = \"Reviewer\"\ncard = \"developer\"",
@@ -470,10 +476,15 @@ fn a_line_reads_no_file_outside_the_checkout() -> Outcome {
         whole.clone(),
         format!("../{name}/notes.md"),
         "linked.md".to_owned(),
+        "l1".to_owned(),
         format!("{whole}.gone"),
     ] {
         let checkout = Checkout::open()?;
         symlink(&file, checkout.0.path().join("linked.md"))?;
+        symlink(&file, checkout.0.path().join("l41"))?;
+        for hop in 1..41 {
+            symlink(format!("l{}", hop + 1), checkout.0.path().join(format!("l{hop}")))?;
+        }
         fs::write(checkout.0.path().join("build/ideas.toml"), "")?;
         let read_by = format!("[read-by]\n\"ideas.toml\" = {path:?}\n\n[[text]]");
         let faults = checkout
@@ -1073,8 +1084,8 @@ impl Origin {
 }
 
 /// A merge into the company's repository checks the head's files as `co settings check` does, and runs no program of
-/// the head; one into another repository is not checked. Breaks: let `HeadCheck::lets` pass every request; or run the
-/// head's `build/names.sh`.
+/// the head; one into another repository is not checked, and a head that holds a link is not laid. Breaks: let
+/// `HeadCheck::lets` pass every request; run the head's `build/names.sh`; or lay a head's links.
 #[test]
 fn a_merge_into_the_company_checks_its_head_files() -> Outcome {
     let origin = Origin::open()?;
@@ -1097,5 +1108,13 @@ fn a_merge_into_the_company_checks_its_head_files() -> Outcome {
         "{refused}"
     );
     assert_eq!(origin.lets("https://github.com/lin/other/pull/2", &stale)?, Ok(()));
+
+    let sample = origin.sample.0.path();
+    symlink("org.md", sample.join("docs/linked.md"))?;
+    Origin::git(sample, &["add", "docs/linked.md"])?;
+    Origin::git(sample, &["commit", "--quiet", "--message", "a link"])?;
+    let linked = Origin::git(sample, &["rev-parse", "HEAD"])?;
+    let refused = origin.lets(company, &linked)?.expect_err("a link stops the merge");
+    assert!(refused.contains("docs/linked.md is a link"), "{refused}");
     Ok(())
 }
