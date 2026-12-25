@@ -9,8 +9,8 @@ use std::str::FromStr;
 
 use co_core::company::OWNER;
 use co_core::{
-    Acts, AskedMethod, At, AtError, Critical, Decision, DecisionId, Doer, GateName, MANAGER, Message, PrState,
-    PullRequestRef, Refusal, RowIdError, Ruling, Sha,
+    ARCHITECT, Acts, AskedMethod, At, AtError, Critical, Decision, DecisionId, Doer, GateName, MANAGER, Message,
+    PrState, PullRequestRef, Refusal, RowIdError, Ruling, SECURITY_AUDITOR, Sha, ShortSha as _, Verdict,
 };
 use co_github::{
     Act, ActError, Acting, AskAgain, Before, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus,
@@ -658,7 +658,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Option<Yes>, CompanyError> {
         self.may_merge(&request.pr)?;
         let yes = yes
-            .map(|yes| self.yes_to(yes.decision, &yes.pr, request.reverts.as_ref()))
+            .map(|yes| self.named_yes(request, yes.decision, &yes.pr))
             .transpose()?;
         let since = self.unstopped_since(github, request)?;
         Ok(yes.or(since))
@@ -1031,7 +1031,47 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let listing = self.store.as_ref().tasks()?;
         self.member(self.linking(&listing, &request.pr)?, &[MANAGER])?;
-        self.yes_to(id, pr, request.reverts.as_ref())
+        self.named_yes(request, id, pr)
+    }
+
+    /// The owner's yes to the merge of `pr` that `id` records. Where the decision does not name the request, an architect
+    /// and a security auditor each approve the commit that `request` merges and name `id` there first: both say that its
+    /// words cover what the change does. A company without one of the two roles asks the other alone. Refused as
+    /// [`Company::yes_to`] refuses it, and with what each of them says so far.
+    fn named_yes(&self, request: &MergeRequest, id: DecisionId, pr: &PullRequestRef) -> Result<Yes, CompanyError> {
+        let yes = self.yes_to(id, pr, request.reverts.as_ref())?;
+        // A yes to a revert links the request or the one it takes back: `yes_to` refuses any other.
+        if yes.links || request.reverts.is_some() {
+            return Ok(yes);
+        }
+        let reviews = self
+            .reviews(&request.pr)?
+            .map(|(_, reviews)| reviews)
+            .unwrap_or_default();
+        let unnamed = |role: &str| {
+            let given = reviews.iter().filter(|given| !given.beside && given.role == role);
+            let lacks: Option<Vec<String>> = given.map(|given| given.lacks_name(&request.sha, id)).collect();
+            let says = match lacks?.join(", ") {
+                nobody if nobody.is_empty() => "nobody reviewed it".to_owned(),
+                says => says,
+            };
+            Some(format!("{}: {says}", called(role)))
+        };
+        let asked = [ARCHITECT, SECURITY_AUDITOR]
+            .into_iter()
+            .filter(|role| self.config.roles.has(role));
+        let unnamed: Vec<String> = asked.filter_map(unnamed).collect();
+        if unnamed.is_empty() {
+            return Ok(yes);
+        }
+        Err(Refusal::new(format!(
+            "{} is not merged by {id} before each of these approves {} with `--checks {}{id}`: {}.",
+            request.pr,
+            request.sha.short_sha(),
+            Verdict::COVERS,
+            unnamed.join("; ")
+        ))
+        .into())
     }
 
     /// The task of `listing` that links `pr`; refused where none does.
