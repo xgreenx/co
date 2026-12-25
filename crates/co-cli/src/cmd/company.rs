@@ -1,4 +1,4 @@
-//! `take`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`: task
+//! `take`, `finish`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`: task
 //! actions on a task's members, plan rows, route, steps, verdicts, PRs and blockers.
 
 use std::cell::RefCell;
@@ -36,19 +36,19 @@ use co_review::change::Checkout;
 use co_review::company::{Assignment, Company};
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
+use co_review::finish::{Finish, How, Proof};
 use co_review::holds::Holds;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading};
-use co_review::plan::{Freed, HandFile, Planned, Rewrite};
+use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::verdict::{Judgment, Word};
-use co_staff::card::RECENT_ASK;
-use co_store::Row;
 use co_store::called::{self, called};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::{ReadStore, Store};
-use co_store::task::{Carries, CarryError, Entry, Step, Task, Tasks};
+use co_store::task::{Carries, CarryError, Entry, Step, Task, TaskFile, Tasks};
+use co_store::{Row, Waits};
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{GitHubEvent, GitHubRoute};
 use co_watch::ring::Processes;
@@ -59,12 +59,13 @@ use thiserror::Error;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
+use crate::cmd::offer::{self, Idle};
 use crate::cmd::question::BlockArgs;
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
 use crate::{Checked, Command, Context};
 
-/// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`:
+/// `assign`, `take`, `finish`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`:
 /// task actions, each variant a command of its own level.
 #[derive(Debug, Subcommand)]
 pub enum CompanyArgs {
@@ -110,6 +111,25 @@ pub enum ForwardArgs {
         id: Option<TaskId>,
         /// The row's short name, the first word of its first cell; where rows share it, more of the cell's first words.
         row: Vec<String>,
+    },
+    /// End a plan row of yours: it reads `done`, and the rows that waited for it can start. The task's team lead or
+    /// manager may end any row, or give one up.
+    Finish {
+        /// The task.
+        id: TaskId,
+        /// The row's short name, the first word of its first cell; where rows share it, more of the cell's first words.
+        #[arg(required = true)]
+        row: Vec<String>,
+        /// What the row leaves, once each: a merged pull request, another link, a file, a message or a decision. Without
+        /// one it is the pull requests its owner linked in the task and merged since taking the row.
+        #[arg(long = "result", value_name = "link|file|M-id|P-id")]
+        results: Vec<Proof>,
+        /// Give the row up (team lead or manager): the rows that wait for it wait on.
+        #[arg(long = "drop", requires = "because", conflicts_with = "results")]
+        dropped: bool,
+        /// Why it is given up.
+        #[arg(long, requires = "dropped")]
+        because: Option<String>,
     },
     /// End one member's role on a running task (manager).
     Unassign {
@@ -265,6 +285,27 @@ impl Command for ForwardArgs {
                 }
                 let what = format!("the message that {} row {} is taken", task.id, row.id());
                 Post::landed(Post { place, out }.taken(&co, &task, &row, taker), what);
+            }
+            ForwardArgs::Finish {
+                id,
+                row,
+                results,
+                dropped: _,
+                because,
+            } => {
+                for result in &results {
+                    if let Proof::Message(message) = result {
+                        ask::<ShowRoute>(place.daemon()?, message, ANSWER)?;
+                    }
+                }
+                let how = because.as_deref().map_or(How::Done(&results), How::Dropped);
+                let github = place.pr_states()?;
+                let finish = co.finish(&id, &row.join(" "), how, github.as_ref())?;
+                out.print(&finish)?;
+                if let Finish::Closed(closed) = finish {
+                    let ended = Post { place, out }.rows_ended(&mut co, &id, &closed.planned);
+                    Post::landed(ended, format!("the messages that rows of {id} are done"));
+                }
             }
             ForwardArgs::Unassign { id, member } => {
                 let task = store.load(id.as_str())?;
@@ -1584,7 +1625,7 @@ impl Post<'_, '_> {
     /// Offers each row the write turned `free (<role>)` to every standing member whose `co take` accepts it, but the
     /// writer, `gone` an unassign removed, a member with a row to work on now ([`Company::busy`]), and a member a
     /// person stopped, naming the row and its take line; a row citing a decision the owner
-    /// took in the last [`ASKED`] goes first, its offer opening with [`RECENT_ASK`] and the ids. A row that reaches
+    /// took lately goes first, its offer opening with [`RECENT_ASK`] and the ids. A row that reaches
     /// nobody is said in a line. Every idle taker hears each row it may take. The plan has landed, so a failure is only
     /// said.
     fn offer_freed(&mut self, co: &Company<'_>, id: &str, planned: &Planned, gone: Option<&str>) {
@@ -1600,23 +1641,24 @@ impl Post<'_, '_> {
         if freed.is_empty() {
             return Ok(());
         }
-        let busy = co.busy(&roster)?;
         let home = self.place.home()?;
         // The staff only reads, so it takes the read-only store whatever the command writes through `co`.
         let kept = Arc::new(KeptStaff::of(Arc::clone(self.place.reader()?)));
         let machine = Machine::of(home.clone(), kept, self.place.clock());
-        let cuts = machine.cuts();
-        let stood = |member: &Member| {
-            member.session == co.session.id
-                || gone == Some(member.session.as_str())
-                || busy.contains(&member.session)
-                || match member.session.parse::<CompanySession>() {
-                    Ok(session) => cuts.cut(&session),
-                    Err(_) => true,
-                }
+        let idle = Idle::of(co, &roster, &machine)?;
+        let hears = |member: &&Member| {
+            let left = member.session == co.session.id || gone == Some(member.session.as_str());
+            !left && idle.hears(member)
         };
+        let waits = Waits::of(&co.store.tasks()?.tasks, |id| co.store.text(id, TaskFile::Plan))?;
         for one in &freed {
             let (row, free_for) = (one.row.id(), called(&one.free_for));
+            if let Some(wait) = waits.wait(id, &one.row) {
+                self.out.print(format_args!(
+                    "{id} row {row} {wait}: it is offered once it can start.\n"
+                ))?;
+                continue;
+            }
             for over in &one.passed_over {
                 self.out.print(format_args!("{id} row {row} passes over {over}.\n"))?;
             }
@@ -1627,7 +1669,7 @@ impl Post<'_, '_> {
                     ))?;
                     continue;
                 }
-                Ok(takers) => takers.iter().filter(|member| !stood(member)).collect(),
+                Ok(takers) => takers.iter().filter(hears).collect(),
             };
             if takers.is_empty() {
                 self.out.print(format_args!(
@@ -1636,12 +1678,7 @@ impl Post<'_, '_> {
                 ))?;
                 continue;
             }
-            let text = Offered {
-                task_id: id,
-                freed: one,
-                co: &home.co(),
-            }
-            .to_string();
+            let text = one.offer(id, &home.co());
             for member in takers {
                 let sent = self.tell(&member.session, text.clone(), Kind::Offer);
                 Post::landed(
@@ -1653,52 +1690,17 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// The ids of the decisions the owner took in the last [`ASKED`], with those they replaced. A ledger that does not
-    /// read marks no offer and is said, since the offers matter more than their order.
+    /// The ids of the decisions the owner took lately, with those they replaced. A ledger that does not read marks no
+    /// offer and is said, since the offers matter more than their order.
     fn asked(&self, store: &ReadStore) -> BTreeSet<DecisionId> {
-        let now = self.place.now();
-        match Ledger::of(store) {
-            Ok(ledger) => ledger.said_between(now.checked_sub(ASKED).unwrap_or(Timestamp::MIN), now),
-            Err(e) => {
-                writeln!(
-                    io::stderr(),
-                    "co: the offers carry no mark of {OWNER}'s asks, as the decision ledger does not read: {e}"
-                )
-                .ok();
-                BTreeSet::new()
-            }
-        }
-    }
-}
-
-/// How long a decision the owner took marks the offers of the rows citing it as a recent ask.
-const ASKED: SignedDuration = SignedDuration::from_hours(24);
-
-/// The offer of a freed row: the owner's recent asks it cites, then the row, its role and its take line, then the row
-/// as written.
-struct Offered<'a> {
-    task_id: &'a str,
-    freed: &'a Freed,
-    /// The `co` a take line names.
-    co: &'a Path,
-}
-
-impl fmt::Display for Offered<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (task, row) = (self.task_id, &self.freed.row);
-        if !self.freed.asks.is_empty() {
-            let asks: Vec<String> = self.freed.asks.iter().map(ToString::to_string).collect();
-            write!(f, "{RECENT_ASK} ({}): ", asks.join(", "))?;
-        }
-        write!(
-            f,
-            "{task} row {} is free for a {}: run `{} take {task} {}`.\n{}",
-            row.id(),
-            called(&self.freed.free_for),
-            self.co.display(),
-            row.id(),
-            called::row(&row.line)
-        )
+        offer::asked(store, self.place.now()).unwrap_or_else(|e| {
+            writeln!(
+                io::stderr(),
+                "co: the offers carry no mark of {OWNER}'s asks, as the decision ledger does not read: {e}"
+            )
+            .ok();
+            BTreeSet::new()
+        })
     }
 }
 

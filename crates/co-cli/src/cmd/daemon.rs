@@ -81,6 +81,7 @@ use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
 use co_watch::quiet::SlowBuilds;
 use co_watch::reminders::DueReminders;
+use co_watch::resolved::Resolved;
 use co_watch::ring::RingState;
 use co_watch::runends::RunEnds;
 use co_watch::runwatch::Runs;
@@ -953,6 +954,18 @@ impl Daemon {
         let judge = self.looks(room, &self.github());
         let offers = Offers::of(Arc::clone(&kept), sending, self.github(), judge, offers);
         running.start(&duties, offers).map_err(started)?;
+        let resolved = Resolved {
+            store: Arc::clone(self.store.reading()),
+            room: Arc::clone(room),
+            offers: LiveOffers {
+                looks: self.looks(room, &self.github()),
+                build: self.build.clone(),
+                store: Arc::clone(&self.store),
+                machine: Machine::of(self.home.clone(), Arc::clone(&kept), Arc::new(SystemClock)),
+                co: self.home.co(),
+            },
+        };
+        running.start(&duties, resolved).map_err(started)?;
         running
             .start(
                 &duties,

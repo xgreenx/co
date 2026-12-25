@@ -3,12 +3,13 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::path::Path;
 use std::str::FromStr;
 
 use co_core::{
     CompanyRoles, DecisionId, MANAGER, PassedOver, Refusal, RoleNames, StaffLimits, TEAM_LEAD, TaskId, Work,
 };
-use co_store::called::called;
+use co_store::called::{self, called};
 use co_store::roster::{Member, Roster, Session};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
@@ -77,6 +78,60 @@ impl Changed {
 }
 
 impl Freed {
+    /// The free `row` of `task` with the members of `roster` that `co take` gives it, `asked` the decisions the owner
+    /// took lately; none for a row that is not free.
+    pub fn of(
+        row: Row,
+        task: &Task,
+        roster: &Roster,
+        asked: &BTreeSet<DecisionId>,
+        limits: &StaffLimits,
+    ) -> Option<Freed> {
+        let free_for = row.free_for()?.to_owned();
+        let takers = match task.row_refusal(&row, CompanyRoles::position_of(&free_for)) {
+            Some(refusal) => Err(refusal),
+            None => Ok(roster
+                .members()
+                .iter()
+                .filter(|member| Freed::to(member, &row, task, limits))
+                .cloned()
+                .collect()),
+        };
+        let works = row.repos_in(&task.repos);
+        let passed_over = roster
+            .members()
+            .iter()
+            .filter(|member| member.role == free_for && limits.off(&member.name).is_none())
+            .filter_map(|member| limits.over(&member.name, Work::Row(&works)))
+            .collect();
+        Some(Freed {
+            asks: asked.iter().copied().filter(|id| row.cites(*id)).collect(),
+            row,
+            free_for,
+            takers,
+            passed_over,
+        })
+    }
+
+    /// What a member it is offered to hears: the owner's recent asks it cites, then the row of `task`, its role and the
+    /// line that takes it with the program `co`, then the row as written.
+    pub fn offer(&self, task: &str, co: &Path) -> String {
+        let row = &self.row;
+        let asks: Vec<String> = self.asks.iter().map(ToString::to_string).collect();
+        let first = match asks.is_empty() {
+            true => String::new(),
+            false => format!("{RECENT_ASK} ({}): ", asks.join(", ")),
+        };
+        format!(
+            "{first}{task} row {} is free for a {}: run `{} take {task} {}`.\n{}",
+            row.id(),
+            called(&self.free_for),
+            co.display(),
+            row.id(),
+            called::row(&row.line)
+        )
+    }
+
     /// Whether `co take` gives `member` the free `row` of `task`.
     fn to(member: &Member, row: &Row, task: &Task, limits: &StaffLimits) -> bool {
         let session = Session {
@@ -520,32 +575,7 @@ impl Planned {
         let asked = asked();
         let mut freed: Vec<Freed> = rows
             .into_iter()
-            .filter_map(|row| {
-                let free_for = row.free_for()?.to_owned();
-                let takers = match task.row_refusal(&row, CompanyRoles::position_of(&free_for)) {
-                    Some(refusal) => Err(refusal),
-                    None => Ok(roster
-                        .members()
-                        .iter()
-                        .filter(|member| Freed::to(member, &row, task, limits))
-                        .cloned()
-                        .collect()),
-                };
-                let works = row.repos_in(&task.repos);
-                let passed_over = roster
-                    .members()
-                    .iter()
-                    .filter(|member| member.role == free_for && limits.off(&member.name).is_none())
-                    .filter_map(|member| limits.over(&member.name, Work::Row(&works)))
-                    .collect();
-                Some(Freed {
-                    asks: asked.iter().copied().filter(|id| row.cites(*id)).collect(),
-                    row,
-                    free_for,
-                    takers,
-                    passed_over,
-                })
-            })
+            .filter_map(|row| Freed::of(row, task, roster, &asked, limits))
             .collect();
         freed.sort_by_key(|one| one.asks.is_empty());
         freed

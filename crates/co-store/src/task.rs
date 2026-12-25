@@ -518,6 +518,7 @@ impl Task {
             | Body::Deployed(_)
             | Body::ActGranted(_)
             | Body::PrHeld(_)
+            | Body::Finished(_)
             | Body::LastRows(_)
             | Body::Message(_) => {}
         }
@@ -764,6 +765,12 @@ impl Task {
         [TEAM_LEAD, MANAGER]
             .into_iter()
             .find_map(|role| self.holding(&[role], gone).first().copied())
+    }
+
+    /// Who runs the task among the members of `roster`: [`Task::lead`] with everyone else gone.
+    pub fn standing_lead(&self, roster: &Roster) -> Option<&str> {
+        let gone = self.members.keys().filter(|member| roster.by_session(member).is_none());
+        self.lead(&gone.cloned().collect())
     }
 
     /// The member whose verdicts on a PR are its self-review: the one that linked it, none when someone outside the
