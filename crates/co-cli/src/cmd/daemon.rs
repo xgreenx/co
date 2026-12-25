@@ -105,6 +105,7 @@ use co_watch::selfmerge::Unmerged;
 use co_watch::storelink::StoreLink;
 use co_watch::stuck::Stuck;
 use co_watch::unbegun::{Clocks, Unbegun};
+use co_watch::unjudged::Unjudged;
 use co_watch::unnamed::{LostEntries, StoreScreens};
 use co_watch::weekly::WeeklyRuns;
 
@@ -1073,6 +1074,12 @@ impl Daemon {
             next: None,
         };
         running.start(&duties, overdue).map_err(started)?;
+        let unjudged = Unjudged {
+            store: Arc::clone(self.store.reading()),
+            sends: duties.sends.clone(),
+            attendance: Present(self.standings(room, self.limits()?)),
+        };
+        running.start(&duties, unjudged).map_err(started)?;
         let rowfree = Rowfree {
             store: Arc::clone(self.store.reading()),
             sends: duties.sends.clone(),

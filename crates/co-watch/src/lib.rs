@@ -61,6 +61,7 @@ pub mod storelink;
 pub mod stuck;
 pub mod tried;
 pub mod unbegun;
+pub mod unjudged;
 pub mod unnamed;
 pub mod versions;
 pub mod watcher;
