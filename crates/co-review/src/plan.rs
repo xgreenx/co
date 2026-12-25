@@ -1,4 +1,5 @@
-//! A task's hand files, which its own manager or team lead writes whole: the plan, the discovery and the threat model;
+//! A task's hand files, which its own manager or team lead writes whole: the plan, the discovery, the threat model and
+//! the features;
 //! and the intake, which takes the owner's words and only its manager writes.
 
 use std::collections::BTreeSet;
@@ -6,6 +7,7 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use co_core::company::{OWNER, OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
     CompanyRoles, DecisionId, MANAGER, PassedOver, Refusal, Repo, RoleNames, StaffLimits, TEAM_LEAD, TaskId, Work,
 };
@@ -143,15 +145,18 @@ pub enum HandFile {
     ThreatModel,
     /// `intake.md`: the owner's words, which only the manager writes.
     Intake,
+    /// `spec.md`: the task's features.
+    Spec,
 }
 
 impl HandFile {
     /// Every hand file, in the order a refusal names them.
-    pub const ALL: [HandFile; 4] = [
+    pub const ALL: [HandFile; 5] = [
         HandFile::Plan,
         HandFile::Discovery,
         HandFile::ThreatModel,
         HandFile::Intake,
+        HandFile::Spec,
     ];
 
     /// The file it is in the task's folder.
@@ -161,6 +166,7 @@ impl HandFile {
             HandFile::Discovery => TaskFile::Discovery,
             HandFile::ThreatModel => TaskFile::ThreatModel,
             HandFile::Intake => TaskFile::Intake,
+            HandFile::Spec => TaskFile::Spec,
         }
     }
 
@@ -173,7 +179,7 @@ impl HandFile {
     pub fn writers(self) -> &'static [&'static str] {
         match self {
             HandFile::Intake => &[MANAGER],
-            HandFile::Plan | HandFile::Discovery | HandFile::ThreatModel => &[MANAGER, TEAM_LEAD],
+            HandFile::Plan | HandFile::Discovery | HandFile::ThreatModel | HandFile::Spec => &[MANAGER, TEAM_LEAD],
         }
     }
 }
@@ -210,6 +216,8 @@ pub struct Rewrite<'a> {
     pub text: &'a str,
     /// The text the body was built from.
     pub base: Option<&'a str>,
+    /// The features whose sentences a `spec.md` words anew and that ask for the same as before.
+    pub same: &'a [String],
 }
 
 impl Rewrite<'_> {
@@ -447,7 +455,7 @@ impl Planned {
     }
 
     /// What the write leaves undone in the open rows it added or changed, once for each cause: a state that holds more
-    /// than `done` or `dropped`, a free row that names none of the task's repositories, a member of `roster` it newly
+    /// than `dropped`, a hold whose words name nothing that `co` can see end, a free row that names none of the task's repositories, a member of `roster` it newly
     /// gives as an owner who is not on `task`, whom no brief reaches, and a name it gives to a further row, whose free
     /// rows are then offered to nobody.
     pub fn undone(&self, task: &Task, roster: &Roster) -> Vec<String> {
@@ -472,10 +480,31 @@ impl Planned {
             }
             let id = row.id();
             let held = |same: &dyn Fn(&Row) -> bool| before.iter().any(|old| old.id() == id && same(old));
-            if row.half_closed() && !held(&|old| old.state == row.state) {
+            let restated = !held(&|old| old.state == row.state);
+            if row.half_closed() && !row.half_done() && restated {
                 said.push(format!(
-                    "{id} stays open: write its state as `done` or `dropped` alone, and the rest into its text"
+                    "{id} stays open: write its state as `dropped` alone, and the rest into its text"
                 ));
+            }
+            let endless = restated && !row.half_closed() && row.held_for().is_empty();
+            if let Some(hold) = row.on_hold().filter(|_| endless) {
+                let mut words = hold.split(|c: char| !c.is_alphanumeric());
+                let owner = |word: &str| {
+                    [OWNER_WORD, &*OWNER_NAME_WORD]
+                        .iter()
+                        .any(|one| word.eq_ignore_ascii_case(one))
+                };
+                said.push(match words.any(owner) {
+                    true => format!(
+                        "{id} is held for {OWNER} without a question, so no answer lets it go on: ask it with `co ask \
+                         {}`, and write `held (until Q-0001)` with its number",
+                        task.id
+                    ),
+                    false => format!(
+                        "{id} is held for nothing that `co` can see end, so nobody hears when it may go on: name the \
+                         request, release, day or question, as in `held (until 2026-12-24)`"
+                    ),
+                });
             }
             let nowhere = |row: &Row| row.free_for().is_some() && row.names_none_of(&task.repos);
             if task.repos.len() > 1 && nowhere(&row) && !held(&nowhere) {

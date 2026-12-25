@@ -360,6 +360,7 @@ impl Reader {
             | Body::Learned(_)
             | Body::PrOutside(_)
             | Body::PrRow(_)
+            | Body::PrRowLeft(_)
             | Body::Published(_)
             | Body::PrHeld(_)
             | Body::PrTagged(_)
@@ -382,7 +383,8 @@ impl Reader {
             | Body::Left(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
-            | Body::NewsNamed(_) => return None,
+            | Body::NewsNamed(_)
+            | Body::FeatureSaid(_) => return None,
         })
     }
 }

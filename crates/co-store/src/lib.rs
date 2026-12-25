@@ -23,6 +23,7 @@ pub mod publish;
 pub mod queue;
 pub mod raised;
 pub mod roster;
+pub mod spec;
 pub mod store;
 pub mod task;
 mod template;

@@ -12,12 +12,14 @@
 
 pub mod answers;
 pub mod at_rest;
+pub mod beside;
 pub mod block;
 pub mod by_itself;
 pub mod change;
 pub mod company;
 pub mod decided;
 pub mod diff;
+mod features;
 pub mod fence;
 pub mod findings;
 pub mod finish;

@@ -1,0 +1,1 @@
+- **A row that comes free while each member who could take it is at work** is no longer kept back and offered to the first one that rests. Each of them hears of its next piece as its own turn ends, where `next_piece` in `routing.toml` names it. A member at rest is offered the row at once, as before.

@@ -733,6 +733,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "harness usage",
                 "task list",
                 "task show T-0001",
+                "task copy trial",
                 "queue",
                 "publish",
                 "recall release",

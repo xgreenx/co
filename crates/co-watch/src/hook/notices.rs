@@ -46,10 +46,8 @@ use crate::hook::requests::{Requests, Reviews};
 use crate::hook::trunk::Trunk;
 use crate::prs::Hears;
 use co_core::daemon::Serves;
-use co_core::{
-    At, Build, Clock, CompanyRoles, Config, Home, MainRow, PrState, PullRequestRef, Refusal, Repo, StaffLimits,
-};
-use co_github::{Activity, Carry, GitHub, GitHubError, Known, Settlement};
+use co_core::{At, Build, Clock, CompanyRoles, Config, Home, PrState, PullRequestRef, Refusal, Repo, StaffLimits};
+use co_github::{Activity, Carry, GitHub, GitHubError, Known, MainRow, Settlement};
 use co_messages::members::KeptStaff;
 use co_store::index::Index;
 use co_store::task::Task;

@@ -12,6 +12,7 @@ use co_store::store::ReadStore;
 use co_store::{Points, Row};
 use serde::{Deserialize, Serialize};
 
+use crate::features::{Specs, TaskFeature, Told, Unread};
 use crate::plans::{Places, Planned, Plans, Progress, RowsNow, TaskRow, ids, named, tasks};
 use crate::reader::Reader;
 
@@ -38,6 +39,9 @@ pub struct Ask {
 pub struct Rows {
     /// They.
     pub rows: Vec<PlanRow>,
+    /// The task's features with how far each is; none where it has none.
+    #[serde(default)]
+    pub spec: Option<Told<Vec<TaskFeature>>>,
 }
 
 /// A row of a plan. A text the page may not show is none.
@@ -57,6 +61,9 @@ pub struct PlanRow {
     pub state: Progress,
     /// How much work it is; none where its plan says not.
     pub points: Option<Points>,
+    /// The features it serves, by their names, `T-0002/Talk` for one of another task.
+    #[serde(default)]
+    pub features: Vec<Line>,
     /// The orbit it was placed on; none where it stands as the plan has it, and none once it is closed.
     pub orbit: Option<Orbit>,
     /// The ids of the rows of this plan that come first.
@@ -114,8 +121,16 @@ impl Serves for TaskPlan {
             now: RowsNow::of(&self.store, &self.staff, &*self.questions)?,
             places: &places,
         };
+        let tasks = self.staff.read(|index, _| index.shared())?;
+        let specs = Specs::of(&self.store, [&task].into_iter(), &tasks)
+            .inspect_err(|error| tracing::warn!(%task, %error, "co-page: how far the features are is not known"));
+        let repos = places.repos(task.as_str());
         Ok(Rows {
             rows: reader.plan_rows(&sources),
+            spec: match specs {
+                Ok(specs) => specs.list(&task, &repos, &reader),
+                Err(_) => Some(Told::Unread(Unread::Unread)),
+            },
         })
     }
 }
@@ -178,6 +193,11 @@ impl Reader {
                 taken: *taken,
                 state: sources.now.progress(sources.task, row),
                 points: row.points,
+                features: row
+                    .features
+                    .iter()
+                    .filter_map(|name| self.line(&name.to_string(), repos))
+                    .collect(),
                 orbit: *orbit,
                 after: first.filter_map(|first| self.line(&first.id, &first.repos)).collect(),
                 elsewhere: self.elsewhere(row, sources),

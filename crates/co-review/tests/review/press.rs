@@ -15,7 +15,7 @@ use crate::fixture::{Desk, Outcome, Told, approve};
 use crate::merge::{MainMerge, OLD, github, joining, review, with};
 
 /// PR 9's merge into `main`, with the owner's approval first or without.
-fn merge(how: MergeMethod, approves: bool) -> Outcome<Act> {
+pub(crate) fn merge(how: MergeMethod, approves: bool) -> Outcome<Act> {
     merge_into("main", how, approves)
 }
 
@@ -48,7 +48,7 @@ impl Desk {
     }
 
     /// The same where it can be pressed.
-    fn ready(&self, github: &FakeGitHub, act: &Act) -> Outcome<Shown> {
+    pub(crate) fn ready(&self, github: &FakeGitHub, act: &Act) -> Outcome<Shown> {
         match self.before(github, act)? {
             Look::Ready(shown) => Ok(*shown),
             closed => Err(format!("closed: {closed:?}").into()),

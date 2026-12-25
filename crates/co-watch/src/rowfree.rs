@@ -210,9 +210,9 @@ impl<'l> Taken<'l> {
             session,
             ..
         } = self;
-        let request = task.unsettled_links().any(|(pr, by)| match task.pr_rows.get(pr) {
-            Some(named) => named == row.id(),
-            None => Some(by) == *session,
+        let request = task.unsettled_links().any(|(pr, by)| match task.rows_of(pr) {
+            [] => Some(by) == *session,
+            named => named.iter().any(|named| named == row.id()),
         });
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if Some(asker.as_str()) == *session);
         request

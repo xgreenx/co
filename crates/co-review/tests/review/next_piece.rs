@@ -266,3 +266,29 @@ fn nothing_is_named_while_the_owner_stops_all_work() -> Outcome {
     assert_eq!(desk.piece("dev-row", Ended)?, None);
     Ok(())
 }
+
+/// Breaks: name a free row to a member with three of its own to work on; or count one that is held, and a member with
+/// two hears of none.
+#[test]
+fn a_member_with_three_rows_to_work_on_hears_of_no_free_one() -> Outcome {
+    let desk = desk()?;
+    let own = |last: &str| -> Outcome {
+        desk.plan(&[
+            ("A", "dev-row", "any", "open"),
+            ("B", "dev-row", "any", "open"),
+            ("C", "dev-row", "any", last),
+            ("F", "free (developer)", "any", "open"),
+        ])
+    };
+    own("open")?;
+    let named = || {
+        (0..4)
+            .map(|_| desk.piece("dev-row", Ended))
+            .collect::<Outcome<Vec<_>>>()
+    };
+    let [a, b, c, f] = ["A", "B", "C", "F"].map(|id| Some(id.to_owned()));
+    assert_eq!(named()?, [a, b, c, None]);
+    own("held (until 2099-01-01)")?;
+    assert_eq!(desk.piece("dev-row", Ended)?, f);
+    Ok(())
+}

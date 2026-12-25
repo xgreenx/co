@@ -2,11 +2,14 @@
 //! checkout is a work tree of the `tasks` branch, and each write is one commit there, with no network; `co publish`
 //! publishes the commits.
 
+mod copy;
 mod files;
 mod git;
+mod guard;
 mod journal;
 mod live;
 mod logs;
+mod mark;
 mod plans;
 mod query;
 mod settle;
@@ -21,7 +24,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::str::Utf8Error;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, ThreadId};
 use std::time::Duration;
 
@@ -36,6 +39,7 @@ use crate::task::Task;
 
 pub use journal::{JOURNAL, JOURNAL_LIMIT};
 pub use live::LiveStore;
+pub use mark::MARK;
 pub use snapshot::Snapshot;
 pub use tasks::Writer;
 pub use write::Write;
@@ -170,6 +174,47 @@ pub enum StoreError {
     Churning {
         /// The log's folder.
         log: PathBuf,
+    },
+    /// The store's `.git` names the work tree of another folder.
+    #[error(
+        "{}'s .git belongs to the task store at {}: nothing is written here. Make a copy of the store with `co task copy \
+         <folder>`",
+        root.display(),
+        store.display()
+    )]
+    Borrowed {
+        /// This folder.
+        root: PathBuf,
+        /// The folder git keeps the work tree for.
+        store: PathBuf,
+    },
+    /// The branch's head is a commit co did not make that took what co wrote.
+    #[error(
+        "the task store's branch is at {head}, by {author}, which co did not make, and {path} lost what it held at \
+         {mark}, co's last commit: nothing is written until the manager puts the branch back (`git log {mark}..{head}` \
+         shows what came), or keeps it by `git update-ref {MARK} {head}`"
+    )]
+    Foreign {
+        /// The branch's head.
+        head: String,
+        /// Who wrote it.
+        author: String,
+        /// The first file that lost what it held.
+        path: String,
+        /// co's last commit.
+        mark: String,
+    },
+    /// A copy of the store would go where something already is.
+    #[error("{} holds files: a copy of the task store goes into a missing or empty folder", path.display())]
+    CopyOnto {
+        /// The folder.
+        path: PathBuf,
+    },
+    /// A store that is a plain folder has no commit to copy.
+    #[error("{} is no branch of git: only a store on its branch is copied", root.display())]
+    NoBranch {
+        /// The store.
+        root: PathBuf,
     },
     /// A copy's write would land in the company's own store, through a link in the copy or a path that climbs out.
     #[error("{} lands in the company's own store: a copy of the store writes only into itself", path.display())]
@@ -316,6 +361,10 @@ pub struct ReadStore {
     writing: Mutex<HashMap<ThreadId, Option<File>>>,
     /// Every task, as the last ask for all of them found it.
     index: Mutex<Arc<Index>>,
+    /// Whether this store laid its branch's guard, once at its first write.
+    guarded: OnceLock<()>,
+    /// Who its commits are by, from the user's own git settings.
+    identity: OnceLock<Vec<(&'static str, String)>>,
     /// Every plan, as the last ask for one found it.
     plans: Mutex<Arc<Plans>>,
 }
@@ -345,6 +394,8 @@ impl ReadStore {
             clock: Arc::new(SystemClock),
             writing: Mutex::default(),
             index: Mutex::default(),
+            guarded: OnceLock::new(),
+            identity: OnceLock::new(),
             plans: Mutex::default(),
         }
     }

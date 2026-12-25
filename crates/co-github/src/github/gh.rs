@@ -10,9 +10,7 @@ use std::sync::Mutex;
 #[cfg(feature = "test-helpers")]
 use std::time::Duration;
 
-use co_core::{
-    Clock as _, MainRow, PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha, SystemClock, UrlWord, Whole as _,
-};
+use co_core::{Clock as _, PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha, SystemClock, UrlWord, Whole as _};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
@@ -39,6 +37,7 @@ use crate::github::rest::{
 };
 use crate::github::touched::{Touched, TouchedRaw};
 use crate::github::{ByPr, GitHub, Result};
+use crate::mains::MainRow;
 
 /// The open issues one read of a watched label lists, newest first.
 const ISSUES: usize = 100;
