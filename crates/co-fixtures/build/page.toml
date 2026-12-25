@@ -24,3 +24,17 @@ now = "This week"
 repository = "acme/deployment"
 workflow = "versions.yml"
 artifact = "versions"
+
+# Where the page stands and who opens it: a proxy on this machine, which writes the owner's login into `login` whatever the
+# browser sent there.
+[site]
+host = "co.localhost:8444"
+owner = "ada"
+asked = "Host"
+login = "X-Page-Owner"
+outside = "X-Page-Outside"
+
+# How many proofs the owner shows. With no provider named, a passkey alone opens the page.
+[site.sign_in]
+new = 1
+known = 1

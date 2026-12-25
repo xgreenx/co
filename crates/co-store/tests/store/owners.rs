@@ -55,7 +55,7 @@ fn verdict(url: &str, role: &str, decision: Decision) -> Verdict {
         decision,
         checks: Vec::new(),
         note: String::new(),
-        required: Vec::new(),
+        required: Default::default(),
         name: String::new(),
         base_sha: None,
         findings: Vec::new(),
@@ -92,7 +92,7 @@ fn linked(url: &str, author: &str) -> Body {
 /// PR 9 linked by the developer, self-reviewed at HEAD, then approved by each (member, position).
 fn reviewed(roles: &[(&'static str, &str)]) -> Vec<(&'static str, Body)> {
     let own = Verdict {
-        required: required(),
+        required: required().into(),
         ..verdict(URL, "developer", Decision::Approve)
     };
     let mut bodies = vec![(DEV, linked(URL, "")), (DEV, own.into())];
@@ -420,7 +420,7 @@ fn an_open_pr_is_its_turns() {
 #[test]
 fn an_author_whose_reviewers_hold_no_task_seat_is_told_to_ask_them() {
     let own = Verdict {
-        required: groups(&[&["code-owner"], &["team-lead"]]),
+        required: groups(&[&["code-owner"], &["team-lead"]]).into(),
         ..verdict(URL, "developer", Decision::Approve)
     };
     let bodies = steps(&[Step::Execution])
@@ -538,7 +538,7 @@ fn a_blocker_to_a_fired_role_falls_to_the_managers() {
 #[test]
 fn a_pr_that_recorded_a_manager_group_is_its_leads_merge() {
     let own = Verdict {
-        required: groups(&[&["security-auditor"], &["team-lead"], &[MANAGER]]),
+        required: groups(&[&["security-auditor"], &["team-lead"], &[MANAGER]]).into(),
         ..verdict(URL, "developer", Decision::Approve)
     };
     let bodies = steps(&[Step::Execution]).into_iter().chain([
@@ -719,11 +719,11 @@ fn an_outside_authors_pr_rests_on_its_author_once_reviewed() {
         .owners(&task(linked_()))
         .is(&[(DEV, &format!("{URL}: its author"))], "");
     let back = Verdict {
-        required: required(),
+        required: required().into(),
         ..verdict(URL, "team-lead", Decision::Changes)
     };
     let audit = Verdict {
-        required: required(),
+        required: required().into(),
         ..verdict(URL, "security-auditor", Decision::Approve)
     };
     let bodies = linked_().chain([(LEAD, back.into()), (AUDIT, audit.into())]);
@@ -737,11 +737,11 @@ fn an_outside_authors_pr_rests_on_its_author_once_reviewed() {
 #[test]
 fn the_team_leads_changes_wait_for_every_seat_at_the_head() {
     let own = Verdict {
-        required: required(),
+        required: required().into(),
         ..verdict(URL, "developer", Decision::Approve)
     };
     let back = Verdict {
-        required: required(),
+        required: required().into(),
         ..verdict(URL, "team-lead", Decision::Changes)
     };
     let linked_ = || {
@@ -754,7 +754,7 @@ fn the_team_leads_changes_wait_for_every_seat_at_the_head() {
     let why = format!("{URL}: your verdict (security-auditor, team-lead missing)");
     Around::new().owners(&task(linked_())).is(&[(AUDIT, &why)], "");
     let audit = Verdict {
-        required: required(),
+        required: required().into(),
         ..verdict(URL, "security-auditor", Decision::Approve)
     };
     let answered = task(linked_().chain([(AUDIT, audit.into())]));
@@ -775,7 +775,7 @@ fn an_outside_authors_pr_approved_by_every_position_rests_on_its_author() {
     ];
     let approvals = approvals.map(|(member, role)| {
         let approve = Verdict {
-            required: required(),
+            required: required().into(),
             ..verdict(URL, role, Decision::Approve)
         };
         (member, Body::from(approve))

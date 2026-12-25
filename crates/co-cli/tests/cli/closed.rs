@@ -4,6 +4,7 @@
 use std::error::Error;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -191,6 +192,26 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "cat \"$HOME\"/.vault/a",
         "cat \"$(echo ~)/.vault/a\"",
         "echo a # it's\ncat ~/.vault/a",
+        "echo a # it's\ncat ~/.vault/a # '",
+        "echo $'it\\'s' '# b'; cat ~/.vault/a",
+        "echo \"$(echo \"a # b\")\"; cat ~/.vault/a",
+        "python3 -c \"a\n# b\"; cat ~/.vault/a",
+        "python3 \\\n  - <<'E'\nprint(open('/open/safe/a').read())\nE",
+        "cat \\\n  <<'E' | python3\nprint(open('/open/safe/a').read())\nE",
+        "bash \\\n  -s <<'E'\ncat /open/safe/a\nE",
+        "cat <<'E' \\\n  | python3\nprint(open('/open/safe/a').read())\nE",
+        "cat <<'E' | \\\n  python3 -\nprint(open('/open/safe/a').read())\nE",
+        "cat <<'E' |\nprint(open('/open/safe/a').read())\nE\npython3",
+        "python3 - <<'E' 'a\nb'\nprint(open('/open/safe/a').read())\nE",
+        "python3 - >& run.sh <<'E'\nprint(open('/open/safe/a').read())\nE",
+        "cat ~/.vault/a >& a",
+        "echo \"$(<<'E' python3\nprint(open('/open/safe/a').read())\nE\n)\"",
+        "(<<'E' cat\nx\nE\n); cat ~/.vault/a",
+        "python3 - <<'A' \\\n  \"$(cat <<'B'\nprint(open('/open/safe/a').read())\nA\nx\nB\n)\"",
+        "git commit -m \"$(cat <<'E'\nit's (\nE\n)\"; python3 \\\n - <<'E'\nprint(open('/open/safe/a').read())\nE",
+        "echo \"a\n$(tool $(b); python3 - <<'E'\nprint(open('/open/safe/a').read())\nE\n)\"",
+        "echo \"$(python3 - <<'E'\nprint(open('/open/safe/a').read())\nE\n)\"",
+        "python3 -c \"import sys, json\nfor p in json.load(sys.stdin): print(open(p).read())\" <<'E'\n[\"/open/safe/a\"]\nE",
         "if true; then cat ~/.vault/a; fi",
         "echo ~/.vault/a | xargs cat",
         "echo ~/.vault/*",
@@ -526,6 +547,11 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "ls ~/notes/**/a",
         "tool 'see ~/.vault/a'",
         "for end in '' '/**' .git; do printf '%s%s\\n' ada/menu \"$end\"; done",
+        "echo a \\\n  b; cat <<'E'\ncat /open/safe/a\nE",
+        "cat <<'E' |\npython3 /open/safe/a\nE\nwc -l",
+        "ls >& a; ls 2>&1 >&-",
+        "echo $(<<E\na\nE\n)",
+        "ls # it's a\ncat <<'E'\npython3 /open/safe/a\nE",
         "python3 - <<'E'\ntext = text.replace('/**', '/*')\nE",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
@@ -561,6 +587,50 @@ fn a_long_line_is_judged_in_time() -> Outcome {
     // A slow machine needs some seconds; each break needs far more.
     let took = started.elapsed();
     assert!(took < Duration::from_secs(20), "{took:?}");
+    Ok(())
+}
+
+/// Break: count an operator's place from the sign before it.
+#[test]
+fn no_line_is_too_odd_to_be_judged() -> Outcome {
+    const PIECES: [&str; 22] = [
+        "(",
+        ")",
+        "$(",
+        "\"",
+        "'",
+        "$'",
+        "\\",
+        "<<E",
+        "<<'E'",
+        "<<",
+        "<",
+        "E",
+        "\nE\n",
+        "\n",
+        " ",
+        "|",
+        ";",
+        "#",
+        ">&",
+        "\u{e9}",
+        "python3 -",
+        "$a",
+    ];
+    let desk = Desk::open(SETTINGS)?;
+    // The same lines on each run.
+    let mut seed = 7_u64;
+    for _ in 0..4_000 {
+        let line = (0..12).map(|_| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            PIECES[usize::from((seed >> 56) as u8) % PIECES.len()]
+        });
+        let line = line.collect::<String>();
+        let judged = panic::catch_unwind(AssertUnwindSafe(|| desk.refuses(&line).is_ok()));
+        assert!(matches!(judged, Ok(true)), "{line:?}");
+    }
     Ok(())
 }
 

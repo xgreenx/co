@@ -16,7 +16,7 @@ use co_messages::msg::question::Questioning;
 use co_messages::msg::resolve::Resolving;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::question::{
-    AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, RaisedRoute, Reply, Waits as _, Whom,
+    AnswerRoute, Answered, Answering, AskRoute, Asking, MineRoute, Placed, RaisedRoute, Reply, Waits as _, Whom,
 };
 use co_messages::queue::{Resolve, ResolveRoute};
 use co_messages::word::Words;
@@ -495,6 +495,22 @@ fn a_question_that_nobody_could_answer_is_refused_and_leaves_no_line() {
     }
     assert_eq!(kitchen.open(), []);
     assert_eq!(kitchen.queued(LEAD), []);
+}
+
+/// Breaks: tell every open question, or the ended ones too.
+#[test]
+fn a_member_hears_which_of_its_own_questions_are_open() {
+    let kitchen = Kitchen::new();
+    let mine = |who| {
+        let told = Desk::ask::<MineRoute, _>(kitchen.questioning.clone(), who, &()).expect("the open questions");
+        told.into_iter().map(|one| (one.id, one.what)).collect::<Vec<_>>()
+    };
+    let id = kitchen.asked();
+    assert_eq!(mine(DEVELOPER), [(id, kitchen.question().what)]);
+    assert_eq!(mine(LEAD), []);
+
+    kitchen.act(LEAD, id, answer("no")).expect("an answer");
+    assert_eq!(mine(DEVELOPER), []);
 }
 
 /// Break: never call a question late, and its asker's next moves hold none.

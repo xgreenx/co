@@ -1583,6 +1583,80 @@ fn a_send_with_no_deadline_asks_with_it() {
     assert_eq!((outgoing.kind, outgoing.no_deadline), (Kind::Ask, true));
 }
 
+/// Breaks, each in turn: read only the body's first line, empty or not; take any first word for `merge`; read a text
+/// that goes with `--merge`.
+#[test]
+fn a_text_that_opens_as_a_merge_line_without_the_flag_is_told_to_its_writer_and_goes_as_it_is() {
+    let sent = |text: &str, re: Option<MessageId>| {
+        let answer = re.is_some();
+        let sent = SentTo {
+            id: id("M-0002"),
+            to: vec![recipient("manager", false)],
+            unopened: Vec::new(),
+            passed_over: Vec::new(),
+            question: None,
+            line: None,
+        };
+        let member = match answer {
+            true => Member::with(Scripted::new().then(&Resolved::Sent(sent))),
+            false => Member::with(Scripted::new().then(&sent)),
+        };
+        let send = Send {
+            to: "manager".to_owned(),
+            body_file: body("send", text),
+            notice: false,
+            no_deadline: false,
+            re,
+            ask: false,
+            merge: None,
+            sha: None,
+            joint: false,
+            by_itself: false,
+            after: Vec::new(),
+            file: Vec::new(),
+        };
+        let ran = member.run(Msg::Send(send)).expect("the message goes out");
+        if !answer {
+            let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
+            assert_eq!((outgoing.text.as_str(), outgoing.merge), (text, None));
+        }
+        ran.out.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
+    };
+    let told = |sha: &str| {
+        format!(
+            "it opens as a merge line does, and merges nothing: \
+             `co msg send manager --merge https://github.com/acme/site/pull/12 --sha {sha} --body-file -`, without that \
+             line, makes it one"
+        )
+    };
+    for text in [
+        "merge https://github.com/acme/site/pull/12 at 3f2a9c1\nThe bill prints the day.",
+        "\n**merge https://github.com/acme/site/pull/12 at 3f2a9c1**\nThe bill prints the day.",
+        "Merge https://github.com/acme/site/pull/12 at 3f2a9c1, the bill prints the day.",
+    ] {
+        assert_eq!(sent(text, None), [told("3f2a9c1")], "{text}");
+        assert_eq!(sent(text, Some(id("M-0001"))), [told("3f2a9c1")], "{text}");
+    }
+    assert_eq!(
+        sent("merge https://github.com/acme/site/pull/12", None),
+        [told("<head>")]
+    );
+    for text in [
+        "> merge https://github.com/acme/site/pull/12 at 3f2a9c1\nMerged.",
+        "We merge https://github.com/acme/site/pull/12 at 3f2a9c1 next.",
+        "The bill prints the day.\nmerge https://github.com/acme/site/pull/12 at 3f2a9c1",
+        "merge main into https://github.com/acme/site/pull/12 first.",
+        "See https://github.com/acme/site/pull/12 at 3f2a9c1.",
+    ] {
+        assert!(sent(text, None).is_empty(), "{text}");
+        assert!(sent(text, Some(id("M-0001"))).is_empty(), "{text}");
+    }
+    let text = "merge https://github.com/acme/site/pull/12 at 3f2a9c1\nWhat: parcels arrive on Sundays.\n";
+    let (outgoing, out) = Merging::of("merging", text).sent(|_, _, _| {});
+    assert!(outgoing.merge.is_some());
+    assert!(!out.contains("merges nothing"), "{out}");
+}
+
 #[test]
 fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
     let sent = || SentTo {

@@ -1,7 +1,7 @@
 //! For whom a decision holds and what ends it, and whether it holds at a moment, which the plan, the task's state and
 //! the calendar answer: closing a row needs no second step.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use co_core::{DecisionId, OneLine as _, Refusal, Refuses, Repo, TaskId};
-use co_store::task::{LoadError, TaskFile, Tasks};
+use co_store::task::{TaskFile, Tasks};
 use co_store::{Plan, Row};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -152,7 +152,8 @@ pub struct Moment<'t, T: Tasks + ?Sized> {
 /// A task as an end asks for it.
 struct State {
     open: bool,
-    rows: Arc<[Row]>,
+    /// Its plan's, read when a decision first ends with them; none for a plan that cannot be read.
+    rows: OnceCell<Option<Arc<[Row]>>>,
 }
 
 impl Reach {
@@ -223,6 +224,12 @@ impl RowName {
     /// Whether `row` is the row it names.
     pub fn names(&self, row: &Row) -> bool {
         row.id() == self.0
+    }
+
+    /// Whether the plan of `rows` has the row it names, and it is closed.
+    fn closed_in(&self, rows: &[Row]) -> bool {
+        let mut named = rows.iter().filter(|row| self.names(row)).peekable();
+        named.peek().is_some() && named.all(Row::closed)
     }
 }
 
@@ -338,10 +345,23 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
 
     /// The moment with `task` open and its plan's `rows` as its caller keeps them, read from no file.
     pub fn open(self, task: &TaskId, rows: Arc<[Row]>) -> Moment<'t, T> {
-        let state = State { open: true, rows };
+        let state = State {
+            open: true,
+            rows: OnceCell::from(Some(rows)),
+        };
         self.read
             .borrow_mut()
             .insert(task.as_str().to_owned(), Some(Rc::new(state)));
+        self
+    }
+
+    /// The moment with each of `tasks`, by its id, open or not as its caller keeps it, read from no log.
+    pub fn knowing(self, tasks: impl IntoIterator<Item = (String, bool)>) -> Moment<'t, T> {
+        let known = tasks.into_iter().map(|(task, open)| {
+            let rows = OnceCell::new();
+            (task, Some(Rc::new(State { open, rows })))
+        });
+        self.read.borrow_mut().extend(known);
         self
     }
 
@@ -354,9 +374,10 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
         let ended = match (&reach.ends, &reach.level, &state) {
             (Ends::Used, ..) => Some(Over::Used),
             (Ends::On(last), ..) => (last.date() < self.today).then_some(Over::Past(*last)),
-            (Ends::Rows, Level::Task { rows, .. }, Some(state)) => {
-                rows.iter().all(|name| state.closed(name)).then_some(Over::Rows)
-            }
+            (Ends::Rows, Level::Task { task, rows }, Some(state)) => self
+                .rows(task, state)
+                .filter(|plan| rows.iter().all(|name| name.closed_in(plan)))
+                .map(|_| Over::Rows),
             _ => None,
         };
         ended.or_else(|| state.is_some_and(|state| !state.open).then_some(Over::Task))
@@ -367,8 +388,11 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
         if let Some(state) = self.read.borrow().get(task.as_str()) {
             return state.clone();
         }
-        let state = match State::of(self.tasks, task) {
-            Ok(state) => Some(Rc::new(state)),
+        let state = match self.tasks.load(task.as_str()) {
+            Ok(read) => Some(Rc::new(State {
+                open: read.open(),
+                rows: OnceCell::new(),
+            })),
             Err(error) => {
                 tracing::warn!(%task, %error, "the task cannot be read: its decisions hold on");
                 None
@@ -377,21 +401,16 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
         self.read.borrow_mut().insert(task.to_string(), state.clone());
         state
     }
-}
 
-impl State {
-    fn of(tasks: &(impl Tasks + ?Sized), task: &TaskId) -> Result<State, LoadError> {
-        Ok(State {
-            open: tasks.load(task.as_str())?.open(),
-            rows: Plan::from(tasks.text(task.as_str(), TaskFile::Plan)?.as_str())
-                .rows()
-                .into(),
-        })
-    }
-
-    /// Whether the plan has the row `name`, and it is closed.
-    fn closed(&self, name: &RowName) -> bool {
-        let mut named = self.rows.iter().filter(|row| name.names(row)).peekable();
-        named.peek().is_some() && named.all(Row::closed)
+    /// The rows of the task's plan, read at the first ask; none for a plan that cannot be read.
+    fn rows<'s>(&self, task: &TaskId, state: &'s State) -> Option<&'s [Row]> {
+        let read = || {
+            let text = self.tasks.text(task.as_str(), TaskFile::Plan);
+            let text = text.inspect_err(
+                |error| tracing::warn!(%task, %error, "the plan cannot be read: what ends with its rows holds on"),
+            );
+            Some(Plan::from(text.ok()?.as_str()).rows().into())
+        };
+        state.rows.get_or_init(read).as_deref()
     }
 }

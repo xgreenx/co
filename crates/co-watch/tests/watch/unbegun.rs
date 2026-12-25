@@ -137,7 +137,7 @@ impl Asks {
     fn verdict(&self, by: &str, role: &str, required: &[&str]) {
         let required: Vec<Group> = required.iter().map(|role| vec![(*role).to_owned()]).collect();
         let verdict = Verdict {
-            required,
+            required: required.into(),
             ..verdict_of(role, Decision::Approve)
         };
         self.desk

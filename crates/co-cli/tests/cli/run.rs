@@ -3,6 +3,7 @@
 
 use std::fs::{self, File};
 use std::io::{BufRead as _, BufReader};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -106,7 +107,15 @@ impl Case {
     /// Waits until the process of run `id` is gone.
     fn ended(&self, id: u64) {
         let lock = Home::at(self.home.path()).work().join(format!("runs/{id}.lock"));
-        File::open(lock).expect("a lock").lock_shared().expect("it ends");
+        // A run that waits anew has a new lock in the old one's place.
+        loop {
+            let held = File::open(&lock).expect("a lock");
+            held.lock_shared().expect("it ends");
+            let stands = fs::metadata(&lock).expect("the lock").ino();
+            if held.metadata().expect("the lock").ino() == stands {
+                return;
+            }
+        }
     }
 
     /// Commits the clone's files as ada/engine's, and has GitHub's check of that commit end with `conclusion`.
@@ -215,7 +224,8 @@ fn a_run_for_another_machine_alone_is_never_queued_for_this_one() {
     assert_eq!(listed.lines().count(), 4, "{listed}");
 }
 
-/// Breaks: hear nothing of the queue's folder; or leave out of the list what the run waits for.
+/// Breaks: hear nothing of the queue's folder; leave out of the list what the run waits for; queue a run without
+/// asking the other machine's script first; or say of one for that machine alone that it runs here.
 #[test]
 fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
     let company = Renamed::open().expect("a company");
@@ -240,7 +250,9 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
         mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
     }
     let (up, code) = (asked.display(), answer.display());
-    let script = format!("#!/bin/sh\necho up > '{up}'\nread code < '{code}'\nexit $code\n");
+    let ask = "case \"$1 $*\" in --ask*unknown*) cat > \"$0.asked\"; echo 'git does not know x.rs'; exit 77 ;;\n\
+               --ask*logs*) echo 'it reads our logs'; exit 75 ;;\n--ask*) exit 0 ;;\nesac";
+    let script = format!("#!/bin/sh\n{ask}\necho up > '{up}'\nread code < '{code}'\nexit $code\n");
     company.at("away").script(&script).expect("a script");
     let test = ["--", "cargo", "test", "a_name"];
     case.passes("ada", &[&["add", "--server", "an outsider's code"], &test[..]].concat());
@@ -259,6 +271,38 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
     let listed = case.passes("ada", &["list", "--all"]);
     assert_eq!(listed.matches("passed").count(), 2, "{listed}");
     assert_eq!(case.journal(), "");
+
+    let unknown = ["add", "--", "cargo", "test", "an_unknown_name"];
+    let said = case.refused("ada", &unknown);
+    assert!(said.contains("not queued: git does not know x.rs"), "{said}");
+    assert!(!case.passes("ada", &["list", "--all"]).contains("unknown"), "queued");
+    let asked_of = fs::read_to_string(company.at("away.asked")).expect("the run it was asked of");
+    assert!(asked_of.contains(r#""repo":"ada/engine""#), "{asked_of}");
+    let said = case.passes("ada", &["add", "--", "cargo", "test", "a_name_in_logs"]);
+    assert!(
+        said.contains("\nit runs on this machine: it reads our logs\nrun 3 waits"),
+        "{said}"
+    );
+    fs::read(&asked).expect("the third is there");
+    fs::write(&answer, "75\n").expect("it is sent back");
+    case.ended(3);
+    assert_eq!(case.journal(), "cargo test a_name_in_logs\n");
+
+    let strange = [
+        "add",
+        "--server",
+        "an outsider's code",
+        "--",
+        "cargo",
+        "test",
+        "a_name_in_logs",
+    ];
+    let said = case.passes("ada", &strange);
+    let waits = "\nit waits for the other machine: it reads our logs\nrun 4 waits";
+    assert!(said.contains(waits), "{said}");
+    fs::read(&asked).expect("the fourth is there");
+    fs::write(&answer, "0\n").expect("open");
+    case.ended(4);
 }
 
 /// Break: say that the run waits before the line on GitHub, and who reads the last line alone takes it for refused.

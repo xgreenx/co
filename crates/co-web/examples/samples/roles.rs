@@ -7,7 +7,7 @@ use co_core::daemon::Serves as _;
 use co_core::{Build, Config, PathRule, Routing};
 use co_fixtures::github::Repo as _;
 use co_fixtures::store;
-use co_page::roles::{RoleSetups, Setups};
+use co_page::roles::{Commits, RoleSetups, Setups};
 
 use crate::{Company, Member, Outcome};
 
@@ -92,6 +92,7 @@ pub(crate) fn sample() -> Outcome<Setups> {
         skills: home.join("skills"),
         staff: company.staff(),
         screens: company.screens(),
+        commits: Commits::default(),
     };
     Ok(route.serve(())?)
 }

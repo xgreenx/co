@@ -1,0 +1,1 @@
+- **A role other than the manager can be held for what a reply asks of the owner.** With `team-lead` in `holds` of `build/asks.toml`, the turn goes on with `co ask`, since the owner's list is the manager's alone, and a question that the member has open counts as listed.

@@ -2,3 +2,8 @@
 [env]
 CO_SETTINGS = { value = "crates/co-fixtures/build/company.toml", relative = true }
 CO_BUILD = { value = "crates/co-fixtures/build", relative = true }
+
+# `gemm`, which the search of the notes computes with, assembles half-precision instructions on ARM: macOS has them by
+# default, Linux names them.
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-C", "target-feature=+fp16,+fhm"]

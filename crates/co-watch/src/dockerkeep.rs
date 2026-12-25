@@ -502,8 +502,8 @@ impl Keeper {
         format!(
             "Your hold of Docker's machine for {task} ends at {until}.\n\
              - Still working: `co docker extend {task}`.\n\
-             - Finished: stop your containers, remove what you made for this task alone and can make again, then \
-             `co docker done {task}`.{started}"
+             - Finished: stop your containers, copy out their results and remove the ones you made, each by its name, \
+             never a volume; then `co docker done {task}`.{started}"
         )
     }
 

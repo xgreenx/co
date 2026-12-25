@@ -162,7 +162,7 @@ impl<'r> Board<'r> {
         let of = |open: &OpenTask<'_>| {
             let rows = FreeRow::among(member, &open.rows, &open.task, limits, staff);
             let free = rows
-                .filter(|row| matches!(self.waits.state(&open.task.id, row), RowState::Ready(_)))
+                .filter(|row| self.waits.state(&open.task.id, row).ready())
                 .map(|row| FreeRow {
                     task: open.task.id.clone(),
                     row: row.clone(),

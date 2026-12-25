@@ -102,7 +102,10 @@ fn a_merge_that_waits_for_the_owners_word_alone_is_the_owners_to_press() -> Outc
     let Details { why, choices, his, .. } = &offer.details;
     assert!(why.ends_with(&format!("Its checks: passed. {URL}")), "{why}");
     let follows = choices.first().map(|choice| &*choice.then);
-    assert_eq!(follows, Some("Nobody wrote down what this does."));
+    assert_eq!(
+        follows,
+        Some("We have no description of what this does. Ask before you press.")
+    );
     assert!(matches!(his, Some(His::Act(_))), "{his:?}");
     Ok(())
 }

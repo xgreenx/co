@@ -461,7 +461,7 @@ impl Company<'_> {
                     let line = Event {
                         at: write.now().into(),
                         session: old.to_owned(),
-                        body: Body::Assigned(Assigned {
+                        body: Body::from(Assigned {
                             role: MANAGER.to_owned(),
                             member: new.to_owned(),
                             name: MANAGER.to_owned(),
@@ -614,7 +614,7 @@ impl Company<'_> {
                 staff,
             };
             if let Some(refusal) = task.take_refusal(&taker, &row) {
-                return Err(task.refused_take(refusal, &plan, &taker));
+                return Err(task.refused_take(refusal, &plan, waits, &taker));
             }
             if let Some(refusal) = Company::awaits_answer(waits, &task, &row) {
                 return Err(refusal);

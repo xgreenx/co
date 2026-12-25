@@ -6,7 +6,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use co_core::{At, Body, DecisionId, Finished, MANAGER, PrLinked, PrState, PullRequestRef, Refusal, TEAM_LEAD, TaskId};
+use co_core::{At, Body, DecisionId, Finished, MANAGER, PrState, PullRequestRef, Refusal, TEAM_LEAD, TaskId};
 use co_github::GitHub;
 use co_ledger::decisions::Ledger;
 use co_messages::envelope::MessageId;
@@ -245,9 +245,10 @@ impl<'t> Requests<'t> {
             .collect();
         let mut found: Vec<PullRequestRef> = Vec::new();
         for event in &self.task.events {
-            let Body::PrLinked(PrLinked { url: pr, .. }) = &event.body else {
+            let Body::PrLinked(linked) = &event.body else {
                 continue;
             };
+            let pr = &linked.url;
             let taken = || since.is_some_and(|since| event.at >= since) || named.contains(pr);
             let own = self.own(pr).unwrap_or_else(taken) && !left.contains(pr.to_string().as_str());
             if own && states.of(pr) == Some(PrState::Merged) && !found.contains(pr) {

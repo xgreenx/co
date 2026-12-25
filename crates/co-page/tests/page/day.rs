@@ -199,7 +199,7 @@ pub(crate) fn verdict(on: &str) -> Verdict {
         decision: Decision::Changes,
         checks: Vec::new(),
         note: String::new(),
-        required: Vec::new(),
+        required: Default::default(),
         name: String::new(),
         base_sha: None,
         findings: Vec::new(),

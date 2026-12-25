@@ -599,7 +599,7 @@ fn a_take_without_a_row_names_the_merged_requests_to_read() {
     };
     // The command reads the clock of the machine, so the merge is as new as that says.
     let store = Store::folder(case.folder.root());
-    for body in [Body::PrLinked(linked), Body::PrSettled(merged)] {
+    for body in [Body::from(linked), Body::from(merged)] {
         let writer = Writer {
             session: &session("local_developer"),
             routing: case.folder.routing(),
@@ -1163,7 +1163,7 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
         author: String::new(),
     };
     case.folder
-        .append(&case.task, &session("local_dev-pr"), Body::PrLinked(linked), None)
+        .append(&case.task, &session("local_dev-pr"), Body::from(linked), None)
         .expect("dev-pr's open PR");
     let free = ["C. ring", "E. bell", "F. gate", "G. door"]
         .map(|label| format!("| {label} | free (developer) | `build/co/cli.py` |\n"));
@@ -1994,7 +1994,7 @@ fn a_carry_github_does_not_tell_leaves_the_verdict() {
 fn a_late_verdict_on_a_merged_pr_wakes_no_one() {
     let desk = Desk::new();
     desk.approve(&["developer", "team-lead"]);
-    let settled = Body::PrSettled(PrSettled {
+    let settled = Body::from(PrSettled {
         url: pull(URL),
         state: PrState::Merged,
     });

@@ -14,10 +14,10 @@ use co_core::{Decision, Home, Sha, Verdict, Whole as _};
 use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Read, Repo, TRUNK, Together};
 use co_fixtures::pr;
 use co_fixtures::tasks::{URL, commit_id, pull, subject};
-use co_github::carry::{FRESH, KEPT_COMPARES};
+use co_github::carry::{FRESH, KEPT_COMPARES, STANDS};
 use co_github::{
     Base, COMPARE_FILES, Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, KeptCarry, Known, Lines,
-    Merged, Tips,
+    Merged, News, Tips,
 };
 use tempfile::TempDir;
 
@@ -153,7 +153,7 @@ fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
         decision: Decision::Approve,
         checks: Vec::new(),
         note: String::new(),
-        required: Vec::new(),
+        required: Default::default(),
         name: "rev-1".to_owned(),
         base_sha: base_sha.map(commit_id),
         since: None,
@@ -1167,6 +1167,158 @@ fn a_pr_with_no_base_named_is_not_read() {
     carry
         .kept(&pull(URL), &commit_id(&"d".repeat(40)), &given)
         .expect_err("no base is named");
+}
+
+/// What a long-running process keeps of GitHub's answers while events tell it what moved.
+mod announced {
+    use super::*;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    /// A kept carry whose time a test sets.
+    struct Kept {
+        github: Arc<FakeGitHub>,
+        carry: KeptCarry,
+        time: Arc<Mutex<Duration>>,
+    }
+
+    impl Kept {
+        fn of(github: FakeGitHub, cache: &TempDir) -> Kept {
+            let github = Arc::new(github);
+            let time = Arc::new(Mutex::new(Duration::ZERO));
+            let clock = time.clone();
+            let clock = Box::new(move || *clock.lock().expect("no panic"));
+            Kept {
+                carry: KeptCarry::new(github.clone(), Known::new(cache.path()), clock),
+                github,
+                time,
+            }
+        }
+
+        fn at(&self, time: Duration) {
+            *self.time.lock().expect("no panic") = time;
+        }
+
+        fn hear(&self, news: News<'_>) {
+            self.carry.hear(&repo(REPO), news);
+        }
+
+        /// Whether the PR's base is at `tip`, and how often GitHub was asked for a base so far.
+        fn based_on(&self, tip: &str) -> (bool, usize) {
+            let given = verdict(&"b".repeat(40), Some(&tip.repeat(40)));
+            let on = self.carry.lend(|carry| carry.on_base(&pull(URL), &given));
+            (on.expect("GitHub answers"), self.github.pulls())
+        }
+    }
+
+    /// A PR on a base branch whose tip GitHub names as a commit of `f`s, and that holds no other commit.
+    fn one_pr() -> FakeGitHub {
+        let mut github = FakeGitHub::new();
+        github.add(URL, &"d".repeat(40), &[GATE_PY]);
+        github.prs.get_mut(URL).expect("the PR").base_sha = Some(commit_id(&"f".repeat(40)));
+        github
+    }
+
+    /// Break: let `Announced::follows` be true for a repository no event named, or false for each.
+    #[test]
+    fn a_base_stands_an_hour_where_events_come_and_a_minute_elsewhere() {
+        let cache = TempDir::new().expect("a folder");
+        let kept = Kept::of(one_pr(), &cache);
+        assert_eq!(kept.based_on("f"), (true, 1));
+        kept.at(FRESH);
+        kept.hear(News::Other);
+        assert_eq!(
+            kept.based_on("f"),
+            (true, 2),
+            "nobody would have told of a change before"
+        );
+        kept.at(FRESH + STANDS - SECOND);
+        kept.hear(News::Push(TRUNK));
+        assert_eq!(kept.based_on("f"), (true, 2), "a push to the base moves no PR's base");
+        kept.at(FRESH + STANDS);
+        assert_eq!(kept.based_on("f"), (true, 3));
+    }
+
+    /// Break: let `Announced::moved` or `Announced::contradicts` be false.
+    #[test]
+    fn an_event_of_the_pr_has_its_base_read_until_the_answer_agrees() {
+        let cache = TempDir::new().expect("a folder");
+        let kept = Kept::of(one_pr(), &cache);
+        let names = |tip: &str| {
+            let base = Base {
+                branch: TRUNK.to_owned(),
+                tip: commit_id(&tip.repeat(40)),
+            };
+            kept.hear(News::PullRequest(pull(URL).number, Some(&base)));
+        };
+        kept.hear(News::Other);
+        assert_eq!(kept.based_on("f"), (true, 1));
+        names("f");
+        kept.at(SECOND);
+        assert_eq!(kept.based_on("f"), (true, 2), "the event moved it");
+        kept.at(SECOND + FRESH);
+        assert_eq!(kept.based_on("f"), (true, 2), "the answer agrees with the event");
+        names("e");
+        kept.at(2 * SECOND + FRESH);
+        assert_eq!(kept.based_on("f"), (true, 3));
+        kept.at(2 * (SECOND + FRESH));
+        assert_eq!(kept.based_on("f"), (true, 4), "the event named another base");
+    }
+
+    /// Break: leave `KeptCarry::missed` empty.
+    #[test]
+    fn a_missed_event_ends_what_stood_by_the_events() {
+        let cache = TempDir::new().expect("a folder");
+        let kept = Kept::of(one_pr(), &cache);
+        kept.hear(News::Other);
+        assert_eq!(kept.based_on("f"), (true, 1));
+        kept.at(FRESH);
+        assert_eq!(kept.based_on("f"), (true, 1));
+        kept.carry.missed();
+        kept.hear(News::Other);
+        assert_eq!(
+            kept.based_on("f"),
+            (true, 2),
+            "what came before the next event does not count"
+        );
+    }
+
+    /// A merge of a branch that is not in the base carries nothing, until a push brings it there. Break: keep the no
+    /// through `Announced::pushed`, or keep none.
+    #[test]
+    fn a_commit_outside_the_base_is_looked_for_again_after_a_push() {
+        let mut case = Case::new("a_commit_outside_the_base_is_looked_for_again_after_a_push");
+        case.git(&["checkout", "-q", "-b", "other", &case.fork]);
+        case.write("README.md", &["another branch".to_owned()]);
+        let other = case.path().commit_all("other");
+        case.on("feature");
+        case.write("feature", &["the PR's own".to_owned()]);
+        case.path().commit_all("the PR");
+        case.git(&["merge", "-q", "--no-edit", "other"]);
+        let merge = case.path().head();
+        case.head(&merge);
+        let kept = Kept::of(case.github, &case.cache);
+        let asked = || {
+            let heads = kept.carry.lend(|carry| carry.heads(&pull(URL), &commit_id(&merge)));
+            assert!(heads.expect("GitHub answers").is_empty());
+            let outside = Asked::Contains(REPO.to_owned(), other.clone(), format!("refs/heads/{TRUNK}"));
+            kept.github.count(&outside)
+        };
+        kept.hear(News::Other);
+        assert_eq!(asked(), 1);
+        kept.at(FRESH);
+        kept.hear(News::Push("feature"));
+        assert_eq!(asked(), 1);
+        kept.at(2 * FRESH);
+        kept.hear(News::Push(TRUNK));
+        kept.at(2 * FRESH + SECOND);
+        assert_eq!(asked(), 2);
+        // GitHub may not know the push yet when it says no a second later: that no is asked for once more, and then stands.
+        kept.at(3 * FRESH + 2 * SECOND);
+        assert_eq!(asked(), 3);
+        kept.at(4 * FRESH + 3 * SECOND);
+        assert_eq!(asked(), 3);
+    }
 }
 
 mod compares {

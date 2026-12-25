@@ -19,8 +19,8 @@ const ASK: &str = "ASK: ";
 pub struct Judged<'r> {
     /// The reply's own words.
     pub reply: &'r str,
-    /// Each open item: its number, and what it says.
-    pub open: &'r [(u32, &'r str)],
+    /// Each open item, its number or id in front.
+    pub open: &'r [String],
 }
 
 /// What the judge found.
@@ -67,8 +67,8 @@ impl Judged<'_> {
 
     /// What the judge reads.
     fn input(&self) -> String {
-        let items = self.open.iter().fold(String::new(), |mut items, (n, what)| {
-            writeln!(items, "{n}: {what}").ok();
+        let items = self.open.iter().fold(String::new(), |mut items, item| {
+            writeln!(items, "{item}").ok();
             items
         });
         format!("<list>\n{items}</list>\n<reply>\n{}\n</reply>\n", self.reply)

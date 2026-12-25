@@ -322,7 +322,8 @@ fn each_write_leaves_the_status_the_task_reads() {
 }
 
 /// A message or a verdict on a PR the task links appends its entry to the PR's thread; the first opens it with the
-/// PR's title line; a verdict on a subject the task does not link writes no thread.
+/// PR's title line; a verdict on a subject the task does not link writes no thread. Breaks: leave the checks out of
+/// `Task::heading`; write one as it is given, and its second line opens an entry of its own.
 #[test]
 fn a_verdict_on_a_linked_pr_appends_its_thread() {
     let folder = TaskFolder::open();
@@ -347,11 +348,18 @@ fn a_verdict_on_a_linked_pr_appends_its_thread() {
     folder
         .append(&task.id, &developer, verdict("developer", Decision::Approve), text)
         .expect("a self-review");
+    let checked = Verdict {
+        checks: vec!["not-critical".to_owned(), "build\n## forged".to_owned()],
+        ..verdict_of("security-auditor", Decision::Approve)
+    };
+    folder
+        .append(&task.id, &developer, checked.into(), None)
+        .expect("a verdict with checks");
     let message = Message {
         subject: subject(URL),
         sha: commit_id(HEAD),
         role: "team-lead".into(),
-        required: Vec::new(),
+        required: Default::default(),
         name: "lead-1".into(),
     };
     folder
@@ -359,6 +367,7 @@ fn a_verdict_on_a_linked_pr_appends_its_thread() {
         .expect("a message");
     let expected = format!(
         "# {URL}\n\n## {AT} · developer (local_dev) at aaaaaaa · approve\n\nSelf-review: clean.\n\n## {AT} · \
+         security-auditor (local_dev) at aaaaaaa · approve, checks not-critical, build ## forged\n\n## {AT} · \
          team-lead (lead-1) at aaaaaaa\n"
     );
     assert_eq!(fs::read_to_string(&thread).expect("the thread"), expected);
@@ -703,7 +712,7 @@ fn the_status_links_the_thread_and_says_whose_turn() {
         subject: subject(URL),
         sha: commit_id(HEAD),
         role: "security-auditor".into(),
-        required: Vec::new(),
+        required: Default::default(),
         name: String::new(),
     };
     let auditor = session("local_security-auditor");

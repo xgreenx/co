@@ -118,16 +118,44 @@ pub(crate) struct Mail {
     read: BTreeMap<String, u64>,
     members: Interner,
     names: Interner,
-    senders: HashMap<MessageNumber, u32>,
-    readers: HashMap<MessageNumber, Readers>,
-    named: HashMap<MessageNumber, Named>,
+    letters: HashMap<MessageNumber, Letter>,
 }
 
-/// What a message's text names, and the members it reached.
+/// What the log says of one message.
+#[derive(Debug, Default)]
+struct Letter {
+    sender: Option<u32>,
+    readers: Option<Readers>,
+    named: Option<Named>,
+}
+
+/// What a message's text names, and the members it reached, in one piece of memory: a log holds one for most messages.
 #[derive(Debug)]
 struct Named {
-    to: Box<[u32]>,
-    names: Box<[u32]>,
+    /// The members, then the names.
+    all: Box<[u32]>,
+    /// How many of them are members.
+    members: usize,
+}
+
+impl Named {
+    fn new(to: impl IntoIterator<Item = u32>, names: &[u32]) -> Named {
+        let mut all: Vec<u32> = to.into_iter().collect();
+        let members = all.len();
+        all.extend(names);
+        Named {
+            all: all.into(),
+            members,
+        }
+    }
+
+    fn to(&self) -> &[u32] {
+        &self.all[..self.members]
+    }
+
+    fn names(&self) -> &[u32] {
+        &self.all[self.members..]
+    }
 }
 
 impl Mail {
@@ -180,11 +208,12 @@ impl Mail {
                     return;
                 };
                 let sender = self.members.id(sender);
-                self.senders.insert(number, sender);
-                let names: Box<[u32]> = refs(&text).into_iter().map(|name| self.names.id(name)).collect();
+                let names: Vec<u32> = refs(&text).into_iter().map(|name| self.names.id(name)).collect();
+                let letter = self.letters.entry(number).or_default();
+                letter.sender = Some(sender);
                 if !names.is_empty() {
-                    let to = to.into_iter().map(|member| self.members.id(member)).collect();
-                    self.named.insert(number, Named { to, names });
+                    let to = to.into_iter().map(|member| self.members.id(member));
+                    letter.named = Some(Named::new(to, &names));
                 }
             }
             Line::Read { id, reader } => {
@@ -192,14 +221,12 @@ impl Mail {
                     return;
                 };
                 let reader = self.members.id(reader);
-                self.readers
-                    .entry(number)
-                    .and_modify(|readers| {
-                        if *readers != Readers::One(reader) {
-                            *readers = Readers::Several;
-                        }
-                    })
-                    .or_insert(Readers::One(reader));
+                let readers = &mut self.letters.entry(number).or_default().readers;
+                *readers = Some(match readers {
+                    None => Readers::One(reader),
+                    Some(Readers::One(first)) if *first == reader => Readers::One(reader),
+                    Some(_) => Readers::Several,
+                });
             }
             Line::Imported { line } if outer => self.fold(line.as_bytes(), false),
             Line::Imported { .. } | Line::Other => {}
@@ -208,14 +235,13 @@ impl Mail {
 
     /// Who sent message `id`.
     pub(crate) fn sender(&self, id: MessageNumber) -> Option<&str> {
-        let member = self.senders.get(&id)?;
-        self.members.text(*member)
+        self.members.text(self.letters.get(&id)?.sender?)
     }
 
     /// The one member that marked message `id` read; none when none or several did.
     pub(crate) fn only_reader(&self, id: MessageNumber) -> Option<&str> {
-        match self.readers.get(&id)? {
-            Readers::One(member) => self.members.text(*member),
+        match self.letters.get(&id)?.readers? {
+            Readers::One(member) => self.members.text(member),
             Readers::Several => None,
         }
     }
@@ -226,11 +252,11 @@ impl Mail {
         let Some(named) = id
             .parse()
             .ok()
-            .and_then(|number: MessageNumber| self.named.get(&number))
+            .and_then(|number: MessageNumber| self.letters.get(&number)?.named.as_ref())
         else {
             return Vec::new();
         };
-        let reached = named.to.iter().any(|member| {
+        let reached = named.to().iter().any(|member| {
             self.members
                 .text(*member)
                 .is_some_and(|member| members.contains(&member))
@@ -239,7 +265,7 @@ impl Mail {
             return Vec::new();
         }
         named
-            .names
+            .names()
             .iter()
             .filter_map(|name| self.names.text(*name).map(str::to_owned))
             .collect()

@@ -251,6 +251,36 @@ fn a_restart_resumes_each_log_from_its_kept_position() {
     );
 }
 
+/// What a log adds while its reads can't be kept is kept with what it adds next.
+#[test]
+fn a_read_that_could_not_be_kept_is_kept_with_the_next() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    let transcript = company.transcript("cd");
+    let kept = company.places().kept.join("logs");
+    let mode = |mode: u32| fs::set_permissions(&kept, Permissions::from_mode(mode)).unwrap_or_else(|e| panic!("{e}"));
+    mode(0o500);
+    transcript.append(&[
+        Line::user("Work on T-0001", "13:00"),
+        Line::assistant("d99", 99, vec![], ""),
+        Line::user("Work on T-0002", "14:00"),
+    ]);
+    tally.answer(&co(), Timestamp::UNIX_EPOCH);
+    mode(0o700);
+    assert!(!company.kept_whole(), "the read was kept");
+    transcript.append(&[
+        Line::assistant("d98", 98, vec![], ""),
+        Line::user("Work on T-0001", "15:00"),
+    ]);
+    let after = tally.answer(&co(), Timestamp::UNIX_EPOCH);
+
+    let restarted = company.tally();
+    restarted.first_pass();
+    assert_eq!(restarted.opened(), 0);
+    assert_eq!(restarted.answer(&co(), Timestamp::UNIX_EPOCH).inputs(), after.inputs());
+}
+
 #[test]
 fn reads_another_build_kept_are_read_again() {
     // A turn kept before a model's price was listed stayed at $0.

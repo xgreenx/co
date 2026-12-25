@@ -155,7 +155,7 @@ impl Serves for TaskDeploys {
         let running = self.underway.of_task(&task);
         let going = running.iter().filter_map(|running| judge.running(running));
         Ok(Deploys {
-            deploys: going.chain(ended.and_then(|ended| judge.ended(ended))).collect(),
+            deploys: going.chain(ended.and_then(|ended| judge.ended(*ended))).collect(),
         })
     }
 }
