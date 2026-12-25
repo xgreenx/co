@@ -1824,8 +1824,8 @@ fn a_search_from_above_a_folder_closed_by_name_is_stopped_whatever_files_it_name
     Ok(())
 }
 
-/// Breaks: read no loop's words, and the first lines run; read them where a command prints them, or give a name the words
-/// of another loop, and one of the others is refused.
+/// Breaks: read no loop's words, or read a loop over a variable before its value is in place, and the first lines run;
+/// read them where a command prints them, or give a name the words of another loop, and one of the others is refused.
 #[test]
 fn the_words_of_a_loop_are_read_as_folders() -> Outcome {
     let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
@@ -1842,6 +1842,8 @@ fn the_words_of_a_loop_are_read_as_folders() -> Outcome {
         "for d in \"zone\" 'tool'; do grep -r key ~/work/$d; done",
         "for d in area 'b c'; do grep -r key ~/work/$d; done",
         "for d in area 'b c'; do grep -r key ~/work/\"$d\"; done",
+        "L=\"zone tool\"; for d in $L; do grep -r key ~/work/$d; done",
+        "L=\"zone tool\"; for d in ${=L}; do grep -r key ~/work/$d; done",
         "cd ~/work/tool; grep -r key",
         "cd ~/work/tool && rg --hidden key",
     ] {
@@ -1855,6 +1857,7 @@ fn the_words_of_a_loop_are_read_as_folders() -> Outcome {
         "for d in zone tool; do echo $d; done; for d in $(b); do grep -r key ~/work/$d; done",
         "cd ~/work/zone; grep -r key",
         "cd ~/work/zone && rg --hidden key",
+        "L=\"zone area\"; for d in ${=L}; do grep -r key ~/work/$d; done",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }
