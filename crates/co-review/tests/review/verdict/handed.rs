@@ -4,6 +4,7 @@ use std::fs;
 
 use co_core::PrRow;
 use co_core::company::OWNER;
+use co_fixtures::github::Repo as _;
 use co_fixtures::tasks::{REPO, session};
 use co_ledger::decisions::{Ends, Level, Reach};
 use co_review::change::Checkout;
@@ -14,7 +15,7 @@ use co_store::task::Task;
 use super::{Clone, FOUND, Typed, pr};
 use crate::decided::Decided as _;
 use crate::findings::{Doc, FIXED, Found};
-use crate::fixture::Outcome;
+use crate::fixture::{Outcome, Tree as _};
 
 const PLAN: &str = "| task | owner | files | state |\n|---|---|---|---|\n\
 | **Lock: the lock holds one key.** Two keys never fit | dry-developer | company: a.txt, b1.txt, shop/door, shop/*.md | open |\n\
