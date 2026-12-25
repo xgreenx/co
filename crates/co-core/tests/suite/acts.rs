@@ -64,6 +64,17 @@ fn a_company_names_where_co_alone_merges() {
     assert!(read("[act]\nonly_co_merges = [\"site\"]\n", true).is_err());
 }
 
+/// Break: take the repositories where `co` alone merges for these.
+#[test]
+fn a_company_names_where_a_merge_brings_the_owner_s_approval() {
+    let acts = read("[act]\nonly_co_merges = [\"acme/site\"]\n", true).expect("another list");
+    assert_eq!(acts.approves_as_owner(), []);
+    let acts = read("[act]\napproves_as_owner = [\"Acme/Site\"]\n", true).expect("a list");
+    assert_eq!(acts.approves_as_owner(), [repo("acme/site")]);
+    assert_eq!(acts.only_co_merges(), []);
+    assert!(read("[act]\napprove = \"owner\"\n", true).is_err());
+}
+
 /// Break: read the `*` row before the repository's own.
 #[test]
 fn a_repository_has_its_own_doer() {

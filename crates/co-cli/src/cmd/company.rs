@@ -1166,11 +1166,15 @@ impl MergeArgs {
                     by,
                     unnamed,
                     yes,
+                    approved,
                 }) => {
                     for line in unnamed {
                         out.print(format_args!("{line}\n"))?;
                     }
                     let login = by.map(|login| format!(", as {login}")).unwrap_or_default();
+                    if approved {
+                        out.print(format_args!("approved {pr} at {sha} from {OWNER}'s account\n"))?;
+                    }
                     out.print(format_args!("merged {pr} at {sha} by {method}{login}\n"))?;
                     if let Some(yes) = yes {
                         out.print(format_args!("{yes}\n"))?;

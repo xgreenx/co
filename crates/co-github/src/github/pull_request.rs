@@ -360,6 +360,11 @@ impl GitHubReview {
         self.author == OWNER_LOGIN && self.state == ReviewState::Approved && !self.from_agent()
     }
 
+    /// Whether it is an approval from the owner's account at `head` that nobody dismissed, whoever gave it there.
+    pub fn owners_at(&self, head: &Sha) -> bool {
+        self.author == OWNER_LOGIN && self.state == ReviewState::Approved && self.commit.as_ref() == Some(head)
+    }
+
     /// A review the App posted, or one an agent posted under the owner's login, signed in its first line.
     pub fn from_agent(&self) -> bool {
         self.author == BOT_LOGIN || (self.author == OWNER_LOGIN && FirstLine::of(&self.body).signed_by_agent())

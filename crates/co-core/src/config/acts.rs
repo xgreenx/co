@@ -235,6 +235,7 @@ struct Act {
     comment: Named,
     push: Named,
     only_co_merges: Vec<Repo>,
+    approves_as_owner: Vec<Repo>,
 }
 
 /// `[press]`.
@@ -329,6 +330,7 @@ pub struct Acts {
     comment: ByRepo<Account>,
     push: ByRepo<Account>,
     only_co_merges: Vec<Repo>,
+    approves_as_owner: Vec<Repo>,
     others: Account,
 }
 
@@ -410,6 +412,7 @@ impl Acts {
             comment: act.comment.doers("[act] comment", members, account)?,
             push: act.push.doers("[act] push", members, account)?,
             only_co_merges: act.only_co_merges,
+            approves_as_owner: act.approves_as_owner,
             others: members,
         })
     }
@@ -427,6 +430,12 @@ impl Acts {
     /// The repositories where a member merges with `co pr merge` alone, and by no call of `gh`.
     pub fn only_co_merges(&self) -> &[Repo] {
         &self.only_co_merges
+    }
+
+    /// The repositories where a manager's `co pr merge` gives the approval that GitHub still asks for, from the owner's
+    /// account.
+    pub fn approves_as_owner(&self) -> &[Repo] {
+        &self.approves_as_owner
     }
 
     /// The account a member comments on in `repo`.

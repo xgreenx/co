@@ -9,7 +9,7 @@ use crate::act::{Act, ActError, Before, HeldBack, OnGitHub, Stood, WaitsOn};
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
 use crate::github::rest::{MergeableState, Pulled};
-use crate::{AskAgain, Gh, GitHub, MergeMethod, RequiredChecks, ReviewState};
+use crate::{AskAgain, Gh, GitHub, GitHubReview, MergeMethod, RequiredChecks, ReviewState};
 
 /// What marks a draft ready for review: REST has no call for it.
 const MARK_READY: &str = include_str!("../../graphql/mark_ready.graphql");
@@ -114,6 +114,32 @@ impl<'a> OnPull<'a> {
 }
 
 impl OnPull<'_> {
+    /// The approval that its start gave since the look `before` it.
+    fn given(self, github: &Gh, before: &Before) -> Result<Option<GitHubReview>, GitHubError> {
+        Ok(github.reviews(self.pr)?.into_iter().find(|review| {
+            before.newest.is_none_or(|newest| review.id > newest)
+                && review.state == ReviewState::Approved
+                && review.commit.as_ref() == Some(self.head)
+                && before.names(&review.author)
+        }))
+    }
+
+    /// Takes back the approval that its start gave since the look `before` it, on the account of `sign`.
+    pub(crate) fn withdraw(self, github: &Gh, before: &Before, sign: Sign<'_>) -> Result<(), ActError> {
+        // A push dismisses it too, where the branch is set so.
+        let Some(given) = self.given(github, before)? else {
+            return Ok(());
+        };
+        let taken = Dismissing {
+            message: "The merge that it was given for did not go through.",
+            event: "DISMISS",
+        };
+        let (repo, number, id) = (&self.pr.repo, self.pr.number, given.id);
+        let route = format!("repos/{repo}/pulls/{number}/reviews/{id}/dismissals");
+        github.write("PUT", &route, &taken, sign)?;
+        Ok(())
+    }
+
     /// Reads the open pull request `again` while `goes_on` holds for it.
     fn settle(self, github: &Gh, again: AskAgain, pull: &mut Pulled, goes_on: impl Fn(&Pulled) -> bool) {
         let goes_on = |pull: &Pulled| pull.state == PrState::Open && goes_on(pull);
@@ -163,14 +189,7 @@ impl OnGitHub for OnPull<'_> {
     fn stood(&self, github: &Gh, before: &Before, _: Option<&str>) -> Result<Stood, GitHubError> {
         let pull = github.pulled(self.pr)?;
         if self.merges.is_none() {
-            let reviews = github.reviews(self.pr)?;
-            let given = reviews.into_iter().find(|review| {
-                before.newest.is_none_or(|newest| review.id > newest)
-                    && review.state == ReviewState::Approved
-                    && review.commit.as_ref() == Some(self.head)
-                    && before.names(&review.author)
-            });
-            if let Some(review) = given {
+            if let Some(review) = self.given(github, before)? {
                 return Ok(Stood::Done {
                     link: format!("{}#pullrequestreview-{}", self.pr, review.id),
                     by: Some(review.author),
@@ -271,7 +290,7 @@ impl OnGitHub for OnPull<'_> {
         Some(self.pr)
     }
 
-    fn send(&self, github: &Gh, _: AskAgain, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {
+    fn send(&self, github: &Gh, _: AskAgain, sign: Sign<'_>, before: &Before) -> Result<Option<String>, GitHubError> {
         let (route, sha) = (format!("repos/{}/pulls/{}", self.pr.repo, self.pr.number), self.head);
         match self.merges {
             Some((how, _)) => github.write(
@@ -284,6 +303,9 @@ impl OnGitHub for OnPull<'_> {
                 let review = Reviewing {
                     commit_id: sha,
                     event: "APPROVE",
+                    body: before
+                        .by_agent()
+                        .then(|| format!("Approved at {sha} by the company agent.")),
                 };
                 github.write("POST", &format!("{route}/reviews"), &review, sign)
             }
@@ -316,5 +338,15 @@ struct Merging<'a> {
 #[derive(Serialize)]
 struct Reviewing<'a> {
     commit_id: &'a Sha,
+    event: &'static str,
+    /// Who gave it, where the owner didn't.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<String>,
+}
+
+/// The body that takes an approval back.
+#[derive(Serialize)]
+struct Dismissing {
+    message: &'static str,
     event: &'static str,
 }

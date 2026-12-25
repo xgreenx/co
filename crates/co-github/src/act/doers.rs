@@ -76,11 +76,10 @@ impl Act {
 }
 
 impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
-    /// The lock of `act`'s page; none while another start holds it.
-    fn lock(&self, act: &Act) -> io::Result<Option<FileLock>> {
+    /// The lock of `name`, such as an act's page; none while another holds it.
+    fn lock(&self, name: &str) -> io::Result<Option<FileLock>> {
         fs::create_dir_all(&self.locks)?;
-        let name: String = act
-            .page()
+        let name: String = name
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
             .collect();
@@ -124,7 +123,7 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
                 };
             }
         }
-        match on.send(self.github, self.again, sign) {
+        match on.send(self.github, self.again, sign, before) {
             Ok(link) => Ended::Took { link },
             Err(e @ GitHubError::Paused { .. }) => Ended::Limited(e.to_string()),
             Err(ref e @ GitHubError::Failed { ref stderr, .. }) => {
@@ -218,7 +217,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         let Some(on) = act.on_github() else {
             return not_done(ActError::NoStart.to_string());
         };
-        let lock = match self.lock(act) {
+        let lock = match self.lock(&act.page()) {
             Ok(Some(lock)) => lock,
             Ok(None) => return not_done("an earlier press on it is still running, so nothing was started".into()),
             Err(e) => return not_done(format!("it couldn't be started. Press again: {e}")),
@@ -234,6 +233,29 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
             rules: ruled.and_then(|pr| self.rules(pr)),
             ..back
         })
+    }
+
+    fn reserve(&self, pr: &PullRequestRef) -> Result<FileLock, ActError> {
+        // Each start inside it takes the lock of the page.
+        match self.lock(&format!("approval {pr}")) {
+            Ok(Some(lock)) => Ok(lock),
+            Ok(None) => Err(ActError::Stands("another run approves it now".to_owned())),
+            Err(e) => Err(ActError::Stands(format!("it couldn't be reserved: {e}"))),
+        }
+    }
+
+    fn withdraw(&self, act: &Act, before: &Before) -> Result<(), ActError> {
+        let on = OnPull::of(act).ok_or(ActError::NoStart)?;
+        let lock = match self.lock(&act.page()) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return Err(ActError::Stands("another act on it still runs".to_owned())),
+            Err(e) => return Err(ActError::Stands(format!("its lock can't be had: {e}"))),
+        };
+        let sign = Sign {
+            token: None,
+            lock: lock.file().as_fd(),
+        };
+        on.withdraw(self.github, before, sign)
     }
 
     fn seen(&self, act: &Act, before: &Before, link: Option<&str>) -> Seen {
