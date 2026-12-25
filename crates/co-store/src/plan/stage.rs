@@ -6,7 +6,7 @@ use co_core::{At, Group, PullRequestRef};
 use co_github::Checks;
 use serde::{Deserialize, Serialize};
 
-use super::RowState;
+use super::{RowState, Wait};
 use crate::task::Turn;
 
 /// How far a row is, from what stands still to what is almost done.
@@ -104,8 +104,8 @@ pub enum Lacks {
 pub enum Next {
     /// The owner lifts the stop; it stood at this stage.
     Lift(Stage),
-    /// What it waits for comes, or who holds it lets it go, in words.
-    Come(String),
+    /// What it waits for comes, or who holds it lets it go.
+    Come(Wait),
     /// Somebody begins it, in words.
     Begin(String),
     /// Its member opens a request.
@@ -145,8 +145,8 @@ impl Next {
     /// What comes next for an open row in `state` with these requests.
     pub fn of(state: &RowState<'_>, requests: &[RowRequest]) -> Next {
         match state {
-            RowState::Held(_) => Next::Come(state.to_string()),
-            RowState::Waits { wait, .. } => Next::Come(wait.to_string()),
+            RowState::Held(words) => Next::Come(Wait::State(words.clone())),
+            RowState::Waits { wait, .. } => Next::Come(wait.clone()),
             RowState::Ready(_) => Next::by_requests(requests).unwrap_or_else(|| Next::Begin(state.to_string())),
             RowState::Taken(_) | RowState::InReview { .. } | RowState::Done | RowState::Dropped => {
                 Next::by_requests(requests).unwrap_or(Next::Write)
@@ -232,7 +232,8 @@ impl fmt::Display for Next {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Next::Lift(stage) => write!(f, "the owner lifts the stop; it stood at: {stage}"),
-            Next::Come(wait) => f.write_str(wait),
+            Next::Come(wait) if wait.is_followed() => write!(f, "{wait}"),
+            Next::Come(wait) => write!(f, "{wait}; co cannot follow that"),
             Next::Begin(ready) => f.write_str(ready),
             Next::Write => f.write_str("its member opens a request"),
             Next::Finish => f.write_str("its member makes the draft ready"),

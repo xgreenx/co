@@ -2,7 +2,7 @@
 
 use co_core::PullRequestRef;
 use co_github::Checks;
-use co_store::{Lacks, Next, OwnerCell, Requested, RowRequest, RowState, Stage, Wait};
+use co_store::{Lacks, Need, Needed, Next, OwnerCell, Requested, RowRequest, RowState, Stage, Stands, Wait};
 
 fn requests(stands: &[Requested]) -> Vec<RowRequest> {
     let pr: PullRequestRef = "https://github.com/ada/company/pull/9".parse().expect("a link");
@@ -96,6 +96,35 @@ fn the_request_furthest_behind_says_the_stage() {
     }
 }
 
+/// The next step of a waiting row names its cause, and says where `co` cannot tell its end. Break: take each cause for one
+/// that it follows, or none.
+#[test]
+fn a_wait_says_whether_co_follows_its_cause() {
+    let needed = |name: &str, stands: Stands| Needed {
+        need: Need::of(name),
+        stands,
+    };
+    let door = || needed("Door", Stands::Open);
+    for (wait, next) in [
+        (Wait::For(vec![door()]), "waits for `Door`"),
+        (
+            Wait::For(vec![door(), needed("Sign", Stands::Unknown)]),
+            "waits for `Door`, `Sign` (no such row); co cannot follow that",
+        ),
+        (
+            Wait::State("held (until 2026-12-27)".to_owned()),
+            "is held (until 2026-12-27)",
+        ),
+    ] {
+        let state = RowState::Waits {
+            wait: wait.clone(),
+            by: None,
+        };
+        let found = Next::of(&state, &[]);
+        assert_eq!((found.to_string().as_str(), &found), (next, &Next::Come(wait)));
+    }
+}
+
 /// A row that nobody can go on with says so whatever its requests are, and a stop leaves a waiting row waiting. Breaks:
 /// ask the requests first; stop a row that waits.
 #[test]
@@ -110,7 +139,7 @@ fn a_row_that_stands_still_says_why() {
     let waits = Next::of(&wait, &draft);
     assert_eq!(
         (waits.stage(), waits.to_string().as_str()),
-        (Stage::Waiting, "is held: the key")
+        (Stage::Waiting, "is held: the key; co cannot follow that")
     );
     assert_eq!(waits.clone().stopped(), waits);
 
@@ -123,6 +152,6 @@ fn a_row_that_stands_still_says_why() {
     let held = Next::of(&RowState::Held("held for the key".to_owned()), &draft);
     assert_eq!(
         (held.stage(), held.to_string().as_str()),
-        (Stage::Waiting, "is held for the key")
+        (Stage::Waiting, "is held for the key; co cannot follow that")
     );
 }
