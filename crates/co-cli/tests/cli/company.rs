@@ -2070,6 +2070,51 @@ fn an_approve_over_a_decided_finding_reads_the_lead_s_message() {
     );
 }
 
+/// Breaks: record a verdict where none is given; ask at another commit than the head; take a command that names a note or
+/// checks for the question.
+#[test]
+fn a_verdict_without_a_decision_asks_the_reviewer_and_records_none() {
+    let desk = Desk::new();
+    let questions = desk.build.join("questions.toml");
+    fs::remove_file(&questions).expect("the shipped questions");
+    let refused = desk.verdict("peer", &[URL]).expect_err("nothing is asked").to_string();
+    assert!(refused.starts_with("name the decision"), "{refused}");
+    fs::write(
+        &questions,
+        r#"author = "Show each."
+asked_at_once = { small = 3, large = 5, lines = 100 }
+[[set]]
+name = "own"
+role = "developer"
+any = true
+[[set.question]]
+name = "case"
+text = "Which input is untried?"
+card = "cards/developer.md:5"
+"#,
+    )
+    .expect("questions of a role");
+    let asked = desk.verdict("peer", &[URL]).expect("the questions");
+    assert!(asked.contains("- case: Which input is untried?\n"), "{asked}");
+    assert_eq!(desk.verdict("peer", &[URL, "--sha", HEAD]).expect("the same"), asked);
+    assert!(!desk.thread().exists(), "no verdict is recorded");
+    assert_eq!(desk.sent.waiting(), 0);
+    let other = desk.verdict("peer", &[URL, "--sha", &"c".repeat(40)]);
+    assert!(other.expect_err("not the head").to_string().contains(" is at "));
+    let noted = desk.verdict("peer", &[URL, "--sha", HEAD, "--note", "a race"]);
+    assert!(
+        noted
+            .expect_err("no decision")
+            .to_string()
+            .starts_with("name the decision")
+    );
+    let out = desk.judge("peer", &["approve"]);
+    assert!(
+        out.contains("the verdict stands; 1 question(s) of your role have no answer."),
+        "{out}"
+    );
+}
+
 /// A route agreement names no PR, so it prints no thread and sends nothing. Break: print a thread for any subject,
 /// and a route verdict names a file that is no thread.
 #[test]

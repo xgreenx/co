@@ -781,7 +781,8 @@ pub struct VerdictArgs {
     pub id: TaskId,
     /// PR link, `release:<owner/repo>@<tag>`, `push:<owner/repo>@<branch>`, or `route`.
     pub subject: Subject,
-    /// approve or changes; none with --findings, which holds it.
+    /// approve or changes; none with --findings, which holds it. With neither, a pull request's reviewer reads the
+    /// questions of its role, and no verdict is recorded.
     pub decision: Option<Decision>,
     /// The judged commit, full 40 characters.
     #[arg(long)]
@@ -820,6 +821,31 @@ pub struct VerdictReads<'g, G> {
 }
 
 impl VerdictArgs {
+    /// The questions of this session's role about `pr` at its head, before a verdict on it; none where the settings hold
+    /// none for a reviewer.
+    fn before(
+        &self,
+        place: &crate::Company<'_>,
+        store: &Store,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+    ) -> Result<Option<String>, Refusal> {
+        let head = github
+            .pull_request(Some(&pr.to_string()), None, Path::new("."))?
+            .head_sha;
+        if let Some(sha) = self.sha.as_ref().filter(|sha| **sha != head) {
+            return Err(Refusal::new(format!("{pr} is at {head}, not at {sha}.")));
+        }
+        let at = AskedAt {
+            task_id: self.id.as_str(),
+            pr,
+            sha: &head,
+        };
+        Ok(place
+            .acting(store)?
+            .ask_reviewer(github, at, self.on_behalf.as_deref())?)
+    }
+
     /// Records the verdict through `store` as `place`'s session, reading GitHub through `reads`, and prints what it
     /// recorded. On a linked PR it prints the thread, then sends the round's findings back to the developer once every
     /// seat has answered the head, or tells the team lead the approvals are complete, and names whom the writer wakes.
@@ -840,6 +866,15 @@ impl VerdictArgs {
             Subject::PullRequest(pr) => Some(pr),
             Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
         };
+        let bare = self.decision.is_none() && typed.is_none() && text.is_none();
+        if let Some(pr) = pr
+            && bare
+            && self.note.is_empty()
+            && self.checks.0.is_empty()
+            && let Some(asked) = self.before(place, store, github, pr)?
+        {
+            return out.print(asked);
+        }
         let mut words = Vec::new();
         for id in typed.iter().flat_map(Findings::decided) {
             let named = id
