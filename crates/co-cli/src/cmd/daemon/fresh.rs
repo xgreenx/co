@@ -29,7 +29,7 @@ pub struct Freshness {
 }
 
 impl Freshness {
-    /// The row whose end leaves the conversation of the member that `caller` asks for to nobody. The first ask of a
+    /// What leaves the conversation of the member that `caller` asks for to nobody. The first ask of a
     /// program that clears writes down which conversation the session runs: what the member ends from then on counts.
     fn due(&self, caller: &Caller, asked: FreshAsk) -> Result<Option<Due>, Refusal> {
         let session = self.identify.asking(caller)?.member;
@@ -64,15 +64,19 @@ impl Freshness {
             }
             return Ok(None);
         }
-        let mut due = company.due_fresh(&roster, &self.work)?.remove(session);
-        if let Some(due) = &mut due
-            && let Some(written) = due.note.written()
-        {
+        let Some(due) = company.due_fresh(&roster, &self.work)?.remove(session) else {
+            return Ok(None);
+        };
+        let left_open = self.room.read(|mailroom| mailroom.left_open(session));
+        let Some(mut due) = due.leaving(left_open) else {
+            return Ok(None);
+        };
+        if let Some(written) = due.note.written() {
             due.read = self
                 .room
                 .read(|mailroom| mailroom.inbox(session).read_since(written.into()));
         }
-        Ok(due)
+        Ok(Some(due))
     }
 }
 

@@ -230,6 +230,13 @@ impl Machine {
         fs::write(self.path(&format!("{name}.go")), "go\n").expect("a word");
     }
 
+    /// Lets a place go. A program that another test starts at that moment holds its lock too, until it is its own.
+    fn leaves(&self, place: Place) {
+        let id = place.id();
+        drop(place);
+        self.ended(id);
+    }
+
     /// Waits until the run's process is gone, and says how it stands.
     fn ended(&self, id: u64) -> State {
         let path = self.path(&format!("runs/{id}.lock"));
@@ -471,7 +478,7 @@ fn an_end_wakes_the_runs_it_may_let_go_and_no_other() {
         }
         // The next in line alone.
         assert_eq!(woken, 1);
-        drop(waiting.pop_front());
+        waiting.pop_front().into_iter().for_each(|place| machine.leaves(place));
     }
 }
 
@@ -516,7 +523,7 @@ fn a_further_part_hears_that_the_part_before_it_was_taken_out() {
     };
     let behind = [longest.id(), first.id()].map(|id| (id, Lane::Main));
     assert_eq!(look(), Standing::Behind(behind.to_vec()));
-    drop(first);
+    machine.leaves(first);
     assert_eq!(look(), Standing::First(1));
 }
 

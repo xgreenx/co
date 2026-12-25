@@ -26,6 +26,7 @@ pub mod findings;
 pub mod finish;
 pub mod free;
 pub mod fresh;
+pub mod fresh_reviews;
 pub mod handed;
 pub mod holds;
 pub mod last_row;

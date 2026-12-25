@@ -1260,7 +1260,7 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
     assert!(
         text.starts_with(
             "Waits now: not read, the co daemon did not give it\nNeeds you: 1 to merge · 1 blocking · 1 reminder · 0 \
-             questions · 0 to review · 0 to answer · 0 approved · 0 stale\n"
+             gripes · 0 questions · 0 to review · 0 to answer · 0 approved · 0 stale\n"
         ),
         "{text}"
     );

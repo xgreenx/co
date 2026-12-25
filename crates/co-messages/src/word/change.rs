@@ -100,9 +100,6 @@ pub enum NotChanged {
     /// The orders of the work do not read.
     #[error(transparent)]
     Order(#[from] OrderError),
-    /// A line of the staff log was not written.
-    #[error("the staff log's line: {0}")]
-    Line(#[from] serde_json::Error),
     /// The task does not read, or its log took no line.
     #[error(transparent)]
     Task(#[from] LoadError),
@@ -127,7 +124,6 @@ impl NotChanged {
             NotChanged::Word(_)
             | NotChanged::Roster(_)
             | NotChanged::Order(_)
-            | NotChanged::Line(_)
             | NotChanged::Task(_)
             | NotChanged::Mailroom(_)
             | NotChanged::Store(_) => true,

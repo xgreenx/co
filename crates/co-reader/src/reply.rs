@@ -117,19 +117,6 @@ pub enum ReplyError {
     },
 }
 
-impl ReplyError {
-    /// What the session cost before it failed; none where claude never said.
-    pub fn spent(&self) -> Option<&Tokens> {
-        match self {
-            ReplyError::Unserved { spent } | ReplyError::Unproved { spent } | ReplyError::Stays { spent, .. } => {
-                Some(spent)
-            }
-            ReplyError::Unanswered { spent, .. } => spent.as_ref(),
-            ReplyError::Shelf(_) | ReplyError::Json(_) | ReplyError::Run(_) => None,
-        }
-    }
-}
-
 /// What the session is given.
 #[derive(Serialize)]
 struct Given<'q> {

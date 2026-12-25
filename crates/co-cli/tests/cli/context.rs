@@ -392,7 +392,7 @@ impl CliCommand for Opens {
         };
         let task = company
             .store(&checked)?
-            .create("One", &[REPO.into()], writer, company.build())
+            .write(|write| write.create("One", &[REPO.into()], writer, company.build()))
             .map_err(|e| Refusal::new(e.to_string()))?;
         for event in &task.events {
             writeln!(ctx.out, "{}", event.at).map_err(|e| Refusal::new(e.to_string()))?;

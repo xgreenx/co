@@ -58,12 +58,6 @@ impl Bm25 {
         index
     }
 
-    /// One more passage, at the next place.
-    pub fn add(&mut self, passage: &str) {
-        self.count(passage);
-        self.weigh();
-    }
-
     /// The passages scoring above 0 for `query`, best first, at most `depth`; a tie goes to the later passage.
     pub fn scored(&self, query: &str, depth: usize) -> Vec<(usize, f64)> {
         let mut scores = vec![0.0_f64; self.lengths.len()];

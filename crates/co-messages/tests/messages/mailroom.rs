@@ -33,7 +33,7 @@ pub(crate) fn id(n: u32) -> MessageId {
     format!("M-{}", 200_000 + n).parse().expect("an id")
 }
 
-fn sent(n: u32, sender: &str, to: &str) -> Record {
+pub(crate) fn sent(n: u32, sender: &str, to: &str) -> Record {
     Record::Sent(Sent {
         id: id(n),
         at: at(),
@@ -56,7 +56,7 @@ fn sent(n: u32, sender: &str, to: &str) -> Record {
     })
 }
 
-fn read(n: u32, reader: &str) -> Record {
+pub(crate) fn read(n: u32, reader: &str) -> Record {
     Record::Read(Read {
         id: id(n),
         reader: reader.into(),
@@ -77,7 +77,7 @@ fn history() -> History {
 }
 
 /// A mailroom's folder.
-struct Log {
+pub(crate) struct Log {
     _folder: TempDir,
     path: PathBuf,
 }
@@ -93,7 +93,7 @@ impl Log {
     }
 
     /// One started from [`history`] with three messages appended after its genesis line.
-    fn started() -> Log {
+    pub(crate) fn started() -> Log {
         let log = Log::new();
         let room = Room::of(Mailroom::start(&log.path, &history(), at()).expect("a start"));
         room.add(vec![sent(3, DEV, LEAD), read(2, DEV)]).expect("an append");
@@ -102,7 +102,7 @@ impl Log {
     }
 
     /// Its room, opened.
-    fn opened(&self) -> Room {
+    pub(crate) fn opened(&self) -> Room {
         Room::of(Mailroom::open(&self.path).expect("an open"))
     }
 
