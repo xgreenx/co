@@ -101,8 +101,10 @@ impl Due {
         format!(
             "You ended {ended}, so your next work begins in an empty conversation: `co` offers you nothing before, and \
              clears this one by itself once your note stands. Write {note} anew: the next conversation knows that file \
-             and your card, nothing else. Into it go your standing duties, what you promised and to whom, your open \
-             rows with their next step, and each open request with its link and what is left on it. Then end your turn."
+             and your card, nothing else. Into it go your standing duties, every limit you were given, by whom and until \
+             when, such as a folder that stays closed, what you promised and to whom, your open rows with their next \
+             step, and each open request with its link and what is left on it. The note is a plain file: of a finding \
+             told by message alone it names the message's id, never the finding. Then end your turn."
         )
     }
 
