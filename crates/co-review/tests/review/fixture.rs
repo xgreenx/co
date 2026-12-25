@@ -307,14 +307,15 @@ impl Desk {
         Ok(self)
     }
 
-    /// The same desk where one of `role` alone reviews a move of the line in `path` that names another repo's commit.
-    pub(crate) fn with_a_line_pinned(mut self, path: &str, role: &str) -> Outcome<Desk> {
+    /// The same desk where one of `requires` alone reviews a move of the line in `path` that names a commit of `of`,
+    /// and none where it is empty.
+    pub(crate) fn with_a_line_pinned(mut self, repo: &str, path: &str, of: &str, requires: &[&str]) -> Outcome<Desk> {
         self.config.approvals.merge.pins.push(PinnedLine {
-            repo: REPO.parse()?,
+            repo: repo.parse()?,
             path: path.to_owned(),
             key: "commit".to_owned(),
-            of: SECOND_REPO.parse()?,
-            requires: vec![role.to_owned()],
+            of: of.parse()?,
+            requires: requires.iter().map(|role| (*role).to_owned()).collect(),
         });
         Ok(self)
     }
