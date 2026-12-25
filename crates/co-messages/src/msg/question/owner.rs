@@ -271,8 +271,8 @@ impl Questioning {
         })
     }
 
-    /// Asks the owner `ask` for the program, in the name of the first manager of its task, and beside whatever the list holds. It may be about the
-    /// whole of a task that has open rows: what the program asks decides on all of them.
+    /// Asks the owner `ask` for the program, in the name of the first manager of its task, and beside whatever the list
+    /// holds. It may be about the whole of a task that has open rows: its answer decides on all of them.
     pub fn for_the_program(&self, ask: Asking) -> Result<Placed, Refusal> {
         let scene = self.scene(&ask.about.task)?;
         let manager = scene.holding(MANAGER).into_iter().next();

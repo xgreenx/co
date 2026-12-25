@@ -2,7 +2,7 @@
 
 use crate::unmarked;
 
-/// What the goal's item in an `intake.md` starts with; the item runs over the lines after it to the next item or heading.
+/// What the goal's item in an `intake.md` starts with; it runs over the lines after it to the next item or heading.
 const GOAL: &str = "- **Goal**:";
 
 /// The goal of a task.

@@ -30,8 +30,8 @@ use thiserror::Error;
 
 use crate::duty::{Duty, Tell};
 
-/// How long an open task stays without a move before its lead is asked whether it is still needed. The hours of a stop that
-/// held all of it don't count.
+/// How long an open task stays without a move before its lead is asked whether it is still needed. The hours of a stop
+/// that held all of it don't count.
 pub const QUIET: SignedDuration = SignedDuration::from_hours(5 * 24);
 /// How long a task that is needed is not asked about again.
 pub const REST: SignedDuration = SignedDuration::from_hours(14 * 24);
@@ -228,8 +228,8 @@ impl Kept<'_> {
         .min()
     }
 
-    /// The question to the owner, for `id`, whose `intake` says what it is for; `last` moved it, and `unsure` says whether
-    /// its lead can't say.
+    /// The question to the owner, for `id`, whose `intake` says what it is for; `last` moved it, and `unsure` says
+    /// whether its lead can't say.
     fn question(&self, id: TaskId, intake: &str, last: Timestamp, unsure: bool) -> Question {
         let day = last.utc_day();
         let goal = Goal::of(intake).map(|goal| format!("What it is for: {} ", goal.sentence));

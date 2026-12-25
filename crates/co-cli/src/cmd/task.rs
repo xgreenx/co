@@ -363,7 +363,8 @@ impl TellArgs {
 pub struct NeededArgs {
     /// the task
     pub id: TaskId,
-    /// it is needed, and why: the owner's words or the open row that asks for it; you are asked again after two weeks at the earliest
+    /// it is needed, and why: the owner's words or the open row that asks for it; you are asked again after two weeks at
+    /// the earliest
     #[arg(long, value_name = "why")]
     pub because: Option<String>,
     /// you can't say: the owner is asked
