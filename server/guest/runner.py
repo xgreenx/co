@@ -77,7 +77,6 @@ def apply(disk: int, length: int):
             git.stdin.write(piece)
             length -= len(piece)
     if git.wait():
-        # build/lane/away.py knows this line, and sends the files again as a tar.
         raise RuntimeError("the difference does not apply to the main of the build server's image")
     must(["git", "commit", "-q", "--allow-empty", "--no-verify", "-m", "job"], stdin=subprocess.DEVNULL)
 
