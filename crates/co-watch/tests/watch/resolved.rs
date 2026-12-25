@@ -307,6 +307,7 @@ fn a_row_meant_for_a_member_is_told_to_them_when_another_lets_it_go() {
 }
 
 /// A record that names the waiting rows alone was written by a program whose commands offered every other free row.
+/// The rows it kept back for a member at rest are not offered again.
 /// Break: read it as none, or as one that knows no free row, and a restart offers each free row again.
 #[test]
 fn a_record_of_the_waiting_rows_alone_offers_none_but_those() {
@@ -314,7 +315,9 @@ fn a_record_of_the_waiting_rows_alone_offers_none_but_those() {
         "| Old | free (developer) | | open |",
         "| Last | free (developer) | | open |",
     ]);
-    let mut told: ResolvedTold = serde_json::from_str(r#"{"waiting": {"T-0001": ["Last"]}}"#).unwrap();
+    let record =
+        r#"{"waiting": {"T-0001": ["Last"]}, "owed": {"T-0001": ["Old"]}, "had": {"T-0001": {"Old": "dry-peer"}}}"#;
+    let mut told: ResolvedTold = serde_json::from_str(record).unwrap();
     let mut duty = desk.duty(To(&[PEER]));
     let now = NOW.parse().unwrap();
     let offer = Tell::notice(PEER, "T-0001 Last is free", Wake::Now);
