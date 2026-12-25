@@ -217,7 +217,8 @@ impl fmt::Display for RunRef {
 }
 
 /// A release, by its tag.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct ReleaseRef {
     /// Its repository.
     pub repo: Repo,
