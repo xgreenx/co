@@ -368,9 +368,14 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
         })
     }
 
-    /// Writes `deployed`, a run of the commit `head`, into the log of each task it belongs to.
+    /// Writes `deployed`, a run of the commit `head`, into the log of each task it belongs to; one of no task is said in
+    /// the daemon's log, where alone it stands.
     fn write(&self, deployed: &Deployed, head: &Sha, starter: Option<&MemberName>) -> Result<(), NotWritten> {
-        for task in self.tasks(&deployed.run.repo, head, starter)? {
+        let tasks = self.tasks(&deployed.run.repo, head, starter)?;
+        if tasks.is_empty() {
+            tracing::warn!(run = %deployed.run, how = ?deployed.how, "co daemon: a deployment's end belongs to no task");
+        }
+        for task in tasks {
             self.log(&task, deployed)?;
         }
         Ok(())

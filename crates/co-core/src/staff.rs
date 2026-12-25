@@ -24,7 +24,7 @@ pub struct StaffList {
     pub staff: Vec<StaffRow>,
 }
 
-/// A standing member now: working or idle by its Claude Code process; with none, headless when the watcher's wakes
+/// A standing member now: working, stuck or idle by its Claude Code process; with none, headless when the watcher's wakes
 /// run it, else down; how many messages wait for it, and when its last wake ended.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StaffRow {
@@ -38,7 +38,7 @@ pub struct StaffRow {
     pub hired: String,
     /// What it does now.
     pub state: Presence,
-    /// Since when it works or idles; none in any other state, and where its session's record does not say.
+    /// Since when it works, is stuck or idles; none in any other state, and where its session's record does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<At>,
     /// The messages waiting for it.
@@ -55,7 +55,7 @@ impl StaffList {
     pub const VERSION: u32 = 1;
 
     /// The list as `co staff list` prints it: a member a line, with its name, role, state and unread count, when
-    /// its last wake ended while the watcher's wakes run it, what it never takes, and the role that `names` calls as
+    /// its last wake ended while the watcher's wakes run it, since when a question holds it up, what it never takes, and the role that `names` calls as
     /// it is named, so that no message reaches either by that name.
     pub fn table(&self, names: &RoleNames) -> String {
         self.staff
@@ -63,6 +63,10 @@ impl StaffList {
             .map(|m| {
                 let woke = match (m.state, &m.woke) {
                     (Presence::Headless, Some(woke)) => format!(", woke {woke}"),
+                    (Presence::Stuck, _) => {
+                        let since = m.since.map(|since| format!(" since {since}")).unwrap_or_default();
+                        format!(", at a question in its window{since}")
+                    }
                     _ => String::new(),
                 };
                 let limits: String = m.limits.iter().map(|limit| format!(", {limit}")).collect();

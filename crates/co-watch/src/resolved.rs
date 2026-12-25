@@ -1,5 +1,6 @@
-//! The rows that waited and wait no more: each one's owners hear what came, a free one is offered, and a task's lead
-//! hears which of its rows ended and which wait for something that never comes.
+//! The one place that offers a plan row: each free row that nobody could take at the last pass and somebody can now.
+//! The owners of a row that waits no more hear what came, and a task's lead hears which of its rows ended and which
+//! wait for something that never comes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -14,7 +15,7 @@ use co_store::raised::{Answer, TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Need, Row, Stands, Wait, Waits, What};
+use co_store::{Need, Row, RowState, Stands, Wait, Waits, What};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -33,14 +34,24 @@ pub enum Offer {
     Told(Vec<Tell>),
     /// Each member who can take it is at work.
     AtWork,
-    /// No member of the staff can ever take it.
-    Nobody,
+    /// No member of the staff can ever take it, with why, where there is more to say.
+    Nobody(Option<String>),
 }
 
-/// Offers a free row to the members who can take it.
+/// A free row that somebody can take now.
+pub struct Vacancy<'l> {
+    /// Its task.
+    pub task: &'l Task,
+    /// The row.
+    pub row: &'l Row,
+    /// The member who had it when it came free, by name.
+    pub had: Option<&'l str>,
+}
+
+/// Offers free rows to the members who can take them.
 pub trait Offering: Send + 'static {
-    /// The offer of `row` of `task` now.
-    fn offer(&self, task: &Task, row: &Row) -> Result<Offer, Refusal>;
+    /// The offer of each of `rows` now, in their order.
+    fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal>;
 }
 
 /// The duty: one pass at each change of an open task's plan.
@@ -53,23 +64,81 @@ pub struct Resolved<O> {
     pub offers: O,
     /// Whether the last pass left a free row whose takers are all at work: the news follows the sessions then.
     pub owes: Arc<AtomicBool>,
+    /// The least time between two passes that a change of the sessions brings: they change every few seconds.
+    pub rest: Duration,
 }
 
 /// What the duty keeps between passes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ResolvedTold {
-    /// The rows of each open task that waited at the last pass, by their ids; none before the first.
+    /// How each row of each open task stood at the last pass, by its id; none before the first.
     #[serde(default)]
-    waiting: Option<BTreeMap<String, BTreeSet<String>>>,
+    rows: Option<Marks>,
+    /// The rows that waited, as a record without `rows` has them: every other row of it was offered before.
+    #[serde(default, skip_serializing)]
+    waiting: Option<Rows>,
     /// The free rows of each open task whose offer nobody heard yet, by their ids.
     #[serde(default)]
-    owed: BTreeMap<String, BTreeSet<String>>,
+    owed: Rows,
+    /// Who had each row of `owed` when it came free, by name, where somebody had it.
+    #[serde(default)]
+    had: Names,
     /// What rows waited for then and never comes.
     #[serde(default)]
     never: BTreeSet<Never>,
     /// How many ends of its rows each task's lead heard of.
     #[serde(default)]
     ended: BTreeMap<String, usize>,
+    /// The tasks the owner had paused.
+    #[serde(default)]
+    paused: BTreeSet<String>,
+}
+
+/// Rows of open tasks, by the task and their ids.
+type Rows = BTreeMap<String, BTreeSet<String>>;
+
+/// A member's name for rows of open tasks, by the task and their ids.
+type Names = BTreeMap<String, BTreeMap<String, String>>;
+
+/// The free rows whose takers are all at work.
+#[derive(Default)]
+struct Unheard {
+    rows: Rows,
+    /// Who had each when it came free.
+    had: Names,
+}
+
+/// How the rows of each open task stand, by the task and the row's id.
+type Marks = BTreeMap<String, BTreeMap<String, Mark>>;
+
+/// How a row stood at a pass, as far as the next one tells of a change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Mark {
+    /// What it names has not come.
+    Waits,
+    /// Its state, its paused task or a second row of its name keeps everybody from it.
+    Held,
+    /// The member of this name took it.
+    Taken(String),
+    /// Whoever this owner cell names can begin it.
+    Ready(String),
+}
+
+impl ResolvedTold {
+    /// How the rows stood at the last pass, where they stand as `now` says at this one.
+    fn before(&self, now: &Marks) -> Option<Marks> {
+        if self.rows.is_some() {
+            return self.rows.clone();
+        }
+        let waiting = self.waiting.as_ref()?;
+        let mut before = now.clone();
+        for (task, ids) in waiting {
+            let rows = before.entry(task.clone()).or_default();
+            rows.extend(ids.iter().map(|id| (id.clone(), Mark::Waits)));
+        }
+        Some(before)
+    }
 }
 
 /// A row waits for a name that never comes.
@@ -136,17 +205,40 @@ impl Look {
         self.waits.rows(&task.id).iter().filter(|row| row.unfinished())
     }
 
-    /// The rows of each open task that wait for what they name; of a paused task, those that named anything.
-    fn waiting(&self) -> BTreeMap<String, BTreeSet<String>> {
+    /// How each row stands. No row of a paused task can be begun.
+    fn marks(&self) -> Marks {
         let of = |task: &Task| {
-            let waits = |row: &&Row| {
-                let needed = self.waits.needed(&task.id, row);
-                let come = needed.iter().all(|one| one.stands == Stands::Done);
-                !come || task.paused.is_some() && !needed.is_empty()
+            let (mut ids, mut twice) = (BTreeSet::new(), BTreeSet::new());
+            for row in self.waits.rows(&task.id) {
+                if !ids.insert(row.id()) {
+                    twice.insert(row.id());
+                }
+            }
+            let mark = |row: &Row| match twice.contains(row.id()) {
+                true => Mark::Held,
+                false => self.mark(task, row),
             };
-            self.rows(task).filter(waits).map(|row| row.id().to_owned()).collect()
+            self.rows(task).map(|row| (row.id().to_owned(), mark(row))).collect()
         };
         self.open().map(|task| (task.id.clone(), of(task))).collect()
+    }
+
+    fn mark(&self, task: &Task, row: &Row) -> Mark {
+        let needed = self.waits.needed(&task.id, row);
+        let come = needed.iter().all(|one| one.stands == Stands::Done);
+        if !come || task.paused.is_some() && !needed.is_empty() {
+            return Mark::Waits;
+        }
+        if task.paused.is_some() {
+            return Mark::Held;
+        }
+        match self.waits.state(&task.id, row) {
+            RowState::Taken(by) | RowState::InReview { by, .. } => Mark::Taken(by.to_owned()),
+            RowState::Ready(Some(cell)) => Mark::Ready(cell.to_string()),
+            RowState::Ready(None) | RowState::Held(_) | RowState::Waits { .. } | RowState::Done | RowState::Dropped => {
+                Mark::Held
+            }
+        }
     }
 
     /// What rows wait for and never comes.
@@ -177,7 +269,7 @@ impl Look {
     /// Each end of a row that `task`'s log has, oldest first, with the member who ended it.
     fn ends(task: &Task) -> impl DoubleEndedIterator<Item = (&Finished, &str)> {
         task.events.iter().filter_map(|event| match &event.body {
-            Body::Finished(finished) => Some((finished, task.member_id(&event.session))),
+            Body::Finished(finished) => Some((&**finished, task.member_id(&event.session))),
             _ => None,
         })
     }
@@ -221,40 +313,126 @@ impl Look {
         needed.iter().map(|one| line(&one.need)).collect()
     }
 
-    /// Who hears that `row` of `task` waits no more; none where the offer of a free one has to wait for a member at rest.
-    fn opened(&self, task: &Task, row: &Row, offers: &impl Offering) -> Result<Option<Vec<Tell>>, Refusal> {
+    /// A notice to `task`'s lead.
+    fn to_lead(&self, task: &Task, text: String) -> Vec<Tell> {
+        vec![Tell::notice(self.lead(task), text, Wake::Now)]
+    }
+
+    /// A notice to each member of the staff who owns `row`.
+    fn to_owners(&self, row: &Row, text: &str) -> Vec<Tell> {
+        let owners = self.roster.members().iter().filter(|one| row.owned_by(&one.name));
+        owners
+            .map(|owner| Tell::notice(&owner.session, text.to_owned(), Wake::Now))
+            .collect()
+    }
+
+    /// Who hears that `row` of `task`, which is free for no role, waits no more.
+    fn opened(&self, task: &Task, row: &Row) -> Vec<Tell> {
         let (id, name, came) = (&task.id, row.id(), self.came(task, row));
-        let lead = |text: String| vec![Tell::notice(self.lead(task), text, Wake::Now)];
         if let Some(Wait::State(state)) = self.waits.wait(id, row) {
-            return Ok(Some(lead(format!(
+            let text = format!(
                 "What {id} row `{name}` names has come, and its state still holds it: `{state}`. Open it, or leave it \
                  held.\n{came}"
-            ))));
-        }
-        if row.free_for().is_some() {
-            return Ok(match offers.offer(task, row)? {
-                Offer::Told(tells) => Some(tells),
-                Offer::AtWork => None,
-                Offer::Nobody => Some(lead(format!(
-                    "{id} row `{name}` waits for nothing now and is free, and no member can take it: send it to \
-                     one.\n{came}"
-                ))),
-            });
+            );
+            return self.to_lead(task, text);
         }
         let text = format!(
             "{id} row `{name}` waits for nothing now: go on with it.\n{came}{}",
             Row::cut(&row.label)
         );
-        let owners = self.roster.members().iter().filter(|one| row.owned_by(&one.name));
-        let tells: Vec<Tell> = owners
-            .map(|owner| Tell::notice(&owner.session, text.clone(), Wake::Now))
-            .collect();
-        Ok(Some(match tells.is_empty() {
-            true => lead(format!(
-                "{id} row `{name}` waits for nothing now, and nobody of the staff owns it.\n{came}"
-            )),
-            false => tells,
-        }))
+        match self.to_owners(row, &text) {
+            tells if tells.is_empty() => {
+                let text = format!("{id} row `{name}` waits for nothing now, and nobody of the staff owns it.\n{came}");
+                self.to_lead(task, text)
+            }
+            tells => tells,
+        }
+    }
+
+    /// Whether `row` can be taken by a role and could not be as `before` has it, or as `owed` says nobody heard it yet.
+    fn newly_free(row: &Row, mark: &Mark, before: Option<&Mark>, owed: bool) -> bool {
+        matches!(mark, Mark::Ready(_)) && row.free_for().is_some() && (owed || before != Some(mark))
+    }
+
+    /// Who hears of the rows that stand otherwise than `before` says, the free ones offered by `offers`; those of
+    /// `told` that nobody heard are offered again. With them the free rows whose takers are all at work.
+    fn turned(
+        &self,
+        marks: &Marks,
+        before: &Marks,
+        told: &ResolvedTold,
+        offers: &impl Offering,
+    ) -> Result<(Vec<Tell>, Unheard), Refusal> {
+        let (mut tells, mut free) = (Vec::new(), Vec::new());
+        for task in self.open() {
+            let goes_on = task.paused.is_none() && told.paused.contains(&task.id);
+            for row in self.rows(task) {
+                let id = row.id();
+                let Some(mark) = marks.get(&task.id).and_then(|rows| rows.get(id)) else {
+                    continue;
+                };
+                let was = before.get(&task.id).and_then(|rows| rows.get(id));
+                let unheard = told.owed.get(&task.id).is_some_and(|rows| rows.contains(id));
+                let had = match was {
+                    Some(Mark::Taken(by)) => Some(by),
+                    _ if unheard => told.had.get(&task.id).and_then(|rows| rows.get(id)),
+                    _ => None,
+                }
+                .map(String::as_str);
+                match (was, mark) {
+                    _ if Look::newly_free(row, mark, was, unheard) => free.push(Vacancy { task, row, had }),
+                    (Some(Mark::Waits), Mark::Held | Mark::Taken(_) | Mark::Ready(_)) => {
+                        tells.extend(self.opened(task, row));
+                    }
+                    (Some(Mark::Held), Mark::Ready(_)) if row.free_for().is_none() && goes_on => {
+                        let text = format!(
+                            "{} goes on, and its row `{id}` is yours to begin.\n{}",
+                            task.id,
+                            Row::cut(&row.label)
+                        );
+                        // Each member of the task hears that it goes on from the owner's word itself.
+                        let mut owners = self.to_owners(row, &text);
+                        owners.retain(|tell| !task.members.contains_key(&tell.address));
+                        tells.extend(owners);
+                    }
+                    (Some(Mark::Taken(by)), Mark::Ready(_)) if row.free_for().is_none() => {
+                        let text = format!(
+                            "{} row `{id}` was let go by {by}: it is yours to begin.\n{}",
+                            task.id,
+                            Row::cut(&row.label)
+                        );
+                        tells.extend(self.to_owners(row, &text));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut unheard = Unheard::default();
+        if free.is_empty() {
+            return Ok((tells, unheard));
+        }
+        for (one, offer) in free.iter().zip(offers.offers(&free)?) {
+            let (task, id) = (one.task, one.row.id());
+            match offer {
+                Offer::Told(heard) => tells.extend(heard),
+                Offer::AtWork => {
+                    unheard.rows.entry(task.id.clone()).or_default().insert(id.to_owned());
+                    if let Some(had) = one.had {
+                        let names = unheard.had.entry(task.id.clone()).or_default();
+                        names.insert(id.to_owned(), had.to_owned());
+                    }
+                }
+                Offer::Nobody(why) => {
+                    let why = why.map(|why| format!("\n{why}")).unwrap_or_default();
+                    let text = format!(
+                        "{} row `{id}` is free, and no member can take it: send it to one.{why}",
+                        task.id
+                    );
+                    tells.extend(self.to_lead(task, text));
+                }
+            }
+        }
+        Ok((tells, unheard))
     }
 
     /// The question to a lead for each name of `never` that no row waited for in vain before.
@@ -372,6 +550,8 @@ impl<O: Offering> Duty for Resolved<O> {
             store: Arc::clone(&self.store),
             room: Arc::clone(&self.room),
             owes: Arc::clone(&self.owes),
+            rest: self.rest,
+            due: None,
             moves: None,
             seen: None,
         })))
@@ -379,41 +559,27 @@ impl<O: Offering> Duty for Resolved<O> {
 
     fn pass(&mut self, told: &mut ResolvedTold, now: Timestamp) -> Result<Vec<Tell>, ResolvedError> {
         let look = Look::of(&self.store, &self.room, now)?;
-        let (waiting, never) = (look.waiting(), look.never());
-        let mut tells = Vec::new();
-        let mut owed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        match &told.waiting {
-            None => tells.extend(look.first()),
+        let (marks, never) = (look.marks(), look.never());
+        let (tells, owed) = match told.before(&marks) {
+            None => (look.first(), Unheard::default()),
             Some(before) => {
-                for task in look.open() {
-                    let (Some(before), Some(now)) = (before.get(&task.id), waiting.get(&task.id)) else {
-                        continue;
-                    };
-                    let unheard = told.owed.get(&task.id);
-                    for row in look.rows(task).filter(|row| !now.contains(row.id())) {
-                        let id = row.id();
-                        let unheard = row.free_for().is_some() && unheard.is_some_and(|rows| rows.contains(id));
-                        if before.contains(id) || unheard {
-                            match look.opened(task, row, &self.offers)? {
-                                Some(heard) => tells.extend(heard),
-                                None => {
-                                    owed.entry(task.id.clone()).or_default().insert(id.to_owned());
-                                }
-                            }
-                        }
-                    }
-                }
+                let (mut tells, owed) = look.turned(&marks, &before, told, &self.offers)?;
                 tells.extend(look.in_vain(&never.difference(&told.never).cloned().collect()));
                 tells.extend(look.ended(&told.ended));
+                (tells, owed)
             }
-        }
+        };
         let ends = look.open().map(|task| (task.id.clone(), Look::ends(task).count()));
-        self.owes.store(!owed.is_empty(), Ordering::SeqCst);
+        let paused = look.open().filter(|task| task.paused.is_some());
+        self.owes.store(!owed.rows.is_empty(), Ordering::SeqCst);
         *told = ResolvedTold {
-            waiting: Some(waiting),
-            owed,
+            rows: Some(marks),
+            waiting: None,
+            owed: owed.rows,
+            had: owed.had,
             never,
             ended: ends.collect(),
+            paused: paused.map(|task| task.id.clone()).collect(),
         };
         Ok(tells)
     }
@@ -438,12 +604,15 @@ struct Followed {
 }
 
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
-/// request linked, settled or opened again, a release published, or a question ended. While a free row waits for a member at rest, a
-/// change of the sessions too.
+/// request linked, settled or opened again, a release published, or a question ended. While a free row waits for a
+/// member at rest, a change of the sessions too, once in `rest`.
 struct PlanNews {
     store: Arc<ReadStore>,
     room: Arc<Room>,
     owes: Arc<AtomicBool>,
+    rest: Duration,
+    /// When a change of the sessions may bring the next pass; none before one did.
+    due: Option<Instant>,
     /// How many changes the last look followed.
     moves: Option<Followed>,
     /// None before the first look, and after one that failed, which the pass tells of.
@@ -476,12 +645,19 @@ impl PlanNews {
 impl News for PlanNews {
     fn wait(&mut self) -> io::Result<()> {
         loop {
-            let seen = self.moves;
-            let moves = self.room.wait(Instant::now() + IDLE, |mailroom| {
+            let (seen, now) = (self.moves, Instant::now());
+            let resting = self.due.filter(|due| *due > now);
+            let moves = self.room.wait(resting.unwrap_or(now + IDLE), |mailroom| {
+                // A pass on another thread may begin to owe an offer while this waits.
                 let owes = self.owes.load(Ordering::SeqCst);
+                let followed = seen.and_then(|seen| seen.sessions);
                 let moves = Followed {
                     store: self.room.moves(Part::Store),
-                    sessions: owes.then(|| self.room.moves(Part::Staff)),
+                    // A change that comes while they rest stays unseen, so it is news once they are due.
+                    sessions: match resting {
+                        Some(_) => followed.filter(|_| owes),
+                        None => owes.then(|| self.room.moves(Part::Staff)),
+                    },
                     questions: mailroom.questions().ends(),
                 };
                 (seen != Some(moves)).then_some(moves)
@@ -491,6 +667,9 @@ impl News for PlanNews {
             };
             self.moves = Some(moves);
             let rests = moves.sessions.is_some() && moves.sessions != seen.and_then(|seen| seen.sessions);
+            if rests {
+                self.due = Some(Instant::now() + self.rest);
+            }
             let ended = seen.is_some_and(|seen| seen.questions != moves.questions);
             let look = self.look().ok();
             if rests || ended || look.is_none() || look != self.seen {

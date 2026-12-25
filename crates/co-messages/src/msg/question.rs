@@ -1,4 +1,4 @@
-//! `question.ask`, `question.answer` and `question.raised`: the daemon's answers on the questions of a task. A question,
+//! `question.ask`, `question.answer`, `question.raised` and `question.mine`: the daemon's answers on the questions of a task. A question,
 //! what becomes of it and the messages that say so are one write. Who asks, who may answer and whom an answer goes to
 //! are read from the task and the staff at that moment, never taken from the caller.
 
@@ -28,7 +28,8 @@ use crate::messages::mailroom::Mailroom;
 use crate::messages::questions::{Asked, Ended, How, Open, Passed, Question};
 use crate::messages::record::{AwaitedDone, Ending, MessageId, Record, Sent, Wake};
 use crate::question::{
-    About, AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, RaisedRoute, Reply, Waiting, Waits, Whom,
+    About, AnswerRoute, Answered, Answering, AskRoute, Asking, Mine, MineRoute, Placed, RaisedRoute, Reply, Waiting,
+    Waits, Whom,
 };
 use crate::send::{Dispatched, Sending};
 
@@ -39,7 +40,6 @@ mod straight;
 
 pub(crate) use heard::Heard;
 use heard::Unheard;
-pub(crate) use owner::StaysOpen;
 use owner::ToOwner;
 pub use owner::{Decides, Deciding, OwnersAnswer};
 use straight::Answerer;
@@ -1086,6 +1086,21 @@ impl Answer<AnswerRoute> for Questioning {
             }
             Reply::TakeBack => self.take_back(by, &scene, &open),
         }
+    }
+}
+
+impl Answer<MineRoute> for Questioning {
+    fn answer(&self, by: &answer::Asking, (): ()) -> Result<Vec<Mine>, Refusal> {
+        let Reach { directory, .. } = self.sending.staff.reach()?;
+        Ok(self.sending.room.read(|mailroom| {
+            let open = mailroom.questions().open().map(|open| &open.question);
+            open.filter(|question| directory.heir(&question.asker) == by.member.as_str())
+                .map(|question| Mine {
+                    id: question.id,
+                    what: question.what.clone(),
+                })
+                .collect()
+        }))
     }
 }
 

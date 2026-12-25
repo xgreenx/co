@@ -16,14 +16,17 @@ mod book;
 mod call;
 mod door;
 mod event;
+mod link;
 mod mind;
 mod missed;
 mod news;
+mod place;
 mod queue;
 mod record;
 mod room;
 mod run;
 mod say;
+mod settings;
 mod socket;
 mod team;
 mod thread;
@@ -36,13 +39,16 @@ pub use door::{
     CancelRoute, Cancels, Door, Doorkeeper, HandRoute, NEWS_WAIT, NewsRoute, RulesRoute, SettingsRoute, ShelfRoute,
 };
 pub use event::{Heard, Ignored};
+pub use link::SlackLink;
 pub use mind::{ChatQuestion, Mind};
 pub use missed::MISSED;
 pub use news::NEWS;
+pub use place::{SlackChannel, SlackPlace};
 pub use record::{ChatRecord, ChatRecordError, ChatStep};
 pub use room::Room;
 pub use run::Patience;
 pub use say::{Spot, Unsaid, Utterance};
+pub use settings::{SlackAnswers, SlackGrant, SlackLimits, SlackRight, SlackSettings, SlackStanding};
 pub use socket::{Connection, ConnectionError, Delivery, Pushed};
 pub use team::{
     Cancelled, ChatAsker, ChatTask, Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind, Team, TeamShut,

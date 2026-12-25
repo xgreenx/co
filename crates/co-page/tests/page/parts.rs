@@ -23,7 +23,7 @@ fn approve(role: &str) -> Body {
         sha: Some(commit_id(HEAD)),
         role: role.into(),
         decision: Decision::Approve,
-        required: vec![vec!["reviewer".to_owned()]],
+        required: vec![vec!["reviewer".to_owned()]].into(),
         ..verdict(OPEN)
     }
     .into()

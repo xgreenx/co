@@ -33,10 +33,8 @@ impl Pulled {
             state if self.draft && *state != MergeableState::Dirty => return None,
             MergeableState::Clean | MergeableState::HasHooks | MergeableState::Unstable => return None,
             MergeableState::Blocked | MergeableState::Behind if before.passes_rules() => return None,
-            MergeableState::Blocked => {
-                format!("a rule of {into} holds it back, such as a check or an approval that it lacks")
-            }
-            MergeableState::Behind => format!("it is behind {into}, and a rule asks for the newest"),
+            MergeableState::Blocked => "GitHub's rules hold it back: a check or an approval may be missing".into(),
+            MergeableState::Behind => format!("it has to be updated with {into} first"),
             MergeableState::Dirty => format!("it conflicts with {into}"),
             MergeableState::Unknown => "GitHub hasn't worked out yet whether it can merge".into(),
             MergeableState::Other(other) => format!("GitHub calls its merge {other:?}"),
@@ -105,7 +103,7 @@ impl<'a> OnPull<'a> {
             _ if pull.state != PrState::Open => Some("it is closed".into()),
             _ if pull.head.sha != *self.head => Some(format!("its newest commit is {} now", pull.head.sha)),
             _ => match self.goes_into(before).filter(|base| *base != into) {
-                Some(base) => Some(format!("it goes into {into} now, not into {base}")),
+                Some(base) => Some(format!("it now merges into {into}, and you were asked about {base}")),
                 None if self.merges.is_none() => None,
                 None if before.program && pull.draft => Some("it is a draft".into()),
                 None if pull.draft && !before.draft => Some("it was made a draft since".into()),
@@ -192,7 +190,7 @@ impl OnGitHub for OnPull<'_> {
                 }
             } else {
                 Stood::Never(format!(
-                    "it was merged otherwise: {} into {} by {by}",
+                    "{by} merged it otherwise: {} into {}",
                     pull.head.sha, pull.base.name
                 ))
             });

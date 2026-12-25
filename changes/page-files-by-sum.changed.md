@@ -1,0 +1,1 @@
+- The page loads faster: its files come packed, and a browser that opens it again gets only the files that changed.

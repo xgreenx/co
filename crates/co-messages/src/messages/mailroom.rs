@@ -25,6 +25,7 @@ use jiff::civil::Date;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use super::by_id::ById;
 use super::ended::{EndedBy, EndedItem};
 use super::inbox::{Ask, Inbox};
 use super::lately::Lately;
@@ -335,7 +336,7 @@ impl Mailroom {
                 Record::Sent(sent) if sent.id < MessageId::DAEMON => {
                     return Err(MailroomError::BelowFloor { id: sent.id });
                 }
-                Record::Sent(sent) if self.index.sent.contains_key(&sent.id) || !ids.insert(sent.id) => {
+                Record::Sent(sent) if self.index.sent.holds(sent.id) || !ids.insert(sent.id) => {
                     return Err(MailroomError::Taken { id: sent.id });
                 }
                 _ => {}
@@ -485,7 +486,7 @@ impl Mailroom {
     /// Message `id`'s line, where the log holds it, read once the mailroom's lock is let go: what `co msg show`
     /// shows. No write changes a byte of it, so the read needs no lock.
     pub fn line(&self, id: MessageId) -> Option<Line> {
-        let at = *self.index.sent.get(&id)?;
+        let at = *self.index.sent.get(id)?;
         let path = match at.part {
             Part::History => self.own.path.with_file_name(HISTORY),
             Part::Own => self.own.path.clone(),
@@ -527,7 +528,7 @@ impl Mailroom {
 
     /// Whether the log holds the message `id`.
     pub fn holds(&self, id: MessageId) -> bool {
-        self.index.sent.contains_key(&id)
+        self.index.sent.holds(id)
     }
 
     /// Whether an ask waits for `pr` to merge or close: one parked until then, or an open merge line naming it.
@@ -945,6 +946,18 @@ impl Mailroom {
         queues
     }
 
+    /// Whether `member` owes `asker` an answer.
+    pub fn owes(&self, member: &str, asker: &str) -> bool {
+        let inbox = self.index.inboxes.get(member);
+        inbox.is_some_and(|inbox| inbox.open().any(|ask| ask.sent.sender == asker))
+    }
+
+    /// When `asker` sent the last ask that somebody owes it an answer to; none where nobody does.
+    pub fn awaits(&self, asker: &str) -> Option<At> {
+        let open = self.index.inboxes.values().flat_map(Inbox::open);
+        open.filter(|ask| ask.sent.sender == asker).map(|ask| ask.sent.at).max()
+    }
+
     /// Each open ask with the member that owes its answer, by member.
     pub(crate) fn open_asks(&self) -> Vec<(&str, &Ask)> {
         let inboxes = self.index.inboxes.iter();
@@ -1289,7 +1302,7 @@ struct Index {
     /// How many records are folded, of every kind: each append and each read mark moves it.
     records: u64,
     /// Every message's id, and where its line sits in the log.
-    sent: HashMap<MessageId, LineAt>,
+    sent: ById<LineAt>,
     /// The highest message id logged.
     highest: Option<MessageId>,
     /// Every message's moment and id by its sender and its recipients.
@@ -1316,7 +1329,7 @@ impl Index {
                 self.lately.add(sent);
                 self.places += 1;
                 let place = self.places;
-                self.sent.insert(sent.id, at);
+                self.sent.put(sent.id, at);
                 self.traffic.add(sent);
                 self.files.extend(sent.files.iter().map(|file| file.sum.clone()));
                 if let Some(reply) = sent.reply {

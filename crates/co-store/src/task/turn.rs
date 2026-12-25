@@ -63,7 +63,7 @@ impl<'t> Entry<'t> {
     }
 
     /// Whether it is the entry that recorded `verdict`, and not one that says the same.
-    fn records(&self, verdict: &Verdict) -> bool {
+    pub fn records(&self, verdict: &Verdict) -> bool {
         self.verdict().is_some_and(|own| ptr::eq(own, verdict))
     }
 
@@ -447,7 +447,7 @@ impl Task {
         let sha = entry.sha().map_or("", ShortSha::short_sha);
         let verdict = entry
             .verdict()
-            .map(|v| format!(" · {}{}", v.decision, v.place()))
+            .map(|v| format!(" · {}{}{}", v.decision, Verdict::claims(&v.checks), v.place()))
             .unwrap_or_default();
         format!("## {} · {} ({who}) at {sha}{verdict}", entry.event.at, entry.role())
     }

@@ -4,6 +4,7 @@
 mod advance;
 mod answers;
 mod assign;
+mod at_rest;
 mod block;
 mod briefs;
 mod busy;
@@ -30,6 +31,7 @@ mod offer;
 mod orbit;
 mod outside;
 mod pins;
+mod plain;
 mod plan;
 mod press;
 mod program;

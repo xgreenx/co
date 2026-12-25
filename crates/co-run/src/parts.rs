@@ -63,7 +63,7 @@ impl Parts {
 
     /// Whether an earlier run of its owner that goes alone was not over [`GAP`] before `entry` was added. That moment is
     /// fixed, so two runs that wait never each find the other ahead.
-    fn further(&self, entry: &Entry) -> bool {
+    pub(crate) fn further(&self, entry: &Entry) -> bool {
         let since = Timestamp::from(entry.added).checked_sub(GAP).unwrap_or(Timestamp::MIN);
         let earlier = |run: &Alone| {
             run.owner == entry.what.owner && run.id < entry.id && run.over.is_none_or(|over| over > since)

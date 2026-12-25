@@ -243,7 +243,7 @@ impl Serves for Carried {
             messages,
         };
         let unread = |error: MailroomError| Refusal::new(format!("a message does not read: {error}"));
-        let mut asks = Vec::new();
+        let (mut asks, mut old) = (Vec::new(), 0);
         for ask in open {
             let Some(to) = judge.member(&ask.to) else {
                 continue;
@@ -251,6 +251,10 @@ impl Serves for Carried {
             let Some(Seen::Shown(moved)) = judge.seen(ask.id).map_err(unread)? else {
                 continue;
             };
+            if matches!((start, ask.state), (Start::After(_), Waits::Old)) {
+                old += 1;
+                continue;
+            }
             asks.push(OpenAsk {
                 id: ask.id,
                 since: moved.at,
@@ -274,6 +278,11 @@ impl Serves for Carried {
             }
             messages.push(moved.clone());
         }
-        Ok(Moves { asks, messages, more })
+        Ok(Moves {
+            asks,
+            older: matches!(start, Start::After(_)).then_some(old),
+            messages,
+            more,
+        })
     }
 }

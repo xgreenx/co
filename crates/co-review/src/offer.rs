@@ -1,7 +1,7 @@
 //! What a merge line gives the owner to press, once nothing but the owner's own word is missing to the merge.
 
 use co_core::details::{Choice, Details, His, Say};
-use co_core::{At, PrState, PullRequestRef, Refusal, Ruling, Sha, ShortSha as _, TaskId};
+use co_core::{At, PrState, PullRequestRef, Refusal, Ruling, Sha, TaskId};
 use co_github::{GitHub, MergeStatus, RequiredChecks};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Buttons, Shown};
@@ -12,6 +12,7 @@ use co_store::task::Tasks as _;
 
 use crate::company::{Company, CompanyError};
 use crate::merge::{MergeRequest, StopKind};
+use crate::plain::Plain as _;
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Whose merge `line` asks for, as `github` and the store tell it now. A line counts where the request's own author
@@ -94,7 +95,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 at: state.at,
                 checks,
             }
-            .details(task, Self::plain(why))?,
+            .details(task, why.plain())?,
             act,
         };
         Ok(Whose::Owner(Box::new(offer)))
@@ -130,7 +131,7 @@ impl Read<'_> {
     /// says when it was so.
     fn details(&self, task: TaskId, why: String) -> Result<Details, Refusal> {
         let Read { pr, shown, at, checks } = self;
-        let at = at.civil().strftime("%-d %B %Y at %H:%M");
+        let at = at.civil().strftime("%-d %B at %H:%M");
         let choice = |say: &str, then: &str| -> Result<Choice, Refusal> {
             Ok(Choice {
                 say: <Company<'_>>::say(say)?,
@@ -140,19 +141,19 @@ impl Read<'_> {
         };
         Ok(Details {
             task: Some(task),
-            step: format!("Commit {}, as it was on {at}.", shown.act.head().as_str().short_sha()),
+            step: format!("Ready since {at}."),
             why: format!(
-                "The sentence is its author's. Ready since {at}: its reviews approved it. Its checks: {checks}. {pr}"
+                "What it does is told in its author's words. Every review it needs approved it. Its checks: {checks}. {pr}"
             ),
             act: vec!["Press the button.".to_owned()],
-            because: format!("On {at} each review it needs approved this commit, and nobody held it."),
+            because: "Nothing else is missing for the merge, and nobody had put it on hold by then.".to_owned(),
             choices: vec![
                 choice("yes", shown.does().unwrap_or("It merges."))?,
-                choice("no", "It stays open.")?,
+                choice("no", "It isn't merged and stays as it is. Tell us what to change.")?,
             ],
-            takes: "One press.".to_owned(),
+            takes: "one press".to_owned(),
             by: None,
-            undo: "A new pull request takes the change back. What it did until then stays done.".to_owned(),
+            undo: "We can undo it with another pull request. What it did until then can't be undone.".to_owned(),
             holds: Vec::new(),
             his: Some(His::Act(why)),
         })

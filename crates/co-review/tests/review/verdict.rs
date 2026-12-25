@@ -293,7 +293,7 @@ trait OnPr9 {
 
     /// The commit and review groups of each verdict on PR 9, oldest first.
     fn recorded(&self) -> Vec<(Option<Sha>, Vec<Group>)> {
-        self.on_pr().into_iter().map(|v| (v.sha, v.required)).collect()
+        self.on_pr().into_iter().map(|v| (v.sha, v.required.to_vec())).collect()
     }
 }
 
@@ -312,7 +312,7 @@ fn live_at(files: &[&str], base: Option<&str>) -> Live {
         head: commit_id(HEAD),
         state: PrState::Open,
         read: Read::Head(AtHead {
-            required: Vec::new(),
+            required: Default::default(),
             base_sha: base.map(commit_id),
             files: files.iter().map(|&file| file.to_owned()).collect(),
         }),
@@ -1801,7 +1801,7 @@ fn every_path_prints_as_the_tree_names_it() -> Outcome {
         assert!(added.success(), "{}", String::from_utf8_lossy(path));
     }
     clone.path.run(&["commit", "-qm", "paths the copy cannot hold"]);
-    let head = clone.path.run(&["rev-parse", "HEAD"]);
+    let head = clone.path.head();
     clone.heads.push(head);
     let printed = clone.diff("peer", false, None)?;
     for path in [".claude/x.md", "CLAUDE.md", "review-config/y.md", "A.txt"] {

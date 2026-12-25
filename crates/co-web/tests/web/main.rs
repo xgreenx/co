@@ -42,7 +42,7 @@ use co_page::talk::{self, Talk, TalkRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
 use co_page::wishes::{Wishes, WishesRoute};
-use co_shown::{PageLook, SignIn, Site};
+use co_shown::{PageLook, SignIn, Site, Speech};
 use co_watch::versions::{Document, Failed, VersionsRoute};
 use co_web::{AtDoor, CONNECTIONS, PAGES, Server, WebPage};
 use flate2::read::GzDecoder;
@@ -50,6 +50,9 @@ use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 mod sample;
+#[cfg(target_os = "macos")]
+mod speech;
+mod stumble;
 mod web_page;
 
 use web_page::Laid;
@@ -309,11 +312,32 @@ impl Page {
 
     /// The page of a company with the files of `laid`, or with none.
     fn laid(way: Way, laid: Option<WebPage>, company: impl Daemon + Send + Sync + 'static) -> Page {
+        Page::serving(way, laid, company, None)
+    }
+
+    /// The page of a company with the files of `laid`, or with none, and the microphone of `speech`.
+    fn serving(
+        way: Way,
+        laid: Option<WebPage>,
+        company: impl Daemon + Send + Sync + 'static,
+        speech: Option<Speech>,
+    ) -> Page {
+        Page::at(Page::site(), way, laid, company, speech)
+    }
+
+    /// The page of a company that stands at `site`.
+    fn at(
+        site: Site,
+        way: Way,
+        laid: Option<WebPage>,
+        company: impl Daemon + Send + Sync + 'static,
+        speech: Option<Speech>,
+    ) -> Page {
         let folder = tempfile::tempdir().expect("a folder");
         let socket = folder.path().join("page.sock");
         let listener = UnixListener::bind(&socket).expect("the socket binds");
         let files = Files::beside(folder.path());
-        thread::spawn(move || Server::new(Page::site(), laid, company, files).serve(way, &listener));
+        thread::spawn(move || Server::new(site, laid, company, files, speech).serve(way, &listener));
         Page { socket, folder }
     }
 
@@ -871,6 +895,27 @@ fn a_step_at_the_door_comes_from_a_page_of_this_site_alone() {
     assert!(company.asked_by::<StartRoute, _>(Way::Inside).is_empty());
 }
 
+/// Break: compare with `https` whatever the host, and a page on the owner's own machine is refused each press.
+#[test]
+fn a_page_on_this_machine_takes_what_it_sent_over_http() {
+    let company = Company::default().replies::<StartRoute>(&Reply::Answer(begun()));
+    let host = "co.localhost:8444";
+    let site = Site {
+        host: host.parse().expect("a host"),
+        ..Page::site()
+    };
+    let page = Page::at(site, Way::Inside, None, company, None);
+    let owner = OWNER.replace("Proxy-Host: page.test", &format!("Proxy-Host: {host}"));
+    let sent = |scheme: &str| {
+        page.send(&format!(
+            "POST /door/start HTTP/1.1\r\n{owner}{SAFARI}Origin: {scheme}://{host}\r\nSec-Fetch-Site: same-origin\r\n\
+             Content-Length: 6\r\n\r\n\"join\""
+        ))
+    };
+    assert_eq!(sent("http").status, "HTTP/1.1 200 OK");
+    assert_eq!(sent("https").status, "HTTP/1.1 403 Forbidden");
+}
+
 /// Breaks: take the cookie for the pass, and what the browser sends of itself presses; answer a press that the daemon
 /// refused as one that is on its way; or read no more than 1 KB, and the owner's longest text does not arrive.
 #[test]
@@ -1025,6 +1070,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     };
     let moves = Moves {
         asks: Vec::new(),
+        older: Some(6),
         messages: Vec::new(),
         more: true,
     };
@@ -1382,17 +1428,26 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
     });
 }
 
-/// Break: pack without asking what the browser takes, or let every question pack.
+/// Break: pack without asking what the browser takes, or pack what waits, which holds the marks a press must carry.
 #[test]
-fn the_tasks_are_packed_for_a_browser_that_takes_it_and_nothing_else_is() {
+fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_is() {
     let standing = Standing {
         tasks: Vec::new(),
         unread: 3,
     };
+    let waits = OnOwner {
+        items: Vec::new(),
+        blockers: Vec::new(),
+        lists: Vec::new(),
+        hidden: 3,
+        later: Vec::new(),
+        later_hidden: 0,
+        unread: 4,
+    };
     let page = Page::of(
         Company::default()
             .replies::<TasksRoute>(&Reply::Answer(standing))
-            .replies::<MembersRoute>(&Reply::Answer(Crew { members: Vec::new() })),
+            .replies::<WaitsRoute>(&Reply::Answer(waits)),
     );
     let takes = |path: &str, encodings: &str| {
         let answer = page.bytes(&format!(
@@ -1423,8 +1478,49 @@ fn the_tasks_are_packed_for_a_browser_that_takes_it_and_nothing_else_is() {
             "{encodings}"
         );
     }
-    let members = page.get("/answers/page.members").body;
-    assert_eq!(takes("/answers/page.members", "gzip"), (false, members.into_bytes()));
+    let waits = page.get("/answers/page.waits").body;
+    assert_eq!(takes("/answers/page.waits", "gzip"), (false, waits.into_bytes()));
+}
+
+/// Breaks, each in turn: answer 304 whatever tag comes; look at the tag before the sign-in; let the browser keep the
+/// answer; leave the sum of the page's files out of a 304.
+#[test]
+fn an_answer_the_page_holds_is_not_sent_again() {
+    let laid = Laid::small();
+    let standing = |unread| Standing {
+        tasks: Vec::new(),
+        unread,
+    };
+    let holding = |unread| Company::default().replies::<TasksRoute>(&Reply::Answer(standing(unread)));
+    let company = holding(3);
+    let door = company.door.clone();
+    let of = |company| Page::laid(Way::Inside, Some(laid.read().expect("a page")), company);
+    let page = of(company);
+    let first = page.get("/answers/page.tasks");
+    let tag = &first.headers["ETag"];
+    let holds = |page: &Page| {
+        page.send(&format!(
+            "GET /answers/page.tasks HTTP/1.1\r\n{OWNER}{}If-None-Match: {tag}\r\n\r\n",
+            cookie()
+        ))
+    };
+    let same = holds(&page);
+    assert_eq!(
+        (same.status.as_str(), same.body.as_str()),
+        ("HTTP/1.1 304 Not Modified", "")
+    );
+    assert!(!same.headers.contains_key("Content-Length"));
+    assert_eq!(same.headers["Cache-Control"], "no-store");
+    for kept in ["ETag", "Page-Sum", "Cache-Control", "Content-Security-Policy"] {
+        assert_eq!(same.headers[kept], first.headers[kept], "{kept}");
+    }
+
+    let changed = holds(&of(holding(4)));
+    assert_eq!(changed.status, "HTTP/1.1 200 OK");
+    assert_ne!(&changed.headers["ETag"], tag);
+
+    door.shut();
+    assert_eq!(holds(&page).status, "HTTP/1.1 403 Forbidden");
 }
 
 /// Break: free a page's place only after its ask came back, and each panic takes one place for good.
@@ -1726,7 +1822,7 @@ fn the_owner_s_own_network_is_served_while_the_internet_s_connections_are_held()
     let ((inner, inside), (outer, internet)) = (at("page.sock"), at("page-internet.sock"));
     let files = Files::beside(folder.path());
     let laid = Laid::small().read().expect("a page");
-    let server = Arc::new(Server::new(Page::site(), Some(laid), Company::default(), files));
+    let server = Arc::new(Server::new(Page::site(), Some(laid), Company::default(), files, None));
     for (way, listener) in [(Way::Inside, inside), (Way::Internet, internet)] {
         let server = Arc::clone(&server);
         thread::spawn(move || server.serve(way, &listener));

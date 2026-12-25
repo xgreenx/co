@@ -40,6 +40,9 @@ pub struct What {
     pub alone: bool,
     /// Why only this machine can answer it.
     pub mac: Option<String>,
+    /// Why only another machine may run it: with that one silent it waits, and never takes a turn here.
+    #[serde(default)]
+    pub server: Option<String>,
     /// How long it may take once its turn came; without it a run goes to its end, and a hold until it is taken out.
     #[serde(default)]
     pub part: Option<SignedDuration>,
@@ -64,10 +67,24 @@ pub struct Entry {
     /// Which of its lane's places it took then, from 1 on.
     #[serde(default)]
     pub place: Option<usize>,
+    /// Its last try on another machine that ran nothing of it, while it waits for that machine to answer somebody.
+    #[serde(default)]
+    pub shut: Option<Shut>,
     /// When it ended.
     pub ended: Option<At>,
     /// How it ended.
     pub end: Option<End>,
+}
+
+/// A try on another machine that was closed, silent or lost.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shut {
+    /// When it ended.
+    pub at: At,
+    /// The number of the last run that was added by then.
+    pub newest: u64,
+    /// The others that were there or on their way since it began.
+    pub others: Vec<u64>,
 }
 
 /// How a run ended.

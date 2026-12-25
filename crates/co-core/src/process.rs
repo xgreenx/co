@@ -174,7 +174,7 @@ pub struct SessionRecord {
     pub host_session_id: Option<String>,
     /// When claude last wrote it, in milliseconds since 1970.
     pub updated_at: Option<i64>,
-    /// `busy` while its claude runs a turn.
+    /// `busy` while its claude runs a turn, `waiting` while a question in its window holds the turn up.
     pub status: Option<String>,
     /// When `status` last changed, in milliseconds since 1970. None where claude writes it in a shape co does not
     /// read, so a change of it hides no session.

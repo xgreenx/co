@@ -88,12 +88,14 @@ pub struct NewArgs {
 
 impl NewArgs {
     /// Opens the task through `store` as the caller's, pinned to the commit named or to main's head fetched now, and
-    /// returns it with its pin.
+    /// returns it with its pin. Beside a `CO_STORE` folder nothing is fetched: a clone of `co` itself with the sample's
+    /// settings has an `origin` that is not the sample company's.
     fn write(self, company: &Company<'_>, store: &Store) -> Result<(Task, Pin), Refusal> {
         let main = company.main_checkout()?;
         let head = MainHead::of(company.env(), &main);
         let pin = match self.pin {
             Some(pin) => pin,
+            None if company.copy_folder().is_some() => head.pin()?.parse::<Pin>()?,
             None => head.fetched()?.parse::<Pin>()?,
         };
         let mut co = company.acting(store)?;
@@ -412,7 +414,7 @@ impl Heard {
         let main = company.main_checkout()?;
         let user = Home::of_user().map_err(|e| Heard::refused(&e))?;
         let login = AppLogin::of(&main, user.path()).map_err(|e| Heard::refused(&e))?;
-        let publisher = Publisher::new(store, login, Origin::company());
+        let publisher = Publisher::new(store, login, Origin::company(company.env()));
         let kernel = Kernel::start(self.0.sender()).map_err(|e| Heard::refused(&e))?;
         kernel
             .follow(&publisher.ref_folder().map_err(|e| Heard::refused(&e))?)

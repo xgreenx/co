@@ -4,12 +4,12 @@
 use std::error::Error;
 use std::fs;
 use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use co_core::daemon::StoreId;
 use co_core::{Build, Home, Presence, StaffRow};
+use co_fixtures::Program as _;
 use co_usage::{Ask, Document, JobSpend, Jobs, Places, Tally, Tokens};
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -46,8 +46,7 @@ impl Desk {
             fs::create_dir(root.path().join(folder))?;
         }
         let claude = root.path().join("bin/claude");
-        fs::write(&claude, "#!/bin/sh\ncat > /dev/null\ncat \"$HOME/printed\"\n")?;
-        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755))?;
+        claude.script("#!/bin/sh\ncat > /dev/null\ncat \"$HOME/printed\"\n")?;
         Ok(Desk { root })
     }
 

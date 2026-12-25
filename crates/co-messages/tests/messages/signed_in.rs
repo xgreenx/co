@@ -247,6 +247,8 @@ fn a_proof_on_no_list_gets_no_further() {
         .page
         .sign_in(Way::Inside, safari(), &Holds::default(), Proven::Passkey(signed));
     assert!(matches!(refused, Err(SignInError::Passkey(_))), "{refused:?}");
+    let told = refused.map_err(|error| error.to_string());
+    assert_eq!(told.err().as_deref(), Some("your passkey wasn't accepted. Try again"));
 }
 
 /// Breaks, each in turn: let a proof join the code that stands already, and what somebody adds while the owner types is

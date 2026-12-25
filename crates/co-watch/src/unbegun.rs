@@ -203,6 +203,7 @@ impl fmt::Display for Doing {
         f.write_str(match self.0 {
             Presence::Working => "at work",
             Presence::Idle => "waiting",
+            Presence::Stuck => "stuck at a question in its window",
             Presence::Headless | Presence::Down => "asleep",
             Presence::Off => "off",
         })
@@ -276,7 +277,7 @@ impl<A: Attendance> Unbegun<A> {
             row.role == reader.role
                 && row.session != reader.session
                 && row.session != ask.sender
-                && !matches!(row.state, Presence::Working | Presence::Off)
+                && !matches!(row.state, Presence::Working | Presence::Stuck | Presence::Off)
                 && !review.judged.contains(&row.session)
                 && self.sends.limits.over(&row.name, Work::Message(&ask.text)).is_none()
         };

@@ -32,6 +32,9 @@ pub trait AppSignIn {
 
     /// A token of the App for `repo` alone.
     fn token(&self, repo: &Repo) -> Result<String, Self::Error>;
+
+    /// Whether `error` says that GitHub gave no answer, so that another try may bring a token.
+    fn unanswered(error: &Self::Error) -> bool;
 }
 
 /// The doers of the company's acts.
@@ -84,15 +87,23 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         FileLock::try_open(&self.locks.join(name))
     }
 
+    /// A token of the App for `repo` alone.
+    fn token(&self, repo: &Repo) -> Result<String, ActError> {
+        self.app.token(repo).map_err(|why| match S::unanswered(&why) {
+            true => ActError::Unanswered(Box::new(why)),
+            false => ActError::SignIn(Box::new(why)),
+        })
+    }
+
     /// Has the doer of `start` do its act, which is `on`, while `lock` is held.
     fn run(&self, start: Start<'_>, on: &dyn OnGitHub, lock: BorrowedFd<'_>) -> Ended {
         let Start { act, doer, before } = start;
         let token = match doer {
             Doer::Program { file, .. } => return self.programs.run(file, act, lock),
             Doer::Account(Account::Owner) => None,
-            Doer::Account(Account::App) => match self.app.token(act.repo()) {
+            Doer::Account(Account::App) => match self.token(act.repo()) {
                 Ok(token) => Some(token),
-                Err(why) => return Ended::Refused(ActError::SignIn(Box::new(why)).to_string()),
+                Err(why) => return Ended::Refused(why.to_string()),
             },
         };
         let sign = Sign {
@@ -181,9 +192,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         let by = match doer {
             Doer::Account(Account::Owner) => Some(OWNER_LOGIN.to_owned()),
             Doer::Account(Account::App) => {
-                self.app
-                    .token(act.repo())
-                    .map_err(|why| ActError::SignIn(Box::new(why)))?;
+                self.token(act.repo())?;
                 Some(APP_LOGIN.to_owned())
             }
             Doer::Program { file, login } => {
@@ -211,8 +220,8 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         };
         let lock = match self.lock(act) {
             Ok(Some(lock)) => lock,
-            Ok(None) => return not_done("another start on the same page still runs, so nothing was started".into()),
-            Err(e) => return not_done(format!("its lock can't be taken, so nothing was started: {e}")),
+            Ok(None) => return not_done("an earlier press on it is still running, so nothing was started".into()),
+            Err(e) => return not_done(format!("it couldn't be started. Press again: {e}")),
         };
         self.started(Start { act, doer, before }, on.as_ref(), &lock)
     }

@@ -29,9 +29,8 @@ trait Tree {
 impl Tree for Path {
     fn commit(&self, text: &str) -> Outcome<String> {
         fs::write(self.join("file"), text)?;
-        self.run(&["add", "file"]);
-        self.run(&["commit", "-q", "-m", text]);
-        Ok(self.run(&["rev-parse", "HEAD"]))
+        self.commit_paths(&["file"], text);
+        Ok(self.head())
     }
 
     fn entries(&self) -> Vec<PathBuf> {
@@ -333,7 +332,7 @@ fn a_commit_the_remote_has_under_a_tag_or_a_pull_requests_head_is_pushed() -> Ou
 #[test]
 fn a_commit_a_shallow_clone_fetched_by_its_sha_is_not_unpushed() -> Outcome {
     let b = Bench::new()?;
-    let old = b.repo().run(&["rev-parse", "HEAD"]);
+    let old = b.repo().head();
     b.repo().commit("next")?;
     b.published(&b.repo(), "main")?;
     let url = format!("file://{}", b.remote().display());

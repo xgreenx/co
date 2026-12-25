@@ -17,7 +17,7 @@ use co_messages::door::{
     TakeOffRoute,
 };
 use co_messages::queue::QueueCheck;
-use co_shown::{Line, Site};
+use co_shown::{Line, Site, Speech};
 use co_web::{Server, WebPage};
 
 use secret::PageSecretAt;
@@ -107,7 +107,7 @@ impl PageCommand {
             PageCommand::List => out.print(List(&ask::<SignedInRoute>(daemon, &(), ANSWER)?))?,
             PageCommand::TakeNew => {
                 let until = ask::<TakeNewRoute>(daemon, &(), ANSWER)?;
-                out.print(format_args!("the page takes new proofs until {until}\n"))?;
+                out.print(format_args!("the page takes new proofs at /door/new until {until}\n"))?;
             }
             PageCommand::Add(PageAdd { code }) => out.print(Added(&ask::<EnrollRoute>(daemon, &code, ANSWER)?))?,
             PageCommand::TakeOff(PageTakeOff { number }) => {
@@ -228,7 +228,14 @@ impl Company<'_> {
             doors.push((way, listening.bind_private()?));
             tracing::info!(%host, socket = %socket.display(), "co page: listening");
         }
-        let server = Arc::new(Server::new(site, page, self.socket()?.clone(), self.owners_files()?));
+        let speech = Speech::of(self.build()).map_err(|e| refused(&e))?;
+        let server = Arc::new(Server::new(
+            site,
+            page,
+            self.socket()?.clone(),
+            self.owners_files()?,
+            speech,
+        ));
         let (ends, ended) = mpsc::channel();
         for (way, listener) in doors {
             let (server, ends) = (Arc::clone(&server), ends.clone());

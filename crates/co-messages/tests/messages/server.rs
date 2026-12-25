@@ -32,6 +32,8 @@ struct Echoed {
 struct Echo {
     holding: Sender<()>,
     release: Mutex<Receiver<()>>,
+    /// The asks whose answers reached their caller.
+    reached: Sender<String>,
 }
 
 impl Handler for Echo {
@@ -56,6 +58,11 @@ impl Handler for Echo {
         };
         Reply::Answer(to_raw_value(&echoed).unwrap_or_else(|e| panic!("{e}")))
     }
+
+    fn reached(&self, route: &str, answer: &RawValue) {
+        let echoed: Echoed = serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"));
+        self.reached.send(format!("{route} {}", echoed.ask)).ok();
+    }
 }
 
 impl Echoed {
@@ -74,6 +81,8 @@ struct Bench {
     server: Arc<Server>,
     release: Sender<()>,
     held: Receiver<()>,
+    /// The asks whose answers reached their caller, each with its route.
+    reached: Receiver<String>,
 }
 
 const CALLER: Caller = Caller {
@@ -85,15 +94,18 @@ impl Bench {
     fn of(limits: Limits) -> Bench {
         let (holding, held) = mpsc::channel();
         let (release, released) = mpsc::channel();
+        let (sender, reached) = mpsc::channel();
         let echo: Arc<dyn Handler> = Arc::new(Echo {
             holding,
             release: Mutex::new(released),
+            reached: sender,
         });
         let server = Server::of([echo], limits).unwrap_or_else(|e| panic!("{e}"));
         Bench {
             server: Arc::new(server),
             release,
             held,
+            reached,
         }
     }
 
@@ -136,11 +148,16 @@ impl Bench {
         (Client::of(client), logged)
     }
 
-    /// Waits for the handler to hold a request, then lets it go.
-    fn let_go(&self) {
+    /// Waits for the handler to hold a request.
+    fn holds(&self) {
         self.held
             .recv_timeout(Duration::from_secs(10))
             .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// Waits for the handler to hold a request, then lets it go.
+    fn let_go(&self) {
+        self.holds();
         self.release.send(()).unwrap_or_else(|e| panic!("{e}"));
     }
 }
@@ -280,15 +297,35 @@ fn a_request_its_handler_holds_holds_no_other_connection() {
     let bench = Bench::of(Limits::DAEMON);
     let mut waiting = bench.connected();
     waiting.ask(HOLD, "held");
-    bench
-        .held
-        .recv_timeout(Duration::from_secs(10))
-        .unwrap_or_else(|e| panic!("{e}"));
+    bench.holds();
     let mut other = bench.connected();
     other.ask(ECHO, "meanwhile");
     assert_eq!(other.reply(), Echoed::of("meanwhile"));
     bench.release.send(()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(waiting.reply(), Echoed::of("held"));
+}
+
+/// Breaks: tell the handler before the reply is written, or for one past its caller's deadline, and what a caller that
+/// hung up never read counts as read.
+#[test]
+fn a_handler_hears_of_each_answer_that_reached_its_waiting_caller_alone() {
+    let bench = Bench::of(Limits::DAEMON);
+    let mut hung_up = bench.connected();
+    hung_up.ask(HOLD, "hung up");
+    bench.holds();
+    // Only now: macOS sets no read timeout on a socket whose other end is closed, so the server would read no request.
+    drop(hung_up);
+    bench.release.send(()).unwrap_or_else(|e| panic!("{e}"));
+    let mut client = bench.connected();
+    client.ask_within(HOLD, "late", Duration::ZERO);
+    bench.let_go();
+    assert_eq!(client.reply(), Echoed::of("late"));
+    client.write(b"no request\n");
+    assert!(client.refused("no request"));
+    client.ask(ECHO, "read");
+    assert_eq!(client.reply(), Echoed::of("read"));
+    let first = bench.reached.recv_timeout(Duration::from_secs(10));
+    assert_eq!(first.as_deref(), Ok("test.echo read"));
 }
 
 /// Break: `Server::dispatch` times no answer; no line names the route its caller gave up on.
@@ -328,6 +365,7 @@ fn a_route_two_handlers_name_has_no_owner_and_refuses_the_server() {
         Arc::new(Echo {
             holding: mpsc::channel().0,
             release: Mutex::new(mpsc::channel().1),
+            reached: mpsc::channel().0,
         })
     };
     let refused = Server::of([echo(), echo()], Limits::DAEMON).err();
@@ -364,10 +402,7 @@ fn a_served_socket_names_each_caller_by_its_process_and_closes_a_connection_past
 
     let mut first = Client::of(UnixStream::connect(&path).unwrap_or_else(|e| panic!("{e}")));
     first.ask(HOLD, "held");
-    bench
-        .held
-        .recv_timeout(Duration::from_secs(10))
-        .unwrap_or_else(|e| panic!("{e}"));
+    bench.holds();
     let mut second = Client::of(UnixStream::connect(&path).unwrap_or_else(|e| panic!("{e}")));
     assert!(second.closed(), "a connection past the limit is closed unanswered");
 

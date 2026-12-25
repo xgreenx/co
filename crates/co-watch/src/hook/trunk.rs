@@ -6,8 +6,8 @@
 //! that; one that was cancelled or skipped says nothing. What was told is read from the watcher's log, so a restart
 //! tells nothing twice.
 
-use crate::hook::logged::Logged;
-use crate::hook::notices::{Linked, Present, Untold};
+use crate::hook::linked::{Linked, Present};
+use crate::hook::logged::{Logged, Untold};
 use crate::hook::reach::Reach;
 use crate::listed::FirstFew;
 use crate::runwatch::{Failure, JobLog};

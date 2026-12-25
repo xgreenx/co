@@ -1,0 +1,1 @@
+- The daemon asks GitHub for a pull request's base, and whether a branch holds a commit, only once an event may have changed it, or after an hour. It asked every minute.

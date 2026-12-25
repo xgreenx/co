@@ -42,6 +42,10 @@ impl AppSignIn for Signs {
     fn token(&self, repo: &Repo) -> Result<String, AppError> {
         self.0.token(&repo.to_string())
     }
+
+    fn unanswered(error: &AppError) -> bool {
+        matches!(error, AppError::Curl { .. } | AppError::Unreached { .. })
+    }
 }
 
 /// The company's doers, over the `gh` that whoever starts an act holds.

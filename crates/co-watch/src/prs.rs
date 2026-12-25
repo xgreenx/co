@@ -9,7 +9,7 @@ use crate::headchecks::{HeadChecks, PERIOD};
 use crate::hook::Kind;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Clock, PrState, PullRequestRef, Refusal, Sha, Whole as _};
-use co_github::{ByPr, Ci, GitHub, GitHubError, Outcome, Title};
+use co_github::{ByPr, Ci, GitHub, GitHubError, KeptCarry, News, Outcome, Title};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::buttons::KeptButtons;
@@ -161,6 +161,21 @@ impl Hears for KeptButtons {
     /// Has each button read again soon whose act is on the PR or the commit `event` names.
     fn hear(&self, event: &GitHubEvent) {
         KeptButtons::hear(self, &event.repo, event.number, event.head.as_ref());
+    }
+}
+
+impl Hears for KeptCarry {
+    fn hear(&self, event: &GitHubEvent) {
+        // A co command's own word does not show that a webhook tells of the repository.
+        if event.delivery.is_none() {
+            return;
+        }
+        let news = match (event.kind, event.number, &event.branch) {
+            (Kind::PullRequest, Some(number), _) => News::PullRequest(number, event.base.as_ref()),
+            (Kind::Push, _, Some(branch)) => News::Push(branch),
+            _ => News::Other,
+        };
+        KeptCarry::hear(self, &event.repo, news);
     }
 }
 

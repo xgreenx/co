@@ -1,0 +1,1 @@
+- The daemon names a member's next piece from what it holds in memory, so the end of a turn gets it in time on a loaded machine. A piece counts as named only once the member has the line.

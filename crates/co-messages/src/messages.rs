@@ -1,5 +1,6 @@
 //! Posts and deliveries between members, and what wakes a member's session.
 
+mod by_id;
 pub mod ended;
 pub mod inbox;
 mod lately;
