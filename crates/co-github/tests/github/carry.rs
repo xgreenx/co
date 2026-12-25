@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Decision, Globs, Home, SecondLook, Sha, Verdict, Whole as _};
+use co_core::{Decision, Globs, Home, Sha, Verdict, Whole as _};
 use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Read, Repo, TRUNK, Together};
 use co_fixtures::pr;
 use co_fixtures::tasks::{URL, commit_id, pull, subject};
