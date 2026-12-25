@@ -57,6 +57,7 @@ impl Page {
             reach,
             word: None,
             keeps: None,
+            wanted: None,
         };
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         let checked = draft.checked(&approvals, &*self.store()).expect("a decision");

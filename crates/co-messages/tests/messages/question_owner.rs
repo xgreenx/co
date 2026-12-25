@@ -301,6 +301,7 @@ impl Office {
                 reach: Some(reach),
                 word: None,
                 keeps: keeps.map(str::to_owned),
+                wanted: None,
             };
             let ledger = Ledger::of(write).expect("a ledger");
             let checked = draft.checked(&approvals, &*write)?;

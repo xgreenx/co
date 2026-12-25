@@ -511,7 +511,8 @@ impl Config {
                 refuse(format!("gate.{} of approvals.toml, for {repo}", gate.name), groups)?;
             }
         }
-        for pin in &self.approvals.merge.pins {
+        // A pin that requires no review is a group of nobody's to give.
+        for pin in self.approvals.merge.pins.iter().filter(|pin| !pin.requires.is_empty()) {
             refuse(
                 format!("gate.merge.pins of approvals.toml, for {}", pin.path),
                 slice::from_ref(&pin.requires),

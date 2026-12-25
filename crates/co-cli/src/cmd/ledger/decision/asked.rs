@@ -86,6 +86,17 @@ impl DecisionAdd {
                 "replaces",
                 Some(answer(self.replaces.map(|replaces| replaces.to_string()))),
             ),
+            (
+                "feature",
+                match (&self.feature, &self.features) {
+                    (None, Some(_)) => None,
+                    (feature, _) => Some(answer(feature.as_ref().map(ToString::to_string))),
+                },
+            ),
+            (
+                "features",
+                self.features.as_ref().map(|file| file.display().to_string()),
+            ),
         ];
         let mut call = "bin/co decision add".to_owned();
         for (name, value) in flags {

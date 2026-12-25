@@ -84,6 +84,38 @@ fn a_new_row_goes_under_the_last_one() {
     );
 }
 
+/// Break: take the last table whatever its columns are, read `files` apart from `files it owns`, or put the cells down
+/// in the order they are given.
+#[test]
+fn a_new_row_stands_under_its_headings_in_the_last_table_that_has_them() {
+    let cells = [("points", "3"), ("owner", "free | mine"), ("files", "src/")];
+    let text = "| task | owner | files it owns | with | points |\n|---|---|---|---|---|\n| A | ada | a/ | B | 1 |\n\n\
+                | task | owner |\n|---|---|\n| Old | ada |\n";
+    assert_eq!(
+        Plan::from(text).with_new_row("New", &cells),
+        text.replace("| 1 |\n", "| 1 |\n| New | free \\| mine | src/ |  | 3 |\n")
+    );
+    let added = "## Rows\n\n| task | points | owner | files |\n|---|---|---|---|\n| New | 3 | free \\| mine | src/ |\n";
+    assert_eq!(
+        Plan::from("# T\n").with_new_row("New", &cells),
+        format!("# T\n\n{added}")
+    );
+    assert_eq!(Plan::from("").with_new_row("New", &cells), added);
+}
+
+/// Break: answer the text as it was where no such cell stands, so a caller takes the write for done.
+#[test]
+fn a_cell_is_written_only_where_it_stands() {
+    let text = "| task | owner |\n|---|---|\n| A | ada |\n";
+    let plan = Plan::from(text);
+    assert_eq!(
+        plan.with_cell("| A | ada |", "owner", "bo"),
+        Some(text.replace("| ada |", "| bo |"))
+    );
+    assert_eq!(plan.with_cell("| A | ada |", "feature", "Talk"), None);
+    assert_eq!(plan.with_cell("| B | ada |", "owner", "bo"), None);
+}
+
 /// The one row of a plan whose owner cell is `owner` and files cell `files`.
 fn owned(owner: &str, files: &str) -> Row {
     let text = format!("| task | owner | files | state |\n|---|---|---|---|\n| A | {owner} | {files} | open |\n");

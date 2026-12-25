@@ -9,6 +9,7 @@ mod waits;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::iter;
 use std::sync::LazyLock;
 
 use co_core::{Beginning as _, Cell as _, DecisionId, pattern};
@@ -542,6 +543,21 @@ impl Plan {
         self.with_cells("state", &HashMap::from([(row.line.clone(), state.to_owned())]))
     }
 
+    /// The text with the cell under `heading` of the table line `line` reading `cell`; none where no table with that
+    /// column holds the line.
+    pub fn with_cell(&self, line: &str, heading: &str, cell: &str) -> Option<String> {
+        let line = line.trim();
+        let holds = |table: &Table| {
+            let has = table.header.iter().any(|name| name == heading);
+            has && table.body.iter().any(|(_, held)| held.trim() == line)
+        };
+        let written = HashMap::from([(line.to_owned(), cell.cell())]);
+        self.tables
+            .iter()
+            .any(holds)
+            .then(|| self.with_cells(heading, &written))
+    }
+
     /// The text with the cell under `heading` of each table row whose line is a key of `written` replaced by its value.
     fn with_cells(&self, heading: &str, written: &HashMap<String, String>) -> String {
         let mut lines: Vec<String> = self.text.split_inclusive('\n').map(str::to_owned).collect();
@@ -566,20 +582,24 @@ impl Plan {
     /// The text with `cells` as the last row of the first table under `heading`, whose columns are `header`; that
     /// table and its heading are added at the end where the plan has none. Every other line stays as written.
     pub fn with_row(&self, heading: &str, header: &[&str], cells: &[&str]) -> String {
-        let row = |cells: &[&str]| {
-            let cells: Vec<String> = cells.iter().map(|cell| cell.cell()).collect();
-            format!("| {} |\n", cells.join(" | "))
-        };
         let same = |table: &&Table| table.under.as_deref() == Some(heading) && table.header == header;
-        let Some(table) = self.tables.iter().find(same) else {
-            let rule = format!("|{}\n", "---|".repeat(header.len()));
-            return format!(
-                "{}\n\n{heading}\n\n{}{rule}{}",
-                self.text.trim_end(),
-                row(header),
-                row(cells)
-            );
-        };
+        match self.tables.iter().find(same) {
+            Some(table) => self.with_line_in(table, cells),
+            None => {
+                let rule = format!("|{}\n", "---|".repeat(header.len()));
+                let text = self.text.trim_end();
+                let gap = if text.is_empty() { "" } else { "\n\n" };
+                format!(
+                    "{text}{gap}{heading}\n\n{}{rule}{}",
+                    table_row(header),
+                    table_row(cells)
+                )
+            }
+        }
+    }
+
+    /// The text with `cells` as the last row of `table`, one of its tables.
+    fn with_line_in(&self, table: &Table, cells: &[&str]) -> String {
         let last = table.body.last().map_or(table.rule, |(at, _)| *at);
         let mut text = String::new();
         for (at, line) in self.text.split_inclusive('\n').enumerate() {
@@ -588,29 +608,30 @@ impl Plan {
                 if !line.ends_with('\n') {
                     text.push('\n');
                 }
-                text += &row(cells);
+                text += &table_row(cells);
             }
         }
         text
     }
 
-    /// A line for a new row of its last table with an `owner` column, named `label` and free for `role`; its lead fills in
-    /// each `…`. None where the plan has no such table.
-    pub fn row_to_fill(&self, label: &str, role: &str) -> Option<String> {
-        let owned = |table: &&Table| table.header.iter().any(|name| name == "owner");
-        let table = self.tables.iter().rfind(owned)?;
-        let cells = table
-            .header
-            .iter()
-            .enumerate()
-            .map(|(at, name)| match (at, name.as_str()) {
-                (0, _) => label.cell(),
-                (_, "owner") => format!("free ({role})"),
-                (_, "state") => typed::OPEN.to_owned(),
-                (_, NEEDS) => typed::NOTHING.to_owned(),
-                _ => "…".to_owned(),
-            });
-        Some(format!("| {} |", cells.collect::<Vec<_>>().join(" | ")))
+    /// The text with a row more, `cells` by the headings they stand under and `label` in its first column: the last of
+    /// the last table that has a column for each of them, or of one added at the end. A column that `cells` leaves out
+    /// is empty.
+    pub fn with_new_row(&self, label: &str, cells: &[(&str, &str)]) -> String {
+        let heads = |name: &str, held: &str| name == held || [name, held].iter().all(|name| FILES.contains(name));
+        let has = |table: &&Table| {
+            let mut names = cells.iter().map(|(name, _)| *name);
+            names.all(|name| table.header.iter().any(|held| heads(name, held)))
+        };
+        let Some(table) = self.tables.iter().rfind(has) else {
+            let header: Vec<&str> = iter::once("task").chain(cells.iter().map(|(name, _)| *name)).collect();
+            let row: Vec<&str> = iter::once(label).chain(cells.iter().map(|(_, cell)| *cell)).collect();
+            return self.with_row("## Rows", &header, &row);
+        };
+        let given = |held: &str| cells.iter().find(|(name, _)| heads(name, held));
+        let rest = table.header.iter().skip(1);
+        let rest = rest.map(|held| given(held).map_or("", |(_, cell)| *cell));
+        self.with_line_in(table, &iter::once(label).chain(rest).collect::<Vec<_>>())
     }
 
     /// The text with the first table row whose line, as [`Row::line`] holds it, is `line` replaced by `with`.
@@ -810,6 +831,12 @@ impl<'r> FromIterator<&'r str> for Counts<'r> {
         }
         Counts(counts)
     }
+}
+
+/// `cells` as a line of a table, each on one line and its pipes escaped.
+fn table_row(cells: &[&str]) -> String {
+    let cells: Vec<String> = cells.iter().map(|cell| cell.cell()).collect();
+    format!("| {} |\n", cells.join(" | "))
 }
 
 /// `line` with its cell at `column` reading `cell`; none where it has no such cell.

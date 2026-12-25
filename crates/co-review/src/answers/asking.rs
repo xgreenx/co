@@ -24,6 +24,7 @@ use crate::scope::InScope;
 use crate::sets::Questions;
 use crate::verdict::Judgment;
 
+mod pick;
 mod reviewing;
 
 /// A pull request at the head its change is asked about, on the task that links it.
