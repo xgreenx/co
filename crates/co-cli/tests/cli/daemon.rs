@@ -1974,7 +1974,8 @@ fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation() -> Result<(
 }
 
 /// A member ends a row: its turn's end asks once for its note, and once that stands the mod clears the conversation. A
-/// message sent in that moment is no turn's of the old conversation: the empty one gets it. Under a stop nothing is cleared,
+/// message sent in that moment is no turn's of the old conversation: the empty one gets it, and hears of the one that was
+/// read there after the note. Under a stop nothing is cleared,
 /// and neither is a conversation whose start nobody wrote down.
 /// Break: hand the message to the old conversation; or clear before the note stands, under a stop, or a conversation
 /// unknown to `co`.
@@ -2014,6 +2015,13 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
 
     fs::create_dir_all(note.0.parent().ok_or("the member's folder")?)?;
     fs::write(&note.0, "Go on with the row Till.\n")?;
+    let file = lab.home.path().join("notice.md");
+    fs::write(&file, "main moved\n")?;
+    let file = file.to_str().ok_or("a path in UTF-8")?;
+    let known = lab
+        .run_as("local_dev", &["msg", "send", "dev-2", "--notice", "--body-file", file])
+        .sent();
+    assert!(lab.run(&["msg", "inbox"]).out.contains("main moved"));
     lab.send("Review PR 9?");
     assert_eq!(stop(false), "", "the message is no turn's of the old conversation");
     lab.staff(Change::Held {
@@ -2035,7 +2043,11 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
     })?;
     let clears = lab.prompted(LAST);
     assert_eq!((clears.ids.as_slice(), clears.wait_s), (&[][..], 0));
-    assert!(clears.clear.is_some_and(|first| first.contains(&named)));
+    let first = clears.clear.ok_or("it clears")?;
+    assert!(
+        first.contains(&named) && first.contains(&format!("nothing of {known},")),
+        "{first}"
+    );
 
     assert_eq!(lab.prompted(NEXT).clear, None, "nobody wrote down that it began");
     let start = format!(r#"{{"session_id": "{NEXT}", "hook_event_name": "SessionStart", "source": "clear"}}"#);

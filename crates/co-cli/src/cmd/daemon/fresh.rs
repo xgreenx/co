@@ -6,6 +6,7 @@ use std::sync::Arc;
 use co_core::Refusal;
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_messages::answer::Identify;
+use co_messages::messages::room::Room;
 use co_review::fresh::{Due, FreshAsk, FreshRoute};
 use co_store::roster::{Began, Change, Roster};
 use co_store::store::Store;
@@ -17,6 +18,8 @@ use super::pressing::LiveLooks;
 pub struct Freshness {
     /// The company over the daemon's mailroom.
     pub looks: LiveLooks,
+    /// The daemon's mailroom.
+    pub room: Arc<Room>,
     /// The tasks and the staff log.
     pub store: Arc<Store>,
     /// Which member asks.
@@ -61,7 +64,15 @@ impl Freshness {
             }
             return Ok(None);
         }
-        Ok(company.due_fresh(&roster, &self.work)?.remove(session))
+        let mut due = company.due_fresh(&roster, &self.work)?.remove(session);
+        if let Some(due) = &mut due
+            && let Some(written) = due.note.written()
+        {
+            due.read = self
+                .room
+                .read(|mailroom| mailroom.inbox(session).read_since(written.into()));
+        }
+        Ok(due)
     }
 }
 

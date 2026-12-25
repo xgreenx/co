@@ -602,6 +602,7 @@ impl<'d> Routes<'d> {
         };
         let freshness = Freshness {
             looks: self.daemon.looks(&self.room, &self.github),
+            room: self.room.clone(),
             store: Arc::clone(&self.daemon.store),
             identify: identify.clone(),
             work: self.daemon.home.work(),

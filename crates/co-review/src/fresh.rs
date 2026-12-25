@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use co_core::daemon::Route;
 use co_core::{At, Body, Event, ForWhom, MANAGER, TEAM_LEAD};
+use co_messages::messages::record::MessageId;
 use co_store::raised::TellsQuestions;
 use co_store::roster::Roster;
 use co_store::store::{ReadStore, StoreError};
@@ -64,10 +64,15 @@ impl HandOver {
         HandOver(work.join(member).join(NOTE))
     }
 
+    /// When it was written; none where it says nothing.
+    pub fn written(&self) -> Option<Timestamp> {
+        let note = fs::metadata(&self.0).ok().filter(|note| note.len() > 0)?;
+        Timestamp::try_from(note.modified().ok()?).ok()
+    }
+
     /// Whether it says something and was written after `at`.
     pub fn written_since(&self, at: At) -> bool {
-        let written = fs::metadata(&self.0).and_then(|note| Ok((note.len(), note.modified()?)));
-        written.is_ok_and(|(size, written)| size > 0 && written > SystemTime::from(Timestamp::from(at)))
+        self.written().is_some_and(|written| written > at.into())
     }
 }
 
@@ -80,6 +85,8 @@ pub struct Due {
     pub wrote: At,
     /// Its note.
     pub note: HandOver,
+    /// The messages it read since it wrote that: the note says nothing of them.
+    pub read: Vec<MessageId>,
 }
 
 impl Due {
@@ -99,12 +106,25 @@ impl Due {
         )
     }
 
+    /// What it says of the messages that its note does not know.
+    fn missed(&self) -> String {
+        if self.read.is_empty() {
+            return String::new();
+        }
+        let read: Vec<String> = self.read.iter().map(MessageId::to_string).collect();
+        format!(
+            " It says nothing of {}, which you read after you wrote it: `co msg show <id>` prints each.",
+            read.join(", ")
+        )
+    }
+
     /// What the empty conversation reads first.
     pub fn begins(&self) -> String {
         let (ended, note) = (&self.ended, self.note.0.display());
         format!(
             "This conversation is new: you ended {ended} in the last one, whose memory is gone. Read {note} first, \
-             which you wrote for yourself there, and go on from it."
+             which you wrote for yourself there, and go on from it.{}",
+            self.missed()
         )
     }
 }
@@ -223,7 +243,13 @@ impl FreshStart<'_> {
                 take.is_some_and(|take| take.at > running.since)
             });
             let note = HandOver::of(work, &member.name);
-            (!writes).then_some((session, Due { ended, wrote, note }))
+            let due = Due {
+                ended,
+                wrote,
+                note,
+                read: Vec::new(),
+            };
+            (!writes).then_some((session, due))
         });
         Ok(due.collect())
     }
