@@ -1074,7 +1074,7 @@ fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
 fn a_turn_s_end_names_once_a_question_to_a_manager_that_holds_nobody() {
     let lab = Lab::open();
     let serving = lab.serving_by_home();
-    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false, "transcript_path": "/nowhere.jsonl"}"#;
+    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
     let says = || {
         let ran = lab.run_fed(stop, &["hook", "stop"]);
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
