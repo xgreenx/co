@@ -79,7 +79,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let roster = self.staff()?;
         let now = store.now();
         let board = self.board(&roster, now)?;
-        let on_offer = board.on_offer(member, now);
+        let on_offer = board.on_offer(member, (&first.task, first.row.id()), now);
         let free = board.free(member, &limits, None).into_iter();
         let free = free.filter(|free| free.task == first.task && !on_offer.contains(&free.id()));
         let group = Group {

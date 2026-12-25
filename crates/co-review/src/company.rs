@@ -686,7 +686,7 @@ impl Company<'_> {
                     )));
                 }
                 let open = plan.open_rows();
-                let on_offer = board.on_offer(member, now);
+                let on_offer = board.on_offer(member, (&task.id, row.id()), now);
                 let free = FreeRow::among(member, &open, &task, limits, None).filter(|row| {
                     waits.state(&task.id, row).ready()
                         && plan.named(&[row.id()]).len() == 1

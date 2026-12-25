@@ -1,6 +1,6 @@
 //! The piece of work a member starts next, named to it once: a row of its own that nothing holds, else a free one.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use co_core::daemon::Route;
@@ -131,12 +131,19 @@ impl Named<'_> {
 }
 
 impl Board<'_> {
-    /// The rows that another member than `member` heard of a moment before `now`, each after its task: they are its to
-    /// take first.
-    pub(crate) fn on_offer(&self, member: &Member, now: Timestamp) -> BTreeSet<(String, String)> {
-        let lately = self.named(now.checked_sub(OFFERED).unwrap_or(Timestamp::MIN));
-        let others = lately.iter().filter(|one| one.member != member.session);
-        others.map(|one| (one.task.to_owned(), one.row.to_owned())).collect()
+    /// The rows, each after its task, that do not join `first` when `member` takes it at `now`: somebody else was the last
+    /// to hear of them, a moment ago. Those that the last one to hear of `first` heard of too go with it.
+    pub(crate) fn on_offer(&self, member: &Member, first: (&str, &str), now: Timestamp) -> BTreeSet<(String, String)> {
+        let lately = now.checked_sub(OFFERED).unwrap_or(Timestamp::MIN);
+        let named = self.named(lately);
+        let last: BTreeMap<(&str, &str), &str> = named.iter().map(|one| ((one.task, one.row), one.member)).collect();
+        let with = last.get(&first).copied();
+        let others = last
+            .iter()
+            .filter(|(_, hearer)| **hearer != member.session && Some(**hearer) != with);
+        others
+            .map(|((task, row), _)| ((*task).to_owned(), (*row).to_owned()))
+            .collect()
     }
 
     /// The pieces named since `from`, oldest first.
