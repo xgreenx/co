@@ -5,18 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::{Arg, Command};
+use co_core::Realpath as _;
 
-/// The texts below a checkout that tell a member which command to run: role texts, briefs, cards and the flow. A file
-/// or folder that a company lacks is passed over.
-const TEXTS: [&str; 7] = [
-    "MANAGER.md",
-    "agents",
-    "build/roles",
-    "build/templates",
-    "build/briefs",
-    "docs/flow.md",
-    "docs/flow-steps.md",
-];
 /// The text of a skill, in each skill's folder.
 const SKILL: &str = "SKILL.md";
 /// The words a command may stand behind at the start of a shell's command, besides none.
@@ -26,10 +16,11 @@ const BEFORE: [&str; 11] = ["&&", "||", "|", ";", "(", "$(", "!", "then", "do", 
 pub(crate) struct Texts(Vec<(String, PathBuf)>);
 
 impl Texts {
-    /// The checkout `root`'s texts and each skill's below `skills`, in order of their paths.
-    pub(crate) fn of(root: &Path, skills: &Path) -> Texts {
+    /// The markdown at each of `places` below the checkout `root`, a file or a folder walked whole, in their order; a
+    /// place that is not there, or leads out of the checkout, is passed over: [`Texts::missing`] names it.
+    pub(crate) fn of(root: &Path, places: &[String]) -> Texts {
         let mut texts = Vec::new();
-        for place in TEXTS {
+        for place in places.iter().filter(|place| Texts::within(root, place)) {
             let mut files = Vec::new();
             Texts::markdown(&root.join(place), &mut files);
             texts.extend(
@@ -38,16 +29,40 @@ impl Texts {
                     .map(|file| (Texts::relative(&file, root, place), file)),
             );
         }
-        let mut folders: Vec<PathBuf> = fs::read_dir(skills)
+        Texts(texts)
+    }
+
+    /// Each of `places` that is not below the checkout `root`.
+    pub(crate) fn missing<'p>(root: &Path, places: &'p [String]) -> Vec<&'p str> {
+        places
+            .iter()
+            .filter(|place| !Texts::within(root, place))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// The text of each skill below `skills`, in order of their folders.
+    pub(crate) fn skills(skills: &Path) -> Texts {
+        let mut files: Vec<PathBuf> = fs::read_dir(skills)
             .into_iter()
             .flatten()
             .flatten()
             .map(|entry| entry.path().join(SKILL))
             .filter(|file| file.is_file())
             .collect();
-        folders.sort();
-        texts.extend(folders.into_iter().map(|file| (file.display().to_string(), file)));
-        Texts(texts)
+        files.sort();
+        Texts(
+            files
+                .into_iter()
+                .map(|file| (file.display().to_string(), file))
+                .collect(),
+        )
+    }
+
+    /// Whether `place` is there below `root`, through no link that leads out of it.
+    fn within(root: &Path, place: &str) -> bool {
+        let path = root.join(place).realpath();
+        path.exists() && path.starts_with(root.realpath())
     }
 
     /// Each command or option that a text names and `cli` lacks.
