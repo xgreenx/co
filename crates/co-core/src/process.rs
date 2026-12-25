@@ -152,20 +152,6 @@ impl Proc {
             })
     }
 
-    /// Whether the first of `chain`, a process and its ancestors, was started by its own executable run as `command`.
-    pub fn started_by(chain: &[Proc], command: &[&str]) -> bool {
-        let [own, parent, ..] = chain else { return false };
-        !own.exe.is_empty()
-            && parent.exe == own.exe
-            && parent
-                .argv
-                .iter()
-                .skip(1)
-                .map(String::as_str)
-                .take(command.len())
-                .eq(command.iter().copied())
-    }
-
     /// Whether the executable the kernel names is Claude Code as installed, or node running the npm package.
     pub fn is_claude(&self) -> bool {
         CLAUDE_EXE.is_match(&self.exe)

@@ -202,7 +202,21 @@ impl GhAppArgs {
 }
 
 /// The program of `co` that opens a pull request itself, which has no author to ask.
-const PROGRAM: [&str; 2] = ["page", "live"];
+pub const OPENS: CoCommand = CoCommand(&["page", "live"]);
+
+/// A command of `co`, by its words.
+#[derive(Clone, Copy, Debug)]
+pub struct CoCommand(pub &'static [&'static str]);
+
+impl CoCommand {
+    /// Whether it started the first of `chain`, a process and its ancestors: its parent is this command, run by the same
+    /// executable. The kernel names both, so no argument or variable of a call says it.
+    pub fn started(self, chain: &[Proc]) -> bool {
+        let [own, parent, ..] = chain else { return false };
+        let words = parent.argv.iter().skip(1).map(String::as_str).take(self.0.len());
+        !own.exe.is_empty() && parent.exe == own.exe && words.eq(self.0.iter().copied())
+    }
+}
 
 /// A call of the real gh.
 struct RealGh<'a> {
@@ -275,10 +289,10 @@ impl RealGh<'_> {
     }
 
     /// Why a call that opens a pull request to its reviewers does not run: its author has questions to answer first. A
-    /// person's call, that of [`PROGRAM`] and one in a repository where the caller has no open task run; so does one for
+    /// person's call, that of [`OPENS`] and one in a repository where the caller has no open task run; so does one for
     /// which the questions do not read, which standard error says.
     fn stays_draft(&self, opening: &Opening) -> Option<String> {
-        if self.company.session().is_err() || Proc::started_by(&Pid::own().ancestors(), &PROGRAM) {
+        if self.company.session().is_err() || OPENS.started(&Pid::own().ancestors()) {
             return None;
         }
         self.unasked(opening).unwrap_or_else(|why| {

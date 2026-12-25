@@ -3,10 +3,11 @@
 //! `co shims`, the SessionStart line that puts a checkout's bin/shims first on PATH.
 
 use co_cli::cmd::env_file::EnvFile;
+use co_cli::cmd::shims::OPENS;
 use co_command::git::GitSettings;
 use co_command::shim::{MOST_NESTED, NESTED};
 use co_core::company::CHECKOUT;
-use co_core::{Build, Home};
+use co_core::{Build, Home, Pid as ProcessId, Proc};
 use co_fixtures::Program;
 use co_fixtures::tasks::TaskFolder;
 use rustix::process::{Pid, Signal, kill_process};
@@ -466,4 +467,29 @@ fn a_checkout_without_shims_leaves_path_and_says_what_belongs_there() -> Result<
     );
     assert!(!env_file.exists());
     Ok(())
+}
+
+/// Breaks: go by the words alone, which any program can have, or by the program alone; or look past the parent.
+#[test]
+fn a_program_of_co_is_told_by_the_process_above() {
+    let of = |pid: i32, exe: &str, argv: &[&str]| Proc {
+        pid: ProcessId(pid),
+        ppid: ProcessId(pid - 1),
+        exe: exe.to_owned(),
+        argv: argv.iter().map(|&word| word.to_owned()).collect(),
+        env: None,
+        since: 0,
+    };
+    let own = || of(9, "/opt/co", &["co", "gh-app", "gh", "pr", "create"]);
+    let live = |exe: &str| of(8, exe, &["co", "page", "live"]);
+    assert!(OPENS.started(&[own(), live("/opt/co")]));
+    for other in [
+        vec![own()],
+        vec![own(), live("/bin/sh")],
+        vec![own(), of(8, "/opt/co", &["co", "page"])],
+        vec![own(), of(8, "/bin/sh", &["sh"]), live("/opt/co")],
+        vec![of(9, "", &["co"]), live("")],
+    ] {
+        assert!(!OPENS.started(&other), "{other:?}");
+    }
 }

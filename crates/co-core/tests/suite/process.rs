@@ -384,29 +384,3 @@ fn a_command_s_debug_text_shows_nothing_of_its_input() {
         assert!(!shown.contains(hidden), "{shown}");
     }
 }
-
-/// Breaks: go by the words alone, which any program can have, or by the program alone; or look past the parent.
-#[test]
-fn a_program_is_told_by_the_process_that_started_it() {
-    let of = |pid: i32, exe: &str, argv: &[&str]| Proc {
-        pid: Pid(pid),
-        ppid: Pid(pid - 1),
-        exe: exe.to_owned(),
-        argv: argv.iter().map(|word| (*word).to_owned()).collect(),
-        env: None,
-        since: 0,
-    };
-    let own = || of(9, "/opt/co", &["co", "gh-app", "gh", "pr", "create"]);
-    let live = |exe: &str| of(8, exe, &["co", "page", "live"]);
-    let by = |chain: &[Proc]| Proc::started_by(chain, &["page", "live"]);
-    assert!(by(&[own(), live("/opt/co")]));
-    for other in [
-        vec![own()],
-        vec![own(), live("/bin/sh")],
-        vec![own(), of(8, "/opt/co", &["co", "page"])],
-        vec![own(), of(8, "/bin/sh", &["sh"]), live("/opt/co")],
-        vec![of(9, "", &["co"]), live("")],
-    ] {
-        assert!(!by(&other), "{other:?}");
-    }
-}
