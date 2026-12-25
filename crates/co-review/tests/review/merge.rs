@@ -1479,18 +1479,21 @@ fn nothing_merges_while_the_owners_stop_of_all_work_stands() -> Outcome {
 }
 
 /// Break: check the store only as the PRs are read, and changes recorded while the first of several merges is missed;
-/// pass a reviewer's changes for a merger that read any.
+/// pass a reviewer's changes for a merger that read any; or stop at changes given beside the seats.
 #[test]
 fn changes_recorded_while_one_merges_stop_the_next() -> Outcome {
     let looked = Some(LATER.parse()?);
-    for (role, read) in [
-        ("developer", None),
-        ("developer", looked),
-        ("developer", Some(FAR_AHEAD.parse()?)),
-        ("manager", looked),
-        ("team-lead", looked),
+    let limit = Some("takes no reviews (a word)".to_owned());
+    for (role, read, beside) in [
+        ("developer", None, None),
+        ("developer", looked, None),
+        ("developer", Some(FAR_AHEAD.parse()?), None),
+        ("manager", looked, None),
+        ("team-lead", looked, None),
+        ("developer", None, limit),
     ] {
         let desk = Desk::open()?.approved(URL)?.later();
+        let stops = beside.is_none();
         let github = github();
         let request = MergeRequest {
             pr: URL.parse()?,
@@ -1506,13 +1509,19 @@ fn changes_recorded_while_one_merges_stop_the_next() -> Outcome {
         assert!(attempts.next().ok_or("the first")?.merged.is_ok());
         let changes = Verdict {
             sha: Some(commit_id(HEAD)),
+            beside,
             ..verdict_of(role, Decision::Changes)
         };
         desk.write_as(role, changes)?;
         let second = attempts.next().ok_or("the second")?.merged;
         let refused = second.err().map(|why| why.to_string());
         let says = |why: &String| why.contains("while the merges ran");
-        assert!(refused.as_ref().is_some_and(says), "{role} {read:?}: {refused:?}");
+        assert_eq!(
+            refused.as_ref().is_some_and(says),
+            stops,
+            "{role} {read:?}: {refused:?}"
+        );
+        assert_eq!(refused.is_some(), stops, "{role} {read:?}: {refused:?}");
     }
     Ok(())
 }

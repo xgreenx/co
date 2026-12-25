@@ -120,6 +120,23 @@ fn each_reviewers_last_verdict_names_the_head_it_judged() -> Outcome {
     Ok(())
 }
 
+/// Break: keep one last verdict a member, and the approve that fills the place is not shown; or leave out the mark.
+#[test]
+fn a_verdict_beside_the_seats_is_shown_next_to_the_one_that_counts() -> Outcome {
+    let desk = Desk::open()?;
+    desk.write_as("peer", verdict_of("developer", Decision::Approve))?;
+    let changes = Verdict {
+        beside: Some("takes no reviews (a word)".to_owned()),
+        ..verdict_of("developer", Decision::Changes)
+    };
+    desk.write_as("peer", changes)?;
+    let printed = Answers::passing().state(&desk, URL)?;
+    let verdicts = "\n- developer dry-peer: approve at this head\n\
+                    - developer dry-peer: changes at this head, beside the seats\n";
+    assert!(printed.contains(verdicts), "{printed}");
+    Ok(())
+}
+
 /// Break: count `Unknown` as mergeable, as every status that blocks nothing is, and it prints `yes`.
 #[test]
 fn a_pr_that_does_not_merge_now_says_why() -> Outcome {
