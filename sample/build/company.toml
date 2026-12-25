@@ -14,6 +14,8 @@ public = []
 # What co calls you, and your GitHub login.
 name = "Owner"
 login = "your-login"
+# The address your commits carry in the clones of `public`: GitHub's `<id>+<login>@users.noreply.github.com`.
+email = "your-login@users.noreply.github.com"
 
 # The members' own GitHub App. Without one, any name stands here.
 [app]
