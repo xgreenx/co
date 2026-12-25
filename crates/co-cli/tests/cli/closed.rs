@@ -1824,7 +1824,8 @@ fn a_search_from_above_a_folder_closed_by_name_is_stopped_whatever_files_it_name
     Ok(())
 }
 
-/// Breaks: read no loop's words, or read a loop over a variable before its value is in place, and the first lines run;
+/// Breaks: read no loop's words, read a loop over a variable before its value is in place, or read loops only once the
+/// variables are in place, and the first lines run;
 /// read them where a command prints them, or give a name the words of another loop, and one of the others is refused.
 #[test]
 fn the_words_of_a_loop_are_read_as_folders() -> Outcome {
@@ -1847,6 +1848,9 @@ fn the_words_of_a_loop_are_read_as_folders() -> Outcome {
         "echo '\"' \"'\"; for d in area 'b c'; do grep -r key ~/work/$d; done",
         "L=\"zone tool\"; for d in $L; do grep -r key ~/work/$d; done",
         "L=\"zone tool\"; for d in ${=L}; do grep -r key ~/work/$d; done",
+        "d=x; for d in zone tool; do grep -r key ~/work/$d; done",
+        "for d in area; do ls $d; done; d=area; for d in zone tool; do grep -r key ~/work/$d; done",
+        "bash <<'E'\nfor d in zone tool; do grep -r key ~/work/$d; done\nE",
         "cd ~/work/tool; grep -r key",
         "cd ~/work/tool && rg --hidden key",
     ] {
