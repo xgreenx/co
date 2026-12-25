@@ -29,7 +29,9 @@ use co_messages::envelope::{
     Envelope, Kind, Message, MessageId, Outgoing, ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute,
     StandsRoute,
 };
+use co_messages::files::Picked;
 use co_messages::messages::record::Wake;
+use co_messages::msg::answer_files::NoteFilesRoute;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
@@ -101,6 +103,7 @@ enum Written {
     Shown(MessageId),
     Read(Vec<MessageId>),
     Tasks(Vec<TaskId>),
+    Files(Vec<Picked>),
 }
 
 impl Post {
@@ -246,6 +249,12 @@ impl Case {
                 (DecisionsRoute::NAME, Some(Written::Decisions(DecisionsAsk::New)), _) => {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
+                }
+                (NoteFilesRoute::NAME, Some(Written::Files(files)), _) => {
+                    match files.iter().any(|file| file.name.to_string() == "hidden.txt") {
+                        true => Answer::refused("the page may not show hidden.txt"),
+                        false => Answer::of(&()),
+                    }
                 }
                 (AnswerRoomRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").roomy),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
@@ -411,13 +420,15 @@ impl Case {
 }
 
 /// Breaks: store a note's file without asking for room, and refused notes fill the disk; or take it from anywhere, and a
-/// credential goes out; or read no text, and one inside a file does.
+/// credential goes out; or leave the daemon's judge out, and the page gets what it may not show.
 #[test]
 fn a_note_s_file_comes_from_the_member_s_folder_and_needs_room() {
     let case = Case::new();
     let post = case.daemon();
     case.hire("dev-9", "developer");
-    case.plan("| task | owner | state |\n|---|---|---|\n| A. the oven | dev-9 | open |\n");
+    case.plan("| task | owner | state |\n|---|---|---|\n| A. the oven | free (developer) | open |\n");
+    let took = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(took.code, Some(0), "{}", took.err);
     let own = Home::at(case.home.path()).work().join("dev-9");
     fs::create_dir_all(&own).expect("its folder");
     let picture = own.join("oven.png");
@@ -437,13 +448,13 @@ fn a_note_s_file_comes_from_the_member_s_folder_and_needs_room() {
     let outside = tell(&elsewhere);
     assert!(outside.err.contains("a file goes out from there"), "{}", outside.err);
     let notes = || case.folder.store().load(&case.task).expect("the task").notes().count();
-    let keys = own.join("keys.txt");
-    fs::write(&keys, format!("AKIA{}\n", "B".repeat(16))).expect("a text");
-    let secret = tell(&keys.display().to_string());
+    let hidden = own.join("hidden.txt");
+    fs::write(&hidden, "what the page never shows").expect("a text");
+    let judged = tell(&hidden.display().to_string());
     assert!(
-        secret.err.contains("keys.txt holds what looks like a credential"),
+        judged.err.contains("the page may not show hidden.txt"),
         "{}",
-        secret.err
+        judged.err
     );
     assert_eq!(notes(), 0);
     let told = tell(&picture);

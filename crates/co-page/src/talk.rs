@@ -471,23 +471,27 @@ impl Judge<'_> {
     pub(crate) fn mail(&self, piece: &Piece<'_>) -> Option<What> {
         match piece {
             Piece::Answer { to, message } => self.answer(to, message),
-            Piece::Note { by, told } => self.note(by, told),
+            Piece::Note { by, told } => Some(self.note(by, told)),
             Piece::Question(item) => self.question(item),
             Piece::Merged(prs) => Some(What::Merged { prs: prs.clone() }),
             Piece::Word { .. } | Piece::Saying { .. } | Piece::Decided { .. } => None,
         }
     }
 
-    /// None where a file's name may not show either.
-    fn note(&self, by: &str, told: &Told) -> Option<What> {
-        for file in &told.files {
-            self.passage(&file.name.to_string(), &[], self.repos)?;
-        }
-        Some(What::Note {
+    fn note(&self, by: &str, told: &Told) -> What {
+        let text = self.passage(&told.text, &[], self.repos);
+        What::Note {
             by: self.reader.member(by),
-            text: self.passage(&told.text, &[], self.repos),
-            files: told.files.clone(),
-        })
+            files: self.files(text.as_ref(), &told.files),
+            text,
+        }
+    }
+
+    /// Those of `files` whose names the page may show; none beside a text that is not shown.
+    fn files(&self, text: Option<&Passage>, files: &[Attached]) -> Vec<Attached> {
+        let shown = |file: &&Attached| self.passage(&file.name.to_string(), &[], self.repos).is_some();
+        let files = files.iter().filter(|_| text.is_some());
+        files.filter(shown).cloned().collect()
     }
 
     fn question(&self, item: &Awaited) -> Option<What> {
@@ -503,14 +507,11 @@ impl Judge<'_> {
     fn answer(&self, to: &Said, message: &Sent) -> Option<What> {
         self.word(to)?;
         let text = self.passage(&message.text, &[], self.repos);
-        let shown =
-            |file: &&Attached| text.is_some() && self.passage(&file.name.to_string(), &[], self.repos).is_some();
-        let files = message.files.iter().filter(shown).cloned().collect();
         Some(What::Answer {
             to: to.id,
             by: self.reader.member(&message.sender),
+            files: self.files(text.as_ref(), &message.files),
             text,
-            files,
         })
     }
 

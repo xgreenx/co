@@ -1,10 +1,14 @@
-//! The files that go with a member's answer to the owner: each is judged as the answer's words are, before it goes.
+//! The files that go with a member's answer or note to the owner: each is judged as an answer's words are, before it
+//! goes.
 
 use std::fs;
+use std::sync::Arc;
 
 use co_core::Refusal;
+use co_core::daemon::Route;
 use co_shown::Passage;
 
+use crate::answer::{Answer, Asking};
 use crate::files::{Attached, Described, FileKind, Files, MOST, Picked};
 use crate::messages::room::Room;
 use crate::msg::press::judged::Judges;
@@ -12,7 +16,32 @@ use crate::msg::press::judged::Judges;
 /// The most bytes of a text that is judged, which is read whole.
 const JUDGED: u64 = 1024 * 1024;
 
-/// Where an answer's files are kept, and what judges them.
+/// `note.files`: refuses a note's stored files where the page may not show one, as an answer's are refused.
+pub struct NoteFilesRoute;
+
+impl Route for NoteFilesRoute {
+    const NAME: &'static str = "note.files";
+    type Ask = Vec<Picked>;
+    type Answer = ();
+    const WRITES: bool = false;
+}
+
+/// The `note.files` answer.
+#[derive(Clone)]
+pub struct NoteFiles {
+    /// The files and their judge.
+    pub files: AnswerFiles,
+    /// The messages, whose buttons name repositories.
+    pub room: Arc<Room>,
+}
+
+impl Answer<NoteFilesRoute> for NoteFiles {
+    fn answer(&self, _: &Asking, picked: Vec<Picked>) -> Result<(), Refusal> {
+        self.files.attached(&picked, &self.room).map(drop)
+    }
+}
+
+/// Where the files are kept, and what judges them.
 #[derive(Clone)]
 pub struct AnswerFiles {
     /// The files.
@@ -29,7 +58,7 @@ impl AnswerFiles {
             return Ok(Vec::new());
         }
         if picked.len() > MOST {
-            return Err(Refusal::new(format!("an answer carries at most {MOST} files")));
+            return Err(Refusal::new(format!("at most {MOST} files go with one text")));
         }
         let (screen, repos) = self.judges.read(room)?;
         let unread = |error| Refusal::new(format!("the files do not read: {error}"));

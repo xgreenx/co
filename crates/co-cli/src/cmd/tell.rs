@@ -4,11 +4,13 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Args;
+use co_core::daemon::ask;
 use co_core::{Refusal, TaskId};
+use co_messages::files::Picked;
+use co_messages::msg::answer_files::NoteFilesRoute;
 use co_messages::queue::QueueCheck;
 
-use crate::cmd::msg::{BodyFile, Print as _};
-
+use crate::cmd::msg::{ANSWER, BodyFile, Print as _};
 use crate::{Checked, Command, Context};
 
 /// Tell the owner what happened in a task you work on: a step that ended, a result with its numbers, a choice made
@@ -40,7 +42,8 @@ impl Command for TellArgs {
             }
             let (daemon, outbox) = (company.daemon()?, company.outbox()?);
             let files = outbox.store_all(&self.files, daemon)?;
-            outbox.without_secrets(files, &company.config()?.approvals)
+            ask::<NoteFilesRoute>(daemon, &files.iter().cloned().map(Picked::from).collect(), ANSWER)?;
+            Ok(files)
         })?;
         let already = match again {
             true => "\nYou wrote here today already: put what belongs together into one note.",

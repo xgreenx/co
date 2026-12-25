@@ -22,7 +22,7 @@ use co_messages::envelope::{
 use co_messages::files::Files;
 use co_messages::members::{KeptBlockers, KeptStaff, Walk};
 use co_messages::messages::room::Room;
-use co_messages::msg::answer_files::AnswerFiles;
+use co_messages::msg::answer_files::{AnswerFiles, NoteFiles, NoteFilesRoute};
 use co_messages::msg::awaited::Following;
 use co_messages::msg::begun::Begun;
 use co_messages::msg::buttons::KeptButtons;
@@ -514,15 +514,20 @@ impl<'d> Routes<'d> {
             turn: Mutex::new(()),
         };
         let sending = self.sending();
+        let files = AnswerFiles {
+            files: Files::beside(&self.daemon.home.words_dir(&self.daemon.id)),
+            judges: Judges {
+                screens: self.screens.clone(),
+                works: self.staff.clone(),
+            },
+        };
+        let notes = NoteFiles {
+            files: files.clone(),
+            room: self.room.clone(),
+        };
         let resolving = Resolving {
             sending: sending.clone(),
-            files: AnswerFiles {
-                files: Files::beside(&self.daemon.home.words_dir(&self.daemon.id)),
-                judges: Judges {
-                    screens: self.screens.clone(),
-                    works: self.staff.clone(),
-                },
-            },
+            files,
         };
         let carried = Carried {
             room: self.room.clone(),
@@ -584,6 +589,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
             Arc::new(Served::<SendRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
+            Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<SelfMergeSwitchRoute, _>::of(sending.clone(), identify.clone())),

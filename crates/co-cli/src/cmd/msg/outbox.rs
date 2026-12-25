@@ -1,14 +1,13 @@
 //! The files a member sends the owner with an answer or a note: taken from the member's own work folder alone, and
 //! stored before the text names them.
 
-use std::fs;
 use std::io::{self, Read as _};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
+use co_core::Refusal;
 use co_core::daemon::{Daemon, ask};
-use co_core::{Approvals, Refusal};
-use co_messages::files::{Attached, FileKind, Files, LARGEST, MOST};
+use co_messages::files::{Attached, Files, LARGEST, MOST};
 use co_messages::word::AnswerRoomRoute;
 use co_sys::{Bytes, OpenedFile as _, PlainFile as _};
 use rustix::io::Errno;
@@ -36,29 +35,6 @@ impl Outbox {
             )),
         };
         paths.iter().map(store).collect()
-    }
-
-    /// `files`, unless one is a text that holds what looks like a credential. What a picture shows nobody reads here.
-    pub fn without_secrets(&self, files: Vec<Attached>, approvals: &Approvals) -> Result<Vec<Attached>, Refusal> {
-        for file in files.iter().filter(|file| file.kind == FileKind::Text) {
-            let unread = |error: io::Error| Refusal::new(format!("cannot read {}: {error}", file.name));
-            let text = match self.files.path(&file.sum).map_err(unread)? {
-                Some(path) => fs::read_to_string(path).map_err(unread)?,
-                None => {
-                    return Err(Refusal::new(format!(
-                        "{} is not stored any more: send it again",
-                        file.name
-                    )));
-                }
-            };
-            if approvals.split_secret(&text).is_some() {
-                let name = &file.name;
-                return Err(Refusal::new(format!(
-                    "{name} holds what looks like a credential, so nothing was sent"
-                )));
-            }
-        }
-        Ok(files)
     }
 
     /// Stores the file at `path`. What is checked is the file as opened: a path may lead elsewhere a moment later.
