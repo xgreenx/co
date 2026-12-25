@@ -156,8 +156,6 @@ struct Taken<'l> {
     session: Option<&'l str>,
     /// When it could not work.
     still: Still,
-    /// Whether it can't work now.
-    stopped: bool,
 }
 
 impl<'l> Taken<'l> {
@@ -166,15 +164,13 @@ impl<'l> Taken<'l> {
             return None;
         };
         let named = task.names.iter().find(|(_, name)| *name == by);
-        let own = look.members.get(by);
         Some(Taken {
             look,
             task,
             row,
             by,
             session: named.map(|(session, _)| session.as_str()),
-            still: look.still.and(own),
-            stopped: own.is_some_and(|own| own.end() == Some(look.now)),
+            still: look.still.and(look.members.get(by)),
         })
     }
 
@@ -370,12 +366,6 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
             asked.answered = Some(now);
         }
         let answered = asked.as_ref().and_then(|asked| asked.answered);
-        if taken.stopped {
-            return Ok(match asked {
-                Some(asked) if answered.is_none() => Found::Quiet(asked, None),
-                asked => Found::Worked(asked),
-            });
-        }
         let Some(seen) = taken
             .seen()
             .filter(|seen| taken.quiet(answered.map_or(*seen, |at| at.max(*seen))))

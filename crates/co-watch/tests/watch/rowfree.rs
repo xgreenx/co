@@ -628,7 +628,7 @@ fn a_hold_of_all_work_counts_for_no_row() {
     assert_eq!(case.told_at("2026-12-19T00:00:00Z"), [(PEER.to_owned(), asks(AT))]);
 }
 
-/// Break: judge a stopped member's row as anybody's.
+/// Break: count the time at a limit for the question's day.
 #[test]
 fn a_question_stands_while_its_member_cannot_answer() {
     let case = Case::new();
