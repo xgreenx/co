@@ -356,7 +356,7 @@ impl State {
     /// Each reviewer's last verdict, but for those given beside the seats.
     fn counted(&self) -> impl Iterator<Item = &LastVerdict> {
         let last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
-        last.filter(|verdict| !verdict.beside)
+        last
     }
 
     /// The points of the repo's people a merger answers or reads first: each written or edited since the last approval, and every
