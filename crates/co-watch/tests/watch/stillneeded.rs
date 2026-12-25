@@ -230,7 +230,8 @@ fn a_task_kept_back_goes_to_the_manager_and_never_on_the_list() {
     }
 }
 
-/// Breaks: put a fourth question on the list, or the task that rests longest last.
+/// Breaks: put a fourth question on the list, or the task that rests longest last; or leave the ask to a lead open who
+/// said that they can't say, until there is a place.
 #[test]
 fn the_owner_is_asked_about_three_tasks_at_a_time() {
     let mut case = Case::new();
@@ -242,12 +243,17 @@ fn the_owner_is_asked_about_three_tasks_at_a_time() {
     assert_eq!(case.told(130).len(), 4);
     assert_eq!(case.told(154), []);
     assert_eq!(case.asked(), ["T-0001", "T-0002", "T-0003"]);
+    assert_eq!(case.open(MANAGER), 1);
+    let unsure = Needed { because: None };
+    case.log("T-0004", unsure);
+    assert_eq!((case.told(154), case.open(MANAGER)), (vec![], 0));
     case.answers("no: its manager closes it");
     assert_eq!(case.told(155), []);
     assert_eq!(case.asked().last().map(String::as_str), Some("T-0004"));
 }
 
-/// Breaks: count the hours of a stop that held all of the task; or ask while one stands.
+/// Breaks: count the hours of a stop that held all of the task; ask while one stands; or let the lead's day
+/// run through one.
 #[test]
 fn the_hours_of_a_stop_are_no_quiet_ones() {
     let mut case = Case::new();
@@ -275,4 +281,10 @@ fn the_hours_of_a_stop_are_no_quiet_ones() {
     case.desk.roster(lift(400, "P-6"), "lift");
     assert_eq!(case.told(400), []);
     assert_eq!(case.told(401).len(), 1);
+
+    case.desk.roster(hold(402, "P-7", "T-0002/Bread").into(), "hold");
+    assert_eq!((case.told(450), case.open(LEAD)), (vec![], 1));
+    case.desk.roster(lift(450, "P-8"), "lift");
+    assert_eq!((case.told(472), case.asked()), (vec![], vec![]));
+    assert_eq!((case.told(473), case.asked().len()), (vec![], 1));
 }

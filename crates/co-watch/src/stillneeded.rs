@@ -491,7 +491,9 @@ impl<O: Owner> Duty for StillNeeded<O> {
             .map(|task| &task.id)
             .filter(|task| with_owner(task))
             .collect();
-        let (mut tells, mut doubted, mut due) = (Vec::new(), Vec::new(), BTreeSet::new());
+        let (mut tells, mut doubted) = (Vec::new(), Vec::new());
+        // The tasks whose lead's ask may stand, and those whose lead said that they can't say.
+        let (mut due, mut unsaid) = (BTreeSet::new(), BTreeSet::new());
         for (task, plan) in &plans {
             let kept = Kept {
                 task,
@@ -499,11 +501,23 @@ impl<O: Owner> Duty for StillNeeded<O> {
                 changed: Kept::changed(&self.store.root().join(&task.id))?,
                 listed: listed.contains(&task.id),
             };
-            let (Asking::Due { last, unsure }, Ok(plan_of)) = (kept.asking(&stops, now), task.id.parse()) else {
+            let (last, unsure) = match kept.asking(&stops, now) {
+                Asking::Due { last, unsure } => (last, unsure),
+                // Its lead's ask waits on with the task.
+                Asking::Spared(Spared::Stopped) => {
+                    due.insert(task.id.clone());
+                    continue;
+                }
+                Asking::Moving { .. } | Asking::Spared(_) => continue,
+            };
+            let Ok(plan_of) = task.id.parse() else {
                 continue;
             };
             due.insert(task.id.clone());
-            let late = |asked: &Asked| now.duration_since(asked.at) >= ANSWER;
+            if unsure {
+                unsaid.insert(task.id.clone());
+            }
+            let late = |asked: &Asked| stops.free(&task.id, asked.at, now) >= ANSWER;
             if unsure || told.asked.get(&task.id).is_some_and(late) {
                 doubted.push(Doubted {
                     kept,
@@ -522,7 +536,7 @@ impl<O: Owner> Duty for StillNeeded<O> {
         let over: Vec<String> = told
             .asked
             .keys()
-            .filter(|task| !due.contains(*task) || told.put.contains_key(*task))
+            .filter(|task| !due.contains(*task) || unsaid.contains(*task) || told.put.contains_key(*task))
             .cloned()
             .collect();
         for task in over {

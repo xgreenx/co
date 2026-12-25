@@ -1085,6 +1085,12 @@ impl Company<'_> {
     /// Records whether an open task is still needed: `because` says why, and none that whoever leads it can't say. Its
     /// team lead or its manager alone answers.
     pub fn needed(&mut self, task_id: &str, because: Option<String>) -> Result<Task, CompanyError> {
+        if let Some(because) = &because {
+            self.clean(because)?;
+            if because.trim().is_empty() {
+                return Err(Refusal::new("say why it is needed, or --unsure").into());
+            }
+        }
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id)?;

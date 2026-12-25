@@ -146,7 +146,8 @@ fn a_task_s_screen_says_whether_a_chat_hears_of_it() {
     }
 }
 
-/// Breaks: let any member answer; take it for a task that is closed; or drop the reason.
+/// Breaks: let any member answer; take it for a task that is closed; drop the reason; or take a blank one or
+/// one with a credential.
 #[test]
 fn a_lead_says_whether_a_task_is_still_needed() {
     let case = Case::new();
@@ -155,6 +156,11 @@ fn a_lead_says_whether_a_task_is_still_needed() {
     assert_eq!((other.code, other.out.as_str()), (Some(1), ""), "{}", other.err);
     assert!(other.err.contains("says whether"), "{}", other.err);
     assert_eq!(says("team-lead", &[]).code, Some(2));
+    let key = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
+    for (because, why) in [(" ", "say why"), (key.as_str(), "credential")] {
+        let refused = says("team-lead", &["--because", because]);
+        assert!(refused.code == Some(1) && refused.err.contains(why), "{}", refused.err);
+    }
 
     let unsure = says("team-lead", &["--unsure"]);
     assert_eq!((unsure.code, unsure.err.as_str()), (Some(0), ""), "{}", unsure.err);
