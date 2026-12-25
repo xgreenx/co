@@ -123,7 +123,7 @@ impl Asks {
             answer: false,
             reply: None,
             moved_from: None,
-            asks_back: false,
+            asks_back: sender == WATCHER,
             files: Vec::new(),
             follows: None,
             offer: false,
