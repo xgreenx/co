@@ -142,7 +142,6 @@ fn a_row_that_moved_keeps_its_steps_and_what_co_saw_of_it() {
     let seen = Seen::new();
     seen.links(pr!(9), "Menu");
     seen.settles(pr!(9), PrState::Merged);
-    seen.links(pr!(10), "Menu");
     let other = seen.folder.create("Till", &session("local_manager")).id;
     let from = format!("{}/Menu", seen.task).parse().expect("a row");
     let store = seen.folder.store();
@@ -173,15 +172,15 @@ fn a_row_that_moved_keeps_its_steps_and_what_co_saw_of_it() {
             .map(|step| if step.mark.is_some() { 'x' } else { '.' })
             .collect::<String>()
     };
-    assert_eq!(card(), "xxxx...");
+    assert_eq!(card(), "xxx....");
     let rows = RowSteps::of(store.reading().as_ref(), &other).expect("they read");
     let drawn = rows.of_row("Card").and_then(|steps| steps.numbered(1)?.mark.clone());
     assert_eq!(drawn.map(|mark| mark.session).as_deref(), Some("local_c"));
 
     for body in [
-        linked(pr!(10)),
+        linked(pr!(9)),
         PrRow {
-            url: pull(pr!(10)),
+            url: pull(pr!(9)),
             row: "Card".to_owned(),
             beside: Vec::new(),
         }
@@ -191,7 +190,7 @@ fn a_row_that_moved_keeps_its_steps_and_what_co_saw_of_it() {
             .append(&other, &session("local_a"), body, None)
             .expect("an event");
     }
-    assert_eq!(card(), "xxxx...");
+    assert_eq!(card(), "xxx....");
     let GivenSteps::List(anew) = "request: the page\nmerged: the page\nlive: a guest pays"
         .parse()
         .expect("a list")
