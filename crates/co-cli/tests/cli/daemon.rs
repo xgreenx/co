@@ -450,6 +450,9 @@ impl Lab {
             Command::new(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
                 .args(["--exact", OWN_HOME, "--nocapture"])
                 .env("HOME", self.home.path())
+                // The home holds no git settings, and the daemon commits what it writes to the store.
+                .envs([("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@t")])
+                .envs([("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@t")])
                 .env(SERVE_TASKS, self.store.root()),
         )
     }
