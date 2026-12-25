@@ -252,7 +252,7 @@ impl OwnersList for Desk {
                 link.parse()
                     .map_or_else(|_| Link::Run(link.parse().expect("a run")), Link::PullRequest)
             }),
-            unlike: Vec::new(),
+            unlike: self.listed(BOSS),
         };
         Desk::ask::<AddRoute, _>(self.sending.clone(), who, &add).map(|item| item.n)
     }
@@ -401,7 +401,7 @@ fn an_item_that_recommends_another_answer_is_logged_as_a_kind_of_its_own() {
                 ..whole()
             },
             button: None,
-            unlike: Vec::new(),
+            unlike: desk.listed(BOSS),
         };
         Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).expect("an item");
         let log = fs::read_to_string(desk.folder.path().join("messages").join(CURRENT)).expect("the log");
@@ -545,7 +545,7 @@ fn a_button_about_something_else_than_its_item_is_refused() {
             link: link.map(|link| Link::PullRequest(link.parse().expect("a PR"))),
             details: whole(),
             button,
-            unlike: Vec::new(),
+            unlike: desk.listed(BOSS),
         };
         Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).map(|item| item.n)
     };
