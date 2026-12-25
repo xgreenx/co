@@ -67,6 +67,9 @@ static REPO_ROUTE: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"repos/([\w.
 /// The host and API prefix of a full `gh api` URL.
 static API_PREFIX: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"^https?://[^/]+/(?:api/v3/)?").plain(false));
 
+/// The route a pull request is opened at, whatever names the repository.
+static PULLS_ROUTE: LazyLock<Regex> = pattern!(r"^(?:repos/[^/]+/[^/]+|repositories/[^/]+)/pulls/?(?:\?.*)?$");
+
 /// The routes that merge a pull request, or a branch without one, whatever names the repository.
 static MERGE_ROUTE: LazyLock<Regex> =
     pattern!(r"^(?:repos/([^/]+/[^/]+)|repositories/[^/]+)/(?:pulls/[^/]+/merge|merges)/?(?:\?.*)?$");
@@ -454,6 +457,12 @@ impl<'a> GhCall<'a> {
         let route = self.api_route().filter(|_| ApiArgs(self.after_command()).writes())?;
         let found = MERGE_ROUTE.captures(&route)?;
         Some(found.get(1).map_or("", |name| name.as_str()).to_owned())
+    }
+
+    /// Whether the call opens a pull request over `gh api repos/<owner>/<repo>/pulls`.
+    pub(crate) fn posts_pull(self) -> bool {
+        let route = self.api_route();
+        route.is_some_and(|route| PULLS_ROUTE.is_match(&route)) && ApiArgs(self.after_command()).writes()
     }
 
     /// Whether the call is a `gh api graphql`, which names no repository.

@@ -13,7 +13,7 @@ use co_command::git::{GitSettings, PublicClones};
 use co_command::push::PushSearch;
 use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim};
 use co_core::company::PUBLIC_REPOSITORIES;
-use co_core::{Acts, Build, Env, Home, Refusal};
+use co_core::{Acts, Build, Env, Home, Pid, Proc, Refusal};
 use co_github::GitHub as _;
 use co_messages::queue::QueueCheck;
 
@@ -145,9 +145,6 @@ pub enum GhAppArgs {
     /// `acts.toml` names for it: a merge on the owner's where it names none, every other on the App's.
     #[command(disable_help_flag = true)]
     Gh {
-        /// The call is one of `co`'s own programs, whose pull request has no author to ask.
-        #[arg(long = "of-program", hide = true)]
-        of_program: bool,
         /// gh's arguments.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -162,10 +159,9 @@ impl GhAppArgs {
         let answered = match self {
             GhAppArgs::Token { repo } => Self::answer(&GhApp::Token(repo), build, &mut io::stdin()),
             GhAppArgs::GitCredential { operation } => Self::credential(operation, env, build),
-            GhAppArgs::Gh { of_program, args } => {
+            GhAppArgs::Gh { args } => {
                 return RealGh {
                     args,
-                    of_program,
                     company,
                     env,
                     build,
@@ -205,12 +201,27 @@ impl GhAppArgs {
     }
 }
 
+/// The program of `co` that opens a pull request itself, which has no author to ask.
+pub const OPENS: CoCommand = CoCommand(&["page", "live"]);
+
+/// A command of `co`, by its words.
+#[derive(Clone, Copy, Debug)]
+pub struct CoCommand(pub &'static [&'static str]);
+
+impl CoCommand {
+    /// Whether it started the first of `chain`, a process and its ancestors: its parent is this command, run by the same
+    /// executable. The kernel names both, so no argument or variable of a call says it.
+    pub fn started(self, chain: &[Proc]) -> bool {
+        let [own, parent, ..] = chain else { return false };
+        let words = parent.argv.iter().skip(1).map(String::as_str).take(self.0.len());
+        !own.exe.is_empty() && parent.exe == own.exe && words.eq(self.0.iter().copied())
+    }
+}
+
 /// A call of the real gh.
 struct RealGh<'a> {
     /// gh's arguments.
     args: Vec<String>,
-    /// Whether one of `co`'s own programs calls it.
-    of_program: bool,
     /// The company of the caller.
     company: &'a Company<'a>,
     /// Its environment.
@@ -258,13 +269,20 @@ impl RealGh<'_> {
             public: public.as_ref(),
             acts: &acts,
         };
-        if let Some(why) = self.stays_draft(&shim) {
-            return why;
-        }
-        let Advice { lines, input } = match shim.advice(&self.args, &mut io::stdin()) {
+        let Advice { lines, mut input } = match shim.advice(&self.args, &mut io::stdin()) {
             Ok(advice) => advice,
             Err(e) => return format!("standard input could not be kept for gh: {e}"),
         };
+        if self.is_a_members() {
+            let (opening, kept) = match shim.opening(&self.args, input, &mut io::stdin()) {
+                Ok(opening) => opening,
+                Err(e) => return e.to_string(),
+            };
+            input = kept;
+            if let Some(why) = opening.and_then(|opening| self.stays_draft(&opening)) {
+                return why;
+            }
+        }
         for line in lines {
             // Standard error may be closed; gh still runs.
             writeln!(io::stderr(), "gh-app: {line}").ok();
@@ -273,16 +291,16 @@ impl RealGh<'_> {
             .to_string()
     }
 
-    /// Why a call that opens a pull request to its reviewers does not run: its author has questions to answer first. A
-    /// person's call, and one in a repository where the caller has no open task, runs; so does one for which the
-    /// questions do not read, which standard error says.
-    fn stays_draft(&self, shim: &Shim<'_>) -> Option<String> {
-        if self.of_program || self.company.session().is_err() {
-            return None;
-        }
-        // What is wrong with the call itself, gh's own run says.
-        let opening = shim.opening(&self.args).ok()??;
-        self.unasked(&opening).unwrap_or_else(|why| {
+    /// Whether a member's session makes the call: no person does, and not [`OPENS`].
+    fn is_a_members(&self) -> bool {
+        self.company.session().is_ok() && !OPENS.started(&Pid::own().ancestors())
+    }
+
+    /// Why a member's call that opens a pull request to its reviewers does not run: its author has questions to answer
+    /// first. One in a repository where the caller has no open task runs; so does one for which the questions do not
+    /// read, which standard error says.
+    fn stays_draft(&self, opening: &Opening) -> Option<String> {
+        self.unasked(opening).unwrap_or_else(|why| {
             // Standard error may be closed; gh still runs.
             writeln!(io::stderr(), "gh-app: the author's questions were not looked at: {why}").ok();
             None
@@ -292,7 +310,7 @@ impl RealGh<'_> {
     /// The same for `opening`, of a member's call.
     fn unasked(&self, opening: &Opening) -> Result<Option<String>, Refusal> {
         let co = self.company.looking()?;
-        let Some(task) = co.asked_in(&opening.repo)? else {
+        let Some(task) = co.asked_in(opening.repo.as_deref())? else {
             return Ok(None);
         };
         match &opening.kind {
@@ -301,11 +319,16 @@ impl RealGh<'_> {
                  anybody reviews it. Add `--draft`; then `co pr link {task} <link> --row <row>` asks them, and `gh pr \
                  ready <link>` opens it once they are answered"
             ))),
+            OpeningKind::Api => Ok(Some(
+                "nothing is sent: a pull request of a task is opened by `gh pr create --draft` and `gh pr ready <link>`, \
+                 which ask its author the questions on it first"
+                    .to_owned(),
+            )),
             OpeningKind::Ready(named) => {
                 let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
                 let github = self.company.github()?;
                 // gh takes a number or a branch together with the repository, the folder's branch without it.
-                let repo = named.as_ref().map(|_| opening.repo.parse()).transpose()?;
+                let repo = named.as_ref().and(opening.repo.as_ref()).map(|repo| repo.parse()).transpose()?;
                 let pr = github.pull_request(named.as_deref(), repo.as_ref(), &cwd)?;
                 let why = co.stays_draft(&github, &pr)?;
                 Ok(why.map(|why| format!("{} stays a draft: {why}", pr.reference)))
