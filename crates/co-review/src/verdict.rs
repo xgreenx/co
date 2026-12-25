@@ -569,7 +569,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             since: None,
             since_bytes,
             unled: !self.config.roles.has(TEAM_LEAD),
-            beside,
+            beside: beside.filter(|_| false),
         };
         let text = text.unwrap_or_else(|| asked.note.to_owned());
         self.append(write, task_id, body.into(), Some(&text))

@@ -46,7 +46,9 @@ impl<'m> Card<'m> {
     pub fn of(member: &'m Member, build: &Build) -> Result<Card<'m>, ConfigError> {
         let position = CompanyRoles::position_of(&member.role);
         let limits = build.limits()?;
-        let seatless = limits.of(&member.name).find(|limit| limit.never == Never::Reviews);
+        let seatless = limits
+            .of(&member.name)
+            .find(|limit| limit.never == Never::Reviews && member.name.is_empty());
         Ok(Card {
             member,
             briefed: build.briefed(&member.role)?,

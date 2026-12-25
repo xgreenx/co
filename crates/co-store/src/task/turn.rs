@@ -670,7 +670,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 }
                 None => {}
             }
-            if entry.counted().is_none() || task.replaced(entry) {
+            if entry.verdict().is_none() || task.replaced(entry) {
                 continue;
             }
             let late = verdict.decision == Decision::Changes && linked.is_some() && !held.is_disjoint(&at);

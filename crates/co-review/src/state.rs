@@ -263,7 +263,7 @@ impl LastVerdict {
             let member = task.member_id(&entry.event.session);
             let beside = verdict.beside.is_some();
             last.insert(
-                (member, verdict.role.as_str(), beside),
+                (member, verdict.role.as_str(), false),
                 LastVerdict {
                     role: verdict.role.clone(),
                     by: task.reviewer(member, verdict).to_owned(),
