@@ -81,7 +81,8 @@ impl fmt::Display for OlderAsks {
             "The ask gate stands from {}: an ask sent to you from now on keeps your turn from ending until you answer it \
              (`co msg send <sender> --re <id> --body-file -`), say only that you have it (`co msg taken <id>`), hand it on \
              (`co msg hand <id> <member> --body-file -`) or park it (`co msg park <id> --until \
-             <M-…, PR link, time, or what a plan's row can wait for> --reason <why>`). These older asks of yours stay out of your queue:",
+             <M-…, PR link, time, or what a plan's row can wait for> --reason <why>`). These older \
+             asks of yours stay out of your queue:",
             self.since
         )?;
         for (id, from) in &self.asks {
