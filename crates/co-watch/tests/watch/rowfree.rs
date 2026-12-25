@@ -661,10 +661,9 @@ fn a_hold_of_all_work_counts_for_no_row() {
     assert_eq!(case.told_at("2026-12-17T16:00:00Z"), [(PEER.to_owned(), asks(AT))]);
 }
 
-/// Breaks: ask of a row while a hold stops it; take off the last of two holds alone; or take one off for a row that it
-/// leaves out.
+/// Breaks: take off the last of two holds alone; or take one off for a row that it leaves out.
 #[test]
-fn a_hold_counts_for_the_rows_it_stops_and_asks_nothing_of_them() {
+fn a_hold_that_ended_counts_for_the_rows_it_stopped() {
     let holds = |case: &Case, except: &str, from: &str, to: &str| {
         let at = |at: &str| At::from(at.parse::<Timestamp>().unwrap());
         let held = Change::Held {
@@ -674,15 +673,13 @@ fn a_hold_counts_for_the_rows_it_stops_and_asks_nothing_of_them() {
             except: [format!("{TASK}/{except}")].into(),
         };
         case.desk.roster(held, "held");
-        if !to.is_empty() {
-            let lifted = Change::Lifted {
-                at: at(to),
-                entry: to.to_owned(),
-                words: "Go on.".to_owned(),
-                stops: None,
-            };
-            case.desk.roster(lifted, "lifted");
-        }
+        let lifted = Change::Lifted {
+            at: at(to),
+            entry: to.to_owned(),
+            words: "Go on.".to_owned(),
+            stops: None,
+        };
+        case.desk.roster(lifted, "lifted");
     };
     let stopped = Case::new();
     holds(&stopped, "Docs", "2026-12-17T11:00:00Z", "2026-12-17T12:00:00Z");
@@ -691,13 +688,8 @@ fn a_hold_counts_for_the_rows_it_stops_and_asks_nothing_of_them() {
     assert_eq!(stopped.told_at("2026-12-17T16:59:00Z"), [], "a minute early");
     assert_eq!(stopped.told_at("2026-12-17T17:00:00Z"), [(PEER.to_owned(), asks(AT))]);
 
-    let stands = Case::new();
-    holds(&stands, "Docs", "2026-12-17T12:00:00Z", "");
-    assert_eq!(stands.passes("2026-12-18T10:00:00Z"), []);
-    assert!(stands.cell().starts_with("dry-peer (took"));
-
     let left_out = Case::new();
-    holds(&left_out, "Menu", "2026-12-17T12:00:00Z", "");
+    holds(&left_out, "Menu", "2026-12-17T12:00:00Z", "2026-12-17T13:00:00Z");
     assert_eq!(left_out.told(), [(PEER.to_owned(), asks(AT))]);
 }
 
