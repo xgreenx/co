@@ -202,3 +202,72 @@ fn neither_a_main_checkout_nor_its_worktree_starts_git() {
         assert!(!tools.path().join("git.log").exists(), "{}", checkout.display());
     }
 }
+
+/// co's git shim runs the launcher, so a git that the launcher starts is the real one: for a checkout whose files don't
+/// name the main one, and for the first build. Break: start git with the shims on PATH, and the two call each other
+/// without end.
+#[test]
+fn a_git_of_the_launcher_is_no_shim() {
+    let checkouts = Checkouts::open();
+    let tools = tempfile::tempdir().expect("a folder of tools");
+    fs::create_dir(tools.path().join("shims")).expect("a folder of shims");
+    for name in ["shims/git", "git"] {
+        let git = tools.path().join(name);
+        git.script("#!/bin/sh\necho \"$*\" >> \"$0.log\"\nexit 1\n")
+            .expect("a git");
+    }
+    let path = env::join_paths([
+        tools.path().join("shims"),
+        tools.path().to_path_buf(),
+        "/usr/bin".into(),
+        "/bin".into(),
+    ])
+    .expect("a PATH");
+    let asks = |checkout: &Path, word: &str| {
+        let ran = Command::new(checkout.join("bin/co"))
+            .arg(word)
+            .env_remove(STORE[0])
+            .env_remove(STORE[1])
+            .env("PATH", &path)
+            .output()
+            .expect("bin/co runs");
+        assert!(!ran.status.success());
+        assert!(!tools.path().join("shims/git.log").exists(), "{word}");
+        fs::remove_file(tools.path().join("git.log")).expect("the real git was asked");
+    };
+    asks(checkouts.main.path(), "update");
+    fs::write(checkouts.worktree_root().join(".git"), "gitdir: elsewhere\n").expect("a layout of its own");
+    asks(&checkouts.worktree_root(), "shims");
+}
+
+/// Break: leave the real git out of the refusal, and nobody in a session knows a way back.
+#[test]
+fn without_a_binary_a_git_call_is_refused_with_the_way_back() {
+    let checkouts = Checkouts::open();
+    let tools = tempfile::tempdir().expect("a folder of tools");
+    fs::create_dir(tools.path().join("shims")).expect("a folder of shims");
+    for name in ["shims/git", "git"] {
+        let git = tools.path().join(name);
+        git.script("#!/bin/sh\ntouch \"$0.ran\"\n").expect("a git");
+    }
+    let path = env::join_paths([
+        tools.path().join("shims"),
+        tools.path().to_path_buf(),
+        "/usr/bin".into(),
+        "/bin".into(),
+    ])
+    .expect("a PATH");
+    let ran = Command::new(checkouts.main.path().join("bin/co"))
+        .args(["git", "--", "commit"])
+        .env_remove(STORE[0])
+        .env_remove(STORE[1])
+        .env("PATH", path)
+        .output()
+        .expect("bin/co runs");
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(!ran.status.success());
+    let real = tools.path().join("git");
+    assert!(said.contains(&format!("the real git: {}\n", real.display())), "{said}");
+    assert!(!real.with_extension("ran").exists());
+    assert!(!tools.path().join("shims/git.ran").exists());
+}
