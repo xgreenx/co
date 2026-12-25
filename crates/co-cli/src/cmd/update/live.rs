@@ -78,8 +78,9 @@ struct CompanyRequests<'a> {
 impl Requests for CompanyRequests<'_> {
     fn open(&self, repo: &Repo, branch: &str, title: &str, body: &str) -> Result<PullRequestRef, Refusal> {
         let own = env::current_exe().map_err(|e| Refusal::new(format!("co's own program: {e}")))?;
+        let own = own.to_string_lossy();
         let args = [
-            own.to_string_lossy().as_ref(),
+            own.as_ref(),
             "gh-app",
             "gh",
             "--of-program",
