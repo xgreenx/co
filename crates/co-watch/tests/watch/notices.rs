@@ -276,6 +276,7 @@ pub(crate) struct Ground {
     claude: Prints,
     pub(crate) mains: Vec<MainRow>,
     roles: CompanyRoles,
+    build: Build,
 }
 
 impl Ground {
@@ -293,6 +294,7 @@ impl Ground {
             claude: Prints::default(),
             mains: Vec::new(),
             roles: Build::compiled().roles().expect("the roles"),
+            build: Build::compiled(),
         }
     }
 }
@@ -362,6 +364,7 @@ impl Worker {
                     .approvals
                     .merge,
                 roles: on.roles.clone(),
+                build: on.build.clone(),
                 reach: Arc::clone(&on.reach),
                 known: Known::home(&on.home),
                 clock: Arc::new(on.clock.clone()),
@@ -1525,6 +1528,46 @@ fn a_label_and_a_push_nobody_waits_for_read_no_state() {
     watched.event(Kind::IssueComment, Some(9));
     assert_eq!(watched.next(), watched.commented("bo", 3));
     assert_eq!(watched.ground.github.batched(Batch::Settlements), [] as [String; 0]);
+}
+
+/// A push that adds a licence tells the author what to ask, and the next one with the same licence tells nothing.
+/// Breaks: drop the questions a push brings; tell each push anew.
+#[test]
+fn a_push_that_adds_what_needs_a_yes_tells_its_author_once_how_to_ask() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    let table = TempDir::new().expect("a build folder");
+    let row = format!(
+        "[[file]]\nrepo = \"{REPO}\"\npath = \"licences.toml\"\nlist = \"accepted\"\ntopic = \"product\"\nask = \"May we carry\"\n\
+         yes = \"it joins.\"\nno = \"it goes.\"\nundo = \"The line goes.\"\n"
+    );
+    fs::write(table.path().join("consents.toml"), row).expect("the table");
+    let mut github = open_at(HEAD);
+    github.add(URL, HEAD, &["licences.toml"]);
+    for (at, text) in [
+        ("refs/pull/9/head", "accepted = [\"MIT\", \"Zlib\"]"),
+        ("HEAD", "accepted = [\"MIT\"]"),
+    ] {
+        github
+            .texts
+            .insert((REPO.into(), "licences.toml".into(), at.into()), text.into());
+    }
+    let ground = Ground {
+        build: Build::at(table.path()),
+        ..Ground::of(&folder, github)
+    };
+    let watched = Watched::on(ground, folder, task);
+
+    for _ in 0..2 {
+        assert_eq!(watched.ask(&changed(9, PrChange::Pushed, HEAD)), Reply::Answer(()));
+    }
+    watched.event(Kind::PullRequestReview, Some(9));
+
+    let (to, text, wake) = watched.next();
+    assert_eq!((to.as_str(), wake), ("local_developer", Wake::Now));
+    let told = format!("{}: {URL} adds Zlib to licences.toml, which needs a yes", watched.task);
+    assert!(text.starts_with(&told), "{text}");
+    assert_eq!(watched.next(), watched.reviewed());
 }
 
 /// GitHub delivers a push again after a later one was judged. Break: take the head from the delivery, and the reviewer
