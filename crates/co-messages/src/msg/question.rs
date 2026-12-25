@@ -237,11 +237,7 @@ impl Scene {
         if !here.is_empty() {
             return here;
         }
-        let everywhere = directory.roles.get(role).into_iter().flatten();
-        everywhere
-            .filter(|member| directory.staff.contains(*member))
-            .cloned()
-            .collect()
+        directory.standing_as(role).cloned().collect()
     }
 
     /// Whether `member` has `open` to answer, which its own asker never does.
