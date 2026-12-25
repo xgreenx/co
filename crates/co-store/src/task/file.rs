@@ -31,6 +31,8 @@ pub enum TaskFile {
     ApiHistory,
     /// What its pull requests' authors were asked and answered, and how a reviewer judged each answer.
     Answers,
+    /// In which steps each row of the plan is built, and which are done.
+    Steps,
 }
 
 impl TaskFile {
@@ -49,6 +51,7 @@ impl TaskFile {
             TaskFile::Meetings => "meetings.md",
             TaskFile::ApiHistory => "api-history.jsonl",
             TaskFile::Answers => "answers.jsonl",
+            TaskFile::Steps => "steps.jsonl",
         }
     }
 }

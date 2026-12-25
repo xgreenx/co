@@ -46,6 +46,7 @@ mod page;
 mod parts;
 mod plan_row;
 mod plan_split;
+mod plan_steps;
 mod pr;
 mod propose;
 mod publish;
