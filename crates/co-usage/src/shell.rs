@@ -49,6 +49,8 @@ static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 
 /// The most text that a line's variables are filled in with, in bytes: `A=$A$A` doubles a value each time.
 const FILLED: usize = 1 << 20;
+/// The most values of one name that a line is read again with.
+const VALUES: usize = 64;
 
 /// One command of a line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -254,11 +256,7 @@ impl Ran {
     /// as its last value from there on. It holds no heredoc's text and no heredoc's operator, so what is read from it
     /// again opens none. A list reads as its words. A name past [`FILLED`] stays as it is spelled.
     pub fn with_variables(line: &str, home: &str) -> String {
-        Ran::with(line, home, |value| match value.strip_prefix('(') {
-            // On one line and without its brackets, which would end the command it stands in.
-            Some(list) => list.strip_suffix(')').map(|words| words.trim().replace('\n', " ")),
-            None => Some(Ran::bare(value)),
-        })
+        Ran::with(line, home, Ran::value)
     }
 
     /// The same, where a variable that holds a list or what a command prints stays as it stands.
@@ -282,13 +280,7 @@ impl Ran {
         let mut whole = String::new();
         let mut left = FILLED;
         let mut from = 0;
-        while let Some(set) = ASSIGNED.captures_at(&script, from) {
-            let (name, value) = (&set[1], &set[2]);
-            // What looks like a list may be quoted text, and its `)` stand far behind: what is set in between counts.
-            let end = match value.starts_with('(') {
-                true => set.get_match().end() - value.len() + 1,
-                false => set.get_match().end(),
-            };
+        while let Some((name, value, end)) = Ran::set_after(&script, from) {
             whole.push_str(&Ran::filled(&script[from..end], &values, &mut left));
             match read(value) {
                 Some(value) => values.insert(name.to_owned(), Ran::filled(&value, &values, &mut left)),
@@ -298,6 +290,49 @@ impl Ran {
         }
         whole.push_str(&Ran::filled(&script[from..], &values, &mut left));
         whole
+    }
+
+    /// The first variable that `script` sets behind `from`, its value, and where the next one may be set.
+    fn set_after(script: &str, from: usize) -> Option<(&str, &str, usize)> {
+        let set = ASSIGNED.captures_at(script, from)?;
+        let (name, value) = (set.get(1)?.as_str(), set.get(2)?);
+        // What looks like a list may be quoted text, and its `)` stand far behind: what is set in between counts.
+        let end = match value.as_str().starts_with('(') {
+            true => value.start() + 1,
+            false => value.end(),
+        };
+        Some((name, value.as_str(), end))
+    }
+
+    /// `line` once for each value of a name that it sets to more than one, with that value in the name's place. What seems to set a name may be quoted text or a word of a list, so the shell may read an earlier value.
+    pub fn with_each_value(line: &str) -> Vec<String> {
+        let mut values: HashMap<&str, Vec<String>> = HashMap::new();
+        let mut from = 0;
+        while let Some((name, value, end)) = Ran::set_after(line, from) {
+            let held = values.entry(name).or_default();
+            held.extend(Ran::value(value).filter(|value| !held.contains(value)));
+            from = end;
+        }
+        values.retain(|_, held| held.len() > 1);
+        let most = values.values().map(Vec::len).max().unwrap_or_default();
+        let mut left = FILLED;
+        (0..most.min(VALUES))
+            .map(|at| {
+                let one = values
+                    .iter()
+                    .map(|(name, held)| ((*name).to_owned(), held[at.min(held.len() - 1)].clone()));
+                Ran::filled(line, &one.collect(), &mut left)
+            })
+            .collect()
+    }
+
+    /// What a variable set to `value` reads as.
+    fn value(value: &str) -> Option<String> {
+        match value.strip_prefix('(') {
+            // On one line and without its brackets, which would end the command it stands in.
+            Some(list) => list.strip_suffix(')').map(|words| words.trim().replace('\n', " ")),
+            None => Some(Ran::bare(value)),
+        }
     }
 
     /// `text` with each variable `values` holds in place, as long as `left` has room for its value.

@@ -321,8 +321,14 @@ impl Closed {
     /// The first closed path that `line`, run in `folder`, reads or changes.
     pub fn named(&self, line: &str, folder: &Path, home: &Path) -> Option<Named> {
         let disk = Disk::beside(self);
-        let mut named = self.first(line, folder, home, &disk)?;
-        named.mended = self.mended(line, &named, |line| self.first(line, folder, home, &disk));
+        let first = |line: &str| {
+            self.first(line, folder, home, &disk).or_else(|| {
+                let mut each = Ran::with_each_value(line).into_iter();
+                each.find_map(|line| self.first(&line, folder, home, &disk))
+            })
+        };
+        let mut named = first(line)?;
+        named.mended = self.mended(line, &named, first);
         named.left_out = self.left_out(line, &named);
         Some(named)
     }
