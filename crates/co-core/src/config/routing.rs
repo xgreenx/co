@@ -205,6 +205,20 @@ impl Routing {
         rules.flat_map(|rule| self.importance.get(&rule.importance).into_iter().flatten())
     }
 
+    /// The globs of the path rules that ask a review of `role` for a PR of `repo` changing `files`, each that matches one
+    /// of them once, in the table's order.
+    pub fn globs_for(&self, role: &str, repo: &str, files: &[String]) -> IndexSet<&str> {
+        let asks = |rule: &&PathRule| {
+            let groups = self.importance.get(&rule.importance).into_iter().flatten();
+            rule.covers(repo) && groups.flatten().any(|reviewer| reviewer == role)
+        };
+        self.paths
+            .iter()
+            .filter(asks)
+            .flat_map(|rule| rule.globs.matching(files))
+            .collect()
+    }
+
     /// Whom `role` escalates to, or the topic's owner where a topic is named.
     pub fn escalate(&self, role: &str, topic: Option<&str>) -> Result<String, ConfigError> {
         if let Some(topic) = topic {

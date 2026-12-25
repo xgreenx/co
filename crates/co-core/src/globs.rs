@@ -32,6 +32,15 @@ impl Globs {
         Ok(Globs { globs, held })
     }
 
+    /// Those of them that match one of `paths`, as written.
+    pub fn matching<'g>(&'g self, paths: &[String]) -> impl Iterator<Item = &'g str> {
+        let paths: Vec<String> = paths.iter().map(|path| posix(path)).collect();
+        let written = self.globs.iter().zip(self.held.iter());
+        written
+            .filter(move |(_, held)| paths.iter().any(|path| held.is_match(path)))
+            .map(|(glob, _)| glob.as_str())
+    }
+
     /// Whether one of them matches `path`.
     pub fn holds(&self, path: &str) -> bool {
         let path = posix(path);

@@ -54,6 +54,8 @@ pub struct LastVerdict {
     pub at: At,
     /// Whether it was given beside the seats, so that it fills no place and holds no merge.
     pub beside: bool,
+    /// The globs of the files whose change brings the request back to its reviewer.
+    pub back: Vec<String>,
 }
 
 impl LastVerdict {
@@ -308,6 +310,7 @@ impl LastVerdict {
                     sha: verdict.sha.clone(),
                     at: entry.event.at,
                     beside,
+                    back: verdict.back.clone(),
                 },
             );
         }
@@ -453,16 +456,21 @@ impl fmt::Display for State {
                         checks,
                         sha,
                         beside,
+                        back,
                         ..
                     } = verdict;
                     let (role, sha) = (called(role.as_str()), sha.as_ref());
                     let claims = Verdict::claims(checks);
                     let place = if *beside { ", beside the seats" } else { "" };
+                    let back = match back.as_slice() {
+                        [] => String::new(),
+                        globs => format!("; back for {}", globs.join(", ")),
+                    };
                     match sha == Some(&ci.head) {
-                        true => writeln!(f, "- {role} {by}: {decision} at this head{claims}{place}")?,
+                        true => writeln!(f, "- {role} {by}: {decision} at this head{claims}{place}{back}")?,
                         false => writeln!(
                             f,
-                            "- {role} {by}: {decision} at {}, not this head{claims}{place}",
+                            "- {role} {by}: {decision} at {}, not this head{claims}{place}{back}",
                             sha.map_or("", ShortSha::short_sha)
                         )?,
                     }

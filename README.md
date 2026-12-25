@@ -284,6 +284,8 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
       ```
       `components` lists what the change can affect, at least one, and why each held.
 
+      Where `co` calls the reviewers, an approve also names in `back` the files whose change brings the request back to this reviewer: `"back": ["src/page.rs", "src/sign-in/**"]`, or `"**"` for every file. `co pr diff` offers a list to begin with.
+
       **To ask for changes,** write `"decision": "changes"` and name what is wrong. A component that did not hold has `"held": false` and the number of its finding as `why`:
       ```json
       "findings": [

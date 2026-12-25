@@ -719,6 +719,10 @@ pub struct Verdict {
     /// merge. None for a verdict that counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beside: Option<String>,
+    /// The globs of the files whose change after this approve brings the request back to its reviewer; none for one that
+    /// names none, which any change brings back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub back: Vec<String>,
 }
 
 impl Verdict {

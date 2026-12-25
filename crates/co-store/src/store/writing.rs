@@ -159,6 +159,7 @@ impl Store {
             writers,
             publish: None,
             beside: None,
+            back: Vec::new(),
         }
     }
 
