@@ -321,7 +321,7 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
 /// Breaks: leave `Texts::unknown` out of `Found::commands`; or walk on past a command that passes its words on.
 #[test]
 fn a_command_that_a_text_names_is_one_of_this_program_s() -> Outcome {
-    let brief = "Read `co msg sned <id>`, then `co take <task> <row> --fast`.\n\
+    let brief = "Read `co msg sned <id>`, then `co take <task> <row> --fast`, `co run add --taks T-1 -- cargo test`.\n\
                  Known: `co msg send <name> --re <id> --body-file -`, `cd co && co order --all`, `git -C co status`, `co msg <what> again`, `co version`, `co claude -p --model haiku`, `co claude --model haiku -p`.\n";
     let checkout = Checkout::open()?
         .turned("build/templates/brief/developer.md", "", brief)?
@@ -332,6 +332,7 @@ fn a_command_that_a_text_names_is_one_of_this_program_s() -> Outcome {
         [
             format!("- {file}:1: `msg sned <id>`: co msg has no command sned"),
             format!("- {file}:1: `take <task> <row> --fast`: co take has no option --fast"),
+            format!("- {file}:1: `run add --taks T-1 -- cargo test`: co run add has no option --taks"),
             "- build/templates/card/stop.md:1: `order --al`: co order has no option --al".to_owned(),
         ]
     );

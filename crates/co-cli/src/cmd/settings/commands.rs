@@ -237,8 +237,8 @@ trait Takes {
 
 impl Takes for Command {
     fn passes_on(&self) -> bool {
-        self.get_positionals()
-            .any(|arg| arg.is_trailing_var_arg_set() || arg.is_last_set())
+        // A command behind `--`, as `co run add` takes one, ends the walk there; the words before it are co's.
+        self.get_positionals().any(|arg| arg.is_trailing_var_arg_set())
     }
 }
 
