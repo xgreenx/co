@@ -181,8 +181,10 @@ impl Company<'_> {
     /// this one; one for this row alone stays its request, for whoever takes it next. Refused where the owner's stop
     /// holds the row and such a request would go on without it.
     pub fn leave(&mut self, task_id: &TaskId, named: &str, leaving: Leaving) -> Result<(Task, Row), CompanyError> {
-        let (store, roster) = (self.store, self.staff()?);
+        let store = self.store;
         store.write(|write| {
+            // A stop is written under the same lock, so none comes between this read and the let-go.
+            let roster = self.staff()?;
             let task = write.load(task_id.as_str())?;
             let name = self.name_in(&task)?;
             let Leaving { summary, branch, waits } = leaving;

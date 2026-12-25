@@ -289,6 +289,8 @@ pub struct Task {
     pub outside: IndexMap<PullRequestRef, String>,
     /// The plan rows each linked PR is for, by their ids in the order named, where its link names one.
     pub pr_rows: IndexMap<PullRequestRef, Vec<String>>,
+    /// The plan rows each linked PR was last for, whoever linked it: a link by another member names none itself.
+    pub last_rows: IndexMap<PullRequestRef, Vec<String>>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
     /// Each release its plan names that GitHub showed as published.
@@ -490,12 +492,15 @@ impl Task {
                 self.outside.insert(outside.url.clone(), outside.author.clone());
             }
             Body::PrRow(named) => {
-                let rows = named.beside.iter().chain([&named.row]).cloned();
-                self.pr_rows.insert(named.url.clone(), rows.collect());
+                let rows: Vec<String> = named.beside.iter().chain([&named.row]).cloned().collect();
+                self.last_rows.insert(named.url.clone(), rows.clone());
+                self.pr_rows.insert(named.url.clone(), rows);
             }
             Body::PrRowLeft(left) => {
-                if let Some(rows) = self.pr_rows.get_mut(&left.url) {
-                    rows.retain(|row| *row != left.row);
+                for rows in [&mut self.pr_rows, &mut self.last_rows] {
+                    if let Some(rows) = rows.get_mut(&left.url) {
+                        rows.retain(|row| *row != left.row);
+                    }
                 }
             }
             Body::PrSettled(settled) if settled.state == PrState::Open => {

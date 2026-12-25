@@ -190,7 +190,12 @@ pub(crate) fn github() -> FakeGitHub {
         notes: Vec::new(),
         opener: Login::app(),
     };
+    let text = IssueText {
+        opened: AT.parse().expect("a time"),
+        body: None,
+    };
     FakeGitHub {
+        issue_texts: BTreeMap::from([(URL.to_owned(), text)]),
         ci: BTreeMap::from([(URL.to_owned(), ci)]),
         merge_state: BTreeMap::from([(URL.to_owned(), merge)]),
         activities: BTreeMap::from([(URL.to_owned(), activity)]),
@@ -1764,12 +1769,13 @@ fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
     Ok(())
 }
 
-/// The request's own row goes on, and a part's does not. Breaks: ask the stop about the request alone; or take a part that
-/// no task links for one that goes on.
+/// The request's own row goes on, and a part's does not, whether the merge names it joint or not. Breaks: ask the stop
+/// about the request alone; ask only a joint one; or take a part that no task links for one that goes on.
 #[test]
-fn a_joint_request_stands_still_while_the_stop_holds_a_row_of_a_part() -> Outcome {
+fn a_request_stands_still_while_the_stop_holds_a_row_of_a_part() -> Outcome {
     let part = pr!(10);
-    for (row, merges) in [(Some("Page"), true), (Some("Docs"), false), (None, false)] {
+    let cases = [(Some("Page"), true), (Some("Docs"), false), (None, false)];
+    for ((row, merges), joint) in cases.into_iter().flat_map(|case| [(case, true), (case, false)]) {
         let desk = Desk::open()?.approved(URL)?;
         let named = |url: &str, row: &str| -> Outcome<PrRow> {
             Ok(PrRow {
@@ -1796,7 +1802,7 @@ fn a_joint_request_stands_still_while_the_stop_holds_a_row_of_a_part() -> Outcom
         let request = MergeRequest {
             pr: URL.parse()?,
             sha: HEAD.parse()?,
-            joint: true,
+            joint,
             unnamed: None,
             read: None,
             decision: None,
@@ -1807,7 +1813,7 @@ fn a_joint_request_stands_still_while_the_stop_holds_a_row_of_a_part() -> Outcom
         let mut attempts = co.merge(github.merging(), slice::from_ref(&request), |_, _| ());
         let merged = attempts.next().ok_or("the attempt")?.merged;
         let refused = merged.err().map(|why| why.to_string());
-        assert_eq!(refused.is_none(), merges, "{row:?}: {refused:?}");
+        assert_eq!(refused.is_none(), merges, "{row:?}, joint {joint}: {refused:?}");
         let says = format!("{URL} joins a stopped request: {part} is not merged, all work is held by");
         assert!(refused.is_none_or(|why| why.starts_with(&says)), "{row:?}");
     }

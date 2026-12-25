@@ -686,14 +686,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// What stops the requests that `request` joins: those of its repository that its description links and of which its
-    /// head holds a commit, the newest or not, but for a merged one. None unless it is a joint request.
+    /// head holds a commit, the newest or not, but for a merged one. For one that is no joint request only the owner's
+    /// stop counts, which holds a row's work whatever request brings it.
     pub(crate) fn stopped_parts(
         &self,
         github: &impl GitHub,
         request: &MergeRequest,
     ) -> Result<Vec<PartStop>, CompanyError> {
         let MergeRequest { pr, sha, joint, .. } = request;
-        if !joint {
+        let staff = self.staff()?;
+        if !joint && staff.hold.is_none() {
             return Ok(Vec::new());
         }
         let text = github.issue_text(pr)?.body.unwrap_or_default();
@@ -701,10 +703,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .filter(|part| part.repo == pr.repo && part != pr)
             .collect();
         let listing = self.store.as_ref().tasks()?;
-        let staff = self.staff()?;
         let mut parts = Vec::new();
         for part in linked {
-            let mut stops: Vec<PartStop> = self.holds.on(&part)?.into_iter().map(PartStop::Held).collect();
+            let mut stops = Vec::new();
+            if *joint {
+                stops.extend(self.holds.on(&part)?.into_iter().map(PartStop::Held));
+                let asking = listing.tasks.iter().find(|task| task.asks_owner(&part));
+                stops.extend(asking.map(|task| PartStop::AsksOwner {
+                    part: part.clone(),
+                    task: task.id.clone(),
+                }));
+            }
             let hold = match listing.task_of(&(&part).into()) {
                 Some(task) => staff.hold_of_merge(task, &part),
                 None => staff.hold.as_ref(),
@@ -712,11 +721,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             stops.extend(hold.map(|hold| PartStop::Stopped {
                 part: part.clone(),
                 hold: hold.to_string(),
-            }));
-            let asking = listing.tasks.iter().find(|task| task.asks_owner(&part));
-            stops.extend(asking.map(|task| PartStop::AsksOwner {
-                part: part.clone(),
-                task: task.id.clone(),
             }));
             if stops.is_empty() {
                 continue;

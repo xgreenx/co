@@ -172,9 +172,11 @@ impl Company<'_> {
         named: Option<OpenRow>,
     ) -> Result<RowOfPr, CompanyError> {
         let store = self.store;
-        let (roster, limits) = (self.staff()?, self.build.limits()?);
+        let limits = self.build.limits()?;
         let told = self.questions_of(&store.tasks()?.tasks)?;
         store.write(|write| {
+            // A stop is written under the same lock, so none comes between this read and the link's record.
+            let roster = self.staff()?;
             let task = write.load(task_id.as_str())?;
             let member = task.member_id(&self.session.id);
             if task.prs.get(pr).is_none_or(|by| by != member) {
@@ -198,7 +200,8 @@ impl Company<'_> {
                     }
                 }
             };
-            let dropped = held.iter().filter(|one| **one != row.id() && !beside.contains(one));
+            let last = task.last_rows.get(pr).into_iter().flatten();
+            let dropped = last.filter(|one| **one != row.id() && !beside.contains(one));
             roster.keeps_rows(&task, pr, dropped)?;
             let begins = match row.cell() {
                 Some(OwnerCell::Free(_) | OwnerCell::Wish(_)) => true,

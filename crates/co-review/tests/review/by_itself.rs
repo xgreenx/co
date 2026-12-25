@@ -11,8 +11,7 @@ use co_fixtures::github::{FakeGitHub, TRUNK};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, verdict_of};
 use co_github::{
-    Act, Committed, IssueText, JobAttempt, Login, MainRow, MergeStatus, Note, RollupState, RunStatus, Touched,
-    WorkflowRun,
+    Act, Committed, JobAttempt, Login, MainRow, MergeStatus, Note, RollupState, RunStatus, Touched, WorkflowRun,
 };
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_messages::msg::self_merge::Standing;
@@ -228,11 +227,6 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
         }),
         ("a joint request", |request| {
             request.line()?.joint = true;
-            let text = IssueText {
-                opened: BEFORE.parse()?,
-                body: None,
-            };
-            request.github.issue_texts.insert(URL.to_owned(), text);
             Ok(())
         }),
     ];
