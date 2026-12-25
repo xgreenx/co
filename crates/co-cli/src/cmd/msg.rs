@@ -6,6 +6,7 @@ mod changed;
 mod filtered;
 mod inbox;
 mod list;
+pub mod outbox;
 pub mod ring;
 mod send;
 mod taken;
@@ -40,6 +41,7 @@ use std::time::Duration;
 
 use crate::{CO_STORE, COMPANY_TASKS, Checked, Command, Context};
 use filtered::Filtered as _;
+use outbox::Outbox;
 
 /// What a member reads whose message or mark ended a question's ask, but not the question.
 struct StaysOpen(QuestionId);
@@ -100,6 +102,7 @@ impl Command for MsgArgs {
                     merges: &merges,
                     from: &from,
                     places: &places,
+                    outbox: &|| company.outbox(),
                     home: &desk.home,
                     session: &desk.session,
                     filtered: company.filtered(),
@@ -252,6 +255,8 @@ pub struct Mail<'a> {
     pub from: &'a MergeFolder,
     /// Reads the reviews a merge line's pull request lacks.
     pub places: &'a EmptyPlaces<'a>,
+    /// Opens what a member's files go out from.
+    pub outbox: &'a dyn Fn() -> Result<Outbox, Refusal>,
     /// The member's home: its co command and its wait's record.
     pub home: &'a Home,
     /// The caller's session.

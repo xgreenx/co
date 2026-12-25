@@ -331,6 +331,34 @@ fn the_owners_press_waits_for_what_can_pass() {
     );
 }
 
+/// Break: let the merge alone wait, and a press that approves first ends while GitHub gives no answer.
+#[test]
+fn the_owners_press_starts_while_github_gives_no_answer() {
+    let owner = doer("owner");
+    for act in [merge(), approve()] {
+        let gone = || Answer::failed("gh: Bad gateway (HTTP 502)");
+        let script = ScriptedGh::new(&[gone(), gone(), gone()]);
+        let company = Company::new(script.gh());
+        let before = company.doers().before(&act, &owner, true).expect("the press is taken");
+        let seen = company.doers().start(&act, &owner, &before);
+        assert!(
+            matches!(
+                seen,
+                Seen::Waits {
+                    on: WaitsOn::Github,
+                    ..
+                }
+            ),
+            "{act:?}: {seen:?}"
+        );
+        assert_eq!(script.writes(), 0);
+
+        let script = ScriptedGh::new(&[gone()]);
+        let company = Company::new(script.gh());
+        assert!(company.doers().before(&act, &owner, false).is_err(), "{act:?}");
+    }
+}
+
 /// Break: wait at each no of GitHub's while a rule isn't met, and the card names the rule for seven days where the account
 /// may not merge at all.
 #[test]

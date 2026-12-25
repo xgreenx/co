@@ -60,6 +60,9 @@ pub enum NotPressed {
     /// Its act runs, or nobody can tell what became of it.
     #[error("item {0} was pressed already")]
     Already(u32),
+    /// No press of it waits: it was taken back, or its act began or ended meanwhile.
+    #[error("no press of item {0} waits any more: its act began, or the press ended")]
+    WaitsNot(u32),
     /// It stands in a pressed list that has not ended.
     #[error("item {0} is part of the list that runs")]
     InList(u32),
@@ -252,10 +255,14 @@ impl Pressing {
         }
         let names = self.staff.reach();
         let mut held = self.room.read(|mailroom| Self::held(mailroom, &names, item))?;
-        let conflict = Self::conflict(&self.room, item);
+        let mending = Self::conflict(&self.room, item).map(|by| format!("Conflict, {} is fixing it.", called(&by)));
+        let told = |stand: Stand| match mending {
+            Some(line) => stand.told(line),
+            None => stand,
+        };
         let stand = self.ready_or_not(item, look)?;
-        if held.is_empty() && conflict.is_none() {
-            return Ok(stand);
+        if held.is_empty() {
+            return Ok(stand.map(told));
         }
         let (why, failed) = match stand {
             Some(Stand::Ready(_)) => (Vec::new(), None),
@@ -272,15 +279,7 @@ impl Pressing {
             }) => (Vec::new(), Some(LastFailure { at, why, link })),
             stand => return Ok(stand),
         };
-        Ok(Some(match conflict {
-            Some(by) if held.is_empty() => Stand::Conflict { by, why, failed },
-            Some(by) => {
-                let conflict = iter::once(format!("Conflict, {} is fixing it.", called(&by)));
-                let why = conflict.chain(why).collect();
-                Stand::Held { by: held, why, failed }
-            }
-            None => Stand::Held { by: held, why, failed },
-        }))
+        Ok(Some(told(Stand::Held { by: held, why, failed })))
     }
 
     /// Who mends the conflict of what `item` merges; none where none is known.

@@ -1684,6 +1684,25 @@ fn the_approval_that_completes_those_required_messages_the_team_lead_once() {
     assert_eq!(desk.sent.waiting(), 0, "nobody else hears");
 }
 
+/// Break: name each approve since the lead's own verdict, whether or not it counts.
+#[test]
+fn the_team_lead_hears_of_no_approval_that_fills_no_seat() {
+    let desk = Desk::new();
+    let limits = desk.build.join("limits.toml");
+    fs::remove_file(&limits).expect("the shipped limits");
+    let limited = "[[limit]]\nmember = \"extra\"\nnever = \"reviews\"\nreason = \"a word\"\n";
+    fs::write(limits, limited).expect("one limit");
+    desk.case.hire("extra", "developer");
+    desk.approve(&["developer", "security-auditor", "team-lead", "architect"]);
+    let out = desk.approve(&["extra"]);
+    assert!(out.contains("beside the seats"), "{out}");
+    desk.approve(&["peer"]);
+    assert_eq!(
+        desk.inbox("team-lead"),
+        [desk.complete("architect (dry-architect), developer (dry-peer)")]
+    );
+}
+
 /// test_the_team_leads_own_approval_messages_nobody. Break: tell every lead, and the lead hears of its own approve.
 #[test]
 fn the_team_leads_own_approval_messages_nobody() {
@@ -1988,6 +2007,7 @@ fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
             text: format!("{}: recorded: developer {decision} on {URL} at {HEAD}", desk.case.task),
             notice: true,
             ask: false,
+            files: Vec::new(),
         };
         assert_eq!(desk.sent.1.lock().expect("the queue").resolved, [answer], "{decision}");
         assert_eq!(settled(&printed), [SETTLED], "{decision}");

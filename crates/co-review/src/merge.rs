@@ -178,6 +178,8 @@ impl fmt::Display for Reading {
 pub enum StopKind {
     /// GitHub merges it only once this has changed: the PR or its base.
     ForGood,
+    /// Its author solves the conflict with its base: the owner's press waits for that.
+    Conflict,
     /// A rule of the branch, which GitHub lets some accounts pass: the owner's press asks it to.
     Rule,
     /// Its author marks it ready.
@@ -355,11 +357,17 @@ pub struct Attempt<'a> {
 }
 
 impl State {
+    /// Each reviewer's last verdict, but for those given beside the seats.
+    fn counted(&self) -> impl Iterator<Item = &LastVerdict> {
+        let last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
+        last.filter(|verdict| !verdict.beside)
+    }
+
     /// The points of the repo's people a merger answers or reads first: each written or edited since the last approval, and every
     /// one where no reviewer approved; those `seen` holds for are left out.
     fn open_points(&self, seen: impl Fn(At) -> bool) -> Vec<&Note> {
-        let approvals = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
-        let approved = approvals
+        let approved = self
+            .counted()
             .filter(|verdict| verdict.decision == Decision::Approve)
             .map(|verdict| verdict.at)
             .max();
@@ -373,8 +381,8 @@ impl State {
 
     /// The reviewers whose last verdict asks for changes, each with the head it judged, but for those `seen` holds for.
     fn objections(&self, seen: impl Fn(At) -> bool) -> Option<String> {
-        let last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
-        let named: Vec<String> = last
+        let named: Vec<String> = self
+            .counted()
             .filter(|verdict| verdict.decision == Decision::Changes && !seen(verdict.at))
             .map(|verdict| match verdict.sha.as_ref() == Some(&self.standing.ci.head) {
                 true => format!("{} {} at this head", verdict.role, verdict.by),
@@ -386,8 +394,7 @@ impl State {
 
     /// Whether the manager holds the merge: their last verdict asks for changes at the PR's head.
     fn held(&self) -> bool {
-        let mut last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
-        last.any(|verdict| verdict.holds(&self.standing.ci.head))
+        self.counted().any(|verdict| verdict.holds(&self.standing.ci.head))
     }
 
     /// Why `pr` is no longer open at `head`; none while it is.
@@ -572,7 +579,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let changes = self.reviews(pr)?.into_iter().flat_map(|(_, verdicts)| verdicts);
         let mut stops = changes.filter(|verdict| {
             let read = look.is_some_and(|look| verdict.at < look);
-            verdict.holds(sha) || (verdict.decision == Decision::Changes && !read)
+            verdict.holds(sha) || (verdict.decision == Decision::Changes && !verdict.beside && !read)
         });
         match stops.next() {
             Some(LastVerdict { role, by, .. }) => Err(Refusal::new(format!(
@@ -745,7 +752,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 Blocked::Behind | Blocked::RequiredCheck | Blocked::ChangesRequested => {
                     stops.push(Stop::new(StopKind::Rule, why));
                 }
-                Blocked::CiRed | Blocked::Conflicts | Blocked::After(_) => {
+                Blocked::Conflicts => stops.push(Stop::new(StopKind::Conflict, why)),
+                Blocked::CiRed | Blocked::After(_) => {
                     stops.push(Stop::new(StopKind::ForGood, why));
                 }
             }
@@ -878,7 +886,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             table: &self.config.approvals.merge,
             github,
         };
-        Ok(judge.over(pr, &state.approved.said, state.files(github)?))
+        Ok(judge.over(pr, &state.approved.said, state.files(github)?)?)
     }
 
     /// Refused while the owner's stop of all work stands, and unless this session holds a position in the PR's task that

@@ -43,6 +43,7 @@ use co_messages::queue::QueueCheck;
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::underway::Underway;
+use co_messages::word::Words;
 use co_reader::ReportReader;
 use co_review::company::Company;
 use co_review::holds::Untold;
@@ -79,6 +80,7 @@ use co_watch::notesources::NoteSources;
 use co_watch::offers::{OfferNews, Offers};
 use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
+use co_watch::published::Releases;
 use co_watch::quiet::SlowBuilds;
 use co_watch::reminders::DueReminders;
 use co_watch::resolved::Resolved;
@@ -224,6 +226,8 @@ pub struct Started {
     slack: Option<SlackDoor>,
     /// The room every answer reads, which the log opens into.
     room: Arc<Room>,
+    /// The owner's words, whose files that waited too long go once the log is open: it names those of answers.
+    words: Arc<Words>,
     log: Log,
     listener: UnixListener,
     socket: PathBuf,
@@ -254,6 +258,7 @@ impl Started {
             server,
             slack,
             room,
+            words,
             log,
             listener,
             socket,
@@ -278,6 +283,9 @@ impl Started {
                     let opening = Instant::now();
                     room.open(log.open()?);
                     tracing::debug!("co daemon: the mailroom opened in {} ms", opening.elapsed().as_millis());
+                    if let Err(error) = words.room() {
+                        tracing::warn!(%error, "the files that waited too long stay");
+                    }
                     if let Some(tended) = tended {
                         tended
                             .follow()
@@ -533,6 +541,7 @@ impl Daemon {
             server: Arc::new(server),
             slack,
             room,
+            words: routes.words(),
             log: Log {
                 folder: self.folder(),
                 store: Arc::clone(&self.store),
@@ -983,6 +992,16 @@ impl Daemon {
                     store: store.clone(),
                     github: self.github(),
                     approvals: self.config.approvals.clone(),
+                },
+            )
+            .map_err(started)?;
+        running
+            .start(
+                &duties,
+                Releases {
+                    store: store.clone(),
+                    github: self.github(),
+                    routing: self.config.routing.clone(),
                 },
             )
             .map_err(started)?;

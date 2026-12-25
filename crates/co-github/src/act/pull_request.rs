@@ -66,7 +66,7 @@ impl<'a> OnPull<'a> {
     fn passes(self, pull: &Pulled, before: &Before) -> Option<HeldBack> {
         let base = self.goes_into(before);
         let same = pull.head.sha == *self.head && base.is_none_or(|base| base == pull.base.name);
-        if !self.may_wait(before) || pull.merged || pull.state != PrState::Open || !same {
+        if self.merges.is_none() || !self.may_wait(before) || pull.merged || pull.state != PrState::Open || !same {
             return None;
         }
         let into = &pull.base.name;
@@ -143,7 +143,10 @@ impl OnGitHub for OnPull<'_> {
         }
         let newest = match self.merges {
             Some(_) => None,
-            None => github.reviews(self.pr)?.iter().map(|review| review.id).max(),
+            None => match github.reviews(self.pr) {
+                Err(e) if self.may_wait(&before) && !e.hidden() => return Ok(before),
+                reviews => reviews?.iter().map(|review| review.id).max(),
+            },
         };
         let before = Before {
             newest,
@@ -230,7 +233,7 @@ impl OnGitHub for OnPull<'_> {
     }
 
     fn may_wait(&self, before: &Before) -> bool {
-        self.merges.is_some() && before.passes_rules()
+        before.passes_rules()
     }
 
     fn waits(&self, github: &Gh, before: &Before) -> Option<HeldBack> {

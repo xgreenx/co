@@ -165,6 +165,7 @@ fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
         since: None,
         since_bytes: 0,
         unled: false,
+        beside: None,
         since_base: None,
         findings: Vec::new(),
         read: None,

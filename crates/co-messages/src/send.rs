@@ -1,6 +1,7 @@
 //! `msg.send`: a message from the asking member to a member's name, a session, `manager`, or one free member of a
 //! role, logged in the mailroom, which wakes every wait for it.
 
+use std::mem;
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
@@ -14,9 +15,10 @@ use co_store::roster::Directory;
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MergeAsk, Outgoing, Recipient, SendRoute, SentTo};
+use crate::files::Attached;
 use crate::members::{Reach, Staff};
 use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Wake, What};
+use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Settling, Wake, What};
 use crate::messages::room::Room;
 use crate::msg::wait::Hearing;
 use crate::msg::window::Window;
@@ -26,6 +28,9 @@ use crate::msg::window::Window;
 pub trait Settlements: Send + Sync {
     /// How `pr` merged or closed, as GitHub reads it now; none while it is open.
     fn settled(&self, pr: &PullRequestRef) -> Result<Option<Ending>, Refusal>;
+
+    /// How `pr` settled, a merge with its head and its commit, as GitHub reads it now; none while it is open.
+    fn settling(&self, pr: &PullRequestRef) -> Result<Option<Settling>, Refusal>;
 
     /// How `run` stands, as GitHub reads it now.
     fn run(&self, run: &RunRef) -> Result<RunNow, Refusal>;
@@ -124,6 +129,8 @@ pub(crate) struct Resolves {
     /// Whether it is the recipient's own message to the sender: an answer to it asks nothing back even where it is no
     /// open ask.
     pub(crate) own: bool,
+    /// The files that go with the answer.
+    pub(crate) files: Vec<Attached>,
 }
 
 /// A message as it was logged.
@@ -152,7 +159,12 @@ impl Sending {
     /// Logs `ask` from the asking member, resolving `resolves` for it. That ask is read under the mailroom's lock, so
     /// two resolutions of one ask never both land. An answer that resolves none is the same answer sent again, or goes
     /// out as a message of its own.
-    pub(crate) fn send(&self, asking: &Asking, ask: Outgoing, resolves: Option<Resolves>) -> Result<Logged, Refusal> {
+    pub(crate) fn send(
+        &self,
+        asking: &Asking,
+        ask: Outgoing,
+        mut resolves: Option<Resolves>,
+    ) -> Result<Logged, Refusal> {
         self.check(&ask.text)?;
         if ask.merge.is_some() && !matches!(ask.kind, Kind::Ask) {
             return Err(Refusal::new("a merge line is an ask: send it without --notice."));
@@ -188,6 +200,11 @@ impl Sending {
             Kind::Ask | Kind::Answer | Kind::Notice | Kind::Offer => None,
         };
         let merge = ask.merge;
+        let asked = merge.as_ref().map(|merge| merge.pr.clone());
+        let files = resolves
+            .as_mut()
+            .map(|resolves| mem::take(&mut resolves.files))
+            .unwrap_or_default();
         let asks_back = answer && matches!(ask.kind, Kind::Ask);
         let follows = resolves
             .as_ref()
@@ -210,6 +227,7 @@ impl Sending {
                     to: Vec::new(),
                     address,
                     text: ask.text,
+                    files,
                     meeting: None,
                     notice: matches!(ask.kind, Kind::Notice | Kind::Prompt),
                     no_deadline: ask.no_deadline,
@@ -280,6 +298,9 @@ impl Sending {
         );
         let (sent, sessions, passed_over, parked) =
             sent.map_err(|e| e.or(|e| Refusal::new(format!("the message did not log: {e}"))))?;
+        if let Some(pr) = &asked {
+            self.settled_meanwhile(pr);
+        }
         // Judged with no lock held, and only for a parked wait: a stop is read from the members' transcripts.
         let company = parked.contains(&true).then(|| self.hearing.look());
         // When `member`'s parked wait has the message due; none where something but a quiet window keeps it back.

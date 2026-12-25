@@ -99,6 +99,7 @@ impl WatcherNotice {
             answer: false,
             reply: None,
             asks_back: false,
+            files: Vec::new(),
             moved_from: None,
             follows: None,
             offer: false,
@@ -336,6 +337,7 @@ impl Sent {
                 // another ask is no repeat.
                 let flags = |m: &Sent| (m.notice, m.no_deadline, m.answer, m.asks_back, m.offer);
                 let same = m.text == self.text
+                    && m.files == self.files
                     && flags(m) == flags(self)
                     && (m.reply, m.follows) == (self.reply, self.follows);
                 return (same && m.to.iter().all(|to| !answering.contains(to.as_str()))).then_some(m);
