@@ -7,6 +7,7 @@ mod lanes;
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::num::NonZeroUsize;
+use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -219,10 +220,16 @@ impl Machine {
 
     /// Waits until the run's process is gone, and says how it stands.
     fn ended(&self, id: u64) -> State {
-        let lock = File::open(self.path(&format!("runs/{id}.lock"))).expect("a lock");
-        lock.lock_shared().expect("its process ends");
-        drop(lock);
-        self.state(id)
+        let path = self.path(&format!("runs/{id}.lock"));
+        // A run that waits anew has a new lock in the old one's place.
+        loop {
+            let lock = File::open(&path).expect("a lock");
+            lock.lock_shared().expect("its process ends");
+            let held = lock.metadata().expect("the lock").ino();
+            if fs::metadata(&path).expect("the lock").ino() == held {
+                return self.state(id);
+            }
+        }
     }
 
     fn state(&self, id: u64) -> State {
