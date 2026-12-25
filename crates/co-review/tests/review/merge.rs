@@ -55,6 +55,7 @@ pub(crate) trait Merges: Sized {
             acts: Acts::read(Path::new("no folder"), true).expect("no table"),
             again: AT_ONCE,
             trunk: Trunk::default(),
+            files: None,
         }
     }
 }

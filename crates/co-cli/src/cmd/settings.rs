@@ -5,6 +5,7 @@ pub mod check;
 mod checkout;
 mod commands;
 mod expected;
+pub mod head;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -52,6 +53,9 @@ use crate::cmd::msg::Print;
 use crate::cmd::update::version::Trials;
 use crate::{Checked, Command, Context, NO};
 
+/// The program in a checkout that searches a text for our names.
+pub(crate) const SEARCH: &str = "build/names.sh";
+
 /// `co settings`: reads every setting, and prints those the services read at their start, one name a line, as
 /// `co update` asks for them.
 #[derive(Debug, Args)]
@@ -93,11 +97,10 @@ impl Command for SettingsArgs {
     /// reads the names.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         if let Some(Alone::Check { folder }) = self.alone {
-            let found = Found::at(
-                &folder.map_or_else(|| ctx.company.main_checkout(), Ok)?,
-                ctx.company.env(),
-                &ctx.company.home()?.claude_skills(),
-            )?;
+            let folder = folder.map_or_else(|| ctx.company.main_checkout(), Ok)?;
+            let skills = ctx.company.home()?.claude_skills();
+            let search = folder.join(SEARCH);
+            let found = Found::at(&folder, ctx.company.env(), Some(&skills), &search)?;
             ctx.out.print(&found)?;
             return Ok(match found.wrong().is_empty() {
                 true => ExitCode::SUCCESS,

@@ -56,8 +56,9 @@ pub struct Found {
 }
 
 impl Found {
-    /// What is wrong in the checkout `root` and in the skills below `skills`; the page it names is fetched with `env`.
-    pub fn at(root: &Path, env: &Env, skills: &Path) -> Result<Found, Refusal> {
+    /// What is wrong in the checkout `root` and in the skills below `skills`; the page it names is fetched with `env`,
+    /// and `search` is the program that searches a text for our names.
+    pub fn at(root: &Path, env: &Env, skills: Option<&Path>, search: &Path) -> Result<Found, Refusal> {
         let root = root
             .canonicalize()
             .map_err(|e| Refusal::new(format!("{}: {e}", root.display())))?;
@@ -75,7 +76,7 @@ impl Found {
         found.texts(&root, &build);
         found.page(&root, env);
         found.commands(&root, expected.as_ref(), skills);
-        match Checkout::of(&root) {
+        match Checkout::of(&root, search) {
             Ok(checkout) => {
                 found.briefs(&checkout);
                 let unmet = expected.map(|expected| expected.unmet(&checkout)).unwrap_or_default();
@@ -167,7 +168,7 @@ impl Found {
 
     /// Each `co` command and option that the texts `expected` names, and the skills below `skills`, name is one of this
     /// program's.
-    fn commands(&mut self, root: &Path, expected: Option<&Expected>, skills: &Path) {
+    fn commands(&mut self, root: &Path, expected: Option<&Expected>, skills: Option<&Path>) {
         let cli = Cli::command();
         let places = expected.map_or(&[][..], |expected| expected.texts.as_slice());
         if expected.is_some() && places.is_empty() {
@@ -183,8 +184,10 @@ impl Found {
         );
         let unknown = Texts::of(root, places).unknown(&cli);
         self.wrong.extend(unknown.iter().map(ToString::to_string));
-        let unknown = Texts::skills(skills).unknown(&cli);
-        self.skills.extend(unknown.iter().map(ToString::to_string));
+        if let Some(skills) = skills {
+            let unknown = Texts::skills(skills).unknown(&cli);
+            self.skills.extend(unknown.iter().map(ToString::to_string));
+        }
     }
 
     /// What `co recall` searches is there, and the short texts hold the long ones' steps and decisions and stay short.

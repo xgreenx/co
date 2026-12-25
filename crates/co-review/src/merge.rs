@@ -29,9 +29,11 @@ use crate::holds::Held;
 use crate::state::{LastVerdict, Quoted, Standing, State};
 use crate::verdict::Writer;
 
+pub use files::HeadFiles;
 pub use trunk::Trunk;
 
 mod approval;
+mod files;
 mod trunk;
 
 /// What keeps a request from merging inside a joint one.
@@ -92,6 +94,8 @@ pub struct Merging<'a, G, A> {
     pub again: AskAgain,
     /// Which main branches take no merge while they are red.
     pub trunk: Trunk<'a>,
+    /// The check of each request's head files; none where nothing checks them.
+    pub files: Option<&'a dyn HeadFiles>,
 }
 
 impl<G, A: Acting> Merging<'_, G, A> {
@@ -521,20 +525,23 @@ impl Company<'_, Store> {
                 state,
                 mergeable,
             } = looked;
-            let merged = by.trunk.lets(by.github, request).and_then(|told| {
-                let merged = match mergeable {
-                    Ok(mergeable) => self.land(&by, mergeable, &before),
-                    Err(why) => self
-                        .merged_with_approval(&by, request, state.as_ref(), &before)
-                        .unwrap_or_else(|| Err(why.into())),
-                };
-                let merged = merged?;
-                let trunk = match by.trunk.mends {
-                    Some(_) => told.map(|told| self.noted(request, told)),
-                    None => told,
-                };
-                Ok(Merged { trunk, ..merged })
-            });
+            let checked = by.files.map_or(Ok(()), |files| files.lets(request));
+            let merged = checked
+                .and_then(|()| by.trunk.lets(by.github, request))
+                .and_then(|told| {
+                    let merged = match mergeable {
+                        Ok(mergeable) => self.land(&by, mergeable, &before),
+                        Err(why) => self
+                            .merged_with_approval(&by, request, state.as_ref(), &before)
+                            .unwrap_or_else(|| Err(why.into())),
+                    };
+                    let merged = merged?;
+                    let trunk = match by.trunk.mends {
+                        Some(_) => told.map(|told| self.noted(request, told)),
+                        None => told,
+                    };
+                    Ok(Merged { trunk, ..merged })
+                });
             moved |= merged.is_ok();
             Attempt { request, state, merged }
         })

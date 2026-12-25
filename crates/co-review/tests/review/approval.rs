@@ -211,6 +211,7 @@ impl Merges for Shop<'_> {
             acting: self,
             acts: Acts::read(folder, true).expect("a table"),
             again: AT_ONCE,
+            files: None,
             trunk: Trunk {
                 mains: &self.mains,
                 mends: None,

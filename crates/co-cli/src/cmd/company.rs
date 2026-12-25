@@ -12,8 +12,9 @@ use std::process::ExitCode;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use crate::cmd::settings::head::HeadCheck;
 use clap::{Args, Subcommand};
-use co_core::company::OWNER;
+use co_core::company::{OWNER, REPOSITORY};
 use co_core::daemon::ask;
 use co_core::{
     Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
@@ -1310,6 +1311,12 @@ impl MergeArgs {
             out.print(format_args!("whether a main branch is red is not known: {why}\n"))?;
             Ok::<_, Refusal>(Vec::new())
         })?;
+        let checkout = place.main_checkout()?;
+        let head = HeadCheck {
+            repository: &REPOSITORY,
+            checkout: &checkout,
+            env: place.env(),
+        };
         let by = Merging {
             github: &**github,
             acting: &doers,
@@ -1319,6 +1326,7 @@ impl MergeArgs {
                 mains: &mains,
                 mends: self.mends.as_deref(),
             },
+            files: Some(&head),
         };
         // Ahead of every look: a merge may not go by an approval that an earlier run left.
         let left = LeftApprovals {

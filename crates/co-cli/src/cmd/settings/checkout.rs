@@ -47,11 +47,13 @@ pub(crate) struct Checkout {
     pub(crate) limits: StaffLimits,
     pub(crate) closed: Closed,
     pub(crate) table: Table,
+    /// The program that searches a text for our names.
+    pub(crate) search: PathBuf,
 }
 
 impl Checkout {
-    /// The settings of the checkout `root`.
-    pub(crate) fn of(root: &Path) -> Result<Checkout, Refusal> {
+    /// The settings of the checkout `root`, whose texts `search` searches for our names.
+    pub(crate) fn of(root: &Path, search: &Path) -> Result<Checkout, Refusal> {
         let build = Build::at(root.join("build"));
         let refused =
             |what: &str, why: &dyn fmt::Display| Refusal::new(format!("build/{FILE} is not asked: {what}: {why}"));
@@ -62,6 +64,7 @@ impl Checkout {
             table: Table::of(&build).map_err(|e| refused("triggers.toml", &e))?,
             closed: Closed::of(root, Path::new(HOME))?,
             root: root.to_owned(),
+            search: search.to_owned(),
             build,
         })
     }

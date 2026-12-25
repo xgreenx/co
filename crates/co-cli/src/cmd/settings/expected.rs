@@ -660,7 +660,7 @@ impl Asked for NameLine {
     }
 
     fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
-        let search = checkout.build.path().join("names.sh").display().to_string();
+        let search = checkout.search.display().to_string();
         let mut unmet = Vec::new();
         for line in &self.texts.0 {
             let text = checkout.filled(line, "")?;

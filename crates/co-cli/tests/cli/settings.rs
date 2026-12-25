@@ -9,12 +9,14 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use co_cli::cmd::settings::head::HeadCheck;
 use co_core::company::Settings;
 use co_core::daemon::{Stamp, StoreId};
-use co_core::{Acts, Build, Home};
+use co_core::{Acts, Build, Env, Home};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::store::GitStore;
+use co_review::merge::{HeadFiles as _, MergeRequest};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use tempfile::TempDir;
@@ -1001,5 +1003,99 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
         assert!(ran.err.contains("approvals.toml"), "{stopped:?}: {}", ran.err);
     }
     assert!(!company.tasks().join("T-0001").exists());
+    Ok(())
+}
+
+/// A repository of the sample company, and the main checkout that clones it, as a merge into it finds them.
+struct Origin {
+    folder: TempDir,
+    sample: Checkout,
+}
+
+impl Origin {
+    /// The sample's files, committed.
+    fn open() -> Result<Origin, Box<dyn Error>> {
+        let sample = Checkout::open()?;
+        let origin = sample.0.path();
+        Origin::git(origin, &["init", "--quiet", "--initial-branch=main"])?;
+        Origin::git(origin, &["add", "--all"])?;
+        Origin::git(origin, &["commit", "--quiet", "--message", "the sample"])?;
+        let folder = tempfile::tempdir()?;
+        let cloned = Command::new("git")
+            .args(["clone", "--quiet"])
+            .arg(origin)
+            .arg(folder.path().join("main"))
+            .status()?;
+        assert!(cloned.success());
+        Ok(Origin { folder, sample })
+    }
+
+    /// Runs git with `words` in `folder`.
+    fn git(folder: &Path, words: &[&str]) -> Result<String, Box<dyn Error>> {
+        let ran = Command::new("git")
+            .args(["-c", "user.name=Lin", "-c", "user.email=lin@example.com", "-C"])
+            .arg(folder)
+            .args(words)
+            .output()?;
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        Ok(String::from_utf8(ran.stdout)?.trim().to_owned())
+    }
+
+    /// A commit on top of the sample whose `file` begins with `text`: its sha.
+    fn head(&self, file: &str, text: &str) -> Result<String, Box<dyn Error>> {
+        let origin = self.sample.0.path();
+        let path = origin.join(file);
+        let was = fs::read_to_string(&path).unwrap_or_default();
+        fs::write(&path, format!("{text}{was}"))?;
+        Origin::git(origin, &["commit", "--quiet", "--all", "--message", file])?;
+        Origin::git(origin, &["rev-parse", "HEAD"])
+    }
+
+    /// What the check of the main checkout says of a merge of `sha` through the pull request `pr`.
+    fn lets(&self, pr: &str, sha: &str) -> Result<Result<(), String>, Box<dyn Error>> {
+        let checkout = self.folder.path().join("main");
+        let check = HeadCheck {
+            repository: "your-login/your-company",
+            checkout: &checkout,
+            env: &Env::current(),
+        };
+        let request = MergeRequest {
+            pr: pr.parse()?,
+            sha: sha.parse()?,
+            joint: false,
+            unnamed: None,
+            read: None,
+            decision: None,
+            reverts: None,
+        };
+        Ok(check.lets(&request).map_err(|why| why.to_string()))
+    }
+}
+
+/// A merge into the company's repository checks the head's files as `co settings check` does, and runs no program of
+/// the head; one into another repository is not checked. Breaks: let `HeadCheck::lets` pass every request; or run the
+/// head's `build/names.sh`.
+#[test]
+fn a_merge_into_the_company_checks_its_head_files() -> Outcome {
+    let origin = Origin::open()?;
+    let company = "https://github.com/your-login/your-company/pull/5";
+    let clean = Origin::git(origin.sample.0.path(), &["rev-parse", "HEAD"])?;
+    assert_eq!(origin.lets(company, &clean)?, Ok(()));
+
+    let marker = origin.folder.path().join("ran");
+    let script = format!("#!/bin/sh\ntouch {}\n! grep -q zebra\n", marker.display());
+    let head_script = origin.head("build/names.sh", &script)?;
+    assert_eq!(origin.lets(company, &head_script)?, Ok(()));
+    assert!(!marker.exists(), "the head's search ran");
+
+    let stale = origin.head("build/templates/brief/developer.md", "Read `co msg sned <id>`.\n")?;
+    let refused = origin
+        .lets(company, &stale)?
+        .expect_err("a stale command stops the merge");
+    assert!(
+        refused.contains("build/templates/brief/developer.md:1: `msg sned <id>`: co msg has no command sned"),
+        "{refused}"
+    );
+    assert_eq!(origin.lets("https://github.com/lin/other/pull/2", &stale)?, Ok(()));
     Ok(())
 }
