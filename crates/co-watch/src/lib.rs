@@ -57,6 +57,7 @@ pub mod runwatch;
 pub mod safeguards;
 pub mod selfmerge;
 pub mod slots;
+pub mod standings;
 pub mod state;
 pub mod stillneeded;
 pub mod storelink;

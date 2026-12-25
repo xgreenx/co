@@ -1,0 +1,1 @@
+- **`co next` answers at once:** the daemon keeps what GitHub last told of the open requests and reads it anew in the background, after each event of GitHub and each change of the tasks. The command waits for no network. Where the last read is two minutes old or more, a line says how old.
