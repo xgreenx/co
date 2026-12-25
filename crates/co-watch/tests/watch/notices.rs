@@ -21,9 +21,9 @@ use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{
-    ActionsRun, Activity, Asked, Association, Ci, Compare, Conclusion, GitHubReview, Head, Issue, IssueText, Known,
-    Login, Note, PostId, ReviewState, RollupState, RunEvent, RunStand, RunStatus, SearchHit, SearchKind, Settlement,
-    Title,
+    ActionsRun, Activity, Asked, Association, CheckStands, Ci, Compare, Conclusion, GitHubReview, Head, HeadCheck,
+    Issue, IssueText, Known, Login, Note, Outcome, PostId, ReviewState, RollupState, RunEvent, RunStand, RunStatus,
+    SearchHit, SearchKind, Settlement, Title,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
@@ -3151,6 +3151,46 @@ fn passed_ci_names_the_one_step_that_is_left() {
         assert_eq!((to.as_str(), wake), ("local_developer", Wake::Ride));
         let passed = format!("{}: {URL}: CI passed at 0123456. ", watched.task);
         assert!(text.starts_with(&passed) && text.ends_with(left), "{text}");
+    }
+}
+
+/// A head on which one check of an app passed and that no workflow runs on tells that CI passed once its wait for the
+/// first workflow ends, with no event after that check's; and so does the next daemon, where the first ended before.
+/// Break: look again at the next event alone; let the kept answer stand; or keep nothing of the wait over a restart.
+#[test]
+fn passed_ci_of_a_head_without_a_workflow_is_told_with_no_further_event() {
+    for restarted in [false, true] {
+        let now = Stopped.now();
+        let waits = Ci {
+            running: vec![Ci::FIRST_WORKFLOW.to_owned()],
+            checks: vec![HeadCheck {
+                name: "DCO".to_owned(),
+                stands: CheckStands::Ended {
+                    outcome: Some(Outcome::Passed),
+                    started: None,
+                    ended: Some((now - SignedDuration::from_secs(59)).into()),
+                },
+            }],
+            ..ci(RollupState::Pending, &[])
+        };
+        let watched = Watched::of(FakeGitHub {
+            ci_first: Some([(URL.to_owned(), waits)].into()),
+            ..passed_ci(false)
+        });
+        watched.event(Kind::CheckSuite, Some(9));
+        // Told of once the worker is done with the check's event.
+        watched.event(Kind::PullRequestReview, Some(9));
+        assert_eq!(watched.next(), watched.reviewed(), "CI is told to nobody yet");
+
+        let (to, text, _) = if restarted {
+            watched.again().next()
+        } else {
+            watched.ground.clock.pass(SignedDuration::from_secs(1));
+            watched.next()
+        };
+        let passed = format!("{}: {URL}: CI passed at 0123456", watched.task);
+        assert_eq!(to, "local_developer");
+        assert!(text.starts_with(&passed), "{text}");
     }
 }
 

@@ -426,6 +426,7 @@ impl Notices {
             insiders: LruCache::new(TOLD),
             behind: true,
             kept: VecDeque::new(),
+            fresh: BTreeMap::new(),
         };
         thread::Builder::new()
             .name("co watch.github".to_owned())
@@ -441,8 +442,9 @@ impl Notices {
                             teller.heard(news);
                         }
                         teller.trunk.overdue(&mut teller.log, teller.reads.clock.now());
+                        teller.waited();
                     });
-                    queue.told(&teller.kept);
+                    queue.told(teller.untold());
                 }
             })?;
         Ok(Notices { waiting, checks: heard })
@@ -629,10 +631,10 @@ impl Waiting {
     }
 
     /// The worker told what it took, but for `kept`.
-    fn told(&self, kept: &VecDeque<Item>) {
+    fn told(&self, kept: VecDeque<Item>) {
         let mut news = self.news.lock().whole();
         news.taken = None;
-        news.kept.clone_from(kept);
+        news.kept = kept;
         news.save();
     }
 
@@ -682,7 +684,8 @@ pub(crate) struct Untold;
 /// merges each repo's PRs, the parents every `co` process keeps, the `co` a notice names, the log it tells through, the
 /// review requests and the issues it looks for, the member and thing of each notice it told, when it last told a link
 /// from outside on each PR, whether each contributor is one of a repository's own people, whether what ended while no
-/// daemon ran is still to be read, and the news a failed read or notice left untold, oldest first.
+/// daemon ran is still to be read, the news a failed read or notice left untold, oldest first, and the PRs whose head
+/// waits for its first workflow, by when that wait ends.
 struct Teller<G> {
     reads: WorkerReads<G>,
     github: Arc<G>,
@@ -698,6 +701,7 @@ struct Teller<G> {
     insiders: LruCache<(Repo, u64), bool>,
     behind: bool,
     kept: VecDeque<Item>,
+    fresh: BTreeMap<PullRequestRef, At>,
 }
 
 impl<G: GitHub> Teller<G> {
@@ -728,10 +732,31 @@ impl<G: GitHub> Teller<G> {
         }
     }
 
-    /// How long the worker rests without news, until a red main branch is due to its team lead; none for no such.
+    /// How long the worker rests without news, until a red main branch is due to its team lead or a head's wait for its
+    /// first workflow ends; none for no such.
     fn rests(&self) -> Option<Duration> {
-        let left = self.trunk.next()?.duration_since(self.reads.clock.now());
-        Some(Duration::try_from(left).unwrap_or_default())
+        let settles = self.fresh.values().min().map(|at| Timestamp::from(*at));
+        let next = self.trunk.next().into_iter().chain(settles).min()?;
+        Some(Duration::try_from(next.duration_since(self.reads.clock.now())).unwrap_or_default())
+    }
+
+    /// Reads the checks of each PR again whose head's wait for its first workflow ended: no event tells of that.
+    fn waited(&mut self) {
+        let now = self.reads.clock.now().into();
+        let due: Vec<_> = self.fresh.extract_if(.., |_, settles| *settles <= now).collect();
+        for (pr, _) in due {
+            let news = Item::Pr(pr, News::Ci);
+            if self.follow(&news).is_err() {
+                self.keep(news);
+            }
+        }
+    }
+
+    /// What the next daemon tells if this one ends now: the kept news, and the CI of each head that waits for its first
+    /// workflow.
+    fn untold(&self) -> VecDeque<Item> {
+        let fresh = self.fresh.keys().map(|pr| Item::Pr(pr.clone(), News::Ci));
+        self.kept.iter().cloned().chain(fresh).collect()
     }
 
     /// Tells the kept news, oldest first, then `news`, an event having come: news that fails again is kept for the next
@@ -1485,15 +1510,20 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// How CI ended on the head of a PR the company opened; none while it runs, or when every failing check is a run
-    /// GitHub refused for the account's billing.
-    fn ci(&self, pr: &PullRequestRef) -> Result<Option<Told>, GitHubError> {
+    /// GitHub refused for the account's billing. A head that waits for its first workflow is read again when that ends.
+    fn ci(&mut self, pr: &PullRequestRef) -> Result<Option<Told>, GitHubError> {
         let ci = self
             .reads
             .checks
             .read(slice::from_ref(pr), self.reads.clock.now())?
             .into_values()
             .next();
-        Ok(ci.filter(Ci::ours).and_then(|ci| {
+        let ci = ci.filter(Ci::ours);
+        match ci.as_ref().and_then(Ci::settles) {
+            Some(settles) => self.fresh.insert(pr.clone(), settles),
+            None => self.fresh.remove(pr),
+        };
+        Ok(ci.and_then(|ci| {
             let outcome = ci.outcome().filter(|outcome| *outcome == Outcome::Passed || ci.red())?;
             Some(Told::Ci {
                 outcome,
