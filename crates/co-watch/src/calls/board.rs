@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Group, PullRequestRef, Refusal, Repo, Sha, Whole as _};
+use co_core::{At, Group, PullRequestRef, Refusal, Whole as _};
 use co_messages::answer::Answer;
 use co_messages::envelope::{Asking, Kind, Outgoing, SendRoute, SentTo};
 use co_messages::messages::room::{Part, Room};
@@ -34,23 +34,10 @@ pub struct OpenSeat {
     /// The sessions of the members that can fill it; kept in the daemon.
     #[serde(skip)]
     pub readers: BTreeSet<String>,
-    /// How its call stands.
-    pub call: SeatCall,
-}
-
-/// How the call of a seat stands.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SeatCall {
-    /// It is out.
-    Called {
-        /// Whom it asks, by name.
-        name: String,
-        /// Since when.
-        since: At,
-    },
-    /// It goes out once the checks pass at the newest commit.
-    Waits,
+    /// Whom its call asks, by name.
+    pub name: String,
+    /// Since when.
+    pub since: At,
 }
 
 /// An open request that is ready for its reviews.
@@ -100,10 +87,7 @@ impl Serves for CallBoard {
 impl fmt::Display for OpenSeat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let positions = Turn::positions(slice::from_ref(&self.group));
-        match &self.call {
-            SeatCall::Called { name, since } => write!(f, "{positions}: {name}, called at {since}"),
-            SeatCall::Waits => write!(f, "{positions}: called once the checks pass"),
-        }
+        write!(f, "{positions}: {}, called at {}", self.name, self.since)
     }
 }
 
@@ -143,31 +127,26 @@ impl CalledSends {
             return Ok(None);
         };
         let positions = Turn::positions(slice::from_ref(&seat.group));
-        Ok(Some(Refusal::new(match &seat.call {
-            SeatCall::Called { name, since } => {
-                let id = seat.readers.iter().find_map(|member| {
-                    self.sending.room.read(|mailroom| {
-                        let inbox = mailroom.inbox(member);
-                        inbox.reviews_asked(&pr, &followed.author).next().map(|sent| sent.id)
-                    })
-                });
-                let about = id.map_or_else(String::new, |id| {
-                    format!(" A question about it: `co msg send {name} --re {id}`.")
-                });
-                format!("`co` called {name} for the {positions} seat of {pr} at {since}: ask nobody by hand.{about}")
-            }
-            SeatCall::Waits => format!(
-                "`co` calls the {positions} of {pr} once the checks pass at its newest commit: ask nobody by hand."
-            ),
-        })))
+        let id = seat.readers.iter().find_map(|member| {
+            self.sending.room.read(|mailroom| {
+                let inbox = mailroom.inbox(member);
+                inbox.reviews_asked(&pr, &followed.author).next().map(|sent| sent.id)
+            })
+        });
+        let (name, since) = (&seat.name, seat.since);
+        let about = id.map_or_else(String::new, |id| {
+            format!(" A question about it: `co msg send {name} --re {id}`.")
+        });
+        Ok(Some(Refusal::new(format!(
+            "`co` called {name} for the {positions} seat of {pr} at {since}: ask nobody by hand.{about}"
+        ))))
     }
 }
 
-/// The requests and the commits that GitHub's events named since the duty last looked.
+/// The requests that GitHub's events named since the duty last looked.
 #[derive(Debug, Default)]
 pub(crate) struct Named {
     pub(crate) requests: BTreeSet<PullRequestRef>,
-    pub(crate) commits: BTreeSet<(Repo, Sha)>,
 }
 
 /// What hears of the requests at GitHub.
@@ -197,23 +176,15 @@ impl CallNews {
 
 impl Hears for CallNews {
     fn hear(&self, event: &GitHubEvent) {
-        // The end of a run is told by an event of its own.
-        let told = matches!(
-            event.kind,
-            EventKind::PullRequest | EventKind::CheckSuite | EventKind::CheckRun
-        );
-        if event.going || !told {
+        let Some(number) = event.number.filter(|_| event.kind == EventKind::PullRequest) else {
             return;
-        }
-        let mut named = self.named.lock().whole();
-        if let Some(number) = event.number {
-            let repo = event.repo.clone();
-            named.requests.insert(PullRequestRef { repo, number });
-        }
-        if let Some(head) = &event.head {
-            named.commits.insert((event.repo.clone(), head.clone()));
-        }
-        drop(named);
+        };
+        let repo = event.repo.clone();
+        self.named
+            .lock()
+            .whole()
+            .requests
+            .insert(PullRequestRef { repo, number });
         self.heard.fetch_add(1, Ordering::SeqCst);
         self.room.wake();
     }

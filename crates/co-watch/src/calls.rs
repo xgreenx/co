@@ -1,6 +1,6 @@
 //! The reviewers' calls: once a linked request is no draft, each seat its route names gets one open ask with the link,
 //! for one member of it. A push before the verdict leaves the ask where it is; one after it calls the same member again
-//! once the checks pass there. The ask ends with the verdict, and the watcher takes it back once the request merges,
+//! at once, whatever the checks say. The ask ends with the verdict, and the watcher takes it back once the request merges,
 //! closes, turns draft or is held.
 
 mod board;
@@ -15,7 +15,7 @@ use co_core::{
     At, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef, Refusal, Sha,
     ShortSha as _, StaffRow, TEAM_LEAD,
 };
-use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, Known, RequiredChecks};
+use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, Known};
 use co_messages::members::{KeptStaff, Members};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
@@ -29,7 +29,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use board::{CallBoard, CallNews, CalledSends, CallsRoute, Followed, OpenSeat, SeatCall};
+pub use board::{CallBoard, CallNews, CalledSends, CallsRoute, Followed, OpenSeat};
 
 use self::board::Moved;
 use crate::duty::{Duty, News, Tell};
@@ -41,7 +41,7 @@ const EVERY: Duration = Duration::from_secs(60 * 60);
 /// The shortest sleep: a moment that is past stays so while the passes fail, and they never run without a rest.
 const PAUSE: Duration = Duration::from_secs(60);
 
-/// How long after a read that GitHub refused, or answered with an old commit, it is asked again.
+/// How long after a read that GitHub refused it is asked again.
 const AGAIN: Duration = Duration::from_secs(5 * 60);
 
 /// The duty: one pass at each change of a task and each event of a request.
@@ -52,7 +52,7 @@ pub struct Calls<G, A> {
     pub store: Arc<ReadStore>,
     /// Takes an ask back, over the log that holds the members' asks and holds.
     pub sends: WatcherSends,
-    /// GitHub, which tells each request's newest commit, its files and its checks.
+    /// GitHub, which tells each request's newest commit and its files.
     pub github: Arc<G>,
     /// The commits' parents, by which a merge of the base carries a verdict.
     pub known: Known,
@@ -76,7 +76,7 @@ pub struct Looked {
     /// The open seats of each request at the commit named, and how many events its task had then: they stay the same
     /// until another event or commit.
     vacant: HashMap<PullRequestRef, (usize, Sha, Vec<Vacant>)>,
-    /// When a head's wait for its first check ends.
+    /// When a request whose files did not read is read again.
     next: Option<Timestamp>,
 }
 
@@ -88,8 +88,6 @@ struct Live {
     ready: bool,
     /// The files it changes, both names of a renamed one.
     files: Vec<String>,
-    /// Whether nothing keeps a second read of its head: the checks passed or none runs. None while that is not read.
-    passed: Option<bool>,
     read: Timestamp,
 }
 
@@ -297,11 +295,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let named = self.news.take();
         let looked = &mut self.looked.live;
         looked.retain(|pr, _| open.iter().any(|open| open.pr == *pr));
-        looked.retain(|pr, live| {
-            !named.requests.contains(pr)
-                && !named.commits.contains(&(pr.repo.clone(), live.sha.clone()))
-                && now.duration_since(live.read).unsigned_abs() < EVERY
-        });
+        looked.retain(|pr, live| !named.requests.contains(pr) && now.duration_since(live.read).unsigned_abs() < EVERY);
         let due: Vec<PullRequestRef> = open
             .iter()
             .map(|open| &open.pr)
@@ -328,7 +322,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 sha: head.sha,
                 ready,
                 files: files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect(),
-                passed: None,
                 read: now,
             };
             looked.insert(pr, live);
@@ -429,42 +422,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         }
         self.looked.vacant = kept;
         (vacant, unknown)
-    }
-
-    /// Whether nothing at `pr`'s newest commit keeps a second read: its checks passed, or it runs none.
-    fn passed(&mut self, pr: &PullRequestRef, now: Timestamp) -> bool {
-        let known = self.looked.live.get(pr).and_then(|live| live.passed);
-        if let Some(passed) = known {
-            return passed;
-        }
-        let read = match self.github.checks(slice::from_ref(pr)) {
-            Ok(read) => read,
-            Err(error) => {
-                tracing::warn!(%error, %pr, "co_watch::calls: its checks did not read");
-                self.again(now);
-                return false;
-            }
-        };
-        let Some((ci, live)) = read.get(pr).zip(self.looked.live.get_mut(pr)) else {
-            return false;
-        };
-        if ci.head != live.sha {
-            // One of the two answers is old.
-            self.again(now);
-            return false;
-        }
-        if let Some(settles) = ci.settles().map(Timestamp::from).filter(|settles| *settles > now) {
-            // No event tells that a head stays without checks: the next pass reads it again.
-            self.looked.next = Some(self.looked.next.map_or(settles, |next| next.min(settles)));
-            return false;
-        }
-        let passed = match ci.required_checks() {
-            RequiredChecks::Passed => true,
-            RequiredChecks::Absent(_) => ci.running.is_empty(),
-            RequiredChecks::Failed(_) | RequiredChecks::Untested(_) | RequiredChecks::Running(_) => false,
-        };
-        live.passed = Some(passed);
-        passed
     }
 
     /// The sessions of the members that the rows of `open` name beside its author.
@@ -649,9 +606,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 let call = match call {
                     Some(call) => {
                         stand.insert(call.text.clone());
-                        Some(call)
+                        call
                     }
-                    None if seat.last.is_some() && !self.passed(&one.pr, now) => None,
                     None => {
                         let busy = out.iter().map(|call| call.to.clone()).collect();
                         let reader = self.reader(&round, seat, &busy, &given);
@@ -663,23 +619,21 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                         .to_string();
                         tells.push(Tell::owed(&reader.to, &text, Wake::Now));
                         given.insert(reader.to.clone());
-                        Some(Call {
+                        Call {
                             group: seat.group.clone(),
                             to: reader.to,
                             at: now.into(),
                             text,
-                        })
+                        }
                     }
                 };
                 seen.push(OpenSeat {
                     group: seat.group.clone(),
                     readers: round.readers(seat),
-                    call: call.as_ref().map_or(SeatCall::Waits, |call| SeatCall::Called {
-                        name: members.directory.label(&call.to).to_owned(),
-                        since: call.at,
-                    }),
+                    name: members.directory.label(&call.to).to_owned(),
+                    since: call.at,
                 });
-                out.extend(call);
+                out.push(call);
             }
             shown.insert(
                 one.pr.clone(),

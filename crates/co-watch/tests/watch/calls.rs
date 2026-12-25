@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{Body, Build, Config, Decision, Group, PrRow, PrSettled, PrState, Presence, Refusal, StaffRow, Verdict};
-use co_fixtures::github::{Batch, FakeGitHub, ci_at};
+use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::tasks::{HEAD, URL, commit_id, linked, pull, session, verdict_of};
 use co_github::{Head, Known, Login, RollupState};
 use co_messages::answer::Answer as _;
@@ -306,11 +306,12 @@ fn a_push_before_the_verdict_calls_nobody_again() {
     assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [1; 2]);
 }
 
-/// Breaks: call a reader again before the checks passed, or though they failed; or the member at rest in place of the
-/// one who knows the request.
+/// Breaks: wait for the checks before a reader is called again; or call the member at rest in place of the one who
+/// knows the request.
 #[test]
-fn a_verdict_that_a_push_left_behind_calls_the_same_member_once_the_checks_pass() {
-    for passes in [Some(RollupState::Success), None] {
+fn a_verdict_that_a_push_left_behind_calls_the_same_member_at_the_push() {
+    let ran = [RollupState::Pending, RollupState::Failure, RollupState::Success].map(Some);
+    for checks in ran.into_iter().chain([None]) {
         for decision in [Decision::Approve, Decision::Changes] {
             let mut seats = Seats::of(READY);
             seats.called();
@@ -320,24 +321,33 @@ fn a_verdict_that_a_push_left_behind_calls_the_same_member_once_the_checks_pass(
 
             seats.second("dry-second", Presence::Idle);
             seats.is(FIRST, "developer", Presence::Working);
-            let at = |checks| Told {
+            seats.github(Told {
                 sha: NEXT,
                 checks,
                 ..READY
-            };
-            for waits in [RollupState::Pending, RollupState::Failure] {
-                seats.github(at(Some(waits)));
-                assert_eq!(seats.called(), Vec::<String>::new(), "{waits:?}");
-            }
-            seats.github(at(passes));
+            });
             let calls = seats.turn();
             let [(to, text)] = calls.as_slice() else {
-                panic!("one call: {calls:?}")
+                panic!("one call at {checks:?}: {calls:?}")
             };
             assert_eq!(to, FIRST);
             assert!(text.contains("your review again") && text.contains("--since"), "{text}");
             assert_eq!(seats.called(), Vec::<String>::new());
         }
+    }
+}
+
+/// Breaks: leave a call with a member that went off; or leave its ask open beside the one that takes its place.
+#[test]
+fn a_member_that_goes_off_leaves_its_call_to_another_and_keeps_no_ask() {
+    let mut seats = Seats::of(READY);
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+    seats.second("dry-second", Presence::Idle);
+    seats.is(FIRST, "developer", Presence::Off);
+    assert_eq!(seats.called(), [SECOND]);
+    for _ in 0..2 {
+        assert_eq!([FIRST, SECOND, LEAD].map(|member| seats.open(member)), [0, 1, 1]);
+        assert_eq!(seats.called(), Vec::<String>::new());
     }
 }
 
@@ -520,22 +530,15 @@ fn a_stop_of_the_work_calls_nobody_until_it_ends() {
     assert_eq!(seats.called(), [FIRST, LEAD]);
 }
 
-/// Breaks: let one unread answer end the whole pass, and the other seats wait with it; or wait an hour to read again.
+/// Breaks: let one request whose files do not read end the whole pass; or wait an hour to read it again.
 #[test]
-fn checks_that_do_not_read_hold_up_their_own_seat_alone_and_are_read_again_soon() {
+fn a_request_whose_files_do_not_read_is_read_again_soon() {
     let mut seats = Seats::of(READY);
-    seats.verdict(FIRST, "developer", Decision::Approve);
-    let passed = Told {
-        sha: NEXT,
-        checks: Some(RollupState::Success),
-        ..READY
-    };
-    seats.github(passed.clone());
-    let mut silent = FakeGitHub::from(passed.clone());
-    silent.failing.insert(Batch::Checks);
+    let mut silent = FakeGitHub::from(READY);
+    silent.files.clear();
     seats.duty.github = Arc::new(silent);
-    assert_eq!(seats.called(), [LEAD]);
+    assert_eq!(seats.called(), Vec::<String>::new());
     assert_eq!(seats.duty.every(NOW.parse().unwrap()), Duration::from_secs(5 * 60));
-    seats.duty.github = Arc::new(passed.into());
-    assert_eq!(seats.called(), [FIRST]);
+    seats.duty.github = Arc::new(READY.into());
+    assert_eq!(seats.called(), [FIRST, LEAD]);
 }
