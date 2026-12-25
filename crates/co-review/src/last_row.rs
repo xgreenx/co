@@ -199,7 +199,8 @@ pub(crate) struct Board<'r> {
     pub(crate) waits: Waits,
     /// The place of each row in the one order they are offered in.
     pub(crate) places: Places,
-    allowance: u8,
+    /// The points that a member may hold.
+    pub(crate) allowance: u8,
     hold: Option<&'r Hold>,
 }
 
@@ -309,6 +310,12 @@ impl<'r> Board<'r> {
         let mut rows: Vec<FreeRow> = rows.collect();
         rows.sort_by_cached_key(|one| self.places.of(&one.task, &one.row));
         rows
+    }
+
+    /// The open task `id` with the unfinished rows of its plan.
+    pub(crate) fn planned(&self, id: &str) -> Option<(&Task, &[Row])> {
+        let open = self.tasks.iter().find(|open| open.task.id == id)?;
+        Some((&*open.task, &*open.rows))
     }
 
     /// The take that wrote the owner cell of `one`; none where the plan names its owner itself.

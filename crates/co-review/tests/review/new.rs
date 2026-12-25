@@ -7,6 +7,7 @@ use co_core::{Assigned, Body, ChatMessage, ChatPerson, Chatted, MANAGER, Sha};
 use co_fixtures::github::FakeGitHub;
 use co_review::company::{CompanyError, NewTask, Pin};
 use co_review::plan::{HandFile, Rewrite};
+use co_review::split::SplitAnswer;
 use co_store::task::{Task, TaskFile, Tasks};
 
 use crate::fixture::{Desk, HOLDS_TOKEN, Outcome, Refused, SECOND_REPO, member, token};
@@ -135,6 +136,7 @@ fn the_manager_writes_the_new_task_s_intake_and_its_team_lead_does_not() -> Outc
         text,
         base: None,
         same: &[],
+        split: SplitAnswer::Missing,
     };
     let lead = Assigned {
         role: "team-lead".into(),

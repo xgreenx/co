@@ -34,6 +34,7 @@ use crate::holds::Holds;
 use crate::last_row::{Board, Open};
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
 use crate::sets::QuestionsError;
+use crate::split::{SplitAnswer, Unanswered};
 use crate::take::{Taker, Takes, Taking};
 use crate::wanted::{Filled, Wanted};
 
@@ -125,6 +126,9 @@ pub enum CompanyError {
     /// GitHub did not tell which earlier verdicts count, and the action rests on one of them.
     #[error(transparent)]
     Carry(#[from] CarryError),
+    /// A plan's rows are split anew, and nobody said why no other split is faster.
+    #[error(transparent)]
+    Unanswered(#[from] Box<Unanswered>),
 }
 
 impl From<MissingError> for CompanyError {
@@ -396,7 +400,8 @@ impl Company<'_> {
     /// moved, so no write reverts them.
     pub fn plan(&mut self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         let store = self.store;
-        store.write(|write| self.planned(write, rewrite))
+        let planned = store.write(|write| self.planned(write, rewrite));
+        planned.map_err(|error| self.counted(error))
     }
 
     /// [`Company::plan`] inside `write`.
@@ -404,6 +409,9 @@ impl Company<'_> {
         let task = write.load(rewrite.task_id.as_str())?;
         self.member(&task, rewrite.file.writers())?;
         self.clean(rewrite.text)?;
+        if let SplitAnswer::Given(answer) = rewrite.split {
+            self.clean(answer)?;
+        }
         if let Some(refusal) = rewrite.refusal() {
             return Err(refusal.into());
         }
@@ -431,7 +439,22 @@ impl Company<'_> {
         {
             return Err(refusal.into());
         }
-        let (before, after) = write.replace(rewrite.task_id.as_str(), file, over, file.name())?;
+        let id = rewrite.task_id.as_str();
+        let split = match rewrite.file {
+            HandFile::Plan if self.config.routing.asks_split => {
+                let held = write.text(id, file)?;
+                rewrite.split_line(&task, &held, &over(&held)?).map_err(Box::new)?
+            }
+            _ => None,
+        };
+        let (before, after) = write.replace(id, file, over, file.name())?;
+        let mut owes = Vec::new();
+        if let Some(split) = split {
+            if split.answer.is_none() {
+                owes.clone_from(&split.rows);
+            }
+            self.append(write, id, split.into(), None)?;
+        }
         if rewrite.file == HandFile::Plan {
             self.print_decisions(write, rewrite.task_id.as_str())?;
         }
@@ -442,6 +465,7 @@ impl Company<'_> {
             file: rewrite.file,
             before,
             after,
+            owes,
         })
     }
 }
@@ -773,7 +797,11 @@ impl Company<'_> {
                     gone: &gone,
                     in_work: before.with(task_id.as_str(), rows().chain(&joined)),
                     others: free,
-                    whole: task.kept_whole().collect(),
+                    big: rows()
+                        .filter(|row| self.config.routing.asks_split && InWork::big(row))
+                        .map(Row::id)
+                        .filter(|id| !task.kept_whole().any(|kept| kept == *id))
+                        .collect(),
                     said: &wanted.said,
                 };
                 said = filled.asks()?;

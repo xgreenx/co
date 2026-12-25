@@ -288,6 +288,28 @@ pub struct PieceNamed {
     pub row: String,
 }
 
+/// How the work of a task's plan is split: rows that a write opened or split anew, and why no other split delivers them
+/// sooner in solid quality.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanSplit {
+    /// The rows' ids.
+    pub rows: Vec<String>,
+    /// What the planner answered; none where a decision of the owner's opened them, whose planner still owes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<SplitWhy>,
+}
+
+/// Why no other split of a plan delivers sooner in solid quality.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SplitWhy {
+    /// The shared part that comes first.
+    pub first: String,
+    /// What then runs side by side.
+    pub beside: String,
+    /// Who tests while others write.
+    pub tests: String,
+}
+
 /// A member heard of the task's news up to this line's time, which it is to tell the owner.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewsNamed {
@@ -1093,6 +1115,7 @@ bodies! {
     Left => "left",
     LastRows => "last-rows",
     PieceNamed => "piece-named",
+    PlanSplit => "plan-split",
     NewsNamed => "news-named",
     FeatureSaid => "feature-said",
     Moved => "moved",

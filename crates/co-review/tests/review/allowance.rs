@@ -126,7 +126,7 @@ fn a_row_with_an_open_request_takes_nothing_off() -> Outcome {
 
 /// The task's rows with the files that decide which are near.
 fn spread(rows: &[Placed<'_>]) -> Outcome<Desk> {
-    let desk = desk(5, &[])?;
+    let desk = desk(5, &[])?.asking_split();
     let mut plan = "| row | owner | files | points | state |\n|---|---|---|---|---|\n".to_owned();
     for (id, owner, files, points) in rows {
         plan += &format!("| {id}. bake | {owner} | {files} | {points} | open |\n");

@@ -1,6 +1,5 @@
 //! What a member names and says with a take, and what the take asks before it gives anything.
 
-use std::collections::BTreeSet;
 use std::fmt;
 
 use co_core::{Refusal, TakeSaid, TaskId};
@@ -38,8 +37,9 @@ pub(crate) struct Filled<'a> {
     pub(crate) in_work: InWork,
     /// The other free rows of the task that the member could take now, the nearest first.
     pub(crate) others: Vec<Row>,
-    /// The rows whose take was answered before why they stay whole.
-    pub(crate) whole: BTreeSet<&'a str>,
+    /// The ids of the big rows it takes for the first time without a word why they stay whole; none where the settings
+    /// don't ask it.
+    pub(crate) big: Vec<&'a str>,
     /// What the member says.
     pub(crate) said: &'a TakeSaid,
 }
@@ -85,10 +85,7 @@ impl Filled<'_> {
         if self.in_work.short() && !more.is_empty() {
             asked(TakeAsk::More(more));
         }
-        let big = self
-            .named
-            .iter()
-            .filter(|row| InWork::big(row) && !self.whole.contains(row.id()));
+        let big = self.named.iter().filter(|row| self.big.contains(&row.id()));
         let big: Vec<String> = big
             .map(|row| format!("{} ({})", row.id(), InWork::weight(row)))
             .collect();

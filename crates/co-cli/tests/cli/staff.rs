@@ -169,6 +169,7 @@ impl Hall {
             keeps: None,
             feature: Some(Touches(Vec::new())),
             features: None,
+            split_file: None,
         }
     }
 

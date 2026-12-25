@@ -1642,7 +1642,7 @@ fn a_copy_that_keeps_its_times_is_new_to_the_list() -> Outcome {
     Ok(())
 }
 
-/// Break: keep the list where the last daemon left it, without a walk.
+/// Break: write the list as any other file, and the others of the computer read it.
 #[test]
 fn the_daemon_lists_the_closed_places_for_its_owner_alone() -> Outcome {
     let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
@@ -1667,6 +1667,37 @@ fn the_daemon_lists_the_closed_places_for_its_owner_alone() -> Outcome {
         .map(|file| file.metadata().map(|file| file.mode() & 0o777))
         .collect::<Result<_, _>>()?;
     assert_eq!(modes, [0o600]);
+    Ok(())
+}
+
+/// Breaks: walk whenever a daemon starts; keep a list past its hour, or one older than the settings; or wait a whole hour
+/// from the start for the next walk.
+#[test]
+fn a_daemon_walks_only_once_the_last_ones_list_is_due() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
+    let minutes = |minutes| Timestamp::now() + SignedDuration::from_mins(minutes);
+    let started = |began| -> Result<ClosedPlaces, Box<dyn Error>> {
+        Ok(ClosedPlaces {
+            main: desk.main.path().to_owned(),
+            home: Home::at(desk.home.path()),
+            state: desk.listed(began)?,
+            walk: None,
+        })
+    };
+    let walks = |mut duty: ClosedPlaces, now: Timestamp| -> Result<bool, Box<dyn Error>> {
+        assert_eq!(duty.pass(&mut (), now)?, []);
+        let Some(walk) = duty.walk.take() else {
+            return Ok(false);
+        };
+        walk.join().map_err(|_| "it panicked")??;
+        Ok(true)
+    };
+    let left = started(minutes(0))?.every(minutes(50)).as_secs().div_ceil(60);
+    assert_eq!(left, 10);
+    assert!(!walks(started(minutes(0))?, minutes(50))?);
+    assert!(walks(started(minutes(0))?, minutes(61))?);
+    // The settings were written just now.
+    assert!(walks(started(minutes(-1))?, minutes(0))?);
     Ok(())
 }
 
