@@ -350,6 +350,12 @@ impl Desk {
         self
     }
 
+    /// The same desk where a member may hold `points`.
+    pub(crate) fn allowing(mut self, points: u8) -> Desk {
+        self.config.routing.allowance = points;
+        self
+    }
+
     /// The same desk where a change of a workflow needs an approve of one of `roles` too.
     pub(crate) fn with_workflows_of(mut self, roles: &[&str]) -> Desk {
         let security = self.config.routing.importance.entry("security".to_owned()).or_default();

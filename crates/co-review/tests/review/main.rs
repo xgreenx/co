@@ -20,6 +20,7 @@ mod finish;
 mod fixture;
 mod free;
 mod handover;
+mod joined;
 mod last_row;
 mod learned;
 mod leave;

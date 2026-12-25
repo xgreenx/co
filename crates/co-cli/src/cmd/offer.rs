@@ -9,9 +9,9 @@ use co_core::{Build, CompanySession, DecisionId, Orbit, Presence, Refusal};
 use co_ledger::LogError;
 use co_ledger::decisions::Ledger;
 use co_messages::messages::record::Wake;
+use co_review::allowance::InWork;
 use co_review::company::Company;
 use co_review::free::FreeRow;
-use co_review::last_row::ENOUGH;
 use co_review::plan::Freed;
 use co_staff::card::RECENT_ASK;
 use co_store::Row;
@@ -50,7 +50,7 @@ pub struct Offered<'a> {
     pub freed: &'a Freed,
     /// The orbit the row was placed on; none where nobody placed it.
     pub orbit: Option<Orbit>,
-    /// The small free rows that fit in one pull request with it.
+    /// The small free rows that a take gives with it.
     pub beside: &'a [Row],
     /// The `co` a take line names.
     pub co: &'a Path,
@@ -77,24 +77,24 @@ impl fmt::Display for Offered<'_> {
             return Ok(());
         }
         let points = [row].into_iter().chain(self.beside).filter_map(|row| row.points);
-        let takes = self
-            .beside
-            .iter()
-            .map(|row| format!("`{} take {task} {}`", self.co.display(), row.id()));
+        let beside = self.beside.iter().map(|row| format!("`{}`", row.id()));
         write!(
             f,
-            "\nSmall free rows for the same pull request, {} points with this one: {}.",
+            "\nThe take gives you these small ones for the same pull request too, {} points in all: {}.",
             points.map(|points| u32::from(u8::from(points))).sum::<u32>(),
-            takes.collect::<Vec<_>>().join(", ")
+            beside.collect::<Vec<_>>().join(", ")
         )
     }
 }
 
 /// The members that no person stopped and that have no row to work on now, or rest between two turns: what such a member
-/// has open waits for somebody else. One with [`ENOUGH`] rows to work on hears
-/// nothing, nor does one whose session is down with a row to work on.
+/// has open waits for somebody else. One hears a row that fits what it has in work, and one whose session is down with a row
+/// to work on hears nothing.
 pub struct Idle<'m> {
-    busy: BTreeMap<String, usize>,
+    /// What those have in work who have some.
+    in_work: BTreeMap<String, InWork>,
+    /// The sessions of those at work.
+    busy: BTreeSet<String>,
     cuts: Box<dyn Cuts + 'm>,
 }
 
@@ -106,26 +106,32 @@ impl<'m> Idle<'m> {
         roster: &Roster,
         machine: &'m Machine,
     ) -> Result<Idle<'m>, Refusal> {
-        let mut busy = co.busy(roster)?;
+        let in_work = co.busy(roster)?;
+        let mut busy: BTreeSet<String> = in_work.keys().cloned().collect();
         if !busy.is_empty() {
             match machine.records() {
-                Ok(sessions) => busy.retain(|member, rows| {
+                Ok(sessions) => busy.retain(|member| {
                     let state = machine.presence(member, &sessions);
-                    *rows >= ENOUGH || !matches!(state, Presence::Idle | Presence::Headless)
+                    !matches!(state, Presence::Idle | Presence::Headless)
                 }),
                 Err(error) => tracing::warn!(%error, "the offers count each member with an open row as at work"),
             }
         }
         Ok(Idle {
+            in_work,
             busy,
             cuts: machine.cuts(),
         })
     }
 
-    /// Whether an offer reaches `member`.
-    pub fn hears(&self, member: &Member) -> bool {
+    /// Whether an offer of `row` reaches `member`.
+    pub fn hears(&self, member: &Member, row: &Row) -> bool {
         let running = |session: CompanySession| !self.cuts.cut(&session);
-        !self.busy.contains_key(&member.session) && member.session.parse().is_ok_and(running)
+        let fits = self
+            .in_work
+            .get(&member.session)
+            .is_none_or(|in_work| in_work.fits(row));
+        fits && !self.busy.contains(&member.session) && member.session.parse().is_ok_and(running)
     }
 }
 
@@ -191,7 +197,7 @@ impl Round<'_> {
     /// Whether `member` can hear of `one` in this round.
     fn hears(&self, member: &Member, one: &Vacancy<'_>) -> bool {
         let heard = self.told.contains(&member.session) || one.heard.contains(&member.session);
-        !heard && self.idle.hears(member)
+        !heard && self.idle.hears(member, one.row)
     }
 }
 

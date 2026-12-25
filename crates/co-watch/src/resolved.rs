@@ -16,7 +16,7 @@ use co_store::raised::{Answer, TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Need, Needed, Row, RowState, Stands, Wait, Waits, What};
+use co_store::{Need, Needed, Points, Row, RowState, Stands, Wait, Waits, What};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -107,6 +107,8 @@ enum Mark {
     Taken(String),
     /// Whoever this owner cell names can begin it.
     Ready(String),
+    /// It is free and has no points, so nobody is offered it.
+    Unpointed,
 }
 
 impl ResolvedTold {
@@ -236,6 +238,7 @@ impl Look {
         }
         match self.waits.state(&task.id, row) {
             RowState::Taken(by) | RowState::InReview { by, .. } => Mark::Taken(by.to_owned()),
+            RowState::Ready(Some(_)) if row.free_for().is_some() && row.points.is_none() => Mark::Unpointed,
             RowState::Ready(Some(cell)) => Mark::Ready(cell.to_string()),
             RowState::Ready(None) | RowState::Held(_) | RowState::Waits { .. } | RowState::Done | RowState::Dropped => {
                 Mark::Held
@@ -405,6 +408,7 @@ impl Look {
         offers: &impl Offering,
     ) -> Result<Vec<Tell>, Refusal> {
         let (mut tells, mut free) = (Vec::new(), Vec::new());
+        let mut unpointed: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for task in self.open() {
             let goes_on = task.paused.is_none() && paused.contains(&task.id);
             for row in self.rows(task) {
@@ -424,6 +428,10 @@ impl Look {
                         had,
                         heard: BTreeSet::new(),
                     }),
+                    (was, Mark::Unpointed) if was != Some(&Mark::Unpointed) => {
+                        let rows = unpointed.entry(self.lead(task)).or_default();
+                        rows.push(format!("- {} `{id}`", task.id));
+                    }
                     (Some(Mark::Waits), Mark::Held | Mark::Taken(_) | Mark::Ready(_)) => {
                         tells.extend(self.opened(task, row));
                     }
@@ -449,6 +457,15 @@ impl Look {
                     _ => {}
                 }
             }
+        }
+        for (lead, rows) in unpointed {
+            let text = format!(
+                "These free rows have no points, and nobody is offered one before it has: write them with `co plan`, on \
+                 the scale {}.\n{}",
+                Points::SCALE.map(|number| number.to_string()).join(", "),
+                rows.join("\n")
+            );
+            tells.push(Tell::ask(lead, text, Wake::Now));
         }
         if free.is_empty() {
             return Ok(tells);
