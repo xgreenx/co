@@ -19,5 +19,3 @@ reasons = ["macos"]
 # A whole run of a command that `covers` names stays out of the queue until GitHub answered it.
 [repo."ada/engine"]
 ci = { check = "ci", covers = ["cargo test"] }
-# Asks another machine first, for the files of a pushed commit.
-away = "build/away.sh"

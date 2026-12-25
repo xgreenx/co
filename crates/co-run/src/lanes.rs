@@ -336,11 +336,11 @@ impl Lanes {
         }
     }
 
-    /// Whether `what` asks another machine first: its repository has a script for that, its files are those of a pushed
-    /// commit, and nothing binds it to this machine.
+    /// Whether `what` asks another machine first: its repository has a script for that, its files are a commit's, and
+    /// nothing binds it to this machine.
     pub fn leaves(&self, what: &What) -> Result<bool, TreeError> {
         let script = what.repo.as_ref().and_then(|repo| self.script(repo, Lane::Away));
-        Ok(script.is_some() && !what.alone && what.mac.is_none() && what.pushed()?)
+        Ok(script.is_some() && !what.alone && what.mac.is_none() && what.committed()?.is_some())
     }
 
     /// Refuses a command the settings do not list, by its program and first word.

@@ -123,7 +123,6 @@ impl Case {
             "#!/bin/sh".to_owned(),
             "case \"$*\" in".to_owned(),
             format!("*\"actions/runs?head_sha={commit}\"*) echo '{runs}' ;;"),
-            r#"*"actions/runs?head_sha="*) echo '{"workflow_runs":[]}' ;;"#.to_owned(),
             format!("*\"actions/runs/7/jobs\"*) echo '{jobs}' ;;"),
             "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
             "esac\n".to_owned(),
@@ -195,7 +194,7 @@ fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
 }
 
 /// Breaks: queue all tests of files that GitHub has not seen, and they take the machine from the tests that only it
-/// runs; or those of a commit nobody pushed, as if another machine took them; or take any words for a reason.
+/// runs; or take any words for a reason.
 #[test]
 fn a_whole_run_that_github_would_answer_waits_for_it() {
     let case = Case::new();
@@ -205,9 +204,6 @@ fn a_whole_run_that_github_would_answer_waits_for_it() {
         let said = case.refused("ada", &[&["add", "--"], whole].concat());
         assert!(said.contains("has not seen these files"), "{said}");
     }
-    case.git(&["commit", "-q", "-a", "-m", "not pushed"]);
-    let said = case.refused("ada", &["add", "--", "cargo", "test"]);
-    assert!(said.contains("has not seen these files"), "{said}");
     let said = case.refused("ada", &["add", "--mac", "CI is slow", "--", "cargo", "test"]);
     assert!(said.contains("the reasons: macos"), "{said}");
     assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");

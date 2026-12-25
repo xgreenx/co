@@ -58,16 +58,6 @@ impl What {
         )?;
         Ok((of.trim() == tree.as_str()).then_some(commit))
     }
-
-    /// Whether these are the files of a commit that a branch at `origin` ends in, as the clone's last push or fetch
-    /// left it. Another machine gets no other commit.
-    pub fn pushed(&self) -> Result<bool, TreeError> {
-        let Some(commit) = self.committed()? else {
-            return Ok(false);
-        };
-        let heads = ["for-each-ref", "--points-at", commit.as_str(), "refs/remotes/origin"];
-        Ok(!Files::git(&self.clone, None, &heads)?.is_empty())
-    }
 }
 
 impl Files {
