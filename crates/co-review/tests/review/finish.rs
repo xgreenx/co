@@ -1,6 +1,7 @@
 //! `co finish`: what ends a row and what keeps it open, who ends it, and which rows that opens.
 
 use std::fs;
+use std::slice;
 
 use co_core::{Body, Finished, PrLinked, PrSettled, PrState};
 use co_fixtures::github::FakeGitHub;
@@ -128,7 +129,7 @@ fn a_row_with_nothing_to_show_or_an_open_request_stays() -> Outcome {
     let missing = Proof::File(desk.path("report.md"));
     fs::write(desk.path("found.md"), "found\n")?;
     let found = Proof::File(desk.path("found.md"));
-    let refused = desk.ends("dev-row", "A", How::Done(&[found.clone()])).refused();
+    let refused = desk.ends("dev-row", "A", How::Done(slice::from_ref(&found))).refused();
     assert_eq!(
         refused,
         format!(
@@ -147,7 +148,7 @@ fn a_row_with_nothing_to_show_or_an_open_request_stays() -> Outcome {
     let refused = desk.ends("dev-row", "A", How::Done(&[missing])).refused();
     assert!(refused.starts_with("no file stands at "), "{refused}");
     assert_eq!(
-        desk.ended("dev-row", "A", How::Done(&[found.clone()]))?.results,
+        desk.ended("dev-row", "A", How::Done(slice::from_ref(&found)))?.results,
         [found.to_string()]
     );
     Ok(())

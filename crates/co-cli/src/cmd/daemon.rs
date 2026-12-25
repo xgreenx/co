@@ -94,6 +94,7 @@ use co_watch::weekly::WeeklyRuns;
 
 use super::listening::Listening;
 use super::msg::ring::Machine;
+use super::offer::LiveOffers;
 use super::slack::handed::HandedFile;
 use super::slack::members::Members;
 use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
