@@ -142,10 +142,9 @@ pub struct Row {
     pub state: Option<String>,
     /// The `files it owns` or `files` cell, empty in a table with neither.
     pub files: String,
-    /// The `runs in parallel with` cell: the rows it runs beside, or those it waits for. Empty in a table without one,
-    /// or with `after`, which alone orders its rows.
+    /// The `runs in parallel with` cell: the rows it runs beside, or those it waits for. Empty in a table without one.
     pub beside: String,
-    /// What its cells, but for the first and the files, say it comes after; in a table with `after`, that cell's alone.
+    /// What its cells, but for the first and the files, say it comes after.
     pub after: Vec<After>,
     /// What its `after` column lists; empty in a table without one.
     pub needs: Vec<Need>,
@@ -538,8 +537,6 @@ impl Plan {
                     .collect();
                 let get = |name: &str| cell.get(name).map(|c| (*c).to_owned());
                 let first = |names: &[&str]| names.iter().find_map(|name| get(name)).unwrap_or_default();
-                // A table with `after` names there what each row waits for; its other cells are notes.
-                let ordered = table.header.iter().any(|name| name == NEEDS);
                 found.push(Row {
                     line: line.trim().to_owned(),
                     label: cells.first().cloned().unwrap_or_default(),
@@ -550,16 +547,13 @@ impl Plan {
                         .any(|h| h == "state")
                         .then(|| get("state").unwrap_or_default()),
                     files: first(&FILES),
-                    beside: match ordered {
-                        true => String::new(),
-                        false => first(&BESIDE),
-                    },
+                    beside: first(&BESIDE),
                     after: table
                         .header
                         .iter()
                         .zip(&cells)
                         .skip(1)
-                        .filter(|(name, _)| !FILES.contains(&name.as_str()) && (!ordered || *name == NEEDS))
+                        .filter(|(name, _)| !FILES.contains(&name.as_str()))
                         .flat_map(|(name, cell)| clauses(name, cell))
                         .collect(),
                     needs: get(NEEDS).map(|cell| Need::listed(&cell)).unwrap_or_default(),
