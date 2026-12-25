@@ -392,7 +392,7 @@ impl Row {
     }
 
     /// What the words of its hold name that ends without a word of anybody: requests, releases, days and questions.
-    fn held_for(&self) -> Vec<Need> {
+    pub fn held_for(&self) -> Vec<Need> {
         let words = self.on_hold().unwrap_or_default().split_whitespace();
         let names = words.map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()));
         let names = names.filter(|name| !name.is_empty()).map(Need::of);
