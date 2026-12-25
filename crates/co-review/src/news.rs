@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use co_core::daemon::Route;
-use co_core::{Body, Conclusion, Event, MANAGER, NewsNamed};
+use co_core::{Body, Conclusion, MANAGER, NewsNamed};
 use co_store::roster::Member;
 use co_store::task::{Task, Tasks as _, Telling};
 use jiff::{SignedDuration, Timestamp};
@@ -14,8 +14,8 @@ use crate::company::{Company, CompanyError};
 
 /// So long a piece of news stays news: what is older the owner reads on his page.
 const FRESH: SignedDuration = SignedDuration::from_hours(24);
-/// So long a task's news waits after its last line, so that the owner hears what belongs together in one note; what
-/// went live comes at once.
+/// So long a member's news waits after the last it heard, so that it names many tasks in one turn's end; what went live
+/// ends the wait.
 const PAUSE: SignedDuration = SignedDuration::from_hours(3);
 
 /// `news.untold`: the news of the tasks the caller runs, as the line it reads; none where there is none.
@@ -65,20 +65,14 @@ pub struct TaskNews {
 }
 
 impl TaskNews {
-    /// What `task` has new since the owner was last told of it, or `member` last heard of it, and since `from`; nothing
-    /// within [`PAUSE`] of what `member` last heard of it at `now`, unless something went live.
-    fn of(task: &Task, member: &str, from: Timestamp, now: Timestamp) -> TaskNews {
-        let at = |event: &Event| Timestamp::from(event.at);
-        let heard = task
-            .events
-            .iter()
-            .filter(|event| matches!(&event.body, Body::NewsNamed(named) if named.member == member));
-        let heard = heard.map(at).max();
+    /// What `task` has new since the owner was last told of it, or `member` last heard of it, and since `from`.
+    fn of(task: &Task, member: &str, from: Timestamp) -> TaskNews {
         let told = task
             .events
             .iter()
             .filter(|event| matches!(event.body, Body::Told(_)))
-            .map(at);
+            .map(|event| Timestamp::from(event.at));
+        let heard = task.heard(member);
         let since = told.chain(heard).fold(from, Timestamp::max);
         let mut news = TaskNews {
             task: task.id.clone(),
@@ -97,11 +91,7 @@ impl TaskNews {
                 items.push(item.clone());
             }
         }
-        let pausing = heard.is_some_and(|heard| now < heard + PAUSE);
-        match pausing && news.live.is_empty() {
-            true => TaskNews::default(),
-            false => news,
-        }
+        news
     }
 
     /// Whether it holds nothing.
@@ -140,6 +130,22 @@ impl fmt::Display for TaskNews {
     }
 }
 
+/// What a member heard of a task.
+trait Heard {
+    /// When `member` last heard news of it.
+    fn heard(&self, member: &str) -> Option<Timestamp>;
+}
+
+impl Heard for Task {
+    fn heard(&self, member: &str) -> Option<Timestamp> {
+        let heard = self
+            .events
+            .iter()
+            .filter(|event| matches!(&event.body, Body::NewsNamed(named) if named.member == member));
+        heard.map(|event| Timestamp::from(event.at)).max()
+    }
+}
+
 /// The news of the tasks a member runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct News {
@@ -172,8 +178,9 @@ impl fmt::Display for News {
 
 impl Company<'_> {
     /// The news of each open task that the member `looking` names runs, which [`Company::news_reached`] records once
-    /// the member has it, a task at most once in [`PAUSE`] but for what went live. Only for a member the company names news to: a task's team lead, else its manager; none of a
-    /// task kept back from every chat or one the page never shows.
+    /// the member has it: at most once in [`PAUSE`], unless something went live. Only for a member the company names
+    /// news to: a task's team lead, else its manager; none of a task kept back from every chat or one the page never
+    /// shows.
     pub fn untold(&self, looking: &Looking<'_>) -> Result<Option<News>, CompanyError> {
         let Looking { member, hidden, now } = *looking;
         if !self.config.routing.news.serves(&member.name) {
@@ -192,10 +199,13 @@ impl Company<'_> {
             .filter(|task| task.open())
             .filter(|task| task.telling != Some(Telling::KeptBack) && !hidden.contains(&task.id))
             .filter(runs)
-            .map(|task| TaskNews::of(task, &member.session, from, now))
+            .map(|task| TaskNews::of(task, &member.session, from))
             .filter(|news| !news.is_empty())
             .collect();
-        Ok((!tasks.is_empty()).then_some(News { tasks }))
+        let last = listing.iter().filter_map(|task| task.heard(&member.session)).max();
+        let pausing = last.is_some_and(|last| now < last + PAUSE);
+        let live = tasks.iter().any(|news| !news.live.is_empty());
+        Ok((!tasks.is_empty() && (live || !pausing)).then_some(News { tasks }))
     }
 
     /// Records that its member has `news`, so none of it is named to that member again.

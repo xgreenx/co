@@ -1,9 +1,9 @@
 //! The news of the tasks a member runs that the owner has not been told: a step, a row done, a version live; each named
-//! once to the task's lead as its turn ends, a task at most once in three hours but for what went live.
+//! once to the task's lead as its turn ends, at most once in three hours unless something went live.
 
 use std::collections::BTreeSet;
 
-use co_core::{Body, Conclusion, Deployed, Every, Finished, ForWhom, KeptBack, StepTaken, TaskId, Told};
+use co_core::{Assigned, Body, Conclusion, Deployed, Every, Finished, ForWhom, KeptBack, StepTaken, TaskId, Told};
 use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach};
 use co_review::news::{Looking, News};
 use co_store::roster::Roster;
@@ -188,21 +188,31 @@ fn a_task_kept_back_or_hidden_has_no_line() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name a task's news at every turn's end, and the row done is named within the hour; or hold back what went
-/// live too.
+/// Breaks: name news at every turn's end, and another task's row done is named within the hour; time the wait by each
+/// task; or hold back what went live too.
 #[test]
-fn a_task_s_next_line_waits_three_hours_but_what_went_live_comes_at_once() -> Outcome {
+fn the_next_news_waits_three_hours_but_what_went_live_brings_it_at_once() -> Outcome {
     let mut desk = desk()?;
+    let other = desk.open_task("Kiln")?;
+    let lead = Assigned {
+        role: "team-lead".into(),
+        member: "local_team-lead".to_owned(),
+        name: "dry-team-lead".to_owned(),
+        repo: None,
+        reviews: String::new(),
+    };
+    desk.write_to(&other, "manager", lead)?;
     desk.write_as("team-lead", step("execution"))?;
     desk.news("team-lead")?.ok_or("no news")?;
     desk.go_to(HOUR_ON.parse()?);
-    desk.write_as("developer", finished("Oven", None))?;
+    desk.write_to(&other, "developer", finished("Oven", None))?;
     assert_eq!(desk.news("team-lead")?, None);
     desk.write_as("manager", deployed("shop 1.2", Conclusion::Success)?)?;
     let lines = desk.news("team-lead")?.ok_or("no news")?;
-    assert!(lines.contains(": row Oven done; shop 1.2 live\n"), "{lines}");
+    assert!(lines.contains(&format!("- {other} Kiln: row Oven done\n")), "{lines}");
+    assert!(lines.contains(": shop 1.2 live\n"), "{lines}");
     desk.go_to(MINUTE_ON.parse()?);
-    desk.write_as("developer", finished("Lamp", None))?;
+    desk.write_to(&other, "developer", finished("Lamp", None))?;
     assert_eq!(desk.news("team-lead")?, None);
     desk.go_to(PAUSED_OUT.parse()?);
     let lines = desk.news("team-lead")?.ok_or("no news")?;
