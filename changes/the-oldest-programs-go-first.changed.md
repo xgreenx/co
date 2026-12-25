@@ -1,0 +1,1 @@
+- **On a full disk the oldest programs that the queue built go first,** one run's after another until there is room again. Those of the last two hours stay, so whoever built one can start it.
