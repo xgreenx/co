@@ -2,11 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use co_core::{DecisionId, Every, Served, TaskId};
+use co_core::{DecisionId, Every, ForWhom, Paused, TaskId};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::next_piece::{Looking, NextPiece, PieceAsk};
-use co_store::roster::Roster;
+use co_store::roster::{Change, Roster};
 use jiff::SignedDuration;
 
 use crate::fixture::{Desk, Outcome};
@@ -19,7 +19,7 @@ fn desk() -> Outcome<Desk> {
     for key in ["dev-row", "dev-two"] {
         desk.hire(key, "developer", "claude")?;
     }
-    Ok(desk.naming(Served::Every(Every::All)))
+    Ok(desk.naming(ForWhom::Every(Every::All)))
 }
 
 /// What beside the plan tells a member's next piece.
@@ -184,12 +184,40 @@ fn an_own_row_comes_first_and_a_recent_ask_before_the_others() -> Outcome {
 /// Break: read past the list, and a member hears of a piece while the company tries it with another.
 #[test]
 fn only_a_member_the_routing_table_names_hears_of_a_piece() -> Outcome {
-    let desk = desk()?.naming(Served::Members(vec!["dev-two".to_owned()]));
+    let desk = desk()?.naming(ForWhom::Members(vec!["dev-two".to_owned()]));
     desk.plan(&[("F", "free (developer)", "any", "open")])?;
     assert_eq!(desk.piece("dev-row", Ended)?, None);
     assert_eq!(desk.piece("dev-two", Ended)?.as_deref(), Some("F"));
-    let off = desk.naming(Served::default());
+    let off = desk.naming(ForWhom::default());
     off.plan(&[("G", "free (developer)", "any", "open")])?;
     assert_eq!(off.piece("dev-two", Ended)?, None);
+    Ok(())
+}
+
+/// Break: leave the pause out of the rows that can start, and a member goes on in a task that rests.
+#[test]
+fn no_own_row_of_a_paused_task_is_named() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[
+        ("A", "dev-row", "any", "open"),
+        ("F", "free (developer)", "any", "open"),
+    ])?;
+    let word = "W-0001".parse()?;
+    desk.write_as("manager", Paused { word })?;
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    Ok(())
+}
+
+/// Break: ask for the stop in the hook alone, and the end of a row names a piece under it.
+#[test]
+fn nothing_is_named_while_the_owner_stops_all_work() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("A", "dev-row", "any", "open")])?;
+    desk.staff(Change::Held {
+        at: "2026-12-17T10:00:00+00:00".parse()?,
+        entry: "P-1".to_owned(),
+        words: "stop".to_owned(),
+    })?;
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
     Ok(())
 }
