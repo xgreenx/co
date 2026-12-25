@@ -142,10 +142,9 @@ impl Kitchen {
 
     /// The asks in `member`'s queue.
     pub(crate) fn queued(&self, member: &str) -> Vec<MessageId> {
-        let now = self.desk.at();
         self.desk
             .room
-            .read(|mailroom| mailroom.inbox(member).queue(now).map(|ask| ask.id).collect())
+            .read(|mailroom| mailroom.inbox(member).queue().map(|ask| ask.id).collect())
     }
 }
 

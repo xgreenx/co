@@ -1,0 +1,13 @@
+[Unit]
+Description=Runs the one job this machine was made for, then turns it off
+ConditionPathExists=/dev/disk/by-id/virtio-order
+After=local-fs.target postgresql.service
+SuccessAction=poweroff-force
+FailureAction=poweroff-force
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/build-runner.py
+
+[Install]
+WantedBy=multi-user.target

@@ -1283,21 +1283,20 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
     let handed = ask("handed");
     read(&handed);
     held_by(&handed);
-    co("local_peer", &["msg", "hand", &handed, "boss", "--body-file", body]).sent();
+    let with_boss = co("local_peer", &["msg", "hand", &handed, "boss", "--body-file", body]).sent();
     assert_eq!(turn_end(), "");
 
     let parked = ask("parked");
     read(&parked);
     held_by(&parked);
     // A park until a pull request reads GitHub, which this daemon reaches through the real gh.
-    let moment = "2099-01-01T00:00:00+00:00";
     let park = co(
         "local_peer",
-        &["msg", "park", &parked, "--until", moment, "--reason", "waits on 12"],
+        &["msg", "park", &parked, "--until", &with_boss, "--reason", "waits on it"],
     );
     assert_eq!(
         (park.code, park.out),
-        (Some(0), format!("parked {parked} until {moment}\n"))
+        (Some(0), format!("parked {parked} until {with_boss}\n"))
     );
     assert_eq!(turn_end(), "");
     serving.crash();

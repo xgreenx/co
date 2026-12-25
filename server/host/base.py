@@ -1,0 +1,127 @@
+"""Makes the image of one repository anew: Ubuntu's own cloud image, prepared by guest/prepare.sh and tried once.
+
+usage: base.py <owner>/<name>. Does nothing where an image stands and this was tried today with `main` as
+it is now: one that fails waits for a new commit, new files or the next day, and keeps no other image waiting. A repository
+without an image is tried at each look. The new image takes the old one's place only after a job's machine started from it.
+"""
+import fcntl
+import hashlib
+import io
+import json
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path
+
+from machine import BASE, JOB, Machine, folder, used
+
+HERE = Path(__file__).resolve().parent
+STORE = Path("/var/lib/build-server")
+UBUNTU = "https://cloud-images.ubuntu.com/noble/current/"
+IMAGE = "noble-server-cloudimg-amd64.img"
+KEYS = "/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg"
+
+# cloud-init runs this as root: it unpacks the order's files and runs its command.
+FIRST_START = """
+import json, os, subprocess
+disk = os.open("/dev/disk/by-id/virtio-order", os.O_RDONLY)
+order = json.loads(os.read(disk, 65536).rstrip(b"\\0"))
+os.lseek(disk, 65536, os.SEEK_SET)
+os.mkdir("/root/build")
+subprocess.run(["tar", "-x", "-C", "/root/build"], stdin=disk, check=True)
+port = os.open("/dev/virtio-ports/build.out", os.O_WRONLY)
+code = subprocess.run(order["command"], stdin=subprocess.DEVNULL, stdout=port, stderr=port).returncode
+subprocess.run(["rm", "-r", "/root/build"])
+os.sync()
+os.write(port, f"\\n{order['word']} {code}\\n".encode())
+subprocess.run(["systemctl", "poweroff"])
+"""
+
+
+def say(piece: bytes):
+    sys.stdout.buffer.write(piece)
+    sys.stdout.buffer.flush()
+
+
+def ubuntu(place: Path) -> Path:
+    """Ubuntu's image, checked against the list that Ubuntu signs."""
+    for name in ("SHA256SUMS", "SHA256SUMS.gpg", IMAGE):
+        subprocess.run(["curl", "-fsS", "--retry", "3", "-o", str(place / name), UBUNTU + name], check=True)
+    subprocess.run(["gpgv", "--keyring", KEYS, "SHA256SUMS.gpg", "SHA256SUMS"], cwd=place, check=True)
+    line = next(l for l in (place / "SHA256SUMS").read_text().splitlines() if l.endswith(f"*{IMAGE}"))
+    subprocess.run(["sha256sum", "-c", "-"], cwd=place, input=line + "\n", text=True, check=True)
+    return place / IMAGE
+
+
+def seed(place: Path) -> Path:
+    """The disk on which cloud-init finds what to do at the first start."""
+    (place / "user-data").write_text(
+        "#cloud-config\n" + json.dumps({"runcmd": [["python3", "-I", "-c", FIRST_START]]})
+    )
+    (place / "meta-data").write_text(json.dumps({"instance-id": "base", "local-hostname": "build"}))
+    subprocess.run(["cloud-localds", "seed.img", "user-data", "meta-data"], cwd=place, check=True)
+    return place / "seed.img"
+
+
+def guest_files() -> list[bytes]:
+    whole = io.BytesIO()
+    with tarfile.open(fileobj=whole, mode="w") as tar:
+        tar.add(HERE.parent / "guest", arcname=".")
+    return [whole.getvalue()]
+
+
+def state(repository: str) -> str:
+    """What an image is made of: `main`'s commit, its files of guest/, and the day, for Ubuntu's own updates."""
+    main = subprocess.run(
+        ["git", "ls-remote", "--exit-code", f"https://github.com/{repository}", "refs/heads/main"],
+        check=True, capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin", "GIT_TERMINAL_PROMPT": "0"},
+    ).stdout.split()[0]
+    files = hashlib.sha256()
+    guest = HERE.parent / "guest"
+    for path in sorted([*guest.glob("*.*"), *guest.glob(f"repositories/{repository}.*")]):
+        files.update(f"{path} ".encode() + hashlib.sha256(path.read_bytes()).digest())
+    return f"{main} {files.hexdigest()} {time.strftime('%F', time.gmtime())}"
+
+
+def main(repository: str):
+    link = STORE / "images" / f"{repository}.qcow2"
+    link.parent.mkdir(exist_ok=True)
+    # One image at a time: its machine takes as much memory as a job's.
+    turn = (STORE / "images" / "turn").open("w")
+    fcntl.flock(turn, fcntl.LOCK_EX)
+    now, known = state(repository), link.with_suffix(".state")
+    if link.exists() and known.exists() and known.read_text() == now:
+        return
+    made = link.with_name(f"{link.stem}.{int(time.time())}.qcow2")
+    with folder() as place:
+        place = Path(place)
+        network = ["-netdev", "user,id=net,ipv6=off", "-device", "virtio-net-pci,netdev=net"]
+        first = ["-drive", f"file={seed(place)},if=virtio,format=raw,readonly=on"]
+        code = Machine(place, BASE, network + first).run(
+            ubuntu(place), ["bash", "/root/build/prepare.sh", repository], guest_files(), say, shut_down=True,
+        )
+        print(used())
+        if code != 0:
+            known.write_text(now)
+            sys.exit(f"{repository}: the preparation ended with {code}; the image before it stays")
+        subprocess.run(["qemu-img", "convert", "-O", "qcow2", str(place / "disk.qcow2"), str(made)], check=True)
+    made.chmod(0o444)
+    with folder() as place:
+        # The commit of main that lies in it.
+        code = Machine(Path(place), JOB, ["-nic", "none"]).run(made, ["git", "log", "-1", "--format=%H %cI"], [], say)
+    if code != 0:
+        made.unlink()
+        known.write_text(now)
+        sys.exit(f"{repository}: no job starts from the new image ({code}); the one before it stays")
+    new = link.with_suffix(".new")
+    new.symlink_to(made.name)
+    new.replace(link)
+    known.write_text(now)
+    # A job may have opened the one before; older ones go.
+    for old in sorted(link.parent.glob(f"{link.stem}.*.qcow2"))[:-2]:
+        old.unlink()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

@@ -1403,22 +1403,13 @@ fn a_hand_moves_the_ask_to_the_member_who_takes_it() {
 
 /// Break: drop `came` for a park's event, and each parked ask stays out for good.
 #[test]
-fn a_park_returns_the_ask_at_its_moment_its_awaited_answer_or_its_pr_s_settle() {
+fn a_park_returns_the_ask_at_its_awaited_answer_or_its_pr_s_settle() {
     let desk = Desk::new();
     desk.gate(BOSS, Gate::On).expect("the manager's gate");
-    let [timed, waits, settles] =
-        ["at noon", "after other answers", "after 12"].map(|text| desk.send(LEAD, "me", text));
+    let [waits, settles] = ["after other answers", "after 12"].map(|text| desk.send(LEAD, "me", text));
     let question = desk.send(ME, "other", "which file?");
     let pr: PullRequestRef = PR.parse().expect("a PR");
-    let moment: At = start()
-        .checked_add(SignedDuration::from_hours(1))
-        .expect("a moment")
-        .into();
-    for (item, until) in [
-        (timed, Until::Time(moment)),
-        (waits, Until::Answer(question)),
-        (settles, Until::Settled(pr.clone())),
-    ] {
+    for (item, until) in [(waits, Until::Answer(question)), (settles, Until::Settled(pr.clone()))] {
         let park = Resolve::Park {
             item,
             until: until.clone(),
@@ -1441,13 +1432,6 @@ fn a_park_returns_the_ask_at_its_moment_its_awaited_answer_or_its_pr_s_settle() 
 
     assert!(desk.room.settle(&pr, desk.at(), Settling::Closed).expect("a settle"));
     assert_eq!(desk.open(ME), [lead_s(waits, desk.at()), lead_s(settles, desk.at())]);
-
-    desk.wind(SignedDuration::from_hours(1));
-    let asked: At = start().into();
-    assert_eq!(
-        desk.open(ME),
-        [lead_s(timed, asked), lead_s(waits, asked), lead_s(settles, asked)]
-    );
 }
 
 /// Breaks: write no notice with the park, and the asker waits without a word; read a row's name without its task, and an
@@ -1516,6 +1500,7 @@ fn a_park_until_a_plans_need_tells_the_asker_why_and_comes_back_with_how_it_stan
         "Menu",
         "T-0002 ",
         "soon",
+        "2126-12-31",
         "https://github.com/acme/web/releases/tag/untagged-1a",
     ] {
         let refused = text.parse::<Until>().expect_err("no need").to_string();
@@ -1526,10 +1511,10 @@ fn a_park_until_a_plans_need_tells_the_asker_why_and_comes_back_with_how_it_stan
     }
 }
 
-/// Break: drop the checks before the park's line, and an ask parks for no reason, until a past moment or an answer
+/// Break: drop the checks before the park's line, and an ask parks for no reason, for a time or until an answer
 /// that came.
 #[test]
-fn a_park_with_no_reason_a_past_moment_or_an_answer_that_came_is_refused() {
+fn a_park_with_no_reason_for_a_time_or_until_an_answer_that_came_is_refused() {
     let desk = Desk::new();
     desk.gate(BOSS, Gate::On).expect("the manager's gate");
     let ask = desk.send(LEAD, "me", "which base?");
@@ -1548,22 +1533,21 @@ fn a_park_with_no_reason_a_past_moment_or_an_answer_that_came_is_refused() {
         until,
         reason: reason.to_owned(),
     };
-    let later = Until::Time(
-        start()
-            .checked_add(SignedDuration::from_hours(1))
-            .expect("a moment")
-            .into(),
-    );
+    let later = "2126-12-17T18:00:00Z";
     let refused = [
-        park(later, " "),
-        park(Until::Time(start().into()), "it waits"),
+        park(Until::Settled(PR.parse().expect("a PR")), " "),
+        // An older `co` still sends a time.
+        park(Until::Past(later.to_owned()), "it waits"),
         park(Until::Answer(question), "it waits"),
     ]
     .map(|park| desk.resolve(ME, park).expect_err("refused"));
     assert_eq!(refused[0], "a park needs its reason: why the ask waits");
-    assert_eq!(
-        refused[1],
-        format!("{} has passed: park {ask} until a later moment", At::from(start()))
+    assert!(
+        refused[1].starts_with(&format!(
+            "{later:?} names nothing a park waits for: an ask waits for what `co` sees come, never for a time."
+        )),
+        "{}",
+        refused[1]
     );
     assert_eq!(
         refused[2],
@@ -1602,8 +1586,8 @@ fn a_park_until_a_settled_or_unread_pr_or_an_unsent_message_is_refused() {
     assert_eq!(
         refused[1],
         format!(
-            "{} did not read on GitHub, so a park until it might never return: gh: HTTP 502; park {ask} until a \
-             moment instead",
+            "{} did not read on GitHub, so a park until it might never return: gh: HTTP 502; park {ask} again \
+             once GitHub answers",
             pr(14)
         )
     );
@@ -1684,7 +1668,7 @@ fn a_park_until_a_message_that_asks_no_answer_or_the_ask_itself_is_refused() {
     let refused = [ask, notice, answer].map(|id| desk.resolve(ME, park(id)).expect_err("refused"));
     assert_eq!(
         refused[0],
-        format!("{ask} would wait for its own answer: park it until another ask's answer, a PR or a moment")
+        format!("{ask} would wait for its own answer: park it until another ask's answer or a PR")
     );
     for (id, refusal) in [(notice, &refused[1]), (answer, &refused[2])] {
         assert_eq!(
