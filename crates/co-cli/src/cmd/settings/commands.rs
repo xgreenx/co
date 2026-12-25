@@ -180,6 +180,9 @@ impl<'a> Named<'a> {
         let mut positional = false;
         let mut words = self.words.iter();
         while let Some(&word) = words.next() {
+            if command.passes_on() {
+                return None;
+            }
             let word = word.trim_end_matches([',', '.', ')', '`']);
             if let Some(long) = word.strip_prefix("--") {
                 if long.is_empty() {
@@ -190,7 +193,7 @@ impl<'a> Named<'a> {
                     None => (long, false),
                 };
                 let Some(arg) = command.get_arguments().find(|arg| arg.longs().any(|one| one == name)) else {
-                    return (!command.passes_on()).then(|| format!("{} has no option --{name}", path.join(" ")));
+                    return Some(format!("{} has no option --{name}", path.join(" ")));
                 };
                 if arg.get_action().takes_values() && !valued {
                     words.next();
@@ -210,11 +213,8 @@ impl<'a> Named<'a> {
                     {
                         return Some(format!("{} has no command {word}", path.join(" ")));
                     }
-                    None if command.passes_on() => return None,
                     None => positional = true,
                 }
-            } else if command.passes_on() {
-                return None;
             } else {
                 positional = true;
             }
