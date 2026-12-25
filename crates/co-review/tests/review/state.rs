@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicUsize;
 
-use co_core::{At, Decision, OWNER, PrLinked, PrState, Verdict};
+use co_core::company::OWNER;
+use co_core::{At, Decision, PrLinked, PrState, Verdict};
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
