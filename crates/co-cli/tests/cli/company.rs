@@ -1352,11 +1352,11 @@ fn a_free_row_nobody_takes_in_three_minutes_goes_to_its_lead_with_what_each_said
     assert_eq!(again, ["dev-a", "dev-c"], "each but the one it was taken from");
     assert_eq!(offers.left(before), []);
     let due = offers.left_free.next.expect("the row comes up again");
-    let told: Vec<String> = offers.left(due).into_iter().map(|(_, text)| text).collect();
-    assert!(
-        told.len() == 1 && told[0].ends_with("`C`: no reason from dev-a, dev-c"),
-        "{told:?}"
-    );
+    let [(other, _), (_, lead)] = &offers.left(due)[..] else {
+        panic!("one offer and one word to the lead");
+    };
+    assert_eq!(other, "dev-b", "nobody else wants it");
+    assert!(lead.ends_with("`C`: no reason from dev-a, dev-c"), "{lead}");
 }
 
 /// Breaks: record the word on a row that somebody has, or on one that is not there.
