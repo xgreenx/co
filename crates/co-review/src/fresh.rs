@@ -3,11 +3,13 @@
 use std::collections::BTreeMap;
 
 use co_core::{At, Body, Event, ForWhom, MANAGER, TEAM_LEAD};
+use co_store::raised::TaskQuestions;
 use co_store::roster::Roster;
 use co_store::store::{ReadStore, StoreError};
-use co_store::task::Tasks as _;
+use co_store::task::{TaskFile, Tasks as _};
 
 use crate::company::{Company, CompanyError};
+use crate::last_row::Board;
 
 /// A row that a member finished or let go of. One that its lead gave up is not the lead's own work.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +85,34 @@ impl FreshStart<'_> {
         }
         Ok(awaiting)
     }
+
+    /// Those of [`FreshStart::awaiting`] whose memory nothing needs any more: none that still writes a row it took in
+    /// the same conversation, which it can work on now and has no open request for. `told` are the questions that rows
+    /// wait for.
+    pub fn free_to_begin(
+        &self,
+        store: &ReadStore,
+        told: &TaskQuestions,
+    ) -> Result<BTreeMap<String, EndedRow>, StoreError> {
+        let mut free = self.awaiting(store)?;
+        if free.is_empty() {
+            return Ok(free);
+        }
+        let roster = self.roster;
+        let plan = |id: &str| store.text(id, TaskFile::Plan);
+        let board = Board::of(roster.members(), store.tasks()?, plan, store.now(), told)?;
+        free.retain(|session, _| {
+            let (Some(member), Some(running)) = (roster.by_session(session), roster.running.get(session)) else {
+                return false;
+            };
+            let mut begun = board.to_start(member).into_iter();
+            !begun.any(|row| {
+                let take = board.take(&row).filter(|take| take.name == member.name);
+                take.is_some_and(|take| take.at > running.since)
+            })
+        });
+        Ok(free)
+    }
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
@@ -91,5 +121,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     pub fn awaiting_fresh(&self, roster: &Roster) -> Result<BTreeMap<String, EndedRow>, CompanyError> {
         let served = &self.config.routing.fresh_start;
         Ok(FreshStart { served, roster }.awaiting(self.store.as_ref())?)
+    }
+
+    /// Those of [`Company::awaiting_fresh`] that can begin it now, as [`FreshStart::free_to_begin`] finds them.
+    pub fn free_to_begin(&self, roster: &Roster) -> Result<BTreeMap<String, EndedRow>, CompanyError> {
+        let (served, store) = (&self.config.routing.fresh_start, self.store.as_ref());
+        let told = self.questions_of(&store.tasks()?.tasks)?;
+        Ok(FreshStart { served, roster }.free_to_begin(store, &told)?)
     }
 }

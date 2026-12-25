@@ -1,5 +1,7 @@
 //! Whose memory still holds a row they ended, until they begin an empty conversation.
 
+use std::fs;
+
 use co_core::{Every, Finished, ForWhom, MANAGER, TEAM_LEAD};
 use co_review::fresh::EndedRow;
 use co_store::roster::{Began, Change, Roster};
@@ -91,5 +93,37 @@ fn nobody_waits_who_is_not_told_to_begin_anew() -> Outcome {
         desk.logs_end("dev-row", "A", None)?;
         assert_eq!(desk.awaiting()?, [], "{role}, known: {known}");
     }
+    Ok(())
+}
+
+/// Break: begin anew at the first end, and what the member knows of its half-written row goes.
+#[test]
+fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let free = "free (developer)";
+    desk.plan(&[("A", free, "any", "open"), ("B", free, "any", "open")])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let desk = desk.later();
+    for row in ["A", "B"] {
+        desk.co("dev-row").take(desk.id(), row)?;
+    }
+    desk.logs_end("dev-row", "A", None)?;
+    fs::write(
+        desk.path("plan.md"),
+        desk.file("plan.md").replacen("| open |", "| done |", 1),
+    )?;
+    let begins = || -> Outcome<Vec<String>> {
+        let roster = Roster::of(desk.store())?;
+        Ok(desk
+            .co("dev-row")
+            .free_to_begin(&roster)?
+            .into_values()
+            .map(|ended| ended.row)
+            .collect())
+    };
+    assert_eq!(desk.awaiting()?.len(), 1, "it takes nothing new");
+    assert_eq!(begins()?, [""; 0], "it writes B");
+    desk.linked_to(&desk.task, "https://github.com/acme/shop/pull/12")?;
+    assert_eq!(begins()?, ["A"], "B is in review");
     Ok(())
 }

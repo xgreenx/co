@@ -26,6 +26,7 @@ use co_session::session::SessionId;
 use co_staff::doorbell::Doorbell;
 use co_staff::servers::WakeServers;
 use co_staff::wake::{Resume, WAKE_DEADLINE};
+use co_store::raised::TaskQuestions;
 use co_store::roster::{self, Directory, Roster};
 use co_store::store::{CURRENT, ReadStore, Store};
 use co_sys::FileLock;
@@ -194,7 +195,7 @@ impl Read<'_> {
             return BTreeSet::new();
         };
         let served = &self.company.fresh_start;
-        let awaiting = FreshStart { served, roster }.awaiting(&self.company.store);
+        let awaiting = FreshStart { served, roster }.free_to_begin(&self.company.store, &TaskQuestions::default());
         awaiting
             .inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))
             .unwrap_or_default()
