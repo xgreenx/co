@@ -131,8 +131,7 @@ fn one_program_serves_the_company_of_the_file_beside_it() -> Outcome {
     Ok(())
 }
 
-/// A checkout of the sample company, with a search that holds back each text with `zebra` in it, and the home that
-/// `co settings check` runs in.
+/// A checkout of the sample company, and the home that `co settings check` runs in.
 struct Checkout(TempDir, TempDir);
 
 impl Checkout {
@@ -145,9 +144,6 @@ impl Checkout {
             .arg(dir.path())
             .status()?;
         assert!(copied.success());
-        dir.path()
-            .join("build/names.sh")
-            .script("#!/bin/sh\n! grep -q zebra\n")?;
         Ok(Checkout(dir, tempfile::tempdir()?))
     }
 
@@ -241,6 +237,11 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
         ),
         ("gives = \"taken\"", "gives = { over = \"off\" }", "dev-1 takes it"),
         ("held = false", "held = true", "\"The page loads faster.\" goes out"),
+        (
+            "The page loads faster.",
+            "your-company loads faster.",
+            "\"your-company loads faster.\" is held back",
+        ),
     ] {
         let faults = Checkout::open()?.turned(expected, from, to)?.faults()?;
         assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
@@ -1052,22 +1053,30 @@ impl Origin {
         Ok(String::from_utf8(ran.stdout)?.trim().to_owned())
     }
 
-    /// A commit on top of the sample whose `file` begins with `text`: its sha.
-    fn head(&self, file: &str, text: &str) -> Result<String, Box<dyn Error>> {
+    /// A commit on top of `from` whose `file` begins with `text`, `main` moving to it where `from` is main: its sha.
+    fn commit(&self, from: &str, file: &str, text: &str) -> Result<String, Box<dyn Error>> {
         let origin = self.sample.0.path();
+        if from != "main" {
+            Origin::git(origin, &["checkout", "--quiet", "--detach", from])?;
+        }
         let path = origin.join(file);
         let was = fs::read_to_string(&path).unwrap_or_default();
         fs::write(&path, format!("{text}{was}"))?;
-        Origin::git(origin, &["commit", "--quiet", "--all", "--message", file])?;
-        Origin::git(origin, &["rev-parse", "HEAD"])
+        Origin::git(origin, &["add", "--", file])?;
+        Origin::git(origin, &["commit", "--quiet", "--message", file])?;
+        let sha = Origin::git(origin, &["rev-parse", "HEAD"])?;
+        Origin::git(origin, &["checkout", "--quiet", "main"])?;
+        Ok(sha)
     }
 
-    /// What the check of the main checkout says of a merge of `sha` through the pull request `pr`.
-    fn lets(&self, pr: &str, sha: &str) -> Result<Result<(), String>, Box<dyn Error>> {
+    /// What the check of the main checkout says of merging `sha` into main through the pull request `pr`, by the
+    /// owner's yes where `yes`.
+    fn lets(&self, pr: &str, sha: &str, yes: bool) -> Result<Result<Option<String>, String>, Box<dyn Error>> {
         let checkout = self.folder.path().join("main");
         let check = HeadCheck {
             repository: "your-login/your-company",
             checkout: &checkout,
+            home: &Home::at(self.sample.1.path()),
             env: &Env::current(),
         };
         let request = MergeRequest {
@@ -1076,45 +1085,123 @@ impl Origin {
             joint: false,
             unnamed: None,
             read: None,
-            decision: None,
+            decision: yes.then(|| "P-0001".parse()).transpose()?,
             reverts: None,
         };
         Ok(check.lets(&request).map_err(|why| why.to_string()))
     }
 }
 
-/// A merge into the company's repository checks the head's files as `co settings check` does, and runs no program of
-/// the head; one into another repository is not checked, and a head that holds a link is not laid. Breaks: let
-/// `HeadCheck::lets` pass every request; run the head's `build/names.sh`; or lay a head's links.
+/// The company's pull request that a test asks to merge.
+const COMPANY: &str = "https://github.com/your-login/your-company/pull/5";
+/// A brief line naming a command co doesn't have, and the fault the check tells of it.
+const STALE: (&str, &str) = (
+    "Read `co msg sned <id>`.\n",
+    "build/templates/brief/developer.md:1: `msg sned <id>`: co msg has no command sned",
+);
+
+/// A merge into the company's repository checks the tree it makes with a freshly fetched main: a head from before a
+/// mend of main merges, one that conflicts with main does not, and one into another repository is not checked. Breaks:
+/// let `HeadCheck::lets` pass every request; or check the head's own tree in place of the merge's.
 #[test]
-fn a_merge_into_the_company_checks_its_head_files() -> Outcome {
+fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
     let origin = Origin::open()?;
-    let company = "https://github.com/your-login/your-company/pull/5";
-    let clean = Origin::git(origin.sample.0.path(), &["rev-parse", "HEAD"])?;
-    assert_eq!(origin.lets(company, &clean)?, Ok(()));
+    let brief = "build/templates/brief/developer.md";
+    assert_eq!(
+        origin.lets(
+            COMPANY,
+            &Origin::git(origin.sample.0.path(), &["rev-parse", "main"])?,
+            false
+        )?,
+        Ok(None)
+    );
 
-    let marker = origin.folder.path().join("ran");
-    let script = format!("#!/bin/sh\ntouch {}\n! grep -q zebra\n", marker.display());
-    let head_script = origin.head("build/names.sh", &script)?;
-    assert_eq!(origin.lets(company, &head_script)?, Ok(()));
-    assert!(!marker.exists(), "the head's search ran");
-
-    let stale = origin.head("build/templates/brief/developer.md", "Read `co msg sned <id>`.\n")?;
+    let stale = origin.commit("main~0", brief, STALE.0)?;
     let refused = origin
-        .lets(company, &stale)?
+        .lets(COMPANY, &stale, false)?
         .expect_err("a stale command stops the merge");
+    assert!(refused.contains(STALE.1), "{refused}");
+    assert_eq!(
+        origin.lets("https://github.com/lin/other/pull/2", &stale, false)?,
+        Ok(None)
+    );
+
+    let faulty = origin.commit("main", brief, STALE.0)?;
+    let behind = origin.commit(&faulty, "docs/org.md", "A line.\n")?;
+    let mended = fs::read_to_string(origin.sample.0.path().join(brief))?.replacen(STALE.0, "", 1);
+    fs::write(origin.sample.0.path().join(brief), mended)?;
+    Origin::git(
+        origin.sample.0.path(),
+        &["commit", "--quiet", "--all", "--message", "mended"],
+    )?;
+    assert_eq!(origin.lets(COMPANY, &behind, false)?, Ok(None));
+
+    let theirs = origin.commit("main", "docs/org.md", "Main's line.\n")?;
+    let ours = origin.commit(&format!("{theirs}~1"), "docs/org.md", "The head's line.\n")?;
+    let refused = origin
+        .lets(COMPANY, &ours, false)?
+        .expect_err("a conflict stops the merge");
     assert!(
-        refused.contains("build/templates/brief/developer.md:1: `msg sned <id>`: co msg has no command sned"),
+        refused.contains("conflicts with main") && refused.contains("docs/org.md"),
         "{refused}"
     );
-    assert_eq!(origin.lets("https://github.com/lin/other/pull/2", &stale)?, Ok(()));
+    Ok(())
+}
+
+/// A fault that main has stops no merge and is told; one the merge adds stops it, but for a merge by the owner's yes,
+/// which tells it. Breaks: refuse every fault of the merge; or refuse by the owner's yes too.
+#[test]
+fn a_fault_of_main_stops_no_merge() -> Outcome {
+    let origin = Origin::open()?;
+    let brief = "build/templates/brief/developer.md";
+    origin.commit("main", brief, STALE.0)?;
+    let clean = origin.commit("main~0", "docs/org.md", "A line.\n")?;
+    let told = origin
+        .lets(COMPANY, &clean, false)?
+        .map_err(|why| format!("refused: {why}"))?;
+    assert!(told.is_some_and(|told| told.contains(STALE.1)));
+
+    let added = origin.commit("main~0", "build/templates/card/stop.md", "Then `co order --al`.\n")?;
+    let refused = origin
+        .lets(COMPANY, &added, false)?
+        .expect_err("a new fault stops the merge");
+    assert!(refused.contains("co order has no option --al"), "{refused}");
+    let had = refused
+        .split_once("Main has these already, which stop no merge:")
+        .map(|(_, had)| had);
+    assert!(had.is_some_and(|had| had.contains(STALE.1)), "{refused}");
+    let told = origin
+        .lets(COMPANY, &added, true)?
+        .map_err(|why| format!("refused: {why}"))?;
+    assert!(told.is_some_and(|told| told.contains("co order has no option --al")));
+    Ok(())
+}
+
+/// Every file of the merge is laid, whatever its `.gitattributes` asks of an archive, and a link as a file that leads
+/// nowhere. Breaks: lay the tree by `git archive`; or lay links as links.
+#[test]
+fn a_head_hides_no_file_from_the_check() -> Outcome {
+    let origin = Origin::open()?;
+    let stale = origin.commit("main~0", "docs/stale.md", STALE.0)?;
+    let hidden = origin.commit(&stale, ".gitattributes", "docs/stale.md export-ignore\n")?;
+    let refused = origin
+        .lets(COMPANY, &hidden, false)?
+        .expect_err("a file kept from an archive is checked");
+    assert!(refused.contains("docs/stale.md:1: `msg sned <id>`"), "{refused}");
 
     let sample = origin.sample.0.path();
-    symlink("org.md", sample.join("docs/linked.md"))?;
-    Origin::git(sample, &["add", "docs/linked.md"])?;
-    Origin::git(sample, &["commit", "--quiet", "--message", "a link"])?;
+    Origin::git(sample, &["checkout", "--quiet", "--detach", "main"])?;
+    fs::remove_file(sample.join("build/roles.toml"))?;
+    symlink(
+        origin.folder.path().join("main/build/roles.toml"),
+        sample.join("build/roles.toml"),
+    )?;
+    Origin::git(sample, &["commit", "--quiet", "--all", "--message", "a link"])?;
     let linked = Origin::git(sample, &["rev-parse", "HEAD"])?;
-    let refused = origin.lets(company, &linked)?.expect_err("a link stops the merge");
-    assert!(refused.contains("docs/linked.md is a link"), "{refused}");
+    Origin::git(sample, &["checkout", "--quiet", "main"])?;
+    let refused = origin
+        .lets(COMPANY, &linked, false)?
+        .expect_err("a link leads to no file");
+    assert!(refused.contains("roles.toml"), "{refused}");
     Ok(())
 }

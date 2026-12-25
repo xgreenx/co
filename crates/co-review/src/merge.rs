@@ -94,7 +94,7 @@ pub struct Merging<'a, G, A> {
     pub again: AskAgain,
     /// Which main branches take no merge while they are red.
     pub trunk: Trunk<'a>,
-    /// The check of each request's head files; none where nothing checks them.
+    /// The check of the files each request's merge makes; none where nothing checks them.
     pub files: Option<&'a dyn HeadFiles>,
 }
 
@@ -356,6 +356,7 @@ impl Mergeable<'_> {
                 yes,
                 approved: false,
                 trunk: None,
+                files: None,
             }),
             Seen::NotDone { why } | Seen::Waits { why, .. } => {
                 Err(Refusal::new(format!("{pr} is not merged as asked: {why}.")))
@@ -389,6 +390,8 @@ pub struct Merged {
     pub approved: bool,
     /// What [`Trunk`] tells of the branch it went into.
     pub trunk: Option<String>,
+    /// What [`HeadFiles`] tells of the files it made, where that did not stop it.
+    pub files: Option<String>,
 }
 
 /// What became of one request.
@@ -525,10 +528,10 @@ impl Company<'_, Store> {
                 state,
                 mergeable,
             } = looked;
-            let checked = by.files.map_or(Ok(()), |files| files.lets(request));
+            let checked = by.files.map_or(Ok(None), |files| files.lets(request));
             let merged = checked
-                .and_then(|()| by.trunk.lets(by.github, request))
-                .and_then(|told| {
+                .and_then(|files| Ok((files, by.trunk.lets(by.github, request)?)))
+                .and_then(|(files, told)| {
                     let merged = match mergeable {
                         Ok(mergeable) => self.land(&by, mergeable, &before),
                         Err(why) => self
@@ -540,7 +543,7 @@ impl Company<'_, Store> {
                         Some(_) => told.map(|told| self.noted(request, told)),
                         None => told,
                     };
-                    Ok(Merged { trunk, ..merged })
+                    Ok(Merged { trunk, files, ..merged })
                 });
             moved |= merged.is_ok();
             Attempt { request, state, merged }

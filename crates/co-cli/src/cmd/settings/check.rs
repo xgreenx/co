@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use clap::CommandFactory as _;
 use co_command::git::PublicClones;
 use co_core::company::Settings;
-use co_core::{Build, Config, Env, IfThere as _, Refusal, pattern};
+use co_core::{Build, Config, Env, Home, IfThere as _, Refusal, pattern};
 use co_ledger::Guide;
 use co_roles::roles::Templates;
 use co_web::{WebPage, sample};
@@ -43,6 +43,8 @@ static DOCUMENT: LazyLock<Regex> = pattern!(r"`(docs/[\w.-]+\.md)`");
 /// A step of the flow's table, and one of the short flow.
 static STEP: LazyLock<Regex> = pattern!(r"(?m)^\| (\d+) \| \*\*([^*]+)\*\*");
 static SHORT_STEP: LazyLock<Regex> = pattern!(r"(?m)^(\d+)\. \*\*([^*]+)\*\*");
+/// The line of a file that a fault names, `:12:`: lines above it that come or go move it.
+static LINE: LazyLock<Regex> = pattern!(r":\d+:");
 /// The title of a decision, and of its rule.
 static DECISION: LazyLock<Regex> = pattern!(r"(?m)^- \*\*(D-\d{3}) .*$");
 
@@ -56,9 +58,8 @@ pub struct Found {
 }
 
 impl Found {
-    /// What is wrong in the checkout `root` and in the skills below `skills`; the page it names is fetched with `env`,
-    /// and `search` is the program that searches a text for our names.
-    pub fn at(root: &Path, env: &Env, skills: Option<&Path>, search: &Path) -> Result<Found, Refusal> {
+    /// What is wrong in the checkout `root` and in the skills of `home`; the page it names is fetched with `env`.
+    pub fn at(root: &Path, home: &Home, env: &Env) -> Result<Found, Refusal> {
         let root = root
             .canonicalize()
             .map_err(|e| Refusal::new(format!("{}: {e}", root.display())))?;
@@ -75,8 +76,8 @@ impl Found {
         found.company(&root, &build);
         found.texts(&root, &build);
         found.page(&root, env);
-        found.commands(&root, expected.as_ref(), skills);
-        match Checkout::of(&root, search) {
+        found.commands(&root, expected.as_ref(), &home.claude_skills());
+        match Checkout::of(&root, home, env) {
             Ok(checkout) => {
                 found.briefs(&checkout);
                 let unmet = expected.map(|expected| expected.unmet(&checkout)).unwrap_or_default();
@@ -90,6 +91,16 @@ impl Found {
     /// Each thing that is wrong.
     pub fn wrong(&self) -> &[String] {
         &self.wrong
+    }
+
+    /// What is wrong here that `before` doesn't have, whatever line of a file each names.
+    pub fn beyond(&self, before: &Found) -> Vec<&str> {
+        let had: BTreeSet<_> = before.wrong.iter().map(|fault| LINE.replace_all(fault, ":")).collect();
+        let new = self
+            .wrong
+            .iter()
+            .filter(|fault| !had.contains(&LINE.replace_all(fault, ":")));
+        new.map(String::as_str).collect()
     }
 
     /// Notes what `checked` says is wrong with `what`.
@@ -168,7 +179,7 @@ impl Found {
 
     /// Each `co` command and option that the texts `expected` names, and the skills below `skills`, name is one of this
     /// program's.
-    fn commands(&mut self, root: &Path, expected: Option<&Expected>, skills: Option<&Path>) {
+    fn commands(&mut self, root: &Path, expected: Option<&Expected>, skills: &Path) {
         let cli = Cli::command();
         let places = expected.map_or(&[][..], |expected| expected.texts.as_slice());
         if expected.is_some() && places.is_empty() {
@@ -184,10 +195,8 @@ impl Found {
         );
         let unknown = Texts::of(root, places).unknown(&cli);
         self.wrong.extend(unknown.iter().map(ToString::to_string));
-        if let Some(skills) = skills {
-            let unknown = Texts::skills(skills).unknown(&cli);
-            self.skills.extend(unknown.iter().map(ToString::to_string));
-        }
+        let unknown = Texts::skills(skills).unknown(&cli);
+        self.skills.extend(unknown.iter().map(ToString::to_string));
     }
 
     /// What `co recall` searches is there, and the short texts hold the long ones' steps and decisions and stay short.

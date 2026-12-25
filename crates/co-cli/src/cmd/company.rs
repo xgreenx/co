@@ -57,6 +57,7 @@ use co_store::called::{self, called};
 use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Roster};
 use co_store::spec::Spec;
+use co_store::steps::RowLists;
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Carries, CarryError, Step, Task, TaskFile, Tasks, Who};
 use co_watch::calls::CallsRoute;
@@ -209,6 +210,10 @@ pub enum ForwardArgs {
         /// quality. Without it the command prints what it counts in the plan and what to answer.
         #[arg(long)]
         split_file: Option<BodyFile>,
+        /// With plan.md: the steps in which its rows are built, each row's name on a line and below it its steps, each
+        /// behind `- `. `co plan steps` writes those of one row.
+        #[arg(long, conflicts_with = "features")]
+        steps_file: Option<BodyFile>,
         /// What else to write.
         #[command(subcommand)]
         part: Option<PlanPart>,
@@ -556,6 +561,7 @@ impl Command for ForwardArgs {
                 features,
                 same,
                 split_file,
+                steps_file,
                 part,
             } => {
                 match part {
@@ -575,6 +581,11 @@ impl Command for ForwardArgs {
                 };
                 let split = split_file.map(|file| file.read()).transpose()?;
                 let split = split.as_deref().map_or(SplitAnswer::Missing, SplitAnswer::Given);
+                let RowLists(steps) = steps_file
+                    .as_ref()
+                    .map(BodyFile::parsed)
+                    .transpose()?
+                    .unwrap_or_default();
                 let planned = match (features, body_file, base_file) {
                     (Some(features), _, _) if file == HandFile::Spec => {
                         co.plan_features(&id, &NewFeatures::read(&features)?, split)?
@@ -588,6 +599,7 @@ impl Command for ForwardArgs {
                             base: Some(&base),
                             same: &same,
                             split,
+                            steps: &steps,
                         })?]
                     }
                     _ => {
@@ -1315,6 +1327,7 @@ impl MergeArgs {
         let head = HeadCheck {
             repository: &REPOSITORY,
             checkout: &checkout,
+            home: place.home()?,
             env: place.env(),
         };
         let by = Merging {
@@ -1380,8 +1393,9 @@ impl MergeArgs {
                     yes,
                     approved,
                     trunk,
+                    files,
                 }) => {
-                    for line in unnamed.into_iter().chain(trunk) {
+                    for line in unnamed.into_iter().chain(files).chain(trunk) {
                         out.print(format_args!("{line}\n"))?;
                     }
                     let login = by.map(|login| format!(", as {login}")).unwrap_or_default();
@@ -2195,6 +2209,16 @@ impl Post<'_, '_> {
             self.out.print(told)?;
         } else if co.config.routing.asks_split {
             self.out.print(Needs::of(&planned.before, &planned.after))?;
+        }
+        for (row, steps) in co.steps_left(id, planned)? {
+            self.out.print(format_args!(
+                "{id}: row {row} goes on no more under this name, and its steps stay behind, {steps} done. Where another row \
+                 goes on with it, `co plan steps` of that one takes them over with the one line `from {id}/{row}`:\n"
+            ))?;
+            for step in steps.iter() {
+                let done = if step.mark.is_some() { " (done)" } else { "" };
+                self.out.print(format_args!("- {}{done}\n", step.text))?;
+            }
         }
         Ok(())
     }
