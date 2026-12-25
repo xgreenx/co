@@ -28,6 +28,8 @@ pub struct Lanes {
     /// How many runs another machine takes at once.
     #[serde(default = "Lanes::one")]
     away: NonZeroUsize,
+    /// With fewer GB free on the disk, a run here first removes the programs that ended runs built; never without it.
+    programs_need_gb: Option<u64>,
     #[serde(default)]
     front: BTreeMap<String, Front>,
     /// What makes only this machine answer a run.
@@ -147,7 +149,8 @@ impl Program {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lane {
-    /// Tests called by name in one crate or in the test programs of one name, or the check of one crate.
+    /// Tests called by name in one crate or in the test programs of one name, the check of one crate, or what
+    /// [`Files::lane`](crate::Files::lane) takes for small.
     Short,
     /// Every other run here.
     Main,
@@ -287,11 +290,13 @@ impl<'c> Cargo<'c> {
     }
 }
 
-/// A `cargo run` of a program: a build, and the start of what it made. One of an example is a run of its own.
+/// A `cargo run` of a program: a build, and the start of what it made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProgramRun {
     /// The build in it.
     pub build: Vec<String>,
+    /// The words the program gets.
+    args: Vec<String>,
 }
 
 impl ProgramRun {
@@ -299,18 +304,27 @@ impl ProgramRun {
     pub fn of(command: &[String]) -> Option<ProgramRun> {
         let words = command.strip_prefix(&["cargo".to_owned(), "run".to_owned()])?;
         let mut build = vec!["cargo".to_owned(), "build".to_owned()];
-        let mut words = words.iter();
+        let mut words = words.iter().peekable();
         // The first word that is none of cargo's own begins the program's.
-        while let Some(word) = words.next().filter(|word| word.starts_with('-') && *word != "--") {
-            if word.split('=').next() == Some("--example") {
-                return None;
-            }
+        while let Some(word) = words.next_if(|word| word.starts_with('-') && *word != "--") {
             build.push(word.clone());
             if VALUED.contains(&word.as_str()) {
                 build.extend(words.next().cloned());
             }
         }
-        Some(ProgramRun { build })
+        words.next_if(|word| *word == "--");
+        let args = words.cloned().collect();
+        Some(ProgramRun { build, args })
+    }
+
+    /// How the program is started once it is built.
+    pub fn start(&self) -> String {
+        let args = shlex::try_join(self.args.iter().map(String::as_str)).unwrap_or_default();
+        format!(
+            "The message of its end names the program's path. Start that in the background, as often as you like: `{}`. \
+             Cargo's own variables, such as `CARGO_MANIFEST_DIR`, are not set there.",
+            format!("<path> {args}").trim_end()
+        )
     }
 }
 
@@ -376,6 +390,11 @@ impl Lanes {
         }
     }
 
+    /// The GB that stay free on the disk before any program that a run built.
+    pub fn programs_need_gb(&self) -> Option<u64> {
+        self.programs_need_gb
+    }
+
     /// Whether `what` asks another machine first: its repository has a script for that, and nothing binds it to this
     /// machine. A program is built where it is started: on this one, unless the code may run on another alone. The script
     /// says no for files that may not go there.
@@ -391,9 +410,9 @@ impl Lanes {
         }
         if let Some(run) = ProgramRun::of(command).filter(|run| self.starts(&run.build)) {
             return Err(Refusal::new(format!(
-                "the queue builds a program and you start it: queue `{}`, and the message of its end names the program's \
-                 path",
-                run.build.join(" ")
+                "the queue builds a program and you start it: `co run add --task <task> -- {}`. {}",
+                shlex::try_join(run.build.iter().map(String::as_str)).unwrap_or_default(),
+                run.start()
             )));
         }
         let known: Vec<String> = self.programs.iter().map(Program::to_string).collect();

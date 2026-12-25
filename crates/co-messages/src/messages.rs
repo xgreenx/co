@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, Refusal, StoreJson, WordId};
-use co_store::roster::Directory;
+use co_store::roster::{Directory, Except};
 use co_store::{Need, Needed, Stands};
 use serde::Serialize;
 
@@ -39,16 +39,16 @@ pub static HELD: LazyLock<String> =
 /// The watcher's word when the owner lifts the hold.
 pub static LIFTED: LazyLock<String> =
     LazyLock::new(|| format!("{OWNER} lifts the hold: go on with your work. What came meanwhile is in your inbox."));
-/// How the watcher's word of a hold that lets rows go on begins.
+/// How the watcher's word of a hold that lets rows or tasks go on begins.
 static HELD_BUT: LazyLock<String> = LazyLock::new(|| format!("{OWNER} stops all work but "));
 
-/// The watcher's word when the owner holds all work but the rows `except`, each `T-0001/Row`.
-pub fn held_but<'r>(except: impl IntoIterator<Item = &'r String>) -> String {
-    let rows: Vec<&str> = except.into_iter().map(String::as_str).collect();
+/// The watcher's word when the owner holds all work but `except`.
+pub fn held_but(except: &Except) -> String {
+    let named: Vec<&str> = except.names().collect();
     format!(
         "{}{}: go on with those alone and start nothing else until the lift.",
         *HELD_BUT,
-        rows.join(", ")
+        named.join(", ")
     )
 }
 

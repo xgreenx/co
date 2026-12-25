@@ -22,10 +22,14 @@ jiff.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# shlex: the lines a refusal offers, quoted for the shell.
+shlex.workspace = true
 # signal-hook: a run that ends what it started outlives the signal, to write how it ended.
 signal-hook.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+# toml: a package's manifest, which says whether its build is a small one.
+toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
