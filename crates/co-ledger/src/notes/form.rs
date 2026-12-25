@@ -164,7 +164,7 @@ pub struct Topic {
 /// What a member said later of a note's moment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
-pub enum NoteMoment {
+pub(crate) enum NoteMoment {
     /// This event brings it.
     Event(Event),
     /// Why no program sees it: only in notes of before, which nobody is shown.

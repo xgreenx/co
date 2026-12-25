@@ -1370,7 +1370,7 @@ fn note(text: &str, word: &str, roles: &[&str]) -> Form {
 fn resting(text: &str, source: Source) -> Form {
     Form {
         source,
-        ..note(text, "make release", &["developer"])
+        ..note(text, "df", &["developer"])
     }
 }
 

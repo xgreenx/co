@@ -11,8 +11,8 @@ mod quotation;
 mod showing;
 
 pub use form::{
-    AnyOf, Checked, Event, Form, How, Known, KnownError, Needed, NoForm, NoteMoment, On, Program, Shown, Text,
-    TextError, Topic, Touch, Without,
+    AnyOf, Checked, Event, Form, How, Known, KnownError, Needed, NoForm, On, Program, Shown, Text, TextError, Topic,
+    Touch, Without,
 };
 pub use near::{Near, Topics};
 pub use place::{Place, Source};
@@ -27,6 +27,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
+use self::form::NoteMoment;
 use crate::log::{LogError, Rows, Version};
 use crate::signature::Signature;
 
