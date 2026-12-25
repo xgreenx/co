@@ -295,7 +295,7 @@ fn a_tasks_work_tree_s_top_starts_its_log_from_its_commit() {
 
 /// A daemon child, stopped when dropped. Its output is read to the end: a closed pipe would end it at the next line its
 /// test harness prints, as the note on a test past 60 s.
-struct Serving {
+pub(crate) struct Serving {
     child: Child,
     /// Hears nothing more once the child is bound, and closes when its output ends.
     output: Receiver<()>,
@@ -303,7 +303,7 @@ struct Serving {
 
 impl Serving {
     /// Starts the child `command` runs and returns once it says its socket is bound.
-    fn spawn(command: &mut Command) -> Serving {
+    pub(crate) fn spawn(command: &mut Command) -> Serving {
         let mut child = command.stdout(Stdio::piped()).spawn().unwrap_or_else(|e| panic!("{e}"));
         let stdout = child.stdout.take().unwrap_or_else(|| panic!("the child's stdout"));
         let (said, output) = mpsc::channel();
@@ -325,7 +325,7 @@ impl Serving {
     }
 
     /// Ends the child with SIGTERM, as launchd ends the daemon to restart it, and waits for its exit.
-    fn terminate(mut self) -> ExitStatus {
+    pub(crate) fn terminate(mut self) -> ExitStatus {
         kill_process(RawPid::from_child(&self.child), Signal::TERM).unwrap_or_else(|e| panic!("{e}"));
         self.child.wait().unwrap_or_else(|e| panic!("{e}"))
     }
@@ -513,7 +513,7 @@ impl Lab {
 
 /// The daemon child: binds the socket, says so, and serves until it is stopped; a SIGTERM ends it as it ends the
 /// daemon.
-fn serve(daemon: Daemon) {
+pub(crate) fn serve(daemon: Daemon) {
     let unwound = Unwound::hold().unwrap_or_else(|e| panic!("{e}"));
     let started = daemon.start().unwrap_or_else(|e| panic!("{e}"));
     println!("{SERVING}");
