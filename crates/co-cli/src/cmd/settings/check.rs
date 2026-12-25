@@ -24,7 +24,7 @@ use super::{SecretValue, Setting};
 use crate::Cli;
 use crate::cmd::hook::closed::SETTINGS;
 use crate::cmd::hook::repaired::ShellToml;
-use crate::cmd::hook::settings::{Standing, Standings};
+use crate::cmd::hook::settings::{Printed, Standings};
 use crate::cmd::update::beside::Folder;
 use crate::cmd::update::web::{WEB, Web};
 
@@ -172,19 +172,25 @@ impl Found {
             self.wrong
                 .push(format!("{SETTINGS}: `disableAllHooks` turns each hook off"));
         }
-        let (printed, stand) = (Standing::printed(&company.checkout), hooks.all());
-        let missing = printed.iter().filter(|hook| !stand.contains(hook));
+        let (printed, stand) = (Printed::of(&company.checkout), hooks.all());
+        let missing = printed.iter().filter(|own| !stand.iter().any(|hook| own.is(hook)));
         self.wrong
-            .extend(missing.map(|hook| format!("{SETTINGS}: no hook as `co hook settings` prints it: {hook}")));
-        let own = stand.iter().filter(|hook| !printed.contains(hook));
+            .extend(missing.map(|own| format!("{SETTINGS}: no hook as `co hook settings` prints it: {}", own.hook)));
+        let own = stand.iter().filter(|hook| !printed.iter().any(|own| own.is(hook)));
         self.told
             .extend(own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")));
     }
 
-    /// The files co lays stand as it lays them in the checkout `root`, and the hooks git runs in its repository are
-    /// co's. An older text of co's in a hook is told: the program that serves laid it, and `co update` lays the new one.
+    /// The files co lays stand as it lays them in the checkout `root`, but for one whose setting is missing, which is
+    /// told; and the hooks git runs in its repository are co's. An older text of co's in a hook is told: the program
+    /// that serves laid it, and `co update` lays the new one.
     fn laid(&mut self, root: &Path, places: &Places, env: &Env) {
         for laid in Laid::ALL {
+            // What co can't write without a setting is told, so a company without it keeps working.
+            if let Some(wanting) = laid.wants(places) {
+                self.told.push(format!("{laid}: {wanting}"));
+                continue;
+            }
             match laid.unlike(root, places) {
                 Ok(None) => {}
                 Ok(Some(unlike)) => self.wrong.push(format!("{laid}: {unlike}; `co settings lay` lays it")),

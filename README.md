@@ -245,6 +245,8 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
    mkdir -p .claude && bin/co hook settings > .claude/settings.json
    ```
    Commit and push it, with the two programs of step 6 if you have an App: a member in another clone or worktree has no hooks without them. A session reads its hooks when it starts, so end the first one and go on in it with `claude --resume <its session id>`: it keeps its id, and with it the task.
+
+   Is your `bin/co` a script that starts `bin/co-current`, the program of `co update`? Then a hook may start that at once: `CO_CHECKOUT="$HOME/your-company" "$HOME/your-company/bin/co-current"` in place of `"$HOME/your-company/bin/co"`, and for `roles hook` the same with `CO_CHECKOUT="$CLAUDE_PROJECT_DIR"`. `co settings check` takes both.
 8. **A developer:** start another Claude Code session in the repository, on its own and not from the first one: `co` takes a session that another one started for its parent. Then, in the first session, put it on the staff, give it a role on the task and write to it. Its id is what `echo ${CLAUDE_CODE_HOST_SESSION_ID:-$CLAUDE_CODE_SESSION_ID}` prints in it:
    ```sh
    bin/co staff hire <its session id> developer --name dev-1

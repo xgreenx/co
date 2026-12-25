@@ -568,6 +568,32 @@ pub struct Ci {
     pub checks: Vec<HeadCheck>,
 }
 
+/// How a head's checks stand together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Checks {
+    /// Every check passed.
+    Passing,
+    /// One failed.
+    Failing,
+    /// None failed and one has not ended.
+    Pending,
+    /// No check ran.
+    #[default]
+    None,
+}
+
+impl From<&Ci> for Checks {
+    fn from(ci: &Ci) -> Checks {
+        match ci.outcome() {
+            Some(Outcome::Passed) => Checks::Passing,
+            Some(Outcome::Failed) => Checks::Failing,
+            None if ci.state.is_some() => Checks::Pending,
+            None => Checks::None,
+        }
+    }
+}
+
 /// A check of a head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeadCheck {
@@ -633,6 +659,11 @@ impl Ci {
     /// When a head without any workflow, whose last check ended at `last`, waits for none any more.
     pub(crate) fn settled(last: At) -> At {
         last + Self::FRESH
+    }
+
+    /// Whether no check at the head goes on or is waited for.
+    pub fn ended(&self) -> bool {
+        self.running.is_empty() && !matches!(self.state, Some(RollupState::Pending | RollupState::Expected))
     }
 
     /// When this answer changes with no event at GitHub: the head's wait for its first workflow ends.

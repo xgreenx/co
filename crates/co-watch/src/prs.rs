@@ -9,7 +9,7 @@ use crate::headchecks::{HeadChecks, PERIOD};
 use crate::hook::Kind;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Clock, PrState, PullRequestRef, Refusal, Sha, Whole as _};
-use co_github::{ByPr, Ci, GitHub, GitHubError, KeptCarry, News, Outcome, Title};
+use co_github::{ByPr, Checks, Ci, GitHub, GitHubError, KeptCarry, News, Title};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::buttons::KeptButtons;
@@ -91,32 +91,6 @@ impl Titled {
         Titled {
             text: Line::of(&title.text, screen, slice::from_ref(&pr.repo)).ok(),
             outside: title.outside,
-        }
-    }
-}
-
-/// How a head's checks stand together.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Checks {
-    /// Every check passed.
-    Passing,
-    /// One failed.
-    Failing,
-    /// None failed and one has not ended.
-    Pending,
-    /// No check ran.
-    #[default]
-    None,
-}
-
-impl From<&Ci> for Checks {
-    fn from(ci: &Ci) -> Checks {
-        match ci.outcome() {
-            Some(Outcome::Passed) => Checks::Passing,
-            Some(Outcome::Failed) => Checks::Failing,
-            None if ci.state.is_some() => Checks::Pending,
-            None => Checks::None,
         }
     }
 }

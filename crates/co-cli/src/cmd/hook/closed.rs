@@ -2211,9 +2211,10 @@ fn goes_on(code: &str) -> bool {
 
 /// The arguments of `find` without the paths it leaves out, as the one after `-not -path`: where it `runs` a program,
 /// without any path it tests, since `Search` holds those against what it finds. Nor does a pattern name a path where the
-/// `find` neither shows nor enters a folder that passes it, as the one of `-name target -prune`.
+/// `find` neither shows nor enters a folder that passes it, as the one of `-name target -prune`, and shows files alone.
 fn kept_in<'r>(args: &[&'r str], runs: bool) -> Vec<&'r str> {
     let find = Find::of(args);
+    let files = !runs && !find.shows_folders();
     let pruned = |test: &str, pattern: &str| {
         let mut tests = find.patterns.iter().copied();
         tests.any(|own| own.test == test && own.pattern == pattern && find.passes_folders(own))
@@ -2223,7 +2224,7 @@ fn kept_in<'r>(args: &[&'r str], runs: bool) -> Vec<&'r str> {
     args.filter(|arg| {
         let (not, option) = before;
         before = (option, arg);
-        !((runs || matches!(not, "-not" | "!")) && PATHS.contains(&option) || pruned(option, arg))
+        !((runs || matches!(not, "-not" | "!")) && PATHS.contains(&option) || files && pruned(option, arg))
     })
     .collect()
 }
