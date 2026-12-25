@@ -14,6 +14,11 @@ discovery = true
 
 [review]
 always = [["developer"]]
+# Whether every reviewer reads a request again after each push. With `false`, the approve of one stands whose approve
+# names none of the files that changed.
+# enforce_reviews = true
+# The files whose change every reviewer reads all the same.
+# all_read = ["build/**", "bin/**", ".github/**", "**/*.toml"]
 
 # Further reviews by the kind of a change; `[[review.path]]` says which paths are of which kind.
 [review.importance]
