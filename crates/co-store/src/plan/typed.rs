@@ -223,12 +223,12 @@ impl Plan {
                     line = mend(line, "state", &should);
                 }
                 // A row from before the column was there stays without its points until its lead gives them.
-                let was = old
+                let had = old
                     .filter(|_| ended.is_none())
                     .map(|old| before.cell(old, POINTS).unwrap_or_default());
                 let points = match self.cell(row, POINTS) {
-                    Some(cell) if cell.is_empty() && was.as_deref() != Some("") => Some(Untyped::Unpointed),
-                    Some(cell) if !cell.is_empty() && was.as_ref() != Some(&cell) => {
+                    Some(cell) if cell.is_empty() && had.as_deref() != Some("") => Some(Untyped::Unpointed),
+                    Some(cell) if !cell.is_empty() && had.as_ref() != Some(&cell) => {
                         cell.parse::<Points>().err().map(Untyped::Points)
                     }
                     Some(_) | None => None,
