@@ -252,6 +252,15 @@ With `cargo nextest run`, a test that hangs fails after three minutes and shows 
 
 A test waits for the event it is about. Where it has to compare times, it compares with the wait it must not sit out, far apart, such as 5 s against 10 s: a loaded machine takes a second for what usually takes a millisecond.
 
+## Describe a change
+
+A change that somebody who uses `co` notices adds a file to `changes/`, so that two pull requests never meet in `CHANGELOG.md`. It holds one list item, as it is to stand there. Its name ends with the section: `faster-plan.changed.md`, or `.do.md` for what a company has to do and `.may.md` for what it may add.
+
+```sh
+python3 -I changes/changes.py             # prints the next version's part
+python3 -I changes/changes.py cut 0.3.0   # writes it into CHANGELOG.md and deletes the files
+```
+
 ## Layout
 
 Each folder in `crates` is one crate; its `Cargo.toml` says in a line what it does. A crate uses only crates of a lower `layer`, the number in its `Cargo.toml`, and a test checks that. Good places to begin are `co-core` for the stored formats, `co-store` for the tasks and `co-cli` for the commands.
