@@ -287,6 +287,14 @@ fn equals_and_plain_word_list_loops_are_put_right_and_told() -> Outcome {
             "zsh would have misread this command, so it ran with `${=LIST}` for `$LIST`. The rest ran as you wrote it."
         )
     );
+    assert_eq!(
+        desk.answer("IFS=,; LIST=\"a b\"; for x in $LIST; do echo \"$x\"; done")?,
+        None
+    );
+    assert_eq!(
+        desk.answer("LIST=\"~/a *.rs\"; for x in $LIST; do echo \"$x\"; done")?,
+        None
+    );
     Ok(())
 }
 

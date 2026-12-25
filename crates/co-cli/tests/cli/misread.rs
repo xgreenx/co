@@ -138,6 +138,7 @@ fn a_leading_equals_that_cannot_be_a_command_is_escaped() {
         ),
         ("echo ===$REV:crates/a.rs", "echo \\===${REV}:crates/a.rs"),
         ("echo =$REV:crates/a.rs", "echo \\=${REV}:crates/a.rs"),
+        ("IFS=,; echo ====", "IFS=,; echo \\===="),
     ] {
         assert_eq!(ran(line), runs, "{line}");
     }
@@ -228,6 +229,14 @@ fn a_loop_whose_variable_may_be_an_array_or_unknown_stays() {
         "L='a $x b'; for f in $L; do echo \"$f\"; done",
         "L=\"a;b c\"; for f in $L; do echo \"$f\"; done",
         "L=\"a # b\"; for f in $L; do echo \"$f\"; done",
+        "L=\"~/a ~/b\"; for f in $L; do echo \"$f\"; done",
+        "L=\"a *.rs\"; for f in $L; do echo \"$f\"; done",
+        "L=\"a b?.rs\"; for f in $L; do echo \"$f\"; done",
+        "L=\"a [ab].rs\"; for f in $L; do echo \"$f\"; done",
+        "IFS=,; L=\"a b\"; for f in $L; do echo \"$f\"; done",
+        "IFS=,; L=\"a b,c d\"; for f in $L; do echo \"$f\"; done",
+        "L=\"a b\"; for f in $L; do IFS=,; echo \"$f\"; done",
+        "unset IFS; L=\"a b\"; for f in $L; do echo \"$f\"; done",
         "LIST=\"a b\"; for x in \"$LIST\"; do echo \"$x\"; done",
         "LIST=\"a b\"; for x in ${=LIST}; do echo \"$x\"; done",
         "LIST=\"a b\"; for x in $LIST/sub; do echo \"$x\"; done",

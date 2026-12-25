@@ -9,8 +9,9 @@
 //!
 //! What may be meant as written stays: a lone modifier as in `$FILE:h`, a chain of them, command-like `=cmd` such as
 //! `ls -l =git` or `=ls`, `==` and `=~` inside `[[ … ]]`, zsh process substitution `=(…)`, quoted `"$LIST"`, arrays,
-//! command output or variables set outside the line, text in single quotes, in a heredoc, behind a backslash, in a
-//! comment, or handed to another program. A line that does not read to its end stays whole.
+//! command output, values with `~` or patterns, loops on lines naming `IFS` or variables set outside the line, text in
+//! single quotes, in a heredoc, behind a backslash, in a comment, or handed to another program. A line that does not
+//! read to its end stays whole.
 
 use std::collections::BTreeMap;
 use std::mem;
@@ -535,6 +536,7 @@ impl<'l> Reader<'l> {
                             && simple.for_loop == ForLoop::In
                             && let Some(name) = bare_variable(word)
                             && self.vars.get(name) == Some(&VarState::PlainWords)
+                            && !self.line.contains("IFS")
                         {
                             self.repairs.push(Repair {
                                 at: from..to,
@@ -937,7 +939,7 @@ fn bare_variable(word: &str) -> Option<&str> {
 }
 
 /// Whether an assignment's right-hand side `rhs` is a single-line quoted literal containing at least two
-/// whitespace-separated words and no quotes, escapes, expansions or shell operators.
+/// whitespace-separated words and no quotes, escapes, expansions, `~`, patterns or shell operators.
 fn plain_words(rhs: &str) -> VarState {
     let mut chars = rhs.chars();
     let quote = match chars.next() {
@@ -950,7 +952,10 @@ fn plain_words(rhs: &str) -> VarState {
         match chars.next() {
             Some(c) if c == quote => break,
             Some(' ' | '\t') => in_word = false,
-            Some('\'' | '"' | '\\' | '$' | '`' | '\n' | '\r' | ';' | '|' | '&' | '(' | ')' | '<' | '>' | '#')
+            Some(
+                '\'' | '"' | '\\' | '$' | '`' | '\n' | '\r' | ';' | '|' | '&' | '(' | ')' | '<' | '>' | '#' | '~' | '*'
+                | '?' | '[',
+            )
             | None => return VarState::Other,
             Some(_) => {
                 if !in_word {
