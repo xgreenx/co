@@ -163,8 +163,8 @@ fn co_writes_in_no_copy_whose_git_file_names_the_store() {
     assert_eq!(git(&main, &["rev-parse", "refs/heads/tasks"]), head);
 }
 
-/// Packing shows the branch's unchanged head to the hook as an update, which passes. Break: refuse every update of the
-/// branch, and `git pack-refs` and `git gc` end with 128 in the whole repository.
+/// Packing shows the branch's unchanged head to the hook as an update, then the loose file's removal; both pass. Break:
+/// refuse every update of the branch, and `git pack-refs` and `git gc` end with 128 in the whole repository.
 #[test]
 fn packing_the_refs_passes() {
     let fixture = GitStore::open();
@@ -172,6 +172,10 @@ fn packing_the_refs_passes() {
     written(&store);
 
     let packed = member_git(fixture.root(), &["pack-refs", "--all"], None);
+    let cleaned = member_git(fixture.root(), &["gc", "-q"], None);
 
     assert!(packed.status.success(), "{}", String::from_utf8_lossy(&packed.stderr));
+    assert!(cleaned.status.success(), "{}", String::from_utf8_lossy(&cleaned.stderr));
+    let refused = member_git(fixture.root(), &["commit", "-q", "--allow-empty", "-m", "trial"], None);
+    assert!(!refused.status.success(), "a commit beside co stays refused once the branch is packed");
 }
