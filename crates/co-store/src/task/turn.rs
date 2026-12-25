@@ -447,7 +447,7 @@ impl Task {
         let sha = entry.sha().map_or("", ShortSha::short_sha);
         let verdict = entry
             .verdict()
-            .map(|v| format!(" · {}{}", v.decision, v.place()))
+            .map(|v| format!(" · {}{}{}", v.decision, Verdict::claims(&v.checks), v.place()))
             .unwrap_or_default();
         format!("## {} · {} ({who}) at {sha}{verdict}", entry.event.at, entry.role())
     }

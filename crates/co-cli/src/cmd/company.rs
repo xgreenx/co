@@ -1260,7 +1260,7 @@ impl PrArgs {
             }
             PrArgs::State { url } => {
                 let mut co = post.place.reviewing(github.as_ref())?;
-                post.out.print(co.state(github.as_ref(), &url)?)?;
+                post.out.print(co.stands(github.as_ref(), &url)?)?;
             }
             PrArgs::Halves => post.out.print(post.place.looking()?.halves()?)?,
             PrArgs::Merge(merge) => merge.act(&mut acting()?, post, github)?,
@@ -1899,9 +1899,7 @@ impl fmt::Display for Recorded<'_> {
         if let Some(sha) = &verdict.sha {
             write!(f, " at {sha}")?;
         }
-        if !verdict.checks.is_empty() {
-            write!(f, ", checks {}", verdict.checks.join(", "))?;
-        }
+        f.write_str(&Verdict::claims(&verdict.checks))?;
         if let Some(limit) = &verdict.beside {
             write!(
                 f,

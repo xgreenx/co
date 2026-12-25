@@ -625,6 +625,14 @@ impl Verdict {
         (self.decision == Decision::Approve && named.all(|id| id == Some(one))).then_some(one)
     }
 
+    /// The checks it claims as they stand behind its decision wherever that is shown, on one line: nothing without any.
+    pub fn claims(checks: &[String]) -> String {
+        if checks.is_empty() {
+            return String::new();
+        }
+        format!(", checks {}", checks.join(", ").replace(|c: char| c.is_control(), " "))
+    }
+
     /// What stands behind its decision wherever that is shown: nothing for a verdict that counts.
     pub fn place(&self) -> &'static str {
         match self.beside {
