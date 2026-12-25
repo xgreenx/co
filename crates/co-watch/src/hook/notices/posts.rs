@@ -1,0 +1,119 @@
+//! Reviews and comments, those from outside the repository too, and the owner's approval of a listed pull request.
+
+use crate::event::{By, OutsidePost};
+use crate::hook::logged::Untold;
+use crate::hook::notices::told::Told;
+use crate::hook::notices::{HOUR, Teller};
+use co_core::PullRequestRef;
+use co_github::{Activity, GitHub, GitHubError};
+use co_messages::messages::record::Ending;
+
+impl<G: GitHub> Teller<G> {
+    /// Whether one of the repository's own people wrote `outside` on `pr` after all: a contributor GitHub is asked about
+    /// once. A comment deleted since counts as from outside this time. Untold when GitHub gave no answer.
+    pub(crate) fn insider(&mut self, pr: &PullRequestRef, outside: &OutsidePost) -> Result<bool, Untold> {
+        let By::Contributor(id) = outside.by else {
+            return Ok(false);
+        };
+        let person = (pr.repo.clone(), id);
+        if let Some(insider) = self.insiders.get(&person) {
+            return Ok(*insider);
+        }
+        match self.github.by_insider(pr, outside.posted) {
+            Ok(insider) => {
+                self.insiders.put(person, insider);
+                Ok(insider)
+            }
+            Err(e) => {
+                tracing::warn!(url = %pr, error = %e, "co watch.github: who wrote on it was not read");
+                if e.answered() { Ok(false) } else { Err(Untold) }
+            }
+        }
+    }
+
+    /// Tells the member an open task names for `pr` where `outside` stands, unless a bot wrote it or a link of the PR
+    /// was told within the [`HOUR`]. No GitHub call.
+    pub(crate) fn link(&mut self, pr: &PullRequestRef, outside: &OutsidePost) -> Result<(), Untold> {
+        let now = self.reads.clock.now();
+        let told = self.outside.get(pr);
+        if outside.by == By::Bot || told.is_some_and(|told| now.duration_since(*told) < HOUR) {
+            return Ok(());
+        }
+        let url = pr.to_string();
+        let linked = self.linked(pr).map_err(|e| {
+            tracing::warn!(%url, error = %e, "co watch.github: who hears of it was not read");
+            Untold
+        })?;
+        if let Some(linked) = linked {
+            let link = outside.posted.on(pr);
+            self.say(&linked, &url, &Told::Outside { link })?;
+            self.outside.put(pr.clone(), now);
+        }
+        Ok(())
+    }
+
+    /// Takes the items that wait on `pr` off the owner's list once he approved it since they were added. GitHub is read
+    /// only while an item waits on it.
+    pub(crate) fn approved(&self, pr: &PullRequestRef) -> Result<(), Untold> {
+        let Some(since) = self.settles.listed_since(pr) else {
+            return Ok(());
+        };
+        let reviews = self.github.reviews(pr).map_err(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: the reviews of a listed PR were not read");
+            Untold
+        })?;
+        let approval = reviews
+            .into_iter()
+            .filter(|review| review.owner_approves() && review.at.is_some_and(|at| at >= since))
+            .max_by_key(|review| review.id);
+        if let Some(approval) = approval {
+            self.unlist(pr, &Ending::Approved(approval.author), approval.at)?;
+        }
+        Ok(())
+    }
+
+    /// The newest review one of the repo's own people submitted, the company's agents aside, after each earlier one
+    /// that came since the company's last reply and push: one read finds all that were submitted at once.
+    pub(crate) fn reviewed(&self, pr: &PullRequestRef) -> Result<Vec<Told>, GitHubError> {
+        let mut reviews = self.github.reviews(pr)?;
+        reviews.retain(|review| review.by_member() && !review.from_agent());
+        reviews.sort_by_key(|review| review.id);
+        let newest = reviews.pop();
+        if !reviews.is_empty() {
+            let activity = self.activity(pr)?;
+            let answered = activity.map(|activity| activity.answered());
+            reviews.retain(|review| answered.is_some_and(|answered| review.at > answered));
+        }
+        let told = reviews.into_iter().chain(newest);
+        Ok(told
+            .map(|review| Told::Reviewed {
+                id: review.id,
+                author: review.author,
+                state: review.state,
+                commit: review.commit,
+            })
+            .collect())
+    }
+
+    /// Each comment on the PR's conversation still waiting on the company, oldest first: one of the repo's own people
+    /// wrote it, no bot, after the company's last comment and push. One the company answered stays untold after a
+    /// restart empties what was told.
+    pub(crate) fn commented(&self, pr: &PullRequestRef) -> Result<Vec<Told>, GitHubError> {
+        let Some(activity) = self.activity(pr)? else {
+            tracing::debug!(url = %pr, "co watch.github: GitHub read no activity of it");
+            return Ok(Vec::new());
+        };
+        let conversation = Activity {
+            notes: self.github.conversation(pr)?,
+            ..activity
+        };
+        Ok(conversation
+            .waiting()
+            .into_iter()
+            .map(|note| Told::Commented {
+                author: note.author.clone(),
+                link: note.url.clone(),
+            })
+            .collect())
+    }
+}
