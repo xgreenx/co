@@ -3,6 +3,7 @@
 
 pub mod check;
 mod checkout;
+mod commands;
 mod expected;
 
 use std::collections::BTreeMap;
@@ -107,6 +108,7 @@ impl Command for SettingsArgs {
             let found = Found::at(
                 &folder.map_or_else(|| ctx.company.main_checkout(), Ok)?,
                 ctx.company.env(),
+                &ctx.company.home()?.claude_skills(),
             )?;
             ctx.out.print(&found)?;
             return Ok(match found.wrong().is_empty() {

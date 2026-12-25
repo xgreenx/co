@@ -26,6 +26,10 @@ pub(crate) struct Expected {
     /// The tables of `build/` that a program of the company's own reads, each with that program's file.
     #[serde(default, rename = "read-by")]
     pub(crate) read_by: BTreeMap<String, String>,
+    /// The texts that tell a member which `co` command to run, each a markdown file or a folder of them, below the
+    /// checkout.
+    #[serde(default)]
+    pub(crate) texts: Vec<String>,
     text: Lines<TextLine>,
     trigger: Lines<TriggerLine>,
     closed: Lines<ClosedLine>,

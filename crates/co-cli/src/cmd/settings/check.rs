@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use clap::CommandFactory as _;
 use co_command::laid::{Installed, InstalledUnlike, Laid, Places, Unlike};
 use co_core::company::Settings;
 use co_core::hooks::HookFolder;
@@ -16,8 +17,10 @@ use co_web::{WebPage, sample};
 use regex::Regex;
 
 use super::checkout::{Checkout, Within as _};
+use super::commands::Texts;
 use super::expected::{Expected, FILE};
 use super::{SecretValue, Setting};
+use crate::Cli;
 use crate::cmd::hook::closed::SETTINGS;
 use crate::cmd::hook::settings::{Standing, Standings};
 use crate::cmd::update::beside::Folder;
@@ -47,11 +50,13 @@ static DECISION: LazyLock<Regex> = pattern!(r"(?m)^- \*\*(D-\d{3}) .*$");
 pub struct Found {
     wrong: Vec<String>,
     told: Vec<String>,
+    /// What is wrong in the skills of the home: none of the checkout's, so no fault of it.
+    skills: Vec<String>,
 }
 
 impl Found {
-    /// What is wrong in the checkout `root`; the page it names is fetched with `env`.
-    pub fn at(root: &Path, env: &Env) -> Result<Found, Refusal> {
+    /// What is wrong in the checkout `root` and in the skills below `skills`; the page it names is fetched with `env`.
+    pub fn at(root: &Path, env: &Env, skills: &Path) -> Result<Found, Refusal> {
         let root = root
             .canonicalize()
             .map_err(|e| Refusal::new(format!("{}: {e}", root.display())))?;
@@ -68,6 +73,7 @@ impl Found {
         found.company(&root, &build, env);
         found.texts(&root, &build);
         found.page(&root, env);
+        found.commands(&root, expected.as_ref(), skills);
         match Checkout::of(&root) {
             Ok(checkout) => {
                 found.briefs(&checkout);
@@ -184,6 +190,28 @@ impl Found {
                 Err(e) => self.wrong.push(format!("{}: {e}", path.display())),
             }
         }
+    }
+
+    /// Each `co` command and option that the texts `expected` names, and the skills below `skills`, name is one of this
+    /// program's.
+    fn commands(&mut self, root: &Path, expected: Option<&Expected>, skills: &Path) {
+        let cli = Cli::command();
+        let places = expected.map_or(&[][..], |expected| expected.texts.as_slice());
+        if expected.is_some() && places.is_empty() {
+            self.told.push(format!(
+                "build/{FILE}: `texts` names none, so no text's commands are asked"
+            ));
+        }
+        let missing = Texts::missing(root, places);
+        self.wrong.extend(
+            missing
+                .iter()
+                .map(|place| format!("build/{FILE}: texts: {place} is not in the checkout")),
+        );
+        let unknown = Texts::of(root, places).unknown(&cli);
+        self.wrong.extend(unknown.iter().map(ToString::to_string));
+        let unknown = Texts::skills(skills).unknown(&cli);
+        self.skills.extend(unknown.iter().map(ToString::to_string));
     }
 
     /// What `co recall` searches is there, and the short texts hold the long ones' steps and decisions and stay short.
@@ -318,6 +346,9 @@ impl fmt::Display for Found {
             .try_for_each(|line| writeln!(f, "- {}", below(line)))?;
         self.told
             .iter()
-            .try_for_each(|line| writeln!(f, "Nothing wrong: {}", below(line)))
+            .try_for_each(|line| writeln!(f, "Nothing wrong: {}", below(line)))?;
+        self.skills
+            .iter()
+            .try_for_each(|line| writeln!(f, "In a skill: {}", below(line)))
     }
 }
