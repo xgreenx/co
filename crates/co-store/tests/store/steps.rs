@@ -2,7 +2,9 @@
 
 use std::fs;
 
-use co_fixtures::tasks::{TaskFolder, session};
+use co_core::{Body, Finished, PrRow, PrSettled, PrState};
+use co_fixtures::pr;
+use co_fixtures::tasks::{TaskFolder, linked, pull, session};
 use co_store::steps::{RowSteps, StepList, StepsError};
 
 const AT: &str = "2026-12-25T20:00:00+00:00";
@@ -57,4 +59,77 @@ fn a_list_has_a_step_for_each_line_and_each_once() {
     assert_eq!(twice.to_string(), "two steps say the same: draw it");
     assert!("x".repeat(200).parse::<StepList>().is_ok());
     assert!("x".repeat(201).parse::<StepList>().is_err());
+}
+
+/// A task whose row `Menu` is built in steps that `co` marks by itself.
+struct Seen {
+    folder: TaskFolder,
+    task: String,
+}
+
+impl Seen {
+    fn new() -> Seen {
+        let folder = TaskFolder::open();
+        let task = folder.create("Menu", &session("local_manager")).id;
+        let steps = r#""kind":"written","steps":["draw it","Request: the page","merged: the page","request: the reader","merged: the reader","look again","live: a guest reads it"]"#;
+        let file = folder.root().join(&task).join("steps.jsonl");
+        fs::write(file, format!("{}\n", line("Menu", steps))).expect("the steps");
+        Seen { folder, task }
+    }
+
+    /// How many steps are done once `body` is written, each of them before the first open one.
+    #[track_caller]
+    fn after(&self, body: impl Into<Body>) -> usize {
+        let written = self.folder.append(&self.task, &session("local_a"), body.into(), None);
+        written.expect("an event");
+        let rows = RowSteps::of(self.folder.store().reading().as_ref(), &self.task).expect("they read");
+        let menu = rows.of_row("Menu").expect("its steps");
+        let first: Vec<bool> = menu.iter().map(|step| step.mark.is_some()).collect();
+        assert!(first.is_sorted_by(|one, next| one >= next), "{first:?}");
+        menu.done()
+    }
+
+    /// The same once the request `url` is linked for `row`.
+    #[track_caller]
+    fn links(&self, url: &str, row: &str) -> usize {
+        self.after(linked(url));
+        self.after(PrRow {
+            url: pull(url),
+            row: row.to_owned(),
+            beside: Vec::new(),
+        })
+    }
+
+    #[track_caller]
+    fn settles(&self, url: &str, state: PrState) -> usize {
+        self.after(PrSettled { url: pull(url), state })
+    }
+
+    #[track_caller]
+    fn ends(&self, seen: Option<&str>) -> usize {
+        self.after(Finished {
+            row: "Menu".to_owned(),
+            results: vec![pr!(9).to_owned()],
+            dropped: None,
+            seen: seen.map(str::to_owned),
+            parts: Vec::new(),
+        })
+    }
+}
+
+/// Breaks: count the request of another row, or a closed one; mark every such step with the first merge; leave the steps
+/// before it open; or take an end that nobody saw live.
+#[test]
+fn co_marks_the_steps_it_sees_and_those_before_them() {
+    let seen = Seen::new();
+    assert_eq!(seen.links(pr!(8), "Fee"), 0);
+    assert_eq!(seen.settles(pr!(8), PrState::Merged), 0);
+    assert_eq!(seen.links(pr!(9), "Menu"), 2);
+    assert_eq!(seen.settles(pr!(9), PrState::Merged), 3);
+    assert_eq!(seen.links(pr!(10), "Menu"), 4);
+    assert_eq!(seen.settles(pr!(10), PrState::Closed), 3);
+    assert_eq!(seen.links(pr!(11), "Menu"), 4);
+    assert_eq!(seen.settles(pr!(11), PrState::Merged), 5);
+    assert_eq!(seen.ends(None), 5);
+    assert_eq!(seen.ends(Some("the page: it opens")), 7);
 }

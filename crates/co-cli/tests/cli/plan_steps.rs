@@ -50,7 +50,7 @@ fn a_row_s_owner_writes_its_steps_and_marks_them() {
     assert_eq!(anew.as_deref(), Ok(left));
 }
 
-/// Breaks: let any member write them; take any number of them; or mark a step that is not there.
+/// Breaks: let any member write them; take any number of them; or mark a step that is not there, or one that `co` marks.
 #[test]
 fn steps_that_a_row_cannot_have_are_refused_and_change_nothing() {
     let desk = Rows::new();
@@ -81,6 +81,12 @@ fn steps_that_a_row_cannot_have_are_refused_and_change_nothing() {
 
     let one = "0 of 1 steps done\n1. open: read it live\n";
     assert_eq!(desk.writes("developer", "Sign", "read it live").as_deref(), Ok(one));
+    let own = "draw it\nmerged: the page\nlive: a guest reads it";
+    desk.writes("developer", "Page", own).expect("steps");
+    let why = desk
+        .steps("developer", "Page", &["--done", "2"])
+        .expect_err("a refusal");
+    assert!(why.contains("`co` marks `merged: the page` by itself"), "{why}");
     for number in ["0", "2"] {
         let why = desk
             .steps("developer", "Sign", &["--done", number])

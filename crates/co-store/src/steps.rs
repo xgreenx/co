@@ -5,14 +5,14 @@ use std::fmt;
 use std::ops::RangeInclusive;
 use std::str::FromStr;
 
-use co_core::{At, checked_text};
+use co_core::{At, Body, Event, PrSettled, PrState, PullRequestRef, checked_text};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::Points;
 use crate::log::TaskRow;
 use crate::store::StoreError;
-use crate::task::{TaskFile, Tasks};
+use crate::task::{LoadError, Recorded, Task, TaskFile, Tasks};
+use crate::{Points, Row};
 
 /// How many characters a step has at most where it is written: one line of a list. A stored one reads at any length.
 const LONGEST: usize = 200;
@@ -33,6 +33,81 @@ checked_text!(
     NoStep,
     NoStep
 );
+
+/// What `co` sees of a row by itself, and marks each step with that begins with its word: `merged: the reader`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sight {
+    /// `request:`: a request is linked to the row.
+    Request,
+    /// `merged:`: a request of the row merged.
+    Merged,
+    /// `live:`: the row ended with what was seen of it live.
+    Live,
+}
+
+impl Sight {
+    const ALL: [Sight; 3] = [Sight::Request, Sight::Merged, Sight::Live];
+
+    fn word(self) -> &'static str {
+        match self {
+            Sight::Request => "request",
+            Sight::Merged => "merged",
+            Sight::Live => "live",
+        }
+    }
+
+    /// Each time it was seen of `row` in `task`, the first one first, with who did it.
+    fn seen(self, task: &Task, row: &str) -> Vec<Mark> {
+        let own = |pr: &&PullRequestRef| task.rows_of(pr).iter().any(|of| of == row);
+        let mut seen: Vec<Mark> = match self {
+            Sight::Request => {
+                let stands = |pr: &&PullRequestRef| {
+                    let settled = task.settled.get(*pr);
+                    settled.is_none_or(|settled| settled.body.state != PrState::Closed)
+                };
+                let links = task.prs.iter().filter(|(pr, _)| own(pr) && stands(pr));
+                let mark = |(pr, by): (&PullRequestRef, &String)| {
+                    Some(Mark {
+                        at: task.linked_at(pr)?,
+                        session: by.clone(),
+                    })
+                };
+                links.filter_map(mark).collect()
+            }
+            Sight::Merged => {
+                let merges = task.settled.iter().filter(|(pr, _)| own(pr) && task.merged(pr));
+                let mark = |(_, settled): (_, &Recorded<PrSettled>)| Mark {
+                    at: settled.at,
+                    session: settled.session.clone(),
+                };
+                merges.map(mark).collect()
+            }
+            Sight::Live => {
+                let ends = task.events.iter().filter(|event| match &event.body {
+                    Body::Finished(finished) => Row::id_of(&finished.row) == row && finished.seen.is_some(),
+                    _ => false,
+                });
+                let mark = |event: &Event| Mark {
+                    at: event.at,
+                    session: event.session.clone(),
+                };
+                ends.map(mark).collect()
+            }
+        };
+        seen.sort_by_key(|mark| mark.at);
+        seen
+    }
+}
+
+impl StepText {
+    /// What `co` has to see for it to be done; none for a step that a member marks.
+    pub fn sight(&self) -> Option<Sight> {
+        let (word, _) = self.0.split_once(':')?;
+        Sight::ALL
+            .into_iter()
+            .find(|sight| word.eq_ignore_ascii_case(sight.word()))
+    }
+}
 
 /// The steps of one row as their writer gives them, a line each, in the order they are done.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -256,6 +331,25 @@ impl Steps {
         Steps(texts.into_iter().map(step).collect())
     }
 
+    /// Marks what `co` sees of `row` in `task`: the first step that waits for a merge with the row's first merge, the
+    /// second with its second, and likewise the others. The steps stand in the order they are done, so each one before
+    /// such a step is done as well.
+    fn see(&mut self, task: &Task, row: &str) {
+        for sight in Sight::ALL {
+            let waiting: Vec<usize> = (0..self.0.len())
+                .filter(|at| self.0[*at].text.sight() == Some(sight))
+                .collect();
+            if waiting.is_empty() {
+                continue;
+            }
+            for (at, mark) in waiting.into_iter().zip(sight.seen(task, row)) {
+                for step in &mut self.0[..=at] {
+                    step.mark.get_or_insert_with(|| mark.clone());
+                }
+            }
+        }
+    }
+
     fn marked(&mut self, text: &StepText, mark: Mark) {
         // The first mark tells when it was done.
         if let Some(step) = self.0.iter_mut().find(|step| step.text == *text) {
@@ -276,6 +370,9 @@ pub enum StepsError {
     /// The store could not be read.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The task's log does not read.
+    #[error(transparent)]
+    Task(#[from] LoadError),
     /// A line is no row of the file.
     #[error("{task}/{} line {line}: {source}", TaskFile::Steps)]
     Unread {
@@ -293,8 +390,18 @@ pub enum StepsError {
 pub struct RowSteps(BTreeMap<String, Steps>);
 
 impl RowSteps {
-    /// Those of the task `task_id`, without a last line cut short.
+    /// Those of the task `task_id`, with the marks of their members and those that `co` sees by itself.
     pub fn of(tasks: &(impl Tasks + ?Sized), task_id: &str) -> Result<RowSteps, StepsError> {
+        let mut rows = RowSteps::written(tasks, task_id)?;
+        if !rows.0.is_empty() {
+            let task = tasks.load(task_id)?;
+            rows.0.iter_mut().for_each(|(row, steps)| steps.see(&task, row));
+        }
+        Ok(rows)
+    }
+
+    /// Those of the task `task_id` with the marks of its members alone, without a last line cut short.
+    pub fn written(tasks: &(impl Tasks + ?Sized), task_id: &str) -> Result<RowSteps, StepsError> {
         let text = tasks.text(task_id, TaskFile::Steps)?;
         let whole = text.rfind('\n').map_or("", |end| &text[..end]);
         let mut rows = RowSteps::default();
