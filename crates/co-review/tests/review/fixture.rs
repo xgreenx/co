@@ -5,13 +5,14 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
+use std::num::NonZeroU8;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, ForWhom, MANAGER, MergeTable, PinnedLine,
-    PullRequestRef, QuestionId, Refusal, ReposAdded, TaskId, Verdict,
+    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, ForWhom, FreshReviews, MANAGER, MergeTable,
+    PinnedLine, PullRequestRef, QuestionId, Refusal, ReposAdded, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
@@ -383,6 +384,17 @@ impl Desk {
     /// The same desk where `served` begin an empty conversation once a row of theirs has ended.
     pub(crate) fn starting_fresh(mut self, served: ForWhom) -> Desk {
         self.config.routing.fresh_start = served;
+        self
+    }
+
+    /// The same desk where `after` reviews of a member end its conversation too, `latest` of them in any case.
+    pub(crate) fn fresh_after(mut self, members: ForWhom, after: u8, latest: u8) -> Desk {
+        let number = |number| NonZeroU8::new(number).expect("a number");
+        self.config.routing.fresh_reviews = Some(FreshReviews {
+            members,
+            after: number(after),
+            latest: number(latest),
+        });
         self
     }
 

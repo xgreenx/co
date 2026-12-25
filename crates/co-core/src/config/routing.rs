@@ -2,10 +2,12 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::num::NonZeroU8;
 
 use indexmap::{IndexMap, IndexSet};
 use jiff::Timestamp;
 use serde::Deserialize;
+use thiserror::Error;
 
 use crate::at::At;
 use crate::company::OWNER_WORD;
@@ -95,6 +97,8 @@ pub struct Routing {
     pub news: ForWhom,
     /// Whose session begins an empty conversation once a row of its own has ended.
     pub fresh_start: ForWhom,
+    /// Which of them begin one after a number of reviews too; none do where nothing says it.
+    pub fresh_reviews: Option<FreshReviews>,
     /// From when a row that names a member is open to the others of its role; never where nothing says it.
     pub named_rows_free: Option<At>,
     /// `co` calls the reviewers of each pull request linked from then on; of none where nothing says it.
@@ -112,6 +116,48 @@ impl Routing {
     /// Whether `co` calls the reviewers of a pull request linked at `linked`.
     pub fn calls_reviewers(&self, linked: At) -> bool {
         self.reviewers_called.is_some_and(|from| from <= linked)
+    }
+}
+
+/// After how many requests of others that a member judged its conversation ends.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "FreshReviewsRow")]
+pub struct FreshReviews {
+    /// Whose.
+    pub members: ForWhom,
+    /// The number, between two reviews.
+    pub after: NonZeroU8,
+    /// The number past which a review still under way holds nothing back; no less than the other.
+    pub latest: NonZeroU8,
+}
+
+/// [`FreshReviews`] as the table writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FreshReviewsRow {
+    #[serde(rename = "for")]
+    members: ForWhom,
+    after: NonZeroU8,
+    latest: NonZeroU8,
+}
+
+/// Numbers of reviews of which the latest comes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("fresh_reviews: `latest` is {latest}, less than `after`, {after}")]
+pub struct FreshReviewsError {
+    after: NonZeroU8,
+    latest: NonZeroU8,
+}
+
+impl TryFrom<FreshReviewsRow> for FreshReviews {
+    type Error = FreshReviewsError;
+
+    fn try_from(row: FreshReviewsRow) -> Result<FreshReviews, FreshReviewsError> {
+        let FreshReviewsRow { members, after, latest } = row;
+        match latest < after {
+            true => Err(FreshReviewsError { after, latest }),
+            false => Ok(FreshReviews { members, after, latest }),
+        }
     }
 }
 
@@ -237,6 +283,7 @@ pub(crate) struct RoutingFile {
     /// For nobody where the file does not hold it.
     #[serde(default)]
     fresh_start: ForWhom,
+    fresh_reviews: Option<FreshReviews>,
     named_rows_free: Option<At>,
     reviewers_called: Option<At>,
     #[serde(default = "five")]
@@ -314,6 +361,7 @@ impl TryFrom<RoutingFile> for Routing {
             next_piece: raw.next_piece,
             news: raw.news,
             fresh_start: raw.fresh_start,
+            fresh_reviews: raw.fresh_reviews,
             named_rows_free: raw.named_rows_free,
             reviewers_called: raw.reviewers_called,
             allowance: raw.allowance,

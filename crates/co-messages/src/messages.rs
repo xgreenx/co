@@ -3,6 +3,7 @@
 pub mod ended;
 pub mod inbox;
 mod lately;
+pub mod left_open;
 pub mod lists;
 pub mod mailroom;
 pub mod presses;

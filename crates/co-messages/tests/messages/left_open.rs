@@ -1,0 +1,68 @@
+//! What a member left open by message: its unanswered asks, the requests it holds and a call it read.
+
+use co_core::At;
+use co_messages::messages::WATCHER;
+use co_messages::messages::left_open::LeftOpen;
+use co_messages::messages::record::{PrHold, Record};
+use co_messages::messages::room::Room;
+
+use crate::mailroom::{Log, id, read, sent};
+
+const DEV: &str = "local_dev";
+const LEAD: &str = "local_lead";
+const PR: &str = "https://github.com/acme/shop/pull/12";
+
+/// What `member` left open.
+fn left(room: &Room, member: &str) -> LeftOpen {
+    room.read(|mailroom| mailroom.left_open(member))
+}
+
+/// Breaks: name an ask that was answered, or one that the member owes; or somebody else's hold.
+#[test]
+fn a_member_hears_of_its_own_asks_and_holds() {
+    let log = Log::started();
+    let room = log.opened();
+    let before = left(&room, LEAD).asks;
+    let Record::Sent(mut answer) = sent(6, DEV, LEAD) else {
+        unreachable!("a message")
+    };
+    answer.answer = true;
+    answer.reply = Some(id(5));
+    room.add(vec![sent(5, LEAD, DEV), sent(7, LEAD, DEV)])
+        .expect("an append");
+    room.add(vec![Record::Sent(answer)]).expect("an append");
+    let hold = PrHold {
+        pr: PR.parse().expect("a pull request"),
+        by: LEAD.to_owned(),
+        at: "2026-12-17T16:00:00+00:00".parse::<At>().expect("a moment"),
+        reason: "see my message".to_owned(),
+    };
+    room.add(vec![Record::PrHeld(hold)]).expect("an append");
+    let open = left(&room, LEAD);
+    assert_eq!(open.asks, [before, vec![id(7)]].concat());
+    let said = open.to_string();
+    let tells = format!(" You keep {PR} from merging until your `co pr unhold {PR}`: see my message");
+    assert!(said.contains(&id(7).to_string()) && said.ends_with(&tells), "{said}");
+    assert_eq!(left(&room, DEV).holds, []);
+}
+
+/// Breaks: count a call that the member has not read; or any ask that links a request, from whomever.
+#[test]
+fn a_call_that_was_read_is_a_review_under_way() {
+    let log = Log::started();
+    let room = log.opened();
+    let call = |n: u32, sender: &str| {
+        let Record::Sent(mut call) = sent(n, sender, DEV) else {
+            unreachable!("a message")
+        };
+        call.text = format!("{PR} waits for your review.");
+        call.asks_back = sender == WATCHER;
+        Record::Sent(call)
+    };
+    room.add(vec![call(5, LEAD), read(5, DEV)]).expect("an append");
+    assert!(!left(&room, DEV).reviews, "a member's own words");
+    room.add(vec![call(6, WATCHER)]).expect("an append");
+    assert!(!left(&room, DEV).reviews, "unread");
+    room.add(vec![read(6, DEV)]).expect("an append");
+    assert!(left(&room, DEV).reviews);
+}

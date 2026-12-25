@@ -47,7 +47,7 @@ use notes::NotesFile;
 pub use roles::{Effort, RoleSettings};
 use roles::{RolePrompt, Roles};
 use routing::RoutingFile;
-pub use routing::{Every, ForWhom, PathRule, Question, Route, Routing};
+pub use routing::{Every, ForWhom, FreshReviews, FreshReviewsError, PathRule, Question, Route, Routing};
 
 /// One group of roles: an approval from any of them satisfies it.
 pub type Group = Vec<String>;

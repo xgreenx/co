@@ -104,6 +104,23 @@ fn a_rule_for_members_is_on_for_nobody_until_the_routing_table_says_for_whom() {
     }
 }
 
+/// Breaks: take a missing line for a rule; read 0 as a number; or let the latest come first.
+#[test]
+fn reviews_end_a_conversation_once_the_routing_table_says_whose_and_how_many() {
+    let company = Rewritten::new();
+    let rule = || Config::load(&company.build()).map(|config| config.routing.fresh_reviews);
+    assert_eq!(rule().expect("the tables load"), None);
+    let line = r#"fresh_reviews = { for = ["aud-1"], after = 7, latest = 10 }"#;
+    company.rewrite("routing.toml", "", &format!("{line}\n"));
+    let read = rule().expect("the tables load").expect("a rule");
+    assert_eq!((read.after.get(), read.latest.get()), (7, 10));
+    assert!(read.members.serves("aud-1") && !read.members.serves("aud-2"));
+    for (good, bad) in [("after = 7", "after = 0"), ("after = 0", "after = 11")] {
+        company.rewrite("routing.toml", good, bad);
+        rule().expect_err(bad);
+    }
+}
+
 /// Breaks: open the rows where the table names no moment, or a second before the one it names.
 #[test]
 fn a_named_row_is_open_to_its_role_from_the_moment_the_routing_table_says() {
