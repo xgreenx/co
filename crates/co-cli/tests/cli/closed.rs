@@ -148,7 +148,7 @@ fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
         format!("a=(x {}); D=~; a=(x D=/y); cat $D/.vault/a", made_up(2)),
         format!("D=~; echo ' D=/y'; echo {}; cat $D/.vault/a", "$D ".repeat(200_000)),
     ] {
-        assert!(desk.refuses(&line)?, "{}", &line[line.len() - 60..]);
+        assert!(desk.refuses(&line)?, "{line:.60}");
     }
     let marks = (0..400).map(|at| format!("<i x=\"{at}\">\n")).collect::<String>();
     let calls = (0..70).map(|at| format!("N={at}; echo $N\n")).collect::<String>();
@@ -158,7 +158,7 @@ fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
         format!("cat > /tmp/page.html <<'E'\n{marks}${{x}}\nE\nls /tmp"),
         calls,
     ] {
-        assert!(!desk.refuses(&line)?, "{}", &line[..40]);
+        assert!(!desk.refuses(&line)?, "{line:.60}");
     }
     Ok(())
 }
