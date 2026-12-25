@@ -111,14 +111,23 @@ impl Company {
         self
     }
 
-    /// The container `name` with `labels`, written as JSON, off `image`; its id ends in `number`.
-    fn container(&self, number: u8, name: &str, status: &str, labels: &str, image: &str) -> String {
+    /// The container `name` with `labels`, written as JSON, off [`PLAIN`]; its id ends in `number`.
+    fn container(&self, number: u8, name: &str, status: &str, labels: &str) -> String {
         let id = format!("{number:064x}");
         let text = format!(
-            r#"[{{"Name":"/{name}","Image":"{image}","State":{{"Status":"{status}"}},"Config":{{"Image":"postgres:18","Env":["PASSWORD=hush"],"Labels":{{{labels}}}}}}}]"#
+            r#"[{{"Name":"/{name}","Image":"{PLAIN}","State":{{"Status":"{status}"}},"Config":{{"Image":"postgres:18","Env":["PASSWORD=hush"],"Labels":{{{labels}}}}}}}]"#
         );
         self.docker.held(|held| held.containers.insert(id.clone(), text));
         id
+    }
+
+    /// The container `id` was made from the image `image`.
+    fn off(&self, id: &str, image: &str) {
+        let made_from = |image: &str| format!(r#""Image":"{image}","State""#);
+        self.docker.held(|held| {
+            let text = held.containers.get_mut(id).expect("the container");
+            *text = text.replace(&made_from(PLAIN), &made_from(image));
+        });
     }
 
     /// One pass of the check `hours` after T-0001 was closed: what it tells, and why it failed.
@@ -168,21 +177,15 @@ const OF_CLOSED: &str = r#""test-of":"T-0001""#;
 fn a_stopped_container_of_a_closed_task_goes_and_all_else_stays() {
     let company = Company::new();
     let goes = [
-        company.container(1, "left", "exited", OF_CLOSED, PLAIN),
-        company.container(2, "unstarted", "created", OF_CLOSED, PLAIN),
+        company.container(1, "left", "exited", OF_CLOSED),
+        company.container(2, "unstarted", "created", OF_CLOSED),
     ];
-    company.container(3, "runs", "running", OF_CLOSED, PLAIN);
-    company.container(
-        4,
-        "stays",
-        "exited",
-        &format!(r#"{OF_CLOSED},"keep":"for the talk""#),
-        PLAIN,
-    );
-    company.container(5, "open", "exited", r#""test-of":"T-0002""#, PLAIN);
-    company.container(6, "unknown", "exited", r#""test-of":"T-0099""#, PLAIN);
-    company.container(7, "no task", "exited", r#""test-of":"../T-0001""#, PLAIN);
-    company.container(8, "unlabelled", "exited", "", PLAIN);
+    company.container(3, "runs", "running", OF_CLOSED);
+    company.container(4, "stays", "exited", &format!(r#"{OF_CLOSED},"keep":"for the talk""#));
+    company.container(5, "open", "exited", r#""test-of":"T-0002""#);
+    company.container(6, "unknown", "exited", r#""test-of":"T-0099""#);
+    company.container(7, "no task", "exited", r#""test-of":"../T-0001""#);
+    company.container(8, "unlabelled", "exited", "");
 
     let (told, failed) = company.looks(24, true);
 
@@ -205,7 +208,7 @@ fn a_stopped_container_of_a_closed_task_goes_and_all_else_stays() {
 #[test]
 fn a_task_counts_as_closed_a_day_after_its_last_closing() {
     let company = Company::new();
-    company.container(1, "left", "exited", OF_CLOSED, PLAIN);
+    company.container(1, "left", "exited", OF_CLOSED);
     company.tasks.clock().pass(Duration::from_secs(48 * 3600));
     let company = company.steps(Step::Execution);
     assert_eq!(company.looks(48, true), (Vec::new(), None));
@@ -222,8 +225,8 @@ fn a_label_that_came_with_the_image_removes_nothing() {
     company
         .docker
         .held(|held| held.images.insert("labelled".to_owned(), image));
-    company.container(1, "theirs", "exited", OF_CLOSED, "labelled");
-    company.container(2, "orphan", "exited", OF_CLOSED, "no such image");
+    company.off(&company.container(1, "theirs", "exited", OF_CLOSED), "labelled");
+    company.off(&company.container(2, "orphan", "exited", OF_CLOSED), "no such image");
     let (told, _) = company.looks(24, true);
     assert_eq!(
         told,
@@ -239,8 +242,8 @@ fn a_label_that_came_with_the_image_removes_nothing() {
 #[test]
 fn one_that_docker_does_not_remove_is_told_and_the_rest_go() {
     let company = Company::new();
-    let held = company.container(1, "held", "exited", OF_CLOSED, PLAIN);
-    company.container(2, "left", "exited", OF_CLOSED, PLAIN);
+    let held = company.container(1, "held", "exited", OF_CLOSED);
+    company.container(2, "left", "exited", OF_CLOSED);
     company.docker.held(|docker| docker.refuses.insert(held));
     let (told, failed) = company.looks(24, true);
     assert_eq!(failed, None);
@@ -253,7 +256,7 @@ fn one_that_docker_does_not_remove_is_told_and_the_rest_go() {
         "{told:?}"
     );
 
-    company.container(3, "next", "exited", OF_CLOSED, PLAIN);
+    company.container(3, "next", "exited", OF_CLOSED);
     company.docker.held(|docker| docker.refuses.clear());
     let odd = format!("{:064x}", 4);
     company
@@ -271,7 +274,7 @@ fn one_that_docker_does_not_remove_is_told_and_the_rest_go() {
 #[test]
 fn a_check_that_only_says_removes_nothing() {
     let company = Company::new();
-    company.container(1, "left", "exited", OF_CLOSED, PLAIN);
+    company.container(1, "left", "exited", OF_CLOSED);
     let (told, _) = company.looks(24, false);
     assert_eq!(told, ["Would remove the container left (postgres:18) of T-0001."]);
     assert_eq!(company.gone(), Vec::<String>::new());
@@ -281,7 +284,7 @@ fn a_check_that_only_says_removes_nothing() {
 #[test]
 fn a_list_or_a_task_that_does_not_read_is_a_failed_check() {
     let company = Company::new();
-    company.container(1, "left", "exited", OF_CLOSED, PLAIN);
+    company.container(1, "left", "exited", OF_CLOSED);
     company.docker.held(|docker| docker.broken = true);
     assert!(company.looks(24, true).1.is_some_and(|why| why.contains("no id")));
     company.docker.held(|docker| docker.broken = false);
