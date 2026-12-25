@@ -258,6 +258,12 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
             "`disableAllHooks` turns each hook off",
         ),
         (
+            settings,
+            "hook write || true\",",
+            "hook write || true\", \"async\": true,",
+            "no hook as `co hook settings` prints it: PreToolUse for Bash|",
+        ),
+        (
             "build/git-hooks/public.config",
             "[cC][oO]",
             "co",
@@ -505,6 +511,11 @@ fn a_kind_without_a_line_and_an_unknown_word_are_refused() -> Outcome {
         ),
         ("in = \"note\"", "in = \"letter\"", "unknown variant `letter`"),
         (
+            "texts = [\"The page loads faster.\"]",
+            "texts = []",
+            "an empty list asks nothing",
+        ),
+        (
             "texts = [\"ghp_{36}\"",
             "texts = [\"{key}\"",
             "nothing fills the blank {key}",
@@ -519,7 +530,7 @@ fn a_kind_without_a_line_and_an_unknown_word_are_refused() -> Outcome {
     fs::write(&file, format!("name = []\n{text}"))?;
     let faults = checkout.faults()?;
     assert!(
-        faults.iter().any(|fault| fault.contains("a kind without a line")),
+        faults.iter().any(|fault| fault.contains("an empty list asks nothing")),
         "{faults:#?}"
     );
     Ok(())

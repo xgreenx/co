@@ -36,7 +36,7 @@ pub(crate) struct Expected {
     name: Lines<NameLine>,
 }
 
-/// The lines of one kind, one at least.
+/// The lines of one kind, or the cases of a line: one at least, or nothing would be asked.
 #[derive(Debug, Deserialize)]
 #[serde(try_from = "Vec<T>", bound = "T: Deserialize<'de>")]
 struct Lines<T>(Vec<T>);
@@ -46,7 +46,7 @@ impl<T> TryFrom<Vec<T>> for Lines<T> {
 
     fn try_from(lines: Vec<T>) -> Result<Self, Self::Error> {
         match lines.is_empty() {
-            true => Err("a kind without a line"),
+            true => Err("an empty list asks nothing: a kind has a line at least, and a line a case"),
             false => Ok(Lines(lines)),
         }
     }
@@ -73,13 +73,13 @@ struct TextLine {
 #[serde(rename_all = "kebab-case")]
 enum Texts {
     /// The brief of each of these roles for `dev-api`, who reports to `lead-9`; the manager is `local_abc`.
-    Brief(Vec<String>),
+    Brief(Lines<String>),
     /// That of every role that has one of the common kind.
     EveryBrief,
     /// The brief of each of these roles for a review of `{pr}` as `review-5`.
-    Review(Vec<String>),
+    Review(Lines<String>),
     /// These files of the checkout.
-    File(Vec<String>),
+    File(Lines<String>),
 }
 
 /// `[[trigger]]`: a call and the rules of `triggers.toml` that it fires, no others.
@@ -91,10 +91,10 @@ struct TriggerLine {
     tool: String,
     /// The commands of a shell, or the files of another tool; each is a case.
     #[serde(default = "TriggerLine::nothing")]
-    given: Vec<String>,
+    given: Lines<String>,
     /// What the call printed; each is a case.
     #[serde(default = "TriggerLine::nothing")]
-    printed: Vec<String>,
+    printed: Lines<String>,
     /// What the conversation read of a call that failed; each is a case.
     #[serde(default)]
     failed: Vec<String>,
@@ -111,7 +111,7 @@ struct TriggerLine {
 #[serde(deny_unknown_fields)]
 struct ClosedLine {
     why: String,
-    lines: Vec<String>,
+    lines: Lines<String>,
     /// The folder they are typed in; without it the checkout.
     folder: Option<String>,
     gives: Gate,
@@ -134,7 +134,7 @@ struct CredentialLine {
     why: String,
     /// `{36}` stands for that many letters and digits, `{hex:64}` for hexadecimal ones: no search takes the line itself
     /// for a secret.
-    texts: Vec<String>,
+    texts: Lines<String>,
     r#in: Kept,
     secret: bool,
 }
@@ -153,7 +153,7 @@ enum Kept {
 struct GroupsLine {
     why: String,
     repository: Repo,
-    files: Vec<String>,
+    files: Lines<String>,
     /// The groups in their order; one role of each approves.
     needs: Vec<Group>,
 }
@@ -163,8 +163,8 @@ struct GroupsLine {
 #[serde(deny_unknown_fields)]
 struct MergeLine {
     why: String,
-    repositories: Vec<Repo>,
-    files: Vec<String>,
+    repositories: Lines<Repo>,
+    files: Lines<String>,
     /// The one line that the change adds.
     #[serde(default = "MergeLine::line")]
     line: String,
@@ -202,9 +202,9 @@ enum Merger {
 #[serde(deny_unknown_fields)]
 struct LimitsLine {
     why: String,
-    members: Vec<String>,
+    members: Lines<String>,
     /// Each is a case.
-    work: Vec<Piece>,
+    work: Lines<Piece>,
     gives: Taken,
 }
 
@@ -235,7 +235,7 @@ enum Taken {
 #[serde(deny_unknown_fields)]
 struct NameLine {
     why: String,
-    texts: Vec<String>,
+    texts: Lines<String>,
     held: bool,
 }
 
@@ -311,15 +311,16 @@ impl TextLine {
             Ok((format!("the review brief of {}", role.key), text, role.key.clone()))
         };
         match &self.of {
-            Texts::Brief(roles) => roles.iter().map(|key| brief(role(key)?)).collect(),
+            Texts::Brief(roles) => roles.0.iter().map(|key| brief(role(key)?)).collect(),
             Texts::EveryBrief => catalog
                 .roles
                 .values()
                 .filter(|role| role.brief.is_empty())
                 .map(brief)
                 .collect(),
-            Texts::Review(roles) => roles.iter().map(|key| review(role(key)?)).collect(),
+            Texts::Review(roles) => roles.0.iter().map(|key| review(role(key)?)).collect(),
             Texts::File(files) => files
+                .0
                 .iter()
                 .map(|file| {
                     let text = std::fs::read_to_string(checkout.root.join(file)).map_err(|e| format!("{file}: {e}"))?;
@@ -379,8 +380,8 @@ impl TriggerLine {
         "Bash".to_owned()
     }
 
-    fn nothing() -> Vec<String> {
-        vec![String::new()]
+    fn nothing() -> Lines<String> {
+        Lines(vec![String::new()])
     }
 
     /// Each call of it, with the words that name it.
@@ -407,8 +408,8 @@ impl TriggerLine {
             }
         };
         let mut calls = Vec::new();
-        for given in &self.given {
-            for printed in &self.printed {
+        for given in &self.given.0 {
+            for printed in &self.printed.0 {
                 calls.push((
                     format!("{} {given:?} that printed {printed:?}", self.tool),
                     call(given, printed),
@@ -485,7 +486,7 @@ impl Asked for ClosedLine {
             None => checkout.root.clone(),
         };
         let mut unmet = Vec::new();
-        for line in &self.lines {
+        for line in &self.lines.0 {
             let refused = checkout.closed.refused(line, &folder, Path::new(HOME));
             let said = match (&self.gives, &refused) {
                 (Gate::Runs, None) => continue,
@@ -514,7 +515,7 @@ impl Asked for CredentialLine {
     fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
         let approvals = &checkout.config.approvals;
         let mut unmet = Vec::new();
-        for line in &self.texts {
+        for line in &self.texts.0 {
             let text = checkout.filled(line, "")?;
             let found = match self.r#in {
                 Kept::Note => approvals.note_secret(&text),
@@ -543,7 +544,7 @@ impl Asked for GroupsLine {
     fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
         let said = |groups: &[Group]| listed(&groups.iter().map(|group| group.join(" or ")).collect::<Vec<_>>());
         let mut unmet = Vec::new();
-        for file in &self.files {
+        for file in &self.files.0 {
             let one = [file.clone()];
             let needs = checkout.config.required(&self.repository, &one, GateName::Merge, &[]);
             if needs != self.needs {
@@ -575,8 +576,8 @@ impl Asked for MergeLine {
             approve.is_some_and(|approve| approve.role == role && approve.check == check)
         };
         let mut unmet = Vec::new();
-        for repo in &self.repositories {
-            for file in &self.files {
+        for repo in &self.repositories.0 {
+            for file in &self.files.0 {
                 let changed = [Changed {
                     path: file,
                     previous: None,
@@ -615,8 +616,8 @@ impl Asked for LimitsLine {
 
     fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
         let mut unmet = Vec::new();
-        for member in &self.members {
-            for piece in &self.work {
+        for member in &self.members.0 {
+            for piece in &self.work.0 {
                 let over = match piece {
                     Piece::Message(text) => checkout
                         .limits
@@ -651,7 +652,7 @@ impl Asked for NameLine {
     fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
         let search = checkout.build.path().join("names.sh").display().to_string();
         let mut unmet = Vec::new();
-        for line in &self.texts {
+        for line in &self.texts.0 {
             let text = checkout.filled(line, "")?;
             let search = Command::new([search.clone(), "text".to_owned()], SEARCH).input(text);
             let done = System::default().run(&search).map_err(|e| e.to_string())?;

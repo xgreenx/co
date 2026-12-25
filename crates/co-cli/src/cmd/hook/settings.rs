@@ -11,6 +11,7 @@ use co_command::ghapp::AppConfig;
 use co_command::git::{GitSettings, PublicClones};
 use co_core::Refusal;
 use co_core::company::CHECKOUT;
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use crate::Context;
@@ -84,6 +85,8 @@ pub(crate) struct Standing {
     /// What it runs; none for a hook of another type than a command.
     command: Option<String>,
     timeout: Option<u64>,
+    /// Each other key: one may keep the hook from stopping a call, as `async` does.
+    more: Vec<String>,
 }
 
 impl Standing {
@@ -94,6 +97,7 @@ impl Standing {
             matcher: line.matcher.map(str::to_owned),
             command: Some(line.command(checkout)),
             timeout: Some(line.timeout.as_secs()),
+            more: Vec::new(),
         });
         printed.collect()
     }
@@ -106,7 +110,13 @@ impl fmt::Display for Standing {
             write!(f, " for {matcher}")?;
         }
         write!(f, ": {}", self.command.as_deref().unwrap_or("no command"))?;
-        self.timeout.map_or(Ok(()), |seconds| write!(f, ", {seconds} seconds"))
+        if let Some(seconds) = self.timeout {
+            write!(f, ", {seconds} seconds")?;
+        }
+        match self.more.is_empty() {
+            true => Ok(()),
+            false => write!(f, ", with {}", self.more.join(", ")),
+        }
     }
 }
 
@@ -124,12 +134,18 @@ pub(crate) struct Standings {
 struct Matched {
     matcher: Option<String>,
     hooks: Vec<Run>,
+    #[serde(flatten)]
+    more: BTreeMap<String, IgnoredAny>,
 }
 
 #[derive(Deserialize)]
 struct Run {
+    #[serde(rename = "type")]
+    kind: String,
     command: Option<String>,
     timeout: Option<u64>,
+    #[serde(flatten)]
+    more: BTreeMap<String, IgnoredAny>,
 }
 
 impl Standings {
@@ -137,12 +153,13 @@ impl Standings {
     pub(crate) fn all(self) -> Vec<Standing> {
         let mut all = Vec::new();
         for (event, groups) in self.hooks {
-            for Matched { matcher, hooks } in groups {
+            for Matched { matcher, hooks, more } in groups {
                 all.extend(hooks.into_iter().map(|run| Standing {
                     event: event.clone(),
                     matcher: matcher.clone(),
-                    command: run.command,
+                    command: run.command.filter(|_| run.kind == "command"),
                     timeout: run.timeout,
+                    more: more.keys().chain(run.more.keys()).cloned().collect(),
                 }));
             }
         }
