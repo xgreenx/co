@@ -2,7 +2,7 @@
 //! a place of their own among all. One log outside every task, `order/events.jsonl`: each line holds a whole list, and the
 //! newest one of its kind and task stands.
 
-use std::cmp::{Ordering, Reverse};
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
@@ -394,31 +394,25 @@ impl SetRows {
         self.with(key, None, all)
     }
 
-    /// `rows` with each open set one at its place, and the others round them in their order. Of two at one place, the one
-    /// set later stands first.
+    /// `rows` with each open set one at its place, and the others round them in their order. Of those whose place has come,
+    /// the one set last stands first.
     fn weave(&self, rows: Vec<Placed<Subtask>>) -> Vec<Placed<Subtask>> {
         let open: HashSet<&Subtask> = rows.iter().map(|one| &one.key).collect();
-        let stands = self.rows.iter().enumerate().filter(|(_, set)| open.contains(&set.key));
-        let mut set: Vec<(usize, Reverse<usize>, &Subtask)> = stands
-            .map(|(at, set)| {
-                let ahead = set.ahead.iter().filter(|key| open.contains(key)).count();
-                (ahead, Reverse(at), &set.key)
-            })
+        let stands = self.rows.iter().filter(|set| open.contains(&set.key));
+        let mut set: Vec<(usize, &Subtask)> = stands
+            .map(|set| (set.ahead.iter().filter(|key| open.contains(key)).count(), &set.key))
             .collect();
-        set.sort_unstable();
-        let mut set = set.into_iter().peekable();
         let mut rest = rows.iter().filter(|one| !self.holds(&one.key));
         let mut woven = Vec::with_capacity(rows.len());
-        loop {
-            let due = set.next_if(|(place, ..)| *place <= woven.len());
-            let next = match due {
-                Some((.., key)) => Some(key),
-                None => rest
-                    .next()
-                    .map(|one| &one.key)
-                    .or_else(|| set.next().map(|(.., key)| key)),
+        while woven.len() < rows.len() {
+            let due = set.iter().rposition(|(place, _)| *place <= woven.len());
+            let next = due
+                .map(|at| set.remove(at).1)
+                .or_else(|| rest.next().map(|one| &one.key));
+            // With no other row left, what is set behind the end stands there.
+            let Some(key) = next.or_else(|| set.pop().map(|(_, key)| key)) else {
+                break;
             };
-            let Some(key) = next else { break };
             woven.push(key.clone());
         }
         let new: HashSet<Subtask> = rows.iter().filter(|one| one.new).map(|one| one.key.clone()).collect();
