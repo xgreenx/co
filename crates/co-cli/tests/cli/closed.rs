@@ -4,7 +4,7 @@
 use std::error::Error;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use co_cli::cmd::daemon::closedplaces::ClosedPlaces;
