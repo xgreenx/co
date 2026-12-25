@@ -21,9 +21,9 @@ static REVIEW: LazyLock<Regex> = pattern!(r"(?i)^(?:in )?review\b");
 /// The state of a row that waits, which its `after` cell says.
 static WAITING: LazyLock<Regex> = pattern!(r"(?i)^waiting\b");
 /// The state of a row anybody it names may begin.
-const OPEN: &str = "open";
+pub(super) const OPEN: &str = "open";
 /// The cell of an `after` column that names nothing.
-const NOTHING: &str = "any";
+pub(super) const NOTHING: &str = "any";
 
 /// A row of a hand write that says what only `co` may, and the line that mends all of it where one can be told.
 #[derive(Clone, Debug, PartialEq, Eq)]
