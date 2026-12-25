@@ -454,7 +454,7 @@ impl Company<'_> {
                     let line = Event {
                         at: write.now().into(),
                         session: old.to_owned(),
-                        body: Body::Assigned(Assigned {
+                        body: Body::from(Assigned {
                             role: MANAGER.to_owned(),
                             member: new.to_owned(),
                             name: MANAGER.to_owned(),

@@ -505,7 +505,7 @@ impl Company {
             decision: Decision::Approve,
             checks: Vec::new(),
             note: String::new(),
-            required: vec![vec!["team-lead".to_owned()]],
+            required: vec![vec!["team-lead".to_owned()]].into(),
             name: String::new(),
             base_sha: None,
             findings: Vec::new(),

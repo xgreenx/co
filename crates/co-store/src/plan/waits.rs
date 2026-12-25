@@ -500,7 +500,7 @@ impl Waits {
     /// How each row that `task`'s log has ended stood at its last end.
     fn ends(task: &Task) -> BTreeMap<String, Stands> {
         let ends = task.events.iter().filter_map(|event| match &event.body {
-            Body::Finished(end) => Some((end.row.clone(), Stands::from(end))),
+            Body::Finished(end) => Some((end.row.clone(), Stands::from(&**end))),
             _ => None,
         });
         ends.collect()

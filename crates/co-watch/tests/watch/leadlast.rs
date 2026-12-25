@@ -65,7 +65,7 @@ impl Asks {
         for by in [author, "peer"] {
             let required: Vec<Group> = ["developer", "team-lead"].map(|role| vec![role.to_owned()]).into();
             let verdict = Verdict {
-                required,
+                required: required.into(),
                 subject: OTHER.parse().unwrap(),
                 name: format!("dry-{by}"),
                 ..verdict_of("developer", Decision::Approve)
@@ -131,7 +131,7 @@ impl Asks {
     fn verdict_at(&self, by: &str, role: &str, decision: Decision, sha: Sha) {
         let required: Vec<Group> = ["developer", "team-lead"].map(|role| vec![role.to_owned()]).into();
         let verdict = Verdict {
-            required,
+            required: required.into(),
             sha: Some(sha),
             name: format!("dry-{by}"),
             ..verdict_of(role, decision)

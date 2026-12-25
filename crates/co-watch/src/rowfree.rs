@@ -254,7 +254,7 @@ trait GivenBack {
 impl GivenBack for Task {
     fn given_back(&self) -> impl Iterator<Item = &Left> {
         self.events.iter().filter_map(|event| match &event.body {
-            Body::Left(left) if left.because.is_some() => Some(left),
+            Body::Left(left) if left.because.is_some() => Some(&**left),
             _ => None,
         })
     }

@@ -72,7 +72,7 @@ fn a_row_let_go_reads_free_again_and_keeps_its_summary() -> Outcome {
     };
     assert_eq!(task.row_lefts.get("A"), Some(&left));
     let last = task.events.last().map(|event| &event.body);
-    assert_eq!(last, Some(&Body::Left(left)));
+    assert_eq!(last, Some(&Body::from(left)));
     assert!(!task.row_takes.contains_key("A"), "the take ended");
     Ok(())
 }

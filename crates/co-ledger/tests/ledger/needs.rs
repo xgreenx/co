@@ -553,7 +553,7 @@ mod approved_ours {
             subject: subject(URL),
             sha: commit_id(&"c".repeat(40)),
             role: "developer".into(),
-            required: vec![vec!["developer".into()], vec!["manager".into()]],
+            required: vec![vec!["developer".to_owned()], vec!["manager".to_owned()]].into(),
             name: String::new(),
         };
         case.by("peer", pushed, Some("reading the push"))?;

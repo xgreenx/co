@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::ops::Not;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -532,7 +533,7 @@ pub struct Message {
     pub role: RoleKey,
     /// The review groups the head needed.
     #[serde(default)]
-    pub required: Vec<Group>,
+    pub required: Arc<[Group]>,
     /// The writer's session name.
     #[serde(default)]
     pub name: String,
@@ -557,7 +558,7 @@ pub struct Verdict {
     pub note: String,
     /// The review groups the head needed.
     #[serde(default)]
-    pub required: Vec<Group>,
+    pub required: Arc<[Group]>,
     /// The reviewer's session name.
     #[serde(default)]
     pub name: String,
@@ -958,7 +959,7 @@ macro_rules! bodies {
         pub enum Body {
             $(
                 #[doc = concat!("A `", $kind, "` line.")]
-                $variant($variant),
+                $variant(Box<$variant>),
             )*
         }
 
@@ -988,7 +989,7 @@ macro_rules! bodies {
         $(
             impl From<$variant> for Body {
                 fn from(body: $variant) -> Body {
-                    Body::$variant(body)
+                    Body::$variant(Box::new(body))
                 }
             }
         )*
