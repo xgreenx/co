@@ -53,6 +53,7 @@ mod selfmerge;
 mod state;
 mod storelink;
 mod stuck;
+mod toolless;
 mod tried;
 mod trunk;
 mod unbegun;
