@@ -1,0 +1,433 @@
+//! Gripes: what cost the members time or was bad in their work, each named as often as it was met. One log outside every
+//! task, `gripes/events.jsonl` on the tasks branch.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::str::FromStr;
+
+use co_core::{Approvals, At, DecisionId, Refuses, RowId};
+use co_store::log::LogRow;
+use co_store::order::Subtask;
+use co_store::task::Tasks;
+use jiff::{SignedDuration, SignedDurationRound, Unit};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::log::{LogError, Rows, Version};
+use crate::signature::Signature;
+use crate::terms::Terms;
+
+/// A gripe's id.
+pub type GripeId = RowId<'G'>;
+
+/// Time lost, in whole minutes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Minutes(pub u32);
+
+/// A text that is no time lost.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("{0:?} is no time lost, such as 40m or 1h30m")]
+pub struct MinutesError(String);
+
+impl FromStr for Minutes {
+    type Err = MinutesError;
+
+    fn from_str(text: &str) -> Result<Minutes, MinutesError> {
+        let refused = || MinutesError(text.to_owned());
+        let span: SignedDuration = text.parse().map_err(|_| refused())?;
+        let whole = span.round(SignedDurationRound::new().smallest(Unit::Minute));
+        let minutes = whole.map_err(|_| refused())?.as_mins();
+        u32::try_from(minutes)
+            .ok()
+            .filter(|minutes| *minutes > 0)
+            .map(Minutes)
+            .ok_or_else(refused)
+    }
+}
+
+impl fmt::Display for Minutes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.0 / 60, self.0 % 60) {
+            (0, minutes) => write!(f, "{minutes} min"),
+            (hours, 0) => write!(f, "{hours} h"),
+            (hours, minutes) => write!(f, "{hours} h {minutes} min"),
+        }
+    }
+}
+
+/// One time a member named a gripe.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Naming {
+    /// When.
+    pub at: At,
+    /// The member.
+    pub by: String,
+    /// The subtask they worked on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<Subtask>,
+    /// What it was, in their words.
+    pub text: String,
+    /// The time it cost them, where they know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<Minutes>,
+}
+
+/// What a gripe ends by.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "how", rename_all = "lowercase")]
+pub enum End {
+    /// The subtask that mends it: the gripe is over once that is done.
+    Subtask {
+        /// The subtask.
+        subtask: Subtask,
+    },
+    /// The decision that settles it.
+    Decision {
+        /// The decision.
+        decision: DecisionId,
+    },
+    /// Nothing is done about it.
+    No {
+        /// Why.
+        reason: String,
+    },
+}
+
+impl fmt::Display for End {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            End::Subtask { subtask } => subtask.fmt(f),
+            End::Decision { decision } => decision.fmt(f),
+            End::No { reason } => write!(f, "no: {reason}"),
+        }
+    }
+}
+
+/// How the plan holds the subtask that mends a gripe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mend {
+    /// Not done yet.
+    Waits,
+    /// Done.
+    Done,
+    /// Dropped, or no longer in the plan.
+    Dropped,
+}
+
+/// Where a gripe stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing<'g> {
+    /// Nobody has answered it, or it was named again after its end.
+    Open,
+    /// This subtask mends it and is not done yet.
+    InMend(&'g Subtask),
+    /// It is over.
+    Ended(&'g End),
+}
+
+/// A gripe: each time it was named, and its last end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gripe {
+    /// Its id.
+    pub id: GripeId,
+    /// Each time it was named, the first one first.
+    pub named: Vec<Naming>,
+    /// Its last end; one that it was named again after stands no longer.
+    pub end: Option<Ended>,
+}
+
+/// The end of a gripe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ended {
+    /// What it ends by.
+    pub end: End,
+    /// How often it had been named by then.
+    named: usize,
+}
+
+impl Gripe {
+    /// What it is, in the words of whoever named it first.
+    pub fn text(&self) -> &str {
+        self.named.first().map_or("", |first| first.text.as_str())
+    }
+
+    /// The members who named it, each once, by name.
+    pub fn members(&self) -> BTreeSet<&str> {
+        self.named.iter().map(|naming| naming.by.as_str()).collect()
+    }
+
+    /// The time it cost all who said so.
+    pub fn minutes(&self) -> Minutes {
+        let said = self.named.iter().filter_map(|naming| naming.minutes);
+        Minutes(said.fold(0, |sum, Minutes(minutes)| sum.saturating_add(minutes)))
+    }
+
+    /// Where it stands, `mend` telling how the plan holds a subtask.
+    pub fn standing<E>(&self, mend: impl FnOnce(&Subtask) -> Result<Mend, E>) -> Result<Standing<'_>, E> {
+        let Some(Ended { end, .. }) = self.end.as_ref().filter(|ended| ended.named == self.named.len()) else {
+            return Ok(Standing::Open);
+        };
+        Ok(match end {
+            End::Subtask { subtask } => match mend(subtask)? {
+                Mend::Waits => Standing::InMend(subtask),
+                Mend::Done => Standing::Ended(end),
+                Mend::Dropped => Standing::Open,
+            },
+            End::Decision { .. } | End::No { .. } => Standing::Ended(end),
+        })
+    }
+
+    /// Its words, in all the ways it was named.
+    fn terms(&self) -> Terms {
+        let texts: Vec<&str> = self.named.iter().map(|naming| naming.text.as_str()).collect();
+        Terms::of(&texts.join(" "))
+    }
+}
+
+/// Which gripe a member means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Which {
+    /// The member has not said it: where some are near, nothing is recorded.
+    Unsaid,
+    /// None of those there are.
+    New,
+    /// This one.
+    Same(GripeId),
+}
+
+/// What came of naming a gripe.
+#[derive(Debug)]
+pub enum Named<'g> {
+    /// It is recorded by the line.
+    Recorded {
+        /// The gripe with this naming.
+        gripe: Gripe,
+        /// The line.
+        line: Line,
+    },
+    /// These share words with it, best first, and the member has not said which is meant.
+    Near(Vec<&'g Gripe>),
+}
+
+/// Why a gripe is not recorded.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum GripeError {
+    /// It has no text.
+    #[error("a gripe needs its text")]
+    Empty,
+    /// It is no single line.
+    #[error("a gripe is one line, without a control character")]
+    Control,
+    /// It holds a credential.
+    #[error("the text holds a credential ({0}): name its place, never the value")]
+    Secret(String),
+    /// No gripe has the id.
+    #[error("{0} is no gripe: `co gripes --all` lists them")]
+    Unknown(GripeId),
+}
+
+impl Refuses for GripeError {}
+
+/// The gripes, by id.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Gripes {
+    held: BTreeMap<GripeId, Gripe>,
+    added: u32,
+}
+
+/// A line of the gripes log, which only a change of the [`Gripes`] makes.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Line {
+    v: Version,
+    #[serde(flatten)]
+    row: Row,
+}
+
+impl LogRow for Line {
+    const FOLDER: &'static str = "gripes";
+}
+
+impl Rows for Line {
+    const LOG: &'static str = Self::FOLDER;
+}
+
+/// What a line of the gripes log records.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Row {
+    /// A gripe nobody had named.
+    Added {
+        id: GripeId,
+        #[serde(flatten)]
+        naming: Naming,
+    },
+    /// A gripe named once more.
+    Again {
+        id: GripeId,
+        #[serde(flatten)]
+        naming: Naming,
+    },
+    /// A gripe ended.
+    Ended {
+        id: GripeId,
+        at: At,
+        by: String,
+        #[serde(flatten)]
+        end: End,
+    },
+}
+
+impl From<Row> for Line {
+    fn from(row: Row) -> Line {
+        Line { v: Version, row }
+    }
+}
+
+impl FromStr for Gripes {
+    type Err = LogError;
+
+    /// The gripes the log's text records.
+    fn from_str(log: &str) -> Result<Self, Self::Err> {
+        let mut gripes = Gripes::default();
+        for Line { row, .. } in Line::rows(log)? {
+            match row {
+                Row::Added { id, naming } => {
+                    gripes.added += 1;
+                    let gripe = Gripe {
+                        id,
+                        named: vec![naming],
+                        end: None,
+                    };
+                    if gripes.held.insert(id, gripe).is_some() {
+                        return Err(LogError::Repeated {
+                            folder: Line::LOG,
+                            id: id.to_string(),
+                        });
+                    }
+                }
+                Row::Again { id, naming } => {
+                    if let Some(gripe) = gripes.held.get_mut(&id) {
+                        gripe.named.push(naming);
+                    }
+                }
+                Row::Ended { id, end, .. } => {
+                    if let Some(gripe) = gripes.held.get_mut(&id) {
+                        gripe.end = Some(Ended {
+                            end,
+                            named: gripe.named.len(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(gripes)
+    }
+}
+
+impl Gripes {
+    /// The gripes the store's log records.
+    pub fn of(tasks: &(impl Tasks + ?Sized)) -> Result<Gripes, LogError> {
+        Line::log_text(tasks)?.parse()
+    }
+
+    /// Those named in no task but the ones that `shows` lets through. The others keep their ids.
+    pub fn shown(mut self, shows: impl Fn(&str) -> bool) -> Gripes {
+        self.held.retain(|_, gripe| {
+            let mut rows = gripe.named.iter().filter_map(|naming| naming.row.as_ref());
+            rows.all(|row| shows(row.task.as_str()))
+        });
+        self
+    }
+
+    /// All of them: the one that cost the most time first, then the one named most often, then the oldest.
+    pub fn by_cost(&self) -> Vec<&Gripe> {
+        let mut all: Vec<&Gripe> = self.held.values().collect();
+        all.sort_by_key(|gripe| (Reverse(gripe.minutes()), Reverse(gripe.named.len()), gripe.id));
+        all
+    }
+
+    /// The gripes that share two words with `text`, or its only one, best first; the ended ones too.
+    pub fn near(&self, text: &str) -> Vec<&Gripe> {
+        let asked = Terms::of(text);
+        let least = asked.count().min(2);
+        let near = asked.nearest(self.held.values().map(|gripe| (gripe.id, gripe, gripe.terms())));
+        near.into_iter()
+            .filter(|(held, _)| *held >= least)
+            .map(|(_, gripe)| gripe)
+            .collect()
+    }
+
+    /// Records `naming` on the gripe `which` means, or answers those near it. Refused where its text is none, or no line,
+    /// or holds a credential as `approvals` tells one.
+    pub fn name(&self, which: Which, mut naming: Naming, approvals: &Approvals) -> Result<Named<'_>, GripeError> {
+        naming.text = Gripes::line(&naming.text, approvals)?;
+        let known = match which {
+            Which::Same(id) => Some(self.held.get(&id).ok_or(GripeError::Unknown(id))?),
+            Which::New => None,
+            Which::Unsaid => {
+                let near = self.near(&naming.text);
+                if !near.is_empty() {
+                    return Ok(Named::Near(near));
+                }
+                None
+            }
+        };
+        let id = known.map_or_else(|| GripeId::after(self.added), |gripe| gripe.id);
+        let mut gripe = known.cloned().unwrap_or(Gripe {
+            id,
+            named: Vec::new(),
+            end: None,
+        });
+        gripe.named.push(naming.clone());
+        let row = match known {
+            Some(_) => Row::Again { id, naming },
+            None => Row::Added { id, naming },
+        };
+        Ok(Named::Recorded {
+            gripe,
+            line: row.into(),
+        })
+    }
+
+    /// The gripe `id` ended by `end`, and the line that records it; an earlier end is replaced.
+    pub fn end(
+        &self,
+        id: GripeId,
+        mut end: End,
+        signature: Signature<'_>,
+        approvals: &Approvals,
+    ) -> Result<(Gripe, Line), GripeError> {
+        if let End::No { reason } = &mut end {
+            *reason = Gripes::line(reason, approvals)?;
+        }
+        let mut gripe = self.held.get(&id).ok_or(GripeError::Unknown(id))?.clone();
+        gripe.end = Some(Ended {
+            end: end.clone(),
+            named: gripe.named.len(),
+        });
+        let row = Row::Ended {
+            id,
+            at: signature.at,
+            by: signature.by.to_owned(),
+            end,
+        };
+        Ok((gripe, row.into()))
+    }
+
+    /// `text` as a line of the log holds it, trimmed.
+    fn line(text: &str, approvals: &Approvals) -> Result<String, GripeError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(GripeError::Empty);
+        }
+        if text.contains(char::is_control) {
+            return Err(GripeError::Control);
+        }
+        match approvals.secret(text) {
+            Some(leak) => Err(GripeError::Secret(leak)),
+            None => Ok(text.to_owned()),
+        }
+    }
+}
