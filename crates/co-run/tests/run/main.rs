@@ -704,7 +704,7 @@ fn on_another_machine_a_run_waits_for_those_that_go_next_too() {
     let behind = |place: &Place, places| {
         let places = NonZeroUsize::new(places).expect("not zero");
         match machine.runs.standing(place.entry(), places, &mut Over::default()) {
-            Ok(Standing::Behind(ahead)) => ahead.into_iter().map(|(id, _)| id).collect(),
+            Ok(Standing::Behind(ahead)) => ahead.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
             other => panic!("{other:?}"),
         }
     };
