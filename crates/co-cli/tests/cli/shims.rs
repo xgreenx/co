@@ -352,8 +352,8 @@ fn a_comment_s_bare_number_is_named_on_standard_error() -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// A member's pull request in a repository of its task starts as a draft; one that a program of `co` opens has no author
-/// to ask. Breaks: let the member's call through, or hold the program's back.
+/// A member's pull request in a repository of its task starts as a draft, whichever call opens it. Break: let the
+/// member's call through.
 #[test]
 fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
     let folder = TaskFolder::open();
@@ -381,11 +381,11 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
     let said = open(&["pr", "create"])?;
     assert!(said.starts_with(held), "{said}");
     assert!(said.contains(&format!("co pr link {} <link>", task.id)), "{said}");
-    for past in [&["pr", "create", "--draft"][..], &["--of-program", "pr", "create"]] {
-        let said = open(past)?;
-        assert!(!said.contains(held), "{past:?}: {said}");
-        assert!(!said.contains("were not looked at"), "{past:?}: {said}");
-    }
+    let said = open(&["pr", "create", "--draft"])?;
+    assert!(!said.contains(held) && !said.contains("were not looked at"), "{said}");
+    let ready = "query=mutation { markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }";
+    let said = open(&["api", "graphql", "-f", ready])?;
+    assert!(said.starts_with("gh-app: nothing is sent: a pull request"), "{said}");
     Ok(())
 }
 

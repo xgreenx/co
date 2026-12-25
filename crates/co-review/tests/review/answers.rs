@@ -508,10 +508,13 @@ fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
     let why = why.ok_or("a request of no task is held back")?;
     assert!(why.starts_with("no open task links https://"), "{why}");
 
-    let asked_in = |key: &str, repo: &str| case.desk.co(key).asked_in(repo);
+    let asked_in = |key: &str, repo: &str| case.desk.co(key).asked_in(Some(repo));
     assert_eq!(asked_in("developer", REPO)?.as_deref(), Some(case.desk.task.as_str()));
     assert_eq!(asked_in("developer", "acme/elsewhere")?, None);
     assert_eq!(asked_in("nobody", REPO)?, None);
+    let anywhere = |key: &str| case.desk.co(key).asked_in(None);
+    assert_eq!(anywhere("developer")?.as_deref(), Some(case.desk.task.as_str()));
+    assert_eq!(anywhere("nobody")?, None);
     Ok(())
 }
 
