@@ -131,8 +131,12 @@ impl Here {
             }
             Ok(None) => {
                 let settings = Settings::read(Path::new(env!("CO_SETTINGS")), BUILT_IN)?;
-                // A developer's or a test's program lies where cargo put it.
-                let as_built = fs::canonicalize(env!("CO_OUTPUT")).is_ok_and(|output| program.starts_with(output));
+                // A developer's or a test's program lies where cargo put it, or its copy has a note of that place, which
+                // may be cleared by now.
+                let output = Path::new(env!("CO_OUTPUT"));
+                let as_built = fs::canonicalize(output).is_ok_and(|output| program.starts_with(output))
+                    || fs::read_to_string(Settings::made_note(program))
+                        .is_ok_and(|made| Path::new(&made).starts_with(output));
                 if settings.sample && !as_built {
                     return Err(SettingsError::Missing(file));
                 }
@@ -217,6 +221,13 @@ impl Settings {
     pub fn beside(program: &Path) -> PathBuf {
         let mut file = program.as_os_str().to_owned();
         file.push(".toml");
+        file.into()
+    }
+
+    /// The note beside a copy of a built `program` that holds the path where cargo put it.
+    pub fn made_note(program: &Path) -> PathBuf {
+        let mut file = program.as_os_str().to_owned();
+        file.push(".built");
         file.into()
     }
 
