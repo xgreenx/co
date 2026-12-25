@@ -6,12 +6,11 @@ use crate::hook::notices::Teller;
 use crate::hook::notices::told::Told;
 use crate::hook::pushed::Pushed;
 use co_core::{PrState, PullRequestRef, Sha};
-use co_github::{Activity, Carry, GitHub};
+use co_github::{Activity, GitHub};
 use co_ledger::{Consent, ConsentError};
 use co_messages::messages::record::Wake;
 use co_store::task::Task;
 use std::collections::BTreeSet;
-use std::slice;
 
 impl<G: GitHub> Teller<G> {
     /// Tells what a push of `pr` leaves to tell: the reviewers it left behind, and the member `linked` names of a
@@ -20,11 +19,11 @@ impl<G: GitHub> Teller<G> {
     pub(crate) fn pushed_to(&mut self, pr: &PullRequestRef, linked: Option<&Linked>) -> Result<(), Untold> {
         let linking = self.linking(pr);
         if self.judged(pr, &linking)? {
-            let read = self.github.settlements(slice::from_ref(pr)).map_err(|e| {
+            let read = self.settlement(pr).map_err(|e| {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: a pushed PR was not read");
                 Untold
             })?;
-            match read.into_values().next() {
+            match read {
                 Some(now) if now.state == PrState::Open => self.pushed(pr, &now.head, &linking)?,
                 _ => return Ok(()),
             }
@@ -68,11 +67,10 @@ impl<G: GitHub> Teller<G> {
 
     /// Tells the member `linked` names of the newest commit a person of the repo made on `pr`, open and the company's.
     pub(crate) fn committed(&mut self, pr: &PullRequestRef, linked: &Linked) -> Result<(), Untold> {
-        let read = self.github.activity(slice::from_ref(pr)).map_err(|e| {
+        let activity = self.activity(pr).map_err(|e| {
             tracing::warn!(url = %pr, error = %e, "co watch.github: the commits on it were not read");
             Untold
         })?;
-        let activity = read.into_values().next();
         let Some(commit) = activity.as_ref().and_then(Activity::newest_commit) else {
             return Ok(());
         };
@@ -135,7 +133,7 @@ impl<G: GitHub> Teller<G> {
         if reviewers.is_empty() {
             return Ok(reviewers);
         }
-        let mut carry = Carry::new(&*self.github, self.reads.known.clone(), Carry::monotonic());
+        let mut carry = self.carry();
         pushed.behind(reviewers, &mut carry).map_err(|e| {
             tracing::warn!(error = %e, "co watch.github: whose verdicts count at the new head was not read");
             Untold

@@ -6,7 +6,7 @@ use crate::hook::logged::Untold;
 use crate::hook::notices::Teller;
 use crate::hook::notices::told::Told;
 use co_core::{PullRequestRef, Sha};
-use co_github::{Carry, Ci, GitHub, GitHubError, Outcome};
+use co_github::{Ci, GitHub, GitHubError, Outcome};
 use std::slice;
 
 impl<G: GitHub> Teller<G> {
@@ -53,7 +53,7 @@ impl<G: GitHub> Teller<G> {
         if draft {
             return Some(Left::Ready);
         }
-        let mut carry = Carry::new(&*self.github, self.reads.known.clone(), Carry::monotonic());
+        let mut carry = self.carry();
         match reviewed.left(head, config, &*self.github, &mut carry) {
             Ok(Left::Line(_)) if self.settles.lined(pr, head) => None,
             Ok(left) => Some(left),

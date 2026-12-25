@@ -7,7 +7,6 @@ use crate::hook::notices::{HOUR, Teller};
 use co_core::PullRequestRef;
 use co_github::{Activity, GitHub, GitHubError};
 use co_messages::messages::record::Ending;
-use std::slice;
 
 impl<G: GitHub> Teller<G> {
     /// Whether one of the repository's own people wrote `outside` on `pr` after all: a contributor GitHub is asked about
@@ -81,7 +80,7 @@ impl<G: GitHub> Teller<G> {
         reviews.sort_by_key(|review| review.id);
         let newest = reviews.pop();
         if !reviews.is_empty() {
-            let activity = self.github.activity(slice::from_ref(pr))?.into_values().next();
+            let activity = self.activity(pr)?;
             let answered = activity.map(|activity| activity.answered());
             reviews.retain(|review| answered.is_some_and(|answered| review.at > answered));
         }
@@ -100,7 +99,7 @@ impl<G: GitHub> Teller<G> {
     /// wrote it, no bot, after the company's last comment and push. One the company answered stays untold after a
     /// restart empties what was told.
     pub(crate) fn commented(&self, pr: &PullRequestRef) -> Result<Vec<Told>, GitHubError> {
-        let Some(activity) = self.github.activity(slice::from_ref(pr))?.into_values().next() else {
+        let Some(activity) = self.activity(pr)? else {
             tracing::debug!(url = %pr, "co watch.github: GitHub read no activity of it");
             return Ok(Vec::new());
         };

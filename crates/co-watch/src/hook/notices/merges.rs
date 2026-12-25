@@ -7,12 +7,11 @@ use crate::hook::notices::rooms::Merging as _;
 use crate::hook::notices::told::{Freed, Told};
 use co_core::company::OWNER_LOGIN;
 use co_core::{At, PrState, PullRequestRef, Ruling};
-use co_github::{Carry, GitHub, Settlement};
+use co_github::{GitHub, Settlement};
 use co_messages::messages::WATCHER;
 use co_messages::messages::record::Ending;
 use co_store::task::{Judge, Said, Task};
 use std::collections::BTreeMap;
-use std::slice;
 
 impl<G: GitHub> Teller<G> {
     /// Takes the items that wait on `pr` off the owner's list, as `ending` came at `at`.
@@ -37,14 +36,14 @@ impl<G: GitHub> Teller<G> {
         if !parked && !listed && linking.is_empty() {
             return Ok(());
         }
-        let read = match self.github.settlements(slice::from_ref(pr)) {
+        let read = match self.settlement(pr) {
             Ok(read) => read,
             Err(e) => {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: a parked or linked PR was not read");
                 return Err(Untold);
             }
         };
-        let Some(settlement) = read.into_values().next() else {
+        let Some(settlement) = read else {
             return Ok(());
         };
         if listed && let Some(ending) = settlement.ending() {
@@ -194,7 +193,7 @@ impl<G: GitHub> Teller<G> {
 
     /// Whether the merge table makes `pr` the owner's to merge, at the head `settlement` names.
     fn owners(&self, pr: &PullRequestRef, settlement: &Settlement) -> Result<bool, Untold> {
-        let mut carry = Carry::new(&*self.github, self.reads.known.clone(), Carry::monotonic());
+        let mut carry = self.carry();
         let mut said = Said::default();
         if let Some(task) = self.linking(pr).first() {
             let asking = self.reads.staff.read(|index, _| {

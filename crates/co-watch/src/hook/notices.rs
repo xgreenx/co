@@ -48,7 +48,7 @@ use co_core::daemon::Serves;
 use co_core::{
     At, Build, Clock, CompanyRoles, Config, Home, MainRow, PrState, PullRequestRef, Refusal, Repo, StaffLimits,
 };
-use co_github::{GitHub, Known};
+use co_github::{Activity, Carry, GitHub, GitHubError, Known, Settlement};
 use co_messages::members::KeptStaff;
 use co_store::index::Index;
 use co_store::task::Task;
@@ -536,6 +536,21 @@ impl<G: GitHub> Teller<G> {
                 self.kept.push_back(Item::Pr(pr, News::Review));
             }
         }
+    }
+
+    /// How GitHub reads `pr` to stand now; none where it names no such PR.
+    fn settlement(&self, pr: &PullRequestRef) -> Result<Option<Settlement>, GitHubError> {
+        Ok(self.github.settlements(slice::from_ref(pr))?.into_values().next())
+    }
+
+    /// The commits, reviews and threads of `pr`; none where GitHub names no such PR.
+    fn activity(&self, pr: &PullRequestRef) -> Result<Option<Activity>, GitHubError> {
+        Ok(self.github.activity(slice::from_ref(pr))?.into_values().next())
+    }
+
+    /// A read of the verdicts that count at a head.
+    fn carry(&self) -> Carry<'_> {
+        Carry::new(&*self.github, self.reads.known.clone(), Carry::monotonic())
     }
 
     /// Each open task linking `pr`; none when the tasks do not read.
