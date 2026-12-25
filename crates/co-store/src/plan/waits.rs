@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 
-use co_core::{Body, Finished, PrState, PullRequestRef, ReleaseRef, TaskId, pattern};
+use co_core::{Body, Finished, PrState, PullRequestRef, ReleaseRef, Repo, TaskId, pattern};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -47,6 +47,8 @@ pub enum What {
     Request(PullRequestRef),
     /// A release, until GitHub shows it as published.
     Release(ReleaseRef),
+    /// The page of a draft in this repository, whose address no release that is out has.
+    Draft(Repo),
     /// A day, until it begins in UTC.
     Day(Date),
 }
@@ -77,6 +79,10 @@ impl Need {
             let what = What::Release(release);
             return Need { text, what };
         }
+        if let Some(repo) = ReleaseRef::draft_of(name) {
+            let what = What::Draft(repo);
+            return Need { text, what };
+        }
         if let Some(day) = name.parse::<Date>().ok().filter(|day| day.to_string() == name) {
             let what = What::Day(day);
             return Need { text, what };
@@ -97,7 +103,7 @@ impl Need {
     pub fn row<'n>(&'n self, own: &'n str) -> Option<(&'n str, &'n str)> {
         match &self.what {
             What::Row { task, id } => Some((task.as_ref().map_or(own, TaskId::as_str), id)),
-            What::Request(_) | What::Release(_) | What::Day(_) => None,
+            What::Request(_) | What::Release(_) | What::Draft(_) | What::Day(_) => None,
         }
     }
 }
@@ -168,7 +174,7 @@ impl Outside {
         let named = rows.into_iter().flat_map(|row| &row.needs);
         let named = named.filter_map(|need| match &need.what {
             What::Request(request) => Some(request),
-            What::Row { .. } | What::Release(_) | What::Day(_) => None,
+            What::Row { .. } | What::Release(_) | What::Draft(_) | What::Day(_) => None,
         });
         let requests = named.map(|request| (request.clone(), Outside::request(request, tasks)));
         Outside {
@@ -205,12 +211,14 @@ impl fmt::Display for Needed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "`{}`", self.need.text)?;
         let request = matches!(self.need.what, What::Request(_));
+        let draft = matches!(self.need.what, What::Draft(_));
         f.write_str(match self.stands {
             Stands::Open | Stands::Done => "",
             Stands::Dropped if request => " (closed without a merge)",
             Stands::Dropped => " (dropped)",
             Stands::Left => " (open in a closed task)",
             Stands::Unknown if request => " (linked in no task)",
+            Stands::Unknown if draft => " (a draft's page)",
             Stands::Unknown => " (no such row)",
         })
     }
@@ -262,6 +270,7 @@ impl Row {
                 What::Row { task: None, id } => Stands::of(id, own),
                 What::Row { task: Some(task), id } => others(task).map_or(Stands::Unknown, |rows| Stands::of(id, rows)),
                 What::Request(request) => outside.requests.get(request).copied().unwrap_or(Stands::Unknown),
+                What::Draft(_) => Stands::Unknown,
                 What::Release(release) if outside.published.contains(release) => Stands::Done,
                 What::Day(day) if *day <= outside.today => Stands::Done,
                 What::Release(_) | What::Day(_) => Stands::Open,
@@ -328,7 +337,7 @@ impl Waits {
         let named: BTreeSet<&str> = needs
             .filter_map(|need| match &need.what {
                 What::Row { task, .. } => task.as_ref().map(TaskId::as_str),
-                What::Request(_) | What::Release(_) | What::Day(_) => None,
+                What::Request(_) | What::Release(_) | What::Draft(_) | What::Day(_) => None,
             })
             .collect();
         let over = tasks

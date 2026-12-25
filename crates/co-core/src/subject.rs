@@ -6,6 +6,7 @@ use std::str::FromStr;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use percent_encoding::percent_decode_str;
 use regex::Regex;
 
 use crate::company::{BOARD_ACCOUNTS, OWNER_LOGIN};
@@ -23,6 +24,8 @@ static RUN_URL: LazyLock<Regex> =
 static RELEASE: LazyLock<Regex> = pattern!(r"^release:([\w.-]+/[\w.-]+)@(\S+)$");
 /// The page of a release on GitHub.
 static RELEASE_PAGE: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/releases/tag/([^\s?#]+)$");
+/// How the page of a draft names it in the place of a tag.
+const DRAFT: &str = "untagged-";
 static PUSH: LazyLock<Regex> = pattern!(r"^push:([\w.-]+/[\w.-]+)@(\S+)$");
 static REPO: LazyLock<Regex> = pattern!(r"^[\w.-]+/[\w.-]+$");
 /// A git remote's address of a repository on GitHub, in each form git takes.
@@ -233,14 +236,30 @@ pub struct ReleaseRef {
 
 crate::as_text!(ReleaseRef);
 
-/// `release:owner/name@tag`, or the link of its page on GitHub.
+impl ReleaseRef {
+    /// The repository of the draft whose page `link` is. That page gets another address once the release is out.
+    pub fn draft_of(link: &str) -> Option<Repo> {
+        let page = RELEASE_PAGE.captures(link).filter(|page| page[2].starts_with(DRAFT))?;
+        page[1].parse().ok()
+    }
+}
+
+/// `release:owner/name@tag`, or the link of its page on GitHub, whose tag a browser writes with some signs as `%2F`. The
+/// page of a draft names none.
 impl FromStr for ReleaseRef {
     type Err = SubjectError;
 
     fn from_str(text: &str) -> Result<ReleaseRef, SubjectError> {
         let error = || SubjectError::Release(text.to_owned());
-        let found = RELEASE.captures(text).or_else(|| RELEASE_PAGE.captures(text));
-        let found = found.ok_or_else(error)?;
+        let named = match RELEASE_PAGE.captures(text) {
+            Some(_) if ReleaseRef::draft_of(text).is_some() => return Err(error()),
+            Some(page) => {
+                let tag = percent_decode_str(&page[2]).decode_utf8().map_err(|_| error())?;
+                format!("release:{}@{tag}", &page[1])
+            }
+            None => text.to_owned(),
+        };
+        let found = RELEASE.captures(&named).ok_or_else(error)?;
         Ok(ReleaseRef {
             repo: found[1].parse().map_err(|_| error())?,
             tag: found[2].to_owned(),

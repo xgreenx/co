@@ -196,6 +196,21 @@ fn a_row_that_was_given_up_and_a_name_of_no_row_are_asked_of_the_lead_once() {
     );
 }
 
+/// Break: say of a draft's page that it is a row of no plan, and the lead looks for a row.
+#[test]
+fn a_drafts_page_is_asked_of_the_lead_with_what_to_write() {
+    let desk = Desk::waits(&[]);
+    assert_eq!(desk.heard(), []);
+    desk.after(&["| Last | dry-peer | https://github.com/ada/engine/releases/tag/untagged-0a1b2c | open |"]);
+    let heard = desk.heard();
+    let [(lead, true, text)] = &heard[..] else {
+        panic!("one question: {heard:?}");
+    };
+    assert_eq!(lead, LEAD);
+    assert!(text.contains("`release:ada/engine@<tag>`"), "{text}");
+    assert_eq!(desk.heard(), []);
+}
+
 /// Break: offer a free row while it waits, offer it at each pass, or say nothing where nobody can take it.
 #[test]
 fn a_free_row_is_offered_once_when_its_wait_ends() {

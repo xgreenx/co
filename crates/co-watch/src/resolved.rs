@@ -189,7 +189,7 @@ impl Look {
             let how = match need.what {
                 What::Row { .. } => "is done",
                 What::Request(_) => "is merged",
-                What::Release(_) => "is published",
+                What::Release(_) | What::Draft(_) => "is published",
                 What::Day(_) => "has begun",
             };
             let left = self.end(task, need).map(|end| end.results.join(", "));
@@ -249,6 +249,10 @@ impl Look {
             let need = Need::of(name);
             let request = matches!(need.what, What::Request(_));
             let why = match stands {
+                Stands::Unknown if let What::Draft(repo) = &need.what => format!(
+                    "is the page of a draft, which gets another address once it is published (`release:{repo}@<tag>` names it \
+                     by the tag it will have)"
+                ),
                 Stands::Dropped if request => "was closed without a merge".to_owned(),
                 Stands::Unknown if request => "is linked in no task, so nobody hears of its merge".to_owned(),
                 Stands::Left => "stands open in a closed task".to_owned(),

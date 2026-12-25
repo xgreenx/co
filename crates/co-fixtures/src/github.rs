@@ -202,6 +202,8 @@ pub struct FakeGitHub {
     pub texts: BTreeMap<(String, String, String), String>,
     /// The releases that are out.
     pub published: BTreeSet<ReleaseRef>,
+    /// The repositories it shows nobody.
+    pub hidden: BTreeSet<RepoName>,
     /// Each watched list of open issues, by repository, label and who opened them.
     pub issues_of: BTreeMap<(String, String, String), Vec<Issue>>,
     /// The first answer of `issues`, whatever it is asked, in place of `issues_of`'s.
@@ -1018,6 +1020,10 @@ impl GitHub for FakeGitHub {
 
     fn published(&self, release: &ReleaseRef) -> Result<bool> {
         self.read(Asked::Published(release.clone()))?;
+        if self.hidden.contains(&release.repo) {
+            let repo = release.repo.clone();
+            return Err(GitHubError::Unreadable { repo });
+        }
         Ok(self.published.contains(release))
     }
 

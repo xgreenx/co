@@ -1,5 +1,6 @@
 //! The releases that rows wait for: which are asked of GitHub, and what the log says of one that is out.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use co_core::{Build, Config, ReleaseRef, WATCHER};
@@ -7,7 +8,7 @@ use co_fixtures::github::{Asked, FakeGitHub};
 use co_fixtures::tasks::{TaskFolder, session};
 use co_store::store::Store;
 use co_store::task::{TaskFile, Tasks as _};
-use co_watch::duty::Duty as _;
+use co_watch::duty::{Duty as _, Tell};
 use co_watch::published::Releases;
 
 const TASK: &str = "T-0001";
@@ -22,6 +23,8 @@ fn release(link: &str) -> ReleaseRef {
 struct Desk {
     tasks: TaskFolder,
     duty: Releases<FakeGitHub>,
+    /// What the duty told before.
+    told: BTreeSet<ReleaseRef>,
 }
 
 impl Desk {
@@ -43,13 +46,22 @@ impl Desk {
             github: Arc::new(github),
             routing: config.routing,
         };
-        Desk { tasks, duty }
+        Desk {
+            tasks,
+            duty,
+            told: BTreeSet::new(),
+        }
+    }
+
+    /// What one pass tells.
+    fn tells(&mut self) -> Vec<Tell> {
+        let now = "2026-12-22T14:00:00Z".parse().expect("a moment");
+        self.duty.pass(&mut self.told, now).expect("a pass")
     }
 
     /// One pass, which tells nobody; the releases that the task's log has as out then.
     fn pass(&mut self) -> Vec<ReleaseRef> {
-        let now = "2026-12-22T14:00:00Z".parse().expect("a moment");
-        let tells = self.duty.pass(&mut (), now).expect("a pass");
+        let tells = self.tells();
         assert!(tells.is_empty(), "the duty of the rows that waited tells: {tells:?}");
         let task = Store::folder(self.tasks.root()).load(TASK).expect("the task");
         assert!(task.events.iter().skip(1).all(|event| event.session == WATCHER));
@@ -81,4 +93,33 @@ fn a_release_that_does_not_read_is_not_out() {
         ..FakeGitHub::new()
     };
     assert_eq!(Desk::open(&[OUT], github).pass(), []);
+}
+
+/// Breaks, each in turn: tell nobody, and the row waits for good unheard; tell it at each pass; or keep quiet where the
+/// repository was shown in between.
+#[test]
+fn a_lead_hears_once_of_a_release_whose_repository_github_hides() {
+    let hiding = || FakeGitHub {
+        hidden: ["ada/engine".parse().expect("a repository")].into(),
+        ..FakeGitHub::new()
+    };
+    let mut desk = Desk::open(&[OUT], hiding());
+    let told = desk.tells();
+    let [
+        Tell {
+            text, notice: false, ..
+        },
+    ] = &told[..]
+    else {
+        panic!("one question: {told:?}");
+    };
+    assert!(
+        text.starts_with(TASK) && text.contains("`release:ada/engine@v1.2.0`"),
+        "{text}"
+    );
+    assert_eq!(desk.tells(), []);
+    desk.duty.github = Arc::new(FakeGitHub::new());
+    assert_eq!(desk.tells(), []);
+    desk.duty.github = Arc::new(hiding());
+    assert_eq!(desk.tells(), told);
 }

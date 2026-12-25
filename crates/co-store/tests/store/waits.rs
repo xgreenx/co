@@ -66,6 +66,14 @@ fn a_day_a_release_and_an_unknown_request_hold_the_row() {
     assert_eq!(wait(&own, &[], "Last"), said);
 }
 
+/// Break: take a draft's page for a release's, and the row waits for good for an address that goes.
+#[test]
+fn a_drafts_page_never_comes() {
+    let draft = "https://github.com/o/r/releases/tag/untagged-0a1b2c";
+    let own = rows(&[&format!("| Last | dev-1 | {draft} | waiting |")]);
+    assert_eq!(wait(&own, &[], "Last"), format!("waits for `{draft}` (a draft's page)"));
+}
+
 /// Break: open a parked row with what it names, or a waiting one whose table has no `after` column to read.
 #[test]
 fn a_state_a_person_wrote_holds_the_row_whatever_it_names() {
