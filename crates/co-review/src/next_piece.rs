@@ -6,6 +6,7 @@ use std::fmt;
 use co_core::daemon::Route;
 use co_core::{Body, DecisionId, PieceNamed, TaskId};
 use co_store::roster::Member;
+use co_store::task::Tasks as _;
 use co_store::{Label, Row};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -213,7 +214,7 @@ impl Company<'_> {
         let Some(FreeRow { task, row }) = next else {
             return Ok(None);
         };
-        let decided = self.decided_for_all(&*self.store.load(&task)?);
+        let decided = self.decided_for_all(&self.store.load(&task)?);
         Ok(Some(NextPiece { task, row, decided }))
     }
 
