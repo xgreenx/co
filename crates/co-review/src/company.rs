@@ -561,8 +561,8 @@ impl Company<'_> {
     /// alone, named by its id or, where rows share it, by more of its label's first words, with or without the marks a
     /// label carries: the cell then says that it took the row, under the name the task knows it by, and it holds the
     /// row's review position on the task in the repos the row works in. The first take wins. Refused for a row that waits,
-    /// with what it waits for. Refused too for a free row that does not fit what it has in work ([`InWork::fits`]). Small free rows
-    /// of the task join it, as many as fit.
+    /// with what it waits for, and for a free one that does not fit what the member has in work ([`InWork::fits`]). Small
+    /// free rows of the task join it, as many as fit.
     pub fn take(&mut self, task_id: &TaskId, named: &str) -> Result<Took, CompanyError> {
         let roster = self.staff()?;
         let (member, limits) = (self.standing(&roster)?, self.build.limits()?);
