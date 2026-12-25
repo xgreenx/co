@@ -9,6 +9,7 @@ mod by_id;
 mod copy;
 mod directory;
 mod guard;
+mod hooks;
 mod index;
 mod journal;
 mod log;

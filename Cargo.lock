@@ -486,6 +486,7 @@ dependencies = [
  "co-core",
  "co-fixtures",
  "co-shlex",
+ "co-store",
  "indexmap",
  "jiff",
  "nix",

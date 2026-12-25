@@ -6,13 +6,13 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use co_core::hooks::{HookFolder, Laying, Outside};
+use crate::hooks::{HookFolder, Laying, Outside};
 use co_core::{IfThere as _, RunError};
 use thiserror::Error;
 
 use super::{BRANCH, ReadStore, StoreError};
 
-/// The hook's second line, which begins with [`co_core::hooks::MARK`].
+/// The hook's second line, which begins with [`crate::hooks::MARK`].
 const OURS: &str = "# Laid by co: the task store's branch takes co's own commits alone.";
 /// The hook's file in the repository's hooks.
 const HOOK: &str = "reference-transaction";

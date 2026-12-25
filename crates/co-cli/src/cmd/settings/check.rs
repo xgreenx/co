@@ -9,10 +9,10 @@ use std::sync::LazyLock;
 use clap::CommandFactory as _;
 use co_command::laid::{Installed, InstalledUnlike, Laid, Places, Unlike};
 use co_core::company::Settings;
-use co_core::hooks::HookFolder;
 use co_core::{Build, Config, Env, IfThere as _, Refusal, pattern};
 use co_ledger::Guide;
 use co_roles::roles::Templates;
+use co_store::hooks::HookFolder;
 use co_web::{WebPage, sample};
 use regex::Regex;
 

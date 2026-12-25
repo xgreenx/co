@@ -9,9 +9,9 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::str::FromStr;
 
+use co_core::IfThere as _;
 use co_core::company::{Settings, SettingsError};
-use co_core::hooks::{Hook, HookFolder, Laying};
-use co_core::{IfThere as _, Replace as _};
+use co_store::hooks::{Hook, HookFolder, Laying, ReplaceAs as _};
 use thiserror::Error;
 
 use crate::git::PublicClones;
