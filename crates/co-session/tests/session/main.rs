@@ -10,5 +10,6 @@ mod refused;
 mod seen;
 mod session;
 mod stood;
+mod tools;
 mod transcript;
 mod unparsed;

@@ -224,6 +224,7 @@ impl Case {
         let what = What {
             owner: "dry-peer".to_owned(),
             task: Some(TASK.parse().unwrap()),
+            row: None,
             repo: None,
             clone: PathBuf::from("/work/menu"),
             folder: PathBuf::new(),

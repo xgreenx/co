@@ -353,6 +353,7 @@ impl Reader {
             | Body::MergesWithoutOwner(_)
             | Body::Released(_)
             | Body::KeptBack(_)
+            | Body::Needed(_)
             | Body::Chatted(_)
             | Body::Told(_)
             | Body::Joined(_)

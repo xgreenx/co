@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt as _;
 
 use co_cli::cmd::hook::repaired::Repaired;
 use co_cli::cmd::hook::write::{CRASHED, LINE};
-use co_core::{Clock, Home};
+use co_core::{Clock, Home, Taken};
 use co_fixtures::tasks::{TaskFolder, assigned, session};
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -368,5 +368,46 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
     desk.session = "local_developer";
     fs::write(&lanes, "programs = 1\n")?;
     assert_eq!(desk.answer("cargo test")?, None, "a list that does not read");
+    Ok(())
+}
+
+/// Breaks: label for a member whose row has ended, or by the row it took first; leave the label unsaid; label
+/// where the settings name no labels.
+#[test]
+fn a_container_gets_the_label_of_the_task_whose_row_its_member_took_last() -> Outcome {
+    let labels = "[container]\ntest_of = \"shop.test-of\"\nkeep = \"shop.keep\"\n";
+    let desk = Desk::open(&format!("{ON}{labels}"))?;
+    let started = "docker run -d postgres:18";
+    assert_eq!(desk.answer(started)?, None, "no row");
+    let takes = |title: &str, state: &str| -> Result<String, Box<dyn Error>> {
+        let task = desk.tasks.create(title, &session("local_manager")).id;
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            row: "Shelf".to_owned(),
+            repos: Vec::new(),
+        };
+        desk.tasks
+            .append(&task, &session("local_developer"), taken.into(), None)?;
+        let row = format!("| Shelf | dry-developer (took; was free (developer)) | {state} |");
+        let plan = format!("| task | owner | state |\n|---|---|---|\n{row}\n");
+        fs::write(desk.tasks.root().join(&task).join("plan.md"), plan)?;
+        Ok(task)
+    };
+    takes("The menu", "open")?;
+    let last = takes("The shop", "open")?;
+    takes("The page", "done")?;
+
+    let answer = desk.answer(started)?.ok_or("no answer")?;
+
+    let label = format!("--label shop.test-of={last}");
+    let given = answer.updated_input.ok_or("no change")?;
+    assert_eq!(given.command, format!("docker run {label} -d postgres:18"));
+    let told = answer.additional_context.ok_or("nothing said")?;
+    assert!(told.contains(&label) && told.contains("shop.keep"), "{told}");
+    assert_eq!(answer.permission_decision, None);
+    fs::write(desk.build.path().join("shell.toml"), ON)?;
+    assert_eq!(desk.answer(started)?, None, "no labels in the settings");
     Ok(())
 }

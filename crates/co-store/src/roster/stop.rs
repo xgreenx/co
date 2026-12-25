@@ -26,6 +26,16 @@ impl EndedHold {
     pub fn holds(&self, task: &str, row: &str) -> bool {
         !self.except.contains(&format!("{task}/{row}"))
     }
+
+    /// Whether it held every row of `task` while it stood.
+    pub fn holds_all(&self, task: &str) -> bool {
+        !self.except.iter().any(|row| of(row, task))
+    }
+}
+
+/// Whether `row`, such as `T-0001/Row`, is one of `task`.
+fn of(row: &str, task: &str) -> bool {
+    row.split_once('/').is_some_and(|(of, _)| of == task)
 }
 
 impl Hold {
@@ -34,10 +44,21 @@ impl Hold {
         !self.except.contains(&format!("{task}/{row}"))
     }
 
+    /// Whether it holds every row of `task`.
+    pub fn holds_all(&self, task: &str) -> bool {
+        !self.except.iter().any(|row| of(row, task))
+    }
+
     /// Whether it stops a pull request of `task` linked for `rows`: unless it names at least one row and each is
     /// excepted, so a request linked for no row waits too.
     pub fn holds_request(&self, task: &str, rows: &[String]) -> bool {
         rows.is_empty() || rows.iter().any(|row| self.holds(task, row))
+    }
+
+    /// The rows of `task` it lets go on.
+    pub fn going<'h>(&'h self, task: &'h str) -> impl Iterator<Item = &'h str> {
+        let rows = self.except.iter();
+        rows.filter_map(move |named| named.strip_prefix(task)?.strip_prefix('/'))
     }
 
     /// Whether it stops every turn: a hold that excepts no row.

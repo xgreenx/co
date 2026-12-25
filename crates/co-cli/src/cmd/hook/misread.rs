@@ -89,10 +89,12 @@ struct Heredoc {
 }
 
 /// The simple command being read.
-#[derive(Default)]
-struct Simple {
+#[derive(Debug, Default)]
+pub(crate) struct Simple {
     /// Its words so far, quotes included.
-    words: Vec<String>,
+    pub(crate) words: Vec<String>,
+    /// Where each of them ends in the line.
+    pub(crate) ends: Vec<usize>,
 }
 
 impl Simple {
@@ -116,6 +118,19 @@ struct Reader<'l> {
     at: usize,
     heredocs: Vec<Heredoc>,
     repairs: Vec<Repair>,
+    /// The simple commands read to their end, a substitution's before the one that holds it.
+    commands: Vec<Simple>,
+}
+
+impl Simple {
+    /// The simple commands of `line`, those of its substitutions too; none where it does not read to its end.
+    pub(crate) fn all(line: &str) -> Vec<Simple> {
+        let mut reader = Reader::new(line);
+        if reader.code(None).is_none() || !reader.heredocs.is_empty() {
+            return Vec::new();
+        }
+        reader.commands
+    }
 }
 
 impl<'l> Reader<'l> {
@@ -125,6 +140,7 @@ impl<'l> Reader<'l> {
             at: 0,
             heredocs: Vec::new(),
             repairs: Vec::new(),
+            commands: Vec::new(),
         }
     }
 
@@ -159,26 +175,28 @@ impl<'l> Reader<'l> {
         let mut simple = Simple::default();
         loop {
             let Some(c) = self.peek() else {
+                self.commands.push(simple);
                 return close.is_none().then_some(());
             };
             if Some(c) == close {
                 self.skip(c);
+                self.commands.push(simple);
                 return Some(());
             }
             match c {
                 '\n' => {
                     self.at += 1;
                     self.bodies()?;
-                    simple = Simple::default();
+                    self.commands.push(mem::take(&mut simple));
                 }
                 '(' => {
                     self.nested()?;
-                    simple = Simple::default();
+                    self.commands.push(mem::take(&mut simple));
                 }
                 '&' if self.rest().starts_with("&>") => self.at += 2,
                 _ if ENDS.contains(c) => {
                     self.at += 1;
-                    simple = Simple::default();
+                    self.commands.push(mem::take(&mut simple));
                 }
                 _ if c.is_whitespace() => self.skip(c),
                 '#' => self.at += self.rest().find('\n').unwrap_or(self.rest().len()),
@@ -198,6 +216,7 @@ impl<'l> Reader<'l> {
                         return None;
                     }
                     simple.words.push(word.to_owned());
+                    simple.ends.push(self.at);
                 }
             }
         }

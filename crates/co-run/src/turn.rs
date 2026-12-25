@@ -16,7 +16,7 @@ use rustix::process::{Signal, getpgrp, kill_process_group};
 use signal_hook::consts::SIGTERM;
 use signal_hook::iterator::Signals;
 
-use crate::entry::{End, Entry};
+use crate::entry::{End, Entry, Out};
 use crate::lanes::{Lane, Places};
 use crate::runs::{GRACE, Over, Runs, RunsError, Standing};
 use crate::tree::Files;
@@ -39,6 +39,8 @@ pub trait Stop {
     fn holds(&self) -> bool;
     /// Waits until it may have been lifted.
     fn lifted(&self) -> Result<(), Refusal>;
+    /// Who takes the run out at its turn, and why: a stop that holds the run's row but not every turn.
+    fn takes_out(&self) -> Option<Out>;
 }
 
 /// Hears of the changes in a folder.
@@ -176,6 +178,10 @@ impl Turn {
                 && !stop.holds()
                 && self.runs.taken_out(self.entry.id)?.is_none()
             {
+                if let Some(out) = stop.takes_out() {
+                    self.runs.put_out(self.entry.id, &out)?;
+                    return Ok(false);
+                }
                 self.build = Some(self.runs.build(self.entry.id)?);
                 self.entry.started = Some(clock.now().into());
                 self.entry.place = Some(place);

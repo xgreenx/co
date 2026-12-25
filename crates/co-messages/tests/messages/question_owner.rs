@@ -590,7 +590,8 @@ fn a_choice_replaces_only_a_decision_in_force_that_reaches_no_further_than_its_q
 
 /// Breaks: ask a question of a whole task that has open rows, from a member or on the owner's list; refuse it without
 /// the rows it can be asked of, or for a row that is closed; or refuse one of a task without rows. Or let an edit put an item on
-/// a whole task, or on a row its question is not about; or leave the row out of what it holds up.
+/// a whole task, or on a row its question is not about; or leave the row out of what it holds up. Or
+/// refuse the program one of the whole task.
 #[test]
 fn a_question_belongs_to_a_row_of_a_task_that_has_some() {
     let office = Office::new();
@@ -670,6 +671,26 @@ fn a_question_belongs_to_a_row_of_a_task_that_has_some() {
         .kitchen
         .act(LEAD, before, answer("Yes."))
         .expect("asked before the rows were there");
+
+    let program = Asking {
+        about: whole.parse().expect("the task"),
+        owner: Some(Box::new(beside())),
+        ..office.kitchen.question()
+    };
+    let asked = office
+        .kitchen
+        .questioning
+        .for_the_program(program)
+        .expect("the program asks of all of it");
+    let item = office
+        .items()
+        .into_iter()
+        .find(|item| Some(item.n) == asked.item)
+        .expect("its item");
+    assert_eq!(
+        (item.question, item.what),
+        (Some(asked.id), office.kitchen.question().what)
+    );
 }
 
 /// Breaks: take the answer from the lead or from the manager; or refuse the choice that ends nothing.

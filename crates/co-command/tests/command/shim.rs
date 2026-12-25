@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use co_command::shim::{Expanded, GhAlias, GhCall, Shim, ShimEnv, ShimError};
+use co_command::shim::{Expanded, GhAlias, GhCall, OpeningKind, Shim, ShimEnv, ShimError};
 use co_core::{Acts, Env};
 use co_fixtures::Program;
 
@@ -42,7 +42,7 @@ impl Judge {
     fn new() -> Judge {
         let dir = tempfile::tempdir().expect("a folder");
         let gh = dir.path().join("gh");
-        let aliases = r"mm: pr merge\nm: mm\nsh: '!gh pr merge 9'\nv: pr view\nself: self\npr zz: pr view\npr lock: pr view\nrepo autolink zz: pr view\nfirst: pr \$1\n";
+        let aliases = r"mm: pr merge\nm: mm\nsh: '!gh pr merge 9'\nv: pr view\nself: self\npr zz: pr view\npr lock: pr view\nrepo autolink zz: pr view\nfirst: pr \$1\nopen: pr ready\n";
         gh.script(&format!(
             "#!/bin/sh\n[ -z \"$GH_CONFIG_DIR$XDG_CONFIG_HOME\" ] || exit 0\n[ \"$1 $2\" = 'alias list' ] && printf \"{aliases}\"\n"
         ))
@@ -202,6 +202,64 @@ fn a_members_gh_write_runs_with_the_apps_token_alone() {
     let mut owner = expected;
     owner.0.remove(&OsString::from("GH_TOKEN"));
     assert_eq!(given.for_gh(None), owner, "the owner's login: no token at all");
+}
+
+/// Breaks: take a flag's value for `--draft`; leave a draft, a dry run or a pull request made a draft again out; or read
+/// no alias.
+#[test]
+fn a_call_opens_a_pull_request_to_its_reviewers() {
+    let judge = Judge::new();
+    let env = Env::of(&[]);
+    let (gh, cwd) = (judge.gh.display().to_string(), judge.cwd());
+    let shim = Shim {
+        real: &gh,
+        env: &env,
+        cwd: &cwd,
+        public: None,
+        acts: &Acts::read(Path::new("no folder"), true),
+    };
+    let kind = |line: &str| {
+        let args: Vec<&str> = line.split(' ').chain(["-R", "Acme/shop"]).collect();
+        let opening = shim.opening(&words(&args)).expect("a call");
+        opening.map(|opening| {
+            assert_eq!(opening.repo, "acme/shop", "{line}");
+            opening.kind
+        })
+    };
+    for line in [
+        "pr create --title x",
+        "pr new -t x -b y",
+        "pr create --title --draft",
+        "pr create -t -d",
+        "pr create -tbad -b d",
+        "pr create --draft=false",
+    ] {
+        assert_eq!(kind(line), Some(OpeningKind::Created), "{line}");
+    }
+    let link = "https://github.com/acme/shop/pull/9";
+    for (line, named) in [
+        ("pr ready".to_owned(), None),
+        ("pr ready 9".to_owned(), Some("9")),
+        (format!("pr ready {link}"), Some(link)),
+        ("open 9".to_owned(), Some("9")),
+    ] {
+        let named = named.map(str::to_owned);
+        assert_eq!(kind(&line), Some(OpeningKind::Ready(named)), "{line}");
+    }
+    for line in [
+        "pr create --draft --title x",
+        "pr create -d",
+        "pr create -fd -t x",
+        "pr create --draft=true",
+        "pr create --dry-run",
+        "pr create -w",
+        "pr create --help",
+        "pr ready 9 --undo",
+        "pr edit 9 --title x",
+        "issue create --title x",
+    ] {
+        assert_eq!(kind(line), None, "{line}");
+    }
 }
 
 /// Judge.test_gh_aliases_are_expanded_and_extensions_refused: a gh command, alias or extension as gh expands it, with
