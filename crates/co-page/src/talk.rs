@@ -334,7 +334,6 @@ impl<S> TaskTalk<S> {
 
     /// The questions of `task` to the owner that are open.
     pub(crate) fn questions<'p>(&self, task: &TaskId) -> Vec<(Place, Piece<'p>)> {
-        let now = self.clock.now();
         self.room.read(|mailroom| {
             let open = mailroom.questions().open();
             let asked = open
@@ -342,9 +341,7 @@ impl<S> TaskTalk<S> {
                 .filter_map(|open| {
                     let item = mailroom.awaited_item(open.item?)?;
                     let place = Place::logged(open.since, Number::Item(item.n));
-                    let waits = mailroom.item(item).waits(now);
-                    let item = Box::new(item.clone());
-                    Some((place, Piece::Question { item, waits }))
+                    Some((place, Piece::Question(Box::new(item.clone()))))
                 });
             asked.collect()
         })
@@ -372,7 +369,7 @@ impl<S> TaskTalk<S> {
             Piece::Saying { saying, recorded } => (saying.said.moment(), judge.saying(saying, recorded)),
             Piece::Decided { first, recorded } => (first.said.moment(), judge.decided(first, recorded)),
             Piece::Answer { message, .. } => (Some(message.at), judge.mail(piece)),
-            Piece::Note { .. } | Piece::Question { .. } | Piece::Merged(_) => (Some(place.at()), judge.mail(piece)),
+            Piece::Note { .. } | Piece::Question(_) | Piece::Merged(_) => (Some(place.at()), judge.mail(piece)),
         };
         Ok(what.map(|what| Entry {
             day: place.day(),
@@ -472,7 +469,7 @@ impl Judge<'_> {
         match piece {
             Piece::Answer { to, message } => self.answer(to, message),
             Piece::Note { by, told } => self.note(by, told),
-            Piece::Question { item, .. } => self.question(item),
+            Piece::Question(item) => self.question(item),
             Piece::Merged(prs) => Some(What::Merged { prs: prs.clone() }),
             Piece::Word { .. } | Piece::Saying { .. } | Piece::Decided { .. } => None,
         }

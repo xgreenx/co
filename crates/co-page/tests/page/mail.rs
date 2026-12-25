@@ -8,7 +8,6 @@ use co_core::attached::{Attached, FileKind, FileName, Sum};
 use co_core::daemon::Serves as _;
 use co_core::{TaskId, Told};
 use co_fixtures::clock::Hands;
-use co_messages::messages::record::{AwaitedLater, Record};
 use co_messages::messages::room::Part;
 use co_messages::msg::press::routes::KeepsSeen as _;
 use co_messages::word::Word;
@@ -49,10 +48,7 @@ impl Desk {
 
     fn mail(&self) -> Vec<TaskMail> {
         let route = Unread {
-            talk: Arc::new(TaskTalk {
-                clock: Arc::new(self.clock.clone()),
-                ..self.said.route()
-            }),
+            talk: Arc::new(self.said.route()),
             seen: Arc::clone(&self.seen),
         };
         let Mail { tasks } = route.serve(()).expect("the mail");
@@ -80,9 +76,9 @@ impl Desk {
     }
 }
 
-fn unread(unread: usize, asks: bool) -> Vec<TaskMail> {
+fn unread(unread: usize) -> Vec<TaskMail> {
     let task: TaskId = task("T-0001");
-    vec![TaskMail { task, unread, asks }]
+    vec![TaskMail { task, unread }]
 }
 
 /// Breaks: count the owner's own word, or forget a mark when the daemon starts anew.
@@ -90,7 +86,7 @@ fn unread(unread: usize, asks: bool) -> Vec<TaskMail> {
 fn an_answer_is_unread_until_the_owner_was_shown_it() {
     let mut desk = Desk::open("2026-01-01T00:00:00Z");
     desk.answered(1, "It is.");
-    assert_eq!(desk.mail(), unread(1, false));
+    assert_eq!(desk.mail(), unread(1));
 
     let first = desk.newest();
     desk.reads(&first);
@@ -104,7 +100,7 @@ fn an_answer_is_unread_until_the_owner_was_shown_it() {
     assert_eq!(desk.mail(), []);
 
     desk.answered(2, "Still.");
-    assert_eq!(desk.mail(), unread(1, false));
+    assert_eq!(desk.mail(), unread(1));
     let last = desk.newest();
     desk.reads(&last);
     desk.reads(&first);
@@ -122,27 +118,17 @@ fn what_was_said_before_the_file_began_is_read() {
     assert_eq!(desk.mail(), []);
 }
 
-/// Breaks: let a question go once it is read, leave it out of the talk, or say that it waits while it is put off.
+/// Breaks: let a question go once it is read, or leave it out of the talk.
 #[test]
-fn a_question_waits_until_it_ends_read_or_not() {
+fn a_question_is_unread_once_and_stays_in_the_talk() {
     let desk = Desk::open("2026-01-01T00:00:00Z");
     desk.said.asks(question());
-    assert_eq!(desk.mail(), unread(1, true));
+    assert_eq!(desk.mail(), unread(1));
     let entry = desk.newest();
     assert!(matches!(&entry.what, What::Question { n: 1, .. }), "{entry:?}");
     desk.reads(&entry);
-    assert_eq!(desk.mail(), unread(0, true));
-    let later = AwaitedLater {
-        n: 1,
-        at: "2027-02-01T00:00:00+00:00".parse().expect("a moment"),
-        until: Some("2027-02-02T00:00:00+00:00".parse().expect("a moment")),
-        word: "W-0001".parse().expect("a word's number"),
-    };
-    let put_off = desk.said.mail.room.add(vec![Record::AwaitedLater(later)]);
-    put_off.expect("put off");
     assert_eq!(desk.mail(), []);
-    desk.clock.set("2027-02-02T00:00:00Z".parse().expect("a moment"));
-    assert_eq!(desk.mail(), unread(0, true));
+    assert_eq!(desk.newest(), entry, "it stays until it ends");
 }
 
 /// Breaks: leave a note out of the talk or the count, name its writer by the session, or lose its file.
@@ -160,7 +146,7 @@ fn a_members_note_stands_in_the_talk_and_is_unread() {
         files: vec![picture.clone()],
     };
     desk.said.page.log("T-0001", 60, "local_dev", told.into());
-    assert_eq!(desk.mail(), unread(1, false));
+    assert_eq!(desk.mail(), unread(1));
     let entry = desk.newest();
     let What::Note { by, text, files } = &entry.what else {
         panic!("{entry:?}")
@@ -181,7 +167,7 @@ fn what_merged_on_one_day_is_one_line() {
     assert_eq!(desk.mail(), []);
     desk.said.page.merges("T-0001", 120, &pull(1));
     desk.said.page.merges("T-0001", 180, &pull(2));
-    assert_eq!(desk.mail(), unread(1, false));
+    assert_eq!(desk.mail(), unread(1));
     let entry = desk.newest();
     let What::Merged { prs } = &entry.what else {
         panic!("{entry:?}")
@@ -202,7 +188,7 @@ fn a_mark_stands_at_a_moment_that_has_passed() {
     for place in ["2027-03-01T00:00:00/M-0001", "9999-12-31T23:59:59/M-0001", "tomorrow"] {
         desk.seen.seen(&task("T-0001"), place).expect_err("no mark");
     }
-    assert_eq!(desk.mail(), unread(1, false));
+    assert_eq!(desk.mail(), unread(1));
 }
 
 /// Break: refuse the whole file for a line that was cut short as the daemon stopped, or for one of a kind that a later

@@ -37,11 +37,7 @@ pub(crate) enum Piece<'p> {
     /// A note of a member that works on the task.
     Note { by: String, told: Told },
     /// A question of the task that waits on the owner, as the item of their list.
-    Question {
-        item: Box<Awaited>,
-        /// Whether it waits now; one that the owner put off does not until its time has come.
-        waits: bool,
-    },
+    Question(Box<Awaited>),
     /// The pull requests of the task that merged on one day, those the page may name.
     Merged(Vec<PullRequestRef>),
 }
@@ -55,7 +51,7 @@ impl<'p> Piece<'p> {
             | Piece::Decided { .. }
             | Piece::Answer { .. }
             | Piece::Note { .. }
-            | Piece::Question { .. }
+            | Piece::Question(_)
             | Piece::Merged(_) => None,
         }
     }
@@ -65,7 +61,7 @@ impl<'p> Piece<'p> {
             Piece::Word { recorded, .. } | Piece::Saying { recorded, .. } | Piece::Decided { recorded, .. } => {
                 Some(recorded)
             }
-            Piece::Answer { .. } | Piece::Note { .. } | Piece::Question { .. } | Piece::Merged(_) => None,
+            Piece::Answer { .. } | Piece::Note { .. } | Piece::Question(_) | Piece::Merged(_) => None,
         }
     }
 
