@@ -1,14 +1,18 @@
-//! The files a member sends with an answer to the owner: taken from the member's own work folder alone, and stored
-//! before the answer names them.
+//! The files a member sends the owner with an answer or a note: taken from the member's own work folder alone, and
+//! stored before the text names them.
 
 use std::io::{self, Read as _};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
 use co_core::Refusal;
-use co_messages::files::{Attached, Files, LARGEST};
+use co_core::daemon::{Daemon, ask};
+use co_messages::files::{Attached, Files, LARGEST, MOST};
+use co_messages::word::AnswerRoomRoute;
 use co_sys::{Bytes, OpenedFile as _, PlainFile as _};
 use rustix::io::Errno;
+
+use super::ANSWER;
 
 /// Where a member's files come from and where they go.
 pub struct Outbox {
@@ -19,6 +23,20 @@ pub struct Outbox {
 }
 
 impl Outbox {
+    /// Stores the files at `paths`, each once the daemon says that one more has room.
+    pub fn store_all(&self, paths: &[PathBuf], daemon: &dyn Daemon) -> Result<Vec<Attached>, Refusal> {
+        if paths.len() > MOST {
+            return Err(Refusal::new(format!("at most {MOST} files go with one text")));
+        }
+        let store = |path: &PathBuf| match ask::<AnswerRoomRoute>(daemon, &(), ANSWER)? {
+            true => self.store(path),
+            false => Err(Refusal::new(
+                "no room for a file now: files that no text names go after a day, or the disk is full",
+            )),
+        };
+        paths.iter().map(store).collect()
+    }
+
     /// Stores the file at `path`. What is checked is the file as opened: a path may lead elsewhere a moment later.
     /// Refused outside the member's folder, below a name that begins with a dot, where credentials lie, and for a file
     /// with a second name, which may be one of those.

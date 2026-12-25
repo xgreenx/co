@@ -373,6 +373,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             unnamed: None,
             read: None,
             decision: None,
+            reverts: None,
         };
         leaves.extend(self.judged(github, mains, &request, &state)?.0);
         Ok(Found::short(None, leaves))
@@ -403,6 +404,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             unnamed: line.unnamed.clone(),
             read: None,
             decision: None,
+            reverts: None,
         }
     }
 

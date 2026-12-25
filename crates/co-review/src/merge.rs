@@ -13,8 +13,8 @@ use co_core::{
     Refusal, RowIdError, Ruling, Sha,
 };
 use co_github::{
-    Act, Acting, AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Note, RequiredChecks,
-    RollupState, Seen,
+    Act, ActError, Acting, AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Note,
+    RequiredChecks, RollupState, Seen,
 };
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -94,6 +94,8 @@ pub struct MergeRequest {
     pub read: Option<Reading>,
     /// The decision that records the owner's yes to it, where the merge is the owner's.
     pub decision: Option<DecisionId>,
+    /// The merged request that it takes back, by that yes.
+    pub reverts: Option<PullRequestRef>,
 }
 
 impl MergeRequest {
@@ -283,7 +285,7 @@ impl Mergeable<'_> {
         by: &Merging<'_, G, A>,
         stopped: impl FnOnce(MergeMethod, Option<&Yes>) -> Result<Option<Yes>, Refusal>,
     ) -> Result<Merged, Refusal> {
-        let MergeRequest { pr, sha, .. } = self.request;
+        let MergeRequest { pr, sha, reverts, .. } = self.request;
         let act = Act::Merge {
             pr: pr.clone(),
             head: sha.clone(),
@@ -292,8 +294,12 @@ impl Mergeable<'_> {
             approves: false,
         };
         let doer = by.acts.of_member(act.kind(), act.repo());
-        let before = by.acting.before(&act, doer, false);
-        let before = before.map_err(|why| Refusal::new(format!("{pr} is not merged: {why}.")))?;
+        let refused = |why: ActError| Refusal::new(format!("{pr} is not merged: {why}."));
+        if let Some(undone) = reverts {
+            by.acting.takes_back(&act, undone).map_err(refused)?;
+        }
+        // The owner's word for a revert passes what their press does.
+        let before = by.acting.before(&act, doer, reverts.is_some()).map_err(refused)?;
         if before.draft {
             return Err(Refusal::new(Stop::draft(pr).why));
         }
@@ -541,7 +547,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         yes: Option<&Yes>,
     ) -> Result<Option<Yes>, CompanyError> {
         self.may_merge(&request.pr)?;
-        let yes = yes.map(|yes| self.yes_to(yes.decision, &yes.pr)).transpose()?;
+        let yes = yes
+            .map(|yes| self.yes_to(yes.decision, &yes.pr, request.reverts.as_ref()))
+            .transpose()?;
         let since = self.unstopped_since(github, request)?;
         Ok(yes.or(since))
     }
@@ -663,6 +671,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .iter()
             .all(|stop| stop.kind.owners().is_some() || !stop.kind.stands())
         {
+            if let Some(undone) = &request.reverts {
+                let why = format!(
+                    "Only {OWNER}'s word has {} take back {undone} past a required check.",
+                    request.pr
+                );
+                yeses.push(self.yes_over(request, &request.pr, &why)?);
+            }
             for stop in &stops {
                 if let Some(part) = stop.kind.owners() {
                     yeses.push(self.yes_over(request, part, &stop.why)?);
@@ -745,7 +760,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if let Some(blocked) = Blocked::of(Some(merge)).filter(|blocked| *blocked != Blocked::CiRed) {
             let why = format!("{pr} does not merge: {blocked}.");
             match blocked {
-                Blocked::Draft if ci.draft => {}                                           // told above
+                Blocked::Draft if ci.draft => {} // told above
+                // Read below.
+                Blocked::RequiredCheck
+                    if request.reverts.is_some() && ci.required_checks() != RequiredChecks::Passed => {}
                 Blocked::ChangesRequested if !vetoers.is_empty() => veto = StopKind::Rule, // told below, by name
                 Blocked::NeedsApproval => stops.push(Stop::new(StopKind::Approval, why)),
                 Blocked::Draft => stops.push(Stop::new(StopKind::Draft, why)),
@@ -866,7 +884,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let listing = self.store.as_ref().tasks()?;
         self.member(self.linking(&listing, &request.pr)?, &[MANAGER])?;
-        self.yes_to(id, pr)
+        self.yes_to(id, pr, request.reverts.as_ref())
     }
 
     /// The task of `listing` that links `pr`; refused where none does.

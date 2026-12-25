@@ -41,6 +41,7 @@ pub mod cmd {
     pub mod slack;
     pub mod staff;
     pub mod task;
+    pub mod tell;
     pub mod timeout;
     pub mod update;
     pub mod usage;
@@ -74,8 +75,8 @@ use cmd::{
     docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs,
     memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs,
     roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs,
-    slack::SlackArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
-    usage::UsageArgs, watch::WatchArgs, word::WordCommand,
+    slack::SlackArgs, staff::StaffArgs, task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs,
+    update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -815,6 +816,8 @@ pub enum Area {
     Wait(WaitCommand),
     /// Ask a question of a task: it goes to whom your role escalates to, and the task stays open until it is answered.
     Ask(AskArgs),
+    /// Tell the owner what happened in a task you work on: a note in its talk on their page.
+    Tell(TellArgs),
     /// Answer a question that is with you, pass it on, or take back your own.
     Answer(AnswerArgs),
     /// The owner's words from the page, looked up by their number.
@@ -888,6 +891,7 @@ impl Command for Area {
             Area::Msg(args) => args.queue(),
             Area::Wait(args) => args.queue(),
             Area::Ask(args) => args.queue(),
+            Area::Tell(args) => args.queue(),
             Area::Answer(args) => args.queue(),
             Area::Word(args) => args.queue(),
             Area::Slack(args) => args.queue(),
@@ -930,6 +934,7 @@ impl Command for Area {
             Area::Msg(args) => checked.hand(ctx, args),
             Area::Wait(args) => checked.hand(ctx, args),
             Area::Ask(args) => checked.hand(ctx, args),
+            Area::Tell(args) => checked.hand(ctx, args),
             Area::Answer(args) => checked.hand(ctx, args),
             Area::Word(args) => checked.hand(ctx, args),
             Area::Slack(args) => checked.hand(ctx, args),
