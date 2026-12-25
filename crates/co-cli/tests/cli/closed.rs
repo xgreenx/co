@@ -1020,6 +1020,50 @@ fn a_rule_with_a_star_holds_for_searches_and_copies_too() -> Outcome {
     Ok(())
 }
 
+/// Breaks: stop each search from above a folder that a rule closes under any path; or let one pass by its first
+/// `--include`, by an ending that is on no list, or below a folder that a rule names outright.
+#[test]
+fn a_search_kept_to_notes_and_code_goes_past_a_folder_closed_by_name() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)","Read(~/work/vault/**)"]}}"#)?;
+    let home = desk.home.path();
+    for folder in ["work/tool/.box", "work/vault"] {
+        fs::create_dir_all(home.join(folder))?;
+    }
+    for line in [
+        "grep -r --include='*.md' key ~/work/tool",
+        "grep -rn --include='*.md' --include '*.rs' key ~/work/tool",
+        "cd ~/work/tool && grep -rl key --include=*.py .",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    for line in [
+        "grep -r key ~/work/tool",
+        "grep -r --include='*.md' --include='*.json' key ~/work/tool",
+        "grep -r --include='*.md' --incl='*.json' key ~/work/tool",
+        "grep -r --include='*.md*' key ~/work/tool",
+        "grep -r --include='*.toml' key ~/work/tool",
+        "grep -r --include='*.md' key ~/work/tool; grep -r key ~/work/tool",
+        "grep -r --include='*.md' key ~/work/tool/.box",
+        "grep -r --include='*.md' key ~/work",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    Ok(())
+}
+
+/// Break: ask the disk for each folder that a wildcard stands for, and a line takes minutes where there are many.
+#[test]
+fn a_wildcard_over_more_folders_than_a_line_may_ask_for_is_judged_by_its_letters() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.seal)"]}}"#)?;
+    for folder in 0..4_100 {
+        fs::create_dir_all(desk.home.path().join(format!("work/{folder}")))?;
+    }
+    assert!(desk.refuses("cat ~/work/*/.s*")?);
+    assert!(!desk.refuses("cat ~/work/*/a*")?);
+    assert!(!desk.refuses("cat ~/work/1*1/.s*")?, "few folders are asked for");
+    Ok(())
+}
+
 /// Break: judge a line while the switch is off.
 #[test]
 fn nothing_is_refused_while_the_switch_is_off() -> Outcome {

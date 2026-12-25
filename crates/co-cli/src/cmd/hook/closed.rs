@@ -2,7 +2,7 @@
 //!
 //! It judges a line as it is written. A path that no program may reach is closed in the system.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
@@ -110,6 +110,8 @@ const SETTERS: [&str; 2] = ["env", "sudo"];
 const NAMERS: [&str; 5] = ["echo", "find", "ls", "printf", "readlink"];
 /// The options that keep a search to files of some names.
 const KEEPERS: [&str; 3] = ["--glob", "--include", "-g"];
+/// The endings of notes and code. A `grep` that its `--include` keeps to these reads no other file of a folder.
+const NOTES_AND_CODE: [&str; 7] = ["md", "rs", "py", "ts", "js", "sql", "sh"];
 /// Stands for a `/` in a path that a `*` goes across.
 const ACROSS: &str = "\u{1}";
 /// The options that name the folder a program works in.
@@ -163,12 +165,44 @@ struct Rule {
     paths: Globs,
     /// The path in the settings' own letters, up to `/**`.
     path: PathBuf,
+    /// The parts of `path`, in small letters.
+    parts: Vec<Part>,
     /// What each of the paths starts with, up to the first wildcard: most words fail here, before the slow match.
     stem: String,
     /// Whether `stem` is the closed file or folder itself, with no wildcard in it.
     whole: bool,
     /// Whether it closes a folder with all that is in it.
     folder: bool,
+}
+
+/// One part of a rule's path.
+enum Part {
+    /// A `**`: folders at any depth.
+    Deep,
+    /// A name with no wildcard.
+    Name(String),
+    /// A name with one.
+    Wild(Globs),
+}
+
+impl Part {
+    fn of(part: &str) -> Result<Part, <Globs as TryFrom<Vec<String>>>::Error> {
+        let part = part.to_lowercase();
+        Ok(match (is_deep(&part), part.contains(WILDCARDS)) {
+            (true, _) => Part::Deep,
+            (false, true) => Part::Wild(Globs::try_from(vec![part])?),
+            (false, false) => Part::Name(part),
+        })
+    }
+
+    /// Whether it stands for the one name `name`.
+    fn holds(&self, name: &str) -> bool {
+        match self {
+            Part::Deep => false,
+            Part::Name(own) => own == name,
+            Part::Wild(own) => own.holds(name),
+        }
+    }
 }
 
 /// A search in a line: its program, and for `find` the options before its folders, and those.
@@ -342,15 +376,20 @@ impl Rule {
         let folder = path.strip_suffix("/**").map(str::to_owned);
         let is_folder = folder.is_some();
         let paths = folder.into_iter().chain([path]).collect::<Vec<_>>();
-        let paths = Globs::try_from(paths).map_err(|why| RuleError {
+        let unread = |why| RuleError {
             spelled: spelled.clone(),
             why,
-        })?;
+        };
+        let paths = Globs::try_from(paths).map_err(unread)?;
+        let own_path = own.to_string_lossy();
+        let parts = own_path.split('/').filter(|part| !part.is_empty()).map(Part::of);
+        let parts = parts.collect::<Result<_, _>>().map_err(unread)?;
         Ok(Some(Rule {
             spelled,
             reads,
             paths,
             path: own,
+            parts,
             stem,
             whole,
             folder: is_folder,
@@ -381,7 +420,14 @@ impl Rule {
             let below = self.below(&small).filter(|below| !below.is_empty());
             return below.map(|below| self.spelled_out(below)).into_iter().collect();
         }
-        let folders = disk.filled(folder);
+        let Some(folders) = disk.filled(folder) else {
+            let may_lie_below = self.meets(&format!("{}/**", folder.to_lowercase()));
+            let name = self.path.file_name().filter(|_| may_lie_below);
+            return name
+                .map(|name| name.to_string_lossy().into_owned())
+                .into_iter()
+                .collect();
+        };
         folders
             .iter()
             .filter_map(|folder| self.starred_end(folder, disk))
@@ -399,12 +445,11 @@ impl Rule {
         for part in small.split('/').filter(|part| !part.is_empty()) {
             let mut next = BTreeSet::new();
             for (mut at, deep) in met {
-                while own.get(at) == Some(&"**") {
+                while matches!(self.parts.get(at), Some(Part::Deep)) {
                     next.insert((at, true));
                     at += 1;
                 }
-                let holds = |own: &&str| Globs::try_from(vec![own.to_lowercase()]).is_ok_and(|own| own.holds(part));
-                if own.get(at).is_some_and(holds) {
+                if self.parts.get(at).is_some_and(|own| own.holds(part)) {
                     next.insert((at + 1, deep));
                 }
             }
@@ -417,8 +462,9 @@ impl Rule {
                     rest = after;
                 }
                 let near = folder.join(rest.join("/"));
-                let found = disk.filled(&near.to_string_lossy());
-                found.iter().find(|path| !disk.lacks((*path).clone()))?;
+                if let Some(found) = disk.filled(&near.to_string_lossy()) {
+                    found.iter().find(|path| !disk.lacks((*path).clone()))?;
+                }
             }
             Some(rest.join("/"))
         })
@@ -434,7 +480,10 @@ impl Rule {
             && near
             && match path.split('/').any(is_deep) {
                 true => self.meets(path),
-                false => disk.filled(spelled).iter().any(closed),
+                false => match disk.filled(spelled) {
+                    Some(paths) => paths.iter().any(closed),
+                    None => self.meets(path),
+                },
             }
     }
 
@@ -539,12 +588,16 @@ fn may_be_one(part: &str, own: &str) -> bool {
 
 /// The most names that are read for one wildcard, so that a line is judged in time.
 const MOST_NAMES: usize = 20_000;
+/// How often the disk is asked for one line at most. What it was not asked for counts as there.
+const MOST_ASKED: usize = 4_000;
 
 /// What stands on the disk, each path asked for once.
 #[derive(Default)]
 struct Disk {
     lacks: RefCell<HashMap<PathBuf, bool>>,
-    filled: RefCell<HashMap<String, Rc<[PathBuf]>>>,
+    filled: RefCell<HashMap<String, Option<Rc<[PathBuf]>>>>,
+    /// How often it was asked.
+    asked: Cell<usize>,
     /// The folders closed with all that is in them, in small letters: no name in them is read.
     shut: Vec<String>,
 }
@@ -558,25 +611,37 @@ impl Disk {
         }
     }
 
+    /// Whether it may be asked once more for this line.
+    fn answers(&self) -> bool {
+        self.asked.set(self.asked.get() + 1);
+        self.asked.get() <= MOST_ASKED
+    }
+
     /// Whether nothing stands at `path`; one that cannot be asked for counts as there.
     fn lacks(&self, path: PathBuf) -> bool {
         let mut asked = self.lacks.borrow_mut();
         *asked.entry(path).or_insert_with_key(|path| {
-            let found = fs::symlink_metadata(path);
-            found.is_err_and(|e| matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory))
+            self.answers()
+                && fs::symlink_metadata(path)
+                    .is_err_and(|e| matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory))
         })
     }
 
     /// The paths that a shell fills `path` in with, and `path` itself where it has no wildcard. A `**` stands for one
-    /// folder, as in a shell that gives it no meaning of its own.
-    fn filled(&self, path: &str) -> Rc<[PathBuf]> {
+    /// folder, as in a shell that gives it no meaning of its own. None where that takes more than one line may ask for.
+    fn filled(&self, path: &str) -> Option<Rc<[PathBuf]>> {
         if !path.contains(WILDCARDS) {
-            return Rc::from([PathBuf::from(path)]);
+            return Some(Rc::from([PathBuf::from(path)]));
         }
-        let mut asked = self.filled.borrow_mut();
-        if let Some(paths) = asked.get(path) {
-            return Rc::clone(paths);
+        if let Some(paths) = self.filled.borrow().get(path) {
+            return paths.clone();
         }
+        let paths = self.fill(path).map(Rc::from);
+        self.filled.borrow_mut().insert(path.to_owned(), paths.clone());
+        paths
+    }
+
+    fn fill(&self, path: &str) -> Option<Vec<PathBuf>> {
         let mut paths = vec![PathBuf::from("/")];
         for part in path.split('/').filter(|part| !part.is_empty()) {
             if !part.contains(WILDCARDS) {
@@ -584,29 +649,34 @@ impl Disk {
                 continue;
             }
             let Ok(globs) = Globs::try_from(vec![part.to_owned()]) else {
-                return Rc::from([]);
+                return Some(Vec::new());
             };
             let open = |folder: &&PathBuf| {
                 let folder = folder.to_string_lossy().to_lowercase();
                 !self.shut.iter().any(|shut| Path::new(&folder).starts_with(shut))
             };
-            // A folder that does not read gives the shell no names either.
-            let names = |folder: &PathBuf| fs::read_dir(folder).into_iter().flatten().flatten();
             let fits = |name: &str| (!name.starts_with('.') || part.starts_with('.')) && globs.holds(name);
-            paths = paths
-                .iter()
-                .filter(open)
-                .flat_map(names)
-                .take(MOST_NAMES)
-                .filter(|file| file.file_name().to_str().is_some_and(fits))
-                .map(|file| file.path())
-                .collect();
+            let (mut read, mut found) = (0, Vec::new());
+            for folder in paths.iter().filter(open) {
+                if !self.answers() {
+                    return None;
+                }
+                // A folder that does not read gives the shell no names either.
+                for file in fs::read_dir(folder).into_iter().flatten().flatten() {
+                    read += 1;
+                    if read > MOST_NAMES {
+                        return None;
+                    }
+                    if file.file_name().to_str().is_some_and(fits) {
+                        found.push(file.path());
+                    }
+                }
+            }
+            paths = found;
         }
         // The names after the last wildcard may stand nowhere: a shell fills in what is there alone.
         paths.retain(|path| !self.lacks(path.clone()));
-        let paths = Rc::<[PathBuf]>::from(paths);
-        asked.insert(path.to_owned(), Rc::clone(&paths));
-        paths
+        Some(paths)
     }
 }
 
@@ -909,7 +979,9 @@ impl Look<'_> {
             let path = if spelled == EVERY_FOLDER { "/" } else { start(&spelled) };
             let folder = at(self.home, &self.folder, path);
             let folder = folder.to_string_lossy();
-            let mut rules = self.closed.0.iter().filter(|rule| rule.reads);
+            let noted = is_kept_to_notes_and_code(ran);
+            // A folder that a rule names outright is closed to each search from above it.
+            let mut rules = self.closed.0.iter().filter(|rule| rule.reads && (rule.whole || !noted));
             let rule = rules.find(|rule| {
                 let ends = rule.ends(&folder, self.disk);
                 let name = rule.path.file_name().unwrap_or_default();
@@ -1633,6 +1705,29 @@ fn searched<'r>(mut args: impl Iterator<Item = &'r str> + Clone, valued: &str) -
         }
     }
     files
+}
+
+/// Whether `ran` is a `grep` that each of its `--include` keeps to [`NOTES_AND_CODE`].
+fn is_kept_to_notes_and_code(ran: &Ran) -> bool {
+    let is_grep = ran.program != "rg" && SEARCHERS.iter().any(|(name, _)| *name == ran.program);
+    let kept = |name: &str| {
+        name.strip_prefix("*.")
+            .is_some_and(|ending| NOTES_AND_CODE.contains(&ending))
+    };
+    // A long option may be cut short.
+    let mut includes = ran
+        .args
+        .iter()
+        .enumerate()
+        .filter(|(_, arg)| arg.starts_with("--in"))
+        .peekable();
+    is_grep
+        && includes.peek().is_some()
+        && includes.all(|(at, arg)| match arg.strip_prefix("--include") {
+            Some("") => ran.args.get(at + 1).is_some_and(|name| kept(name)),
+            Some(name) => name.strip_prefix('=').is_some_and(kept),
+            None => false,
+        })
 }
 
 /// The shells and interpreters that `ran` starts, as `timeout 5 bash -c …` does: [`DEEPEST`] at most.
