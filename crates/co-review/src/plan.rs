@@ -429,6 +429,18 @@ impl Planned {
         noted.iter().map(|row| row.id().to_owned()).collect()
     }
 
+    /// The ids of the open rows the write added or changed in a table without the column `after`: they wait for nothing
+    /// that `co` reads.
+    pub fn unordered(&self) -> Vec<String> {
+        if self.file != HandFile::Plan {
+            return Vec::new();
+        }
+        let added = self.added();
+        let bare = Plan::from(self.after.as_str()).unordered();
+        let new = bare.iter().filter(|row| added.contains(&row.line));
+        new.map(|row| row.id().to_owned()).collect()
+    }
+
     /// What becomes of each day a row the write added or changed is due on, `today` the day of the write: the watcher
     /// tells a row as its day starts, so today and an earlier day tell nobody, as does a day it cannot read.
     pub fn dated(&self, today: Date) -> Vec<String> {

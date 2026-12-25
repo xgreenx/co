@@ -10,7 +10,7 @@ use co_store::roster::Roster;
 use crate::fixture::{Desk, Outcome};
 
 /// The head of a plan's table.
-const HEAD: &str = "| row | owner | files | runs in parallel with | state |\n|---|---|---|---|---|\n";
+const HEAD: &str = "| row | owner | files | after | state |\n|---|---|---|---|---|\n";
 
 /// Whether dev-row is busy under a plan of `rows`, with a pull request open or none. Row T is one it took; dev-two and
 /// the row N of nobody's stand beside it.
@@ -99,7 +99,7 @@ fn a_row_to_work_on_now_keeps_its_member_busy() -> Outcome {
 /// that member hears of no free row.
 #[test]
 fn a_member_with_nothing_to_work_on_is_not_busy() -> Outcome {
-    let took = |beside: &str, state: &str| format!("| T. the docs | {TOOK} | t.rs | {beside} | {state} |\n");
+    let took = |after: &str, state: &str| format!("| T. the docs | {TOOK} | t.rs | {after} | {state} |\n");
     let first = "| A. first | dev-two (parked) | a.rs | any | parked (P-1) |\n";
     for (why, rows, linked) in [
         ("done with a note", took("any", "done: merged"), false),

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use co_core::Body;
 use co_review::new_features::NewFeatures;
 use co_review::plan::{HandFile, Rewrite};
-use co_store::task::Tasks as _;
+use co_store::task::{Step, Tasks as _};
 
 use crate::fixture::{Desk, Outcome, Refused as _};
 
@@ -184,6 +184,13 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
     let points = "points = 3 }";
     for (was, now, why) in [
         (own.as_str(), "", "missing field `task`"),
+        ("name = \"Notice\"", "name = \"Talk\"", "names the feature `Talk` twice"),
+        (
+            "word = \"Find\"",
+            "word = \"Find it\"",
+            "a row is called by one word, not `Find it`",
+        ),
+        ("area = \"Mail\"", "area = \"Mail\\n# Else\"", "a heading of one line"),
         ("row = \"Cart\"\n", "", "missing field `row`"),
         (
             points,
@@ -211,5 +218,12 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
         assert_eq!(desk.file("spec.md"), SPEC);
         assert_eq!(desk.file("plan.md"), plan("Files"));
     }
+    let new: NewFeatures = file.parse()?;
+    desk.co("manager").step(&desk.task, Step::Done, "stopped: a trial")?;
+    let refused = desk.co("team-lead").plan_features(&desk.task.parse()?, &new).refused();
+    assert!(
+        refused.contains("is closed, so nobody would build it there"),
+        "{refused}"
+    );
     Ok(())
 }
