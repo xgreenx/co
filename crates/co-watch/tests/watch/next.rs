@@ -1251,7 +1251,8 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
     assert_eq!(files(), Some(vec!["b.rs".to_owned()]));
 }
 
-/// An event of GitHub has the thread look again. Break: leave the event out of what it waits for.
+/// An event of GitHub has the thread look again, and so does the start of checks that had ended. Breaks, each in turn:
+/// leave the events out of what it waits for; pass over each run that goes on.
 #[test]
 fn an_event_has_the_thread_look_again() {
     let desk = Desk::open();
@@ -1275,6 +1276,35 @@ fn an_event_has_the_thread_look_again() {
     assert_eq!(looked(1), Some(()));
     standings.hear(&event(Kind::PullRequest));
     assert_eq!(looked(2), Some(()));
+    standings.hear(&GitHubEvent {
+        head: Some(commit_id(HEAD)),
+        going: true,
+        ..event(Kind::CheckSuite)
+    });
+    assert_eq!(looked(3), Some(()), "ended checks start again");
+}
+
+/// What GitHub did not tell is asked again soon, though no event comes. Break: leave the verdicts out that GitHub did not
+/// tell to count.
+#[test]
+fn a_look_that_left_something_untold_is_followed_soon() {
+    let desk = Desk::open();
+    desk.at_merge();
+    desk.self_review(MERGED);
+    let rest = |github: &FakeGitHub| {
+        let cache = TempDir::new().expect("a folder");
+        let mut carry = Carry::new(github, Known::new(cache.path()), Carry::monotonic());
+        desk.look(github, &mut carry, &Told::default(), &MovedRepos::default())
+            .rest()
+    };
+    let mut told = github(ci(MERGED, RollupState::Success, &[]));
+    told.add(URL, MERGED, &["src/lib.rs"]);
+    assert_eq!(rest(&told), Duration::from_secs(5 * 60));
+    let failing = FakeGitHub {
+        parents_fail: true,
+        ..github(ci(MERGED, RollupState::Success, &[]))
+    };
+    assert_eq!(rest(&failing), Duration::from_secs(15));
 }
 
 /// What a request lacks is asked at the head GitHub names, also before anybody wrote of it. Break: record no more than
