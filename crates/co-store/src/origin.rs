@@ -1,13 +1,18 @@
 //! The address the task store and the main branch travel by: the company's repository, as its settings name it. The
 //! checkout's `origin` has to name the same repository, so a push goes nowhere a changed `origin` points.
 
+use std::ffi::OsStr;
+
 use co_core::company::REPOSITORY;
-use co_core::{Refuses, Repo};
+use co_core::{Env, Refuses, Repo};
 use thiserror::Error;
 
 /// git's settings that put another address in place of one a push or a fetch names: a rewrite of its start, or a
 /// remote's addresses.
 pub const REWRITES: &str = r"^(url\..*\.(push)?insteadof|remote\..*\.(push)?url)$";
+
+/// The variable that names the company's address in a build with the `named-origin` feature.
+pub const NAMED: &str = "CO_ORIGIN";
 
 /// The address a push or a fetch of the company's repository goes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,9 +51,14 @@ pub enum OriginError {
 }
 
 impl Origin {
-    /// The company's repository on GitHub, as its settings name it.
-    pub fn company() -> Origin {
-        Origin::at(format!("https://github.com/{REPOSITORY}.git"))
+    /// The company's repository on GitHub, as its settings name it; in a build with the `named-origin` feature, the
+    /// address `env`'s [`NAMED`] holds where it is set.
+    pub fn company(env: &Env) -> Origin {
+        let named = env.0.get(OsStr::new(NAMED)).filter(|_| cfg!(feature = "named-origin"));
+        match named {
+            Some(address) => Origin::at(address.to_string_lossy()),
+            None => Origin::at(format!("https://github.com/{REPOSITORY}.git")),
+        }
     }
 
     /// The repository at `address`.

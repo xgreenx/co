@@ -412,7 +412,7 @@ impl Heard {
         let main = company.main_checkout()?;
         let user = Home::of_user().map_err(|e| Heard::refused(&e))?;
         let login = AppLogin::of(&main, user.path()).map_err(|e| Heard::refused(&e))?;
-        let publisher = Publisher::new(store, login, Origin::company());
+        let publisher = Publisher::new(store, login, Origin::company(company.env()));
         let kernel = Kernel::start(self.0.sender()).map_err(|e| Heard::refused(&e))?;
         kernel
             .follow(&publisher.ref_folder().map_err(|e| Heard::refused(&e))?)
