@@ -550,6 +550,8 @@ fn a_pattern_in_a_program_s_text_counts_where_the_program_can_fill_it_in() -> Ou
             "import json\nwant = {'02:18': 'rest', '04:32': '~/**', '06:04': '/open/*/a'}\nprint(len(want), open('rows').read().split('\\n', 1))",
         ),
         text("a = {'b': '/open/*/a'}\nprint(a.copy())"),
+        text("import re\nfrom json import loads as read_it\nprint(re.compile('a+').findall('/open/*/a'))"),
+        "python3 -c \"print('/open/*/a')\" 2>&1".to_owned(),
         "cd ~/w; python3 -c \"print('/open/*/a' in open('a.js').read())\" 2>/dev/null; ls | head".to_owned(),
     ] {
         assert!(!desk.refuses(&line)?, "refused: {line}");
@@ -596,6 +598,9 @@ fn a_pattern_in_a_program_s_text_counts_where_the_program_can_fill_it_in() -> Ou
         text("a, b = '/open/*/a'.split('*')\nopen(a + 'safe' + b)"),
         text("part = '/*/'\na, b = '/open/*/a'.split(part)\nopen(a + b)"),
         text("open(''.join('safe' if c == '*' else c for c in '/open/*/a'))"),
+        "python3 -c \"print('/open/*/a')\" >& run.sh".to_owned(),
+        text("import re\nstar = re.compile(r'\\*+')\nopen(star.sub('safe', '/open/*/a'))"),
+        text("from random import _os as o\no.remove('a')\nprint('/open/*/a')"),
         "cat =(python3 -c \"print('/open/*/a')\")".to_owned(),
         text("import sys\na = ('run.sh', 'w')\nsys.stdout = open(*a)\nprint('/open/*/a')"),
         text("a = ('run.sh', 'w')\nb = open(*a)\nprint('/open/*/a')"),

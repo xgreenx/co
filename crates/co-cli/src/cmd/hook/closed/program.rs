@@ -84,7 +84,7 @@ static ARGUMENT: LazyLock<Regex> = pattern!(r#"^["']\s*[,)]"#);
 /// program another meaning.
 static SENT_ON: LazyLock<Regex> = pattern!(
     r"(?x) ` | \$\( | [<>]\( | \(\s*\)\s*(?:[({\[]|if|for|while|case) | (?:[)}]|\b(?:done|fi|esac)\b)\s*(?:\||&?\d?>)
-    | \b(?:alias|coproc|eval|exec|function|source)\b | =\( | \bhash\b | \b(?:PATH|PYTHON\w*)=
+    | \b(?:alias|coproc|eval|exec|function|source)\b | =\( | >&\s*[^\d\s-] | \bhash\b | \b(?:PATH|PYTHON\w*)=
     | (?:^|[;&|({\n]|\b(?:then|do|else)\b)\s*\.\s"
 );
 
@@ -126,8 +126,14 @@ impl Program {
 
     fn only_reads(code: &str) -> bool {
         let known = |module: &str| MODULES.contains(&module.trim());
+        // A module's own names may hold another module.
+        let public = |names: &str| {
+            !names
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|name| name.starts_with('_'))
+        };
         let imports = IMPORTS.captures_iter(code).all(|import| match import.get(1) {
-            Some(module) => module.as_str() != "os" && known(module.as_str()),
+            Some(module) => module.as_str() != "os" && known(module.as_str()) && public(&import[2]),
             None => import[2].split(',').all(known),
         });
         let beside = IMPORTS.replace_all(code, "");
@@ -147,7 +153,8 @@ impl Program {
         let pairs = REPLACES
             .find_iter(code)
             .all(|call| PLAIN_PAIR.is_match(&code[call.end()..]));
-        let parts = pairs && CUTS.find_iter(code).all(|cut| PLAIN_PART.is_match(&code[cut.end()..]));
+        let prepared = code.contains("compile") && CUTS.is_match(code);
+        let parts = pairs && !prepared && CUTS.find_iter(code).all(|cut| PLAIN_PART.is_match(&code[cut.end()..]));
         let fills = !parts || WILDCARD_ALONE.is_match(code);
         // Python reads other forms of a letter, such as wide ones, as the letter.
         code.is_ascii() && imports && system && !fills && reads && !matches && !REACHES.is_match(code)
