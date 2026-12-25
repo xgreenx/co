@@ -677,7 +677,7 @@ impl Launcher<'_> {
         else {
             drop(child.kill());
             drop(child.wait());
-            return self.failed("its CLI started without its pipes");
+            return self.failed(Why::Broke("its CLI started without its pipes".to_owned()));
         };
         self.runs += 1;
         let run = self.runs;
