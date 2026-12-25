@@ -286,7 +286,7 @@ impl Case {
                 session: LEAD.to_owned(),
                 body: step(Step::Execution, "on it"),
             };
-            writeln!(log, "{}", event.line().unwrap().unwrap()).unwrap();
+            writeln!(log, "{}", event.to_json().unwrap()).unwrap();
         }
     }
 
