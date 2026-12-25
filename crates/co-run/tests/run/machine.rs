@@ -204,11 +204,11 @@ fn a_machine_that_is_closed_or_silent_ran_nothing() -> Outcome {
 fn a_run_waits_for_its_place_longer_than_a_machine_has_to_open() -> Outcome {
     let bench = Bench::cargo()?;
     let script = format!(
-        "echo 'waits 1'\nsleep 1\necho '{STARTED}'\necho '{PASSED}'\necho '{}'\n",
+        "echo 'waits 1'\nsleep 6\necho '{STARTED}'\necho '{PASSED}'\necho '{}'\n",
         ended(0)
     );
     let slow = Machine {
-        opens: Duration::from_millis(500),
+        opens: Duration::from_secs(5),
         ..bench.machine(&script)?
     };
     assert_eq!(bench.run(&slow)?.0, Ok(0));
