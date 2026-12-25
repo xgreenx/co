@@ -13,6 +13,7 @@ const HARNESS: &str = r#"
 work = "acme/work/ruby-1"
 ports = [47216, 47231]
 postgres = true
+note = "**You push nothing:** hand a change on as a patch file."
 
 [member.amber-1]
 work = "acme/work/amber-1"
@@ -63,6 +64,23 @@ fn a_member_reads_its_row_and_its_cli_under_the_home() {
             folder: PathBuf::from("/Users/x/.cache/co-harness/ruby-1"),
         }
     );
+}
+
+/// Break: give each member its role's card alone.
+#[test]
+fn a_members_note_ends_its_card() {
+    let (_root, build) = build(HARNESS);
+    let config = HarnessToml::of(&build).expect("harness.toml parses");
+    let card = |name| {
+        let row = config.member(&member_name(name)).expect("a row");
+        row.card("You are a developer.\n6. Wait.\n".to_owned())
+    };
+
+    assert_eq!(
+        card("ruby-1"),
+        "You are a developer.\n6. Wait.\n**You push nothing:** hand a change on as a patch file.\n"
+    );
+    assert_eq!(card("amber-1"), "You are a developer.\n6. Wait.\n");
 }
 
 #[test]

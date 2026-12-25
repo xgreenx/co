@@ -122,7 +122,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 | `buttons.toml` | what a merge, a workflow's start, another attempt or an approval does, in a sentence for each repository and workflow; an act no entry covers says that nobody wrote it down; a press that comes over the open internet takes the owner's passkey, unless its entry says `passkey = false` |
 | `recall.toml` | the company's own texts that `co recall` searches, beside the owner's decisions |
 | `wake.toml` | the MCP servers a woken session starts with, beside those its role loads; without the file, none |
-| `harness.toml` | the members that run another vendor's program |
+| `harness.toml` | the members that run another vendor's program; a `note` in a member's table is the last line of its card |
 
 1. **Settings:** write your GitHub login for `your-login`, your repository's name for `your-company`, and your own name for `Owner` in `company.toml`. `grep -rnE 'your-|"Owner"' build` finds them. Then take out the line `sample = true`: `co` refuses the settings while it stands.
    - **The folders:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there. `work` is where the members' clones go: make that folder. In `approvals.toml`, `[store] writer` and `clones` are the same two, written with `~/`.
