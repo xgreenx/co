@@ -1,4 +1,4 @@
-//! `co decision add`, `recall`, `needs` and `remind` on a task folder: who may write, what each prints, and what the
+//! `co decision add`, `recall`, `needs`, `remind` and `gripe` on a task folder: who may write, what each prints, and what the
 //! ledger logs hold after. Python's `Cli` cases of `test_decisions` and `test_needs`.
 
 use std::cell::RefCell;
@@ -13,6 +13,7 @@ use co_cli::cmd::ledger::decision::{
     Added, DecisionAdd, DecisionConfirm, DecisionEnd, DecisionFix, DecisionList, DecisionShow, DecisionSort,
     DecisionWork, ReachFlags, Recorded, Replaces, Worked,
 };
+use co_cli::cmd::ledger::gripes::{GripeArgs, GripesArgs, GripesEnd};
 use co_cli::cmd::ledger::{NeedsArgs, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove};
 use co_cli::cmd::memory::propose::Told;
 use co_cli::cmd::msg::BodyFile;
@@ -177,6 +178,17 @@ impl Desk {
     /// The line `co decision add` prints for `add` as the member `key` records it, or co's refusal.
     fn add(&self, key: &str, add: DecisionAdd) -> Result<String, Refusal> {
         self.recorded(key, add).map(|recorded| recorded.to_string())
+    }
+
+    /// A gripe that cost 40 minutes, named on the row `row` of the task.
+    fn gripe(&self, text: &str, row: &str) -> Result<GripeArgs, Box<dyn Error>> {
+        Ok(GripeArgs {
+            text: text.to_owned(),
+            lost: Some("40m".parse()?),
+            row: Some(format!("{}/{row}", self.task).parse()?),
+            same: None,
+            new: false,
+        })
     }
 
     fn remind(&self, key: &str, command: RemindCommand) -> Result<String, Refusal> {
@@ -881,6 +893,85 @@ fn only_the_manager_writes_reminders() -> Outcome {
     let done = RemindCommand::Done(RemindDone { id: "R-0001".parse()? });
     assert_eq!(desk.remind("manager", done)?, "R-0001 done\n");
     assert_eq!(desk.log("reminders")?.lines().count(), 3);
+    Ok(())
+}
+
+/// Breaks: record a gripe that is near another one, take a row the plan does not hold, or list nothing of who and how
+/// long.
+#[test]
+fn a_member_names_a_gripe_and_says_which_of_the_near_ones_it_is() -> Outcome {
+    let desk = Desk::open();
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), ROWS)?;
+    let said = |key: &str, gripe: GripeArgs| desk.by(key, |pen| gripe.run(pen));
+    let refused = said("developer", desk.gripe("A long queue", "Z")?).map_err(|e| e.to_string());
+    assert_eq!(
+        refused,
+        Err(format!("{}/Z is no subtask of its task's plan", desk.task))
+    );
+
+    let first = "G-0001: The oven queue is long\n  named once by dry-developer; 40 min lost\n";
+    assert_eq!(said("developer", desk.gripe("The oven queue is long", "A")?)?, first);
+    let near = said("architect", desk.gripe("A long oven queue", "B")?).expect_err("a near gripe");
+    assert!(near.to_string().contains(first), "{near}");
+    assert_eq!(desk.log("gripes")?.lines().count(), 1);
+
+    let same = GripeArgs {
+        same: Some("G-0001".parse()?),
+        ..desk.gripe("A long oven queue", "B")?
+    };
+    said("architect", same)?;
+    let listed = "G-0001: The oven queue is long\n  named 2 times by dry-architect, dry-developer; 1 h 20 min lost\n";
+    assert_eq!(desk.by("peer", |pen| GripesArgs::list(false, &pen.office))?, listed);
+    Ok(())
+}
+
+/// Breaks: let any member end one, take a subtask or a decision that is none, list an ended one, or tell nobody of a no.
+#[test]
+fn the_manager_ends_a_gripe_and_a_no_goes_to_who_named_it() -> Outcome {
+    let desk = Desk::open();
+    let plan = desk.folder.root().join(&desk.task).join("plan.md");
+    fs::write(&plan, ROWS)?;
+    let named = desk.gripe("The oven queue is long", "A")?;
+    desk.by("developer", |pen| named.run(pen))?;
+    let end = |key: &str, subtask: Option<&str>, decision: Option<&str>, no: Option<&str>| {
+        let end = GripesEnd {
+            id: "G-0001".parse()?,
+            subtask: subtask.map(|row| format!("{}/{row}", desk.task).parse()).transpose()?,
+            decision: decision.map(str::parse).transpose()?,
+            no: no.map(str::to_owned),
+        };
+        let answered = desk.by(key, |pen| end.run(pen))?;
+        let untold: Vec<String> = answered.untold().map(str::to_owned).collect();
+        Ok::<_, Box<dyn Error>>((answered.to_string(), untold))
+    };
+    let refused = |answered: Result<(String, Vec<String>), Box<dyn Error>>| answered.map_err(|e| e.to_string());
+    assert_eq!(
+        refused(end("developer", None, None, Some("w"))),
+        Err("the answer to a gripe belongs to the manager".to_owned())
+    );
+    assert!(refused(end("manager", Some("Z"), None, None)).is_err());
+    assert_eq!(
+        refused(end("manager", None, Some("P-0009"), None)),
+        Err("P-0009 is no decision of the ledger".to_owned())
+    );
+
+    let list = |all| desk.by("developer", |pen| GripesArgs::list(all, &pen.office));
+    let (_, untold) = end("manager", Some("B"), None, None)?;
+    assert!(untold.is_empty());
+    assert!(list(false)?.ends_with(&format!("; in mend: {}/B\n", desk.task)));
+    fs::write(
+        &plan,
+        ROWS.replace(
+            "dry-architect | acme/widgets | open",
+            "dry-architect | acme/widgets | done",
+        ),
+    )?;
+    assert_eq!(list(false)?, "no open gripe\n");
+    assert!(list(true)?.ends_with(&format!("; ended by {}/B\n", desk.task)));
+
+    let (said, untold) = end("manager", None, None, Some("One oven is enough"))?;
+    assert_eq!(said, "G-0001 is ended by no: One oven is enough\n");
+    assert_eq!(untold, ["dry-developer"]);
     Ok(())
 }
 
