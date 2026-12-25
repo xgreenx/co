@@ -12,7 +12,7 @@ use co_messages::messages::record::Wake;
 use co_messages::messages::room::Part;
 use co_store::task::Step;
 use co_watch::duty::{Duty as _, Passed, Tell};
-use co_watch::resolved::{FreeRow, Offer, Offering, Resolved, ResolvedTold};
+use co_watch::resolved::{Offer, Offering, Resolved, ResolvedTold, Vacancy};
 
 use crate::duties::Desk;
 
@@ -30,8 +30,8 @@ struct To(&'static [&'static str]);
 struct AtWork;
 
 impl Offering for To {
-    fn offers(&self, rows: &[FreeRow<'_>]) -> Result<Vec<Offer>, Refusal> {
-        let offer = |one: &FreeRow<'_>| {
+    fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
+        let offer = |one: &Vacancy<'_>| {
             let had = one.had.map(|had| format!(", {had} had it")).unwrap_or_default();
             let text = format!("{} {} is free{had}", one.task.id, one.row.id());
             match self.0 {
@@ -47,7 +47,7 @@ impl Offering for To {
 }
 
 impl Offering for AtWork {
-    fn offers(&self, rows: &[FreeRow<'_>]) -> Result<Vec<Offer>, Refusal> {
+    fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
         Ok(rows.iter().map(|_| Offer::AtWork).collect())
     }
 }

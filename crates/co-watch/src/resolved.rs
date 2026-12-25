@@ -39,7 +39,7 @@ pub enum Offer {
 }
 
 /// A free row that somebody can take now.
-pub struct FreeRow<'l> {
+pub struct Vacancy<'l> {
     /// Its task.
     pub task: &'l Task,
     /// The row.
@@ -51,7 +51,7 @@ pub struct FreeRow<'l> {
 /// Offers free rows to the members who can take them.
 pub trait Offering: Send + 'static {
     /// The offer of each of `rows` now, in their order.
-    fn offers(&self, rows: &[FreeRow<'_>]) -> Result<Vec<Offer>, Refusal>;
+    fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal>;
 }
 
 /// The duty: one pass at each change of an open task's plan.
@@ -358,7 +358,7 @@ impl Look {
                 };
                 let unheard = owed.get(&task.id).is_some_and(|rows| rows.contains(id));
                 match (was, mark) {
-                    _ if Look::newly_free(row, mark, was, unheard) => free.push(FreeRow { task, row, had }),
+                    _ if Look::newly_free(row, mark, was, unheard) => free.push(Vacancy { task, row, had }),
                     (Some(Mark::Waits), Mark::Held | Mark::Taken(_) | Mark::Ready(_)) => {
                         tells.extend(self.opened(task, row));
                     }

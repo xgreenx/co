@@ -25,6 +25,7 @@ use co_core::{
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::name;
+use co_fixtures::store::git;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, pull, session};
 use co_fixtures::transcript::StopMark;
 use co_github::{Carry, Known};
@@ -421,6 +422,18 @@ impl Case {
             folder.join("intake.md").display(),
             folder.join("plan.md").display()
         )
+    }
+
+    /// Commits the plan to a branch `tasks` of the folder's parent, as a company's store stands: who is at work is read
+    /// from what is committed.
+    fn commit_plan(&self) {
+        let (main, tasks) = (self.folder.suite().root(), self.folder.root());
+        if !tasks.join(".git").exists() {
+            git(main, &["init", "-q", "-b", "tasks"]);
+            fs::write(tasks.join(".git"), "gitdir: ../.git\n").expect("the store's link to its repository");
+        }
+        git(tasks, &["add", "-A"]);
+        git(tasks, &["commit", "-q", "-m", &format!("{}: plan.md", self.task)]);
     }
 
     /// The daemon's duty over this case's store and home, which has seen the plan as it stands.
@@ -942,7 +955,9 @@ fn a_free_row_is_offered_by_the_daemon_alone_to_each_developer_who_can_take_it()
     let mut offers = case.offers();
     let row = "| C. ring | free (developer) | `build/co/cli.py` |";
     case.plan(&format!("{OWNED}{row}\n"));
-    assert_eq!(post.waiting(), 0, "the command tells nobody");
+    for key in ["dev-ring", "dev-two"] {
+        assert_eq!(post.inbox(key), Vec::<String>::new(), "the command offers nothing");
+    }
     let offer = case.offer("", "C", row);
     assert_eq!(
         offers.next(),
@@ -1057,10 +1072,12 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
         let ran = case.co(key, &["take", &case.task, row], "");
         assert_eq!(ran.code, Some(0), "{}", ran.err);
     }
+    case.commit_plan();
     let mut offers = case.offers();
     let held = case.file("plan.md");
     let row = "| D. docs | free (developer) | `docs/flow.md` |";
     case.plan(&format!("{held}{row}\n"));
+    case.commit_plan();
     let offer = case.offer("", "D", row);
     let hearing = ["dev-pr", "dev-idle", "dev-rest"].map(|key| (key.to_owned(), offer.clone()));
     assert_eq!(offers.next(), hearing);
@@ -1089,6 +1106,7 @@ fn a_row_an_unassign_gives_back_is_offered_to_all_but_the_member_it_removed() {
 fn a_free_row_no_member_can_take_is_said_to_the_lead() {
     let case = Case::new();
     case.daemon();
+    case.hire("manager", "manager");
     let mut offers = case.offers();
     case.plan(&format!(
         "{OWNED}| C. audit | free (security-auditor) | `build/co/cli.py` |\n"

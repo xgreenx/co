@@ -16,7 +16,7 @@ use co_store::called::{self, called};
 use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, Store};
 use co_watch::duty::Tell;
-use co_watch::resolved::{FreeRow, Offer, Offering};
+use co_watch::resolved::{Offer, Offering, Vacancy};
 use co_watch::ring::{Cuts, Processes as _};
 use jiff::{SignedDuration, Timestamp};
 
@@ -121,7 +121,7 @@ pub struct LiveOffers {
 }
 
 impl Offering for LiveOffers {
-    fn offers(&self, rows: &[FreeRow<'_>]) -> Result<Vec<Offer>, Refusal> {
+    fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
         let store = self.store.reading();
         let roster = Roster::of(&**store)?;
         let asked = store.recent_asks(Timestamp::now()).unwrap_or_else(|error| {
@@ -131,7 +131,7 @@ impl Offering for LiveOffers {
         let limits = self.build.limits()?;
         let company = self.looks.company();
         let idle = Idle::of(&company, &roster, &self.machine)?;
-        let freed = |one: &FreeRow<'_>| Freed::of(one.row.clone(), one.task, &roster, &asked, &limits);
+        let freed = |one: &Vacancy<'_>| Freed::of(one.row.clone(), one.task, &roster, &asked, &limits);
         let offer = |one| freed(one).map_or(Offer::Nobody(None), |freed| self.offer(one, &freed, &idle));
         Ok(rows.iter().map(offer).collect())
     }
@@ -139,7 +139,7 @@ impl Offering for LiveOffers {
 
 impl LiveOffers {
     /// The offer of `one` to those of its takers that `idle` lets hear it.
-    fn offer(&self, one: &FreeRow<'_>, freed: &Freed, idle: &Idle<'_>) -> Offer {
+    fn offer(&self, one: &Vacancy<'_>, freed: &Freed, idle: &Idle<'_>) -> Offer {
         let takers = match &freed.takers {
             Err(why) => return Offer::Nobody(Some(format!("`co take` refuses it to anyone: {why}"))),
             Ok(takers) if takers.is_empty() => {
