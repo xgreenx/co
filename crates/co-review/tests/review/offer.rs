@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use co_core::company::OWNER_LOGIN;
-use co_core::details::His;
+use co_core::details::{Details, His};
 use co_core::{MergesWithoutOwner, PrState, PullRequestRef};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL, commit_id};
@@ -27,18 +27,18 @@ fn line() -> Outcome<MergeLine> {
         joint: false,
         unnamed: None,
         by_itself: None,
-        what: None,
+        what: What::said("What: Parcels arrive on Sundays too."),
     })
 }
 
-/// `github`, whose request 9 needs the check `tests` and has a title that a stranger wrote or not, and no text.
-fn titled(mut github: FakeGitHub, outside: bool) -> Outcome<FakeGitHub> {
+/// `github`, whose request 9 needs the check `tests` and has a title and no text.
+fn titled(mut github: FakeGitHub) -> Outcome<FakeGitHub> {
     github.ci.get_mut(URL).ok_or("PR 9's checks")?.required = vec!["tests".to_owned()];
     let settled = Settlement {
         state: PrState::Open,
         title: Title {
             text: "Deliver on Sundays".to_owned(),
-            outside,
+            outside: false,
         },
         at: None,
         by: String::new(),
@@ -84,11 +84,12 @@ impl Desk {
     }
 }
 
-/// Breaks: leave out why it is the owner's; or give a stranger's title as the item's text.
+/// Breaks: leave out why it is the owner's; give the request's title as the item's text; leave the link out; or say no
+/// more of the press than that it merges.
 #[test]
 fn a_merge_that_waits_for_the_owners_word_alone_is_the_owners_to_press() -> Outcome {
     let desk = Desk::asking()?;
-    let offer = desk.offer(&titled(github(), false)?)?;
+    let offer = desk.offer(&titled(github())?)?;
     let merge = Act::Merge {
         pr: URL.parse()?,
         head: HEAD.parse()?,
@@ -97,35 +98,20 @@ fn a_merge_that_waits_for_the_owners_word_alone_is_the_owners_to_press() -> Outc
         approves: false,
     };
     assert_eq!(offer.act, merge);
-    assert_eq!(offer.what, format!("Merge {URL}: \u{201c}Deliver on Sundays\u{201d}"));
-    assert!(matches!(offer.details.his, Some(His::Act(_))), "{:?}", offer.details);
-
-    let offer = desk.offer(&titled(github(), true)?)?;
-    assert_eq!(offer.what, format!("Merge {URL}"));
+    assert_eq!(offer.what, "Parcels arrive on Sundays too.");
+    let Details { why, choices, his, .. } = &offer.details;
+    assert!(why.ends_with(&format!("Its checks: passed. {URL}")), "{why}");
+    let follows = choices.first().map(|choice| &*choice.then);
+    assert_eq!(follows, Some("Nobody wrote down what this does."));
+    assert!(matches!(his, Some(His::Act(_))), "{his:?}");
     Ok(())
 }
 
-/// Breaks: leave the author's sentence out; or tell the owner that nobody named an order.
+/// Break: offer it all the same, and the owner has to guess what the merge is good for.
 #[test]
-fn the_owner_reads_what_the_merge_is_good_for_in_its_authors_words() -> Outcome {
-    let desk = Desk::asking()?;
-    let github = titled(github(), false)?;
-    let cases = [
-        (
-            What::said("What: Parcels arrive on Sundays too."),
-            "Parcels arrive on Sundays too.",
-        ),
-        (
-            None,
-            "Its author asks for this merge, and does not say what it is good for.",
-        ),
-    ];
-    for (what, why) in cases {
-        let Whose::Owner(offer) = desk.whose(&github, &MergeLine { what, ..line()? })? else {
-            return Err("not the owner's".into());
-        };
-        assert_eq!(offer.details.why, why);
-    }
+fn a_line_that_does_not_say_what_gets_better_offers_nothing() -> Outcome {
+    let unsaid = MergeLine { what: None, ..line()? };
+    assert_eq!(Desk::asking()?.whose(&titled(github())?, &unsaid)?, Whose::Unsaid);
     Ok(())
 }
 
@@ -139,7 +125,7 @@ fn a_merge_that_github_wants_approved_is_approved_by_the_same_press() -> Outcome
             merge.decision = Some(ReviewDecision::ReviewRequired);
             merge.by_itself = by_itself;
         })?;
-        let act = desk.offer(&titled(github, false)?)?.act;
+        let act = desk.offer(&titled(github)?)?.act;
         match by_itself {
             true => assert!(matches!(act, Act::Approve { .. }), "{act:?}"),
             false => assert!(matches!(act, Act::Merge { approves: true, .. }), "{act:?}"),
@@ -152,7 +138,7 @@ fn a_merge_that_github_wants_approved_is_approved_by_the_same_press() -> Outcome
 #[test]
 fn a_merge_of_the_companys_is_not_the_owners_to_press() -> Outcome {
     let desk = Desk::open()?.approved(URL)?;
-    assert_eq!(desk.whose(&titled(github(), false)?, &line()?)?, Whose::Company);
+    assert_eq!(desk.whose(&titled(github())?, &line()?)?, Whose::Company);
     Ok(())
 }
 
@@ -172,22 +158,22 @@ fn a_merge_that_waits_for_something_else_is_not_offered() -> Outcome {
         ("a new head", with(|ci, _, _| ci.head = commit_id(&"b".repeat(40)))?),
     ];
     for (why, github) in cases {
-        assert_eq!(desk.whose(&titled(github, false)?, &line()?)?, Whose::NotYet, "{why}");
+        assert_eq!(desk.whose(&titled(github)?, &line()?)?, Whose::NotYet, "{why}");
     }
     let unknown = with(|_, merge, _| merge.status = MergeStatus::Unknown)?;
-    assert_eq!(desk.whose(&titled(unknown, false)?, &line()?)?, Whose::Untold);
+    assert_eq!(desk.whose(&titled(unknown)?, &line()?)?, Whose::Untold);
     let own = with(|ci, merge, _| {
         ci.opener = Login::from(&*OWNER_LOGIN);
         merge.status = MergeStatus::Blocked;
         merge.decision = Some(ReviewDecision::ReviewRequired);
     })?;
     assert_eq!(
-        desk.whose(&titled(own, false)?, &line()?)?,
+        desk.whose(&titled(own)?, &line()?)?,
         Whose::NotYet,
         "nobody approves their own"
     );
 
-    let github = titled(github(), false)?;
+    let github = titled(github())?;
     let lines = [
         ("a joint one", MergeLine { joint: true, ..line()? }),
         (
@@ -245,7 +231,7 @@ fn a_merge_after_another_is_offered_once_that_one_is_merged() -> Outcome {
         (PrState::Closed, false),
         (PrState::Merged, true),
     ] {
-        let mut github = titled(github(), false)?;
+        let mut github = titled(github())?;
         github.states.insert(first.to_string(), state);
         let whose = desk.whose(&github, &line)?;
         assert_eq!(matches!(whose, Whose::Owner(_)), offered, "{state:?}");
@@ -262,7 +248,7 @@ fn no_merge_is_offered_while_the_owner_stops_all_work() -> Outcome {
         entry: "P-1".to_owned(),
         words: "stop".to_owned(),
     })?;
-    assert_eq!(desk.whose(&titled(github(), false)?, &line()?)?, Whose::Untold);
+    assert_eq!(desk.whose(&titled(github())?, &line()?)?, Whose::Untold);
     Ok(())
 }
 
@@ -271,13 +257,13 @@ fn no_merge_is_offered_while_the_owner_stops_all_work() -> Outcome {
 #[test]
 fn where_github_runs_no_check_the_runs_that_the_line_names_stand_for_them() -> Outcome {
     let desk = Desk::asking()?;
-    let mut github = titled(with(|ci, _, _| ci.state = None)?, false)?;
+    let mut github = titled(with(|ci, _, _| ci.state = None)?)?;
     github.ci.get_mut(URL).ok_or("PR 9's checks")?.required.clear();
     let offer = desk.offer(&github)?;
     assert!(
-        offer.details.step.ends_with("Its checks: none at this head."),
+        offer.details.why.contains("Its checks: none at this head."),
         "{}",
-        offer.details.step
+        offer.details.why
     );
     let unnamed = MergeLine {
         unnamed: Some(vec!["cargo test".to_owned()]),
@@ -291,7 +277,7 @@ fn where_github_runs_no_check_the_runs_that_the_line_names_stand_for_them() -> O
 /// Breaks: leave the reviews out; or leave a member's hold out.
 #[test]
 fn a_merge_without_its_reviews_or_with_a_hold_is_not_offered() -> Outcome {
-    let github = titled(github(), false)?;
+    let github = titled(github())?;
     let unread = Desk::open()?;
     unread.write_as(
         "manager",

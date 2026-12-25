@@ -785,7 +785,8 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
     assert_eq!(line(), None, "its pull request merged");
 }
 
-/// Break: take the whole line, and the owner reads the author's notes too; or take a line that only holds the word.
+/// Breaks: take the whole line, and the owner reads the author's notes too; end it where its author broke the line; take
+/// a line that only holds the word; or take one with a link, which the owner reads below it.
 #[test]
 fn a_merge_line_says_what_the_merge_is_good_for_in_its_first_sentence() {
     let says = |text: &str| What::said(text).map(|what| what.to_string());
@@ -793,14 +794,17 @@ fn a_merge_line_says_what_the_merge_is_good_for_in_its_first_sentence() {
         "What: parcels arrive on Sundays. Two reviews.",
         "Reviewed.\n- **What:** parcels arrive on Sundays.\n- What: later",
         "**What: parcels arrive on Sundays.**",
+        "What: parcels arrive\non Sundays. Two\nreviews.",
+        "What: parcels arrive on Sundays.\n\nTwo reviews: https://a.test/9",
     ] {
         assert_eq!(says(text).as_deref(), Some("parcels arrive on Sundays."), "{text}");
     }
-    assert_eq!(
-        says("What: version 0.2.0 is out").as_deref(),
-        Some("version 0.2.0 is out")
-    );
-    for text in ["Reviewed.", "What:", "Reviewed. What: parcels arrive."] {
+    for rest in ["", "\n\nReviewed", "\n- Reviewed", "\n* Reviewed"] {
+        let text = format!("What: version 0.2.0 is out{rest}");
+        assert_eq!(says(&text).as_deref(), Some("version 0.2.0 is out"), "{text}");
+    }
+    let linked = "What: https://a.test/9 brings parcels on Sundays.";
+    for text in ["Reviewed.", "What:", "Reviewed. What: parcels arrive.", linked] {
         assert_eq!(says(text), None, "{text}");
     }
 }
