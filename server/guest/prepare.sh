@@ -1,0 +1,56 @@
+#!/bin/bash
+# Makes a fresh Ubuntu into the machine of one repository: the tools, a checkout of its main at /home/dev/checkout, built.
+# Runs once, as root. $1: <owner>/<name>. repositories/<owner>/<name>.sh runs as `dev` with the functions of tools.sh; the variables in the .env beside it
+# hold for it and for each job; <name>.root.sh, where there is one, runs after it as root; <name>.job.sh as `dev` in each
+# job, after its files came in, with the job's command as its words.
+set -euo pipefail
+cd /root/build
+own=repositories/$1
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update -q
+apt-get install -yq --no-install-recommends software-properties-common
+# git and the kernel as new as on GitHub's own machines: an older kernel gives two quick writes of a file one time.
+add-apt-repository -yn ppa:git-core/ppa
+apt-get update -q
+apt-get upgrade -yq
+apt-get install -yq --no-install-recommends linux-image-virtual-hwe-24.04 \
+  build-essential ca-certificates clang cmake curl git jq libssl-dev lld pkg-config procps protobuf-compiler python3 \
+  rsync sqlite3 unzip xz-utils zsh
+
+useradd --create-home --shell /bin/bash dev
+cat > /etc/build-environment <<'END'
+HOME=/home/dev
+USER=dev
+LANG=C.UTF-8
+PATH=/home/dev/.cargo/bin:/home/dev/bin:/usr/local/bin:/usr/bin:/bin
+CARGO_TERM_COLOR=never
+CARGO_INCREMENTAL=0
+END
+cat "$own.env" >> /etc/build-environment
+
+install -m 0644 "$own.sh" /home/dev/prepare.sh
+install -m 0644 tools.sh /home/dev/tools.sh
+as_dev() { env -i $(cat /etc/build-environment) setpriv --reuid=dev --regid=dev --init-groups --no-new-privs "$@"; }
+cd /home/dev
+as_dev git config --global user.name Build
+as_dev git config --global user.email build@localhost
+as_dev git clone -q --recurse-submodules "https://github.com/$1" checkout
+cd checkout
+as_dev bash -euo pipefail -c '. ../tools.sh; . ../prepare.sh'
+[ ! -e "/root/build/$own.root.sh" ] || bash -euo pipefail "/root/build/$own.root.sh"
+[ ! -e "/root/build/$own.job.sh" ] || install -m 0644 "/root/build/$own.job.sh" /usr/local/lib/build-job.sh
+# A job has no network.
+echo 'CARGO_NET_OFFLINE=true' >> /etc/build-environment
+
+cd /root/build
+install -m 0644 runner.py /usr/local/lib/build-runner.py
+install -m 0644 build-runner.service /etc/systemd/system/
+systemctl enable -q build-runner.service
+# Nothing of its own starts in a job's machine or waits for a network there.
+systemctl disable -q apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service snapd.service ssh.service \
+  systemd-networkd-wait-online.service 2>/dev/null || true
+systemctl mask -q systemd-networkd-wait-online.service
+touch /etc/cloud/cloud-init.disabled
+apt-get clean
+fstrim -a
