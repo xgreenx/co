@@ -12,6 +12,7 @@ use co_core::{CompanyRoles, MANAGER, PassedOver, Refusal, Repo, RoleNames, Staff
 use co_store::called::called;
 use co_store::roster::{Member, Roster, Session};
 use co_store::spec::COLUMNS;
+use co_store::steps::RowList;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
 use co_store::{Plan, Row};
@@ -210,6 +211,8 @@ pub struct Rewrite<'a> {
     pub same: &'a [String],
     /// Why the plan's rows are split as they are.
     pub split: SplitAnswer<'a>,
+    /// The steps of the plan's rows that come with it.
+    pub steps: &'a [RowList],
 }
 
 impl Rewrite<'_> {
@@ -220,7 +223,7 @@ impl Rewrite<'_> {
             return Some(Refusal::new("the text is empty."));
         }
         if self.file != HandFile::Plan {
-            return None;
+            return (!self.steps.is_empty()).then(|| Refusal::new("steps go with plan.md, whose rows they are of."));
         }
         let plan = Plan::from(self.text);
         let split = plan.misshapen();

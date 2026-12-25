@@ -20,8 +20,10 @@ use co_messages::queue::QueueCheck;
 use crate::cmd::env_file::EnvFile;
 use crate::{Checked, Command, Company, Context};
 
+mod git;
 mod push_stop;
 
+use git::GitArgs;
 use push_stop::PushStopArgs;
 
 /// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
@@ -39,6 +41,10 @@ pub enum ShimsArgs {
     /// make.
     #[command(hide = true)]
     PushStop(PushStopArgs),
+    /// Runs the real git, as `bin/shims/git` hands it over: with the https and file transports alone and traces that hide
+    /// credentials. Refused: a push that skips its search or that the owner's stop holds, and, in the company's checkout,
+    /// what would change its settings or push past the check of its address.
+    Git(GitArgs),
 }
 
 impl Command for ShimsArgs {
@@ -46,7 +52,7 @@ impl Command for ShimsArgs {
         match self {
             // git and gh run it on every call, and they run with no gate or refusal; a session's start runs
             // `shims` before it reads anything.
-            ShimsArgs::Shims | ShimsArgs::GhApp(_) | ShimsArgs::PushStop(_) => QueueCheck::Read,
+            ShimsArgs::Shims | ShimsArgs::GhApp(_) | ShimsArgs::PushStop(_) | ShimsArgs::Git(_) => QueueCheck::Read,
         }
     }
 
@@ -98,6 +104,7 @@ impl Command for ShimsArgs {
             }
             ShimsArgs::GhApp(call) => Ok(call.run(&ctx.company)),
             ShimsArgs::PushStop(push) => push.run(&ctx.company),
+            ShimsArgs::Git(call) => call.run(&ctx.company),
         }
     }
 }
@@ -260,16 +267,17 @@ impl RealGh<'_> {
     /// Runs `real` from the folder `cwd` in place of this process, as [`RealGh::run`] says; returns only why it
     /// could not.
     fn exec(&self, real: &str, cwd: &str) -> String {
-        let public = match Public::of(self.build) {
+        // gh finds its settings and its login under HOME, which a command can set for itself.
+        let home = match Home::of_user() {
+            Ok(home) => home,
+            Err(e) => return format!("this user's home folder: {e}"),
+        };
+        let public = match Public::of(self.build, &home) {
             Ok(public) => public,
             Err(e) => return format!("the public repositories, in build/company.toml: {e}"),
         };
-        // gh finds its settings and its login under HOME, which a command can set for itself.
         let mut env = self.env.clone();
-        match Home::of_user() {
-            Ok(home) => env.0.insert("HOME".into(), home.path().into()),
-            Err(e) => return format!("this user's home folder: {e}"),
-        };
+        env.0.insert("HOME".into(), home.path().into());
         let acts = Acts::installed(self.build);
         let shim = Shim {
             real,

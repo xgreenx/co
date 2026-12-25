@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
+use co_command::names::Names;
 use co_core::company::{CHECKOUT, OWNER, WORK};
-use co_core::{Build, Config, Realpath as _, Refusal, StaffLimits};
+use co_core::{Build, Config, Env, Home, Realpath as _, Refusal, StaffLimits};
 use co_roles::roles::{Catalog, Compose, Member, Part, Reviewer, Role, Templates};
 
 use super::expected::FILE;
@@ -47,11 +48,12 @@ pub(crate) struct Checkout {
     pub(crate) limits: StaffLimits,
     pub(crate) closed: Closed,
     pub(crate) table: Table,
+    pub(crate) names: Names,
 }
 
 impl Checkout {
-    /// The settings of the checkout `root`.
-    pub(crate) fn of(root: &Path) -> Result<Checkout, Refusal> {
+    /// The settings of the checkout `root`, whose search for names knows the skills of `home` and runs git with `env`.
+    pub(crate) fn of(root: &Path, home: &Home, env: &Env) -> Result<Checkout, Refusal> {
         let build = Build::at(root.join("build"));
         let refused =
             |what: &str, why: &dyn fmt::Display| Refusal::new(format!("build/{FILE} is not asked: {what}: {why}"));
@@ -60,6 +62,7 @@ impl Checkout {
             config: Config::load(&build).map_err(|e| refused("the settings", &e))?,
             limits: build.limits().map_err(|e| refused("limits.toml", &e))?,
             table: Table::of(&build).map_err(|e| refused("triggers.toml", &e))?,
+            names: Names::of(&build, home, env.clone()).map_err(|e| refused("the names", &e))?,
             closed: Closed::of(root, Path::new(HOME))?,
             root: root.to_owned(),
             build,
