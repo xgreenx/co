@@ -31,6 +31,7 @@ pub mod cmd {
     pub mod offer;
     pub mod order;
     pub mod page;
+    pub mod plan_row;
     pub mod prs;
     pub mod question;
     mod reading;

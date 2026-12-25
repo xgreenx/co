@@ -68,6 +68,7 @@ use thiserror::Error;
 use crate::about::About;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
+use crate::cmd::plan_row::PlanPart;
 use crate::cmd::question::{AskArgs, BlockArgs};
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
@@ -180,12 +181,15 @@ pub enum ForwardArgs {
         new: String,
     },
     /// Write a task's plan.md, discovery.md, threat-model.md or spec.md whole (its manager or team lead), or its intake.md, the
-    /// owner's words (its manager).
+    /// owner's words (its manager). `co plan row` writes one row of plan.md without the rest.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Plan {
         /// The task.
-        id: TaskId,
+        #[arg(required = true)]
+        id: Option<TaskId>,
         /// plan.md, discovery.md, threat-model.md, intake.md or spec.md, the features.
-        file: HandFile,
+        #[arg(required = true)]
+        file: Option<HandFile>,
         /// The whole text; - reads standard input.
         #[arg(long, required_unless_present = "features")]
         body_file: Option<BodyFile>,
@@ -203,6 +207,9 @@ pub enum ForwardArgs {
         /// quality. Without it the command prints what it counts in the plan and what to answer.
         #[arg(long)]
         split_file: Option<BodyFile>,
+        /// What else to write.
+        #[command(subcommand)]
+        part: Option<PlanPart>,
     },
     /// Record the triage answers (manager).
     Route {
@@ -543,7 +550,16 @@ impl Command for ForwardArgs {
                 features,
                 same,
                 split_file,
+                part,
             } => {
+                if let Some(PlanPart::Row(row)) = part {
+                    let (id, planned) = row.write(&mut co)?;
+                    place.tell_planned(out, store, &id, &[planned])?;
+                    return Ok(ExitCode::SUCCESS);
+                }
+                let (Some(id), Some(file)) = (id, file) else {
+                    return Err(Refusal::new("name the task and the file"));
+                };
                 let split = split_file.map(|file| file.read()).transpose()?;
                 let split = split.as_deref().map_or(SplitAnswer::Missing, SplitAnswer::Given);
                 let planned = match (features, body_file, base_file) {
