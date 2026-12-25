@@ -1,18 +1,17 @@
 //! Which piece of work a member starts next, as the daemon answers it.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use co_core::Refusal;
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
-use co_core::{Home, Refusal, TaskId};
 use co_messages::answer::Identify;
 use co_review::next_piece::{GivenPiece, Looking, PieceAsk, PieceRoute};
-use co_run::Runs;
-use co_store::roster::{Member, Roster};
+use co_store::roster::Roster;
 use co_store::store::Store;
 use jiff::Timestamp;
 use serde_json::value::RawValue;
 
+use super::own_runs::OwnRuns;
 use super::pressing::LiveLooks;
 use crate::cmd::offer::RecentAsks as _;
 
@@ -22,21 +21,13 @@ pub struct Pieces {
     pub looks: LiveLooks,
     /// The tasks, the decisions and the roster.
     pub store: Arc<Store>,
-    /// Whose folder of runs is the queue.
-    pub home: Home,
+    /// The members' runs.
+    pub runs: Arc<OwnRuns>,
     /// Which member asks.
     pub identify: Arc<dyn Identify>,
 }
 
 impl Pieces {
-    /// The tasks for which a run of `member` waits or goes on.
-    fn queued(&self, member: &Member) -> Result<BTreeSet<TaskId>, Refusal> {
-        let queued = Runs::home(&self.home)
-            .and_then(|runs| runs.queued(&member.name))
-            .map_err(|error| Refusal::new(format!("the runs do not read: {error}")))?;
-        Ok(queued.into_iter().flatten().collect())
-    }
-
     /// The next piece of the member that `caller` asks for.
     fn next(&self, caller: &Caller, ask: PieceAsk) -> Result<Option<GivenPiece>, Refusal> {
         let asking = self.identify.asking(caller)?;
@@ -53,7 +44,7 @@ impl Pieces {
             member,
             ask,
             asked: &asked,
-            queued: &self.queued(member)?,
+            queued: &self.runs.queued(member)?.into_iter().flatten().collect(),
             now,
         };
         let piece = self.looks.company().next_piece(&looking)?;

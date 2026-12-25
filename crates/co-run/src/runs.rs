@@ -114,10 +114,20 @@ pub enum Standing {
     First(usize),
 }
 
-/// The runs a waiting one found over, which never come back: it reads none of them again. One that went alone is kept,
-/// for the order of the runs asks when it ended.
+/// The runs somebody found over, which never come back: it reads none of them again. One that went alone is kept, for
+/// the order of the runs asks when it ended.
 #[derive(Debug, Default)]
 pub struct Over(BTreeMap<u64, Option<Seen>>);
+
+impl Over {
+    /// Keeps `seen` where it is over.
+    fn keep(&mut self, seen: &Seen) {
+        if !seen.alive {
+            self.0
+                .insert(seen.entry.id, seen.entry.what.alone.then(|| seen.clone()));
+        }
+    }
+}
 
 /// A run ahead of a waiting one.
 struct Ahead {
@@ -398,10 +408,12 @@ impl Runs {
     }
 
     /// The tasks for which a run of the member named `owner` waits or goes on; none among them for a run that names no
-    /// task.
-    pub fn queued(&self, owner: &str) -> Result<BTreeSet<Option<TaskId>>, RunsError> {
+    /// task. `over` is what the caller found over before.
+    pub fn queued(&self, owner: &str, over: &mut Over) -> Result<BTreeSet<Option<TaskId>>, RunsError> {
+        let seen = self.only(|id| !over.0.contains_key(&id))?;
+        seen.iter().for_each(|run| over.keep(run));
         let stands = |state: &State| matches!(state, State::Waiting | State::AtLock | State::Running);
-        let of = self.all()?.into_iter().filter(|run| stands(&run.state));
+        let of = seen.into_iter().filter(|run| stands(&run.state));
         let of = of.map(|run| run.entry.what).filter(|what| what.owner == owner);
         Ok(of.map(|what| what.task).collect())
     }
@@ -426,9 +438,7 @@ impl Runs {
             if let Some(known) = over.0.get(&id) {
                 others.extend(known.clone());
             } else if let Ok(seen) = self.one(id) {
-                if !seen.alive {
-                    over.0.insert(id, seen.entry.what.alone.then(|| seen.clone()));
-                }
+                over.keep(&seen);
                 others.push(seen);
             } else if self.lives(id)? && Runs::held(&self.file(id, "build"))? {
                 // Its locks alone tell of a run whose file does not read. One that only waits blocks nobody: it may

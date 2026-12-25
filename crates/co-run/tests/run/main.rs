@@ -4,7 +4,7 @@
 
 mod lanes;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::num::NonZeroUsize;
@@ -19,6 +19,7 @@ use std::time::Duration;
 use co_core::{At, Clock as _, Refusal, SystemClock};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo as _;
+use co_fixtures::logs::Warnings;
 use co_run::{
     End, Entry, Files, Follow, GRACE, Lane, Out, Over, Place, Places, Runs, RunsError, Standing, State, Stop, Turn,
     What,
@@ -407,6 +408,28 @@ fn only_the_runs_asked_for_are_read() {
         read.iter().map(|seen| seen.entry.id).collect::<Vec<_>>(),
         [first, third]
     );
+}
+
+/// Break: keep no run in `Runs::queued` that is over, and each look reads every run there was.
+#[test]
+fn a_look_for_a_member_s_runs_reads_one_that_is_over_once() {
+    let machine = Machine::new();
+    let ended = machine.add(machine.what(&["true"]));
+    machine.ended(ended);
+    let going = machine.add(machine.talking("going"));
+    machine.started("going");
+    let mut over = Over::default();
+    let mut queued = |owner| machine.runs.queued(owner, &mut over).expect("the runs");
+    assert_eq!(queued("Ada"), BTreeSet::from([None]));
+    fs::write(machine.path(&format!("runs/{ended}.json")), "no run").expect("a file");
+    let ((), warned) = Warnings::during(|| {
+        assert_eq!(queued("Ada"), BTreeSet::from([None]));
+        assert_eq!(queued("Bea"), BTreeSet::new());
+        machine.go("going");
+        machine.ended(going);
+        assert_eq!(queued("Ada"), BTreeSet::new());
+    });
+    assert_eq!(warned, "");
 }
 
 /// Breaks: name every run ahead in `standing`, and each end wakes all that wait; or name the first clones, not the last.
