@@ -3513,6 +3513,8 @@ struct Versions {
     tried: Mutex<Vec<PathBuf>>,
     /// Whether a trial fails.
     faulty: bool,
+    /// Whether no link succeeds.
+    unlinked: bool,
     /// The row that the requests are for.
     row: Option<Subtask>,
 }
@@ -3525,6 +3527,9 @@ impl Requests for Versions {
     }
 
     fn link(&self, offered: &Offered<'_>, row: &Subtask) -> Result<String, Refusal> {
+        if self.unlinked {
+            return Err(Refusal::new("T-0001 has no row Menu"));
+        }
         Ok(asked(offered, row))
     }
 
@@ -3595,6 +3600,7 @@ impl Versions {
             gone: false,
             tried: Mutex::default(),
             faulty: false,
+            unlinked: false,
             row: None,
         }
     }
@@ -3799,6 +3805,24 @@ fn a_version_s_request_is_a_draft_whose_questions_are_printed() {
         "{back}"
     );
     assert!(back.contains(&format!("`gh pr ready {link}`")), "{back}");
+}
+
+/// Break: say of a link that fails its reason alone.
+#[test]
+fn a_request_that_is_not_linked_is_named_with_the_call_that_links_it() {
+    let mut versions = Versions::open("");
+    versions.row = Some("T-0001/Menu".parse().expect("a row"));
+    versions.unlinked = true;
+    let stopped = versions.go("0.3.0").expect_err("no such row").to_string();
+    let link = Origin::link(1);
+    let head = versions.origin.run(&["rev-parse", "co-0.3.0"]);
+    assert_eq!(
+        stopped,
+        format!(
+            "stopped at the step `request`: {link} is open and not linked: T-0001 has no row Menu\n`co pr link T-0001 \
+             {link} --row Menu --head {head} --branch co-0.3.0` links it"
+        )
+    );
 }
 
 /// The page's request too. Break: link none of the page's.
