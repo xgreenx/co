@@ -285,14 +285,15 @@ fn a_label_gives_its_name_and_a_whole_sentence() {
     assert_eq!(Label::from("D8 **A `cart`** goes").text, "D8 A cart goes");
 }
 
-/// Break: read a note as an owner, or one name of several as a wish.
+/// Break: read a note as an owner, or a name with a note beside it as a wish.
 #[test]
 fn an_owner_cell_says_whose_the_row_is() {
     let took = |by, was| Ok(OwnerCell::Took { by, was });
     for (cell, whose) in [
         ("free (developer)", Ok(OwnerCell::Free("developer"))),
         ("dev-1", Ok(OwnerCell::Wish("dev-1"))),
-        ("dev-1 (from dev-2); dev-3 reads", Ok(OwnerCell::Wish("dev-1"))),
+        ("dev-1 (from dev-2); dev-3 reads", Ok(OwnerCell::Only(vec!["dev-1"]))),
+        ("dev-1; dev-2 the test", Ok(OwnerCell::Only(vec!["dev-1"]))),
         ("only dev-1", Ok(OwnerCell::Only(vec!["dev-1"]))),
         (
             "dev-1, dev-2 and dev-3",

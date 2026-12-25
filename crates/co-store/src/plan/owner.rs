@@ -23,9 +23,9 @@ static BETWEEN: LazyLock<Regex> = pattern!(r"\s*[,+&/]\s*|\s+and\s+");
 pub enum OwnerCell<'c> {
     /// Free for each member of this role.
     Free(&'c str),
-    /// Nobody took it, and it is meant for the member of this name.
+    /// Nobody took it, and it is meant for the member of this name, which is all the cell holds.
     Wish(&'c str),
-    /// These alone: the name behind `only`, or several owners.
+    /// These alone: the name behind `only`, one with a note beside it, or several owners.
     Only(Vec<&'c str>),
     /// A member took it.
     Took {
@@ -80,25 +80,19 @@ impl<'c> TryFrom<&'c str> for OwnerCell<'c> {
         if let Some((_, [by, was])) = TOOK.captures(cell).map(|found| found.extract()) {
             return Ok(OwnerCell::Took { by, was });
         }
-        let none = || NoOwner(cell.to_owned());
+        if NAME.is_match(cell) {
+            return Ok(OwnerCell::Wish(cell));
+        }
         let part = cell.own_part();
-        let (only, part) = match part.trim().strip_prefix("only ") {
-            Some(rest) => (true, rest),
-            None => (false, part.trim()),
-        };
+        let part = part.trim();
+        let part = part.strip_prefix("only ").unwrap_or(part);
         let held = |name: &str| {
             let at = cell.find(name).filter(|_| NAME.is_match(name))?;
             cell.get(at..at + name.len())
         };
         let names: Option<Vec<&str>> = BETWEEN.split(part).map(held).collect();
-        match names
-            .filter(|_| !cell.starts_with("free ("))
-            .ok_or_else(none)?
-            .as_slice()
-        {
-            [one] if !only => Ok(OwnerCell::Wish(one)),
-            names => Ok(OwnerCell::Only(names.to_vec())),
-        }
+        let names = names.filter(|_| !cell.starts_with("free ("));
+        names.map(OwnerCell::Only).ok_or_else(|| NoOwner(cell.to_owned()))
     }
 }
 
