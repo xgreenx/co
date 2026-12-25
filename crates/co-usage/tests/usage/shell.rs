@@ -58,6 +58,14 @@ fn the_words_of_a_list_stand_where_they_are_read() {
     }
 }
 
+/// Break: count a `$` behind a backslash as the start of `$(`.
+#[test]
+fn a_bracket_behind_an_escaped_dollar_opens_nothing() {
+    let line = "grep \"\\$(\" notes; cat > case <<'END'\n(cd a; make b)\nEND\nls";
+    let programs: Vec<String> = Ran::all(line).into_iter().map(|ran| ran.program).collect();
+    assert_eq!(programs, ["grep", "cat", "ls"]);
+}
+
 /// Break: take the program for the first word whatever stands before it, or pass over a `(`.
 #[test]
 fn a_command_knows_whether_anything_stands_before_its_program() {
