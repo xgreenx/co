@@ -247,7 +247,10 @@ fn a_search_finds_the_newest_of_the_caller_s_messages_that_meet_every_condition(
         ..sent(5, OTHER, &[ME, LEAD], "the shape of the DOOR")
     };
     let desk = Desk::new(&[
-        sent(1, LEAD, &[ME], "The Shape\nof the page"),
+        Sent {
+            name: "lead-1".to_owned(),
+            ..sent(1, LEAD, &[ME], "The Shape\nof the page")
+        },
         sent(2, LEAD, &[OTHER], "a shape, not mine"),
         sent(3, ME, &[LEAD], "Read it"),
         sent(4, OTHER, &[ME], "a door"),
