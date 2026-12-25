@@ -16,7 +16,7 @@ const EVERY: &str = "**";
 
 /// Why a review's `back` cannot be taken.
 #[derive(Debug, Error)]
-pub enum BackError {
+pub(crate) enum BackError {
     /// It names no file.
     #[error("is empty: name the files whose change brings the request back to you, or \"{EVERY}\" for every file")]
     Empty,
