@@ -1743,6 +1743,7 @@ fn the_words_of_a_loop_are_read_as_folders() -> Outcome {
         "for d in zone area; do grep -r key ~/work/$d/src; done",
         "for d in zone tool; do find ~/work/$d -maxdepth 1 -name '*.txt'; done",
         "for d in $(b); do grep -r key ~/work/$d; done",
+        "for d in 'a tool'; do grep -r key ~/work/$d; done",
         "for d in zone tool; do echo $d; done; for d in $(b); do grep -r key ~/work/$d; done",
         "cd ~/work/zone; grep -r key",
         "cd ~/work/zone && rg --hidden key",
