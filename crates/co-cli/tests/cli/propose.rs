@@ -395,13 +395,18 @@ fn a_credential_is_written_nowhere() -> Outcome {
 }
 
 /// A file's words, a search's two ends, a question and a line the writer can't show are kept as they are; the writer's
-/// own words give way to the ruling they name. Break: quote the call as if it had answered.
+/// own words give way to the ruling they name. Breaks: quote the call as if it had answered; or keep a note under a topic
+/// without the reason why nothing brings it.
 #[test]
 fn each_kind_of_line_is_kept() -> Outcome {
     let member = Member::new()?;
     let topic = "text: Merge main instead of a rebase.\non: topic\ntopic: Git\nquestion: How does a branch follow main?\n\
+                 unseen: it is a choice while one works\n\
                  without: a workflow file\nwithout: refusing to allow\nsource: ada/company/docs/git.md\n\
                  quote: merge main into the branch\ntouches: none\nroles: all\nrepositories: all\n";
+    let silent = topic.replace("unseen: it is a choice while one works\n", "");
+    let refused = member.propose(&silent, false).expect_err("no reason").to_string();
+    assert!(refused.contains("- unseen: it has no answer"), "{refused}");
     assert_eq!(member.propose(topic, false)?, KEPT);
     let own = with("source", "session").replace("quote:", "quote: as D-001 says");
     member.propose(&own, true)?;
@@ -410,6 +415,7 @@ fn each_kind_of_line_is_kept() -> Outcome {
         .replace("without: [", "without: can't show it: it was in another session [");
     member.propose(&ran, true)?;
     let notes = member.notes()?;
+    assert!(notes.waiting().all(|standing| !standing.lacks_moment()));
     let forms: Vec<_> = notes.waiting().map(|standing| &standing.note.form).collect();
     assert!(
         matches!(&forms[0].without, Without::Steps { count: 2, .. }),

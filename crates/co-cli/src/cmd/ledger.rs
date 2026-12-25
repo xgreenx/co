@@ -7,6 +7,8 @@ mod known;
 use self::decision::{Added, DecisionCommand};
 use self::known::Known;
 use super::awaited::Listed;
+use super::hook::heard::Transcripts;
+use super::memory::propose::Told;
 use super::msg::ANSWER;
 use super::note::NoteCommand;
 use clap::{Args, Subcommand};
@@ -24,6 +26,7 @@ use co_ledger::{Day, Guide, Projects};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::queue::QueueCheck;
+use co_reader::Screen;
 use co_review::plan::Planned;
 use co_store::called::called;
 use co_store::roster::{Directory, Roster, Session};
@@ -54,7 +57,7 @@ pub enum LedgerArgs {
     /// Dated reminders for the owner (manager).
     #[command(subcommand)]
     Remind(RemindCommand),
-    /// Notes members are shown: send one back to its reader, or end it.
+    /// Notes members are shown: send one back to its reader, end it, or say what brings it.
     #[command(subcommand)]
     Note(NoteCommand),
 }
@@ -223,7 +226,21 @@ impl Command for LedgerArgs {
                 company.daemon()?,
             )?,
             LedgerArgs::Remind(remind) => remind.run(&writes()?)?,
-            LedgerArgs::Note(note) => note.run(&writes()?)?,
+            LedgerArgs::Note(note) => {
+                let pen = writes()?;
+                note.run(&pen, |event| {
+                    let closed = company
+                        .build()
+                        .closed_tasks()
+                        .map_err(|error| Refusal::new(format!("the closed tasks: {error}")))?;
+                    let screen = Screen {
+                        approvals: &pen.config.approvals,
+                        closed: &closed,
+                    };
+                    Told::of(event, &Transcripts::of(company, pen.store)?, &screen)
+                        .map_err(|error| Refusal::new(format!("the members' transcripts do not read: {error}")))
+                })?
+            }
         };
         // Standard output may be closed; what was written is in the store either way.
         ctx.out.write_all(printed.as_bytes()).ok();

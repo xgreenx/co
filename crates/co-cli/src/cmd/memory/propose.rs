@@ -15,8 +15,9 @@ use std::{env, fs, io, iter};
 
 use co_core::company::OWNER;
 use co_core::{Approvals, At, NoteId, Refusal, RoleNames};
+use co_ledger::Signature;
 use co_ledger::decisions::{Decision, Hold, Ledger, Moment, Unit};
-use co_ledger::notes::{Event, Form, Needed, Notes, Source, State, Without};
+use co_ledger::notes::{Event, Form, Needed, NoteMoment, Notes, Source, State, Without};
 use co_memory::search::Bm25;
 use co_reader::Screen;
 use co_roles::roles::Catalog;
@@ -376,6 +377,17 @@ impl Proposal<'_> {
             }
             let (standing, line) = notes.add(form, &desk.by, self.task, desk.now)?;
             write.add_rows(&[line], "note")?;
+            if standing.lacks_moment() {
+                let why = answers.unseen().map_err(|wrong| Refusal::from(Back::from(wrong)))?;
+                let moment = NoteMoment::Unseen { why: why.to_owned() };
+                let signature = Signature {
+                    by: &desk.by,
+                    at: desk.now,
+                };
+                let (_, line) =
+                    Notes::of(&*write)?.give_moment(standing.note.id, moment, signature, desk.screen.approvals)?;
+                write.add_rows(&[line], "note")?;
+            }
             Ok::<_, Refusal>(standing)
         })?;
         let id = kept.note.id;

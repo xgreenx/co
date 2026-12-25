@@ -59,7 +59,7 @@ impl Standing {
     pub fn searched(&self) -> String {
         let text = self.note.form.text.to_string();
         let mut parts = vec![text.as_str()];
-        if let Needed::Event(event) = self.needed() {
+        if let Some(event) = self.event() {
             let words = event.has.iter().chain(&event.command).flat_map(AnyOf::forms);
             parts.extend(words.map(String::as_str));
         }

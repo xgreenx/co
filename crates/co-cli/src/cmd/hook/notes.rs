@@ -60,7 +60,7 @@ impl<'c> Brought<'c> {
 
     /// Whether the event of the note `standing` is this step, in a repository it names or in any when it names none.
     fn needs(&self, standing: &Standing, home: &Home) -> bool {
-        let Needed::Event(event) = standing.needed() else {
+        let Some(event) = standing.event() else {
             return false;
         };
         let here = &standing.note.form.repositories;

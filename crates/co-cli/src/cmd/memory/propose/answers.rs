@@ -4,7 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{DecisionId, NoteId, PullRequestRef, Repo};
-use co_ledger::notes::{AnyOf, Event, How, Known, NoForm, On, Program, Shown, Text, Topic, Touch};
+use co_ledger::notes::{AnyOf, Event, How, Known, NoForm, NoteMoment, On, Program, Shown, Text, Topic, Touch};
 
 /// Opens the answer of a member who can't show the line asked for.
 const UNSHOWN: &str = "can't show it";
@@ -36,6 +36,8 @@ pub enum Field {
     Topic,
     /// The question.
     Question,
+    /// Why no program sees the moment.
+    Unseen,
     /// What a program would do.
     Program,
     /// The line that shows the harm.
@@ -55,7 +57,7 @@ pub enum Field {
 }
 
 /// Each field by the name that opens its line, with a right answer.
-const FIELDS: [(Field, &str, &str); 17] = [
+const FIELDS: [(Field, &str, &str); 18] = [
     (
         Field::Text,
         "text",
@@ -73,6 +75,11 @@ const FIELDS: [(Field, &str, &str); 17] = [
     ),
     (Field::Topic, "topic", "GitHub Actions workflows"),
     (Field::Question, "question", "Who can push a change to a workflow file?"),
+    (
+        Field::Unseen,
+        "unseen",
+        "it is a judgement while one writes; no command, file or message shows it",
+    ),
     (Field::Program, "program", "git push: refuse a branch behind its remote"),
     (
         Field::Without,
@@ -249,26 +256,61 @@ impl Answers {
             .map_err(|error| Field::Text.wrong(error.to_string()))
     }
 
-    /// When it is needed.
+    /// Why no program sees the moment of a note.
+    pub fn unseen(&self) -> Result<&str, Wrong> {
+        self.need(Field::Unseen)
+    }
+
+    /// What a member gives a note that is kept already: an event, or why there is none.
+    pub fn moment(&self) -> Result<NoteMoment, Wrong> {
+        if self.first(Field::Unseen).is_some() {
+            let why = self.unseen()?.to_owned();
+            return Ok(NoteMoment::Unseen { why });
+        }
+        match self.on()? {
+            Some(on) => Ok(NoteMoment::Event(self.event(on)?)),
+            None => Err(Field::On.wrong("the note has its topic: name an event, or say in `unseen` why there is none")),
+        }
+    }
+
+    /// When it is needed. One under a topic says why no program sees its moment.
     pub fn when(&self) -> Result<When, Wrong> {
-        let on = match self.need(Field::On)? {
+        let Some(on) = self.on()? else {
+            let topic = Topic {
+                topic: self.need(Field::Topic)?.to_owned(),
+                question: self.need(Field::Question)?.to_owned(),
+            };
+            self.unseen()?;
+            return Ok(When::Topic(topic));
+        };
+        let mut event = self.event(on)?;
+        let (seen, why) = match Line::of(self.need(Field::Seen)?) {
+            Line::Quoted(quote) => (Some(quote), "nobody looked for it yet".to_owned()),
+            Line::Unshown { why } => (None, why),
+        };
+        event.seen = Shown::Unshown { why };
+        Ok(When::Event { event, seen })
+    }
+
+    /// The kind of its event; none for a topic.
+    fn on(&self) -> Result<Option<On>, Wrong> {
+        Ok(Some(match self.need(Field::On)? {
             "answer" => On::Answer,
             "written" => On::Written,
             "created" => On::Created,
             "message" => On::Message,
             "call" => On::Call,
-            "topic" => {
-                return Ok(When::Topic(Topic {
-                    topic: self.need(Field::Topic)?.to_owned(),
-                    question: self.need(Field::Question)?.to_owned(),
-                }));
-            }
+            "topic" => return Ok(None),
             other => {
                 return Err(Field::On.wrong(format!(
                     "{other:?} is none of answer, written, created, message, call and topic"
                 )));
             }
-        };
+        }))
+    }
+
+    /// The event `on` with its words.
+    fn event(&self, on: On) -> Result<Event, Wrong> {
         let has = self.either(Field::Has)?;
         if has.is_empty() {
             return Err(Field::Has.wrong("an event needs the words that stand in it"));
@@ -277,18 +319,15 @@ impl Answers {
         if on != On::Answer && !command.is_empty() {
             return Err(Field::Command.wrong("it goes with `on: answer` alone"));
         }
-        let (seen, why) = match Line::of(self.need(Field::Seen)?) {
-            Line::Quoted(quote) => (Some(quote), "nobody looked for it yet".to_owned()),
-            Line::Unshown { why } => (None, why),
-        };
-        let event = Event {
+        Ok(Event {
             on,
             has,
             lacks: self.each(Field::Lacks),
             command,
-            seen: Shown::Unshown { why },
-        };
-        Ok(When::Event { event, seen })
+            seen: Shown::Unshown {
+                why: "it was given to a note that was there".to_owned(),
+            },
+        })
     }
 
     /// What a program would do instead.

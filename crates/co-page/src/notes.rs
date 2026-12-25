@@ -166,14 +166,14 @@ impl Reader {
                 .collect::<Option<Vec<_>>>()
         };
         let words = |words: &[AnyOf]| words.iter().map(|word| lines(word.forms())).collect::<Option<Vec<_>>>();
-        let event = match standing.needed() {
-            Needed::Event(event) => Some(Trigger {
+        let event = match standing.event() {
+            Some(event) => Some(Trigger {
                 on: event.on,
                 words: words(&event.has)?,
                 lacks: lines(&event.lacks)?,
                 command: words(&event.command)?,
             }),
-            Needed::Topic(_) => None,
+            None => None,
         };
         let question = match standing.topic() {
             Some(Topic { topic, question }) => Some(Question {

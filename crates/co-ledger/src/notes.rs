@@ -11,8 +11,8 @@ mod quotation;
 mod showing;
 
 pub use form::{
-    AnyOf, Checked, Event, Form, How, Known, KnownError, Needed, NoForm, On, Program, Shown, Text, TextError, Topic,
-    Touch, Without,
+    AnyOf, Checked, Event, Form, How, Known, KnownError, Needed, NoForm, NoteMoment, On, Program, Shown, Text,
+    TextError, Topic, Touch, Without,
 };
 pub use near::{Near, Topics};
 pub use place::{Place, Source};
@@ -58,6 +58,8 @@ pub struct Standing {
     instead: Option<Needed>,
     /// The topic its reader gave it beside its event, for a question to find it by.
     found: Option<Topic>,
+    /// What brings it by itself, or why nothing can, as a member said it later.
+    moment: Option<NoteMoment>,
     /// Its last move; none for a note nobody judged yet, or one another note replaced.
     pub moved: Option<Moved>,
 }
@@ -182,6 +184,13 @@ enum Row {
         to: Move,
         because: String,
     },
+    /// A note given what brings it by itself, or the reason why nothing can.
+    Moment {
+        id: NoteId,
+        at: At,
+        by: String,
+        moment: NoteMoment,
+    },
 }
 
 co_core::named!(Ending);
@@ -211,6 +220,19 @@ impl Standing {
     /// What the note is needed for now: its reader's topic, else what its writer named.
     pub fn needed(&self) -> &Needed {
         self.instead.as_ref().unwrap_or(&self.note.form.needed)
+    }
+
+    /// The event that brings it by itself: the one a member gave it later, else the one it is needed for.
+    pub fn event(&self) -> Option<&Event> {
+        match (&self.moment, self.needed()) {
+            (Some(NoteMoment::Event(event)), _) | (_, Needed::Event(event)) => Some(event),
+            (_, Needed::Topic(_)) => None,
+        }
+    }
+
+    /// Whether nothing brings it by itself and nobody said why.
+    pub fn lacks_moment(&self) -> bool {
+        self.moment.is_none() && self.event().is_none()
     }
 
     /// The question it is found by: the one it is needed for, else the one its reader gave it beside its event.
@@ -378,6 +400,36 @@ impl Notes {
         self.with(id, row)
     }
 
+    /// The note `id` with what brings it by itself, or why nothing can, signed `signature`, and the line that records it.
+    /// Refused for a note that is over, for a reason beside an event that stands, and for a moment that holds an empty text
+    /// or a credential `approvals` names.
+    pub fn give_moment(
+        &self,
+        id: NoteId,
+        moment: NoteMoment,
+        signature: Signature<'_>,
+        approvals: &Approvals,
+    ) -> Result<(Standing, Line), Refusal> {
+        let standing = self.note(id)?;
+        if let State::Ended(_) = standing.state {
+            return Err(Refusal::new(format!(
+                "{id} is {}, so nothing brings it",
+                standing.state
+            )));
+        }
+        if matches!((&moment, standing.event()), (NoteMoment::Unseen { .. }, Some(_))) {
+            return Err(Refusal::new(format!("an event brings {id} already")));
+        }
+        moment.check(approvals)?;
+        let row = Row::Moment {
+            id,
+            at: signature.at,
+            by: signature.by.to_owned(),
+            moment,
+        };
+        self.with(id, row)
+    }
+
     /// The note `id` once `row` is read, and the line that records the row.
     fn with(&self, id: NoteId, row: Row) -> Result<(Standing, Line), Refusal> {
         if self.partial {
@@ -405,6 +457,7 @@ impl Notes {
                     state: State::Waiting,
                     instead: None,
                     found: None,
+                    moment: None,
                     moved: None,
                 };
                 self.held.insert(standing.note.id, standing);
@@ -424,6 +477,8 @@ impl Notes {
                     standing.found = found.or_else(|| standing.found.take());
                     if let Some(topic) = topic {
                         standing.instead = Some(Needed::Topic(topic));
+                        // Its reader turned down the event that stood.
+                        standing.moment = None;
                     }
                     if let Some(text) = text {
                         standing.note.form.text = text;
@@ -432,6 +487,11 @@ impl Notes {
                 standing.moved = Some(Moved { at, by, because });
                 if standing.state == State::Live {
                     self.replace_by(id);
+                }
+            }
+            Row::Moment { id, moment, .. } => {
+                if let Some(standing) = self.held.get_mut(&id) {
+                    standing.moment = Some(moment);
                 }
             }
         }

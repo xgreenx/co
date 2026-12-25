@@ -13,8 +13,10 @@ use co_cli::cmd::ledger::decision::{
     Recorded, Replaces, Worked,
 };
 use co_cli::cmd::ledger::{NeedsArgs, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove};
+use co_cli::cmd::memory::propose::Told;
 use co_cli::cmd::msg::BodyFile;
-use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteRecheck, Over};
+use co_cli::cmd::msg::BodyFile;
+use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteMomentArgs, NoteRecheck, Over};
 use co_core::NoteId;
 use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER, OWNER_WORD};
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
@@ -28,7 +30,7 @@ use co_fixtures::tasks::{TaskFolder, URL, pull, session, subject, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{Association, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach, Wanted};
-use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
+use co_ledger::notes::{self, Event, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
 use co_ledger::{Day, Signature};
 use co_messages::awaited::{Item, Link, ListRoute};
 use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
@@ -1315,6 +1317,47 @@ fn a_damaged_notes_log_keeps_no_decision_out() -> Outcome {
     Ok(())
 }
 
+/// The place of an event is asked for only where one is given.
+fn unasked(_: &Event) -> Result<Told, Refusal> {
+    Err(Refusal::new("nobody looks for an event here"))
+}
+
+/// Breaks: record an event before its places were looked at; keep a note in the list that has its reason; or let a reason
+/// stand beside an event.
+#[test]
+fn a_note_is_given_what_brings_it_or_why_nothing_can() -> Outcome {
+    let desk = Desk::open();
+    let glob = desk.shown(resting("Quote zsh globs.", "Why is a glob refused?", flow()))?;
+    let tone = desk.shown(resting("Keep the owner's tense.", "How close do I stay?", flow()))?;
+    let give = |id: Option<NoteId>, body: &str, save: bool| {
+        let file = desk.folder.root().join("moment.txt");
+        fs::write(&file, body)?;
+        let command = NoteCommand::Moment(NoteMomentArgs {
+            id,
+            body_file: id.map(|_| BodyFile::Path(file)),
+            save,
+        });
+        desk.by("developer", |office| command.run(office, unasked))
+    };
+    assert_eq!(
+        give(None, "", false)?,
+        "N-0001 Quote zsh globs.\nN-0002 Keep the owner's tense.\n"
+    );
+    let event = "on: answer\nhas: no matches found";
+    assert!(
+        give(Some(glob), event, false).is_err(),
+        "its places are looked at first"
+    );
+    assert_eq!(give(Some(glob), event, true)?, "N-0001 comes by itself at its answer\n");
+    let why = "unseen: it is a judgement while one writes";
+    assert!(give(Some(glob), why, false).is_err(), "an event brings it");
+    assert_eq!(give(Some(tone), why, false)?, "N-0002 says why nothing brings it\n");
+    assert_eq!(give(None, "", false)?, "");
+    let wrong = give(Some(tone), "on: answer", true).expect_err("no words").to_string();
+    assert!(wrong.contains("an event needs the words that stand in it"), "{wrong}");
+    Ok(())
+}
+
 /// Break: move the note in co's name, or leave the reason out.
 #[test]
 fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
@@ -1325,7 +1368,7 @@ fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
         because: "bash now".into(),
     });
     assert_eq!(
-        desk.by("developer", |office| recheck.run(office))?,
+        desk.by("developer", |office| recheck.run(office, unasked))?,
         "N-0001 is waiting\n"
     );
     assert_eq!(desk.stands(id)?.1, "bash now");
@@ -1337,10 +1380,10 @@ fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
         })
     };
     assert_eq!(
-        desk.by("developer", |office| end(Over::Unhelpful).run(office))?,
+        desk.by("developer", |office| end(Over::Unhelpful).run(office, unasked))?,
         "N-0001 is over: unhelpful\n"
     );
-    let again = desk.by("developer", |office| end(Over::Wrong).run(office));
+    let again = desk.by("developer", |office| end(Over::Wrong).run(office, unasked));
     assert!(again.is_err(), "{again:?}");
     Ok(())
 }
