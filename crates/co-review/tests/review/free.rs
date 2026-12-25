@@ -72,6 +72,44 @@ fn the_rows_that_can_start_are_listed_for_their_role_alone() -> Outcome {
     Ok(())
 }
 
+/// A free row that waits for another is given by no take, and neither list names it until that one ended.
+/// Break: list what is free by its owner cell alone after a refused take, and it names a row that a take refuses.
+#[test]
+fn a_row_that_waits_is_neither_listed_nor_taken_until_its_need_has_come() -> Outcome {
+    let desk = desk()?;
+    let task = &desk.task;
+    let rows = |oven| {
+        let mill = ("Mill. grind", "architect", "any", "open");
+        let oven = ("Oven. bake it", "developer", "any", oven);
+        desk.frees(
+            task,
+            &[mill, oven, ("Later. bake more", "developer", "after Oven", "open")],
+        )
+    };
+    let refused = || desk.co("dev-a").take(desk.id(), "Mill").refused();
+    rows("parked (P-1)")?;
+    assert!(
+        refused().ends_with(&format!("\nNo row of {task} is free for a developer.")),
+        "{}",
+        refused()
+    );
+    assert_eq!(desk.free_to("dev-a", &[])?, "No row is free for you now.");
+    assert_eq!(
+        desk.co("dev-a").take(desk.id(), "Later").refused(),
+        format!("row Later of {task} waits for `Oven`.")
+    );
+
+    rows("done (live)")?;
+    let listed = format!("\nFree for a developer in {task}:\n- co take {task} Later: Later. bake more");
+    assert!(refused().ends_with(&listed), "{}", refused());
+    assert_eq!(
+        desk.free_to("dev-a", &[])?,
+        format!("Free for you, the one to take first at the top:\n- `co take {task} Later`: Bake more")
+    );
+    desk.co("dev-a").take(desk.id(), "Later")?;
+    Ok(())
+}
+
 /// Breaks: list a row that names the reader, who has it already; or leave out whom a row names.
 #[test]
 fn a_row_that_names_another_is_listed_last_with_that_member() -> Outcome {
