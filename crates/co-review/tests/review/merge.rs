@@ -665,12 +665,13 @@ fn red_checks_github_names_none_of_stop_the_merge_until_read() -> Outcome {
     Ok(())
 }
 
-/// Breaks, each in turn: let `objections` or `open_points` walk every last verdict.
+/// Break: let `State::counted` give every last verdict, and both cases turn.
 #[test]
 fn a_verdict_beside_the_seats_neither_stops_a_merge_nor_answers_a_persons_point() -> Outcome {
-    for (decision, notes, says) in [
-        (Decision::Changes, Vec::new(), None),
-        (Decision::Approve, vec![comment(BETWEEN)?], Some("> Please rename it")),
+    let mut merges = Vec::new();
+    for (decision, notes) in [
+        (Decision::Changes, Vec::new()),
+        (Decision::Approve, vec![comment(BETWEEN)?]),
     ] {
         let desk = Desk::open()?.approved(URL)?.later();
         let beside = Verdict {
@@ -685,12 +686,10 @@ fn a_verdict_beside_the_seats_neither_stops_a_merge_nor_answers_a_persons_point(
             github: &github,
             read: None,
         };
-        match (merge.by("team-lead")?, says) {
-            (Err(why), Some(says)) => assert!(why.contains(says), "{why}"),
-            (Ok(_), None) => {}
-            (merged, says) => return Err(format!("{merged:?}, not {says:?}").into()),
-        }
+        let merged = merge.by("team-lead")?;
+        merges.push(merged.map_err(|why| why.contains("> Please rename it")));
     }
+    assert_eq!(merges, [Ok(MergeMethod::Squash), Err(true)]);
     Ok(())
 }
 

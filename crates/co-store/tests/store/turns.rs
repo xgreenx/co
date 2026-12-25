@@ -718,9 +718,10 @@ fn a_verdict_beside_the_seats_fills_no_place_and_holds_no_merge() {
 }
 
 /// The team lead approved over a member's `changes`; what the member says beside the seats takes nothing from that.
-/// Breaks: let `approved` or `recast` of `Turns::fresh` read any verdict.
+/// Breaks: let `approved` of `Turns::fresh` read any verdict, and the first case turns; let `recast`, and the second.
 #[test]
 fn a_verdict_beside_the_seats_leaves_the_leads_decision_as_it_is() {
+    let mut fresh = Vec::new();
     for (at, later) in [(HEAD, Decision::Approve), (OLD, Decision::Changes)] {
         let mut case = Case::new();
         // The changes at the older commit count at this one, which the thread already held.
@@ -739,12 +740,10 @@ fn a_verdict_beside_the_seats_leaves_the_leads_decision_as_it_is() {
         let Ok(objectors) = turns.objectors(&pr, Some(&head), None);
         assert_eq!(objectors.len(), 1, "the changes that counted, at {at}");
         let Ok(reviews) = turns.reviews(&pr, Some(&head));
-        let Ok(fresh) = turns.fresh(&pr, Some(&head), reviews["team-lead"], &objectors);
-        assert!(
-            fresh.is_empty(),
-            "{later} beside the seats, after changes at {at}: {fresh:?}"
-        );
+        let Ok(seats) = turns.fresh(&pr, Some(&head), reviews["team-lead"], &objectors);
+        fresh.push(seats.len());
     }
+    assert_eq!(fresh, [0, 0]);
 }
 
 /// Each verdict a minute apart, so the round's time names one verdict. Break: take the first request's time, and the
