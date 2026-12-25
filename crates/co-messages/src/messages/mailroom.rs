@@ -951,9 +951,10 @@ impl Mailroom {
         inbox.is_some_and(|inbox| inbox.open().any(|ask| ask.sent.sender == asker))
     }
 
-    /// Whether anybody owes `asker` an answer.
-    pub fn awaits(&self, asker: &str) -> bool {
-        self.index.inboxes.keys().any(|member| self.owes(member, asker))
+    /// When `asker` sent the last ask that somebody owes it an answer to; none where nobody does.
+    pub fn awaits(&self, asker: &str) -> Option<At> {
+        let open = self.index.inboxes.values().flat_map(Inbox::open);
+        open.filter(|ask| ask.sent.sender == asker).map(|ask| ask.sent.at).max()
     }
 
     /// Each open ask with the member that owes its answer, by member.

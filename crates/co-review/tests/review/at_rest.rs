@@ -1,6 +1,7 @@
 //! What a member that comes to rest is told of: the rows it took that nothing moves on, and the words that say so.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use co_core::TaskId;
 use co_fixtures::pr;
@@ -8,6 +9,7 @@ use co_fixtures::tasks::pull;
 use co_review::at_rest::{AtRest, Unheld};
 use co_review::free::FreeRow;
 use co_store::roster::Roster;
+use co_store::task::Tasks as _;
 
 use crate::fixture::{Desk, Outcome};
 
@@ -16,12 +18,12 @@ impl Desk {
     fn standing(&self, name: &str, moved: &BTreeSet<TaskId>) -> Outcome<Vec<FreeRow>> {
         let roster = Roster::of(self.store())?;
         let member = roster.by_session(&format!("local_{name}")).ok_or("no member")?;
-        Ok(self.co(name).standing_still(member, &roster, moved)?)
+        Ok(self.co(name).standing_still(member, &roster, moved, None)?)
     }
 }
 
-/// Breaks: count a row that nobody took yet, one of another member, one whose request is open, one that waits, or one
-/// of a task that something moves on.
+/// Breaks: count a row that nobody took yet, one of another member, one whose request is open, or one of a task that
+/// something moves on; let an open ask from before the take keep it silent.
 #[test]
 fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it() -> Outcome {
     let desk = Desk::open()?;
@@ -61,6 +63,15 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
         )
     );
     assert_eq!(still(&BTreeSet::from([task.clone()]))?, Vec::<String>::new(), "a run");
+
+    let roster = Roster::of(desk.store())?;
+    let member = roster.by_session("local_dev-row").ok_or("no member")?;
+    let take = desk.store().load(&desk.task)?.row_takes["A"].at;
+    let second = Duration::from_secs(1);
+    for (asked, rows) in [(take - second, 1), (take + second, 0)] {
+        let still = desk.co("dev-row").standing_still(member, &roster, &none, Some(asked))?;
+        assert_eq!(still.len(), rows, "an ask of {asked}, the row taken at {take}");
+    }
 
     desk.linked_to(&desk.task, pr!(21))?;
     let mut co = desk.co("dev-row");

@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use co_core::TaskId;
 use co_core::daemon::Route;
+use co_core::{At, TaskId};
 use co_messages::messages::record::MessageId;
 use co_store::Label;
 use co_store::roster::{Member, Roster};
@@ -73,17 +73,21 @@ impl fmt::Display for AtRest {
 
 impl Company<'_> {
     /// The rows `member` took that it can work on now and that nothing moves on: none with an open request or a wait,
-    /// and none of the tasks `moved`, which something else moves on.
+    /// none of the tasks `moved`, which something else moves on, and none taken before it sent, at `asked`, the last
+    /// ask that somebody owes it an answer to.
     pub fn standing_still(
         &self,
         member: &Member,
         roster: &Roster,
         moved: &BTreeSet<TaskId>,
+        asked: Option<At>,
     ) -> Result<Vec<FreeRow>, CompanyError> {
-        let mut rows = self.board(roster)?.to_start(member);
+        let board = self.board(roster)?;
+        let mut rows = board.to_start(member);
         rows.retain(|begun| {
-            let took = begun.row.taker() == Some(member.name.as_str());
-            took && !moved.iter().any(|task| task.as_str() == begun.task)
+            let take = board.take(begun).filter(|take| take.name == member.name);
+            take.is_some_and(|take| asked.is_none_or(|asked| asked < take.at))
+                && !moved.iter().any(|task| task.as_str() == begun.task)
         });
         Ok(rows)
     }

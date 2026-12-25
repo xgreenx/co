@@ -9,7 +9,7 @@ use co_core::{Body, Event, LastRows, StaffLimits, TaskId};
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Listing, Task, TaskFile, Tasks};
+use co_store::task::{Listing, Take, Task, TaskFile, Tasks};
 use co_store::{Row, RowState, Wait, Waits};
 use jiff::Timestamp;
 
@@ -187,6 +187,12 @@ impl<'r> Board<'r> {
         };
         let going = self.tasks.iter().filter(|open| open.task.paused.is_none());
         going.flat_map(of).collect()
+    }
+
+    /// The take that wrote the owner cell of `one`; none where the plan names its owner itself.
+    pub(crate) fn take(&self, one: &FreeRow) -> Option<&Take> {
+        let open = self.tasks.iter().find(|open| open.task.id == one.task)?;
+        open.task.take_of(&one.row)
     }
 
     /// What the logs of its tasks hold, each line with its task.

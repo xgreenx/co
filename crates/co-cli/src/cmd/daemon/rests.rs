@@ -103,10 +103,12 @@ impl Rests {
 
     /// The rows of `member` that nothing moves on.
     fn rows(&self, member: &Member, roster: &Roster) -> Result<Vec<FreeRow>, Refusal> {
-        match self.moved(member)? {
-            Some(moved) => Ok(self.looks.company().standing_still(member, roster, &moved)?),
-            None => Ok(Vec::new()),
-        }
+        let Some(moved) = self.moved(member)? else {
+            return Ok(Vec::new());
+        };
+        // Whoever owes it an answer to an ask since its take moves the row on.
+        let asked = self.room.read(|mailroom| mailroom.awaits(&member.session));
+        Ok(self.looks.company().standing_still(member, roster, &moved, asked)?)
     }
 }
 
@@ -117,14 +119,10 @@ impl Answer<RestRoute> for Rests {
         let Some(member) = roster.by_session(session) else {
             return Ok(None);
         };
-        // Whoever owes it an answer moves it on.
-        let rows = match self.room.read(|mailroom| mailroom.awaits(session)) {
-            true => Vec::new(),
-            false => self.rows(member, &roster).unwrap_or_else(|error| {
-                tracing::warn!(%error, member = member.name, "what a member's rows wait for was not read");
-                Vec::new()
-            }),
-        };
+        let rows = self.rows(member, &roster).unwrap_or_else(|error| {
+            tracing::warn!(%error, member = member.name, "what a member's rows wait for was not read");
+            Vec::new()
+        });
         let rest = AtRest {
             unheld: self.unheld(member, &roster)?,
             rows,
