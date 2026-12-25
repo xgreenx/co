@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{
-    Account, Acts, AskedMethod, At, Decision, Doer, MergesWithoutOwner, PrLinked, PrState, PrTagged, PullRequestRef,
-    Sha, Verdict,
+    Account, Acts, AskedMethod, At, Decision, Doer, MergesWithoutOwner, PrLinked, PrRow, PrState, PrTagged,
+    PullRequestRef, Sha, Verdict,
 };
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at, opened};
 use co_fixtures::pr;
@@ -1548,6 +1548,45 @@ fn nothing_merges_while_the_owners_stop_of_all_work_stands() -> Outcome {
         stops: None,
     })?;
     assert!(merge(&github())?.is_ok());
+    Ok(())
+}
+
+/// Breaks: merge while any row that a request is for is held; merge one that no row names; or merge nothing while a hold
+/// leaves rows out.
+#[test]
+fn a_hold_lets_a_request_merge_whose_rows_it_all_leaves_out() -> Outcome {
+    let merges = |rows: &[&str]| -> Outcome<Result<(), String>> {
+        let desk = Desk::open()?.approved(URL)?;
+        if let [row, beside @ ..] = rows {
+            desk.write_as(
+                "developer",
+                PrRow {
+                    url: URL.parse()?,
+                    row: (*row).to_owned(),
+                    beside: beside.iter().map(ToString::to_string).collect(),
+                },
+            )?;
+        }
+        desk.staff(Change::Held {
+            at: BETWEEN.parse()?,
+            entry: "p1".to_owned(),
+            words: "stop all but two".to_owned(),
+            except: ["Fee", "Page"].map(|row| format!("{}/{row}", desk.id())).into(),
+        })?;
+        let merge = Merge {
+            desk: &desk,
+            github: &github(),
+            read: None,
+        };
+        Ok(merge.by("team-lead")?.map(|_| ()))
+    };
+    for rows in [&["Fee"][..], &["Page", "Fee"]] {
+        assert_eq!(merges(rows)?, Ok(()), "{rows:?}");
+    }
+    for rows in [&[][..], &["Docs"], &["Fee", "Docs"]] {
+        let refused = merges(rows)?.err().ok_or("a merge of what is held")?;
+        assert!(refused.contains("held by"), "{rows:?}: {refused}");
+    }
     Ok(())
 }
 
