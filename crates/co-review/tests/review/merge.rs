@@ -673,7 +673,7 @@ fn red_checks_github_names_none_of_stop_the_merge_until_read() -> Outcome {
         .by("manager")
     };
     let why = merge(None)?.unwrap_err();
-    assert!(why.contains("the checks failed"), "{why}");
+    assert!(why.contains("its checks failed"), "{why}");
     assert!(merge(Some(LATER.parse()?))?.is_ok());
     Ok(())
 }
@@ -711,7 +711,7 @@ fn a_verdict_beside_the_seats_neither_stops_a_merge_nor_answers_a_persons_point(
 fn the_managers_changes_at_the_head_hold_the_merge_and_any_others_stop_it_until_read() -> Outcome {
     let read = Some(LATER.parse()?);
     for (role, sha, since, read, says) in [
-        ("manager", HEAD, false, read, Some("the manager holds")),
+        ("manager", HEAD, false, read, Some("the manager asked for changes on")),
         ("manager", OLD, false, None, Some("at an older head")),
         ("manager", OLD, false, read, None),
         ("developer", HEAD, false, None, Some("at this head")),

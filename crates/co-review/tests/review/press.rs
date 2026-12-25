@@ -189,7 +189,7 @@ fn a_rule_of_the_branch_is_a_note_beside_a_merge() -> Outcome {
             merge.decision = decision;
         })?;
         let shown = desk.ready(&github, &merge(squash, false)?)?;
-        let told = |note: &String| note.contains(says) && note.contains("all the same");
+        let told = |note: &String| note.contains(says) && note.contains("merge it anyway");
         assert!(shown.notes.iter().any(told), "{says}: {shown:?}");
     }
     let unapproved = with(|_, merge, _| {
@@ -274,7 +274,7 @@ fn an_approval_says_who_holds_the_request_or_that_nobody_can_tell() -> Outcome {
     desk.holds.0.replace(Some(vec![Told::hold()?]));
     assert!(says("dev-1 holds")?);
     desk.holds.0.replace(None);
-    assert!(says("Nobody can tell who holds")?);
+    assert!(says("We can't tell right now whether")?);
     Ok(())
 }
 
@@ -295,10 +295,7 @@ fn what_the_company_would_wait_for_is_a_note_before_a_merge() -> Outcome {
             with(|ci, _, _| ci.draft = true)?,
             "If you press, it is marked finished and merged.",
         ),
-        (
-            with(|_, merge, _| merge.status = MergeStatus::Unknown)?,
-            "still working out",
-        ),
+        (with(|_, merge, _| merge.status = MergeStatus::Unknown)?, "checking"),
         (
             with(|_, merge, _| merge.stacked_on = Some(stacked.clone()))?,
             "merges after",

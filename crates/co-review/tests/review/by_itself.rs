@@ -317,7 +317,7 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             request.changes("build/checks.toml");
             Ok(())
         }),
-        ("has no approve", |request| {
+        ("has no approval", |request| {
             request.desk = Complete::on(Desk::open()?)?;
             Ok(())
         }),
