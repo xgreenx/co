@@ -677,6 +677,7 @@ impl Daemon {
                 checks,
                 merges: self.config.approvals.merge.clone(),
                 roles: self.config.roles.clone(),
+                build: self.build.clone(),
                 reach,
                 known: self.known.clone(),
                 clock,

@@ -122,6 +122,7 @@ impl Freed {
             member,
             session: &session,
             limits,
+            staff: None,
         };
         task.take_refusal(&taker, row).is_none()
     }

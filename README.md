@@ -98,11 +98,12 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 |---|---|
 | `company.toml` | the owner, the company's repository, its GitHub App and its folders; `program` is the repository of `co`'s own code, for `co update`; `public` lists your own repositories that strangers read: what a member writes there or in `program` with `gh` first passes `build/names.sh text`, a program of yours that ends with 1 where it finds a word you don't want read. Without it nothing is sent there |
 | `roles.toml`, `templates`, `briefs`, `docs/org.md` | the roles, and the texts their prompts are made from; a role's `effort` (`medium` where unset), `user_servers = true` for a role whose sessions load your own MCP servers, `records = true` for one that may write a knowledge record |
-| `routing.toml` | the triage questions, which reviews a change needs, and in `next_piece` which members hear of their next piece of work as a turn ends |
+| `routing.toml` | the triage questions, which reviews a change needs, and in `next_piece` which members hear of their next piece of work as a turn ends; from the moment in `named_rows_free` a row that names a member who has not begun it is open to the others of its role |
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |
 | `app.toml` | the GitHub App's id, key file and installations |
 | `reviews.toml`, `limits.toml` | the roles that review, and what a member never takes |
 | `asks.toml` | whose turn is held while a reply of theirs asks the owner for something that stands on no item of the owner's list: `holds = ["manager"]`, by role. A small model call reads each such reply, about a cent or two. Without the file nobody is held |
+| `consents.toml` | the lists whose new entries somebody agrees to before they merge, such as the accepted licences: `repo`, the TOML file in `path`, the key of its `list`, the `topic` of `routing.toml` whose owner answers, and the question in `ask`, `yes`, `no` and `undo`. The author of a pull request that adds an entry gets the `co ask` command at its link and at the push. Without the file nobody is asked |
 | `projects.toml` | the repositories of each project |
 | `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of; the main branches whose red checks are told to who broke them |
 | `deploys.toml` | the workflows whose runs deploy something: how each run ended stands in its task's log |

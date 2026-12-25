@@ -35,10 +35,11 @@ use crate::state::StateFile;
 use co_core::company::OWNER_LOGIN;
 use co_core::daemon::Serves;
 use co_core::{
-    At, Clock, CompanyRoles, Home, MANAGER, MainRow, MergeTable, PrState, PullRequestRef, Refusal, Repo, Ruling,
+    At, Build, Clock, CompanyRoles, Home, MANAGER, MainRow, MergeTable, PrState, PullRequestRef, Refusal, Repo, Ruling,
     RunRef, Sha, ShortSha as _, StaffLimits, TEAM_LEAD, Whole as _,
 };
 use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, ReviewState, RunStand, Settlement};
+use co_ledger::{Consent, ConsentError};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Awaited, Ending, Merge, Record, RunNow, Settling, Wake};
@@ -319,6 +320,8 @@ pub struct WorkerReads<G> {
     pub merges: MergeTable,
     /// The roles the company has.
     pub roles: CompanyRoles,
+    /// The build folder, whose table of what needs a yes is read at each push.
+    pub build: Build,
     /// The members' sessions: a notice goes past a member it finds none for.
     pub reach: Arc<dyn Reach>,
     /// What is known of commits already.
@@ -938,9 +941,32 @@ impl<G: GitHub> Teller<G> {
             }
         }
         match linked {
-            Some(linked) => self.committed(pr, linked),
+            Some(linked) => {
+                self.committed(pr, linked)?;
+                self.unagreed(pr, linked)
+            }
             None => Ok(()),
         }
+    }
+
+    /// Tells the member `linked` names of each entry `pr` adds that needs a yes, once for the same ones.
+    fn unagreed(&mut self, pr: &PullRequestRef, linked: &Linked) -> Result<(), Untold> {
+        let questions = match Consent::questions(&self.reads.build, &*self.github, pr, &linked.task) {
+            Ok(questions) => questions,
+            Err(error) => {
+                tracing::warn!(url = %pr, %error, "co watch.github: what needs a yes was not read");
+                return match error {
+                    ConsentError::GitHub(_) => Err(Untold),
+                    ConsentError::Table(_)
+                    | ConsentError::Toml { .. }
+                    | ConsentError::NoList { .. }
+                    | ConsentError::Quote(_) => Ok(()),
+                };
+            }
+        };
+        questions
+            .iter()
+            .try_for_each(|question| self.log.once(&linked.to, question, Wake::Now))
     }
 
     /// Whether a reviewer who would hear of a push gave a verdict on `pr` in a task of `linking`, at any head.

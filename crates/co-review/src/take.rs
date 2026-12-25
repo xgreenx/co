@@ -1,14 +1,15 @@
 //! Why `co take` gives or refuses a task's open plan row to a standing member, as the row offers of `co plan` and
 //! `co unassign` read it too, so nobody is offered a row a take refuses.
 
+use co_core::company::OWNER;
 use co_core::{CODE_OWNER, CompanyRoles, MANAGER, REVIEWER, Refusal, StaffLimits, Work};
 use co_store::called::called;
-use co_store::roster::{CLAUDE, Member, Session};
+use co_store::roster::{CLAUDE, Member, Roster, Session};
 use co_store::task::Task;
-use co_store::{Plan, Row, Waits};
+use co_store::{OwnerCell, Plan, Row, Waits};
 
 /// A standing member taking a row.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Taker<'a> {
     /// The member.
     pub member: &'a Member,
@@ -16,15 +17,20 @@ pub struct Taker<'a> {
     pub session: &'a Session,
     /// The limits that keep a member from the rows it never takes.
     pub limits: &'a StaffLimits,
+    /// The staff, where a row that names a member who has not begun it is open to the others of its role; none where it
+    /// is that member's alone.
+    pub staff: Option<&'a Roster>,
 }
 
 /// A take before it is held against the plan.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub(crate) struct Taking<'a> {
     /// The member that takes.
     pub(crate) member: &'a Member,
     /// The limits that keep a member from the rows it never takes.
     pub(crate) limits: &'a StaffLimits,
+    /// As [`Taker::staff`].
+    pub(crate) staff: Option<&'a Roster>,
     /// The row, by its id or more of its label's first words.
     pub(crate) named: &'a str,
     /// What the open rows wait for, which keeps a member from one.
@@ -113,19 +119,29 @@ impl Takes for Task {
             member,
             session,
             limits,
+            staff,
         } = *taker;
         let role = CompanyRoles::position_of(&member.role);
         let held = self.role_of(session);
         let known = self.member_of(session).unwrap_or(&session.id);
         let name = self.names.get(known).map_or(member.name.as_str(), String::as_str);
         let begins = row.open() && row.cell().is_some_and(|cell| cell.begun_by(name));
-        if !begins && row.free_for() != Some(member.role.as_str()) {
+        let meant = match row.cell() {
+            Some(OwnerCell::Wish(one)) if row.open() && one != OWNER => staff.map(|staff| staff.member(one)),
+            _ => None,
+        };
+        let shared = meant.flatten().is_some_and(|other| other.role == member.role);
+        if !begins && !shared && row.free_for() != Some(member.role.as_str()) {
             let why = match row.free_for() == Some(role) {
                 true => format!(" ({}s take no {} rows)", called(&member.role), called(role)),
                 false => String::new(),
             };
+            let nobody = match meant {
+                Some(None) => " No member has that name, so a team lead writes a role there.",
+                _ => "",
+            };
             return Some(Refusal::new(format!(
-                "row {} of {} is not free for a {}{why}: its owner cell reads '{}'.",
+                "row {} of {} is not free for a {}{why}: its owner cell reads '{}'.{nobody}",
                 row.id(),
                 self.id,
                 called(&member.role),
