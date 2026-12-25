@@ -81,8 +81,45 @@ impl Kimi {
         })
     }
 
-    /// Whether Kimi's sign-in under `home` lists the adapter's model; with no sign-in or no such model, the member
-    /// halts on the owner's step.
+    /// What the rest of a [`FAILED`] line means: a lost session, a turn the usage limit refused, or a failed turn.
+    fn failed(&mut self, failure: &str) -> Heard {
+        if failure.starts_with(NO_SESSION.0) && failure.ends_with(NO_SESSION.1) {
+            return Heard::Lost;
+        }
+        match self.limited.take() {
+            Some(error) => Heard::Ended(Ended::Limited { error, refresh: None }),
+            None => Heard::Ended(Ended::Failed(failure.to_owned())),
+        }
+    }
+}
+
+/// The adapter that runs the CLI `install` names.
+pub fn adapter(install: Install) -> Result<Box<dyn Adapter>, AdapterError> {
+    Ok(Box::new(Kimi::of(install)?))
+}
+
+impl Adapter for Kimi {
+    fn vendor(&self) -> Vendor {
+        Vendor::Kimi
+    }
+
+    /// No telemetry, and no update an interactive run staged: the release that runs stays the one installed.
+    fn env(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("KIMI_DISABLE_TELEMETRY", "1".to_owned()),
+            ("KIMI_CODE_NO_AUTO_UPDATE", "1".to_owned()),
+        ]
+    }
+
+    fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError> {
+        self.signed_in(card, home)?;
+        Ok(vec![Written {
+            path: PathBuf::from(SYSTEM),
+            text: card.text.clone(),
+        }])
+    }
+
+    /// By Kimi's own file, which has to list the adapter's model too.
     fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
         let path = home.join(CONFIG);
         let step = format!(
@@ -133,44 +170,6 @@ impl Kimi {
                 }
             ),
         })
-    }
-
-    /// What the rest of a [`FAILED`] line means: a lost session, a turn the usage limit refused, or a failed turn.
-    fn failed(&mut self, failure: &str) -> Heard {
-        if failure.starts_with(NO_SESSION.0) && failure.ends_with(NO_SESSION.1) {
-            return Heard::Lost;
-        }
-        match self.limited.take() {
-            Some(error) => Heard::Ended(Ended::Limited { error, refresh: None }),
-            None => Heard::Ended(Ended::Failed(failure.to_owned())),
-        }
-    }
-}
-
-/// The adapter that runs the CLI `install` names.
-pub fn adapter(install: Install) -> Result<Box<dyn Adapter>, AdapterError> {
-    Ok(Box::new(Kimi::of(install)?))
-}
-
-impl Adapter for Kimi {
-    fn vendor(&self) -> Vendor {
-        Vendor::Kimi
-    }
-
-    /// No telemetry, and no update an interactive run staged: the release that runs stays the one installed.
-    fn env(&self) -> Vec<(&'static str, String)> {
-        vec![
-            ("KIMI_DISABLE_TELEMETRY", "1".to_owned()),
-            ("KIMI_CODE_NO_AUTO_UPDATE", "1".to_owned()),
-        ]
-    }
-
-    fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError> {
-        self.signed_in(card, home)?;
-        Ok(vec![Written {
-            path: PathBuf::from(SYSTEM),
-            text: card.text.clone(),
-        }])
     }
 
     fn skills(&self) -> PathBuf {

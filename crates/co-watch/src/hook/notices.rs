@@ -23,6 +23,7 @@
 use crate::event::{By, GitHubEvent, GitHubRoute, OutsidePost, PrChange};
 use crate::headchecks::HeadChecks;
 use crate::hook::delivery::Kind;
+use crate::hook::left::{Left, Reviewed};
 use crate::hook::logged::Logged;
 use crate::hook::pushed::Pushed;
 use crate::hook::reach::Reach;
@@ -35,7 +36,7 @@ use crate::state::StateFile;
 use co_core::company::OWNER_LOGIN;
 use co_core::daemon::Serves;
 use co_core::{
-    At, Build, Clock, CompanyRoles, Home, MANAGER, MainRow, MergeTable, PrState, PullRequestRef, Refusal, Repo, Ruling,
+    At, Build, Clock, CompanyRoles, Config, Home, MANAGER, MainRow, PrState, PullRequestRef, Refusal, Repo, Ruling,
     RunRef, Sha, ShortSha as _, StaffLimits, TEAM_LEAD, Whole as _,
 };
 use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, ReviewState, RunStand, Settlement};
@@ -91,6 +92,9 @@ pub trait Settles: Send + Sync {
 
     /// Whether an open ask of `member`'s names `pr` alone, as one for its review does.
     fn asked(&self, member: &str, pr: &PullRequestRef) -> bool;
+
+    /// Whether a merge line for `pr` at `head` stands open.
+    fn lined(&self, pr: &PullRequestRef, head: &Sha) -> bool;
 
     /// Each pull request an ask waits on to merge or close.
     fn waited(&self) -> Vec<PullRequestRef>;
@@ -213,6 +217,11 @@ impl Settles for RoomNotices {
         })
     }
 
+    fn lined(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        self.room
+            .read(|mailroom| mailroom.merge_lines(pr).any(|line| line.sha == head.as_str()))
+    }
+
     fn waited(&self) -> Vec<PullRequestRef> {
         self.room.read(Mailroom::waited)
     }
@@ -316,8 +325,9 @@ pub struct WorkerReads<G> {
     pub limits: StaffLimits,
     /// The checks of the PRs, and the GitHub all else is read from, again for each event.
     pub checks: Arc<HeadChecks<G>>,
-    /// Who merges each repo's PRs: the managers hear of the owner's merges where he alone merges.
-    pub merges: MergeTable,
+    /// Who merges each repo's PRs, and which reviews each needs: the managers hear of the owner's merges where he alone
+    /// merges.
+    pub config: Config,
     /// The roles the company has.
     pub roles: CompanyRoles,
     /// The build folder, whose table of what needs a yes is read at each push.
@@ -909,7 +919,12 @@ impl<G: GitHub> Teller<G> {
         let passed = told.iter().find_map(Told::ready).cloned();
         let mut untold = Ok(());
         for told in told {
-            untold = self.say(&linked, &url, &told).and(untold);
+            let said = match self.with_left(pr, &linked, told) {
+                Ok(Some(told)) => self.say(&linked, &url, &told),
+                Ok(None) => Ok(()),
+                Err(Untold) => Err(Untold),
+            };
+            untold = said.and(untold);
         }
         match passed {
             Some(head) => self.passed(pr, &head).and(untold),
@@ -1343,7 +1358,7 @@ impl<G: GitHub> Teller<G> {
             })?;
         }
         let judge = Judge {
-            table: &self.reads.merges,
+            table: &self.reads.config.approvals.merge,
             github: &*self.github,
         };
         let ruling = judge.ruling(pr, &said).map_err(|e| {
@@ -1420,6 +1435,55 @@ impl<G: GitHub> Teller<G> {
             .collect())
     }
 
+    /// `told` for the member `linked` names; where it tells that CI passed, with what is left to do for `pr`, and none
+    /// where the member heard of this head's CI before, whatever was left then.
+    fn with_left(&mut self, pr: &PullRequestRef, linked: &Linked, mut told: Told) -> Result<Option<Told>, Untold> {
+        let url = pr.to_string();
+        let (key, opening) = (told.key(linked, &url), told.text(linked, &url));
+        if let Told::Ci {
+            head,
+            outcome: Outcome::Passed,
+            draft,
+            left,
+            ..
+        } = &mut told
+        {
+            if self.told.contains(&key) || self.log.told_opening(&opening)?.contains(&linked.to) {
+                return Ok(None);
+            }
+            *left = self
+                .left(pr, linked, head, *draft)
+                .map(|read| read.text(pr, head, &self.co));
+        }
+        Ok(Some(told))
+    }
+
+    /// What is left to do for `pr` at `head`; none where no task or GitHub told it, where it is over, or where its merge
+    /// line was sent.
+    fn left(&self, pr: &PullRequestRef, linked: &Linked, head: &Sha, draft: bool) -> Option<Left> {
+        let config = &self.reads.config;
+        let reviewed = self.reads.staff.read(|index, roster| {
+            let gone = roster.gone(&self.reads.limits);
+            Reviewed::of(pr, &linked.to, (index, roster), gone, config)
+        });
+        let reviewed = reviewed.unwrap_or_else(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: the task of its reviews was not read");
+            None
+        })?;
+        if draft {
+            return Some(Left::Ready);
+        }
+        let mut carry = Carry::new(&*self.github, self.reads.known.clone(), Carry::monotonic());
+        match reviewed.left(head, config, &*self.github, &mut carry) {
+            Ok(Left::Line(_)) if self.settles.lined(pr, head) => None,
+            Ok(left) => Some(left),
+            Err(e) => {
+                tracing::warn!(url = %pr, error = %e, "co watch.github: what it still needs was not read");
+                None
+            }
+        }
+    }
+
     /// How CI ended on the head of a PR the company opened; none while it runs, or when every failing check is a run
     /// GitHub refused for the account's billing.
     fn ci(&self, pr: &PullRequestRef) -> Result<Option<Told>, GitHubError> {
@@ -1437,6 +1501,7 @@ impl<G: GitHub> Teller<G> {
                 failing: ci.failing,
                 failed: ci.failed,
                 draft: ci.draft,
+                left: None,
             })
         }))
     }
@@ -1606,6 +1671,8 @@ enum Told {
         failed: Option<At>,
         /// Whether the PR is a draft.
         draft: bool,
+        /// What is left to do once it passed, in words; none where that was not read, or a merge line was sent.
+        left: Option<String>,
     },
 }
 
@@ -1741,8 +1808,12 @@ impl Told {
             Told::Ci {
                 head,
                 outcome: Outcome::Passed,
+                left,
                 ..
-            } => format!("{task}: {url}: CI passed at {}", head.short_sha()),
+            } => {
+                let left = left.as_ref().map(|left| format!(". {left}")).unwrap_or_default();
+                format!("{task}: {url}: CI passed at {}{left}", head.short_sha())
+            }
         }
     }
 }

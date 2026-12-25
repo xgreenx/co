@@ -675,7 +675,7 @@ impl Daemon {
                 staff,
                 limits: self.limits()?,
                 checks,
-                merges: self.config.approvals.merge.clone(),
+                config: self.config.clone(),
                 roles: self.config.roles.clone(),
                 build: self.build.clone(),
                 reach,

@@ -52,7 +52,7 @@ use co_messages::queue::{
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::underway::Underway;
-use co_messages::word::{self, FileRooms, PauseNotices, WordMail, Words};
+use co_messages::word::{self, PauseNotices, WordMail, Words};
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
 use co_page::deploys::TaskDeploys;
@@ -548,17 +548,7 @@ impl<'d> Routes<'d> {
                 build: self.daemon.build.clone(),
             }),
         };
-        let through: Handlers = match takes {
-            Some(Takes::All(presses)) => vec![
-                Arc::new(FileRooms {
-                    door: presses.door.clone(),
-                    words: Arc::clone(&presses.words.words),
-                }),
-                Arc::new(presses),
-            ],
-            Some(Takes::Words(alone)) => vec![Arc::new(alone)],
-            None => Vec::new(),
-        };
+        let through = takes.map(Takes::handlers).unwrap_or_default();
         let ringing = Ringing {
             room: self.room.clone(),
             staff: self.staff.clone(),
