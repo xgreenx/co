@@ -32,11 +32,11 @@ pub struct Details {
     pub by: Option<String>,
     /// How it is taken back, or that it can't be.
     pub undo: String,
-    /// What stands still until the owner answers.
+/// What stands still until the owner answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holds: Vec<Hold>,
-    /// What makes it the owner's to decide; none where a manager put it to the owner, or where a later co wrote what
-    /// this one does not know.
+    /// What makes it the owner's to decide; none where a manager put it to the owner, or where a later co wrote what this
+    /// one does not know.
     #[serde(default, deserialize_with = "His::known", skip_serializing_if = "Option::is_none")]
     pub his: Option<His>,
 }

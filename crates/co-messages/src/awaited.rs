@@ -118,8 +118,7 @@ impl fmt::Display for Link {
 }
 
 impl Item {
-    /// Its mark: another one as soon as any part of it is written anew. One that comes back unchanged has the mark it
-    /// had.
+    /// Its mark: another one as soon as any part of it is written anew. One that comes back unchanged has the mark it had.
     pub fn mark(&self) -> Result<Mark, serde_json::Error> {
         Mark::of(&Item {
             until: None,

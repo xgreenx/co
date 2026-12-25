@@ -659,8 +659,8 @@ fn a_word_whose_files_do_not_go_is_not_written() {
     assert_eq!(desk.log(), "");
 }
 
-/// Breaks: refuse a file of a kind that a later `co` wrote, and no word is taken or shown; or leave it out, and the
-/// file is gone a day later.
+/// Breaks: refuse a file of a kind that a later `co` wrote, and no word is taken or shown; or leave it out, and the file
+/// is gone a day later.
 #[test]
 fn a_file_of_a_later_co_s_kind_keeps_its_word_and_stays() {
     let desk = Desk::open();

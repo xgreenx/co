@@ -682,9 +682,9 @@ impl Questioning {
         needing
     }
 
-    /// Ends `open` with an answer: its asker and who needs it are woken with the whole text, and the task's lead, who
-    /// is told and the managers a question came to the owner by read one line at their next turn, with who needs it and
-    /// is off.
+    /// Ends `open` with an answer: its asker and who needs it are woken with the whole text, and the task's lead, who is
+    /// told and the managers a question came to the owner by read one line at their next turn, with who needs it and is
+    /// off.
     fn settle(&self, by: By<'_>, scene: &Scene, open: &Open, given: Given<'_>) -> Result<Answered, Refusal> {
         let Given {
             said,
@@ -815,8 +815,8 @@ impl Questioning {
         Ok(heard)
     }
 
-    /// Takes `open` back: who had it reads so at its next turn. Where a manager does it, its asker and who needs it
-    /// hear at once that it has no answer.
+    /// Takes `open` back: who had it reads so at its next turn. Where a manager does it, its asker and who needs it hear
+    /// at once that it has no answer.
     fn take_back(&self, by: &answer::Asking, scene: &Scene, open: &Open) -> Result<Answered, Refusal> {
         let Question { id, about, what, .. } = &open.question;
         let at = self.now();
@@ -1089,8 +1089,8 @@ impl Answer<AnswerRoute> for Questioning {
 }
 
 impl Answer<RaisedRoute> for Questioning {
-    /// The questions of `tasks`; of one whose texts stay with its members, any other caller learns that it was asked,
-    /// to whom, by whom and since when.
+    /// The questions of `tasks`; of one whose texts stay with its members, any other caller learns that it was asked, to
+    /// whom, by whom and since when.
     fn answer(&self, by: &answer::Asking, tasks: Vec<TaskId>) -> Result<TaskQuestions, Refusal> {
         let told = self.sending.room.read(|mailroom| mailroom.questions().of(&tasks));
         let closed = self.build.closed_tasks()?;

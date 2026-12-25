@@ -300,8 +300,7 @@ impl Words {
         Ok(said)
     }
 
-    /// `picked` as this machine holds them. The log is held meanwhile, so none is tidied away before its word is
-    /// written.
+    /// `picked` as this machine holds them. The log is held meanwhile, so none is tidied away before its word is written.
     fn attached(&self, picked: &[Picked]) -> Result<Vec<Attached>, NotSaid> {
         let held = |one: &Picked| {
             let stored = self.files.get(&one.sum).map_err(NotSaid::Files)?;

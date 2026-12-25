@@ -519,8 +519,8 @@ fn a_replaced_decision_names_the_one_that_replaced_it() {
     assert_eq!(replaced_by.map(|id| id.number()), Some(2));
 }
 
-/// Break: judge the task alone, judge the words without their line, cut a name out of a saying, or show the words that
-/// a held decision stands on.
+/// Break: judge the task alone, judge the words without their line, cut a name out of a saying, or show the words that a
+/// held decision stands on.
 #[test]
 fn a_saying_that_names_a_held_task_or_a_person_is_counted_alone() {
     let said = Said::open();
@@ -655,9 +655,9 @@ fn an_ask_that_was_passed_on_shows_who_holds_it_now() {
     assert_eq!(readers[0], asked("rev-2"));
 }
 
-/// A word says who has it until the answer is there: the furthest of those it asks, not the manager with the copy, and
-/// at work only while the turn lasts in which the member read it. Breaks: leave out the turn's start, and a member in a
-/// later turn is still at work on it; show it once it is answered.
+/// A word says who has it until the answer is there: the furthest of those it asks, not the manager with the copy, and at
+/// work only while the turn lasts in which the member read it. Breaks: leave out the turn's start, and a member in a later
+/// turn is still at work on it; show it once it is answered.
 #[test]
 fn a_word_says_how_far_it_is_until_it_is_answered() {
     let mut said = Said::open();
@@ -724,8 +724,8 @@ fn what_the_page_never_shows_is_counted_or_empty() {
     assert!(matches!(&talk.entries[0].what, What::Answer { to, text: None, .. } if *to == shown));
 }
 
-/// Break: put a word in the general talk that is about a task or changes one, answers an item of one or asks back about
-/// it, on the list or off it, or takes such a word back, or leave the decision on it at a saying with the same words.
+/// Break: put a word in the general talk that is about a task or changes one, answers an item of one or asks back about it, on
+/// the list or off it, or takes such a word back, or leave the decision on it at a saying with the same words.
 #[test]
 fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
     let said = Said::open();

@@ -712,8 +712,8 @@ fn a_manager_takes_a_question_off_the_owners_list_and_its_asker_hears_so() {
     assert!(refused.contains("only its asker"), "{refused}");
 }
 
-/// Breaks: let a manager answer for the owner; take the item off and leave the question; keep the item when the
-/// question is taken back, or tell the managers nothing of it.
+/// Breaks: let a manager answer for the owner; take the item off and leave the question; keep the item when the question
+/// is taken back, or tell the managers nothing of it.
 #[test]
 fn no_member_answers_for_the_owner_and_its_asker_takes_it_back() {
     let office = Office::new();

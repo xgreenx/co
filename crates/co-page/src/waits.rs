@@ -40,16 +40,16 @@ impl Route for WaitsRoute {
     const WRITES: bool = false;
 }
 
-/// What waits on the owner. An item or a blocker with a text the page may not show is in `hidden` alone, and nowhere
-/// once the owner answered it.
+/// What waits on the owner. An item or a blocker with a text the page may not show is in `hidden` alone, and nowhere once
+/// the owner answered it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnOwner {
     /// The items of the owner's list, in the order added. One that is answered waits on the owner no more.
     pub items: Vec<WaitingItem>,
     /// The open blockers to the owner, task by task.
     pub blockers: Vec<WaitingBlocker>,
-    /// The lists of buttons that were pressed, in their order: each until it ended and another one is pressed, or one
-    /// of its items alone.
+    /// The lists of buttons that were pressed, in their order: each until it ended and another one is pressed, or one of
+    /// its items alone.
     pub lists: Vec<WaitingList>,
     /// How many more items, blockers and lists there are.
     pub hidden: usize,
@@ -64,7 +64,7 @@ pub struct OnOwner {
 /// An item of the owner's list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitingItem {
-    /// Its number.
+        /// Its number.
     pub n: u32,
     /// The member that added it, or whose question it asks.
     pub by: Option<MemberName>,
@@ -168,7 +168,7 @@ pub struct WaitingDetails {
     pub by: Option<Line>,
     /// How it is taken back, or that it can't be.
     pub undo: Line,
-    /// What stands still until the owner answers.
+/// What stands still until the owner answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holds: Vec<WaitingHold>,
     /// What makes it the owner's to decide; none where a manager put it to the owner.
@@ -186,7 +186,7 @@ pub enum Owned {
     Act(Line),
     /// A decision that the page may show.
     Decision {
-        /// Its number.
+            /// Its number.
         id: DecisionId,
         /// What it keeps for the owner.
         keeps: Line,
@@ -213,7 +213,7 @@ pub struct WaitingChoice {
 pub enum Ended {
     /// One that the page may show.
     Decision {
-        /// Its number.
+            /// Its number.
         id: DecisionId,
         /// What it says.
         settles: Line,
@@ -478,8 +478,8 @@ impl Reader {
         }
     }
 
-    /// Held where `item`, or one of the texts `more` beside it, names what the page never shows. What it links and what
-    /// its button is about join `repos`.
+    /// Held where `item`, or one of the texts `more` beside it, names what the page never shows. What it links and what its
+    /// button is about join `repos`.
     pub(crate) fn item(&self, item: &Awaited, more: &[&str], repos: &mut Vec<Repo>) -> Result<(), Held> {
         let by = self.member(&item.by);
         let link = item.ends();
@@ -498,8 +498,8 @@ impl Reader {
         self.nameless(texts, repos)
     }
 
-    /// `marked` as the page shows it. A bare `#7` is a pull request of one of `repos`, of what the item links or of
-    /// what its button is about.
+    /// `marked` as the page shows it. A bare `#7` is a pull request of one of `repos`, of what the item links or of what
+    /// its button is about.
     fn awaited(&self, marked: &Marked, mut repos: Vec<Repo>, ended: &Named) -> Result<WaitingItem, Held> {
         let Marked {
             awaited: item,
