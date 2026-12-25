@@ -1,9 +1,11 @@
 //! A page laid in a folder: read whole or refused, and served as its list says.
 
-use std::fs;
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::symlink;
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::time::Duration;
+use std::{fs, thread};
 
 use co_core::daemon::Reply;
 use co_core::{Sha, Way};
@@ -48,7 +50,7 @@ impl Laid {
     }
 }
 
-/// Breaks, each in turn: name the commit to the internet; ask for the owner first; end the wait with the first answer.
+/// Breaks, each in turn: name the commit to the internet; ask for the owner first.
 #[test]
 fn a_server_tells_its_own_network_which_commit_it_serves() {
     let (one, two) = ("1".repeat(40), "2".repeat(40));
@@ -86,6 +88,35 @@ fn a_server_tells_its_own_network_which_commit_it_serves() {
     assert!(!internet.get("/commit").body.contains(&one));
     let nobody = PageSocket(bin.path().join("page.sock")).serves(&first, Duration::from_millis(50));
     assert_eq!(nobody.expect("a folder"), Served::Nobody);
+}
+
+/// Break: end the wait with the first answer.
+#[test]
+fn a_question_waits_for_the_server_that_takes_over() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let socket = folder.path().join("page.sock");
+    let [old, new] = ["1", "2"].map(|digit| digit.repeat(40));
+    let commit = new.parse().expect("a commit");
+    let first = UnixListener::bind(&socket).expect("a socket");
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            answer(&first, &old);
+            fs::remove_file(&socket).expect("its socket");
+            answer(&UnixListener::bind(&socket).expect("a socket"), &new);
+        });
+        let served = PageSocket(socket.clone()).serves(&commit, Duration::from_secs(20));
+        assert_eq!(served.expect("an answer"), Served::Commit(commit.clone()));
+    });
+}
+
+/// Takes one question and answers it with `body`.
+fn answer(server: &UnixListener, body: &str) {
+    let (stream, _) = server.accept().expect("a question");
+    let mut lines = BufReader::new(&stream).lines();
+    while lines.next().is_some_and(|line| !line.expect("a line").is_empty()) {}
+    (&stream)
+        .write_all(format!("HTTP/1.1 200 OK\r\n\r\n{body}").as_bytes())
+        .expect("an answer");
 }
 
 /// Break: name the documents and the open files in the program, whatever the list says.
