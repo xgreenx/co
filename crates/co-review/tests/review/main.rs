@@ -12,6 +12,7 @@ mod change;
 mod decided;
 mod fence;
 mod findings;
+mod finish;
 mod fixture;
 mod free;
 mod handover;

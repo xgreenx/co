@@ -61,7 +61,7 @@ pub use config::*;
 pub use deadline::Deadline;
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Chatted, Created, Decision, Deployed, DispatchStarted, Dispatched, Event,
-    EventError, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed, Merged,
+    EventError, Finished, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed, Merged,
     MergesWithoutOwner, Message, Moved, Paused, Pinned, PrHeld, PrLinked, PrOutside, PrRow, PrSettled, PrTagged,
     PrUntagged, Ran, Released, ReposAdded, ReposRemoved, Resolved, Resumed, RouteName, Routed, RunGranted, Scope,
     Standing, StepTaken, Tags, Taken, Trigger, Unassigned, Unplaced, Verdict, WindowGranted, json_lines,

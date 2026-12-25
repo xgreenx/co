@@ -25,7 +25,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::roster::Session;
+use crate::roster::{Roster, Session};
 
 pub use ahead::Ahead;
 pub use co_github::{Carries, CarryError, MergeState, NoCarry};
@@ -526,6 +526,7 @@ impl Task {
             | Body::Deployed(_)
             | Body::ActGranted(_)
             | Body::PrHeld(_)
+            | Body::Finished(_)
             | Body::LastRows(_)
             | Body::Message(_) => {}
         }
@@ -772,6 +773,20 @@ impl Task {
         [TEAM_LEAD, MANAGER]
             .into_iter()
             .find_map(|role| self.holding(&[role], gone).first().copied())
+    }
+
+    /// The name of the member `id`: as the task gave it, else as the staff knows it, else the id.
+    pub fn name_of<'a>(&'a self, id: &'a str, staff: &'a Roster) -> &'a str {
+        let given = self.names.get(id).map(String::as_str);
+        given
+            .or_else(|| staff.by_session(id).map(|member| member.name.as_str()))
+            .unwrap_or(id)
+    }
+
+    /// Who runs the task among the members of `roster`: [`Task::lead`] with everyone else gone.
+    pub fn standing_lead(&self, roster: &Roster) -> Option<&str> {
+        let gone = self.members.keys().filter(|member| roster.by_session(member).is_none());
+        self.lead(&gone.cloned().collect())
     }
 
     /// The member whose verdicts on a PR are its self-review: the one that linked it, none when someone outside the

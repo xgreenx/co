@@ -39,6 +39,7 @@ pub mod quiet;
 pub mod quote;
 pub mod reminders;
 pub mod request;
+pub mod resolved;
 pub mod ring;
 pub mod ringing;
 pub mod runends;

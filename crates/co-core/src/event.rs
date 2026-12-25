@@ -210,6 +210,20 @@ pub struct Taken {
     pub repos: Vec<String>,
 }
 
+/// A row of the task's plan ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finished {
+    /// The row's id.
+    pub row: String,
+    /// What it leaves, as written: the link of a pull request or another page, a file, a message, a decision. None of a
+    /// row that was given up.
+    #[serde(default)]
+    pub results: Vec<String>,
+    /// Why it was given up; none for a row that is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<String>,
+}
+
 /// The task's leads heard that a member has no row to start after these.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastRows {
@@ -946,6 +960,7 @@ bodies! {
     Deployed => "deployed",
     ActGranted => "act-granted",
     Taken => "taken",
+    Finished => "finished",
     LastRows => "last-rows",
     Moved => "moved",
     Paused => "paused",
