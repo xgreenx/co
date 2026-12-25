@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
+use super::fresh::Freshness;
 use super::news::News;
 use super::own_runs::OwnRuns;
 use super::pieces::Pieces;
@@ -588,6 +589,12 @@ impl<'d> Routes<'d> {
             identify: identify.clone(),
             said: Mutex::default(),
         };
+        let freshness = Freshness {
+            looks: self.daemon.looks(&self.room, &self.github),
+            store: Arc::clone(&self.daemon.store),
+            identify: identify.clone(),
+            work: self.daemon.home.work(),
+        };
         let nexts = Nexts {
             store: Arc::clone(store.reading()),
             merge: self.daemon.config.approvals.merge.clone(),
@@ -666,6 +673,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
             Arc::new(rests),
+            Arc::new(freshness),
             Arc::new(pieces),
             Arc::new(news),
         ];

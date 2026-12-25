@@ -382,6 +382,8 @@ pub struct Prompt {
     pub wait: Duration,
     /// The visible prompt.
     pub reminder: String,
+    /// What the session is prompted with once its conversation is cleared; none where it goes on in the one it has.
+    pub clear: Option<String>,
 }
 
 /// The prompt as the mod reads it, its fields in the order the mod was written for.
@@ -390,6 +392,8 @@ struct PromptLine<'a> {
     ids: &'a [MessageId],
     wait_s: u64,
     reminder: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clear: Option<&'a str>,
 }
 
 impl Prompt {
@@ -407,6 +411,7 @@ impl Prompt {
                 named.len(),
                 named.join(", ")
             ),
+            clear: None,
         }
     }
 
@@ -418,6 +423,14 @@ impl Prompt {
         }
     }
 
+    /// No delivery before the conversation is cleared, whose empty one then reads `first`.
+    pub fn clearing(first: String) -> Self {
+        Self {
+            clear: Some(first),
+            ..Self::default()
+        }
+    }
+
     /// The JSON line `co msg prompt` prints for the mod: whole seconds of wait, rounded up.
     pub fn line(&self) -> Result<String, serde_json::Error> {
         let wait_s = self.wait.as_secs() + u64::from(self.wait.subsec_nanos() > 0);
@@ -425,6 +438,7 @@ impl Prompt {
             ids: &self.ids,
             wait_s,
             reminder: &self.reminder,
+            clear: self.clear.as_deref(),
         })
     }
 }

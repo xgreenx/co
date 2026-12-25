@@ -1265,7 +1265,7 @@ fn carried() -> Vec<Received> {
 }
 
 fn prompt(text: bool) -> Msg {
-    Msg::Prompt(Prompt { text })
+    Msg::Prompt(Prompt { text, clears: None })
 }
 
 /// The prompt the mod submits stands in the user's place, so it names ids and senders and never a

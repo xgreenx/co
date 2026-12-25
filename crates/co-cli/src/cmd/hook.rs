@@ -35,6 +35,7 @@ use co_messages::envelope::{COMPACT_WINDOW, EndedRoute, PostAsk, PostRoute, Stan
 use co_messages::msg::shown::Shown;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use co_review::at_rest::RestRoute;
+use co_review::fresh::{Due, FreshAsk, FreshRoute};
 use co_review::news::NewsRoute;
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_session::transcript::Transcript;
@@ -258,10 +259,15 @@ impl StopHook {
             let parts: Vec<String> = asked.into_iter().chain(input.next_piece(&daemon)).collect();
             return Ok((!parts.is_empty()).then(|| parts.join(GAP)));
         }
-        let open = ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
+        let mut open = ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
+        let due = input.due(&daemon);
+        if due.as_ref().is_some_and(Due::noted) {
+            // The empty conversation reads them.
+            open.retain(|item| !matches!(item, Item::Unread { .. }));
+        }
         // A notice or an offer alone waits for the next wake; once another item blocks, the block carries it too.
         if !open.iter().any(Item::holds_a_turn) {
-            let parts: Vec<String> = asked.into_iter().chain(input.goes_on(&daemon)).collect();
+            let parts: Vec<String> = asked.into_iter().chain(input.goes_on(&daemon, due.as_ref())).collect();
             return Ok((!parts.is_empty()).then(|| parts.join(GAP)));
         }
         let mut room = HookRoom::hook();
@@ -290,7 +296,7 @@ impl StopHook {
             .into_iter()
             .chain(list)
             .chain(asked)
-            .chain(input.goes_on(&daemon))
+            .chain(input.goes_on(&daemon, due.as_ref()))
             .collect();
         Ok(Some(parts.join(GAP)))
     }
@@ -309,14 +315,19 @@ impl StopHook {
 
 impl StopInput {
     /// What a turn that ends goes on with: what the caller left with nobody, and its next piece, unless that names a
-    /// row, which comes first; then the news of the tasks it runs that the owner has not been told.
-    fn goes_on(&self, daemon: &impl Daemon) -> Vec<String> {
+    /// row, which comes first; then the news of the tasks it runs that the owner has not been told. A member that is
+    /// `due` an empty conversation gets no piece: it is asked for its note, once a turn.
+    fn goes_on(&self, daemon: &impl Daemon, due: Option<&Due>) -> Vec<String> {
         let rest = ask::<RestRoute>(daemon, &(), DEADLINE)
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: what the caller left with nobody was not read"))
             .ok()
             .flatten();
         let begun = rest.as_ref().is_some_and(|rest| !rest.rows.is_empty());
-        let piece = if begun { None } else { self.next_piece(daemon) };
+        let piece = match due {
+            Some(due) => (!due.noted()).then(|| due.asks_note()),
+            None if begun => None,
+            None => self.next_piece(daemon),
+        };
         let news = ask::<NewsRoute>(daemon, &(), DEADLINE)
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: the news of the caller's tasks was not read"))
             .ok()
@@ -327,6 +338,18 @@ impl StopInput {
             .chain(piece)
             .chain(news)
             .collect()
+    }
+
+    /// The row whose end leaves the caller's conversation to nobody; none where its memory is needed still.
+    fn due(&self, daemon: &impl Daemon) -> Option<Due> {
+        let asked = FreshAsk {
+            conversation: self.session_id.clone()?,
+            clears: false,
+        };
+        ask::<FreshRoute>(daemon, &asked, DEADLINE)
+            .inspect_err(|error| tracing::warn!(%error, "co hook stop: whether a new conversation is due was not read"))
+            .ok()
+            .flatten()
     }
 
     /// The caller's next piece of work, which the turn goes on with; none for a conversation that is nearly full, which

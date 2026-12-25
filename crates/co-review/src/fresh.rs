@@ -1,22 +1,25 @@
 //! Members whose memory still holds a row they ended: each begins an empty conversation before it takes the next one.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use co_core::daemon::Route;
 use co_core::{At, Body, Event, ForWhom, MANAGER, TEAM_LEAD};
 use co_store::raised::TaskQuestions;
 use co_store::roster::Roster;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use crate::company::{Company, CompanyError};
 use crate::last_row::Board;
 
 /// A row that a member finished or let go of. One that its lead gave up is not the lead's own work.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndedRow {
     /// The id of its task.
     pub task: String,
@@ -24,6 +27,12 @@ pub struct EndedRow {
     pub row: String,
     /// When.
     pub at: At,
+}
+
+impl fmt::Display for EndedRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "row `{}` of {}", self.row, self.task)
+    }
 }
 
 impl EndedRow {
@@ -46,7 +55,7 @@ impl EndedRow {
 const NOTE: &str = "next.md";
 
 /// A member's note for its next conversation, which knows nothing but that and its card.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandOver(pub PathBuf);
 
 impl HandOver {
@@ -63,7 +72,7 @@ impl HandOver {
 }
 
 /// A member whose memory nothing needs any more.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Due {
     /// The row it ended last.
     pub ended: EndedRow,
@@ -76,6 +85,45 @@ impl Due {
     pub fn noted(&self) -> bool {
         self.note.written_since(self.ended.at)
     }
+
+    /// What tells the member to write its note.
+    pub fn asks_note(&self) -> String {
+        let (ended, note) = (&self.ended, self.note.0.display());
+        format!(
+            "You ended {ended}, so your next work begins in an empty conversation: `co` offers you nothing before, and \
+             clears this one by itself once your note stands. Write {note} anew: the next conversation knows that file \
+             and your card, nothing else. Into it go your standing duties, what you promised and to whom, your open \
+             rows with their next step, and each open request with its link and what is left on it. Then end your turn."
+        )
+    }
+
+    /// What the empty conversation reads first.
+    pub fn begins(&self) -> String {
+        let (ended, note) = (&self.ended, self.note.0.display());
+        format!(
+            "This conversation is new: you ended {ended} in the last one, whose memory is gone. Read {note} first, \
+             which you wrote for yourself there, and go on from it."
+        )
+    }
+}
+
+/// `member.fresh`: the caller, where nothing needs the memory of its conversation any more; none for a member that
+/// begins none anew, and for a conversation that is not the one its session goes on in.
+pub struct FreshRoute;
+
+impl Route for FreshRoute {
+    const NAME: &'static str = "member.fresh";
+    type Ask = FreshAsk;
+    type Answer = Option<Due>;
+}
+
+/// The conversation that a member's program asks for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FreshAsk {
+    /// The conversation.
+    pub conversation: String,
+    /// Whether the program that asks can clear it: only then does `co` begin to follow the session's conversations.
+    pub clears: bool,
 }
 
 /// Whose sessions begin an empty conversation once a row of their own has ended.
