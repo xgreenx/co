@@ -421,12 +421,28 @@ fn a_script_that_builds_is_refused_with_the_build_it_starts() -> Outcome {
             "cat > ~/engine/new.sh <<'END'\n# don't lint\ncargo test $@\nEND\nsh ~/engine/new.sh",
             "~/engine/new.sh",
         ),
+        (
+            "cat > ~/engine/new.sh <<'END'\ncat > log <<'IN'\nIN\ncargo test $@\nEND\nsh ~/engine/new.sh",
+            "~/engine/new.sh",
+        ),
+        (
+            "cd ~/engine; cat > new.sh <<'END'\ncargo test $@\nEND\nsh ./new.sh",
+            "./new.sh",
+        ),
+        (
+            "at=~/engine; cat > $at/new.sh <<'END'\ncargo test $@\nEND\nsh $at/new.sh",
+            "~/engine/new.sh",
+        ),
     ] {
         let decision = desk.answer(line)?.ok_or_else(|| format!("{line}: a refusal"))?;
         assert_eq!(decision.permission_decision.as_deref(), Some("deny"), "{line}");
         let why = decision.permission_decision_reason.ok_or("a reason")?;
         assert!(
             why.contains(&format!("`{script}` starts `cargo test $@`")),
+            "{line}: {why}"
+        );
+        assert!(
+            why.ends_with("A step that builds nothing runs by its own command, as `cargo fmt` does."),
             "{line}: {why}"
         );
     }
@@ -437,6 +453,7 @@ fn a_script_that_builds_is_refused_with_the_build_it_starts() -> Outcome {
         "sh ~/engine/none.sh",
         ". ~/engine/values",
         "cat > ~/engine/check.sh <<'END'\necho done\nEND\nsh ~/engine/check.sh",
+        "cat > ~/look.sh <<'END'\ncargo test\nEND\nsh ~/engine/look.sh",
         "cat > ~/engine/new.sh <<'END'\ncargo test\nEND\nchmod +x ~/engine/new.sh",
         "sh ~/engine",
         "bash -n ~/engine/check.sh",

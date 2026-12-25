@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::fmt::{self, Display, Formatter};
 use std::fs;
 use std::iter;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::pattern;
@@ -97,8 +97,32 @@ struct Look<'l> {
     home: &'l Path,
     /// How many more scripts are read.
     left: Cell<usize>,
-    /// The files that the line itself writes from a heredoc, by name, each with its text.
-    written: RefCell<Vec<(String, String)>>,
+    /// The files that the line itself writes from a heredoc.
+    written: RefCell<Vec<Written>>,
+}
+
+/// A file that a line writes from a heredoc.
+struct Written {
+    /// Its path as the line spells it.
+    path: String,
+    /// The folder that the line starts in.
+    folder: PathBuf,
+    text: String,
+}
+
+impl Written {
+    /// Whether it is the script that a command in `folder` names as `script`. A path with a variable in it is known by
+    /// its file's name alone.
+    fn is(&self, script: &str, home: &Path, folder: &Path) -> bool {
+        if self.path.contains('$') {
+            return PastQueue::name(&self.path) == PastQueue::name(script);
+        }
+        let started = at(home, folder, script);
+        // The line may go into another folder before it writes, or after.
+        [folder, &self.folder]
+            .into_iter()
+            .any(|from| at(home, from, &self.path) == started)
+    }
 }
 
 impl Starter {
@@ -198,8 +222,11 @@ impl Look<'_> {
     /// the file may be.
     fn heredoc(&self, heredoc: &Heredoc, folder: &Path) -> Option<PastQueue> {
         for ran in heredoc.readers() {
-            let written = ran.written().into_iter();
-            let written = written.map(|path| (PastQueue::name(path).to_owned(), heredoc.body.clone()));
+            let written = ran.written().into_iter().map(|path| Written {
+                path: path.to_owned(),
+                folder: folder.to_owned(),
+                text: heredoc.body.clone(),
+            });
             self.written.borrow_mut().extend(written);
             let words = Look::words(ran);
             if let Some(Started::Fed) = Started::of(&words) {
@@ -279,14 +306,18 @@ impl Look<'_> {
     /// The first build of the script at `path`; none in one that the settings leave to be started by hand, or that
     /// does not read.
     fn script(&self, path: &str, folder: &Path) -> Option<PastQueue> {
-        let name = PastQueue::name(path);
         self.left.set(self.left.get().checked_sub(1)?);
-        if self.lanes.free(&[name.to_owned()]) {
+        if self.lanes.free(&[PastQueue::name(path).to_owned()]) {
             return None;
         }
-        let written = self.written.borrow().iter().rfind(|(file, _)| file == name).cloned();
+        // Released before the script is read, which may write files too.
+        let written = {
+            let files = self.written.borrow();
+            let file = files.iter().rfind(|file| file.is(path, self.home, folder));
+            file.map(|file| file.text.clone())
+        };
         let text = match written {
-            Some((_, text)) => text,
+            Some(text) => text,
             None => Look::text(&at(self.home, folder, path))?,
         };
         let past = self.line(&text, folder)?;
@@ -395,7 +426,8 @@ impl Display for PastQueue {
             return write!(
                 f,
                 "Builds and tests go through the queue here, those of a script too: `{script}` starts `{command}`. Queue \
-                 each of its builds by itself, `co run add --task <task> -- <the build>`, and start the rest without them."
+                 each of its builds by itself, `co run add --task <task> -- <the build>`, and start the rest without them. A \
+                 step that builds nothing runs by its own command, as `cargo fmt` does."
             );
         }
         f.write_str("Builds and tests go through the queue here. In the same folder: `")?;
