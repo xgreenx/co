@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use co_core::System;
-use co_fixtures::store::{Clones, GitStore};
+use co_fixtures::store::{Clones, GitStore, git};
 use co_store::store::{Store, StoreError, Writers};
 
 /// A git run as a member runs it in `cwd`, with the repository's hooks, and `repair` in `CO_STORE_REPAIR` where given.
@@ -119,7 +119,7 @@ fn co_writes_in_no_copy_whose_git_file_names_the_store() {
     let main = clones.clone("main");
     let store = clones.store(&main, Writers::Any);
     written(&store);
-    let head = git_head(&main);
+    let head = git(&main, &["rev-parse", "refs/heads/tasks"]);
     let copy = clones.dir().join("copy");
     let copied = Command::new("cp")
         .arg("-R")
@@ -133,10 +133,5 @@ fn co_writes_in_no_copy_whose_git_file_names_the_store() {
         .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]));
 
     assert!(matches!(refused, Err(StoreError::Borrowed { .. })), "{refused:?}");
-    assert_eq!(git_head(&main), head);
-}
-
-/// The commit of the store's branch in the checkout `main`.
-fn git_head(main: &Path) -> String {
-    co_fixtures::store::git(main, &["rev-parse", "refs/heads/tasks"])
+    assert_eq!(git(&main, &["rev-parse", "refs/heads/tasks"]), head);
 }
