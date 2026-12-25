@@ -477,13 +477,13 @@ fn a_company_without_the_owner_s_email_runs_and_is_told_what_is_not_laid() -> Ou
     let config = checkout.0.path().join("build/git-hooks/program/config");
     let before = fs::read(&config)?;
     let installed = Installed::with(&settings("office").replace("email = \"lin@users.noreply.github.com\"\n", ""))?;
-    let run = |args: &[&str]| {
-        Command::new(installed.program()?)
+    let run = |args: &[&str]| -> Result<Output, Box<dyn Error>> {
+        Ok(Command::new(installed.program()?)
             .args(["settings"])
             .args(args)
             .arg(checkout.0.path())
             .env("HOME", checkout.1.path())
-            .output()
+            .output()?)
     };
 
     let checked = run(&["check"])?;
