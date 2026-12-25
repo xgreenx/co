@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{At, Body, Event, ForWhom, MANAGER};
+use co_core::{At, Body, Event, ForWhom, MANAGER, TEAM_LEAD};
 use co_store::roster::Roster;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::Tasks as _;
@@ -37,7 +37,7 @@ impl EndedRow {
 }
 
 /// Whose sessions begin an empty conversation once a row of their own has ended.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct FreshStart<'a> {
     /// Whom the company names for it.
     pub served: &'a ForWhom,
@@ -47,13 +47,14 @@ pub struct FreshStart<'a> {
 
 impl FreshStart<'_> {
     /// The members that begin an empty conversation before anything new, by session, each with the row it ended last
-    /// since its conversation began, as the logs of `store`'s tasks tell. Only those named for it, never a manager, and
-    /// only sessions whose conversation `co` knows: any other could not be told to begin one.
+    /// since its conversation began, as the logs of `store`'s tasks tell. Only those named for it; never a manager or
+    /// a team lead, who end rows that others did; and only sessions whose conversation `co` knows: any other could not
+    /// be told to begin one.
     pub fn awaiting(&self, store: &ReadStore) -> Result<BTreeMap<String, EndedRow>, StoreError> {
         let FreshStart { served, roster } = *self;
         let members = roster.members().iter().filter(|member| {
             let named = served.serves(&member.name);
-            named && member.role != MANAGER
+            named && ![MANAGER, TEAM_LEAD].contains(&member.role.as_str())
         });
         let since: BTreeMap<&str, At> = members
             .filter_map(|member| Some((member.session.as_str(), roster.running.get(&member.session)?.since)))
