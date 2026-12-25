@@ -41,13 +41,16 @@ pub use web::Page;
 
 pub(crate) mod beside;
 mod checked;
+pub mod faults;
 mod fetch;
 pub mod live;
 mod made;
+mod main_git;
 mod noted;
 mod pin;
 mod stopped;
 mod swapped;
+pub mod version;
 pub(crate) mod web;
 
 /// The symlink that names the binary serving now.
