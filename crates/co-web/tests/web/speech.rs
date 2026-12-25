@@ -266,7 +266,6 @@ fn a_program_that_stops_reading_holds_nobody_up() {
     );
 }
 
-/// Breaks: keep a stopped recording, and its end still answers; or let a new recording leave the earlier one held.
 /// Break: write the pieces as they come with no limit, and a recording nobody ends keeps its program until the next.
 #[test]
 fn a_recording_nobody_ends_closes_its_sound_once_no_piece_came_for_a_while() {
@@ -285,6 +284,7 @@ fn a_recording_nobody_ends_closes_its_sound_once_no_piece_came_for_a_while() {
     assert_eq!(closed.expect("the line"), "closed\n");
 }
 
+/// Breaks: keep a stopped recording, and its end still answers; or let a new recording leave the earlier one held.
 #[test]
 fn a_recording_stopped_or_followed_by_another_is_gone() {
     let microphone = Microphone::of(true);
