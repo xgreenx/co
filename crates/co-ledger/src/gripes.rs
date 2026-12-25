@@ -284,7 +284,7 @@ pub enum Named<'g> {
     /// It is recorded by the line.
     Recorded {
         /// The gripe with this naming.
-        gripe: Gripe,
+        gripe: Box<Gripe>,
         /// The line.
         line: Line,
     },
@@ -463,7 +463,10 @@ impl Gripes {
             let opens = gripe.end.is_some() && !matches!(gripe.standing(mend)?, Standing::InMend(_));
             gripe.again(naming.clone(), opens);
             let line = Row::Again { id, opens, naming }.into();
-            return Ok(Named::Recorded { gripe, line });
+            return Ok(Named::Recorded {
+                gripe: Box::new(gripe),
+                line,
+            });
         }
         if which == Which::Unsaid {
             let near = self.near(&naming.text);
@@ -474,7 +477,10 @@ impl Gripes {
         let id = GripeId::after(self.added);
         let gripe = Gripe::from((id, naming.clone()));
         let line = Row::Added { id, naming }.into();
-        Ok(Named::Recorded { gripe, line })
+        Ok(Named::Recorded {
+            gripe: Box::new(gripe),
+            line,
+        })
     }
 
     /// The gripe `id` ended by `end`, and the line that records it; an earlier end is replaced.

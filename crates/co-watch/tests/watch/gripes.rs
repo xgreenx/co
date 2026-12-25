@@ -1,6 +1,5 @@
 //! The gripes duty: what the manager hears of them, and how often.
 
-use std::fs;
 use std::sync::Arc;
 
 use co_core::{Approvals, Build, Config};
@@ -12,7 +11,7 @@ use co_watch::gripes::TopGripes;
 
 use crate::duties::Desk;
 
-const DAY: &str = "2026-12-22T09:00:00Z";
+const DAY: &str = "2026-12-22T09:00:00+00:00";
 
 impl Desk {
     fn approvals(&self) -> Approvals {
@@ -53,7 +52,7 @@ impl Desk {
         let sent = self.room.logged(*ids.first()?);
         assert_eq!(
             (sent.to, sent.notice, sent.wake),
-            (vec!["local_manager".into()], true, Wake::Ride)
+            (vec!["local_manager".into()], true, Some(Wake::Ride))
         );
         Some(sent.text)
     }
