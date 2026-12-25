@@ -4,6 +4,63 @@ What each version changes for a company, and what the company has to do. `co --v
 
 The middle number grows when a company has to do something: a settings file, a command or a stored line it relies on has changed or gone. The last one grows for all else.
 
+## 0.5.0
+
+**What you have to do**
+
+- **A merge by a decision that does not name the request waits for two names:** `co pr merge --decision P-…` merges it once
+  an architect and a security auditor each approve that very commit with `--checks covers:P-…`. Otherwise it says who
+  names what. A company without one of the two roles needs the other alone. Have both name the decision before such a
+  merge; the owner's yes to one named request merges as before.
+
+**What you may add**
+
+- **A reviewer's conversation can end after a number of reviews:** a file `fresh.toml` with `for = ["ada-1"]`, `after = 7` and
+  `latest = 10` begins an empty one for those of `fresh_start` it names, once they judged seven requests of others. A row
+  they still write keeps the memory. A call they have read and another round of a request they judged do too, up to the
+  latest number. Without the file nothing changes.
+- **The text that opens an empty conversation names the member's unanswered asks and the pull requests it holds.**
+- **`co gripe "The queue for tests is long" --lost 40m`** names what cost a member time or was bad. Where others are near it, `co` shows them and records nothing until the member says `--same G-0001` or `--new`. `co gripes` lists the open ones, the dearest first, with who named each, how often and the time lost. The manager ends one with `co gripes end G-0001` and `--subtask T-0001/Menu`, which holds once that is done, `--decision P-0001`, or `--no "<reason>"`, which each member who named it is told.
+- **The manager hears once a day of the five gripes that cost most and that nobody answered,** with its next wake. One that stays open for a week stands in `co needs`, for the owner.
+- **`both_halves = true`** on a set in `questions.toml` asks its questions of every change it fits, also of the half that `by_lot` asks one question in place of the sets.
+- **`[copies.room]` in `lanes.toml` keeps the disk from filling up:** with fewer than `least_gb` free no run over a copy starts. `main`, `beside` and `short` say when the build output at that place goes: from `most_gb` of it on, or with fewer than `clear_under_gb` free, before a run and after it.
+- **`[quiet]` in `lanes.toml` says how a run goes while the file `quiet` of `page.toml` stands:** `before` holds the words that start it in the background, such as `["taskpolicy", "-b"]`, and `env` its variables. One run goes at a time then, with one job and one test thread, and `co run list` calls it quiet.
+- **`copy = true` under a `[repo]` of `lanes.toml`** has `co run` keep a copy of the repository's files and a build output for each place of a lane, in place of a script of yours. A run there takes the files as they were when it was added, and cargo builds again only what changed. `[copies]` says how it builds: `jobs`, variables in `env`, and settings of cargo under `[copies.cargo]`. Where the repository is public, a whole run over files that name your company is refused before it waits, as the push would.
+- **`co take` prints the row's steps,** or asks for them where it has none. `co plan steps T-0001/Menu --open 2` takes back a mark, and `co plan … --steps-file` names each done step that a new list drops.
+- **A row's points can give it a time:** a file `times.toml` with a line such as `5 = "1h30m"` under `[points]`. `co take` then
+  tells whoever takes a row how long they have; rows taken together add up. Without the file nothing changes.
+
+**Changed**
+
+- **`co memory propose` works after a `/clear`:** a session keeps the flags it started with, so until now `co` found no
+  conversation for a cleared one and refused each note. Now it takes the one that Claude Code's record of the session and
+  the staff log both name.
+- **A request whose base branch was deleted holds up no other:** the daemon still tries the merges of every other request
+  of that repository at once. Until now one such branch failed the look at all of them, with a warning in the log.
+- **The warnings of a duty that fails name it in their words,** `the turn of checks failed`, no more in a field, so
+  the look at a new version stops at a duty that failed first with that version, also where another failed before.
+- **The team leads hear of a member that cannot be woken:** when the Claude that `co msg ring` starts for its messages
+  fails, a notice names the member, once for one reason while wakes go on failing for it. Until now only the ringer's log held it.
+- **A member hears that its run may hang** once it has had the short lane for five minutes, or a quiet one for twenty, and how many wait behind it.
+- **`co pr diff` tells a reviewer what the change is for:** before the change stand the size, as what the reviewer reads it
+  and for which files, the task with its aim, the row, the files outside that row, and the owner's decisions that hold for
+  them. The request's title and description stay out, and its author reads the change alone, as before.
+- **`co verdict` shows what other reviewers still ask to change,** once the verdict is recorded and not before, and asks
+  whether it stands.
+- **A `request:` or `merged:` step of a row counts no request that was over before the row's first list of steps.** A step may name its request by the link, and then waits for that one alone. For one from before the list, `co plan steps T-0001/Menu --done 2` marks the step by hand, and `co plan steps` says how many there are; `--open` says why a mark of `co`'s stays.
+- **`co version` and `co page live` open their request as a draft.** `--row T-0001/Menu` links it to that row, with its
+  caller as the author, and prints the questions they answer first; without it, the call says how to link it. Until now
+  a member's call was refused at this step, for a member's request starts as a draft.
+- **`co pr state` waits less for GitHub:** it asks for a pull request's files beside its head and its checks, and whether a
+  merge took the base in beside the lines of that merge. The checks of a merge read the files after the head, as before.
+- **`co push-stop` is gone:** a git shim of your own that still asks it takes the one of `crates/co-cli/laid/`, whose `co git` asks the stop itself.
+- **`co finish` asks a row's owner about what went wrong on the way,** at most five things by `co`'s own records, the dearest
+  first: a reviewer's changes that took half an hour or came with three findings, a yes taken back, one whole command that
+  ended red five times, and red runs of half an hour together. Each is answered with `--met`: by a note the member wrote, by
+  a fault for the list of `co gripes`, or by why it was a single case. A row with none of these ends as before.
+- **`co finish` counts what the row's runs waited for their turn** on one gripe that `co` itself keeps, and prints after each
+  end how to name what was bad or slow.
+
 ## 0.4.0
 
 **What you have to do**

@@ -1,1 +1,0 @@
-- **`co push-stop` is gone:** a git shim of your own that still asks it takes the one of `crates/co-cli/laid/`, whose `co git` asks the stop itself.
