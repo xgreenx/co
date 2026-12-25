@@ -330,6 +330,7 @@ impl Reader {
             | Body::LearnedOwed(_)
             | Body::Learned(_)
             | Body::PrOutside(_)
+            | Body::PrRow(_)
             | Body::PrHeld(_)
             | Body::PrTagged(_)
             | Body::PrUntagged(_)
@@ -347,6 +348,7 @@ impl Reader {
             | Body::DispatchStarted(_)
             | Body::Deployed(_)
             | Body::ActGranted(_)
+            | Body::Finished(_)
             | Body::LastRows(_) => return None,
         })
     }

@@ -58,7 +58,7 @@ impl Page {
     }
 
     /// Links `url` to `task` and writes down that it merged at `second`.
-    fn merges(&self, task: &str, second: u32, url: &str) {
+    pub(crate) fn merges(&self, task: &str, second: u32, url: &str) {
         self.log(task, second, DEV, linked(url));
         self.log(task, second, DEV, settled(url, PrState::Merged));
     }

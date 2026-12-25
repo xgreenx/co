@@ -34,6 +34,7 @@ mod refusals;
 mod reminders;
 mod renamed;
 mod request;
+mod resolved;
 mod ring;
 mod ringer;
 mod runends;

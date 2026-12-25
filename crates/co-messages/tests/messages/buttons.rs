@@ -21,7 +21,7 @@ use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
 use co_messages::word::Worded;
 
 use crate::press::{HEAD, PART, PR, Page, hold, lifted, merge, runs};
-use crate::press_routes::Disk;
+use crate::press_routes::{Disk, Marked};
 use crate::signed_in::Desk;
 use crate::traffic::Screened;
 use crate::word_mail::Post;
@@ -277,6 +277,7 @@ fn a_refused_press_has_its_button_read_again_soon() {
         pressing: list.page.pressing.clone(),
         buttons: list.buttons.clone(),
         words: Post::new().mail,
+        seen: Arc::new(Marked),
         judges: Arc::new(Screened::sample()).judges(),
         disk: Arc::new(Disk),
         docker: None,

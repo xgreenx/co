@@ -39,6 +39,22 @@ pub enum Merges {
     AskOwner,
 }
 
+/// Why `words` name no one row of the plan of `task_id`, `found` the rows they name.
+pub(crate) fn not_one(task_id: &TaskId, words: &[&str], found: &[Row]) -> Refusal {
+    let wanted = words.iter().map(|word| Row::id_of(word)).collect::<Vec<_>>().join(" ");
+    let many = found.len();
+    if many < 2 {
+        return Refusal::new(format!(
+            "{task_id}'s plan.md has {many} rows named '{wanted}', not one."
+        ));
+    }
+    let rows: Vec<String> = found.iter().map(|row| format!("- {}", Row::cut(&row.label))).collect();
+    Refusal::new(format!(
+        "{task_id}'s plan.md has {many} rows named '{wanted}': name one by more words of its label.\n{}",
+        rows.join("\n")
+    ))
+}
+
 /// Why a task action wrote nothing.
 #[derive(Debug, Error)]
 pub enum CompanyError {
@@ -488,24 +504,10 @@ impl Company<'_> {
     /// in the repos the row works in. The first take wins.
     pub fn take(&mut self, task_id: &TaskId, named: &str) -> Result<(Task, Row), CompanyError> {
         let words: Vec<&str> = named.split_whitespace().collect();
-        let wanted = words.iter().map(|w| Row::id_of(w)).collect::<Vec<_>>().join(" ");
         let roster = self.staff()?;
         let standing = self.standing(&roster)?;
         let rows_named = |plan: &Plan| plan.named(&words);
-        let count = |found: Vec<Row>| match found.len() {
-            0 | 1 => Refusal::new(format!(
-                "{task_id}'s plan.md has {} rows named '{wanted}', not one.",
-                found.len()
-            )),
-            many => Refusal::new(format!(
-                "{task_id}'s plan.md has {many} rows named '{wanted}': name one by more words of its label.\n{}",
-                found
-                    .iter()
-                    .map(|row| format!("- {}", Row::cut(&row.label)))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            )),
-        };
+        let count = |found: Vec<Row>| not_one(task_id, &words, &found);
         let limits = self.build.limits()?;
         let store = self.store;
         store.write(|write| {

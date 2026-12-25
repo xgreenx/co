@@ -20,4 +20,5 @@ mod snapshot;
 mod tasks;
 mod template;
 mod turns;
+mod waits;
 mod write;
