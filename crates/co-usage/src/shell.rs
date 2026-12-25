@@ -50,6 +50,10 @@ static ASSIGNED: LazyLock<Regex> = pattern!(
 );
 /// A variable read, as `$NAME` or `${NAME}`, or words of a list, as `${NAME[@]}` or `${NAME[1]}`: any reads as all.
 static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)(?:\[(?:@|\*|-?\d+)\]\})?\}?");
+/// A `for` over words, with its name and the words.
+static LOOP: LazyLock<Regex> = pattern!(r"\bfor[ \t]+(\w+)[ \t]+in[ \t]+([^;\n]+)");
+/// Words that the shell reads as they stand, but for the variables in them.
+static PLAIN_WORDS: LazyLock<Regex> = pattern!(r"^(?:[\w./~+@:=-]|\$\w|\s)+$");
 /// Plain words that an `echo` prints into the line.
 static ECHOED: LazyLock<Regex> = pattern!(r#"\$\(\s*echo\s+([^-\s()`$\\;|&<>"'*?\[{][^()`$\\;|&<>"'*?\[{\n]*)\)"#);
 /// All words of a list in quotes, each a word of its own there.
@@ -365,6 +369,34 @@ impl Ran {
             false => value.end(),
         };
         Some((name, value.as_str(), end))
+    }
+
+    /// `line` with the words of each `for` over plain words in place of its name behind it, as a list in braces; none where
+    /// no name reads so.
+    pub fn with_loops(line: &str) -> Option<String> {
+        let loops: Vec<(&str, &str, usize)> = LOOP
+            .captures_iter(line)
+            .filter_map(|found| Some((found.get(1)?.as_str(), found.get(2)?.as_str(), found.get(0)?.end())))
+            .collect();
+        let mut left = FILLED;
+        let mut read = false;
+        let words = |name: &Captures<'_>| {
+            let at = name.get(0).map_or(0, |name| name.start());
+            let around = loops.iter().rfind(|(set, _, end)| *set == &name[1] && *end <= at);
+            let words = around.filter(|(_, words, _)| PLAIN_WORDS.is_match(words) && words.len() <= left);
+            let Some((_, words, _)) = words else {
+                return name[0].to_owned();
+            };
+            read = true;
+            left -= words.len();
+            let words: Vec<&str> = words.split_whitespace().collect();
+            match words[..] {
+                [word] => word.to_owned(),
+                _ => format!("{{{}}}", words.join(",")),
+            }
+        };
+        let filled = VARIABLE.replace_all(line, words).into_owned();
+        read.then_some(filled)
     }
 
     /// `line`, without its heredocs, once for each way to give each name that it reads and sets to more than one value
