@@ -1066,12 +1066,17 @@ impl Written {
     /// since the fold keeps only each member's unread messages.
     pub fn messages(&self, member: &str) -> Result<Vec<Sent>, MailroomError> {
         let mut found = Vec::new();
+        self.each_of(member, |sent| found.push(sent))?;
+        Ok(found)
+    }
+
+    /// Runs `each` on every message to or from `member`, oldest first, one held at a time.
+    pub fn each_of(&self, member: &str, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
         self.sent(|sent| {
             if sent.opens_to(member) {
-                found.push(sent);
+                each(sent);
             }
-        })?;
-        Ok(found)
+        })
     }
 
     /// Who heard each text the watcher ever sent, from the whole log; [`Mailroom::watcher_lines`] has those of late.

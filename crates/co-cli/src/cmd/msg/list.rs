@@ -4,7 +4,7 @@ use super::{ANSWER, Mail, Print as _};
 use clap::Args;
 use co_core::daemon::ask;
 use co_core::{Beginning as _, EveryLine as _, Fold as _, MemberName, Minute, Refusal};
-use co_messages::envelope::{InboxAsk, InboxRoute, Received};
+use co_messages::envelope::{FindAsk, FindRoute, FoundMail, Received};
 use co_messages::queue::QueueCheck;
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -50,16 +50,21 @@ impl List {
 
     /// Prints the newest messages it finds, oldest first, and marks none read.
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
-        let every = InboxAsk { all: true, after: None };
-        let messages = ask::<InboxRoute>(mail.daemon, &every, ANSWER)?;
-        let words: Vec<String> = self.words.iter().map(|word| word.fold()).collect();
-        let found: Vec<&Received> = messages.iter().filter(|message| self.finds(message, &words)).collect();
-        let newest = &found[found.len().saturating_sub(self.limit)..];
+        let asked = FindAsk {
+            words: self.words,
+            with: self.with,
+            from: self.from,
+            to: self.to,
+            since: self.since.map(|Since(since)| since),
+            limit: self.limit,
+        };
+        let FoundMail { all, newest } = ask::<FindRoute>(mail.daemon, &asked, ANSWER)?;
+        let words: Vec<String> = asked.words.iter().map(|word| word.fold()).collect();
         let mut shown: String = newest
             .iter()
             .map(|message| Line { message, words: &words }.to_string())
             .collect();
-        shown.push_str(&match (found.len(), newest.len()) {
+        shown.push_str(&match (all, newest.len()) {
             (0, _) => "no message of yours matches\n".to_owned(),
             (all, listed) if all > listed => {
                 format!("the newest {listed} of {all}; `--limit {all}` prints all, `co msg show <id>` a whole text\n")
@@ -68,20 +73,6 @@ impl List {
         });
         mail.out.print(shown)?;
         Ok(ExitCode::SUCCESS)
-    }
-
-    /// Whether `message` is one of those asked for; `words` are its words, case-folded.
-    fn finds(&self, message: &Received, words: &[String]) -> bool {
-        let from = |member: &MemberName| message.message.envelope.name == *member;
-        let to = |member: &MemberName| message.labels.iter().any(|label| label == member.as_str());
-        let text = message.message.text.fold();
-        self.with.as_ref().is_none_or(|member| from(member) || to(member))
-            && self.from.as_ref().is_none_or(from)
-            && self.to.as_ref().is_none_or(to)
-            && self
-                .since
-                .is_none_or(|Since(since)| Timestamp::from(message.at) >= since)
-            && words.iter().all(|word| text.contains(word))
     }
 }
 
