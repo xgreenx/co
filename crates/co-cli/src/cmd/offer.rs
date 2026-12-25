@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use co_core::{Build, CompanySession, DecisionId, Refusal};
+use co_core::{Build, CompanySession, DecisionId, Presence, Refusal, SessionRecord};
 use co_ledger::LogError;
 use co_ledger::decisions::Ledger;
 use co_messages::messages::record::Wake;
@@ -70,21 +70,33 @@ impl fmt::Display for Offered<'_> {
     }
 }
 
-/// The members with no row to work on now, whom no person stopped.
+/// The members that no person stopped and that have no row to work on now, or work on none: what a member at rest has
+/// open waits for somebody else.
 pub struct Idle<'m> {
     busy: BTreeSet<String>,
     cuts: Box<dyn Cuts + 'm>,
 }
 
 impl<'m> Idle<'m> {
-    /// Those of `roster` by the open tasks of `co` and the cuts that `machine` reads.
+    /// Those of `roster` by the open tasks of `co`, and by the sessions and the cuts that `machine` reads. Where the
+    /// sessions do not read, each member with a row to work on counts as at work.
     pub fn of<S: AsRef<ReadStore>>(
         co: &Company<'_, S>,
         roster: &Roster,
         machine: &'m Machine,
     ) -> Result<Idle<'m>, Refusal> {
+        let mut busy = co.busy(roster)?;
+        if !busy.is_empty() {
+            match machine.records() {
+                Ok(sessions) => busy.retain(|member| {
+                    let alive = |record: &SessionRecord| machine.alive(record);
+                    sessions.presence(member, alive, false) == Presence::Working
+                }),
+                Err(error) => tracing::warn!(%error, "the offers count each member with an open row as at work"),
+            }
+        }
         Ok(Idle {
-            busy: co.busy(roster)?,
+            busy,
             cuts: machine.cuts(),
         })
     }

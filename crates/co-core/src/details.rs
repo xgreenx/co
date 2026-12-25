@@ -143,6 +143,12 @@ impl Say {
         &self.0
     }
 
+    /// Whether `text`, as somebody typed it, gives this answer: a phone's capital and a full stop make no other one.
+    pub fn is_given_by(&self, text: &str) -> bool {
+        let text = text.trim();
+        self.0 == text || self.0.to_lowercase() == text.trim_end_matches('.').to_lowercase()
+    }
+
     /// Whether it is a plain `yes` or `no`.
     pub fn is_yes_or_no(&self) -> bool {
         matches!(self.as_str(), "yes" | "no")

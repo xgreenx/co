@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use co_core::daemon::Route;
 use co_core::details::{Choice, Draft, Hold, Say};
-use co_core::{At, DecisionId, MemberName, QuestionId, REVIEWER, TaskId};
+use co_core::{At, DecisionId, MemberName, QuestionId, REVIEWER, TaskId, WordId};
 use co_ledger::decisions::{RowName, RowNameError};
 use co_store::called::{called, names};
 use co_store::raised::TaskQuestions;
@@ -213,6 +213,12 @@ pub enum Reply {
     Decision {
         /// The decision.
         decision: DecisionId,
+    },
+    /// Ends it with what the owner wrote to its item, which was none of its answers and decides it all the same; for
+    /// its asker, whom the words went to, and a manager.
+    Word {
+        /// The word.
+        word: WordId,
     },
     /// Takes it back; its asker's alone.
     TakeBack,

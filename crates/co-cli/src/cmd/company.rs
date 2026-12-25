@@ -1622,8 +1622,7 @@ impl Post<'_, '_> {
     }
 
     /// Offers each row the write turned `free (<role>)` to every standing member whose `co take` accepts it, but the
-    /// writer, `gone` an unassign removed, a member with a row to work on now ([`Company::busy`]), and a member a
-    /// person stopped, naming the row and its take line; a row citing a decision the owner
+    /// writer, `gone` an unassign removed, a member that [`Idle`] leaves out, naming the row and its take line; a row citing a decision the owner
     /// took lately goes first, its offer opening with [`RECENT_ASK`] and the ids. A row that reaches
     /// nobody is said in a line. Every idle taker hears each row it may take. The plan has landed, so a failure is only
     /// said.
