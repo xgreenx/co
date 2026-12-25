@@ -117,6 +117,21 @@ fn a_named_row_is_open_to_its_role_from_the_moment_the_routing_table_says() {
     assert!(!frees("2026-12-26T05:59:59+00:00") && frees("2026-12-26T06:00:00+00:00"));
 }
 
+/// Break: leave the key out of the file's fields, and a table with it is refused.
+#[test]
+fn a_member_may_hold_five_points_until_the_routing_table_says_otherwise() {
+    let company = Rewritten::new();
+    let allowance = || {
+        Config::load(&company.build())
+            .expect("the tables load")
+            .routing
+            .allowance
+    };
+    assert_eq!(allowance(), 5);
+    company.rewrite("routing.toml", "", "allowance = 8\n");
+    assert_eq!(allowance(), 8);
+}
+
 /// Break: read past a key nobody knows, and `reviews.toml` lists no role without a word.
 #[test]
 fn a_list_of_roles_under_another_key_is_refused() {
@@ -440,9 +455,10 @@ fn a_standing_member_holds_any_role_but_the_manager_s() {
 }
 
 /// A review or an agreement no role of the company gives is refused with the place that asks for it, and so is a company
-/// without a manager; a review one of several roles gives stands. Breaks, each in turn, in `Config::seated`: leave out
-/// `always`, the importances, the questions or the gates; take a role on a company brief for one that reviews; ask each
-/// role of a group; and in `Build::roles`, ask for no manager.
+/// without a manager; a review one of several roles gives stands, and so does a pin that requires none. Breaks, each in
+/// turn, in `Config::seated`: leave out `always`, the importances, the questions, the gates or the pins; ask the roles
+/// for a pin's empty group; take a role on a company brief for one that reviews; ask each role of a group; and in
+/// `Build::roles`, ask for no manager.
 #[test]
 fn what_no_role_of_the_company_can_give_is_refused_when_the_tables_load() {
     let refused = |file: &str, from: &str, to: &str| {
@@ -496,6 +512,19 @@ fn what_no_role_of_the_company_can_give_is_refused_when_the_tables_load() {
     assert_eq!(
         refused("routing.toml", always, "always = [[\"cook\", \"developer\"]]"),
         None
+    );
+    let pin = |requires: &str| {
+        let line = format!(
+            "[[gate.merge.pins]]\nrepo = \"acme/site\"\npath = \"web.toml\"\nkey = \"commit\"\nof = \"acme/app\"\n\
+             requires = {requires}\n\n[gate.release]"
+        );
+        refused("approvals.toml", "[gate.release]", &line)
+    };
+    assert_eq!(pin("[]"), None);
+    let why = pin("[\"cook\"]").expect("a pin no role reviews loads");
+    assert!(
+        why.starts_with("gate.merge.pins of approvals.toml, for web.toml asks for cook,"),
+        "{why}"
     );
     let why = refused("roles.toml", "[role.manager]", "[role.boss]").expect("no manager");
     assert!(why.starts_with("roles.toml has no role.manager"), "{why}");

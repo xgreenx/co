@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use super::news::News;
 use super::own_runs::OwnRuns;
+use super::passing::Passing;
 use super::pieces::Pieces;
 use super::rests::Rests;
 use co_core::daemon::Handler;
@@ -567,6 +568,16 @@ impl<'d> Routes<'d> {
         };
         let questioning = self.questioning();
         let runs = Arc::new(OwnRuns::of(home.clone()));
+        let passing = Passing {
+            offers: self.daemon.offers(&self.room, &self.staff),
+            sends: WatcherSends {
+                room: self.room.clone(),
+                staff: Arc::<KeptStaff>::clone(&self.staff),
+                clock: self.clock.clone(),
+                limits: self.limits.clone(),
+            },
+            identify: identify.clone(),
+        };
         let pieces = Pieces {
             looks: self.daemon.looks(&self.room, &self.github),
             store: Arc::clone(&self.daemon.store),
@@ -673,6 +684,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
             Arc::new(rests),
             Arc::new(pieces),
+            Arc::new(passing),
             Arc::new(news),
         ];
         if let Some(docker) = &self.followed.docker {

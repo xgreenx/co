@@ -10,6 +10,7 @@
     clippy::unwrap_used
 )]
 
+pub mod allowance;
 pub mod answers;
 pub mod at_rest;
 pub mod beside;
@@ -38,6 +39,7 @@ pub mod news;
 pub mod next_piece;
 pub mod offer;
 pub mod outside;
+pub mod passed_on;
 pub mod plain;
 pub mod plan;
 pub mod pr_row;
