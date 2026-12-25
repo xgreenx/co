@@ -19,8 +19,7 @@ use std::time::Duration;
 use clap::{Args, CommandFactory};
 use co_core::company::{Settings, SettingsError};
 use co_core::{
-    Acts, Command, CommandRunner, Done, Env, Found, Hex as _, ORIGIN_MAIN, Refusal, Replace, RunError, Sha, Source,
-    System,
+    Acts, Command, CommandRunner, Done, Env, Hex as _, ORIGIN_MAIN, Refusal, Replace, RunError, Sha, Source, System,
 };
 use co_github::{Ancestry, Commit, GitHub, Holds};
 use co_messages::queue::QueueCheck;
@@ -32,6 +31,7 @@ use sha2::{Digest, Sha256};
 use crate::{Checked, Cli, Command as CliCommand, Context};
 use beside::{ACTS, APP, Folder, Listed, NoFile};
 use checked::Unfit;
+pub use noted::{Found, Noted};
 use pin::{FOLDER, PIN, Pin, PinError};
 use stopped::{CompanyDaemon, Stop};
 pub use stopped::{Failed, FailedRoute, Step, Tell, Told};
@@ -43,6 +43,7 @@ mod checked;
 mod fetch;
 pub mod live;
 mod made;
+mod noted;
 mod pin;
 mod stopped;
 mod swapped;

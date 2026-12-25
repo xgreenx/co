@@ -16,7 +16,7 @@ use toml::de::Error as TomlError;
 use super::Build;
 use super::merge::{Account, ByRepo, ByRepoError, UnknownWord};
 use crate::company::{OWNER_WORD, running};
-use crate::noted::{Found, Noted, Source};
+use crate::heard::{Seen, Source, heard};
 use crate::subject::Repo;
 
 /// The tables, in the folder of the programs.
@@ -364,7 +364,7 @@ impl Acts {
                 path: path.clone(),
                 source,
             })?;
-            Noted::read(Source::Disk, &path, if stands { Found::There } else { Found::Missing });
+            heard(Source::Disk, &path, if stands { Seen::Stands } else { Seen::Missing });
             Ok(stands)
         };
         Ok(stands(folder.join(APP))? || stands(build.join(APP))?)
@@ -387,7 +387,11 @@ impl Acts {
         let path = folder.join(ACTS);
         let read = fs::read_to_string(&path).if_there();
         if let Ok(text) = &read {
-            Noted::read(Source::Disk, &path, text.as_ref().map_or(Found::Missing, Found::text));
+            heard(
+                Source::Disk,
+                &path,
+                text.as_ref().map_or(Seen::Missing, |text| Seen::Text(text.as_bytes())),
+            );
         }
         let file: ActsFile = match read {
             Ok(Some(text)) => toml::from_str(&text).map_err(|source| ActsError::Unparsed {

@@ -6,14 +6,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use co_core::{Replace as _, Seen, Source, Whole as _, listen};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::replace::Replace as _;
-use crate::whole::Whole as _;
-
-/// The notes of this process, once a job names their file. Every `Build` of the process reads through here, the
-/// fresh ones a daemon part makes for itself too, so the notes belong to the process rather than to one `Build`.
+/// The notes of this process, once a job names their file: every read of a setting in the process reaches them.
 static NOTES: Mutex<Option<Noted>> = Mutex::new(None);
 
 /// What a job found where it looked for a setting.
@@ -66,13 +63,14 @@ pub struct Noted {
     pub main: BTreeMap<PathBuf, Found>,
 }
 
-/// Where a setting was read from.
-#[derive(Clone, Copy, Debug)]
-pub enum Source {
-    /// The disk.
-    Disk,
-    /// Origin's main.
-    Main,
+impl From<Seen<'_>> for Found {
+    fn from(seen: Seen<'_>) -> Found {
+        match seen {
+            Seen::Text(text) => Found::text(text),
+            Seen::Stands => Found::There,
+            Seen::Missing => Found::Missing,
+        }
+    }
 }
 
 impl Noted {
@@ -90,17 +88,18 @@ impl Noted {
         let noted = Noted::new(file);
         noted.write()?;
         *NOTES.lock().whole() = Some(noted);
+        listen(Noted::read);
         Ok(())
     }
 
-    /// Notes in the notes of this process that `found` stood at `path` in `source`. Nothing happens before a job began
-    /// its notes; notes that cannot be written are logged, and the update starts that job anew.
-    pub fn read(source: Source, path: &Path, found: Found) {
+    /// Notes in the notes of this process that a read of `path` from `source` found `seen`. Nothing happens before a job
+    /// began its notes; notes that cannot be written are logged, and the update starts that job anew.
+    fn read(source: Source, path: &Path, seen: Seen<'_>) {
         let mut notes = NOTES.lock().whole();
         let Some(noted) = notes.as_mut() else {
             return;
         };
-        if let Err(error) = noted.note(source, path, found) {
+        if let Err(error) = noted.note(source, path, seen.into()) {
             tracing::warn!(file = %noted.file.display(), %error, "co: the settings read are not written down");
         }
     }

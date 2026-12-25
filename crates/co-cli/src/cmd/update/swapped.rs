@@ -9,7 +9,9 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use co_core::company::LAUNCHD_PREFIX;
-use co_core::{Build, Command, CommandRunner as _, Found, IfThere as _, Noted, RunError, Source, System};
+use co_core::{Build, Command, CommandRunner as _, IfThere as _, RunError, Source, System};
+
+use super::{Found, Noted};
 use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
