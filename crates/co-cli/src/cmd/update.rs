@@ -412,6 +412,7 @@ impl Update<'_> {
                 writeln!(out, "co update: the settings {} read changed", jobs.join(", ")).ok();
             }
         }
+        self.hooks(&binary, err);
         let restarted = self.restart(&bin, &tree, out, err);
         let answered = match &laid {
             Some(laid) if restarted.contains(&Job::Page) => self.answered(&tree, &binary, laid, err),

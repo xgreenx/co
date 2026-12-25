@@ -1,0 +1,1 @@
+- **An `away` script is no longer called with `--ask`.** Without `[leaves]` in `lanes.toml` it says no at the run's turn, with exit code 75 or 77 as before.

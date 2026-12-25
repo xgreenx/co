@@ -2,6 +2,7 @@
 //! tests, and a run taken out. Each command says over a named pipe that it started and goes on when a second one says
 //! so, so no test waits for a time.
 
+mod away;
 mod lanes;
 
 use std::cell::Cell;

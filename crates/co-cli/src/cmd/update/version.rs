@@ -595,10 +595,14 @@ impl Way<'_> {
             }
             let mut named: Named = self.kept(version, FAULTS).at(Stage::Look)?.unwrap_or_default();
             let mut stops = Vec::new();
-            for (fault, count) in log.new_faults(self.work, began).at(Stage::Look)? {
+            let (before, since) = log.around(self.work, began).at(Stage::Look)?;
+            for grown in since.grown_since(&before, log.after) {
+                out.print(format_args!("{grown}\n"))?;
+            }
+            for (fault, count) in since.new_since(&before) {
                 if log.starts.iter().any(|known| fault.contains(known.as_str())) {
                     out.print(format_args!("as each start brings, {count} times: {fault}\n"))?;
-                } else if let Some(why) = named.0.entry(fault.clone()).or_default() {
+                } else if let Some(why) = named.0.entry(fault.to_owned()).or_default() {
                     out.print(format_args!("seen, {why}, {count} times: {fault}\n"))?;
                 } else {
                     stops.push(format!("{count} times: {fault}"));
@@ -684,18 +688,13 @@ impl fmt::Display for Tail<'_> {
 }
 
 impl Log {
-    /// The faults in the time after `began` that the time before it has not, each with its count.
-    fn new_faults(&self, work: &Path, began: Timestamp) -> Result<Vec<(String, usize)>, Refusal> {
+    /// The faults in the time before `began` and in the time after it.
+    fn around(&self, work: &Path, began: Timestamp) -> Result<(Faults, Faults), Refusal> {
         let file = work.join(&self.file);
         let log = fs::read(&file).map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
         let log = String::from_utf8_lossy(&log);
         let before = Faults::between(&log, began - self.before, began);
-        let since = Faults::between(&log, began, began + self.after);
-        let new = since.new_since(&before);
-        Ok(new
-            .into_iter()
-            .map(|(fault, count)| (fault.to_owned(), count))
-            .collect())
+        Ok((before, Faults::between(&log, began, began + self.after)))
     }
 }
 

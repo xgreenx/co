@@ -23,7 +23,7 @@ use clap::{CommandFactory, Parser};
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::daemon::managers::Managers;
 use co_cli::cmd::settings::Setting;
-use co_cli::cmd::update::faults::Faults;
+use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
 use co_cli::cmd::update::trial::Tries;
 use co_cli::cmd::update::version::{VersionArgs, Way};
@@ -79,7 +79,7 @@ echo "$PWD $*" > "$SETTINGS.argv"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
 mkdir -p "$out"
-printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; [ -n "$OLD$UNCHECKED" ] || printf "settings acts\\nsettings web\\n"; exit ;; settings) [ "$2" != acts ] || { ! grep -qs unread "$3/acts.toml"; exit; }; [ "$2" != web ] || { ! grep -qs unread "$3/page.json"; exit; }; [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "acts/acts.toml\\nlimits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
+printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; [ -n "$OLD$UNCHECKED" ] || printf "settings acts\\nsettings lay\\nsettings web\\n"; exit ;; settings) [ "$2" != lay ] || { [ "$3" = --help ] || echo "$0 $*" >> "$LAID"; exit; }; [ "$2" != acts ] || { ! grep -qs unread "$3/acts.toml"; exit; }; [ "$2" != web ] || { ! grep -qs unread "$3/page.json"; exit; }; [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "acts/acts.toml\\nlimits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
   "$CO_TREE" > "$out/co"
 [ -z "$EDIT" ] || echo edited > ../company.toml
 cp "$CO_SETTINGS" "$SETTINGS"
@@ -293,6 +293,7 @@ impl Checkout {
             ("BUILDS", builds.clone().into_os_string()),
             ("LAUNCHES", launches.clone().into_os_string()),
             ("SETTINGS", folder.path().join("settings").into_os_string()),
+            ("LAID", folder.path().join("laid").into_os_string()),
         ] {
             env.0.insert(OsString::from(name), value);
         }
@@ -514,6 +515,12 @@ impl Checkout {
     /// The settings the last build was given.
     fn settings(&self) -> String {
         fs::read_to_string(self._folder.path().join("settings")).expect("a build")
+    }
+
+    /// Each call that had a program lay git's hooks: the program and its arguments.
+    fn laid(&self) -> Vec<String> {
+        let laid = fs::read_to_string(self._folder.path().join("laid")).unwrap_or_default();
+        laid.lines().map(str::to_owned).collect()
     }
 
     /// The folder of tables the last build was given.
@@ -839,6 +846,35 @@ fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
     assert_eq!(checkout.update_from(&silent).result, Ok(()));
     assert_eq!(checkout.serves(), format!("built {pinned}"));
     assert_eq!(checkout.builds(), 2);
+}
+
+/// The program that serves lays git's hooks at each update, one that builds nothing too, so a hook that went missing
+/// comes back. Break: lay them only where the link turns, or with the program that ran the update.
+#[test]
+fn each_update_has_the_serving_program_lay_gits_hooks() {
+    let checkout = Checkout::open();
+    checkout.depend(r#"{ path = "../rust/crates/co-cli" }"#);
+    assert_eq!(checkout.update(&[]).result, Ok(()));
+    assert_eq!(checkout.update(&[]).result, Ok(()));
+
+    assert_eq!(checkout.builds(), 1);
+    let program = checkout.bin.join(checkout.current());
+    let line = format!("{} settings lay --hooks {}", program.display(), checkout.root.display());
+    assert_eq!(checkout.laid(), [line.clone(), line]);
+}
+
+/// A company set up by hand keeps its program as a plain file at `bin/co-current`: the first update puts its link
+/// there. Break: refuse a `bin/co-current` that is no link.
+#[test]
+fn the_first_update_puts_its_link_over_a_program_copied_by_hand() {
+    let checkout = Checkout::open();
+    checkout.depend(r#"{ path = "../rust/crates/co-cli" }"#);
+    fs::write(checkout.bin.join("co-current"), "copied by hand").expect("the program");
+    let own = checkout.tree();
+
+    assert_eq!(checkout.update(&[]).result, Ok(()));
+    assert_eq!(checkout.serves(), format!("built {own}"));
+    assert!(checkout.bin.join("co-current").is_symlink());
 }
 
 /// Break: build into a target folder that is not emptied, and the first pin's program is served.
@@ -4113,14 +4149,16 @@ fn the_way_back_undoes_the_request_that_moved_the_pin() {
 
 /// A new fault stops each look until somebody says why it is no reason to go back. Breaks: pass over a fault that the time
 /// before has not; stop on one that every start brings, or that came before; read no log for a version that serves
-/// already; forget the reason, or take one before a look named a fault.
+/// already; forget the reason, or take one before a look named a fault; say
+/// nothing of a known one that comes far more often.
 #[test]
 fn a_new_fault_in_the_log_stops_each_look_until_it_is_seen() {
-    for (starts, earlier, stops) in [
-        ("[]", None, true),
-        ("[]", Some("2h"), true),
-        ("[]", Some("30m"), false),
-        ("[\"broken pipe\"]", None, false),
+    for (starts, earlier, times, stops) in [
+        ("[]", None, 1, true),
+        ("[]", Some("2h"), 1, true),
+        ("[]", Some("30m"), 1, false),
+        ("[]", Some("30m"), 4, false),
+        ("[\"broken pipe\"]", None, 1, false),
     ] {
         let mut versions = Versions::open(&format!(
             "passed = [[\"/bin/sh\", \"-c\", \"echo told >&2; exit 1\"]]\n\
@@ -4135,7 +4173,7 @@ fn a_new_fault_in_the_log_stops_each_look_until_it_is_seen() {
         let link = fs::symlink_metadata(versions.checkout.bin.join("co-current")).expect("the link");
         let installed = Timestamp::try_from(link.modified().expect("its time")).expect("a time");
         let earlier = earlier.map(|ago: &str| installed - ago.parse::<SignedDuration>().expect("a time"));
-        let lines = earlier.into_iter().chain([installed]).zip(17..);
+        let lines = earlier.into_iter().chain(vec![installed; times]).zip(17..);
         let lines: String = lines
             .map(|(at, id)| format!("{at} ERROR a broken pipe {id}\n"))
             .collect();
@@ -4151,6 +4189,8 @@ fn a_new_fault_in_the_log_stops_each_look_until_it_is_seen() {
         assert_eq!(looked.is_err(), stops, "{said}");
         assert_eq!(said.contains("co version back"), stops, "{said}");
         assert_eq!(said.contains("told"), !stops, "{said}");
+        let grown = "known, but 4 times, where as long a time before had 1 at most: ERROR a broken pipe #";
+        assert_eq!(said.contains(grown), times == 4, "{said}");
         if stops {
             assert!(said.contains("1 times: ERROR a broken pipe #"), "{said}");
             let seen = versions.go_on("0.3.0", Some("a caller went away")).expect("live");
@@ -4182,6 +4222,70 @@ fn a_log_s_faults_are_counted_by_their_words() {
         [(slow, 2), ("thread 'main' panicked at src/a.rs:#:#:", 1)]
     );
     assert_eq!(since.new_since(&since), []);
+}
+
+/// Breaks: know a warning by its fields too; or an error by its words alone.
+#[test]
+fn a_warning_is_new_by_its_words_and_an_error_by_its_whole_line() {
+    let at = |time: &str| time.parse().expect("a time");
+    let faults = |lines: [&str; 2]| {
+        let log = lines.map(|line| format!("2026-12-25T18:10:00Z  {line}\n")).concat();
+        Faults::between(&log, at("2026-12-25T18:00:00Z"), at("2026-12-25T18:20:00Z"))
+    };
+    let before = faults([
+        "WARN co: a late answer route=msg.post",
+        "ERROR co: no page error=no file",
+    ]);
+
+    let since = faults([
+        "WARN co: a late answer route=msg.stands",
+        "ERROR co: no page error=no key",
+    ]);
+
+    assert_eq!(since.new_since(&before), [("ERROR co: no page error=no key", 1)]);
+}
+
+/// Breaks: tell of a new cause at its second time; take a field after the cause for a part of it; tell of a fault that
+/// comes three times as often; hold its count against the whole time before, not against the busiest stretch.
+#[test]
+fn a_known_fault_is_told_for_a_new_cause_and_when_it_comes_far_more_often() {
+    let at =
+        |minute: i64| "2026-12-25T18:00:00Z".parse::<Timestamp>().expect("a time") + SignedDuration::from_mins(minute);
+    let faults = |lines: &[(i64, &str)]| {
+        let log: String = lines
+            .iter()
+            .map(|(minute, line)| format!("{}  WARN co: {line}\n", at(*minute)))
+            .collect();
+        Faults::between(&log, at(0), at(60))
+    };
+    let stretch = SignedDuration::from_mins(10);
+    let before = faults(&[
+        (0, "unread error=no net repo=a"),
+        (5, "late"),
+        (9, "late"),
+        (15, "late"),
+        (40, "late"),
+    ]);
+    let known = (20, "unread error=no net repo=b");
+    let new = (20, "unread error=no key repo=b");
+
+    for quiet in [vec![known, new, new], vec![(20, "late"); 6]] {
+        assert_eq!(faults(&quiet).grown_since(&before, stretch), [], "{quiet:?}");
+    }
+    let line = "WARN co: unread error=no key repo=b";
+    assert_eq!(
+        faults(&[known, new, new, new]).grown_since(&before, stretch),
+        [Grown::Caused { line, count: 3 }]
+    );
+    let line = "WARN co: late";
+    assert_eq!(
+        faults(&[(20, "late"); 7]).grown_since(&before, stretch),
+        [Grown::Oftener {
+            line,
+            count: 7,
+            most: 2
+        }]
+    );
 }
 
 #[test]

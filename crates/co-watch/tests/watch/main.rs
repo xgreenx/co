@@ -11,6 +11,7 @@ mod calls;
 mod checks;
 mod conflicts;
 mod daemoncost;
+mod dayreader;
 mod deadline;
 mod deployedimage;
 mod deploys;

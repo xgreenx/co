@@ -7,11 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use clap::CommandFactory as _;
-use co_command::git::PublicClones;
+use co_command::laid::{Installed, InstalledUnlike, Laid, Places, Unlike};
+use co_command::lock::LockFolder;
 use co_core::company::Settings;
 use co_core::{Build, Config, Env, Home, IfThere as _, Refusal, pattern};
 use co_ledger::Guide;
 use co_roles::roles::Templates;
+use co_store::hooks::HookFolder;
 use co_web::{WebPage, sample};
 use regex::Regex;
 
@@ -21,15 +23,14 @@ use super::expected::{Expected, FILE};
 use super::{SecretValue, Setting};
 use crate::Cli;
 use crate::cmd::hook::closed::SETTINGS;
-use crate::cmd::hook::settings::{Standing, Standings};
+use crate::cmd::hook::repaired::ShellToml;
+use crate::cmd::hook::settings::{Printed, Standings};
 use crate::cmd::update::beside::Folder;
 use crate::cmd::update::web::{WEB, Web};
 
 /// The company's own table, and the ones beside the settings that a program of co reads.
 const COMPANY: &str = "company.toml";
 const TABLES: [&str; 3] = [COMPANY, "web.toml", FILE];
-/// The file of git's settings for the clones that strangers read.
-const CLONES: &str = "git-hooks/public.config";
 /// The most bytes of the documents that a role's text points at, together: each session reads them at its start.
 const DOCUMENTS: usize = 19_000;
 /// The most bytes of one rule.
@@ -60,7 +61,7 @@ pub struct Found {
 }
 
 impl Found {
-    /// What is wrong in the checkout `root` and in the skills of `home`; the page it names is fetched with `env`.
+    /// What is wrong in the checkout `root` and in the skills and the lock of `home`; the page it names is fetched with `env`.
     pub fn at(root: &Path, home: &Home, env: &Env) -> Result<Found, Refusal> {
         let root = root
             .canonicalize()
@@ -78,9 +79,10 @@ impl Found {
             }
         };
         found.tables(&build, expected.as_ref())?;
-        found.company(&root, &build);
+        found.company(&root, &build, env);
         found.texts(&root, &build);
         found.page(&root, env);
+        found.lock(&build, home);
         found.commands(&root, expected.as_ref(), &home.claude_skills());
         match Checkout::of(&root, home, env) {
             Ok(checkout) => {
@@ -149,8 +151,8 @@ impl Found {
         Ok(())
     }
 
-    /// The hooks and the public clones are what co prints for the company of the checkout.
-    fn company(&mut self, root: &Path, build: &Build) {
+    /// The hooks of the sessions and the files co lays are what co prints for the company of the checkout.
+    fn company(&mut self, root: &Path, build: &Build, env: &Env) {
         let (what, file) = (format!("build/{COMPANY}"), build.path().join(COMPANY));
         let text = self.hold(&what, fs::read_to_string(&file));
         let Some(company) = text.and_then(|text| self.hold(&what, Settings::read(&file, &text))) else {
@@ -160,14 +162,8 @@ impl Found {
         if let Ok(config) = Config::load(build) {
             self.hold(&what, SecretValue::none_in(&company.claude_env, &config.approvals));
         }
-        let clones = PublicClones::of(&company.checkout, &company.public_repositories);
-        match fs::read_to_string(build.path().join(CLONES)).if_there() {
-            Ok(None) if company.public_repositories.is_empty() => {}
-            Ok(Some(text)) if text == clones => {}
-            Ok(_) => self
-                .wrong
-                .push(format!("build/{CLONES}: it is not what `co hook clones` prints")),
-            Err(e) => self.wrong.push(format!("build/{CLONES}: {e}")),
+        if let Some(places) = self.hold(&what, Places::of(&company)) {
+            self.laid(root, &places, env);
         }
         let text = self.hold(SETTINGS, fs::read_to_string(root.join(SETTINGS)));
         let hooks = text.and_then(|text| self.hold(SETTINGS, serde_json::from_str::<Standings>(&text)));
@@ -176,13 +172,91 @@ impl Found {
             self.wrong
                 .push(format!("{SETTINGS}: `disableAllHooks` turns each hook off"));
         }
-        let (printed, stand) = (Standing::printed(&company.checkout), hooks.all());
-        let missing = printed.iter().filter(|hook| !stand.contains(hook));
+        let (printed, stand) = (Printed::of(&company.checkout), hooks.all());
+        let missing = printed.iter().filter(|own| !stand.iter().any(|hook| own.is(hook)));
         self.wrong
-            .extend(missing.map(|hook| format!("{SETTINGS}: no hook as `co hook settings` prints it: {hook}")));
-        let own = stand.iter().filter(|hook| !printed.contains(hook));
+            .extend(missing.map(|own| format!("{SETTINGS}: no hook as `co hook settings` prints it: {}", own.hook)));
+        let own = stand.iter().filter(|hook| !printed.iter().any(|own| own.is(hook)));
         self.told
             .extend(own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")));
+    }
+
+    /// The files co lays stand as it lays them in the checkout `root`, but for one whose setting is missing, which is
+    /// told; and the hooks git runs in its repository are co's. An older text of co's in a hook is told: the program
+    /// that serves laid it, and `co update` lays the new one.
+    fn laid(&mut self, root: &Path, places: &Places, env: &Env) {
+        for laid in Laid::ALL {
+            // What co can't write without a setting is told, so a company without it keeps working.
+            if let Some(wanting) = laid.wants(places) {
+                self.told.push(format!("{laid}: {wanting}"));
+                continue;
+            }
+            match laid.unlike(root, places) {
+                Ok(None) => {}
+                Ok(Some(unlike)) => self.wrong.push(format!("{laid}: {unlike}; `co settings lay` lays it")),
+                Err(e) => self.wrong.push(format!("{laid}: {e}")),
+            }
+        }
+        let hooks = match HookFolder::at(root, env) {
+            Ok(hooks) => hooks,
+            Err(e) => {
+                self.told.push(format!("git's hooks are not checked: {e}"));
+                return;
+            }
+        };
+        let needed = match Installed::of(root) {
+            Ok(needed) => needed,
+            Err(e) => {
+                self.wrong.push(format!("git's hooks: {e}"));
+                return;
+            }
+        };
+        for hook in needed {
+            let path = hooks.path(hook.name());
+            match hook.unlike(&hooks, places) {
+                Ok(None) => {}
+                Ok(Some(InstalledUnlike::Laid(Unlike::Differs))) => self.told.push(format!(
+                    "{}: an older text of co's; `co update` lays the new one",
+                    path.display()
+                )),
+                Ok(Some(unlike)) => self.wrong.push(format!(
+                    "{}: {unlike}; `co settings lay --hooks` lays co's",
+                    path.display()
+                )),
+                Err(e) => self.wrong.push(format!("{}: {e}", path.display())),
+            }
+        }
+    }
+
+    /// The lock of macOS stands in `home` as `[lock]` of the checkout's `shell.toml` has it. What differs is told: a
+    /// change of the table is laid after it merged. What it closes and can still be read is wrong. A table that does not read is told with the others.
+    fn lock(&mut self, build: &Build, home: &Home) {
+        let Ok(Some(lock)) = ShellToml::of(build).map(|shell| shell.lock) else {
+            return;
+        };
+        let compared = LockFolder::of(home).and_then(|parts| {
+            let (lock, said) = lock.standing(parts.home())?;
+            Ok((parts.unlike(&lock)?, said, parts.idle(&lock)?))
+        });
+        match compared {
+            Ok((unlike, said, idle)) => {
+                self.told.extend(idle.map(|idle| idle.to_string()));
+                self.told.extend(unlike.iter().map(|part| {
+                    format!(
+                        "{}: it is not as co lays it; `co settings lay --lock` does",
+                        part.display()
+                    )
+                }));
+                for remark in said {
+                    let line = format!("the lock: {remark}");
+                    match remark.open() {
+                        true => self.wrong.push(line),
+                        false => self.told.push(line),
+                    }
+                }
+            }
+            Err(e) => self.told.push(format!("the lock is not checked: {e}")),
+        }
     }
 
     /// Each `co` command and option that the texts `expected` names, and the skills below `skills`, name is one of this
