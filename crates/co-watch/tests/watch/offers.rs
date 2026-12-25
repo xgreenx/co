@@ -14,8 +14,9 @@ use co_fixtures::tasks::{HEAD, TaskFolder, URL, commit_id, session, verdict_of};
 use co_github::{Act, Head, Login, MergeMethod, Seen};
 use co_messages::doubles::{NoSecret, OpenPrs, Unasked};
 use co_messages::members::KeptStaff;
+use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{
-    Awaited, AwaitedDone, ByItself, Ending, MergeLine, PrHold, PrUnhold, PressSeen, Pressed, Record, Sent, Wake,
+    Awaited, AwaitedDone, ByItself, Ending, MergeLine, PrHold, PrUnhold, PressSeen, Pressed, Record, Sent, Wake, What,
 };
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::merge::{Offer, Whose};
@@ -150,16 +151,21 @@ impl Desk {
 
     /// The manager's answer to the line `id`.
     fn answers(&self, id: &str) {
+        self.sends("M-900009", [MANAGER, AUTHOR], Some(id));
+    }
+
+    /// The message `id` of the first to the second, an answer to `reply`.
+    fn sends(&self, id: &str, [by, to]: [&str; 2], reply: Option<&str>) {
         self.add(Record::Sent(Sent {
-            id: "M-900009".parse().expect("a message"),
+            id: id.parse().expect("a message"),
             at: self.now.into(),
-            sender: MANAGER.to_owned(),
-            name: MANAGER.to_owned(),
-            to: vec![AUTHOR.to_owned()],
-            address: AUTHOR.to_owned(),
+            sender: by.to_owned(),
+            name: by.to_owned(),
+            to: vec![to.to_owned()],
+            address: to.to_owned(),
             text: "It waits.".to_owned(),
-            answer: true,
-            reply: Some(id.parse().expect("a message")),
+            answer: reply.is_some(),
+            reply: reply.map(|id| id.parse().expect("a message")),
             meeting: None,
             notice: false,
             no_deadline: false,
@@ -280,6 +286,38 @@ fn a_merge_that_waits_for_the_owner_goes_on_the_list_and_the_managers_hear_it() 
     assert_eq!(told.address, MANAGER);
     assert_eq!(told.wake, Some(Wake::Ride));
     assert!(told.text.contains(&format!("co wait done {}", item.n)), "{}", told.text);
+}
+
+/// Breaks: leave the author without a word; say it again at the next event; tell the managers; or say it of a request
+/// that a member put on the list.
+#[test]
+fn the_author_of_a_line_that_does_not_say_what_gets_better_hears_so_once() {
+    let told = |desk: &Desk, member: &str| -> Vec<Sent> {
+        let unread = |mailroom: &Mailroom| mailroom.inbox(member).unread().cloned().collect();
+        desk.room.read(unread)
+    };
+    let mut desk = Desk::open(Whose::Unsaid);
+    desk.sends("M-900001", [AUTHOR, "local_lead"], None);
+    for _ in 0..2 {
+        assert_eq!(desk.passes(1).1, []);
+        desk.hears();
+    }
+    let heard = told(&desk, AUTHOR);
+    let [notice] = &heard[..] else {
+        panic!("one notice: {heard:?}")
+    };
+    let again = format!("co msg send local_lead --merge {URL} --sha {HEAD} --body-file -");
+    assert!(notice.text.contains(&again), "{}", notice.text);
+    assert!(What::said(&notice.text).is_some(), "{}", notice.text);
+    assert_eq!(told(&desk, "local_manager"), []);
+
+    let mut by_hand = Desk::open(owners(HEAD)).passes(0).1.remove(0);
+    by_hand.button = None;
+    let mut listed = Desk::open(Whose::Unsaid);
+    listed.sends("M-900001", [AUTHOR, "local_lead"], None);
+    listed.add(by_hand);
+    assert_eq!(listed.passes(1).0, 1);
+    assert_eq!(told(&listed, AUTHOR), []);
 }
 
 /// Breaks: forget that the head was shown, and a manager who took it off sees it again a minute later; or forget it once

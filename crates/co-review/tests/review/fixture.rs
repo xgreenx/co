@@ -50,12 +50,12 @@ pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 /// An hour after a desk opens.
 pub(crate) const LATER: &str = "2026-12-17T11:00:00+00:00";
 
-/// A clock stopped at [`LATER`].
-struct Later;
+/// A clock stopped at a moment.
+struct Later(Timestamp);
 
 impl Clock for Later {
     fn now(&self) -> Timestamp {
-        LATER.parse().expect("a moment")
+        self.0
     }
 }
 
@@ -213,10 +213,15 @@ impl Desk {
 
     /// The same desk an hour later, at [`LATER`]: what it writes and reads from now on.
     pub(crate) fn later(mut self) -> Desk {
-        if let Place::Folder(folder) = &self.place {
-            self.later = Some(Store::folder(folder.root()).with_clock(Later));
-        }
+        self.go_to(LATER.parse().expect("a moment"));
         self
+    }
+
+    /// What it writes and reads from now on is at `moment`.
+    pub(crate) fn go_to(&mut self, moment: Timestamp) {
+        if let Place::Folder(folder) = &self.place {
+            self.later = Some(Store::folder(folder.root()).with_clock(Later(moment)));
+        }
     }
 
     /// The task store.

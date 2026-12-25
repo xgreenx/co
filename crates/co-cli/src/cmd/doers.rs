@@ -73,8 +73,8 @@ impl CompanyDoers {
 }
 
 impl Acting for CompanyDoers {
-    fn before(&self, act: &Act, doer: &Doer) -> Result<Before, ActError> {
-        self.doers().before(act, doer)
+    fn before(&self, act: &Act, doer: &Doer, pressed: bool) -> Result<Before, ActError> {
+        self.doers().before(act, doer, pressed)
     }
 
     fn start(&self, act: &Act, doer: &Doer, before: &Before) -> Seen {

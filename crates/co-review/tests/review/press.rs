@@ -167,17 +167,34 @@ fn a_merge_that_goes_into_another_branch_by_now_is_stopped() -> Outcome {
     Ok(())
 }
 
-/// GitHub asks for an approval. Break: count that as a stop though the press gives it, or not where the press doesn't.
+/// Break: count a rule of the branch as a stop, or say nothing of it beside the button.
 #[test]
-fn a_missing_approval_stops_only_a_merge_that_gives_none() -> Outcome {
+fn a_rule_of_the_branch_is_a_note_beside_a_merge() -> Outcome {
     let desk = Desk::open()?;
-    let blocked = with(|_, merge, _| {
-        merge.status = MergeStatus::Blocked;
+    let (blocked, squash) = (MergeStatus::Blocked, MergeMethod::Squash);
+    for (status, decision, says) in [
+        (blocked, Some(ReviewDecision::ReviewRequired), "needs an approval"),
+        (blocked, Some(ReviewDecision::ChangesRequested), "changes requested"),
+        (blocked, Some(ReviewDecision::Approved), "a required check"),
+        (MergeStatus::Behind, None, "behind its base"),
+    ] {
+        let github = with(|_, merge, _| {
+            merge.status = status;
+            merge.decision = decision;
+        })?;
+        let shown = desk.ready(&github, &merge(squash, false)?)?;
+        let told = |note: &String| note.contains(says) && note.contains("all the same");
+        assert!(shown.notes.iter().any(told), "{says}: {shown:?}");
+    }
+    let unapproved = with(|_, merge, _| {
+        merge.status = blocked;
         merge.decision = Some(ReviewDecision::ReviewRequired);
     })?;
-    desk.ready(&blocked, &merge(MergeMethod::Squash, true)?)?;
-    let why = desk.stopped(&blocked, &merge(MergeMethod::Squash, false)?)?;
-    assert!(why.contains("does not merge"), "{why}");
+    let shown = desk.ready(&unapproved, &merge(squash, true)?)?;
+    assert!(
+        !shown.notes.iter().any(|note| note.contains("needs an approval")),
+        "{shown:?}"
+    );
     Ok(())
 }
 
@@ -325,6 +342,11 @@ fn the_act_of_a_pull_request_is_read_as_it_stands_now() -> Outcome {
     desk.ready(&github, &read)?;
     assert_eq!(co.merge_of(&github, &pr, false)?, merge(how, false)?);
     assert_eq!(co.approval_of(&github, &pr)?, approval()?);
+    let own = with(|ci, _, _| ci.opener = Login::from(&*OWNER_LOGIN))?;
+    assert!(matches!(
+        co.merge_of(&own, &pr, true)?,
+        Act::Merge { approves: false, .. }
+    ));
     Ok(())
 }
 

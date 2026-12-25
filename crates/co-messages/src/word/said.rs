@@ -360,7 +360,7 @@ impl Words {
                 let item = listed(*n)?;
                 let stands = item.mark().map_err(|source| NotSaid::Unread { n: *n, source })?;
                 match stands == *mark {
-                    true => return Ok(item.what),
+                    true => return Ok(item.named()),
                     false => return Err(NotSaid::Changed(*n)),
                 }
             }

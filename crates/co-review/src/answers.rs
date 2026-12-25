@@ -16,10 +16,13 @@ use crate::scope::ScopeName;
 
 mod asking;
 mod given;
+mod lot;
 
 pub use asking::{AskedAt, Ring, Weighed};
 pub(crate) use given::Entry;
 pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds};
+pub(crate) use lot::Half;
+pub use lot::Halves;
 
 /// How many of the lines that put a change in a scope stand beside its questions.
 const SHOWN: usize = 3;
@@ -42,6 +45,11 @@ impl SetName {
     /// The set asked once for each call to another service.
     pub(crate) fn calls() -> SetName {
         SetName("calls".to_owned())
+    }
+
+    /// The set that stands in the place of all others in one half of a lot.
+    pub(crate) fn once_more() -> SetName {
+        SetName("once-more".to_owned())
     }
 }
 
@@ -80,6 +88,9 @@ enum RowBody {
 /// What a change asks at one head.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 struct AskedHere {
+    /// The half of the lot the pull request is in; none where none was on when it was first asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    half: Option<Half>,
     points: Vec<AskedPoint>,
     /// How many different questions, from the first, stand before the author at one time; none for all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -308,20 +319,32 @@ struct AnswerLog(Vec<AnswerRow>);
 impl AnswerLog {
     /// The lines on `pr` in the file of `task_id`, without a last line cut short.
     fn of(tasks: &(impl Tasks + ?Sized), task_id: &str, pr: &PullRequestRef) -> Result<AnswerLog, LogError> {
+        let mut rows = AnswerLog::rows(tasks, task_id)?;
+        rows.retain(|row| row.url == *pr);
+        Ok(AnswerLog(rows))
+    }
+
+    /// The lines on every pull request there.
+    fn rows(tasks: &(impl Tasks + ?Sized), task_id: &str) -> Result<Vec<AnswerRow>, LogError> {
         let text = tasks.text(task_id, TaskFile::Answers)?;
         let whole = text.rfind('\n').map_or("", |end| &text[..end]);
         let mut rows = Vec::new();
         for (number, line) in (1..).zip(whole.lines()) {
-            let row: AnswerRow = serde_json::from_str(line).map_err(|source| LogError::Unread {
+            rows.push(serde_json::from_str(line).map_err(|source| LogError::Unread {
                 folder: TaskFile::Answers.name(),
                 line: number,
                 source,
-            })?;
-            if row.url == *pr {
-                rows.push(row);
-            }
+            })?);
         }
-        Ok(AnswerLog(rows))
+        Ok(rows)
+    }
+
+    /// What was asked first.
+    fn first(&self) -> Option<&AskedHere> {
+        self.0.iter().find_map(|row| match &row.body {
+            RowBody::Asked(asked) => Some(asked),
+            _ => None,
+        })
     }
 
     /// Each question with an answer that stands at `sha`, and whether it is judged. A new answer ends the judgement of

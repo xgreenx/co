@@ -159,7 +159,7 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
     fn merge(&mut self, complete: &Complete) -> Result<Standing, Refusal> {
         let Complete { line, act, .. } = complete;
         let doer = self.acts.of_member(act.kind(), act.repo()).clone();
-        let before = self.acting.before(act, &doer);
+        let before = self.acting.before(act, &doer, false);
         let before = before.map_err(|why| Refusal::new(format!("GitHub shows no merge to start: {why}")))?;
         // The merge would mark it ready, and its author has just said that it is not.
         if before.draft {

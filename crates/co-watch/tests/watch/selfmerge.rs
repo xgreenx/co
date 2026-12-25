@@ -96,7 +96,8 @@ impl Merges {
 }
 
 impl Acting for Merges {
-    fn before(&self, _: &Act, _: &Doer) -> Result<Before, ActError> {
+    fn before(&self, _: &Act, _: &Doer, pressed: bool) -> Result<Before, ActError> {
+        assert!(!pressed, "nobody pressed it");
         Ok(before(self.world().draft))
     }
 

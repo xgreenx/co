@@ -23,12 +23,14 @@ pub(crate) struct OnPull<'a> {
 
 impl Pulled {
     /// Why GitHub's own button wouldn't merge it now. The call that merges doesn't ask: from an account that no rule of
-    /// the branch binds, it merges all the same. Of a draft GitHub tells the rest once it is marked ready.
-    fn held(&self) -> Option<String> {
+    /// the branch binds, it merges all the same, which the owner's own press means. Of a draft GitHub tells the rest once
+    /// it is marked ready.
+    fn held(&self, before: &Before) -> Option<String> {
         let into = &self.base.name;
         Some(match &self.mergeable_state {
             state if self.draft && *state != MergeableState::Dirty => return None,
             MergeableState::Clean | MergeableState::HasHooks | MergeableState::Unstable => return None,
+            MergeableState::Blocked | MergeableState::Behind if before.passes_rules() => return None,
             MergeableState::Blocked => {
                 format!("a rule of {into} holds it back, such as a check or an approval that it lacks")
             }
@@ -79,7 +81,7 @@ impl<'a> OnPull<'a> {
                 None if self.merges.is_none() => None,
                 None if before.program && pull.draft => Some("it is a draft".into()),
                 None if pull.draft && !before.draft => Some("it was made a draft since".into()),
-                None => pull.held(),
+                None => pull.held(before),
             },
         }
     }

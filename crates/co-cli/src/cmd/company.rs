@@ -696,6 +696,9 @@ pub enum PrArgs {
         /// https://github.com/<owner>/<repo>/pull/<n>
         url: PullRequestRef,
     },
+    /// How many pull requests stand in each half of the lot of build/questions.toml, and how many of each a review
+    /// asked for changes, once both halves are full.
+    Halves,
     /// Merge PRs of a task (an owner of the merge gate): those the merge lines you name ask for, each on its own, or
     /// one at the head you name. Each merges by its repo's method in build/approvals.toml as origin/main has it now, a
     /// joint request by a merge commit, and its merge answers its line. It stops on what the repo's people wrote since
@@ -974,10 +977,10 @@ impl MergeArgs {
 }
 
 impl Command for PrArgs {
-    /// `diff` and `state` read; merging, linking, tagging a PR and letting it go step forward; holding it is a stop.
+    /// `diff`, `state` and `halves` read; merging, linking, tagging a PR and letting it go step forward; holding it is a stop.
     fn queue(&self) -> QueueCheck {
         match self {
-            PrArgs::Diff(_) | PrArgs::State { .. } => QueueCheck::Read,
+            PrArgs::Diff(_) | PrArgs::State { .. } | PrArgs::Halves => QueueCheck::Read,
             PrArgs::Merge(_) | PrArgs::Link { .. } | PrArgs::Tag { .. } | PrArgs::Unhold { .. } => QueueCheck::Forward,
             PrArgs::Hold { .. } => QueueCheck::Stop(Stop::Hold),
         }
@@ -1037,6 +1040,7 @@ impl PrArgs {
                 let mut co = post.place.reviewing(github.as_ref())?;
                 post.out.print(co.state(github.as_ref(), &url)?)?;
             }
+            PrArgs::Halves => post.out.print(post.place.looking()?.halves()?)?,
             PrArgs::Merge(merge) => merge.act(&mut acting()?, post, github)?,
             PrArgs::Link {
                 id,
