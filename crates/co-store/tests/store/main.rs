@@ -5,6 +5,7 @@
 
 mod beside;
 mod board;
+mod copy;
 mod directory;
 mod index;
 mod journal;

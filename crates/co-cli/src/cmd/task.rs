@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::io;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -67,6 +68,16 @@ pub enum TaskCommand {
     Repos(ReposArgs),
     /// open a task folder; this session becomes its manager (the manager of an open task, or anyone in an empty store)
     New(NewArgs),
+    /// copy the task store for a trial: its last commit, as a repository of its own in a missing or empty folder that
+    /// no git run there can take back to the company's tasks
+    Copy(CopyArgs),
+}
+
+/// `co task copy <folder>`.
+#[derive(Debug, Args)]
+pub struct CopyArgs {
+    /// the folder of the copy: missing or empty
+    pub to: PathBuf,
 }
 
 /// `co task new <title> --repo <owner/name>… [--pin <commit>] [--slack <S-…>]`.
@@ -307,6 +318,7 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::Release(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Merges(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::New(_)) => QueueCheck::Forward,
+            TaskArgs::Task(TaskCommand::Copy(_)) => QueueCheck::Read,
             // A process each write starts, which waits on no one's queue.
             TaskArgs::Publish => QueueCheck::Read,
         }
@@ -367,6 +379,18 @@ impl Command for TaskArgs {
                 ctx.out
                     .write_all(format!("{:<5}  {}\n", moved.to, moved.id.as_str()).as_bytes())
                     .map_err(|e| Refusal::new(format!("co task move: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
+            TaskArgs::Task(TaskCommand::Copy(copy)) => {
+                let commit = ctx.company.reader()?.copy(&copy.to)?;
+                let said = format!(
+                    "{to}: the task store at {commit}, a repository of its own; nothing done there reaches the company's \
+                     tasks. Run co on it with CO_STORE={to}\n",
+                    to = copy.to.display()
+                );
+                ctx.out
+                    .write_all(said.as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task copy: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Publish => Heard(Watch::new()).publish(&ctx.company, ctx.company.reader()?),

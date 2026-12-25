@@ -2,6 +2,7 @@
 //! checkout is a work tree of the `tasks` branch, and each write is one commit there, with no network; `co publish`
 //! publishes the commits.
 
+mod copy;
 mod files;
 mod git;
 mod journal;
@@ -168,6 +169,18 @@ pub enum StoreError {
     Churning {
         /// The log's folder.
         log: PathBuf,
+    },
+    /// A copy of the store would go where something already is.
+    #[error("{} holds files: a copy of the task store goes into a missing or empty folder", path.display())]
+    CopyOnto {
+        /// The folder.
+        path: PathBuf,
+    },
+    /// A store that is a plain folder has no commit to copy.
+    #[error("{} is no branch of git: only a store on its branch is copied", root.display())]
+    NoBranch {
+        /// The store.
+        root: PathBuf,
     },
     /// A copy's write would land in the company's own store, through a link in the copy or a path that climbs out.
     #[error("{} lands in the company's own store: a copy of the store writes only into itself", path.display())]
