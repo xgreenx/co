@@ -26,6 +26,7 @@ pub(crate) fn sample() -> Outcome<Decisions> {
             reach: Some(Reach::of(level, Ends::Task)?),
             word: None,
             keeps: None,
+            wanted: None,
         })
     };
     company.record(Draft {
