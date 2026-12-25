@@ -20,7 +20,7 @@ use co_store::raised::TellsQuestions;
 use co_store::roster::{Directory, DirectoryError, Member, Roster, RosterError, Session};
 use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
-use co_store::{Plan, Row};
+use co_store::{Plan, Row, Waits};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
@@ -37,6 +37,22 @@ pub enum Merges {
     Company(DecisionId),
     /// Nobody before the owner is asked.
     AskOwner,
+}
+
+/// Why `words` name no one row of the plan of `task_id`, `found` the rows they name.
+pub(crate) fn not_one(task_id: &TaskId, words: &[&str], found: &[Row]) -> Refusal {
+    let wanted = words.iter().map(|word| Row::id_of(word)).collect::<Vec<_>>().join(" ");
+    let many = found.len();
+    if many < 2 {
+        return Refusal::new(format!(
+            "{task_id}'s plan.md has {many} rows named '{wanted}', not one."
+        ));
+    }
+    let rows: Vec<String> = found.iter().map(|row| format!("- {}", Row::cut(&row.label))).collect();
+    Refusal::new(format!(
+        "{task_id}'s plan.md has {many} rows named '{wanted}': name one by more words of its label.\n{}",
+        rows.join("\n")
+    ))
 }
 
 /// Why a task action wrote nothing.
@@ -485,13 +501,32 @@ impl Company<'_> {
     /// Gives this standing member the open row of the task's plan whose owner cell reads `free (<its role>)` or names it
     /// alone, named by its id or, where rows share it, by more of its label's first words, with or without the marks a
     /// label carries: the cell then says that it took the row, under the name the task knows it by, and it holds the
-    /// row's review position on the task in the repos the row works in. The first take wins.
+    /// row's review position on the task in the repos the row works in. The first take wins. Refused for a row that waits,
+    /// with what it waits for.
     pub fn take(&mut self, task_id: &TaskId, named: &str) -> Result<(Task, Row), CompanyError> {
+        let roster = self.staff()?;
+        let (member, limits) = (self.standing(&roster)?, self.build.limits()?);
+        let store = self.store;
+        store.write(|write| {
+            let waits = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan))?;
+            let taking = Taking {
+                member,
+                limits: &limits,
+                named,
+                waits: Some(&waits),
+            };
+            self.take_in(write, task_id, &taking)
+        })
+    }
+
+    /// [`Company::take`] of a row whose work a pull request shows begun, whatever it waits for.
+    pub(crate) fn take_begun(&mut self, task_id: &TaskId, named: &str) -> Result<(Task, Row), CompanyError> {
         let roster = self.staff()?;
         let taking = Taking {
             member: self.standing(&roster)?,
             limits: &self.build.limits()?,
             named,
+            waits: None,
         };
         let store = self.store;
         store.write(|write| self.take_in(write, task_id, &taking))
@@ -504,24 +539,15 @@ impl Company<'_> {
         task_id: &TaskId,
         taking: &Taking<'_>,
     ) -> Result<(Task, Row), CompanyError> {
-        let Taking { member, limits, named } = *taking;
+        let Taking {
+            member,
+            limits,
+            named,
+            waits,
+        } = *taking;
         let words: Vec<&str> = named.split_whitespace().collect();
-        let wanted = words.iter().map(|w| Row::id_of(w)).collect::<Vec<_>>().join(" ");
         let rows_named = |plan: &Plan| plan.named(&words);
-        let count = |found: Vec<Row>| match found.len() {
-            0 | 1 => Refusal::new(format!(
-                "{task_id}'s plan.md has {} rows named '{wanted}', not one.",
-                found.len()
-            )),
-            many => Refusal::new(format!(
-                "{task_id}'s plan.md has {many} rows named '{wanted}': name one by more words of its label.\n{}",
-                found
-                    .iter()
-                    .map(|row| format!("- {}", Row::cut(&row.label)))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            )),
-        };
+        let count = |found: Vec<Row>| not_one(task_id, &words, &found);
         let task = write.load(task_id.as_str())?;
         let session = self.known(&task, &self.staff()?);
         let id = task.member_of(&session).unwrap_or(&session.id).to_owned();
@@ -541,6 +567,9 @@ impl Company<'_> {
             };
             if let Some(refusal) = task.take_refusal(&taker, &row) {
                 return Err(task.refused_take(refusal, &plan, &taker));
+            }
+            if let Some(wait) = waits.and_then(|waits| waits.wait(&task.id, &row)) {
+                return Err(Refusal::new(format!("row {} of {task_id} {wait}.", row.id())));
             }
             Ok(plan.with_owners(&HashMap::from([(row.line.clone(), row.taken_by(&name))])))
         };

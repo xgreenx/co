@@ -63,7 +63,7 @@ fn the_rows_that_can_start_are_listed_for_their_role_alone() -> Outcome {
     assert_eq!(
         desk.free_to("dev-a", &[])?,
         format!(
-            "Free for you, the one to take first at the top:\n- `co take {task} Oven`: bake it anew. It is cold today."
+            "Free for you, the one to take first at the top:\n- `co take {task} Oven`: Bake it anew. It is cold today."
         )
     );
     assert_eq!(desk.free_to("arch-a", &[])?, "No row is free for you now.");

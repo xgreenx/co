@@ -47,9 +47,10 @@ pub enum WaitCommand {
 pub struct WaitAdd {
     /// What the owner is to do, in one sentence.
     pub what: String,
-    /// The answer you recommend, one of the choices.
-    #[arg(long)]
-    pub recommend: Say,
+    /// The answer you recommend, one of the choices. Left out with `--choice`, the item is an act alone: the owner does
+    /// it and says `done`.
+    #[arg(long, required_unless_present = "act")]
+    pub recommend: Option<Say>,
     /// The task it belongs to, or `none`.
     #[arg(long)]
     pub task: Option<Belongs>,
@@ -250,11 +251,20 @@ impl WaitAdd {
     fn run(self, daemon: &dyn Daemon, build: &Build, acts: &impl Acts) -> Result<String, Refusal> {
         let link = self.pr.map(Link::PullRequest).or(self.run.map(Link::Run));
         let wanted = self.button.wanted(link.as_ref())?;
+        let mut details = self.details.draft(self.task);
+        let recommend = match self.recommend {
+            Some(recommend) => recommend,
+            None if details.choices.is_none() => {
+                details.choices = Some(vec![Choice::done()]);
+                Say::done()
+            }
+            None => return Err(Refusal::new("say which of the choices you recommend: add --recommend")),
+        };
         let add = Add {
             what: self.what,
-            recommend: self.recommend,
+            recommend,
             link,
-            details: self.details.draft(self.task),
+            details,
             button: wanted.map(|wanted| acts.act(&wanted)).transpose()?,
         };
         let item = ask::<AddRoute>(daemon, &add, ANSWER)?;
@@ -388,7 +398,10 @@ impl fmt::Display for Shown<'_> {
             until,
             question: _,
         } = self.0;
-        write!(f, "{n}. {what} Recommended: {recommend}.")?;
+        match recommend.is_done() {
+            true => write!(f, "{n}. {what} They say `done` when it is.")?,
+            false => write!(f, "{n}. {what} Recommended: {recommend}.")?,
+        }
         if let Some(link) = link {
             write!(f, " {link}")?;
         }

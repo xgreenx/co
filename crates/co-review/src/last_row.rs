@@ -9,39 +9,10 @@ use co_core::{Body, LastRows, StaffLimits, TaskId};
 use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Listing, Task, TaskFile, Tasks};
-use co_store::{Plan, Row};
+use co_store::{Row, Wait, Waits};
 
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
-
-/// Why nobody can start a row now.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Wait {
-    /// Its state says so, as written.
-    State(String),
-    /// It waits for these open rows of its plan.
-    Rows(Vec<String>),
-}
-
-impl Wait {
-    /// Why `row` waits among `rows`, the unfinished ones of its plan; none for a row to start.
-    pub(crate) fn of(row: &Row, rows: &[Row]) -> Option<Wait> {
-        if let Some(state) = row.on_hold() {
-            return Some(Wait::State(Row::cut(state)));
-        }
-        let first = row.first_of(rows);
-        (!first.is_empty()).then(|| Wait::Rows(first.into_iter().map(str::to_owned).collect()))
-    }
-}
-
-impl fmt::Display for Wait {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Wait::State(state) => write!(f, "is {state}"),
-            Wait::Rows(first) => write!(f, "waits for `{}`", first.join("`, `")),
-        }
-    }
-}
 
 /// A member whose open rows are all in open pull requests or wait for other rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,8 +72,8 @@ struct OpenTask<'r> {
 }
 
 impl OpenTask<'_> {
-    /// What of it is `member`'s.
-    fn share(&self, member: &Member) -> Share<'_> {
+    /// What of it, a task of `board`, is `member`'s.
+    fn share(&self, member: &Member, board: &Board<'_>) -> Share<'_> {
         let owned = self.rows.iter().zip(&self.owners);
         let mine = owned.filter(|(_, owner)| owner.is_some_and(|owner| owner.session == member.session));
         let rows: Vec<&Row> = mine.map(|(row, _)| row).collect();
@@ -110,7 +81,7 @@ impl OpenTask<'_> {
         let linked: Vec<Option<&String>> = linked.map(|(pr, _)| self.task.pr_rows.get(pr)).collect();
         let waiting: Vec<(String, Wait)> = rows
             .iter()
-            .filter_map(|row| Some((row.id().to_owned(), Wait::of(row, &self.rows)?)))
+            .filter_map(|row| Some((row.id().to_owned(), board.waits.wait(&self.task.id, row)?)))
             .collect();
         let held = |row: &&&Row| {
             let requested = linked.iter().flatten().any(|named| *named == row.id());
@@ -150,6 +121,7 @@ impl Share<'_> {
 /// The open tasks as one read has them, in the order of the company's list.
 pub(crate) struct Board<'r> {
     tasks: Vec<OpenTask<'r>>,
+    waits: Waits,
 }
 
 impl<'r> Board<'r> {
@@ -160,18 +132,21 @@ impl<'r> Board<'r> {
         text: impl Fn(&str) -> Result<String, StoreError>,
     ) -> Result<Board<'r>, StoreError> {
         listing.tasks.sort_by(|one, other| one.by_orbit(other));
+        let waits = Waits::of(&listing.tasks, text)?;
         let open = listing.tasks.into_iter().filter(|task| task.open());
         let sole = |row: &Row| {
             let mut owners = members.iter().filter(|one| row.owned_by(&one.name));
             owners.next().filter(|_| owners.next().is_none())
         };
         let read = |task: Arc<Task>| {
-            let rows = Plan::from(text(&task.id)?.as_str()).unfinished();
+            let rows = waits.rows(&task.id).iter().filter(|row| row.unfinished()).cloned();
+            let rows: Vec<Row> = rows.collect();
             let owners = rows.iter().map(sole).collect();
-            Ok(OpenTask { task, rows, owners })
+            OpenTask { task, rows, owners }
         };
         Ok(Board {
-            tasks: open.map(read).collect::<Result<_, StoreError>>()?,
+            tasks: open.map(read).collect(),
+            waits,
         })
     }
 
@@ -179,10 +154,12 @@ impl<'r> Board<'r> {
     pub(crate) fn free(&self, member: &Member, limits: &StaffLimits) -> Vec<FreeRow> {
         let of = |open: &OpenTask<'_>| {
             let rows = FreeRow::among(member, &open.rows, &open.task, limits);
-            let free = rows.into_iter().map(|row| FreeRow {
-                task: open.task.id.clone(),
-                row: row.clone(),
-            });
+            let free = rows
+                .filter(|row| self.waits.wait(&open.task.id, row).is_none())
+                .map(|row| FreeRow {
+                    task: open.task.id.clone(),
+                    row: row.clone(),
+                });
             free.collect::<Vec<_>>()
         };
         self.tasks.iter().flat_map(of).collect()
@@ -206,7 +183,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     pub fn busy(&self, roster: &Roster) -> Result<BTreeSet<String>, CompanyError> {
         let snapshot = self.store.as_ref().snapshot()?;
         let board = Board::of(roster.members(), snapshot.tasks()?, |id| snapshot.planned(id))?;
-        let at_work = |member: &&Member| board.tasks.iter().any(|planned| planned.share(member).to_start() > 0);
+        let at_work = |member: &&Member| {
+            board
+                .tasks
+                .iter()
+                .any(|planned| planned.share(member, &board).to_start() > 0)
+        };
         let busy = roster.members().iter().filter(at_work);
         Ok(busy.map(|member| member.session.clone()).collect())
     }
@@ -235,7 +217,7 @@ impl Company<'_> {
             let board = Board::of(roster.members(), write.tasks()?, |id| write.text(id, TaskFile::Plan))?;
             let here = |planned: &&OpenTask<'_>| planned.task.id == task_id.as_str();
             let owns_here = board.tasks.iter().find(here);
-            if ended.is_empty() && owns_here.is_none_or(|planned| planned.share(member).rows.is_empty()) {
+            if ended.is_empty() && owns_here.is_none_or(|planned| planned.share(member, &board).rows.is_empty()) {
                 return Ok(None);
             }
             let mut held: BTreeSet<String> = ended.iter().map(|row| format!("{task_id} {row}")).collect();
@@ -248,7 +230,7 @@ impl Company<'_> {
             };
             let (mut to_start, mut had_one) = (0, ended.is_empty());
             for planned in &board.tasks {
-                let (task, share) = (&planned.task, planned.share(member));
+                let (task, share) = (&planned.task, planned.share(member, &board));
                 to_start += share.to_start();
                 had_one |= here(&planned) && share.ready + ended.len() > share.rowless;
                 held.extend(share.rows.iter().map(|row| format!("{} {}", task.id, row.id())));

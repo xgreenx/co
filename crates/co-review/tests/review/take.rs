@@ -339,15 +339,16 @@ fn a_plan_body_built_before_a_take_is_refused() -> Outcome {
     Ok(())
 }
 
-/// Break: let another member take the row, or let one of several owners take it.
+/// Break: let another member take the row, let one of several owners take it, or give a row that waits.
 #[test]
 fn a_row_that_names_one_member_is_taken_by_that_member_alone() -> Outcome {
     let desk = Desk::open()?;
     for name in ["dev-8", "dev-9"] {
         desk.hire(name, "developer", "claude")?;
     }
-    let table = "| row | owner |\n|---|---|\n| A. one | dev-9 (from dev-8) |\n| B. two | only dev-9 |\n\
-                 | C. three | dev-8, dev-9 |\n";
+    let table = "| row | owner | after | state |\n|---|---|---|---|\n| A. one | dev-9 (from dev-8) | | open |\n\
+                 | B. two | only dev-9 | | open |\n| C. three | dev-8, dev-9 | | open |\n\
+                 | D. four | dev-9 | C | open |\n";
     fs::write(desk.path("plan.md"), table)?;
     for (key, row, owner) in [
         ("dev-8", "A", "dev-9 (from dev-8)"),
@@ -358,6 +359,8 @@ fn a_row_that_names_one_member_is_taken_by_that_member_alone() -> Outcome {
         let cell = format!("its owner cell reads '{owner}'.");
         assert!(refused.contains(&cell), "{refused}");
     }
+    let waits = desk.co("dev-9").take(desk.id(), "D").refused();
+    assert_eq!(waits, format!("row D of {} waits for `C`.", desk.task));
     for (row, cell) in [
         ("A", "| dev-9 (took; was dev-9 (from dev-8)) |"),
         ("B", "| dev-9 (took; was only dev-9) |"),

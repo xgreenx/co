@@ -77,8 +77,12 @@ impl Company<'_> {
             (Some(OwnerCell::Took { by, .. }), _) if !mine(by) => {
                 return Err(Refusal::new(format!("row {named} of {task_id} is {by}'s, who took it.")).into());
             }
-            (Some(OwnerCell::Free(_) | OwnerCell::Wish(_)), Some(_)) => Some(Box::new(self.take(task_id, named)?)),
-            (Some(OwnerCell::Only(names)), Some(_)) if names.len() == 1 => Some(Box::new(self.take(task_id, named)?)),
+            (Some(OwnerCell::Free(_) | OwnerCell::Wish(_)), Some(_)) => {
+                Some(Box::new(self.take_begun(task_id, named)?))
+            }
+            (Some(OwnerCell::Only(names)), Some(_)) if names.len() == 1 => {
+                Some(Box::new(self.take_begun(task_id, named)?))
+            }
             _ => None,
         };
         Ok(OpenRow {
@@ -130,6 +134,7 @@ impl Company<'_> {
                             member,
                             limits: &limits,
                             named: row.id(),
+                            waits: None,
                         };
                         taken = Some(Box::new(self.take_in(write, task_id, &taking)?));
                     }

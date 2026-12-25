@@ -5,7 +5,7 @@ use co_core::{CODE_OWNER, CompanyRoles, MANAGER, REVIEWER, Refusal, StaffLimits,
 use co_store::called::called;
 use co_store::roster::{CLAUDE, Member, Session};
 use co_store::task::Task;
-use co_store::{Plan, Row};
+use co_store::{Plan, Row, Waits};
 
 /// A standing member taking a row.
 #[derive(Clone, Copy, Debug)]
@@ -27,6 +27,8 @@ pub(crate) struct Taking<'a> {
     pub(crate) limits: &'a StaffLimits,
     /// The row, by its id or more of its label's first words.
     pub(crate) named: &'a str,
+    /// What the open rows wait for, which keeps a member from one; none for a take of work that has begun.
+    pub(crate) waits: Option<&'a Waits>,
 }
 
 /// A task's answer to a take of one of its plan rows.
