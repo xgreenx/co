@@ -416,7 +416,7 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take() {
     fs::write(case.path("plan.md"), PLAN).expect("a plan");
     let ran = case.co("dev-9", &["take"], "");
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-    let line = format!("\n- `co take {} A`: the docs\n", case.task);
+    let line = format!("\n- `co take {} A`: The docs\n", case.task);
     assert!(
         ran.out.starts_with("Free for you") && ran.out.contains(&line),
         "{}",
@@ -444,7 +444,7 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
     case.plan(&plan("open", "open"));
     post.mail("dev-ring");
     let list = format!(
-        "Free for you, the one to take first at the top:\n- `co take {} C`: ring",
+        "Free for you, the one to take first at the top:\n- `co take {} C`: Ring",
         case.task
     );
     let heard = |a: &str, b: &str| {
