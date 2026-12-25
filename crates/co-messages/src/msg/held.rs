@@ -7,7 +7,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
-use co_core::{At, Clock, MANAGER, Refusal, Whole as _};
+use co_core::{At, Clock, MANAGER, Refusal, TEAM_LEAD, Whole as _};
 use co_store::called::called;
 use co_store::roster::Roster;
 use co_store::store::ReadStore;
@@ -46,19 +46,19 @@ pub struct HoldNotices {
 }
 
 impl Answer<HeldRoute> for HoldNotices {
-    /// Tells the members for a manager, who knows it already.
+    /// Tells the members for a manager or a team lead, who knows it already.
     fn answer(&self, asking: &Asking, (): ()) -> Result<Option<Told>, Refusal> {
         let reach = self.staff.reach()?;
         let me = asking.member.as_str();
         if !reach
             .directory
-            .roles
-            .get(MANAGER)
-            .is_some_and(|managers| managers.contains(me))
+            .held_by(me)
+            .any(|role| role == MANAGER || role == TEAM_LEAD)
         {
             return Err(Refusal::new(format!(
-                "the word of {OWNER}'s hold belongs to the {}",
-                called(MANAGER)
+                "the word of {OWNER}'s hold belongs to the {} or a {}",
+                called(MANAGER),
+                called(TEAM_LEAD)
             )));
         }
         self.tell(Some(me))

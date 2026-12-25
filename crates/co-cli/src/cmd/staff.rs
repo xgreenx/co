@@ -9,7 +9,7 @@ use co_core::company::OWNER;
 use co_core::daemon::{self, Daemon, Unanswered};
 use co_core::{
     At, Build, Clock, CompanySession, Home, HookRoom, LauncherRecord, MANAGER, MemberName, PlanLimit, Refusal,
-    SessionRecords, StaffRoute, TaskId, WordId,
+    SessionRecords, StaffRoute, TEAM_LEAD, TaskId, WordId,
 };
 use co_messages::envelope::{Delivery, HeldRoute, Kind, Outgoing, PromptRoute, SendRoute, StandsRoute, Told};
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
@@ -216,7 +216,7 @@ impl CliCommand for StaffArgs {
             StaffArgs::Staff(StaffCommand::Fire(fire)) => fire.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Quiet(quiet)) => quiet.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Hold(hold)) => {
-                let words = Words::of(ctx, &checked, &hold.words, "a hold belongs", Said::quote)?;
+                let words = Words::of(ctx, &checked, &hold.words, STOPPING, "a hold belongs", Said::quote)?;
                 let except = words.excepted(&hold.except)?;
                 let held = words.change(HOLD, |roster, proof, now| roster.hold(proof, except, now));
                 let held = held.map(|hold| hold.to_string());
@@ -224,13 +224,13 @@ impl CliCommand for StaffArgs {
                 Words::print(ctx, held, told)
             }
             StaffArgs::Staff(StaffCommand::Lift(lift)) if lift.members.is_empty() => {
-                let words = Words::of(ctx, &checked, &lift.words, "a lift belongs", Said::lifts)?;
+                let words = Words::of(ctx, &checked, &lift.words, STOPPING, "a lift belongs", Said::lifts)?;
                 let lifted = words.change(LIFT, Roster::lift);
                 let told = words.tell(ctx);
                 Words::print(ctx, lifted.map(|_| "lifted".to_owned()), told)
             }
             StaffArgs::Staff(StaffCommand::Lift(lift)) => {
-                let words = Words::of(ctx, &checked, &lift.words, "a lift belongs", Said::lifts)?;
+                let words = Words::of(ctx, &checked, &lift.words, &[MANAGER], "a lift belongs", Said::lifts)?;
                 let stops = words.stops(&lift.members)?;
                 words.change(LIFT, |roster, proof, now| roster.lift_stops(proof, &stops, now))?;
                 let line = format!(
@@ -248,12 +248,21 @@ impl Company<'_> {
     /// The members of `store` and the one this session runs as; refused when it manages nothing: `what` belongs to
     /// the manager.
     fn managing(&self, store: &ReadStore, what: &str) -> Result<(Directory, String), Refusal> {
+        self.seated(store, &[MANAGER], what)
+    }
+
+    /// The members of `store` and the one this session runs as; refused unless it holds one of `roles`: `what` belongs
+    /// to them.
+    fn seated(&self, store: &ReadStore, roles: &[&str], what: &str) -> Result<(Directory, String), Refusal> {
         let session = self.session()?;
         let directory = Directory::load(store)?;
         let me = directory
             .member(session)
-            .filter(|_| directory.manages(session))
-            .ok_or_else(|| Refusal::new(format!("{what} to the {}", called(MANAGER))))?
+            .filter(|me| directory.held_by(me).any(|role| roles.contains(&role)))
+            .ok_or_else(|| {
+                let seats: Vec<String> = roles.iter().map(|role| called(role).to_string()).collect();
+                Refusal::new(format!("{what} to the {}", seats.join(" or the ")))
+            })?
             .to_owned();
         Ok((directory, me))
     }
@@ -262,6 +271,8 @@ impl Company<'_> {
 /// The staff log's kind of a hire's line, and of a fire's.
 const HIRE: &str = "hire";
 const FIRE: &str = "fire";
+/// The roles that hold and lift the owner's stop of all work, each on the owner's words.
+const STOPPING: &[&str] = &[MANAGER, TEAM_LEAD];
 /// The staff log's kind of a hold's line, and of a lift's.
 const HOLD: &str = "hold";
 const LIFT: &str = "lift";
@@ -481,18 +492,19 @@ impl<'w> Words<'w> {
     }
 
     /// The words `args` name, read by `quote` where they are a word from the page; refused when they hold a credential,
-    /// since the staff log is pushed, or when the caller manages nothing: `what` belongs to the manager. They change the
+    /// since the staff log is pushed, or when the caller holds none of `roles`: `what` belongs to them. They change the
     /// store `checked` opened.
     fn of(
         ctx: &'w Context<'_>,
         checked: &Checked<StaffArgs>,
         args: &SpokenArgs,
+        roles: &[&str],
         what: &str,
         quote: impl FnOnce(&Said) -> Result<&str, NoQuote>,
     ) -> Result<Words<'w>, Refusal> {
         let company = &ctx.company;
         let store = company.store(checked)?;
-        let (directory, me) = company.managing(store, what)?;
+        let (directory, me) = company.seated(store, roles, what)?;
         let hearing = company.hearing(store.reading())?;
         let spoken = match (&args.word, &args.body_file) {
             (Some(id), _) => {
