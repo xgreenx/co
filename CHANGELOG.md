@@ -39,6 +39,7 @@ What `main` has and no version yet.
 - A word of the owner's gets one answer. The managers' copy says who answers, and `co msg send owner --re` on it is refused while that member is there.
 - A row that turns free is offered to a member at rest too, whatever rows it has open. Before, one open row kept the offer from it, also one that waited for a review.
 - The hook for closed paths no longer takes a bare `/**`, the end of many a pattern, for a path. A search of `/**` is still refused.
+- A rule for a closed path that has a star in it holds for searches and copies too.
 
 ## 0.2.0
 
