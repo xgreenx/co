@@ -74,12 +74,15 @@ fn a_drafts_page_never_comes() {
     assert_eq!(wait(&own, &[], "Last"), format!("waits for `{draft}` (a draft's page)"));
 }
 
-/// Break: keep the signs as a browser writes them, and GitHub is asked for a tag that no release has.
+/// Breaks, each in turn: keep the signs as a browser writes them, and GitHub is asked for a tag that no release has; or
+/// take a space into the tag, and the name does not read back from a log.
 #[test]
 fn a_releases_page_names_its_tag_as_git_has_it() {
     let page = Need::of("https://github.com/acme/site/releases/tag/%40acme%2Fsite%401.2.0");
     assert_eq!(page.what, Need::of("release:acme/site@@acme/site@1.2.0").what);
     assert!(matches!(page.what, What::Release(_)), "{page:?}");
+    let spaced = Need::of("https://github.com/acme/site/releases/tag/v1%20beta");
+    assert!(matches!(spaced.what, What::Row { .. }), "{spaced:?}");
 }
 
 /// Break: open a parked row with what it names, or a waiting one whose table has no `after` column to read.

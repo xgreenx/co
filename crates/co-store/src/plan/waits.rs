@@ -64,12 +64,12 @@ impl What {
         let Some(page) = RELEASE_PAGE.captures(name) else {
             return name.parse().ok().map(What::Release);
         };
-        let repo = page[1].parse().ok()?;
         if page[2].starts_with(DRAFT) {
-            return Some(What::Draft(repo));
+            return page[1].parse().ok().map(What::Draft);
         }
-        let tag = percent_decode_str(&page[2]).decode_utf8().ok()?.into_owned();
-        Some(What::Release(ReleaseRef { repo, tag }))
+        let tag = percent_decode_str(&page[2]).decode_utf8().ok()?;
+        let release = format!("release:{}@{tag}", &page[1]).parse();
+        release.ok().map(What::Release)
     }
 }
 
