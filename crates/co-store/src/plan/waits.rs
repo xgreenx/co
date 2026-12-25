@@ -33,7 +33,7 @@ pub struct Need {
 
 impl Need {
     /// Those `cell` lists: `Mark, T-0002 Runs`.
-    pub(super) fn listed(cell: &str) -> Vec<Need> {
+    pub(crate) fn listed(cell: &str) -> Vec<Need> {
         let bare = cell.trim();
         if NOTHING.contains(&bare.to_lowercase().as_str()) {
             return Vec::new();
@@ -136,7 +136,7 @@ impl fmt::Display for Wait {
 
 impl Row {
     /// Whether its state is [`WAITING`] alone: it stands ready once what it names has come.
-    pub(super) fn is_waiting(&self) -> bool {
+    pub(crate) fn is_waiting(&self) -> bool {
         self.standing() == WAITING
     }
 

@@ -220,7 +220,7 @@ fn a_row_of_a_paused_task_is_told_when_the_task_goes_on() {
     let last = "| Last | dry-peer | Mark | waiting |";
     let desk = Desk::waits(&["| Mark | dry-developer | | open |", last]);
     assert_eq!(desk.heard(), []);
-    let word: co_core::WordId = "M-0001".parse().unwrap();
+    let word: co_core::WordId = "W-0001".parse().unwrap();
     let manager = session("local_manager");
     desk.tasks.append(TASK, &manager, Paused { word }.into(), None).unwrap();
     desk.after(&["| Mark | dry-developer | | done |", last]);
@@ -262,8 +262,10 @@ fn a_pass_that_fails_tells_its_news_at_the_next_with_what_came_in_between() {
     ]);
     assert_eq!(desk.heard(), []);
     let plan = desk.store.root().join(TASK).join("plan.md");
-    fs::write(&plan, [0xff, 0xfe]).unwrap();
+    fs::remove_file(&plan).unwrap();
+    fs::create_dir(&plan).unwrap();
     assert_eq!(desk.pass(&[]), Passed::Failed);
+    fs::remove_dir(&plan).unwrap();
     desk.after(&[
         "| Mark | dry-developer | | done |",
         "| Runs | dry-developer | | done |",

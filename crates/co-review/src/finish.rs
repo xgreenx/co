@@ -11,6 +11,7 @@ use co_github::GitHub;
 use co_ledger::decisions::Ledger;
 use co_messages::envelope::MessageId;
 use co_store::called::called;
+use co_store::roster::Roster;
 use co_store::task::{Task, TaskFile, Tasks};
 use co_store::{Plan, Row, Wait, Waits};
 
@@ -287,12 +288,20 @@ impl States {
     }
 }
 
+/// A member who owns a row: one of the task's, or of the staff, whom a plan may name without an assignment.
+#[derive(Clone, Copy)]
+struct Owner<'a> {
+    /// Its member id.
+    id: &'a str,
+    name: &'a str,
+}
+
 /// A row about to end, with what tells whether it can.
 struct Ending<'a> {
     task: &'a Task,
     row: &'a Row,
-    /// Its owner's member id; none where its owner cell names no member of the task.
-    owner: Option<&'a str>,
+    /// Its owner; none where its owner cell names no member of the task or the staff.
+    owner: Option<Owner<'a>>,
     states: &'a States,
     plans: &'a Waits,
 }
@@ -300,9 +309,10 @@ struct Ending<'a> {
 impl Ending<'_> {
     /// Whether its owner has another row of the task to do.
     fn another(&self) -> bool {
-        let owner = self.owner.and_then(|owner| self.task.names.get(owner));
         self.plans.rows(&self.task.id).iter().any(|other| {
-            other.unfinished() && other.line != self.row.line && owner.is_some_and(|name| other.owned_by(name))
+            other.unfinished()
+                && other.line != self.row.line
+                && self.owner.is_some_and(|owner| other.owned_by(owner.name))
         })
     }
 
@@ -323,7 +333,7 @@ impl Ending<'_> {
     /// What it leaves: what `proofs` names, else its owner's merged pull requests. Refused while something is missing.
     fn results(&self, proofs: &[Proof]) -> Result<Vec<String>, Refusal> {
         let (id, row) = (&self.task.id, self.row.id());
-        let requests = Requests::of(self.task, self.owner.unwrap_or_default());
+        let requests = Requests::of(self.task, self.owner.map_or("", |owner| owner.id));
         let open = self.open(&requests, !proofs.is_empty());
         if !open.is_empty() {
             let or = match self.another() && proofs.is_empty() {
@@ -399,7 +409,8 @@ impl Company<'_> {
         };
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
-            let owner = self.owner_ended(&task, &row, how)?;
+            let staff = self.staff()?;
+            let owner = self.owner_ended(&task, &staff, &row, how)?;
             let before = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan))?;
             let row = Company::one_row(
                 task_id,
@@ -410,7 +421,7 @@ impl Company<'_> {
                 let at = task.events.iter().rev().find_map(|event| match &event.body {
                     Body::Finished(finished) if finished.row == row.id() => {
                         let by = task.member_id(&event.session);
-                        Some((event.at, task.names.get(by).map_or(by, String::as_str).to_owned()))
+                        Some((event.at, task.name_of(by, &staff).to_owned()))
                     }
                     _ => None,
                 });
@@ -460,8 +471,8 @@ impl Company<'_> {
                 },
                 file.name(),
             )?;
-            let by = task.member_of(&self.session).and_then(|member| task.names.get(member));
-            let by = by.map_or(self.session.id.as_str(), String::as_str).to_owned();
+            let own = task.member_of(&self.session).unwrap_or(&self.session.id);
+            let by = task.name_of(own, &staff).to_owned();
             self.end_built(write, task_id, &by, (&held, &now))?;
             let finished = Finished {
                 row: row.id().to_owned(),
@@ -510,24 +521,32 @@ impl Company<'_> {
             .map_err(|found| not_one(task_id, words, &found))
     }
 
-    /// The member who owns `row` of `task`, none where its owner cell names no member of the task; refused where this
+    /// The member who owns `row` of `task`, none where its owner cell names no member; refused where this
     /// session may not end the row so.
-    fn owner_ended<'t>(&self, task: &'t Task, row: &Row, how: How<'_>) -> Result<Option<&'t str>, CompanyError> {
+    fn owner_ended<'t>(
+        &self,
+        task: &'t Task,
+        staff: &'t Roster,
+        row: &Row,
+        how: How<'_>,
+    ) -> Result<Option<Owner<'t>>, CompanyError> {
         if !task.open() {
             return Err(Refusal::new(format!("{} is closed; its rows stay as they are.", task.id)).into());
         }
-        let staff = self.staff()?;
-        let member = self.member_of(task, &staff);
-        let name = member.and_then(|member| task.names.get(member)).map(String::as_str);
-        let owns = name.is_some_and(|name| row.owned_by(name));
-        let leads = matches!(self.role(task, &staff), Some(TEAM_LEAD | MANAGER));
+        let in_task = task.names.iter().map(|(id, name)| Owner { id, name });
+        let on_staff = staff.members().iter().map(|member| Owner {
+            id: &member.session,
+            name: &member.name,
+        });
+        let mut owners = in_task.chain(on_staff).filter(|one| row.owned_by(one.name));
+        let own = self.member_of(task, staff).unwrap_or(&self.session.id);
+        let mine = owners.clone().find(|one| one.id == own);
+        let leads = matches!(self.role(task, staff), Some(TEAM_LEAD | MANAGER));
         match how {
-            How::Done(_) if owns => Ok(member),
+            How::Done(_) if mine.is_some() => Ok(mine),
             _ if leads => {
-                let names = task.names.iter().filter(|(_, name)| row.owned_by(name));
-                let first = row.first_owner(names.map(|(_, name)| name.as_str()));
-                let owner = first.and_then(|first| task.names.iter().find(|(_, name)| *name == first));
-                Ok(owner.map(|(member, _)| member.as_str()))
+                let first = row.first_owner(owners.clone().map(|one| one.name));
+                Ok(first.and_then(|first| owners.find(|one| one.name == first)))
             }
             How::Done(_) => Err(Refusal::new(format!(
                 "row {} of {} is ended by its owner or the {}: its owner cell reads '{}'.",

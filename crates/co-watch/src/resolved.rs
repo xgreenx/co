@@ -248,7 +248,7 @@ impl Look {
             let lead = self.lead(task);
             let from = heard.get(&task.id).copied().unwrap_or_default();
             for (end, by) in Look::ends(task).skip(from).filter(|(_, by)| *by != lead) {
-                let by = task.names.get(by).map_or(by, String::as_str);
+                let by = task.name_of(by, &self.roster);
                 let left: String = end.results.iter().map(|result| format!("\n- {result}")).collect();
                 let text = format!("{} row `{}` is done, says {by}. It leaves:{left}", task.id, end.row);
                 tells.push(Tell::notice(lead, text, Wake::Ride));
