@@ -215,7 +215,8 @@ fn a_run_for_another_machine_alone_is_never_queued_for_this_one() {
     assert_eq!(listed.lines().count(), 4, "{listed}");
 }
 
-/// Breaks: hear nothing of the queue's folder; or leave out of the list what the run waits for.
+/// Breaks: hear nothing of the queue's folder; leave out of the list what the run waits for; or queue a run without
+/// asking the other machine's script first.
 #[test]
 fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
     let company = Renamed::open().expect("a company");
@@ -270,7 +271,7 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
     assert!(asked_of.contains(r#""repo":"ada/engine""#), "{asked_of}");
     let said = case.passes("ada", &["add", "--", "cargo", "test", "a_name_in_logs"]);
     assert!(
-        said.starts_with("it runs on this machine: it reads our logs\nrun 3 waits"),
+        said.contains("\nit runs on this machine: it reads our logs\nrun 3 waits"),
         "{said}"
     );
     fs::read(&asked).expect("the third is there");
