@@ -65,8 +65,8 @@ impl Leaving {
         self
     }
 
-    /// It with the branch of the clone at `folder`, refused while the clone holds a change or a commit no remote has:
-    /// the one who goes on reads only what is pushed. A folder in no clone names no branch.
+    /// It with the branch of the clone at `folder`, refused while the clone holds a change or a commit no remote has,
+    /// and for a folder in no clone or on no branch of `origin`: the one who goes on reads only what is pushed.
     pub fn from_clone(mut self, folder: &Path, runner: &dyn CommandRunner) -> Result<Leaving, Refusal> {
         let git = |args: &[&str]| {
             let argv = ["git"].iter().chain(args).map(|word| (*word).to_owned());
@@ -76,7 +76,10 @@ impl Leaving {
             runner.run(&command)
         };
         if !git(&["rev-parse", "--is-inside-work-tree"])?.succeeded() {
-            return Ok(self);
+            return Err(Refusal::new(format!(
+                "{} is in no clone; name the clone of the work with --clone, or say --no-clone for work without one.",
+                folder.display()
+            )));
         }
         let text = |args: &[&str]| -> Result<String, Refusal> {
             Ok(String::from_utf8_lossy(&git(args)?.checked()?.stdout).trim().to_owned())
@@ -97,9 +100,13 @@ impl Leaving {
         }
         let branch = text(&["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
         let origin = text(&["remote", "get-url", "origin"]).unwrap_or_default();
-        self.branch = Repo::of_remote(&origin)
-            .filter(|_| !branch.is_empty())
-            .map(|repo| PushRef { repo, branch });
+        let Some(repo) = Repo::of_remote(&origin).filter(|_| !branch.is_empty()) else {
+            return Err(Refusal::new(format!(
+                "{} stands on no branch of an origin GitHub holds; check out the pushed branch of the work.",
+                folder.display()
+            )));
+        };
+        self.branch = Some(PushRef { repo, branch });
         Ok(self)
     }
 }

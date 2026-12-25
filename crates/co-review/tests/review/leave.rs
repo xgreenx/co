@@ -125,8 +125,9 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     Ok(())
 }
 
-/// A clone with a change or a commit no remote has is no place to let a row go from; a pushed one names its branch,
-/// and a folder in no clone none. Breaks: skip the status, or the log against the remotes, and the let-go goes on.
+/// A clone with a change or a commit no remote has is no place to let a row go from, nor one on no branch, nor a folder
+/// in no clone; a pushed one names its branch. Breaks: skip the status, the log against the remotes, or the branch, and
+/// the let-go goes on.
 #[test]
 fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     let folder = tempfile::tempdir()?;
@@ -182,6 +183,18 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
         ))
     );
     git(&clone, &["push", "-q", "kept", "reader"]);
+    git(&clone, &["checkout", "-q", "--detach"]);
+    let detached = Leaving::of(summary())?
+        .from_clone(&clone, &System::default())
+        .map(|_| ());
+    assert_eq!(
+        detached.map_err(|refusal| refusal.to_string()),
+        Err(format!(
+            "{} stands on no branch of an origin GitHub holds; check out the pushed branch of the work.",
+            clone.display()
+        ))
+    );
+    git(&clone, &["checkout", "-q", "reader"]);
     let pushed = Leaving::of(summary())?.from_clone(&clone, &System::default())?;
     let desk = desk()?;
     let (task, _) = desk.co("dev-9").leave(desk.id(), "A", pushed)?;
@@ -194,7 +207,15 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
         Some(&branch)
     );
     let nowhere = tempfile::tempdir()?;
-    let none = Leaving::of(summary())?.from_clone(nowhere.path(), &System::default())?;
-    assert_eq!(none, Leaving::of(summary())?);
+    let none = Leaving::of(summary())?
+        .from_clone(nowhere.path(), &System::default())
+        .map(|_| ());
+    assert_eq!(
+        none.map_err(|refusal| refusal.to_string()),
+        Err(format!(
+            "{} is in no clone; name the clone of the work with --clone, or say --no-clone for work without one.",
+            nowhere.path().display()
+        ))
+    );
     Ok(())
 }

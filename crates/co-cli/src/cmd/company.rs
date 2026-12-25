@@ -132,8 +132,8 @@ pub enum ForwardArgs {
         because: Option<String>,
     },
     /// Let go of a row you took, with how far you came and a question it waits for: the row's owner cell reads again
-    /// what your take replaced, and once the question is answered the row is offered, first to you. Run it in the
-    /// clone of the work, pushed: the one who goes on reads its branch.
+    /// what your take replaced, and once the question is answered the row is offered, first to you. Name the clone
+    /// of the work, pushed, with --clone: the one who goes on reads its branch; or say --no-clone.
     Leave(Box<LeaveArgs>),
     /// End one member's role on a running task (manager).
     Unassign {
@@ -236,6 +236,21 @@ pub struct LeaveArgs {
     /// How far you came.
     #[command(flatten)]
     summary: SummaryArgs,
+    /// Where the work stands.
+    #[command(flatten)]
+    work: WorkArgs,
+}
+
+/// Where the work of a row let go stands: a clone, whose pushed branch the one who goes on reads, or nowhere.
+#[derive(Debug, Args)]
+#[group(required = true, multiple = false)]
+pub struct WorkArgs {
+    /// the clone of the work, all of it committed and pushed
+    #[arg(long, value_name = "folder")]
+    clone: Option<PathBuf>,
+    /// the work has no clone: the summary says where it stands
+    #[arg(long)]
+    no_clone: bool,
 }
 
 /// How far a member came with a row it lets go, each part for the one who goes on with it.
@@ -366,7 +381,7 @@ impl Command for ForwardArgs {
                 }
             }
             ForwardArgs::Leave(leave) => {
-                let LeaveArgs { mut ask, summary } = *leave;
+                let LeaveArgs { mut ask, summary, work } = *leave;
                 let Some(row) = ask.about.row.clone() else {
                     return Err(Refusal::new(format!(
                         "name the row you let go with its task: co leave {}/<row> \"<question>\" ...",
@@ -375,8 +390,11 @@ impl Command for ForwardArgs {
                 };
                 let id = ask.about.task.clone();
                 let named = row.to_string();
-                let folder = std::env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
-                let leaving = Leaving::of(summary.into())?.from_clone(&folder, &System::default())?;
+                let leaving = Leaving::of(summary.into())?;
+                let leaving = match work.clone {
+                    Some(folder) => leaving.from_clone(&folder, &System::default())?,
+                    None => leaving,
+                };
                 co.may_leave(&id, &named)?;
                 let asked = TellsQuestions::of(place, std::slice::from_ref(&id))?;
                 let mine = asked
