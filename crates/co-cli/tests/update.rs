@@ -29,7 +29,7 @@ use co_cli::cmd::update::{
 };
 use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
-use co_core::company::PROGRAM_REPOSITORY;
+use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{
     Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, Repo as RepoName, Sha, ShortSha as _,
@@ -46,6 +46,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
 use co_messages::send::{Secrets, Sending};
+use co_store::origin::NAMED;
 use co_store::store::Store;
 use co_web::Served;
 use rustix::process::getuid;
@@ -2906,7 +2907,7 @@ struct Origin {
 
 impl Requests for Origin {
     fn open(&self, repo: &RepoName, branch: &str, _: &str, body: &str) -> Result<PullRequestRef, Refusal> {
-        assert_eq!(repo.as_str(), Origin::REPO);
+        assert_eq!(repo.as_str(), &*REPOSITORY);
         let mut requests = self.requests.lock().whole();
         requests.push((branch.to_owned(), body.to_owned()));
         Ok(Origin::link(requests.len()))
@@ -2922,10 +2923,8 @@ impl Requests for Origin {
 }
 
 impl Origin {
-    const REPO: &str = "example/company";
-
     fn link(number: usize) -> PullRequestRef {
-        let link = format!("https://github.com/{}/pull/{number}", Origin::REPO);
+        let link = format!("https://github.com/{}/pull/{number}", REPOSITORY);
         link.parse().expect("a link")
     }
 
@@ -2935,9 +2934,10 @@ impl Origin {
         let pages: Vec<_> = ["one", "two", "three"].map(|text| paged.draw(text)).into();
         paged.name(&pages[0]);
         let main = &paged.checkout;
-        let folder = paged.pages.join(Origin::REPO);
+        let folder = paged.pages.join(&*REPOSITORY);
+        fs::create_dir_all(folder.parent().expect("an owner's folder")).expect("the owner's folder");
         main.root.copy_to(&folder);
-        let address = format!("https://github.com/{}", Origin::REPO);
+        let address = format!("https://github.com/{}", REPOSITORY);
         main.git(&["remote", "add", "origin", &address]);
         let instead = format!("url.{}.insteadOf", folder.display());
         main.git(&["config", &instead, &address]);
@@ -2964,11 +2964,13 @@ impl Origin {
             let head = self.folder.run(&["rev-parse", branch]);
             github.prs.insert(branch.clone(), opened(Origin::link(at + 1), head));
         }
+        let folder = self.folder.display().to_string();
         let env = self.paged.env(&[
             ("GIT_AUTHOR_NAME", "t"),
             ("GIT_AUTHOR_EMAIL", "t@t"),
             ("GIT_COMMITTER_NAME", "t"),
             ("GIT_COMMITTER_EMAIL", "t@t"),
+            (NAMED, &folder),
         ]);
         let live = Live {
             main: self.paged.checkout.root.clone(),
@@ -2980,6 +2982,14 @@ impl Origin {
         let mut out = Vec::new();
         live.run(&mut out)?;
         Ok(String::from_utf8(out).expect("its output"))
+    }
+
+    /// Commits a change of each of `files` of `build/`.
+    fn settings(&self, files: &[&str]) {
+        for file in files {
+            fs::write(self.folder.join("build").join(file), "two").expect("the settings");
+        }
+        self.folder.commit_all("other settings");
     }
 
     /// The commit of the main checkout, and what is not committed there.
@@ -3063,15 +3073,13 @@ fn a_newer_page_waits_until_the_request_before_it_is_merged() {
     );
 }
 
-/// A pull that brings settings beside the page is refused with the main checkout as it was, since it restarts every
-/// service. Break: pull without a look at the other files.
+/// A pull that brings settings a service reads only at its start is refused with the main checkout as it was, since it
+/// restarts every service; of a file read at each use it says nothing. Break: pull without a look at the other files.
 #[test]
-fn a_page_does_not_go_live_by_a_pull_that_brings_settings() {
+fn a_page_does_not_go_live_by_a_pull_that_brings_settings_read_at_the_start() {
     let mut origin = Origin::open();
     origin.approved = true;
-    let settings = origin.folder.join("build").join("company.toml");
-    fs::write(settings, "two").expect("the settings");
-    origin.folder.commit_all("other settings");
+    origin.settings(&["company.toml", "lanes.toml", "routing.toml"]);
     let before = origin.main();
 
     origin.live().expect("a request");
@@ -3080,10 +3088,26 @@ fn a_page_does_not_go_live_by_a_pull_that_brings_settings() {
     assert!(
         refused
             .to_string()
-            .contains("restarts every service: build/company.toml."),
+            .contains("restarts every service: build/company.toml, build/routing.toml."),
         "{refused}"
     );
     assert_eq!(origin.main(), before);
+}
+
+/// Settings that are read at each use come with the page. Break: refuse every table of `build/`.
+#[test]
+fn a_page_goes_live_by_a_pull_that_brings_settings_read_at_each_use() {
+    let mut origin = Origin::open();
+    origin.approved = true;
+    origin.settings(&["lanes.toml"]);
+
+    origin.live().expect("a request");
+    let live = origin.live().expect("live");
+
+    assert!(
+        live.ends_with(&format!("live: example/page@{}\n", origin.pages[1])),
+        "{live}"
+    );
 }
 
 /// A server that serves another commit after the pull is a failure that names both. Break: take any answer for the

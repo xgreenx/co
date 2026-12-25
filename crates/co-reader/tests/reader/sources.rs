@@ -5,10 +5,10 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-use co_core::{Approvals, Build, Config, Env, PrState, SlackLevel, System};
+use co_core::{Approvals, Build, Config, Env, PrState, System};
 use co_fixtures::Suite;
 use co_fixtures::github::Repo as _;
-use co_reader::{Files, Leaving, Page, Request, Server, Shelf, ShelfLooks, Stays};
+use co_reader::{Files, Leaving, Page, Request, Server, Shelf, ShelfLooks, SlackLevel, SlackSource, Stays};
 use serde::Deserialize;
 
 use crate::look::{Asked, Response};
@@ -23,7 +23,7 @@ struct Desk {
 /// A source as the settings write it.
 #[derive(Deserialize)]
 struct Sources {
-    source: Vec<co_core::SlackSource>,
+    source: Vec<SlackSource>,
 }
 
 const SOURCES: &str = r#"

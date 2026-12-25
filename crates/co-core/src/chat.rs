@@ -2,7 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{SlackConversation, SlackPerson, SlackTime};
+mod slack;
+
+pub use slack::{SlackConversation, SlackIdError, SlackPerson, SlackTime, SlackWorkspace};
 
 /// A message, by what names it in its chat. The same event heard twice names the same message.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

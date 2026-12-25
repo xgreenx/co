@@ -2,11 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use co_core::{SlackConversation, SlackPerson, SlackPlace, SlackStanding, SlackWorkspace};
+use co_core::{SlackConversation, SlackPerson, SlackWorkspace};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::call::{Slack, SlackCallError};
+use crate::place::SlackPlace;
+use crate::settings::SlackStanding;
 
 /// How many people one page of Slack's lists holds, as Slack advises.
 pub(crate) const PAGE: &str = "200";
@@ -176,7 +178,7 @@ impl Slack {
     pub fn room(&self, conversation: &SlackConversation) -> Result<Room, SlackCallError> {
         let asked = [("channel", conversation.id())];
         let Info { channel } = self.read("conversations.info", &asked)?;
-        let place = conversation.place();
+        let place = SlackPlace::from(conversation.clone());
         let people = self.people(conversation.workspace())?;
         let present: Option<BTreeSet<String>> = match place {
             SlackPlace::Direct => channel.user.clone().map(|user| BTreeSet::from([user])),

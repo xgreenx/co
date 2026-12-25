@@ -3,19 +3,20 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{Home, Refusal, TaskId};
-
-use co_messages::answer::{Answer, Asking};
-use co_review::next_piece::{Looking, PieceAsk, PieceRoute};
+use co_messages::answer::Identify;
+use co_review::next_piece::{GivenPiece, Looking, PieceAsk, PieceRoute};
 use co_run::Runs;
 use co_store::roster::{Member, Roster};
 use co_store::store::Store;
 use jiff::Timestamp;
+use serde_json::value::RawValue;
 
 use super::pressing::LiveLooks;
 use crate::cmd::offer::RecentAsks as _;
 
-/// Names members their next pieces, each written into the log of its task first.
+/// Names members their next pieces, each written into the log of its task once the member has it.
 pub struct Pieces {
     /// The company over the daemon's mailroom.
     pub looks: LiveLooks,
@@ -23,6 +24,8 @@ pub struct Pieces {
     pub store: Arc<Store>,
     /// Whose folder of runs is the queue.
     pub home: Home,
+    /// Which member asks.
+    pub identify: Arc<dyn Identify>,
 }
 
 impl Pieces {
@@ -33,10 +36,10 @@ impl Pieces {
             .map_err(|error| Refusal::new(format!("the runs do not read: {error}")))?;
         Ok(queued.into_iter().flatten().collect())
     }
-}
 
-impl Answer<PieceRoute> for Pieces {
-    fn answer(&self, asking: &Asking, ask: PieceAsk) -> Result<Option<String>, Refusal> {
+    /// The next piece of the member that `caller` asks for.
+    fn next(&self, caller: &Caller, ask: PieceAsk) -> Result<Option<GivenPiece>, Refusal> {
+        let asking = self.identify.asking(caller)?;
         let now = Timestamp::now();
         let store = self.store.reading();
         let roster = Roster::of(&**store)?;
@@ -54,6 +57,28 @@ impl Answer<PieceRoute> for Pieces {
             now,
         };
         let piece = self.looks.company().next_piece(&looking)?;
-        Ok(piece.map(|piece| piece.to_string()))
+        Ok(piece.map(|piece| piece.given(member)))
+    }
+}
+
+impl Handler for Pieces {
+    fn routes(&self) -> &'static [&'static str] {
+        &[PieceRoute::NAME]
+    }
+
+    fn handle(&self, caller: &Caller, _: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
+        PieceRoute::reply(ask, |ask| self.next(caller, ask))
+    }
+
+    fn reached(&self, _: &str, answer: &RawValue) {
+        let recorded = serde_json::from_str::<Option<GivenPiece>>(answer.get())
+            .map_err(|error| Refusal::new(format!("the named piece does not read: {error}")))
+            .and_then(|piece| match piece {
+                Some(piece) => Ok(self.looks.company().piece_reached(piece)?),
+                None => Ok(()),
+            });
+        if let Err(error) = recorded {
+            tracing::warn!(%error, "co daemon: a named piece is not recorded, so its member hears of it again");
+        }
     }
 }

@@ -231,6 +231,13 @@ fn an_answer_prompts_and_summons_no_turn_and_a_notice_asks_no_answer() {
     );
     assert!(!sent(1, 0, WATCHER, &["local_b"]).asks_answer());
     assert!(
+        Sent {
+            asks_back: true,
+            ..sent(1, 0, WATCHER, &["local_b"])
+        }
+        .asks("local_b")
+    );
+    assert!(
         !Sent {
             meeting: Some("G-0001".parse().unwrap()),
             ..sent(1, 0, "local_a", &["local_b"])

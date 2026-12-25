@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use std::io::{self, Write as _};
 use std::time::Duration;
 
-use co_core::{Approvals, Command, RunError, SlackLevel};
+use crate::source::SlackLevel;
+use co_core::{Approvals, Command, RunError};
 use co_usage::Tokens;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;

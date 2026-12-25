@@ -336,6 +336,7 @@ impl StopInput {
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: no next piece was named"))
             .ok()
             .flatten()
+            .map(|piece| piece.line)
     }
 
     /// Refused when it names another conversation than `walked`, the one the process walk finds. An input or a walk

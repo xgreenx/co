@@ -1,18 +1,21 @@
 //! `msg.taken`: a member has a message and says no more to it. It is one line of the mailroom's log and no message, and
 //! the sender finds it in `co next`.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::daemon::Route;
-use co_core::{At, QuestionId, Refusal};
+use co_core::{At, QuestionId, Refusal, WATCHER};
 use co_store::called::called;
 use serde::{Deserialize, Serialize};
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::MessageId;
+use crate::messages::mailroom::Mailroom;
 use crate::messages::record::Record;
 use crate::messages::taken::Taken;
+use crate::msg::notices::{NoticeError, WatcherSends};
 use crate::msg::reads::Reading;
 use crate::send::Sending;
 
@@ -71,6 +74,34 @@ impl Answer<TakenRoute> for Sending {
             sender: reach.directory.label(to).to_owned(),
             question: self.room.read(|mailroom| mailroom.question_of(id)),
         })
+    }
+}
+
+impl WatcherSends {
+    /// Takes back each open ask of the watcher's that says `text`: a [`Taken`] by the watcher itself, which no answer
+    /// is owed to any more.
+    pub fn take_back(&self, text: &str) -> Result<(), NoticeError> {
+        let at: At = self.clock.now().into();
+        let records = |mailroom: &Mailroom| -> Vec<Record> {
+            let asks = mailroom.open_asks().into_iter().map(|(_, ask)| &ask.sent);
+            let ids: BTreeSet<MessageId> = asks
+                .filter(|sent| sent.sender == WATCHER && sent.text == text)
+                .map(|sent| sent.id)
+                .collect();
+            let taken = |id| Taken {
+                id,
+                by: WATCHER.to_owned(),
+                to: WATCHER.to_owned(),
+                at,
+            };
+            ids.into_iter().map(|id| Record::Taken(taken(id))).collect()
+        };
+        if self.room.read(|mailroom| records(mailroom).is_empty()) {
+            return Ok(());
+        }
+        self.room
+            .append(|mailroom| Ok::<_, NoticeError>((records(mailroom), ())), |_, ()| ())
+            .map_err(|e| e.or(NoticeError::from))
     }
 }
 
