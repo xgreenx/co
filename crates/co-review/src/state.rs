@@ -56,6 +56,8 @@ pub struct LastVerdict {
     pub beside: bool,
     /// The globs of the files whose change brings the request back to its reviewer.
     pub back: Vec<String>,
+    /// Whether the pull request is its giver's own.
+    pub own: bool,
 }
 
 impl LastVerdict {
@@ -64,9 +66,12 @@ impl LastVerdict {
         !self.beside && self.role == MANAGER && self.decision == Decision::Changes && self.sha.as_ref() == Some(head)
     }
 
-    /// What keeps it from being an approve of `head` that names the decision `id`, in words; none where it is one.
+    /// What keeps it from being another's approve of `head` that names the decision `id`, in words; none where it is one.
     pub(crate) fn lacks_name(&self, head: &Sha, id: DecisionId) -> Option<String> {
         let by = &self.by;
+        if self.own {
+            return Some(format!("{by} is its author"));
+        }
         if self.decision != Decision::Approve {
             return Some(format!("{by} asks for changes"));
         }
@@ -311,6 +316,7 @@ impl LastVerdict {
                     at: entry.event.at,
                     beside,
                     back: verdict.back.clone(),
+                    own: task.self_reviewer(pr) == Some(member),
                 },
             );
         }

@@ -1035,7 +1035,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The owner's yes to the merge of `pr` that `id` records. Where the decision does not name the request, an architect
-    /// and a security auditor each approve the commit that `request` merges and name `id` there first: both say that its
+    /// and a security auditor, neither its author, each approve the commit that `request` merges and name `id` there first: both say that its
     /// words cover what the change does. A company without one of the two roles asks the other alone. Refused as
     /// [`Company::yes_to`] refuses it, and with what each of them says so far.
     fn named_yes(&self, request: &MergeRequest, id: DecisionId, pr: &PullRequestRef) -> Result<Yes, CompanyError> {
