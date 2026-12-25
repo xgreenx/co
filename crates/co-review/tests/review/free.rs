@@ -6,19 +6,20 @@ use std::fs;
 use co_core::{DecisionId, Moved, Orbit, PrLinked, PrRow};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
+use co_review::company::Took;
 use co_store::roster::Roster;
 
 use crate::fixture::{Desk, Outcome, Refused as _};
 
 /// The head of a plan's table.
-const HEAD: &str = "| row | owner | files | after | state |\n|---|---|---|---|---|\n";
+const HEAD: &str = "| row | owner | files | after | state | points |\n|---|---|---|---|---|---|\n";
 
 impl Desk {
     /// Writes the plan of `task`: each of `rows` its label, role, the rows it waits for and state.
     fn frees(&self, task: &str, rows: &[(&str, &str, &str, &str)]) -> Outcome {
         let mut text = HEAD.to_owned();
         for (label, role, after, state) in rows {
-            text += &format!("| {label} | free ({role}) | docs/flow.md | {after} | {state} |\n");
+            text += &format!("| {label} | free ({role}) | docs/flow.md | {after} | {state} | 1 |\n");
         }
         Ok(fs::write(self.store().root().join(task).join("plan.md"), text)?)
     }
@@ -116,7 +117,8 @@ fn a_row_that_names_another_is_listed_last_with_that_member() -> Outcome {
     let desk = desk()?.sharing();
     desk.hire("dev-b", "developer", "claude")?;
     let task = &desk.task;
-    let plan = format!("{HEAD}| A. one | dev-b | a.rs | | open |\n| B. two | free (developer) | b.rs | | open |\n");
+    let plan =
+        format!("{HEAD}| A. one | dev-b | a.rs | | open | 1 |\n| B. two | free (developer) | b.rs | | open | 1 |\n");
     fs::write(desk.store().root().join(task).join("plan.md"), plan)?;
     let first = "Free for you, the one to take first at the top:";
     let free = format!("- `co take {task} B`: Two");
@@ -201,7 +203,7 @@ fn a_free_row_with_an_open_request_is_offered_and_taken() -> Outcome {
     )?;
     let free = format!("Free for you, the one to take first at the top:\n- `co take {task} Oven`: Bake it");
     assert_eq!(desk.free_to("dev-a", &[])?, free);
-    let (_, row) = desk.co("dev-a").take(desk.id(), "Oven")?;
+    let Took { row, .. } = desk.co("dev-a").take(desk.id(), "Oven")?;
     assert_eq!(row.owner, "dev-a (took; was free (developer))");
     Ok(())
 }

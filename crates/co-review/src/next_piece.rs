@@ -1,6 +1,6 @@
 //! The piece of work a member starts next, named to it once: a row of its own that nothing holds, else a free one.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use co_core::daemon::Route;
@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
-use crate::last_row::{Board, ENOUGH};
+use crate::last_row::Board;
 
 /// So long a piece is not named to a member again.
-const NAMED: SignedDuration = SignedDuration::from_hours(24);
+pub(crate) const NAMED: SignedDuration = SignedDuration::from_hours(24);
 /// So long a free row that one member heard of is named to nobody else while another row is free.
 const OFFERED: SignedDuration = SignedDuration::from_mins(10);
 
@@ -113,11 +113,15 @@ impl fmt::Display for NextPiece {
 }
 
 /// A piece that somebody heard of.
-struct Named<'b> {
-    member: &'b str,
-    task: &'b str,
-    row: &'b str,
-    at: Timestamp,
+pub(crate) struct Named<'b> {
+    /// The member's session.
+    pub(crate) member: &'b str,
+    /// The id of its task.
+    pub(crate) task: &'b str,
+    /// The row's id.
+    pub(crate) row: &'b str,
+    /// When.
+    pub(crate) at: Timestamp,
 }
 
 impl Named<'_> {
@@ -127,8 +131,23 @@ impl Named<'_> {
 }
 
 impl Board<'_> {
+    /// The rows, each after its task, that do not join `first` when `member` takes it at `now`: somebody else was the last
+    /// to hear of them, a moment ago. Those that the last one to hear of `first` heard of too go with it.
+    pub(crate) fn on_offer(&self, member: &Member, first: (&str, &str), now: Timestamp) -> BTreeSet<(String, String)> {
+        let lately = now.checked_sub(OFFERED).unwrap_or(Timestamp::MIN);
+        let named = self.named(lately);
+        let last: BTreeMap<(&str, &str), &str> = named.iter().map(|one| ((one.task, one.row), one.member)).collect();
+        let with = last.get(&first).copied();
+        let others = last
+            .iter()
+            .filter(|(_, hearer)| **hearer != member.session && Some(**hearer) != with);
+        others
+            .map(|((task, row), _)| ((*task).to_owned(), (*row).to_owned()))
+            .collect()
+    }
+
     /// The pieces named since `from`, oldest first.
-    fn named(&self, from: Timestamp) -> Vec<Named<'_>> {
+    pub(crate) fn named(&self, from: Timestamp) -> Vec<Named<'_>> {
         let mut named: Vec<Named<'_>> = self
             .events()
             .filter_map(|(task, event)| match &event.body {
@@ -148,10 +167,9 @@ impl Board<'_> {
 
 impl Company<'_> {
     /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
-    /// it. Only for a member the company names next pieces to, and none while the owner stops all work: its own rows
-    /// that it can start, else those that `co take` gives it, the free ones before those that name another member; of
-    /// each, those citing a recent ask first and then in the order of the company's list of tasks. One with [`ENOUGH`]
-    /// rows to work on hears of its own alone.
+    /// it. Only for a member the company names next pieces to, none under the owner's hold, and none before a
+    /// fresh conversation that the company asks of it: its own rows that it can start, else those that `co take` gives it, the free ones before those that name another member; of
+    /// each, those citing a recent ask first and then in the order of the company's list of tasks.
     pub fn next_piece(&self, looking: &Looking<'_>) -> Result<Option<NextPiece>, CompanyError> {
         let Looking {
             member,
@@ -164,7 +182,7 @@ impl Company<'_> {
             return Ok(None);
         }
         let (roster, limits) = (self.staff()?, self.build.limits()?);
-        if roster.hold.is_some() {
+        if self.awaiting_fresh(&roster)?.contains_key(&member.session) {
             return Ok(None);
         }
         let board = self.board(&roster, now)?;
@@ -172,10 +190,7 @@ impl Company<'_> {
         let mine: Vec<&Named<'_>> = named.iter().filter(|one| one.member == member.session).collect();
         let mut own = board.to_start(member);
         own.retain(|piece| !queued.iter().any(|task| task.as_str() == piece.task));
-        let mut free = match board.to_work(member) {
-            ENOUGH.. => Vec::new(),
-            _ => board.free(member, &limits, self.sharing(&roster, now)),
-        };
+        let mut free = board.free(member, &limits, self.sharing(&roster, now));
         let recent = |piece: &FreeRow| !asked.iter().any(|id| piece.row.cites(*id));
         own.sort_by_key(recent);
         free.sort_by_key(recent);

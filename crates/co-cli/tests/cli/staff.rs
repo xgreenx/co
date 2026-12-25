@@ -11,6 +11,7 @@ use co_fixtures::tasks::{TaskFolder, session, step};
 use co_messages::messages::record::Wake;
 use co_messages::queue::Item;
 use co_review::fresh::FreshStart;
+use co_review::new_features::Touches;
 use co_store::log::LogRow as _;
 use co_store::raised::{self, Raised, RaisedId, TaskQuestions};
 use co_store::roster::{Began, Change, FOLDER, Roster, Session};
@@ -166,6 +167,8 @@ impl Hall {
             words_file: None,
             word: None,
             keeps: None,
+            feature: Some(Touches(Vec::new())),
+            features: None,
         }
     }
 
@@ -185,7 +188,7 @@ impl Hall {
             store,
             config: &Config::load(self.folder.build())?,
         };
-        match add.run(&pen, &Scripted::new())? {
+        match add.run(&pen, &Scripted::new(), || Err(Refusal::new("no task is opened")))? {
             Added::Recorded(_) => Ok(()),
             Added::Asked(asked) => Err(asked.to_string().into()),
         }

@@ -87,20 +87,33 @@ impl fmt::Display for Heard {
 }
 
 impl Questioning {
-    /// Who waits for the answer to item `n` as its details stand now, `managers` left out, who read every answer.
+    /// Who waits for the answer to item `n`, as its details stand now or since they joined it, `managers` left out, who read every answer.
     pub(crate) fn heard(&self, n: u32, managers: &[String]) -> Result<Heard, Refusal> {
-        let holds = self.sending.room.read(|mailroom| {
+        let named = self.sending.room.read(|mailroom| {
             let item = mailroom.awaited_item(n).ok_or(NotListed(n))?;
             let holds = item.details.iter().flat_map(|details| details.holds.clone());
-            Ok::<Vec<Hold>, NotListed>(holds.collect())
+            let joined = mailroom.joined(n).map(str::to_owned);
+            Ok::<(Vec<Hold>, Vec<String>), NotListed>((holds.collect(), joined.collect()))
         });
         let reach = self.sending.staff.reach()?;
         let mut heard = Heard::default();
         let mut met = HashSet::new();
-        let holds = holds.unwrap_or_else(|gone| {
+        let (holds, joined) = named.unwrap_or_else(|gone| {
             heard.gone = Some(gone);
-            Vec::new()
+            Default::default()
         });
+        let mut hears = |heard: &mut Heard, members: Vec<String>| {
+            for member in members {
+                if managers.contains(&member) || !met.insert(member.clone()) {
+                    continue;
+                }
+                let name = reach.directory.label(&member).to_owned();
+                match self.sending.limits.off(&name) {
+                    Some(_) => heard.missed.push(Unheard::off(name)),
+                    None => heard.members.push(Named { member, name }),
+                }
+            }
+        };
         for hold in holds {
             let found = match &hold {
                 Hold::Wait(_) => continue,
@@ -114,24 +127,15 @@ impl Questioning {
                 },
             };
             match found {
-                Ok(members) => {
-                    for member in members {
-                        if managers.contains(&member) || !met.insert(member.clone()) {
-                            continue;
-                        }
-                        let name = reach.directory.label(&member).to_owned();
-                        match self.sending.limits.off(&name) {
-                            Some(_) => heard.missed.push(Unheard::off(name)),
-                            None => heard.members.push(Named { member, name }),
-                        }
-                    }
-                }
+                Ok(members) => hears(&mut heard, members),
                 Err(why) => heard.missed.push(Unheard {
                     whom: hold.to_string(),
                     why,
                 }),
             }
         }
+        let joined = joined.iter().map(|member| reach.directory.heir(member).to_owned());
+        hears(&mut heard, joined.collect());
         Ok(heard)
     }
 }

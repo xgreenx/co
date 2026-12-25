@@ -34,15 +34,16 @@ use co_messages::queue::{
 };
 use co_review::answers::{AskedAt, GivenAnswers, Ring};
 use co_review::change::Checkout;
-use co_review::company::{Assignment, Company};
+use co_review::company::{Assignment, Company, Took};
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::finish::{Finish, How, Proof};
 use co_review::holds::Holds;
 use co_review::leave::{HowFar, Leaving};
 use co_review::link::{Link, LinkedFrom, Linking};
-use co_review::live::Live;
+use co_review::live::{Live, Reads};
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading, Trunk};
+use co_review::new_features::NewFeatures;
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
@@ -160,11 +161,14 @@ pub enum ForwardArgs {
         /// plan.md, discovery.md, threat-model.md, intake.md or spec.md, the features.
         file: HandFile,
         /// The whole text; - reads standard input.
-        #[arg(long)]
-        body_file: BodyFile,
+        #[arg(long, required_unless_present = "features")]
+        body_file: Option<BodyFile>,
         /// The text the body was built from: a copy of `.tasks/<id>/<file>` saved before the body was written.
-        #[arg(long)]
-        base_file: BaseFile,
+        #[arg(long, required_unless_present = "features")]
+        base_file: Option<BaseFile>,
+        /// With spec.md: a file of new features, each written with the row of the plan that builds it.
+        #[arg(long, conflicts_with_all = ["body_file", "base_file", "same"])]
+        features: Option<PathBuf>,
         /// With spec.md: a feature whose sentence this text only words anew, so what was built of it still counts. Any
         /// other changed sentence asks for something new.
         #[arg(long, value_delimiter = ',')]
@@ -344,19 +348,28 @@ impl Command for ForwardArgs {
                     return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
                 }
                 let roster = Roster::of(&**store)?;
-                let (task, row) = co.take(&id, &row.join(" "))?;
-                let questions = Question::open(store, &[&task])?;
+                let took = co.take(&id, &row.join(" "))?;
+                let Took { task, row, .. } = &took;
+                let questions = Question::open(store, &[task])?;
                 let asked = TellsQuestions::of(place, std::slice::from_ref(&id)).ok();
                 let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
                 out.print(BeforeCode {
                     taker,
-                    task: &task,
-                    row: &row,
+                    task,
+                    row,
                     roster: &roster,
                     routing: &co.config.routing,
                     questions: &questions,
                     asked: asked.as_ref(),
                 })?;
+                if let Some(with) = took.with() {
+                    out.print(format_args!(
+                        "With it you took {with}: one branch, one pull request, one commit for each row.\n"
+                    ))?;
+                    for row in &took.joined {
+                        out.print(format_args!("{}\n", called::row(&row.line)))?;
+                    }
+                }
                 // They come as a message.
                 if let Err(why) = ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER) {
                     out.print(format_args!(
@@ -366,7 +379,7 @@ impl Command for ForwardArgs {
                     ))?;
                 }
                 let what = format!("the message that {} row {} is taken", task.id, row.id());
-                Post::landed(Post { place, out }.taken(&co, &task, &row, taker), what);
+                Post::landed(Post { place, out }.taken(&co, &took, taker), what);
             }
             ForwardArgs::Finish {
                 id,
@@ -457,60 +470,30 @@ impl Command for ForwardArgs {
                 file,
                 body_file,
                 base_file,
+                features,
                 same,
             } => {
-                let (text, base) = (body_file.read()?, base_file.read()?);
-                let rewrite = Rewrite {
-                    task_id: &id,
-                    file,
-                    text: &text,
-                    base: Some(&base),
-                    same: &same,
-                };
-                let planned = co.plan(&rewrite)?;
-                let diff = planned.diff();
-                match diff.is_empty() {
-                    true => out.print(format_args!("{id}: {} holds this text\n", file.name()))?,
-                    false => out.print(&diff)?,
-                }
-                let noted = planned.noted_free();
-                if !noted.is_empty() {
-                    out.print(format_args!(
-                        "{id}: rows {} have notes in a free owner cell, so neither `co take` nor the offer reaches \
-                         them; make each cell bare `free (<role>)` at your next write.\n",
-                        noted.join(", ")
-                    ))?;
-                }
-                let unordered = planned.unordered();
-                if !unordered.is_empty() {
-                    out.print(format_args!(
-                        "{id}: rows {} stand in a table without the column `after`, so each may start now: `co` reads \
-                         an order there alone.\n",
-                        unordered.join(", ")
-                    ))?;
-                }
-                let today = place.now().to_zoned(TimeZone::UTC).date();
-                let dated = planned.dated(today);
-                out.print(dated.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
-                if file == HandFile::Plan && !diff.is_empty() {
-                    let task = store.load(id.as_str())?;
-                    let roster = Roster::of(&**store)?;
-                    let undone = planned.undone(&task, &roster);
-                    out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
-                    let astray = planned.astray(&task, &store.tasks()?.tasks);
-                    out.print(astray.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
-                    let mut post = Post { place, out };
-                    post.brief_changed(&co, &id, &planned)?;
-                    if co.config.routing.ask_waits {
-                        out.print(
-                            planned
-                                .waits()
-                                .iter()
-                                .map(|line| format!("{line}\n"))
-                                .collect::<String>(),
-                        )?;
+                let planned = match (features, body_file, base_file) {
+                    (Some(features), _, _) if file == HandFile::Spec => {
+                        co.plan_features(&id, &NewFeatures::read(&features)?)?
                     }
-                }
+                    (None, Some(body_file), Some(base_file)) => {
+                        let (text, base) = (body_file.read()?, base_file.read()?);
+                        vec![co.plan(&Rewrite {
+                            task_id: &id,
+                            file,
+                            text: &text,
+                            base: Some(&base),
+                            same: &same,
+                        })?]
+                    }
+                    _ => {
+                        return Err(Refusal::new(
+                            "`--features` goes with spec.md; any other text needs --body-file and --base-file.",
+                        ));
+                    }
+                };
+                place.tell_planned(out, store, &id, &planned)?;
             }
             ForwardArgs::Route { id, yes } => {
                 let task = co.route(id.as_str(), &yes.set())?;
@@ -863,13 +846,20 @@ impl VerdictArgs {
             });
         }
         let config = place.config()?;
-        let live = match (pr, &self.sha) {
-            (Some(pr), Some(sha)) => Live::read(github, config, pr, Some(sha)),
-            _ => None,
-        };
         let mut co = Company {
             carry: Box::new(carry),
             ..place.acting(store)?
+        };
+        let live = match (pr, &self.sha) {
+            (Some(pr), Some(sha)) => {
+                let reads = Reads {
+                    github,
+                    config,
+                    approvals: &co.stored_reviews(github),
+                };
+                Live::read(&reads, pr, Some(sha))
+            }
+            _ => None,
         };
         let judgment = Judgment {
             task_id: self.id.as_str(),
@@ -1655,6 +1645,21 @@ impl crate::Company<'_> {
     }
 }
 
+impl crate::Company<'_> {
+    /// Prints to `out` what `planned` did to the hand files of `id` in `store`, and tells the members a changed row names.
+    pub(crate) fn tell_planned(
+        &self,
+        out: &mut dyn Write,
+        store: &Store,
+        id: &TaskId,
+        planned: &[Planned],
+    ) -> Result<(), Refusal> {
+        let co = self.acting(store)?;
+        let mut post = Post { place: self, out };
+        planned.iter().try_for_each(|planned| post.planned(&co, id, planned))
+    }
+}
+
 /// The messages a write sends as the caller's own over `msg.send`, once it landed: each rings a live session and
 /// waits in a down one's inbox. What came of them is printed to `out`.
 struct Post<'p, 'c> {
@@ -1770,9 +1775,14 @@ impl Post<'_, '_> {
 
     /// Tells the task's team leads but `taker`, else its managers, as `co`'s directory names them, that `taker` took
     /// `row`, and the member it named, where that is another.
-    fn taken(&mut self, co: &Company<'_>, task: &Task, row: &Row, taker: &str) -> Result<(), Refusal> {
+    fn taken(&mut self, co: &Company<'_>, took: &Took, taker: &str) -> Result<(), Refusal> {
+        let Took { task, row, .. } = took;
         let directory = Directory::load(co.store)?;
-        let text = format!("{}: {} took row {}.", task.id, directory.label(taker), row.id());
+        let with = took
+            .with()
+            .map(|with| format!(", and with it {with}"))
+            .unwrap_or_default();
+        let text = format!("{}: {} took row {}{with}.", task.id, directory.label(taker), row.id());
         let above = Post::above(task, &directory, taker);
         for member in &above {
             self.tell(member, text.clone(), Kind::Notice)?;
@@ -1893,8 +1903,7 @@ impl Post<'_, '_> {
         let row = &co.row_of(task, pr, named)?;
         self.out.print(format_args!("{}", RowLine { task, pr, row }))?;
         if let RowOfPr::Taken(taken) = row {
-            let (task, row) = &**taken;
-            self.taken(co, task, row, task.member_id(&co.session.id))?;
+            self.taken(co, taken, taken.task.member_id(&co.session.id))?;
         }
         Ok(())
     }
@@ -1954,6 +1963,55 @@ impl Post<'_, '_> {
         if let Err(e) = sent {
             writeln!(io::stderr(), "co: {what} failed: {e}").ok();
         }
+    }
+
+    /// Prints what the write `planned` did to the hand file of `id` and what its rows still lack, and tells the members
+    /// that a changed row names.
+    fn planned(&mut self, co: &Company<'_>, id: &TaskId, planned: &Planned) -> Result<(), Refusal> {
+        let (diff, file) = (planned.diff(), planned.file);
+        match diff.is_empty() {
+            true => self
+                .out
+                .print(format_args!("{id}: {} holds this text\n", file.name()))?,
+            false => self.out.print(&diff)?,
+        }
+        let noted = planned.noted_free();
+        if !noted.is_empty() {
+            self.out.print(format_args!(
+                "{id}: rows {} have notes in a free owner cell, so neither `co take` nor the offer reaches \
+                 them; make each cell bare `free (<role>)` at your next write.\n",
+                noted.join(", ")
+            ))?;
+        }
+        let unordered = planned.unordered();
+        if !unordered.is_empty() {
+            self.out.print(format_args!(
+                "{id}: rows {} stand in a table without the column `after`, so each may start now: `co` reads \
+                 an order there alone.\n",
+                unordered.join(", ")
+            ))?;
+        }
+        let today = self.place.now().to_zoned(TimeZone::UTC).date();
+        let dated = planned.dated(today);
+        self.out
+            .print(dated.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
+        if file != HandFile::Plan || diff.is_empty() {
+            return Ok(());
+        }
+        let task = co.store.load(id.as_str())?;
+        let undone = planned.undone(&task, &Roster::of(co.store)?);
+        self.out
+            .print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
+        let astray = planned.astray(&task, &co.store.tasks()?.tasks);
+        self.out
+            .print(astray.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
+        self.brief_changed(co, id, planned)?;
+        if co.config.routing.ask_waits {
+            let waits = planned.waits();
+            self.out
+                .print(waits.iter().map(|line| format!("{line}\n")).collect::<String>())?;
+        }
+        Ok(())
     }
 
     /// Tells each member of the task `id` but the writer that a row the `plan.md` write added or changed names, with

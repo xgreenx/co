@@ -27,7 +27,7 @@ use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
 use co_store::queue::Queues;
 use co_store::raised::TaskQuestions;
 use co_store::roster::FOLDER;
-use co_store::task::{Carries, Judge, KeptFiles, NoCarry, Said};
+use co_store::task::{Carries, Judge, KeptFiles, NoCarry, NoReviews, Said};
 use co_watch::conflicts::{Conflict, ConflictsTold, Request};
 use co_watch::duty::Records;
 use co_watch::next::{Halted, Move, Next, NextError, NextRoute, Nexts, Reads, Unknown, Unread};
@@ -723,7 +723,12 @@ fn a_prs_files_are_read_once_for_a_head_and_an_hour() {
             github: &github,
         };
         let now = Stopped.now() + Duration::from_secs(60 * minute);
-        let ruling = kept.ruling(&judge, (&pr, Some(&commit_id(head))), &Said::default(), now);
+        let ruling = kept.ruling(
+            &judge,
+            (&pr, Some(&commit_id(head))),
+            (&Said::default(), &NoReviews),
+            now,
+        );
         ruling.ok().map(|ruling| ruling == Ruling::Company)
     };
     let (ours, owners) = (Some("src/lib.rs"), Some("build/routing.toml"));

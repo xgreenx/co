@@ -8,6 +8,8 @@ use co_store::roster::{CLAUDE, Member, Roster, Session};
 use co_store::task::Task;
 use co_store::{OwnerCell, Plan, Row, Waits};
 
+use crate::last_row::Board;
+
 /// A standing member taking a row.
 #[derive(Clone, Copy)]
 pub struct Taker<'a> {
@@ -35,8 +37,9 @@ pub(crate) struct Taking<'a> {
     pub(crate) named: &'a str,
     /// What the open rows wait for, which keeps a member from one.
     pub(crate) waits: &'a Waits,
-    /// Whether it takes work that has begun, which only a person's hold and the question of a let-go stop.
-    pub(crate) begun: bool,
+    /// The open tasks; none where it takes work that has begun, which only a person's hold and the question of a let-go
+    /// stop.
+    pub(crate) board: Option<&'a Board<'a>>,
 }
 
 /// A task's answer to a take of one of its plan rows.

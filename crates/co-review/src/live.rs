@@ -6,7 +6,7 @@ use std::path::Path;
 
 use co_core::{Config, Decision, GateName, Group, PrSettled, PrState, PullRequestRef, Refusal, Sha, ShortSha as _};
 use co_github::{GitHub, GitHubError, PullRequest};
-use co_store::task::{Judge, Task};
+use co_store::task::{Approvals, Judge, Task};
 
 /// A PR as GitHub has it while a record on it is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,10 +41,21 @@ pub struct AtHead {
     pub files: Vec<String>,
 }
 
+/// What a [`Live`] is read from.
+pub struct Reads<'a, G> {
+    /// What answers for the PR.
+    pub github: &'a G,
+    /// The build's config, whose tables name the seats.
+    pub config: &'a Config,
+    /// What the company's reviews say of a merged request, for a pinned line's move.
+    pub approvals: &'a dyn Approvals,
+}
+
 impl Live {
-    /// The PR as `github` has it for a record at `sha`, else at its head: its commits when `sha` names another one;
+    /// The PR as `reads` has it for a record at `sha`, else at its head: its commits when `sha` names another one;
     /// none when GitHub does not answer.
-    pub fn read(github: &impl GitHub, config: &Config, pr: &PullRequestRef, sha: Option<&Sha>) -> Option<Live> {
+    pub fn read(reads: &Reads<'_, impl GitHub>, pr: &PullRequestRef, sha: Option<&Sha>) -> Option<Live> {
+        let Reads { github, config, .. } = *reads;
         let url = pr.to_string();
         let read = || {
             let got = github.pull_request(Some(&url), None, Path::new("."))?;
@@ -52,7 +63,7 @@ impl Live {
                 Read::Commits(github.pr_commits(pr)?.into_iter().collect())
             } else {
                 let files = github.changed_files(&got)?;
-                let pinned = Live::pinned(github, config, &got, &files)?;
+                let pinned = reads.pinned(&got, &files)?;
                 Read::Head(AtHead {
                     required: pinned.unwrap_or_else(|| config.required(&pr.repo, &files, GateName::Merge, &[])),
                     base_sha: got.base_sha,
@@ -71,14 +82,16 @@ impl Live {
             })
             .ok()
     }
+}
 
+impl<G: GitHub> Reads<'_, G> {
     /// The groups that `pr` needs in place of all others where `files` is one file whose pinned line alone moves.
-    fn pinned(
-        github: &impl GitHub,
-        config: &Config,
-        pr: &PullRequest,
-        files: &[String],
-    ) -> Result<Option<Vec<Group>>, GitHubError> {
+    fn pinned(&self, pr: &PullRequest, files: &[String]) -> Result<Option<Vec<Group>>, GitHubError> {
+        let Reads {
+            github,
+            config,
+            approvals,
+        } = *self;
         let table = &config.approvals.merge;
         let repo = &pr.reference.repo;
         let ([path], Some(base)) = (files, &pr.base_sha) else {
@@ -89,9 +102,11 @@ impl Live {
         }
         // By its two commits: the PR's own list may be of a later head.
         let change = github.compare(repo, base.as_str(), pr.head_sha.as_str())?;
-        Ok(Judge { table, github }.pin(repo, &change.files)?.groups())
+        Ok(Judge { table, github }.pin(repo, &change.files, approvals)?.groups())
     }
+}
 
+impl Live {
     /// The PR at its head, for a record at `sha`; none when that is another commit.
     pub(crate) fn at(&self, sha: &Sha) -> Option<&AtHead> {
         match &self.read {

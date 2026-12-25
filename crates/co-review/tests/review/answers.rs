@@ -9,10 +9,10 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
 use co_review::answers::{AskedAt, GivenAnswers, Weighed};
 use co_review::findings::Findings;
-use co_review::live::Live;
+use co_review::live::{Live, Reads};
 use co_review::merge::MergeRequest;
 use co_review::verdict::Judgment;
-use co_store::task::{TaskFile, Tasks};
+use co_store::task::{NoReviews, TaskFile, Tasks};
 use serde::Serialize;
 
 use crate::findings::{DROPPED, Doc, Found};
@@ -126,7 +126,7 @@ const UNBOUND: &[&str] = &["fn go() {", "    http.get(first);", "    http.get(se
 
 /// An entry of the list, as each side writes it.
 #[derive(Clone, Copy, Serialize)]
-struct Entry {
+pub(crate) struct Entry {
     set: &'static str,
     place: Place,
     question: &'static str,
@@ -145,7 +145,7 @@ struct Entry {
 /// The calls an entry speaks of, by their numbers.
 #[derive(Clone, Copy, Serialize)]
 #[serde(untagged)]
-enum Place {
+pub(crate) enum Place {
     One(usize),
     Several(&'static [usize]),
 }
@@ -211,14 +211,14 @@ struct Own<'e> {
 
 /// One of them.
 #[derive(Clone, Copy, Serialize)]
-struct OwnEntry {
-    question: &'static str,
+pub(crate) struct OwnEntry {
+    pub(crate) question: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    shown: Option<&'static str>,
+    pub(crate) shown: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    cannot: Option<&'static str>,
+    pub(crate) cannot: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    finding: Option<usize>,
+    pub(crate) finding: Option<usize>,
 }
 
 const READS: OwnEntry = OwnEntry {
@@ -229,11 +229,11 @@ const READS: OwnEntry = OwnEntry {
 };
 
 /// PR 9, which adds `src/net.rs`, on a desk whose settings ask in a mode.
-struct Case {
-    desk: Desk,
-    github: FakeGitHub,
+pub(crate) struct Case {
+    pub(crate) desk: Desk,
+    pub(crate) github: FakeGitHub,
     nine: Subject,
-    head: Sha,
+    pub(crate) head: Sha,
     suite: Suite,
 }
 
@@ -275,7 +275,7 @@ impl Case {
     }
 
     /// The same with questions for reviewers alone.
-    fn by_role() -> Outcome<Case> {
+    pub(crate) fn by_role() -> Outcome<Case> {
         let mut case = Case::open("told")?;
         case.set("questions.toml", ROLES)?;
         case.set("scopes.toml", SCOPES)?;
@@ -284,7 +284,7 @@ impl Case {
     }
 
     /// What `co verdict` without a decision prints for `key`.
-    fn before(&self, key: &str) -> Outcome<Option<String>> {
+    pub(crate) fn before(&self, key: &str) -> Outcome<Option<String>> {
         let at = AskedAt {
             task_id: &self.desk.task,
             pr: &pull(URL),
@@ -294,7 +294,7 @@ impl Case {
     }
 
     /// What the approve of `key` with `findings` prints of `own`, once it is recorded.
-    fn own(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry]) -> Outcome<String> {
+    pub(crate) fn own(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry]) -> Outcome<String> {
         let review = Own {
             doc: Doc::of("approve", findings),
             own,
@@ -307,7 +307,7 @@ impl Case {
     }
 
     /// The lines of the record of `kind`.
-    fn recorded(&self, kind: &str) -> Outcome<Vec<String>> {
+    pub(crate) fn recorded(&self, kind: &str) -> Outcome<Vec<String>> {
         let record = self.desk.store().text(&self.desk.task, TaskFile::Answers)?;
         let of_kind = record.lines().filter(|line| line.contains(kind));
         Ok(of_kind.map(str::to_owned).collect())
@@ -320,7 +320,7 @@ impl Case {
     }
 
     /// The settings file `name` holds `text`, in place of the example's.
-    fn set(&self, name: &str, text: &str) -> Outcome {
+    pub(crate) fn set(&self, name: &str, text: &str) -> Outcome {
         let file = self.suite.root().join("build").join(name);
         std::fs::remove_file(&file)?;
         std::fs::write(file, text)?;
@@ -328,7 +328,7 @@ impl Case {
     }
 
     /// The change at `head` adds `src/net.rs` with `lines`.
-    fn push(&mut self, head: &str, lines: &[&str]) {
+    pub(crate) fn push(&mut self, head: &str, lines: &[&str]) {
         self.head = commit_id(head);
         self.github.add(URL, head, &["src/net.rs"]);
         let added: String = lines.iter().map(|line| format!("+{line}\n")).collect();
@@ -358,7 +358,7 @@ impl Case {
     }
 
     /// An approve of `key` with `findings` and `answers`, weighed.
-    fn weigh(&self, key: &str, findings: &[Found<'_>], answers: &[Entry]) -> Outcome<Weighed> {
+    pub(crate) fn weigh(&self, key: &str, findings: &[Found<'_>], answers: &[Entry]) -> Outcome<Weighed> {
         let review = Review {
             doc: Doc::of("approve", findings),
             answers,
@@ -371,7 +371,12 @@ impl Case {
     /// The verdict of `review` weighed, and recorded where it judges an answer and nothing refuses it.
     fn weighed(&self, key: &str, review: &Path, checks: &[String]) -> Outcome<Weighed> {
         let typed = Findings::load(review)?;
-        let live = Live::read(&self.github, self.desk.config(), &pull(URL), Some(&self.head));
+        let reads = Reads {
+            github: &self.github,
+            config: self.desk.config(),
+            approvals: &NoReviews,
+        };
+        let live = Live::read(&reads, &pull(URL), Some(&self.head));
         let judgment = Judgment {
             task_id: &self.desk.task,
             subject: &self.nine,

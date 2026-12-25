@@ -19,6 +19,7 @@ mod settles;
 mod source;
 mod spoken;
 mod unseen;
+mod wanted;
 
 pub use asker::Asker;
 pub use kept::{KeptLedger, ReadLedger};
@@ -31,6 +32,7 @@ pub use settles::Settles;
 pub use source::{Source, SourceError};
 pub use spoken::Spoken;
 pub use unseen::{OwnRows, Since};
+pub use wanted::Wanted;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -79,6 +81,9 @@ pub struct Decision {
     /// What stays the owner's to decide where it holds, in one line: a question about it goes straight to the owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keeps: Option<String>,
+    /// What the words ask to be built; none where nobody was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wanted: Option<Wanted>,
     /// The word from the owner's page that holds the words; none for words the owner said elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<Spoken>,
@@ -107,6 +112,8 @@ pub struct Draft {
     pub reach: Option<Reach>,
     /// What stays the owner's to decide where it holds.
     pub keeps: Option<String>,
+    /// What the words ask to be built.
+    pub wanted: Option<Wanted>,
     /// The word from the owner's page that holds the words, looked up in this Mac's own log.
     pub word: Option<Spoken>,
 }
@@ -459,6 +466,7 @@ impl Ledger {
             supersedes: draft.supersedes,
             reach: draft.reach,
             keeps: draft.keeps,
+            wanted: draft.wanted,
             word: draft.word,
             asked: None,
         };

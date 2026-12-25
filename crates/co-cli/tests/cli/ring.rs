@@ -20,6 +20,7 @@ use co_fixtures::staff::{held, hired};
 use co_fixtures::store::GitStore;
 use co_fixtures::{Suite, company_session, member_name};
 use co_messages::members::KeptStaff;
+use co_review::holds::Untold;
 use co_session::session::SessionId;
 use co_store::log::LogRow as _;
 use co_store::roster::{Began, Change, Directory, FOLDER, Roster};
@@ -59,7 +60,9 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
         kept,
         limits,
         fresh_start: ForWhom::Every(Every::All),
+        allowance: 5,
         work: PathBuf::new(),
+        questions: Box::new(Untold),
     };
     (git, company)
 }
