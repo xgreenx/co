@@ -300,12 +300,14 @@ impl Case {
                 }
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (RestRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").rest),
-                (AskRoute::NAME, Some(Written::Question(_)), _) => Answer::of(&Placed {
-                    id: "Q-0001".parse().expect("a question"),
-                    to: "team-lead".to_owned(),
-                    members: Vec::new(),
-                    item: None,
-                }),
+                (AskRoute::NAME, Some(Written::Question(question)), _) if question.what == "Which docs?" => {
+                    Answer::of(&Placed {
+                        id: "Q-0001".parse().expect("a question"),
+                        to: "team-lead".to_owned(),
+                        members: Vec::new(),
+                        item: None,
+                    })
+                }
                 (NoteFilesRoute::NAME, Some(Written::Files(files)), _) => {
                     match files.iter().any(|file| file.name.to_string() == "hidden.txt") {
                         true => Answer::refused("the page may not show hidden.txt"),
