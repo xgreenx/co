@@ -124,7 +124,7 @@ impl Update<'_> {
             before: before.clone(),
         };
         if stands.as_ref() == Some(&name) {
-            if away || unasked.is_none() || unasked.is_some() {
+            if away || unasked.is_none() {
                 return Ok(None);
             }
             Update::mark(&bin, tree, &[Job::Page])?;
@@ -212,7 +212,9 @@ impl Update<'_> {
         let said = format!("the page's server did not answer with {commit}: {said}");
         let stands = match before {
             Some(before) => {
-                if let Err(e) = self.reads_page(binary, &bin.join(before)) {
+                if let Err(e) = self.reads_page(binary, &bin.join(before))
+                    && before.as_os_str().is_empty()
+                {
                     let why = format!("{said}; {} {e} with {}", tree.binary(), before.display());
                     return Err(Stop::new(Some(tree), Step::Unanswered, why));
                 }
