@@ -12,7 +12,7 @@ use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use super::log::{Log, LogError};
-use super::{AnswerRoomRoute, Asked, FileRoom, FileRoomRoute, Form, Said, ShowRoute, Word, Written};
+use super::{AnswerRoomRoute, Asked, FileRoom, FileRoomRoute, Form, Said, ShowRoute, SpeakerRoute, Word, Written};
 use crate::answer::{Answer, Asking};
 use crate::awaited::{Item, NotListed};
 use crate::button::Mark;
@@ -431,6 +431,24 @@ impl Answer<ShowRoute> for Arc<Words> {
 impl Answer<AnswerRoomRoute> for Arc<Words> {
     fn answer(&self, _: &Asking, (): ()) -> Result<bool, Refusal> {
         self.room().map_err(Refusal::from)
+    }
+}
+
+/// Says who may speak into the page's microphone, for any peer of the socket: a browser that holds a pass alone.
+pub struct Speakers {
+    /// Whose passes count; nobody's where the settings give the page no sign-in.
+    pub door: Option<Arc<SignIns>>,
+}
+
+impl Serves for Speakers {
+    type Route = SpeakerRoute;
+    type Error = Refusal;
+
+    fn serve(&self, Through { way, ask: pass }: Through<Pass>) -> Result<bool, Refusal> {
+        let Some(door) = &self.door else {
+            return Ok(false);
+        };
+        Ok(door.press(way, &pass)?.is_some())
     }
 }
 

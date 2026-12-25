@@ -13,7 +13,7 @@ use co_messages::files::{Files, LARGEST, MOST, Stored};
 use co_messages::unaccepted::Unaccepted;
 use co_messages::word::LONGEST;
 use co_page::follow::FollowRoute;
-use co_shown::Site;
+use co_shown::{Site, Speech};
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
 
@@ -21,6 +21,7 @@ use crate::answer::{Answer, Answers as _};
 use crate::door::{Door, STEPS};
 use crate::question::{NoAnswer, Question, Shared};
 use crate::site::Admits as _;
+use crate::speech::{Microphone, PIECE_MAX, Unheard};
 use crate::web_page::WebPage;
 
 /// The most connections served at once at each door; past them the next waits in the kernel's queue until one ends.
@@ -46,6 +47,9 @@ const UPLOADS: usize = 2;
 const FILE_DEADLINE: Duration = Duration::from_secs(600);
 /// Where a browser sends a file, and below it each one by its sum.
 const FILES: &str = "/files";
+/// Where a browser begins a recording, and below it each one by its number: a piece of its sound, its `end` and its
+/// `stop`.
+const SPEECH: &str = "/speech";
 /// Where a browser sends a press.
 const PRESS: &str = "/press";
 /// Where it asks what the owner's passkey has to sign for one.
@@ -53,7 +57,7 @@ const CHALLENGE: &str = "/press/challenge";
 /// Where whoever comes from this machine or the owner's network hears which commit's page it serves.
 pub(crate) const COMMIT: &str = "/commit";
 /// The addresses that the server answers itself. No file of a page stands at one of them or below it.
-pub(crate) const OWN: [&str; 5] = [ANSWERS, STEPS, FILES, PRESS, COMMIT];
+pub(crate) const OWN: [&str; 6] = [ANSWERS, STEPS, FILES, PRESS, COMMIT, SPEECH];
 
 /// The server of the owner's page.
 pub struct Server<D> {
@@ -65,6 +69,8 @@ pub struct Server<D> {
     files: Files,
     /// The files that arrive, by both doors: only a signed-in browser's take a place.
     uploads: Slots,
+    /// Where the owner's spoken words become text; none for a page without a microphone.
+    microphone: Option<Microphone>,
 }
 
 /// What a request gets.
@@ -89,8 +95,9 @@ struct Doorway<'s, D> {
 }
 
 impl<D: Daemon + Sync> Server<D> {
-    /// The server of `page` at `site`, which asks `daemon` and keeps what the owner sends in `files`.
-    pub fn new(site: Site, page: Option<WebPage>, daemon: D, files: Files) -> Server<D> {
+    /// The server of `page` at `site`, which asks `daemon`, keeps what the owner sends in `files` and hands what the owner
+    /// says to the program of `speech`.
+    pub fn new(site: Site, page: Option<WebPage>, daemon: D, files: Files, speech: Option<Speech>) -> Server<D> {
         Server {
             site,
             page,
@@ -98,6 +105,7 @@ impl<D: Daemon + Sync> Server<D> {
             shared: Shared::default(),
             files,
             uploads: Slots::new(UPLOADS),
+            microphone: speech.map(Microphone::new),
         }
     }
 
@@ -174,6 +182,9 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
             ("GET", None) => self.get(&head).map(Takes::from),
             ("POST", _) if !self.server.site.sent(self.way, &head)? => Ok(Answer::Forbidden.into()),
             ("POST", _) if head.path() == FILES => self.receive(connection, &head).map(Takes::from),
+            ("POST", _) if head.path() == SPEECH || head.path().starts_with("/speech/") => {
+                self.speak(connection, &head).map(Takes::from)
+            }
             ("POST", _) => self.post(connection, head).map(Takes::from),
             _ => Ok(Answer::NotFound.into()),
         }
@@ -314,6 +325,43 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
     }
 
     /// The answer to what a page of this site sends.
+    /// Begins, feeds, ends or stops the owner's recording, for a browser that holds a pass alone.
+    fn speak(&self, connection: &mut Connection<UnixStream>, head: &RequestHead) -> Result<Answer, RequestError> {
+        let Some(microphone) = &self.server.microphone else {
+            return Ok(Answer::NotFound);
+        };
+        let length = head.length(PIECE_MAX)?;
+        if let Some(shut) = self.door(head).speaks()? {
+            return Ok(shut);
+        }
+        let named = head.path().strip_prefix(SPEECH).unwrap_or_default();
+        let mut steps = named.strip_prefix('/').map(|named| named.split('/'));
+        let id = steps.as_mut().and_then(Iterator::next).map(str::parse::<u64>);
+        let heard = match (
+            id,
+            steps.as_mut().and_then(Iterator::next),
+            steps.and_then(|mut rest| rest.next()),
+        ) {
+            (None, None, None) if length == 0 => microphone.listen().map(|listening| Answer::json(&listening)),
+            (Some(Ok(id)), None, None) => microphone
+                .hear(id, connection, &head.rest, length)
+                .map(|()| Answer::Taken),
+            (Some(Ok(id)), Some("end"), None) if length == 0 => microphone.end(id).map(|spoken| Answer::json(&spoken)),
+            (Some(Ok(id)), Some("stop"), None) if length == 0 => microphone.stop(id).map(|()| Answer::Taken),
+            _ => return Ok(Answer::NotFound),
+        };
+        match heard {
+            Ok(answer) => Ok(answer),
+            Err(Unheard::Gone) => Ok(Answer::NotFound),
+            Err(Unheard::Piece | Unheard::Long) => Ok(Answer::Without(NoAnswer::Unfit)),
+            Err(Unheard::Request(error)) => Err(error),
+            Err(error @ (Unheard::Changed(_) | Unheard::Io(_) | Unheard::Failed)) => {
+                tracing::warn!(%error, "co web: the microphone heard nothing");
+                Ok(Answer::Without(NoAnswer::Unheard))
+            }
+        }
+    }
+
     fn post(&self, connection: &mut Connection<UnixStream>, mut head: RequestHead) -> Result<Answer, RequestError> {
         let length = head.length(match head.path() {
             PRESS | CHALLENGE => PRESS_MAX,

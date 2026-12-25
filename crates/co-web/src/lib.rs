@@ -21,6 +21,7 @@ pub mod sample;
 mod served;
 mod server;
 mod site;
+mod speech;
 mod text;
 mod web_page;
 
