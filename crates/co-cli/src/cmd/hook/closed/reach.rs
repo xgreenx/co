@@ -24,24 +24,24 @@ static SETS: LazyLock<Regex> = pattern!(r"(?:^|[\s;&|(])(?:(?:for|select)\s+(\w+
 
 /// A statement of a line.
 #[derive(Debug)]
-pub(super) struct Statement {
+pub(crate) struct Statement {
     text: String,
     /// How many commands it runs, by the way a line is read.
     commands: usize,
     /// Whether a name that a pipe or a loop of it hands on is deleted.
-    pub(super) handed: bool,
+    pub(crate) handed: bool,
     /// Whether what a command inside its words prints is.
-    pub(super) inner: bool,
+    pub(crate) inner: bool,
 }
 
 /// The statements of a line.
 #[derive(Debug)]
-pub(super) struct Reach(Vec<Statement>);
+pub(crate) struct Reach(Vec<Statement>);
 
 impl Reach {
     /// The statements of `filled`, whose commands `all` are, as `read` gives them. A line that is not told apart for
     /// sure is one.
-    pub(super) fn of(filled: &str, all: &[Ran], read: impl Fn(&str) -> Vec<Ran>) -> Reach {
+    pub(crate) fn of(filled: &str, all: &[Ran], read: impl Fn(&str) -> Vec<Ran>) -> Reach {
         let line = Ran::without_heredocs(filled);
         let apart = statements(&line).map(|parts| parts.into_iter().map(|part| (part, read(part))).collect::<Vec<_>>());
         let alike = |(one, other): (&Ran, &Ran)| one.program == other.program && one.args == other.args;
@@ -100,7 +100,7 @@ impl Reach {
     }
 
     /// Whether names that the command at the place `at` of the line prints into its pipe are deleted.
-    pub(super) fn handed(&self, at: usize) -> bool {
+    pub(crate) fn handed(&self, at: usize) -> bool {
         let mut left = at;
         let own = self.0.iter().find(|statement| {
             let holds = left < statement.commands;
@@ -111,7 +111,7 @@ impl Reach {
     }
 
     /// Whether what `line`, which stands inside the words of a command, prints is deleted.
-    pub(super) fn inner(&self, line: &str) -> bool {
+    pub(crate) fn inner(&self, line: &str) -> bool {
         let mut own = self
             .0
             .iter()
