@@ -43,9 +43,9 @@ impl Merging {
         Merging::tried(repo, &[ours, theirs])
     }
 
-    /// What `git revert -m 1` of `landed` gives on top of `ours`: the way from it back to its first parent.
-    pub fn without(repo: &Path, ours: &str, landed: &str) -> Result<Merging> {
-        Merging::tried(repo, &[&format!("--merge-base={landed}"), ours, &format!("{landed}^1")])
+    /// What git's own revert of the way from `start` to `landed` gives on top of `ours`.
+    pub fn without(repo: &Path, ours: &str, (start, landed): (&str, &str)) -> Result<Merging> {
+        Merging::tried(repo, &[&format!("--merge-base={landed}"), ours, start])
     }
 
     fn tried(repo: &Path, sides: &[&str]) -> Result<Merging> {
