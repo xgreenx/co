@@ -519,19 +519,6 @@ impl Company<'_> {
         })
     }
 
-    /// [`Company::take`] of a row whose work a pull request shows begun, whatever it waits for; a person's hold of it stands.
-    pub(crate) fn take_begun(&mut self, task_id: &TaskId, named: &str) -> Result<(Task, Row), CompanyError> {
-        let roster = self.staff()?;
-        let taking = Taking {
-            member: self.standing(&roster)?,
-            limits: &self.build.limits()?,
-            named,
-            waits: None,
-        };
-        let store = self.store;
-        store.write(|write| self.take_in(write, task_id, &taking))
-    }
-
     /// The take `taking` of a row of `task_id`, within `write`.
     pub(crate) fn take_in(
         &mut self,
