@@ -421,7 +421,7 @@ impl Display for PastQueue {
         f.write_str("co run add --task <task> -- ")?;
         let queued = run.as_ref().map_or(&self.command, |run| &run.build);
         f.write_str(&shlex::try_join(queued.iter().map(String::as_str)).unwrap_or_default())?;
-        match run {
+        match &run {
             Some(run) => write!(f, "`. {}", run.start())?,
             None => f.write_str("`. It tells you when the run has ended.")?,
         }
