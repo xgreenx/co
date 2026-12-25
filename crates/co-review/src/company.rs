@@ -644,6 +644,7 @@ impl Company<'_> {
             name,
             row: row.id().to_owned(),
             repos: row.repos_in(&task.repos),
+            word: None,
         };
         Ok((self.append(write, task_id.as_str(), taken.into(), None)?, row))
     }

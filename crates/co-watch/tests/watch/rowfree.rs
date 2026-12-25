@@ -164,6 +164,7 @@ impl Case {
             name: name.to_owned(),
             row: "Menu".to_owned(),
             repos: repos.iter().map(ToString::to_string).collect(),
+            word: None,
         });
     }
 

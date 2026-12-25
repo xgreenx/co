@@ -219,7 +219,11 @@ impl Word {
 
     /// Whether the program does what it says, so that nobody has to answer it.
     pub fn by_program(&self) -> bool {
-        self.undoable() || matches!(self, Word::Stop | Word::GoOn | Word::Undo { .. })
+        self.undoable()
+            || matches!(
+                self,
+                Word::Stop | Word::GoOn | Word::Undo { .. } | Word::Assign { row: Some(_), .. }
+            )
     }
 
     /// The sentence it makes. `about` is what it answers or takes back, in words: the item's question, or the sentence of

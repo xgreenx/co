@@ -411,6 +411,16 @@ impl Row {
         let was = self.owner.as_str();
         OwnerCell::Took { by: name, was }.to_string()
     }
+
+    /// The owner cell that puts `name` on this row, whoever has it: one who took it is replaced, and what the cell said
+    /// before that take stays beside the name.
+    pub fn given_to(&self, name: &str) -> String {
+        match self.cell() {
+            Some(OwnerCell::Took { by, .. }) if by == name => self.owner.clone(),
+            Some(OwnerCell::Took { was, .. }) => OwnerCell::Took { by: name, was }.to_string(),
+            _ => self.taken_by(name),
+        }
+    }
 }
 
 impl fmt::Display for Row {
