@@ -200,8 +200,9 @@ impl<'l> Taken<'l> {
         })
     }
 
-    /// Whether something holds the row with its taker: the owner's hold, what it waits for, a day of its own, an open request, or a
-    /// question of its taker that nobody has answered. A request of the taker that names no row may be for this one.
+    /// Whether something holds the row with its taker: the owner's hold, what it waits for, a day of its own, an open request,
+    /// merged ones that wait to be seen live, or a question of its taker that nobody has answered. A request of the taker
+    /// that names no row may be for this one.
     fn held(&self) -> bool {
         let Taken {
             look,
@@ -217,6 +218,7 @@ impl<'l> Taken<'l> {
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if Some(asker.as_str()) == *session);
         look.hold.as_ref().is_some_and(|hold| hold.holds(&task.id, row.id()))
             || request
+            || task.merged_rows(None).contains_key(row.id())
             || look.waits.wait(&task.id, row).is_some()
             || row.due().iter().any(|day| *day >= look.now.utc_day())
             || look.questions.asked(&task.id).any(|raised| asks(&raised.stands))

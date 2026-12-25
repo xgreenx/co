@@ -47,6 +47,7 @@ impl Case {
         What {
             owner: owner.to_owned(),
             task: None,
+            row: None,
             repo: None,
             clone: PathBuf::from("/work/engine"),
             folder: PathBuf::new(),

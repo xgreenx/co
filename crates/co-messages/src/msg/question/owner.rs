@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::details::{Belongs, Choice, Details, Draft, His, Hold, Say};
-use co_core::{At, DecisionId, MANAGER, OneLine as _, QuestionId, Refusal, Whole as _, WordId};
+use co_core::{At, CompanySession, DecisionId, MANAGER, OneLine as _, QuestionId, Refusal, Whole as _, WordId};
 use co_ledger::decisions::{self, Ledger, Level, Moment, Over, Reach, RowName};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -269,6 +269,27 @@ impl Questioning {
             let asked = [Record::QuestionAsked(asked), Record::Sent(carrying)];
             Ok((asked.into_iter().chain(listed).collect(), placed))
         })
+    }
+
+    /// Asks the owner `ask` for the program, in the name of the first manager of its task, and beside whatever the list
+    /// holds. It may be about the whole of a task that has open rows: its answer decides on all of them.
+    pub fn for_the_program(&self, ask: Asking) -> Result<Placed, Refusal> {
+        let scene = self.scene(&ask.about.task)?;
+        let manager = scene.holding(MANAGER).into_iter().next();
+        let manager = manager.ok_or_else(|| Refusal::new(format!("{} has no {MANAGER}", ask.about.task)))?;
+        let member: CompanySession = manager
+            .parse()
+            .map_err(|_| Refusal::new(format!("{manager} is no session")))?;
+        let by = answer::Asking {
+            name: scene.directory().name_of(&member),
+            session: member.clone(),
+            member,
+        };
+        let listed = self
+            .sending
+            .room
+            .read(|mailroom| mailroom.awaited_items().map(|item| item.n).collect());
+        self.straight(&by, &scene, Asking { unlike: listed, ..ask }, None)
     }
 
     /// `question` with what `put` gives it, checked as an item of the owner's list.

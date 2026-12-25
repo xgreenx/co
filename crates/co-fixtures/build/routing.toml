@@ -1,7 +1,7 @@
 # The sample company's routing: the triage questions, the reviews by path and importance, and who is asked next.
 
-# Whether a plan's save asks what each row it opens needs from the open rows it waits for.
-ask_waits = false
+# Whether a write that opens rows of a plan, or splits them anew, needs the answer why no split is faster.
+asks_split = false
 # The members that hear of their next piece of work as a turn ends: a list of names, or "all".
 next_piece = []
 # The members that begin an empty conversation once a row of their own has ended: a list of names, or "all".

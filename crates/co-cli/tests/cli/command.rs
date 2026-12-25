@@ -657,6 +657,7 @@ fn each_command_meets_the_queue_as_it_says() {
         (
             QueueCheck::Resolve,
             &[
+                "task needed T-0001 --unsure",
                 "staff card --hook",
                 "msg send dev-2 --body-file -",
                 "msg hand M-0001 dev-2 --body-file -",
@@ -737,6 +738,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "order T-0001",
                 "order --all",
                 "task show T-0001",
+                "task quiet",
                 "task copy trial",
                 "queue",
                 "publish",

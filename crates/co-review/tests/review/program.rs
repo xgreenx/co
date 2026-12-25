@@ -8,7 +8,7 @@ use co_ledger::Signature;
 use co_ledger::notes::{
     End, Ending, Form, Line, Move, Moving, Needed, Notes, Place, Program, Source, State, Topic, Without,
 };
-use co_review::finish::{How, Proof};
+use co_review::finish::{Done, How, Proof};
 use co_review::program::{HEADING, SmallTask, built};
 use co_store::Plan;
 
@@ -229,10 +229,15 @@ fn a_live_note_gets_its_row_and_the_row_closed_as_done_ends_it() -> Outcome {
             .finish(desk.id(), &id.to_string(), how, None::<&FakeGitHub>)?;
         Ok(())
     };
-    let program = [Proof::Link("https://example.org/program".to_owned())];
+    let results = [Proof::Link("https://example.org/program".to_owned())];
+    let seen = "the program on a saved session: it refuses".parse()?;
+    let program = Done {
+        results: &results,
+        seen: Some(&seen),
+    };
     close(planned, How::Dropped("no program does it"))?;
     assert_eq!(state(planned)?, State::Live);
-    close(pushed, How::Done(&program))?;
+    close(pushed, How::Done(program))?;
     assert_eq!(state(pushed)?, State::Ended(End::Moved(Ending::Built)));
     let ended = desk.notes()?.note(pushed)?.moved.clone().ok_or("who ended it")?;
     assert_eq!(ended.at, AT.parse()?, "the time its write's events record");
@@ -256,7 +261,7 @@ fn a_live_note_gets_its_row_and_the_row_closed_as_done_ends_it() -> Outcome {
             )?
             .1,
     )?;
-    close(refused, How::Done(&program))?;
+    close(refused, How::Done(program))?;
     assert_eq!(state(refused)?, State::Ended(End::Moved(Ending::Overturned)));
     Ok(())
 }

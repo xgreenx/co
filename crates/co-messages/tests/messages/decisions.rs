@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::company::OWNER;
-use co_core::{At, Build, CompanySession, Config, HookRoom};
+use co_core::{At, Build, CompanySession, Config, HookRoom, ReposAdded};
 use co_fixtures::clock::StoppedAt;
-use co_fixtures::tasks::{AT, TaskFolder};
+use co_fixtures::tasks::{AT, TaskFolder, session};
 use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach};
 use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
@@ -18,7 +18,7 @@ use co_messages::messages::record::{Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::decisions::{Decisions as _, StoreDecisions};
 use co_store::store::{CURRENT, StoreError};
-use co_store::task::TaskFile;
+use co_store::task::{TaskFile, Tasks as _};
 use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -68,11 +68,16 @@ impl Company {
 
     /// Records that the owner decided `settles` for `rows`, or for the whole task when it names none.
     fn decide(&self, settles: &str, rows: &[&str]) -> Outcome {
-        let store = self.folder.store();
         let level = Level::Task {
             task: self.task.parse()?,
             rows: rows.iter().map(|row| row.parse()).collect::<Result<_, _>>()?,
         };
+        self.decide_for(settles, Reach::of(level, Ends::Task)?, None)
+    }
+
+    /// Records that the owner decided `settles` for whom `reach` says, as `by` wrote it down.
+    fn decide_for(&self, settles: &str, reach: Reach, by: Option<&str>) -> Outcome {
+        let store = self.folder.store();
         let draft = Draft {
             said: "2026-12-17".parse()?,
             words: settles.to_owned(),
@@ -80,13 +85,17 @@ impl Company {
             task: Some(self.task.clone()),
             source: "chat:1".parse()?,
             supersedes: None,
-            reach: Some(Reach::of(level, Ends::Task)?),
+            reach: Some(reach),
             word: None,
             keeps: None,
             wanted: None,
         };
         let approvals = Config::load(&Build::compiled())?.approvals;
-        let (_, line) = Ledger::of(store)?.add(draft.checked(&approvals, store)?, AT.parse()?)?;
+        let mut checked = draft.checked(&approvals, store)?;
+        if let Some(by) = by {
+            checked = checked.by(by.to_owned());
+        }
+        let (_, line) = Ledger::of(store)?.add(checked, AT.parse()?)?;
         store.write(|write| write.add_rows(&[line], "decision"))?;
         Ok(())
     }
@@ -111,7 +120,13 @@ impl Company {
         let store = Arc::clone(self.folder.shared());
         let staff = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
         let clock = Arc::new(StoppedAt(at.into()));
-        let decisions = StoreDecisions::of(Arc::clone(store.reading()), staff, Arc::clone(&room), clock);
+        let decisions = StoreDecisions::of(
+            Arc::clone(store.reading()),
+            staff,
+            Build::compiled(),
+            Arc::clone(&room),
+            clock,
+        );
         Ok(Daemon { decisions, room })
     }
 }
@@ -167,6 +182,49 @@ fn a_member_is_shown_a_decision_once() -> Outcome {
     assert_eq!(daemon.new_for("developer")?, [""; 0], "after a restart too");
     company.decide("all is tested", &[])?;
     assert_eq!(daemon.new_for("developer")?, ["all is tested"]);
+    Ok(())
+}
+
+/// What holds for the company, or for a repository or a project of the member's tasks, comes to each member of these once,
+/// whoever owns the rows; what stood before its first look only its start counts. Breaks: tell the owners of open rows alone;
+/// keep no line of it, and it comes twice; tell what is over, somebody else's repository, or a member its own writing; or
+/// count it as heard at a start in an empty conversation, whose text has none of it.
+#[test]
+fn a_decision_wider_than_a_task_reaches_each_member_it_holds_for_once() -> Outcome {
+    let company = Company::open()?;
+    company.plan(&PLAN.replace("dry-architect", "any"))?;
+    let added = ReposAdded {
+        repos: vec!["acme/site".to_owned()],
+    };
+    company
+        .folder
+        .append(&company.task, &session("local_manager"), added.into(), None)?;
+    let standing = |level| Reach::of(level, Ends::Replaced);
+    company.decide_for("it is old", standing(Level::Company)?, None)?;
+    company.decide("the page is blue", &["A"])?;
+    let daemon = company.daemon()?;
+    assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
+    assert_eq!(daemon.new_for("architect")?, [""; 0]);
+    let repo = company.folder.shared().load(&company.task)?.repos[0].parse()?;
+    company.decide_for("all is plain", standing(Level::Company)?, Some("dry-developer"))?;
+    company.decide_for("the page is small", standing(Level::Repository(repo))?, None)?;
+    company.decide_for("the site is quick", standing(Level::Project("site".parse()?))?, None)?;
+    company.decide_for(
+        "no more of it",
+        standing(Level::Repository("acme/other".parse()?))?,
+        None,
+    )?;
+    let over = Ends::On("2026-01-01".parse()?);
+    company.decide_for("it was for a day", Reach::of(Level::Company, over)?, None)?;
+    let started = daemon.in_force(HookRoom::hook())?.ok_or("nothing holds")?;
+    assert_eq!(settled(&started), ["the page is blue"]);
+    let wide = ["the page is small", "the site is quick"];
+    assert_eq!(daemon.new_for("developer")?, wide, "it wrote the first itself");
+    assert_eq!(daemon.new_for("architect")?, ["all is plain", wide[0], wide[1]]);
+    let daemon = company.daemon()?;
+    for key in ["developer", "architect"] {
+        assert_eq!(daemon.new_for(key)?, [""; 0], "once, after a restart too");
+    }
     Ok(())
 }
 
@@ -299,7 +357,7 @@ fn the_line_names_the_member_the_log_s_length_and_its_rows() -> Outcome {
     let log = fs::read_to_string(company.messages().join(CURRENT))?;
     let line = log.lines().last().ok_or("no line")?;
     let kept = format!(
-        r#"{{"v": 1, "kind": "decisions_shown", "member": "local_developer", "up_to": 1, "rows": {{"{}": ["A"]}}, "at": "#,
+        r#"{{"v": 1, "kind": "decisions_shown", "member": "local_developer", "up_to": 1, "rows": {{"{}": ["A"]}}, "wide": 1, "at": "#,
         company.task
     );
     assert!(line.starts_with(&kept), "{line}");

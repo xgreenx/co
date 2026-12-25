@@ -15,6 +15,7 @@ pub mod call;
 pub mod closed;
 pub mod failed;
 pub mod heard;
+pub mod labelled;
 pub mod lines;
 pub mod mac;
 pub mod misread;

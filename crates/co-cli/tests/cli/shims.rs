@@ -5,9 +5,10 @@
 use co_cli::cmd::env_file::EnvFile;
 use co_command::git::GitSettings;
 use co_command::shim::{MOST_NESTED, NESTED};
-use co_core::Home;
 use co_core::company::CHECKOUT;
+use co_core::{Build, Home};
 use co_fixtures::Program;
+use co_fixtures::tasks::TaskFolder;
 use rustix::process::{Pid, Signal, kill_process};
 use std::collections::BTreeMap;
 use std::env;
@@ -103,6 +104,18 @@ impl Copied {
             checkout,
             _folder: folder,
         })
+    }
+
+    /// The whole settings of the example company, with a question about each change.
+    fn asks(&self) -> Result<(), Box<dyn Error>> {
+        let build = self.checkout.join("build");
+        let whole = Build::compiled().path().join(".");
+        let copied = Command::new("cp").arg("-R").args([whole, build.clone()]).status()?;
+        assert!(copied.success(), "the settings are not copied");
+        let questions = "author = \"Answer.\"\nasked_at_once = { small = 3, large = 5, lines = 100 }\n\
+                         [[set]]\nname = \"any\"\nany = true\n[[set.question]]\nname = \"why\"\ntext = \"Why?\"\ncard = \"cards/developer.md:5\"\n";
+        fs::write(build.join("questions.toml"), questions)?;
+        Ok(())
     }
 
     /// `co shims` from the copy, with `env_file` set as Claude Code sets it, or none, in a session given co's git
@@ -336,6 +349,43 @@ fn a_comment_s_bare_number_is_named_on_standard_error() -> Result<(), Box<dyn Er
     );
     assert!(said.get(1).is_some_and(|line| line.contains("not someone")), "{stderr}");
     assert_eq!(done.status.code(), Some(1));
+    Ok(())
+}
+
+/// A member's pull request in a repository of its task starts as a draft; one that a program of `co` opens has no author
+/// to ask. Breaks: let the member's call through, or hold the program's back.
+#[test]
+fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    let repo = task.repos.first().ok_or("a repository")?;
+    let company = Copied::new()?;
+    company.asks()?;
+    let bin = tempfile::tempdir()?;
+    bin.path().join("gh").script("#!/bin/sh\n")?;
+    let open = |more: &[&str]| -> Result<String, Box<dyn Error>> {
+        let done = Command::new(company.checkout.join("bin/co-test"))
+            .args(["gh-app", "gh"])
+            .args(more)
+            .args(["--title", "Bread", "-R", repo])
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
+            .env("HOME", bin.path())
+            .env("CO_STORE", folder.root())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_developer")
+            .env("CLAUDE_CODE_SESSION_ID", "claude-developer")
+            .output()?;
+        Ok(String::from_utf8(done.stderr)?)
+    };
+    let held = "gh-app: nothing is opened: a pull request starts as a draft";
+    let said = open(&["pr", "create"])?;
+    assert!(said.starts_with(held), "{said}");
+    assert!(said.contains(&format!("co pr link {} <link>", task.id)), "{said}");
+    for past in [&["pr", "create", "--draft"][..], &["--of-program", "pr", "create"]] {
+        let said = open(past)?;
+        assert!(!said.contains(held), "{past:?}: {said}");
+        assert!(!said.contains("were not looked at"), "{past:?}: {said}");
+    }
     Ok(())
 }
 

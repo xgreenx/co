@@ -9,7 +9,7 @@ use co_core::{
 };
 use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::tasks::{HEAD, URL, commit_id, linked, pull, session, verdict_of};
-use co_github::{Head, Known, Login, RollupState};
+use co_github::{Head, Login, RollupState};
 use co_messages::answer::Answer as _;
 use co_messages::doubles::{OpenPrs, Password, Unasked};
 use co_messages::envelope::{Asking, Kind, MessageId, Outgoing};
@@ -114,6 +114,12 @@ struct Seats {
 }
 
 impl Seats {
+    /// GitHub answers as `github` does from now on, and nothing it told before stands.
+    fn reads(&mut self, github: Arc<FakeGitHub>) {
+        self.duty.carry = self.desk.carry(&github);
+        self.duty.github = github;
+    }
+
     /// `told` with a peer, a team lead, an architect and the manager, each at rest, and its author at work.
     fn of(told: Told) -> Seats {
         let desk = Desk::planned(&[]);
@@ -121,12 +127,13 @@ impl Seats {
         let mut config = Config::load(&Build::compiled()).unwrap();
         config.routing.reviewers_called = Some(LINKED.parse::<jiff::Timestamp>().unwrap().into());
         let rows = Rows::default();
+        let github: Arc<FakeGitHub> = Arc::new(told.into());
         let duty = Calls {
             staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
             store: Arc::clone(desk.store.reading()),
             sends: desk.duties.sends.clone(),
-            github: Arc::new(told.into()),
-            known: Known::new(desk.tasks.root().join("known")),
+            carry: desk.carry(&github),
+            github,
             config,
             attendance: rows.clone(),
             news: CallNews::of(Arc::clone(&desk.room)),
@@ -168,7 +175,7 @@ impl Seats {
 
     /// GitHub tells `told` from now on, and an event of the request says that something moved.
     fn github(&mut self, told: Told) {
-        self.duty.github = Arc::new(told.into());
+        self.reads(Arc::new(told.into()));
         self.duty.news.hear(&GitHubEvent {
             delivery: None,
             kind: EventKind::PullRequest,
@@ -324,6 +331,20 @@ fn a_push_before_the_verdict_calls_nobody_again() {
     seats.github(Told { sha: NEXT, ..READY });
     assert_eq!(seats.called(), Vec::<String>::new());
     assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [1; 2]);
+}
+
+/// Break: read with a carry of its own at each pass, and GitHub is asked for the base at every line of the task's log.
+#[test]
+fn a_verdict_alone_asks_github_for_no_base_again() {
+    let mut seats = Seats::of(READY);
+    seats.called();
+    seats.verdict(FIRST, "developer", Decision::Approve);
+    seats.called();
+    let read = seats.duty.github.pulls();
+    assert_eq!(read, 1);
+    seats.verdict(LEAD, "team-lead", Decision::Changes);
+    seats.called();
+    assert_eq!(seats.duty.github.pulls(), read);
 }
 
 /// Breaks: wait for the checks before a reader is called again; or call the member at rest in place of the one who
@@ -548,7 +569,7 @@ fn a_call_stays_while_github_does_not_show_its_request() {
     seats.github(READY);
     let mut silent = FakeGitHub::from(READY);
     silent.head_states.clear();
-    seats.duty.github = Arc::new(silent);
+    seats.reads(Arc::new(silent));
     assert_eq!(seats.called(), Vec::<String>::new());
     assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [1; 2]);
     seats.github(READY);
@@ -614,9 +635,9 @@ fn a_request_whose_files_do_not_read_is_read_again_soon() {
     let mut seats = Seats::of(READY);
     let mut silent = FakeGitHub::from(READY);
     silent.files.clear();
-    seats.duty.github = Arc::new(silent);
+    seats.reads(Arc::new(silent));
     assert_eq!(seats.called(), Vec::<String>::new());
     assert_eq!(seats.duty.every(NOW.parse().unwrap()), Duration::from_secs(5 * 60));
-    seats.duty.github = Arc::new(READY.into());
+    seats.reads(Arc::new(READY.into()));
     assert_eq!(seats.called(), [FIRST, LEAD]);
 }

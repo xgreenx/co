@@ -8,8 +8,8 @@ use std::sync::Arc;
 use co_core::company::OWNER;
 use co_core::{
     Assigned, At, Body, Build, CODE_OWNER, Chatted, CompanyRoles, Config, ConfigError, DEVELOPER, DecisionId, Event,
-    GateName, Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Pinned, PullRequestRef, REVIEWER, Refusal,
-    Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, TaskId,
+    GateName, Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Needed, Pinned, PullRequestRef, REVIEWER,
+    Refusal, Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, TaskId,
     Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
@@ -34,6 +34,7 @@ use crate::holds::Holds;
 use crate::last_row::{Board, Open};
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
 use crate::sets::QuestionsError;
+use crate::split::{SplitAnswer, Unanswered};
 use crate::take::{Taker, Takes, Taking};
 
 /// Who merges what `[gate.merge]` leaves to the company, in one task.
@@ -122,6 +123,9 @@ pub enum CompanyError {
     /// GitHub did not tell which earlier verdicts count, and the action rests on one of them.
     #[error(transparent)]
     Carry(#[from] CarryError),
+    /// A plan's rows are split anew, and nobody said why no other split is faster.
+    #[error(transparent)]
+    Unanswered(#[from] Box<Unanswered>),
 }
 
 impl From<MissingError> for CompanyError {
@@ -393,7 +397,8 @@ impl Company<'_> {
     /// moved, so no write reverts them.
     pub fn plan(&mut self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         let store = self.store;
-        store.write(|write| self.planned(write, rewrite))
+        let planned = store.write(|write| self.planned(write, rewrite));
+        planned.map_err(|error| self.counted(error))
     }
 
     /// [`Company::plan`] inside `write`.
@@ -401,6 +406,9 @@ impl Company<'_> {
         let task = write.load(rewrite.task_id.as_str())?;
         self.member(&task, rewrite.file.writers())?;
         self.clean(rewrite.text)?;
+        if let SplitAnswer::Given(answer) = rewrite.split {
+            self.clean(answer)?;
+        }
         if let Some(refusal) = rewrite.refusal() {
             return Err(refusal.into());
         }
@@ -428,7 +436,22 @@ impl Company<'_> {
         {
             return Err(refusal.into());
         }
-        let (before, after) = write.replace(rewrite.task_id.as_str(), file, over, file.name())?;
+        let id = rewrite.task_id.as_str();
+        let split = match rewrite.file {
+            HandFile::Plan if self.config.routing.asks_split => {
+                let held = write.text(id, file)?;
+                rewrite.split_line(&task, &held, &over(&held)?).map_err(Box::new)?
+            }
+            _ => None,
+        };
+        let (before, after) = write.replace(id, file, over, file.name())?;
+        let mut owes = Vec::new();
+        if let Some(split) = split {
+            if split.answer.is_none() {
+                owes.clone_from(&split.rows);
+            }
+            self.append(write, id, split.into(), None)?;
+        }
         if rewrite.file == HandFile::Plan {
             self.print_decisions(write, rewrite.task_id.as_str())?;
         }
@@ -439,6 +462,7 @@ impl Company<'_> {
             file: rewrite.file,
             before,
             after,
+            owes,
         })
     }
 }
@@ -1079,6 +1103,33 @@ impl Company<'_> {
                 }
             };
             self.append(write, task_id, body, None)
+        })
+    }
+
+    /// Records whether an open task is still needed: `because` says why, and none that whoever leads it can't say. Its
+    /// team lead or its manager alone answers.
+    pub fn needed(&mut self, task_id: &str, because: Option<String>) -> Result<Task, CompanyError> {
+        if let Some(because) = &because {
+            self.clean(because)?;
+            if because.trim().is_empty() {
+                return Err(Refusal::new("say why it is needed, or --unsure").into());
+            }
+        }
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id)?;
+            if !task.open() {
+                return Err(Refusal::new(format!("{task_id} is closed")).into());
+            }
+            let role = self.role(&task, &self.staff()?).map(str::to_owned);
+            if !matches!(role.as_deref(), Some(MANAGER | TEAM_LEAD)) {
+                let (manager, lead) = (called(MANAGER), called(TEAM_LEAD));
+                return Err(Refusal::new(format!(
+                    "its {lead:#} or its {manager} says whether {task_id} is needed."
+                ))
+                .into());
+            }
+            self.append(write, task_id, Needed { because }.into(), None)
         })
     }
 

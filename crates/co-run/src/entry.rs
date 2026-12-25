@@ -19,6 +19,9 @@ pub struct What {
     pub owner: String,
     /// The task it is for.
     pub task: Option<TaskId>,
+    /// The row of that task it is for, where the asker named one.
+    #[serde(default)]
+    pub row: Option<String>,
     /// The repository its clone is of.
     pub repo: Option<Repo>,
     /// The clone it was asked in.

@@ -19,6 +19,7 @@ use jiff::civil::Date;
 use similar::{ChangeTag, TextDiff};
 
 use crate::company::{Company, CompanyError};
+use crate::split::SplitAnswer;
 use crate::take::{Taker, Takes};
 
 /// The rows a `plan.md` write added or changed that name one member of its task.
@@ -207,6 +208,8 @@ pub struct Rewrite<'a> {
     pub base: Option<&'a str>,
     /// The features whose sentences a `spec.md` words anew and that ask for the same as before.
     pub same: &'a [String],
+    /// Why the plan's rows are split as they are.
+    pub split: SplitAnswer<'a>,
 }
 
 impl Rewrite<'_> {
@@ -405,6 +408,8 @@ pub struct Planned {
     pub before: String,
     /// The text written.
     pub after: String,
+    /// The rows whose split the plan's next write has to answer for; none where nothing is owed.
+    pub owes: Vec<String>,
 }
 
 impl Planned {
@@ -581,24 +586,6 @@ impl Planned {
             }
         }
         said
-    }
-
-    /// What each row the write opened needs from the open rows it waits for ([`Plan::waiting_since`]), one question a
-    /// row.
-    pub fn waits(&self) -> Vec<String> {
-        if self.file != HandFile::Plan {
-            return Vec::new();
-        }
-        let waiting = Plan::from(self.after.as_str()).waiting_since(&Plan::from(self.before.as_str()));
-        let asked = waiting.iter().map(|(row, first)| {
-            format!(
-                "`{}` waits for `{}`. What does it need from it: a type, a trait, an endpoint? Make that a small first \
-                 row with the simplest working body, and start both now. If it must wait, write why.",
-                row.id(),
-                first.iter().map(String::as_str).collect::<Vec<_>>().join("`, `")
-            )
-        });
-        asked.collect()
     }
 
     /// The lines the write added or changed, trimmed.

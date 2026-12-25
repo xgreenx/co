@@ -478,7 +478,12 @@ impl Case {
 
     /// `row` of the task ended by `key` with a page it leaves.
     fn finished(&self, key: &str, row: &str) -> Ran {
-        let left = ["--result", "https://example.org/left"];
+        let left = [
+            "--result",
+            "https://example.org/left",
+            "--seen",
+            "the page there: it opens",
+        ];
         self.co(key, &[&["finish", &self.task, row][..], &left].concat(), "")
     }
 
@@ -1667,7 +1672,7 @@ fn action(args: &[&str]) -> CompanyArgs {
 /// co-fixtures' staffed task with PR 9 at [`HEAD`] changing `build/approvals.toml`, a gate path, on a fake GitHub, so
 /// the developer, a peer developer, the security auditor, the architect and the team lead are required, and a daemon
 /// that takes each notice sent to it, as test_flow.py's VerdictWithMessage runs `co verdict`.
-struct Desk {
+pub(crate) struct Desk {
     case: Case,
     /// The shipped build but for `reviews.toml`, which lists no seat whose review is typed.
     build: PathBuf,
@@ -1677,8 +1682,57 @@ struct Desk {
 }
 
 impl Desk {
-    fn new() -> Desk {
+    pub(crate) fn new() -> Desk {
         Desk::answering(None)
+    }
+
+    /// The staffed task.
+    pub(crate) fn task(&self) -> &str {
+        &self.case.task
+    }
+
+    /// The path of a file `name` that holds `text`.
+    pub(crate) fn saved(&self, name: &str, text: &str) -> String {
+        self.case.saved(name, text)
+    }
+
+    /// The staffed task's plan.
+    pub(crate) fn plan(&self) -> String {
+        let plan = self.case.folder.store().text(&self.case.task, TaskFile::Plan);
+        plan.expect("the plan")
+    }
+
+    /// What `co task show` prints of it.
+    pub(crate) fn shown(&self) -> String {
+        let shown = self.case.co("manager", &["task", "show", &self.case.task], "");
+        assert_eq!(shown.code, Some(0), "{}", shown.err);
+        shown.out
+    }
+
+    /// Writes `text` as that plan, past the command.
+    pub(crate) fn plans(&self, text: &str) {
+        fs::write(self.case.path("plan.md"), text).expect("a plan");
+    }
+
+    /// Puts `now` where the routing table says `was`.
+    pub(crate) fn routes(&self, was: &str, now: &str) {
+        let routing = self.build.join("routing.toml");
+        let table = fs::read_to_string(&routing).expect("the routing table");
+        assert!(table.contains(was), "{table}");
+        fs::remove_file(&routing).expect("the link to it");
+        fs::write(&routing, table.replacen(was, now, 1)).expect("a routing table");
+    }
+
+    /// What `co <args>` prints for the member `local_<key>`.
+    pub(crate) fn runs(&self, key: &str, args: &[&str]) -> Result<String, Refusal> {
+        let env = self.env(key);
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: co_cli::Company::new(&env, Build::at(&self.build), SystemClock),
+            out: &mut out,
+        };
+        assert_eq!(ctx.run(action(args))?, ExitCode::SUCCESS);
+        Ok(String::from_utf8(out).expect("text"))
     }
 
     /// The desk whose daemon refuses each notice with `refusal`, when one is named.
@@ -2201,7 +2255,7 @@ fn an_approve_over_a_decided_finding_reads_the_lead_s_message() {
 }
 
 /// Breaks: record a verdict where none is given; ask at another commit than the head; take a command that names a note or
-/// checks for the question.
+/// checks for the question; record an approve that leaves its question open.
 #[test]
 fn a_verdict_without_a_decision_asks_the_reviewer_and_records_none() {
     let desk = Desk::new();
@@ -2238,11 +2292,13 @@ card = "cards/developer.md:5"
             .to_string()
             .starts_with("name the decision")
     );
-    let out = desk.judge("peer", &["approve"]);
+    let refused = desk.verdict("peer", &[URL, "approve", "--sha", HEAD]);
+    let refused = refused.expect_err("a question is open").to_string();
     assert!(
-        out.contains("the verdict stands; 1 question(s) of your role have no answer."),
-        "{out}"
+        refused.contains("no verdict is recorded: 1 question(s) of your role have no answer."),
+        "{refused}"
     );
+    assert!(!desk.thread().exists(), "no verdict is recorded");
 }
 
 /// A route agreement names no PR, so it prints no thread and sends nothing. Break: print a thread for any subject,
@@ -2417,54 +2473,6 @@ fn a_verdict_at_an_earlier_commit_leaves_the_author_s_ask_open() {
     assert_eq!(settled(&desk.judge("peer", &["changes"])), [SETTLED]);
 }
 
-/// Breaks: ask with no line in the routing table; ask before the plan is saved.
-#[test]
-fn a_plan_s_save_asks_what_an_opened_row_waits_for_where_the_routing_table_says_so() {
-    let desk = Desk::new();
-    let head = "| task | owner | files it owns | after | points | state |\n|---|---|---|---|---|---|\n";
-    let core = "| A. core | dry-developer | `a.rs` | | 1 | open |\n";
-    let saves = |row: &str| {
-        let held = desk
-            .case
-            .folder
-            .store()
-            .text(&desk.case.task, TaskFile::Plan)
-            .expect("the held plan");
-        let text = format!("{head}{core}{row}");
-        let (base, body) = (desk.case.saved("base.md", &held), desk.case.saved("body.md", &text));
-        let line = [
-            "plan",
-            &desk.case.task,
-            "plan.md",
-            "--body-file",
-            &body,
-            "--base-file",
-            &base,
-        ];
-        let env = desk.env("manager");
-        let mut out = Vec::new();
-        let mut ctx = Context {
-            company: co_cli::Company::new(&env, Build::at(&desk.build), SystemClock),
-            out: &mut out,
-        };
-        let code = ctx.run(action(&line)).expect("a saved plan");
-        assert_eq!(code, ExitCode::SUCCESS);
-        let saved = desk.case.folder.store().text(&desk.case.task, TaskFile::Plan);
-        assert_eq!(saved.expect("the saved plan"), text);
-        String::from_utf8(out).expect("text")
-    };
-    assert!(!saves("| B. api | dry-developer | `b.rs` | A | 1 | open |\n").contains("waits for"));
-
-    let routing = desk.build.join("routing.toml");
-    let shipped = fs::read_to_string(&routing).expect("the shipped table");
-    fs::remove_file(&routing).expect("the link to it");
-    fs::write(&routing, shipped.replacen("ask_waits = false", "ask_waits = true", 1)).expect("a table that asks");
-    let out = saves("| C. page | dry-developer | `c.rs` | A | 1 | open |\n");
-
-    let question = "`C` waits for `A`. What does it need from it: a type, a trait, an endpoint?";
-    assert_eq!(out.matches(question).count(), 1, "{out}");
-}
-
 /// Breaks: tell the team lead alone, and the member that the row named goes on to begin it; leave the row as it is
 /// without a moment in the settings, and nobody but that member ever takes it.
 #[test]
@@ -2496,4 +2504,25 @@ fn who_a_taken_row_named_hears_who_took_it() {
     let told = format!("{}: dev-9 took row A.", desk.case.task);
     assert_eq!(desk.inbox("dev-8"), [format!("{told} It named you.")]);
     assert_eq!(desk.inbox("team-lead"), [told]);
+}
+
+/// Breaks: ask with no line in the routing table; ask of a row of 3 points; or never.
+#[test]
+fn whoever_takes_a_big_row_is_asked_whether_part_of_it_can_go_to_somebody_else() {
+    let desk = Desk::new();
+    let rows = ["Fee | 5", "Page | 5", "Docs | 3"].map(|row| {
+        let (name, points) = row.split_once(" | ").expect("a row");
+        format!("| {name}. its part | free (developer) | | {points} | open |\n")
+    });
+    let head = "| task | owner | after | points | state |\n|---|---|---|---|---|\n";
+    desk.plans(&(head.to_owned() + &rows.concat()));
+    let asked = |name: &str, row: &str| {
+        desk.case.hire(name, "developer");
+        let said = desk.runs(name, &["take", desk.task(), row]).expect("the row");
+        said.matches("This row is 5 points, more than 3 points. Can part of it go to somebody else now?")
+            .count()
+    };
+    assert_eq!(asked("dev-7", "Fee"), 0);
+    desk.routes("asks_split = false", "asks_split = true");
+    assert_eq!([asked("dev-8", "Page"), asked("dev-9", "Docs")], [1, 0]);
 }

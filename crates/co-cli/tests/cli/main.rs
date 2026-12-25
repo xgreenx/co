@@ -29,6 +29,7 @@ mod hook;
 mod hook_notes;
 mod knowledge;
 // `.github/workflows/ci.yml` runs it by this name on every pull request.
+mod labelled;
 mod layers;
 mod ledger;
 mod lines;
@@ -41,6 +42,7 @@ mod note_reader;
 mod one_order;
 mod page;
 mod parts;
+mod plan_split;
 mod pr;
 mod propose;
 mod publish;

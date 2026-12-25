@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use co_core::{
-    At, Body, Build, Config, Event, Left, Paused, PrLinked, PrRow, Presence, PushRef, Refusal, StaffRow, System, Taken,
-    TaskId, WATCHER,
+    At, Body, Build, Config, Event, Left, Paused, PrLinked, PrRow, PrSettled, PrState, Presence, PushRef, Refusal,
+    StaffRow, System, Taken, TaskId, WATCHER,
 };
 use co_fixtures::store::{Clones, git};
 use co_fixtures::tasks::{AT, pull, session, step};
@@ -125,6 +125,23 @@ impl Case {
         Case::taken(row, &["acme/company"])
     }
 
+    /// The row, whose one request merged since it was taken.
+    fn merged() -> Case {
+        let (case, url) = (Case::new(), pull("https://github.com/acme/company/pull/12"));
+        case.log(PrLinked {
+            url: url.clone(),
+            author: String::new(),
+        });
+        case.log(PrRow {
+            url: url.clone(),
+            row: "Menu".to_owned(),
+            beside: Vec::new(),
+        });
+        let state = PrState::Merged;
+        case.log(PrSettled { url, state });
+        case
+    }
+
     /// The row, taken with work in `repos`.
     fn taken(row: &str, repos: &[&str]) -> Case {
         let desk = Desk::planned(&[]);
@@ -223,6 +240,7 @@ impl Case {
         let what = What {
             owner: "dry-peer".to_owned(),
             task: Some(TASK.parse().unwrap()),
+            row: None,
             repo: None,
             clone: PathBuf::from("/work/menu"),
             folder: PathBuf::new(),
@@ -454,6 +472,8 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         beside: Vec::new(),
     });
 
+    let merged = Case::merged();
+
     let waits = Case::with(
         "| Mark | dry-team-lead | | open |\n| Menu: the page | dry-peer (took; was free (developer)) | Mark | open |",
     );
@@ -471,6 +491,7 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         ("a commit", committed),
         ("a changed file", wrote),
         ("a request", requested),
+        ("a merged request", merged),
         ("a wait", waits),
         ("a day", due),
         ("a hold", held),
@@ -481,6 +502,15 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         assert_eq!(case.told(), [], "{what}");
         assert!(case.cell().starts_with("dry-peer (took"), "{what}");
     }
+}
+
+/// Break: count a merge from before the take.
+#[test]
+fn a_row_taken_again_after_its_merge_is_asked_about() {
+    let case = Case::merged();
+    case.desk.tasks.clock().set("2026-12-17T11:00:00Z".parse().unwrap());
+    case.takes(PEER, "dry-peer", &["acme/company"]);
+    assert_eq!(case.told_at(NEXT), [(PEER.to_owned(), asks("2026-12-17T11:00:00Z"))]);
 }
 
 /// Breaks, each in turn: leave the files beside the clones out of `over`; or count them for each row.

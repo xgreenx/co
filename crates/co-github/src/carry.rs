@@ -2,6 +2,7 @@
 //! as they were; and which verdicts read the PR's own lines as they are at a commit, whatever base they were
 //! given on.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
 use std::convert::Infallible;
 use std::error::Error;
@@ -236,6 +237,8 @@ pub struct Carry<'a> {
     read: Arc<Read>,
     /// Whether each answer already read is reused whatever its age ([`Carry::hold`]).
     held: bool,
+    /// A read that failed before then is asked again.
+    begun: Duration,
 }
 
 /// Each answer by what was asked, with when it was read.
@@ -338,16 +341,31 @@ impl KeptCarry {
         }
     }
 
-    /// `ask`'s answer from a carry that knows what the ones before it read.
-    pub fn lend<T>(&self, ask: impl FnOnce(&mut Carry<'_>) -> T) -> T {
-        ask(&mut Carry {
+    /// A carry for one pass, which knows what the ones before it read and asks again for what failed before it began:
+    /// what a pass leaves untold for a failed read has no later question that would tell it.
+    pub fn carry(&self) -> Carry<'_> {
+        Carry {
+            begun: (self.clock)(),
+            ..self.lent()
+        }
+    }
+
+    /// A carry that knows what the ones before it read, a failure too.
+    fn lent(&self) -> Carry<'_> {
+        Carry {
             github: &*self.github,
             clock: Box::new(|| (self.clock)()),
             known: self.known.clone(),
             expected: Vec::new(),
             read: self.read.clone(),
             held: false,
-        })
+            begun: Duration::ZERO,
+        }
+    }
+
+    /// `ask`'s answer from a carry that knows what the ones before it read.
+    pub fn lend<T>(&self, ask: impl FnOnce(&mut Carry<'_>) -> T) -> T {
+        ask(&mut self.lent())
     }
 
     /// Takes in what an event of `repo` tells: what it moved is read again at the next ask, and what it did not stands
@@ -388,6 +406,7 @@ impl<'a> Carry<'a> {
             expected: Vec::new(),
             read: Arc::default(),
             held: false,
+            begun: Duration::ZERO,
         }
     }
 
@@ -456,6 +475,7 @@ impl<'a> Carry<'a> {
             let key = (pr.clone(), sha.clone());
             if let Some((at, heads)) = carry.read.heads.enter().get(&key)
                 && carry.fresh(*at, now)
+                && (carry.held || !carry.read.announced.enter().moved(pr, *at))
             {
                 return Ok(heads.clone());
             }
@@ -483,12 +503,21 @@ impl<'a> Carry<'a> {
         answer
     }
 
-    /// The failure already read for `pr` at `sha`, reused as an answer is.
+    /// The failure already read for `pr` at `sha`, reused as an answer is; one from before this carry began goes.
     fn unfailed(&self, pr: &PullRequestRef, sha: &Sha) -> Result<(), CarryError> {
-        match self.read.failed.enter().get(&(pr.clone(), sha.clone())) {
-            Some((at, error)) if self.fresh(*at, (self.clock)()) => Err(error.clone()),
-            _ => Ok(()),
+        let mut failed = self.read.failed.enter();
+        let Entry::Occupied(kept) = failed.entry((pr.clone(), sha.clone())) else {
+            return Ok(());
+        };
+        let at = kept.get().0;
+        if at < self.begun {
+            kept.remove();
+            return Ok(());
         }
+        if self.fresh(at, (self.clock)()) {
+            return Err(kept.get().1.clone());
+        }
+        Ok(())
     }
 
     /// Keeps `error` as the PR's at `sha`, timed after the read, which may have waited out its deadline.
@@ -792,6 +821,9 @@ impl<'a> Carry<'a> {
     /// The base of `pr` in `bases` that stands at `now`: past [`FRESH`] only one that the events bear out.
     fn known_base<'b>(&self, bases: &'b Bases, pr: &PullRequestRef, now: Duration) -> Option<&'b KnownBase> {
         let (asked, base) = bases.get(pr)?;
+        if base.is_err() && *asked < self.begun {
+            return None;
+        }
         if self.held {
             return Some(base);
         }
