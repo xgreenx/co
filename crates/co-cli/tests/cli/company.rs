@@ -663,7 +663,7 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     case.hire("dev-9", "developer");
     case.plan(
         "| task | owner | after | state |\n|---|---|---|---|\n| A. the docs | dev-9 | | open |\n| B. the page | \
-         dry-peer | A | waiting |\n",
+         dry-peer | A | open |\n",
     );
     post.mail("dev-9");
     let task = &case.task;
@@ -690,6 +690,25 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     assert!(!again.out.contains("Did you learn"), "{}", again.out);
     let dropped = case.co("dev-9", &["finish", task, "B", "--drop"], "");
     assert_eq!(dropped.code, Some(2), "a row is given up for a reason: {}", dropped.err);
+}
+
+/// Break: write the plan before the rows it adds are read, and a typed `waiting` stands where `co` alone says it.
+#[test]
+fn a_plan_that_types_a_row_s_state_is_refused_with_the_line_as_it_should_read() {
+    let case = Case::new();
+    let _post = case.daemon();
+    let header = "| task | owner | after | state |\n|---|---|---|---|\n";
+    case.plan(&format!("{header}| A. the docs | dev-9 | | open |\n"));
+    let typed = format!("{header}| A. the docs | dev-9 | | open |\n| B. the page | dev-9 | A | waiting |\n");
+
+    let ran = case.plan_as("manager", &typed);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(
+        ran.err.contains("B: `waiting` is `co`'s to say") && ran.err.contains("\n  | B. the page | dev-9 | A | open |"),
+        "{}",
+        ran.err
+    );
+    assert!(!case.file("plan.md").contains("B. the page"));
 }
 
 /// Break: name the next piece at a finish alone, and a member that let its row go rests with nothing.
@@ -1109,6 +1128,23 @@ fn a_ledger_that_does_not_read_marks_no_offer_and_still_offers_the_row() {
     let row = "| C. ring | free (developer) | `build/co/cli.py`, P-0001 |";
     case.plan(&format!("{OWNED}{row}\n"));
     assert_eq!(offers.next(), [("dev-ring".to_owned(), case.offer("", "C", row))]);
+}
+
+/// Break: leave the orbit out of the offer, and a member offered two rows cannot tell which is wanted sooner.
+#[test]
+fn an_offer_names_the_orbit_its_row_was_placed_on() {
+    let case = Case::new();
+    case.daemon();
+    case.hire("dev-ring", "developer");
+    let mut offers = case.offers();
+    let row = "| C. ring | free (developer) | `build/co/cli.py` |";
+    case.plan(&format!("{OWNED}{row}\n"));
+    let moved = case.co("manager", &["task", "move", &format!("{}/C", case.task), "later"], "");
+    assert_eq!(moved.code, Some(0), "{}", moved.err);
+    let offer = case
+        .offer("", "C", row)
+        .replace("developer: run", "developer, wanted later: run");
+    assert_eq!(offers.next(), [("dev-ring".to_owned(), offer)]);
 }
 
 /// test_an_offer_skips_a_member_a_person_stopped. Break: drop the stop from the filter, and dev-a gets row C while a

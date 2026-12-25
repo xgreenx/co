@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use co_core::{Build, CompanySession, DecisionId, Presence, Refusal};
+use co_core::{Build, CompanySession, DecisionId, Orbit, Presence, Refusal};
 use co_ledger::LogError;
 use co_ledger::decisions::Ledger;
 use co_messages::messages::record::Wake;
@@ -45,6 +45,8 @@ pub struct Offered<'a> {
     pub task: &'a str,
     /// The row, and who takes it.
     pub freed: &'a Freed,
+    /// The orbit the row was placed on; none where nobody placed it.
+    pub orbit: Option<Orbit>,
     /// The `co` a take line names.
     pub co: &'a Path,
 }
@@ -56,9 +58,10 @@ impl fmt::Display for Offered<'_> {
             let asks: Vec<String> = self.freed.asks.iter().map(ToString::to_string).collect();
             write!(f, "{RECENT_ASK} ({}): ", asks.join(", "))?;
         }
+        let orbit = self.orbit.map(|orbit| format!(", wanted {orbit}")).unwrap_or_default();
         write!(
             f,
-            "{task} row {} is free for a {}: run `{} take {task} {}`.\n{}",
+            "{task} row {} is free for a {}{orbit}: run `{} take {task} {}`.\n{}",
             row.id(),
             called(&self.freed.free_for),
             self.co.display(),
@@ -172,6 +175,7 @@ impl LiveOffers {
         let text = Offered {
             task: &one.task.id,
             freed,
+            orbit: one.task.row_place(one.row).map(|place| place.orbit),
             co: &self.co,
         }
         .to_string();

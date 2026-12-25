@@ -163,6 +163,21 @@ fn the_rows_the_owner_asked_for_lately_come_first_then_the_company_s_order() -> 
     Ok(())
 }
 
+/// Break: leave the rows of a task as the plan has them.
+#[test]
+fn a_row_moved_to_an_orbit_is_listed_by_it() -> Outcome {
+    let desk = desk()?;
+    let rows = ["Last. one", "Plain. two", "First. three"].map(|label| (label, "developer", "any", "open"));
+    desk.frees(&desk.task, &rows)?;
+    for (row, to) in [("Last", Orbit::Later), ("First", Orbit::Now)] {
+        desk.co("manager").place_row(&desk.task, row, to)?;
+    }
+    let list = desk.free_to("dev-a", &[])?;
+    let at = ["First`", "Plain`", "Last`"].map(|row| list.find(row));
+    assert!(at.iter().all(Option::is_some) && at.is_sorted(), "{list}");
+    Ok(())
+}
+
 /// A free row that a request is open for, which nobody holds, is ready: it is offered and taken, and its taker goes on
 /// in the request. Break: count the requests of a row nobody holds, and the row is in review with nobody on it.
 #[test]

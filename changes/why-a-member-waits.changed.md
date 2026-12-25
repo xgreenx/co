@@ -1,0 +1,1 @@
+- **The page can tell why a member stands still:** `page.members` says of each one that does no work whether it waits, and for which run, review, answer or merge, since when and whose move it is; or why it cannot work: off, at its plan's limit, at a question in its window, or down. One that nothing holds is free.

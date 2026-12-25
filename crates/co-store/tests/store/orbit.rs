@@ -3,7 +3,8 @@
 use std::error::Error;
 
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
-use co_core::{Body, Created, Event, Moved, Orbit, StepTaken};
+use co_core::{Body, Created, Event, Moved, Orbit, RowMoved, StepTaken};
+use co_store::Plan;
 use co_store::task::{Place, Task};
 
 /// A task of no repository whose log holds its creation at 10:00 and then `bodies`, each at its time of the same day.
@@ -101,5 +102,46 @@ fn a_task_on_the_company_s_own_tools_begins_on_the_second_orbit() -> Result<(), 
     tasks.sort_by(Task::by_orbit);
     let ids: Vec<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
     assert_eq!(ids, ["T-0004", "T-0003", "T-0002", "T-0001"]);
+    Ok(())
+}
+
+/// Rows go by orbit, on each the longest placed first. One that nobody placed stands behind those placed on the first
+/// orbit, one whose move was taken back too, and those that tie keep the plan's order. A closed row has no place.
+/// Breaks: drop the place from the key; let a row without a place come first; keep the place of a move taken back.
+#[test]
+fn the_rows_of_a_task_go_by_the_orbit_each_was_placed_on() -> Result<(), Box<dyn Error>> {
+    let row = |row: &str, to| {
+        Body::from(RowMoved {
+            row: row.into(),
+            to,
+            word: None,
+        })
+    };
+    let task = task(
+        "T-0001",
+        &[
+            ("10:01:00", row("Later", Some(Orbit::Later))),
+            ("10:02:00", row("Second", Some(Orbit::Now))),
+            ("10:03:00", row("First", Some(Orbit::Next))),
+            ("10:04:00", row("Back", Some(Orbit::Now))),
+            ("10:05:00", row("Back", None)),
+            ("10:06:00", row("First", Some(Orbit::Now))),
+            ("10:07:00", row("Done", Some(Orbit::Now))),
+            ("10:08:00", row("Next", Some(Orbit::Next))),
+        ],
+    )?;
+    let names = ["Later", "Plain", "Back", "Next", "First", "Second", "Done"];
+    let states = names.map(|name| if name == "Done" { "done" } else { "open" });
+    let lines = names
+        .iter()
+        .zip(states)
+        .map(|(name, state)| format!("| {name}. do it | dev-1 | {state} |\n"));
+    let text = format!("| task | owner | state |\n|---|---|---|\n{}", lines.collect::<String>());
+    let mut rows = Plan::from(text.as_str()).rows();
+    assert_eq!(rows.iter().filter_map(|row| task.row_place(row)).count(), 4);
+    rows.retain(|row| row.unfinished());
+    rows.sort_by(|one, other| task.by_row_orbit(one, other));
+    let ids: Vec<&str> = rows.iter().map(|row| row.id()).collect();
+    assert_eq!(ids, ["Second", "First", "Plain", "Back", "Next", "Later"]);
     Ok(())
 }

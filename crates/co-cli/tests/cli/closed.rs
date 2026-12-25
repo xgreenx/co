@@ -3,11 +3,19 @@
 
 use std::error::Error;
 use std::fs::{self, Permissions};
-use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 use std::panic::{self, AssertUnwindSafe};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::process::Command;
 use std::time::{Duration, Instant};
 
+use co_cli::cmd::daemon::closedplaces::ClosedPlaces;
+use co_cli::cmd::hook::closed::{Closed, Places};
+use co_core::Home;
+use co_core::daemon::StoreId;
+use co_watch::duty::Duty as _;
+use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -54,6 +62,16 @@ impl Desk {
 
     fn switch(&self, shell: &str) -> Outcome {
         Ok(fs::write(self.main.path().join("build/shell.toml"), shell)?)
+    }
+
+    /// Puts the daemon's list there, made by a walk that begins at `began`, and says in which folder.
+    fn listed(&self, began: Timestamp) -> Result<PathBuf, Box<dyn Error>> {
+        let home = self.home.path();
+        let state = Home::at(home).state_dir(&StoreId::of(self.tasks.path())?);
+        fs::create_dir_all(&state)?;
+        let closed = Closed::of(self.main.path(), home)?.listed_in(Some(state.clone()));
+        closed.places(began)?.save(&state)?;
+        Ok(state)
     }
 
     /// What the hook answers to the Bash call of `line` in the checkout; none when it says nothing.
@@ -119,6 +137,32 @@ fn a_closed_path_is_refused_where_the_approvals_do_not_read() -> Outcome {
     Ok(())
 }
 
+/// Breaks: fill the whole line with a value, not what stands behind it alone; or look for values in a heredoc's text; or
+/// leave the bound on the text out.
+#[test]
+fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let made_up = |many: usize| (0..many).map(|at| format!("D=/x{at} ")).collect::<String>();
+    for line in [
+        format!("a=(x {}); D=~; echo ' D=/y'; cat $D/.vault/a", made_up(100)),
+        format!("a=(x {}); D=~; a=(x D=/y); cat $D/.vault/a", made_up(2)),
+        format!("D=~; echo ' D=/y'; echo {}; cat $D/.vault/a", "$D ".repeat(200_000)),
+    ] {
+        assert!(desk.refuses(&line)?, "{line:.60}");
+    }
+    let marks = (0..400).map(|at| format!("<i x=\"{at}\">\n")).collect::<String>();
+    let calls = (0..70).map(|at| format!("N={at}; echo $N\n")).collect::<String>();
+    for line in [
+        "D=~/work; grep -rn key $D; D=~; ls $D".to_owned(),
+        "D=~/work; cp -R $D /tmp/there; D=~; cd $D".to_owned(),
+        format!("cat > /tmp/page.html <<'E'\n{marks}${{x}}\nE\nls /tmp"),
+        calls,
+    ] {
+        assert!(!desk.refuses(&line)?, "{line:.60}");
+    }
+    Ok(())
+}
+
 /// Breaks: take one way of naming a path out of `Look`, or keep a heredoc's operator in the line that is read again.
 #[test]
 fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
@@ -130,6 +174,17 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
     for line in [
         whole.as_str(),
         "cat ~/.vault/a",
+        "a=(~); cat $a/.vault/a",
+        "a=( x ~ ); cat $a/.vault/a",
+        "a=(\n  x\n  ~\n)\ncat $a/.vault/a",
+        "a=(x \"y;z\" ~); cat $a/.vault/a",
+        "D=~; a=(D=/tmp); cat $D/.vault/a",
+        "D=~; a=(x D=/tmp); cat $D/.vault/a",
+        "D=~; echo ' D=/tmp'; cat $D/.vault/a",
+        "D=/tmp; echo ' D=/var'; D=~; echo ' D=/tmp'; cat $D/.vault/a",
+        "D=~; echo ' D=/tmp D=/var'; cat \"${D}/.vault/a\"",
+        "echo 'let x=('; D=~; cat $D/.vault/a; echo ')'",
+        "echo 'let x=('\nD=~\ncat $D/.vault/a\ncase $1 in\na) echo;;\nesac",
         "ls ~/.vault",
         "echo ${HOME}; cat ~/.vault/a",
         "H=a; echo $H:b; cat ~/.vault/a",
@@ -162,6 +217,9 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "bash -c 'echo \"$(cat ~/.vault/a)\"'",
         "timeout 5 bash -c 'cat ~/.vault/a'",
         "ls | xargs -I{} sh -c 'cat ~/.vault/{}'",
+        "echo a | xargs grep -r key ~",
+        "ls | xargs -n 1 grep -r key docs /open",
+        "ls ~/notes | xargs cp -R ~ /tmp/there",
         "timeout 5 python3 -c \"open('~/.vault/a')\"",
         "ssh host 'echo \"$(cat ~/.vault/a)\"'",
         "git commit -m \"see `cat ~/.vault/a`\"",
@@ -257,6 +315,10 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "rg --hidden key ~",
         "rg -uu key ~",
         "find ~ -type f -exec cat {} +",
+        "find /open -type d -exec du -sh {} + -exec cat {}/a \\;",
+        "find /open -type d -exec ls {} + | xargs cat",
+        "find /open -type f -exec ls {} \\; -exec sh -c 'cat {}' \\;",
+        "find /open -type f -ok ls {} ';' -execdir cat {} \\;",
         "cd /open; find . -not -path '*/notes/*' -exec cat {} +",
         "cd /open; find . -path '*/notes/*'",
         "python3 -c \"import glob; glob.glob('/open/*/a')\"",
@@ -301,7 +363,7 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "find ~ -name .vault -prune -o -not -name '*.png' -exec cat {} +",
         "grep -r key /{notes,open}",
         "cat $(ls -t /open/*/* | head -1)",
-        "cat \"$(echo /open/*/a)\"",
+        "cat \"$(echo /open/*)\"",
         "for a in $(ls /open/*/*); do cat $a; done",
         // The program matches each of these against something else than the closed path.
         "cd /; zip -r a.zip open -x safe",
@@ -473,7 +535,10 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "rg --hidden -g '!.vault' -g '!.keyrc' key ~",
         "rg key ~",
         "cd /open && ls | rg key",
+        "cd ~ && ls notes | xargs grep -r key",
+        "ls ~/notes | xargs -I{} cp -R {} ~",
         "find ~ -name notes.md",
+        "find /open -type d -name target -prune -exec du -sm {} + | sort -rn | head",
         "find ~ \\( -name .vault -o -name .keyrc \\) -prune -o -exec cat {} +",
         "find ~ -path '*/.vault' -prune -o -not -name .keyrc -exec cat {} +",
         "find /open -not -path '*/safe/*' -exec cat {} +",
@@ -559,6 +624,49 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
     Ok(())
 }
 
+/// Break: judge a command inside a line from the folder the line started in, whatever `cd` it begins with.
+#[test]
+fn a_command_inside_a_line_runs_where_the_line_has_gone() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let home = desk.home.path();
+    fs::create_dir_all(home.join("notes/more"))?;
+    symlink(home, home.join("notes/up"))?;
+    let refused = |line: &str| -> Result<bool, Box<dyn Error>> {
+        let answer = desk.answer_in(home, line)?;
+        Ok(answer.is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
+    };
+    assert!(refused("a=$(cat .vault/a)")?);
+    for line in [
+        "cd ~/notes && a=$(cat .vault/a)",
+        "cd ~/notes; echo \"$(grep -r key . | head -1)\"",
+    ] {
+        assert!(!refused(line)?, "refused: {line}");
+    }
+    for line in [
+        "cd ~/none; a=$(cat .vault/a)",
+        "cd ~/notes; cd ..; a=$(cat .vault/a)",
+        "cd notes; a=$(cat .vault/a)",
+        "tool; cd ~/notes; a=$(cat .vault/a)",
+        "cd ~/notes <<E\n$(cat .vault/a)\nE",
+        "cd ~/notes; builtin cd ..; a=$(cat .vault/a)",
+        "cd ~/notes; chdir ..; a=$(cat .vault/a)",
+        "cd ~/notes; - cd ..; a=$(cat .vault/a)",
+        "cd ~/notes; f() { cd ..; }; f; a=$(cat .vault/a)",
+        "cd ~/notes; a=$(cd ..; cat .vault/a)",
+        "cd ~/notes || a=$(cat .vault/a)",
+        "cd ~/notes; ~; a=$(cat .vault/a)",
+        "cd ~/notes; ..; a=$(cat .vault/a)",
+        "cd ~/notes; b=~; $b; a=$(cat .vault/a)",
+        "cd ~/notes/up; a=$(cat .vault/a)",
+        "a=$(cat .vault/a); cd ~/notes",
+        "cd ~/notes && a=$(cat ../.vault/a)",
+        "cd ~ && a=$(cat .vault/a)",
+    ] {
+        assert!(refused(line)?, "runs: {line}");
+    }
+    Ok(())
+}
+
 /// Breaks: read the commands inside a line however deep they stand, or none below a depth; fill in a value however long
 /// it is; keep each folder a line goes into; or judge a path, or a list in braces, of any length; or copy a
 /// command's words for each of them.
@@ -587,6 +695,21 @@ fn a_long_line_is_judged_in_time() -> Outcome {
     // A slow machine needs some seconds; each break needs far more.
     let took = started.elapsed();
     assert!(took < Duration::from_secs(20), "{took:?}");
+    Ok(())
+}
+
+/// Break: take the star of a search's own filter for the shell's, which stands for no dot in front.
+#[test]
+fn a_search_s_own_star_takes_a_hidden_file_too() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/.keyrc)"]}}"#)?;
+    for line in [
+        "find ~ -name '*.keyrc' -exec cat {} +",
+        "grep -r --include='*.keyrc' key ~",
+        "rg --hidden -g '*.keyrc' key ~",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    assert!(!desk.refuses("grep -r --include='*.md' key ~")?);
     Ok(())
 }
 
@@ -892,6 +1015,21 @@ fn the_member_reads_the_path_its_rule_and_what_to_do_instead() -> Outcome {
     Ok(())
 }
 
+/// Break: say only what a search of any folder is told, and the member has to guess the name.
+#[test]
+fn a_line_with_several_searches_is_told_what_leaves_the_path_out_of_each() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let line = "grep -r key /open; find /open -type f -exec cat {} +";
+    let answer = desk.answer(line)?.ok_or("runs")?;
+    let why = answer.permission_decision_reason.ok_or("no reason")?;
+    let told =
+        "leave it out of each search of the line: `-not -path '*/safe/*'` in `find`, `--exclude-dir=safe` in `grep`. ";
+    assert!(why.contains(told), "{why}");
+    let line = "grep -r --exclude-dir=safe key /open; find /open -not -path '*/safe/*' -type f -exec cat {} +";
+    assert!(!desk.refuses(line)?);
+    Ok(())
+}
+
 /// Break: name one closed path alone, or show a line that would be refused again.
 #[test]
 fn a_refused_search_is_shown_with_the_closed_path_left_out() -> Outcome {
@@ -937,7 +1075,7 @@ fn a_refused_search_is_shown_with_the_closed_path_left_out() -> Outcome {
 fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for() -> Outcome {
     let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/team/vault/**)","Read(~/team/deep/a/b/**)"]}}"#)?;
     let team = desk.home.path().join("team");
-    for folder in ["vault/shut", "deep/a/b", "notes"] {
+    for folder in ["vault/shut", "deep/a/b/one/two", "notes"] {
         fs::create_dir_all(team.join(folder))?;
     }
     fs::write(team.join("vault/app"), "made up")?;
@@ -950,6 +1088,8 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
         "cat ~/team/*/app",
         "cat ~/t*/vault/app",
         "cat $(readlink -f ~/team/*/app)",
+        "cat $(ls -d ~/team/*/app)",
+        "cat $(cd ~/team; ls -d */none)",
         "find ~ -name app | xargs cat",
         "find ~/team -type f -path '*/vault/*p' | xargs cat",
         "cat $(find ~/team -path '*app')",
@@ -966,6 +1106,14 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
         "ls ~/team/*/. | xargs cat",
         "cat ~/team/*/no*",
         "cat ~/team/**/none",
+        "cat ~/team/*/*/none",
+        "cat ~/team/deep/a/*/*/two",
+        "cat ~/team/*/a/*/*/two",
+        "cat ~/team/deep/a/*/*/t*",
+        "cat ~/team/deep/a/*/*/no*",
+        "cat ~/team/*/none; sh <<'E'\ncat \"$HOME/team/\"*/none\nE",
+        "a=$(ls ~/team/*/app); cat $a",
+        "D=none; D=$(echo app); cat ~/team/*/$D",
         "cat ~/team/*/{none,nil}",
         "cat ~/team/*/../vault/none",
         "D=none; cat ~/team/*/$D",
@@ -980,6 +1128,12 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
         "cat ~/team/*/none",
         "cat ${HOME}/team/v*/none",
         "cat ~/team/*/none/at/all",
+        "cat ~/team/*/none/a*",
+        "a=$(ls ~/team/*/none | head -1); cat $a",
+        "cat ~/team/deep/a/*/*/none",
+        "cat ~/team/deep/a/*/*/*/none",
+        "cat ~/team/*/none; tool <<'E'\na\nE",
+        "for a in $(ls -d ~/team/*/none | head -3); do cat $a; done",
         "find ~ -name none | xargs cat",
         "find ~ -name app",
         "find ~ -type l | xargs readlink",
@@ -1005,6 +1159,560 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
     for (line, refuses) in runs.iter().zip(runs_all?) {
         assert!(!refuses, "refused: {line}");
     }
+    Ok(())
+}
+
+/// Breaks: leave the rules with a star in their middle out of the searches, or out of the paths that a wildcard of the
+/// line fills in; or let a `**` of the line stand for one folder, or for a hidden one; or take a pattern in quotes for a
+/// path, or what stands nowhere for filled in; or refuse each search below a folder whose `**` may hold a closed name.
+#[test]
+fn a_rule_with_a_star_holds_for_searches_and_copies_too() -> Outcome {
+    let desk = Desk::open(
+        r#"{"permissions":{"deny":["Read(~/work/**/.seal)","Read(~/.press/*.json)","Read(~/work/lab/**/*.wax)","Read(~/.store/*/one.json)","Read(~/work/**/.hid/key)"]}}"#,
+    )?;
+    let home = desk.home.path();
+    for folder in ["work/closed/src", "work/open/src", "work/lab/a", "work/lab/b", ".press"] {
+        fs::create_dir_all(home.join(folder))?;
+    }
+    for file in [
+        "work/closed/.seal",
+        "work/open/src/a.rs",
+        "work/lab/a/red.wax",
+        "work/lab/b/a.rs",
+        ".press/one.json",
+    ] {
+        fs::write(home.join(file), "made up")?;
+    }
+    for line in [
+        "grep -r key ~/work",
+        "grep -r key ~/work/closed",
+        "grep -rn key ~/work/*",
+        "cd ~/work/closed && grep -r key .",
+        "rg --hidden key ~/work/closed",
+        "cp -R ~/work/closed /tmp/there",
+        "tar czf /tmp/a.tgz -C ~/work closed",
+        "find ~/work/closed -type f -exec cat {} +",
+        "cat ~/work/closed/.s*",
+        "cat ~/work/*/.seal",
+        "grep -r key ~/.press",
+        "grep -r key --include='*.json' ~/.press",
+        "cp -R ~/.press /tmp/there",
+        "cat ~/.press/*",
+        "cat ~/.press/on?.json",
+        "grep -r key ~/work/lab/a",
+        "cat ~/work/lab/a/*",
+        "cd ~/work/closed && cat .*",
+        "cat ~/.store/**/one.json",
+        "cat ~/.st*/**/one.json",
+        "cat ~/.store/a/**/one.json",
+        "cat ~/.store/**/*.json",
+        "cat ~/work/**/.seal",
+        "cat ~/work/**/.s*",
+        "cat ~/work/lab/**/red.wax",
+        "cat ~/work/**/*",
+        "cat ~/work/**/.hid/key",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "grep -r key ~/work/open",
+        "grep -rn key ~/work/closed/src",
+        "grep -r --exclude=.seal key ~/work/closed",
+        "grep -r --include='*.rs' key ~/work",
+        "rg key ~/work/closed",
+        "cp -R ~/work/open /tmp/there",
+        "cat ~/work/open/src/*",
+        "cat ~/work/closed/*",
+        "grep -r key ~/work/lab/b",
+        "cat ~/work/lab/b/*",
+        "grep -r key --include='*.txt' ~/.press",
+        "ls ~/.press/*",
+        "cd ~/work/closed; sed 's/.*//' src/a.rs",
+        "cd ~/work/closed; grep -vE '.*' src/a.rs",
+        "cat ~/work/closed/.s*/a",
+        "cat ~/.store/**/two.json",
+        "cat ~/work/**/key",
+        "cat ~/work/**/*.rs",
+        "cat ~/work/lab/**/*.rs",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    let line = "grep -r key ~/work/closed";
+    let why = desk.answer(line)?.and_then(|answer| answer.permission_decision_reason);
+    let mended = "grep --exclude=.seal -r key ~/work/closed";
+    assert!(why.as_ref().is_some_and(|why| why.contains(mended)), "{why:?}");
+    Ok(())
+}
+
+/// Breaks: look only at the rules written whole where `find` hands folders on, or at the star's own letters for a file's
+/// name; or refuse a search of a folder that holds nothing closed.
+#[test]
+fn a_rule_with_a_star_holds_for_what_find_hands_on_too() -> Outcome {
+    let desk = Desk::open(
+        r#"{"permissions":{"deny":["Read(~/work/*/box/**)","Read(~/work/**/seal)","Read(~/work/shut/o*.json)"]}}"#,
+    )?;
+    let work = desk.home.path().join("work");
+    for folder in ["shut/box", "open/src"] {
+        fs::create_dir_all(work.join(folder))?;
+    }
+    for file in ["shut/box/a.js", "shut/seal", "shut/one.json", "open/src/a.rs"] {
+        fs::write(work.join(file), "made up")?;
+    }
+    for line in [
+        "find ~/work -type d | xargs grep -r key",
+        "find ~/work -name shut | xargs grep -r key",
+        "find ~/work -maxdepth 1 -type d | xargs -I{} cp -R {} /tmp/there",
+        "find ~/work -type d -name box | xargs -I{} tar czf /tmp/a.tgz {}",
+        "find ~/work -name a.js | xargs cat",
+        "find ~/work -name one.json | xargs cat",
+        "grep -r key ~/work/shut",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "find ~/work/open -type d | xargs grep -r key",
+        "find ~/work -name open | xargs grep -r key",
+        "find ~/work -name a.rs | xargs cat",
+        "grep -r key ~/work/open",
+        "cp -R ~/work/open /tmp/there",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    Ok(())
+}
+
+/// Breaks: look for what a `**` leads to in one folder alone; leave the names with a dot in front out of a rule's star; or
+/// take a rule's star for the name of a folder where the line has a star too.
+#[test]
+fn what_a_rule_with_a_star_closes_is_found_at_any_depth() -> Outcome {
+    let desk = Desk::open(
+        r#"{"permissions":{"deny":["Read(~/work/*/box/**)","Read(~/deep/**/seal)","Read(~/lab/*/keys/*.json)"]}}"#,
+    )?;
+    for file in [
+        "work/.hid/box/.a",
+        "work/open/a.rs",
+        "deep/a/b/c/seal",
+        "deep/x/a.rs",
+        "lab/one/keys/a.json",
+    ] {
+        let file = desk.home.path().join(file);
+        fs::create_dir_all(file.parent().expect("a folder"))?;
+        fs::write(file, "made up")?;
+    }
+    for line in [
+        "find ~/work -type d | xargs grep -r key",
+        "find ~/work -type d | xargs grep -r --include=.a key",
+        "find ~/work -name .hid | xargs grep -r key",
+        "find ~/work -name .a | xargs cat",
+        "find ~/deep -name b | xargs grep -r key",
+        "find ~/deep -maxdepth 1 -type d | xargs -I{} cp -R {} /tmp/there",
+        "grep -r key ~/deep/a",
+        "grep -r key ~/deep/*/b",
+        "cp -R ~/deep/*/b /tmp/there",
+        "cd ~/deep && grep -r key */b",
+        "grep -r key ~/lab/*/keys",
+        "cp -R ~/lab/*/keys /tmp/there",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "grep -r key ~/work/open",
+        "grep -r key ~/deep/x",
+        "grep -r key ~/deep/x*/src",
+        "cp -R ~/lab/t*/keys /tmp/there",
+        "grep -r --exclude=seal key ~/deep/a",
+        "find ~/deep/x -type d | xargs grep -r key",
+        "find ~/deep -name x | xargs grep -r key",
+        "find ~/deep -name '*.rs' | xargs grep -n key",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    Ok(())
+}
+
+/// Breaks: take a disk that has too many names to say for one that holds nothing closed; or refuse what goes into no
+/// folder, or leaves the closed name out.
+#[test]
+fn where_the_disk_has_too_many_names_a_closed_folder_may_lie_at_any_depth() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)","Read(~/work/**/seal)"]}}"#)?;
+    let many = desk.home.path().join("work/a/many");
+    fs::create_dir_all(&many)?;
+    for name in 0..=40_000 {
+        fs::write(many.join(name.to_string()), "")?;
+    }
+    for line in [
+        "find ~/work -type d | xargs grep -r key",
+        "find ~/work -maxdepth 2 -type d | xargs -I{} cp -R {} /tmp/there",
+        "find ~/work/* -type d | xargs grep -r key",
+        "find ~ -name .box | xargs grep -r key",
+        "find ~/work -name b | xargs grep -r key",
+        "find ~/work -type d -not -path '*/.box/*' | xargs grep -r key",
+        "find ~/work -type d | xargs grep -r --exclude-dir=.box --exclude=seal key",
+        "grep -r key ~/work/a",
+        "grep -r --exclude=seal key ~/work/a",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "find ~/work -type f -name '*.rs' | xargs grep -n key",
+        "find ~/work -name '*.rs' | xargs grep -n key",
+        "find ~/work -type f -name '*.rs' | xargs grep -rn key",
+        "find ~/work -type d | xargs ls -d",
+        "find ~/work -type d -not -path '*/.box*' | xargs grep -r --exclude-dir=.box --exclude=seal key",
+        "grep -r --exclude-dir=.box --exclude=seal key ~/work/a",
+        "find ~/other -type d | xargs grep -r key",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    Ok(())
+}
+
+/// Breaks: leave the list out of `deep`; take a list for one that knows a folder made after its walk; or keep a place on
+/// it that is gone.
+#[test]
+fn the_daemon_s_list_says_what_lies_deeper_than_a_line_looks() -> Outcome {
+    let settings = |name: &str| format!(r#"{{"permissions":{{"deny":["Read(~/work/**/{name}/**)"]}}}}"#);
+    let desk = Desk::open(&settings(".box"))?;
+    let home = desk.home.path();
+    let (many, place) = (home.join("work/a/many"), home.join("work/a/1/2/3/4/.box"));
+    fs::create_dir_all(&many)?;
+    fs::create_dir_all(&place)?;
+    for name in 0..=40_000 {
+        fs::write(many.join(name.to_string()), "")?;
+    }
+    let listed = |began: Timestamp| desk.listed(began);
+    let search = "grep -r key ~/work/a";
+
+    let now = Timestamp::now();
+    let state = listed(now)?;
+    assert!(Places::read(&state, now + SignedDuration::from_hours(3)).is_none());
+    for line in [search, "mv ~/work/a /tmp/there", "mv ~/work /tmp/there"] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    assert!(!desk.refuses("grep -r --exclude-dir=.box key ~/work/a")?);
+    fs::remove_dir(&place)?;
+    for line in [search, "find ~/work/a -name b | xargs grep -r key"] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+
+    // A walk that began before the folder was made knows nothing of it.
+    listed(now - SignedDuration::from_mins(30))?;
+    assert!(desk.refuses(search)?);
+
+    let list = listed(now)?.join("closed-places.json");
+    let read = fs::read_to_string(&list)?;
+    let unread = format!(r#""unread":["{}"]"#, home.join("work/a/1/2").display());
+    let left_out = read.replace(r#""unread":[]"#, &unread);
+    assert_ne!(left_out, read);
+    fs::write(&list, left_out)?;
+    assert!(desk.refuses(search)?, "a folder below failed to read");
+
+    fs::write(&list, read)?;
+    assert!(!desk.refuses(search)?);
+    fs::write(desk.main.path().join(".claude/settings.json"), settings(".pail"))?;
+    assert!(desk.refuses(search)?);
+    Ok(())
+}
+
+/// Breaks: count the names of all folders of a line for each; or let a line go on past what it may read.
+#[test]
+fn a_line_looks_at_each_of_its_folders_beside_the_list() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
+    let work = desk.home.path().join("work");
+    fs::create_dir_all(work.join("b"))?;
+    // Each holds more than the part of the 40,000 names that the line reads there.
+    let mut left = 40_000;
+    for folder in 0..20 {
+        let folder = work.join(format!("n{folder}"));
+        fs::create_dir(&folder)?;
+        for name in 0..=left / 8 {
+            fs::write(folder.join(name.to_string()), "")?;
+        }
+        left -= left / 8;
+    }
+    desk.listed(Timestamp::now())?;
+    fs::create_dir(work.join("b/.box"))?;
+    for line in [
+        "grep -r key ~/work/b",
+        "grep -r key ~/work/n1 ~/work/b",
+        "grep -r key ~/work/b ~/work/n1",
+        "grep -r key ~/work/b* ~/work/n1*",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    let folders = |count: usize| {
+        (0..count)
+            .map(|folder| format!(" ~/work/n{folder}"))
+            .collect::<String>()
+    };
+    assert!(!desk.refuses(&format!("grep -r key{}", folders(12)))?);
+    assert!(
+        desk.refuses(&format!("grep -r key{}", folders(20)))?,
+        "too few names are left to look at"
+    );
+    Ok(())
+}
+
+/// Break: ask only when a folder was made, which it keeps as it moves.
+#[test]
+fn a_folder_moved_in_is_new_to_the_list() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
+    let home = desk.home.path();
+    let tree = home.join("tree");
+    fs::create_dir_all(home.join("work/old"))?;
+    fs::create_dir_all(tree.join("many"))?;
+    for name in 0..=5_000 {
+        fs::write(tree.join("many").join(name.to_string()), "")?;
+    }
+    fs::create_dir_all(tree.join("1/2/3/.box"))?;
+    // The moment by the clock that stamps the files: Linux's lags behind the one a program reads.
+    let clock = home.join("clock");
+    fs::write(&clock, "")?;
+    desk.listed(fs::metadata(&clock)?.modified()?.try_into()?)?;
+    fs::rename(&tree, home.join("work/kept"))?;
+    fs::write(home.join("work/old/a"), "")?;
+    for line in ["grep -r key ~/work/kept", "cp -R ~/work/kept/1 ~/work/kept /tmp/there"] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    assert!(!desk.refuses("grep -r key ~/work/old")?);
+    Ok(())
+}
+
+/// Break: ask only when a folder was made, which a copy sets back.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_copy_that_keeps_its_times_is_new_to_the_list() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
+    let home = desk.home.path();
+    let tree = home.join("tree");
+    fs::create_dir_all(home.join("work/old"))?;
+    fs::create_dir_all(tree.join("many"))?;
+    for name in 0..=5_000 {
+        fs::write(tree.join("many").join(name.to_string()), "")?;
+    }
+    fs::create_dir_all(tree.join("1/2/3/.box"))?;
+    desk.listed(Timestamp::now())?;
+    let (tree, work) = (tree.display().to_string(), home.join("work"));
+    let copies = [
+        (
+            "cp",
+            ["-pR".to_owned(), tree.clone(), work.join("kept").display().to_string()],
+        ),
+        (
+            "rsync",
+            [
+                "-a".to_owned(),
+                format!("{tree}/"),
+                work.join("synced").display().to_string(),
+            ],
+        ),
+    ];
+    for (program, args) in copies {
+        assert!(Command::new(program).args(args).status()?.success());
+    }
+    for line in ["grep -r key ~/work/kept", "grep -r key ~/work/synced"] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    assert!(!desk.refuses("grep -r key ~/work/old")?);
+    Ok(())
+}
+
+/// Break: keep the list where the last daemon left it, without a walk.
+#[test]
+fn the_daemon_lists_the_closed_places_for_its_owner_alone() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
+    let place = desk.home.path().join("work/b/1/.box");
+    fs::create_dir_all(&place)?;
+    let state = tempfile::tempdir()?;
+    let mut duty = ClosedPlaces {
+        main: desk.main.path().to_owned(),
+        home: Home::at(desk.home.path()),
+        state: state.path().to_owned(),
+        walk: None,
+    };
+    assert_eq!(duty.pass(&mut (), Timestamp::now())?, []);
+    let walk = duty.walk.take().ok_or("no walk")?;
+    walk.join().map_err(|_| "it panicked")??;
+    let places = Places::read(state.path(), Timestamp::now()).ok_or("no list")?;
+    let work = desk.home.path().join("work");
+    assert_eq!(places.below(&work, ".box"), Some(vec![place]));
+    let files = fs::read_dir(state.path())?.collect::<Result<Vec<_>, _>>()?;
+    let modes: Vec<_> = files
+        .iter()
+        .map(|file| file.metadata().map(|file| file.mode() & 0o777))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(modes, [0o600]);
+    Ok(())
+}
+
+/// Break: let a search pass that names the files it reads, and it reads such a file in the closed folder.
+#[test]
+fn a_search_from_above_a_folder_closed_by_name_is_stopped_whatever_files_it_names() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
+    let home = desk.home.path();
+    fs::create_dir_all(home.join("work/tool/.box"))?;
+    fs::write(home.join("work/tool/.box/a.js"), "key")?;
+    for line in [
+        "grep -r --include='*.js' key ~/work",
+        "grep -r --include='*.md' key ~/work/tool",
+        "grep -r --include='*.js' key ~/work/tool/.box",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    assert!(!desk.refuses("grep -r --exclude-dir=.box --include='*.js' key ~/work")?);
+    Ok(())
+}
+
+/// Breaks: count no `--include`, and each of the first lines is refused; take one that isn't the whole filter; let a
+/// variable give a search options that its arguments don't show; or trust the list for a folder that changed since the
+/// walk.
+#[test]
+fn a_search_for_files_of_a_kind_that_no_closed_folder_holds_passes() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
+    let place = desk.home.path().join("work/tool/.box");
+    fs::create_dir_all(&place)?;
+    fs::write(place.join("a.JS"), "key")?;
+    let source = "grep -r --include='*.rs' key ~/work";
+    assert!(desk.refuses(source)?, "no list says what the folder holds");
+
+    desk.listed(Timestamp::now())?;
+    for line in [
+        source,
+        "grep -rn key ~/work --include '*.rs' --include=*.md",
+        "grep -rlE -m 1 -e key --exclude-dir=target --include='*.{rs,md}' ~/work",
+        "cd ~/work && grep -rn --color=never --include='*.rs' key . | head -5",
+        "cd ~/work; ls | head -3; echo \"a $HOME\" 2>/dev/null; grep -rnE \"a\\|(b)$\" --include='*.rs' . | sort | uniq -c",
+        "grep -r --include=Cargo.toml --include=Makefile --include='main*.rs' key ~/work",
+        "F=$(grep -rl --include='*.rs' key ~/work | head -1); [ -n \"$F\" ] && date",
+        "A=b; tool 'a (b)' >/dev/null; for f in a b; do printf '%s' $f; done; grep -r --include='*.rs' key ~/work",
+        "grep -r --include='*.rs' key ~/work; echo \"${A:=b}\"; export PATH=./b",
+        "a=~/work; b=/bin/tool; $b x; grep -r --include='*.rs' key $a/tool $a; for c in d; do echo a-$c; done",
+        "for a in b 'c d'; do grep -r --include='*.rs' -- \"$a\" ~/work; done",
+        "a=b; bin/tool \"${a}\"; ~/bin/tool; grep -r --include='*.rs' key ~/work",
+        "a=$(b); grep -r --include='*.rs' -- $a ~/work",
+        "grep -r --include='*.rs' -- $(b) ~/work",
+        "python3 - <<'E'\nprint('`(it)')\nE\ngrep -r --include='*.rs' key ~/work",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    for line in [
+        "grep -r --include='*.js' key ~/work",
+        "grep -r --include='*.rs' --include='*.js' key ~/work",
+        "grep -r --include='*s' key ~/work",
+        "grep -R --include='*.rs' key ~/work",
+        "grep --dereference-recursive --include='*.rs' key ~/work",
+        "grep -r --include='*.*' key ~/work",
+        "grep -r --exclude='*.md' --include='*.rs' key ~/work",
+        "grep -r -e '--include=*.rs' key ~/work",
+        "grep -r -A '--include=*.rs' key ~/work",
+        "grep -r -f '--include=*.rs' ~/work",
+        "grep -r key -- '--include=*.rs' ~/work",
+        "grep -r $MORE --include='*.rs' key ~/work",
+        "grep -r --include='*.rs' {--include='*.js',-n} key ~/work",
+        "grep -r --include='a*' key ~/work",
+        "grep -r --include=a.js key ~/work",
+        "export GREP_OPTIONS='--include=*.js'; grep -r --include='*.rs' key ~/work",
+        "set -a; GREP_OPTIONS='--include=*.js'; grep -r --include='*.rs' key ~/work",
+        "typeset -x OPTIONS=a; grep -r --include='*.rs' key ~/work",
+        ". ./notes; grep -r --include='*.rs' key ~/work",
+        "options[allexport]=on; grep -r --include='*.rs' key ~/work",
+        "echo '--include=*.js' | xargs grep -r --include='*.rs' key ~/work",
+        "hash grep=./b; grep -r --include='*.rs' key ~/work",
+        "PATH=./b; grep -r --include='*.rs' key ~/work",
+        "for path in ./b; do grep -r --include='*.rs' key ~/work; done",
+        "for a in b; do path=./b; grep -r --include='*.rs' key ~/work; done",
+        "A=b PATH=./b; grep -r --include='*.rs' key ~/work",
+        "grep -r --include='*.rs' key ~/work; PATH=./b; grep -r '--include=*.rs' key ~/work",
+        "for a in b c; do grep -r --include='*.rs' key ~/work; export PATH=./b; done",
+        "grep -r --include='*.rs' key ~/work; bash -c \"export PATH=./b; grep -r --include='*.rs' key ~/work\"",
+        "a=~/work; for b in 1 2; do grep -r --include='*.rs' key $a ~/work; a='--include=*.js'; done",
+        "a='--include=*.js'; grep -r --include='*.rs' $a key ~/work",
+        "a=$(b); grep -r --include='*.rs' key ~/work $a",
+        "a=(--include='*.js'); grep -r --include='*.rs' $a key ~/work",
+        "a=( --include='*.js' ); grep -r --include='*.rs' $a key ~/work",
+        "a=-n; a+=' --include=*.js'; grep -r --include='*.rs' $a key ~/work",
+        "grep -r --include='*.rs' key ~/work $(echo --include=*)",
+        "grep -r --include='*.rs' key ~/work 2>&1 $(echo --include=*)",
+        "- eval 'x'; grep -r --include='*.rs' key ~/work",
+        "grep -r --include='*.rs' \"$a\" key ~/work",
+        "for a in $(b); do grep -r --include='*.rs' key ~/work $a; done",
+        "for a in key --include=*.js; do grep -r --include='*.rs' $a ~/work; done",
+        "for a in $(b); do grep -r key a$a ~/work --include='*.rs'; done",
+        "{alias,grep=./b}; grep -r --include='*.rs' key ~/work",
+        "A[1]=b; grep -r --include='*.rs' key ~/work",
+        "A=(b); grep -r --include='*.rs' key ~/work",
+        "echo $((PATH=1)); grep -r --include='*.rs' key ~/work",
+        "printf -vPATH ./b; grep -r --include='*.rs' key ~/work",
+        "$A grep=./b; grep -r --include='*.rs' key ~/work",
+        "cat <<E\n${GREP_OPTIONS:=b}\nE\ngrep -r --include='*.rs' key ~/work",
+        "echo ${A:=b}; grep -r --include='*.rs' key ~/work",
+        "echo \"${A:=b}\"; grep -r --include='*.rs' key ~/work",
+        "echo \"$(b)\"; grep -r --include='*.rs' key ~/work",
+        "echo `b`; grep -r --include='*.rs' key ~/work",
+        "echo ~/*(b); grep -r --include='*.rs' key ~/work",
+        "grep() { command grep --include='*.js' \"$@\"; }; grep -r --include='*.rs' key ~/work",
+        "rg -. --iglob '*.js' -g '*.rs' key ~/work",
+        "grep -r --include='*.rs' key ~/work; grep -r key ~/work",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+
+    let keys = "grep -r --include='*.pem' key ~/work";
+    assert!(!desk.refuses(keys)?);
+    fs::write(place.join("x.pem"), "key")?;
+    assert!(desk.refuses(keys)?, "it came after the walk");
+    desk.listed(Timestamp::now())?;
+    assert!(desk.refuses(keys)?);
+    assert!(!desk.refuses(source)?);
+
+    // The folders in it count too, each with what came after the walk.
+    let below = place.join("more/below");
+    fs::create_dir_all(&below)?;
+    assert!(desk.refuses(source)?, "the folder came after the walk");
+    desk.listed(Timestamp::now())?;
+    assert!(!desk.refuses(source)?);
+    fs::write(below.join("b.rs"), "key")?;
+    assert!(desk.refuses(source)?, "the file came after the walk");
+    desk.listed(Timestamp::now())?;
+    assert!(desk.refuses(source)?);
+    fs::remove_file(below.join("b.rs"))?;
+    symlink("/", below.join("out"))?;
+    desk.listed(Timestamp::now())?;
+    assert!(desk.refuses(source)?, "a link may lead to any file");
+    Ok(())
+}
+
+/// Break: ask the disk for each folder that a wildcard stands for, and a line takes minutes where there are many.
+#[test]
+fn a_wildcard_over_more_folders_than_a_line_may_ask_for_is_judged_by_its_letters() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.seal)"]}}"#)?;
+    for folder in 0..4_100 {
+        fs::create_dir_all(desk.home.path().join(format!("work/{folder}")))?;
+    }
+    assert!(desk.refuses("cat ~/work/*/.s*")?);
+    assert!(!desk.refuses("cat ~/work/*/a*")?);
+    assert!(!desk.refuses("cat ~/work/1*1/.s*")?, "few folders are asked for");
+    Ok(())
+}
+
+/// Break: look below each file that a wildcard stands for, as below a folder.
+#[test]
+fn a_wildcard_over_many_files_asks_for_nothing_below_them() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.seal)"]}}"#)?;
+    let work = desk.home.path().join("work");
+    fs::create_dir_all(work.join("a"))?;
+    for file in 0..4_100 {
+        fs::write(work.join(format!("a/{file}.md")), "")?;
+    }
+    for folder in 0..1_500 {
+        fs::create_dir_all(work.join(format!("many/{folder}")))?;
+        fs::write(work.join(format!("many/{folder}/plan")), "")?;
+    }
+    assert!(!desk.refuses("grep -r word ~/work/*/*.md")?);
+    assert!(!desk.refuses("grep -r word ~/work/many/*/plan")?);
+    fs::create_dir_all(work.join("a/b.md"))?;
+    fs::write(work.join("a/b.md/.seal"), "")?;
+    assert!(desk.refuses("grep -r word ~/work/*/*.md")?, "a folder of such a name");
     Ok(())
 }
 

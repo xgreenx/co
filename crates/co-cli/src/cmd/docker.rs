@@ -38,7 +38,8 @@ enum DockerAct {
     Hold(HoldArgs),
     /// Hold it longer, from now on.
     Extend(ExtendArgs),
-    /// End your hold. Stop your containers first, and remove what you made for this task alone and can make again.
+    /// End your hold. Stop your containers first. Copy out their results, then remove the ones you made, each by its
+    /// name: never a volume, never somebody else's container.
     Done(DoneArgs),
 }
 

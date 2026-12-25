@@ -1,0 +1,1 @@
+- **A page may hide its microphone where nobody writes down what it hears:** without a `[speech]` in `page.toml`, `co page` sends `Speech: none` with each answer of a route.

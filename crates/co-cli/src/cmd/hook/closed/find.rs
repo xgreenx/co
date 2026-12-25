@@ -226,6 +226,12 @@ impl<'w, 'a> Find<'w, 'a> {
             .any(|folder| self.shows(Item { folder: *folder, name }))
     }
 
+    /// Whether it may show a folder.
+    pub(crate) fn shows_folders(&self) -> bool {
+        let name = Name::Any;
+        self.many || self.shows(Item { folder: true, name })
+    }
+
     /// Whether it may show the folder `path`.
     pub(crate) fn shows_folder(&self, path: &str) -> bool {
         let name = Name::Is(path);
