@@ -870,7 +870,7 @@ fn a_decision_reads_its_words_from_a_file_and_a_refused_one_writes_nothing() -> 
 #[test]
 fn a_member_writes_a_later_look_and_its_role_ends_it() -> Outcome {
     let desk = Desk::open();
-    desk.folder.write(&desk.task, "plan.md", PLAN)?;
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), ROWS)?;
     let add = |row: &str| -> Result<RemindCommand, Box<dyn Error>> {
         Ok(RemindCommand::Add(RemindAdd {
             due: "2026-11-05".parse()?,
