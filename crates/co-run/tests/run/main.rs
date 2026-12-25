@@ -164,7 +164,7 @@ impl Machine {
             front: None,
             alone: false,
             mac: None,
-            until: None,
+            part: None,
         }
     }
 
@@ -548,6 +548,50 @@ fn a_run_in_front_goes_before_one_that_waited_longer() {
     machine.ended(waiting);
 }
 
+/// Breaks: put each part ahead of those that wait, and the measurement keeps the queue to its end; or put none ahead, and
+/// the first part waits behind them all.
+#[test]
+fn the_parts_of_a_measurement_let_those_that_wait_between_them() {
+    let machine = Machine::new();
+    let part = |name: &str| What {
+        front: Some("measurement".to_owned()),
+        alone: true,
+        ..machine.apart(name)
+    };
+    machine.add(machine.apart("running"));
+    machine.started("running");
+    let waits = machine.add(machine.apart("waits"));
+    machine.add(part("one"));
+    machine.go("running");
+    machine.started("one");
+    assert_eq!(machine.state(waits), State::Waiting);
+    let two = machine.add(part("two"));
+    machine.go("one");
+    machine.started("waits");
+    assert_eq!(machine.state(two), State::Waiting);
+    machine.go("waits");
+    machine.started("two");
+    machine.go("two");
+    assert_eq!(machine.ended(two), State::Ended(End::Passed));
+}
+
+/// Break: end the command alone, and what it left behind goes on beside the next run.
+#[test]
+fn a_run_past_its_part_ends_with_all_it_started() {
+    let machine = Machine::new();
+    let part = SignedDuration::from_millis(1);
+    let never = machine.pipe("never");
+    let script = format!("read word < '{0}' & read word < '{0}'", never.display());
+    let long = machine.add(What {
+        alone: true,
+        part: Some(part),
+        ..machine.what(&["sh", "-c", &script])
+    });
+    assert_eq!(machine.ended(long), State::Ended(End::Over(part)));
+    let build = File::open(machine.path(&format!("runs/{long}.build"))).expect("its lock");
+    assert!(build.try_lock().is_ok(), "something it started lives on");
+}
+
 #[test]
 fn a_killed_waiter_does_not_stop_the_one_behind_it() {
     let machine = Machine::new();
@@ -771,12 +815,12 @@ fn a_hold_keeps_every_run_waiting_until_it_is_out() {
         tree: None,
         ..machine.what(&[])
     };
-    let past = What {
-        until: Some("2026-01-01T00:00:00+00:00".parse().expect("a moment")),
+    let short = What {
+        part: Some(SignedDuration::from_millis(1)),
         ..hold.clone()
     };
-    let past = machine.add(past);
-    assert_eq!(machine.ended(past), State::Ended(End::Released));
+    let short = machine.add(short);
+    assert_eq!(machine.ended(short), State::Ended(End::Released));
     machine.add(machine.talking("first"));
     machine.started("first");
     let hold = machine.add(hold);

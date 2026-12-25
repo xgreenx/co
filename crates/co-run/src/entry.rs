@@ -4,6 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use co_core::{At, ProcessStart, Repo, Sha, TaskId};
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 
 use crate::lanes::Lane;
@@ -39,8 +40,9 @@ pub struct What {
     pub alone: bool,
     /// Why only this machine can answer it.
     pub mac: Option<String>,
-    /// When a hold ends.
-    pub until: Option<At>,
+    /// How long it may take once its turn came; without it a run goes to its end, and a hold until it is taken out.
+    #[serde(default)]
+    pub part: Option<SignedDuration>,
 }
 
 /// A run, as its file tells of it. The file tells and never commands: the process runs what it was started with.
@@ -68,14 +70,6 @@ pub struct Entry {
     pub end: Option<End>,
 }
 
-impl Entry {
-    /// Whether it goes before `other` while both wait: those in front first, then by number.
-    pub fn precedes(&self, other: &Entry) -> bool {
-        let place = |entry: &Entry| (entry.what.front.is_none(), entry.id);
-        place(self) < place(other)
-    }
-}
-
 /// How a run ended.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -94,6 +88,8 @@ pub enum End {
     Answered(String),
     /// A hold reached its time.
     Released,
+    /// It went alone and took longer than this, so it was ended.
+    Over(SignedDuration),
 }
 
 impl fmt::Display for End {
@@ -107,6 +103,10 @@ impl fmt::Display for End {
             End::Refused => f.write_str("not run: its script refused, and its output says why"),
             End::Answered(answer) => write!(f, "not run: {answer}"),
             End::Released => f.write_str("released"),
+            End::Over(part) => write!(
+                f,
+                "ended after {part:#}, the longest that a run may go alone: split it, and others run between the parts"
+            ),
         }
     }
 }

@@ -1,4 +1,4 @@
-//! Each member hears once how its run in the machine's queue ended.
+//! Each member hears once that its hold of the machine's queue began and how its run there ended.
 
 use std::fs;
 use std::path::PathBuf;
@@ -10,6 +10,7 @@ use co_messages::messages::room::Part;
 use co_run::{End, Entry, GRACE, Lane, Out, Place, Runs, What};
 use co_watch::duty::Passed;
 use co_watch::runends::RunEnds;
+use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
 use crate::duties::Desk;
@@ -52,7 +53,7 @@ impl Case {
             front: None,
             alone: false,
             mac: None,
-            until: None,
+            part: None,
         };
         self.runs.add(what, now()).expect("a place")
     }
@@ -138,6 +139,23 @@ fn a_run_taken_out_is_told_unless_its_owner_did_it() {
         drop(place);
     }
     assert_eq!(case.told(), case.notice(2, "taken out by dry-manager: answered"));
+}
+
+/// Breaks: tell it at each pass; or tell it before the hold's turn came.
+#[test]
+fn a_member_hears_once_that_its_hold_began() {
+    let case = Case::new();
+    let hold = case.add_command(ADA, &[]);
+    assert_eq!(case.told(), [], "it waits");
+    let mut entry: Entry = hold.entry().clone();
+    entry.started = Some(now());
+    entry.what.part = Some(SignedDuration::from_mins(20));
+    let file = case.folder.path().join("1.json");
+    fs::write(file, serde_json::to_string(&entry).expect("a document")).expect("its file");
+    let end = At::from(Timestamp::from(now()) + SignedDuration::from_mins(20));
+    let text = format!("**Your hold 1 of the queue has begun:** nothing starts here until {end}.");
+    assert_eq!(case.told(), [("local_ada".to_owned(), text)]);
+    assert_eq!(case.told(), []);
 }
 
 /// Break: write the command and the log for each run, and a hold's owner reads two empty marks and an empty log's path.

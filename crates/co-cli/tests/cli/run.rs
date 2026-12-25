@@ -216,8 +216,13 @@ fn a_commit_whose_jobs_failed_runs_and_hears_which() {
 #[test]
 fn a_member_takes_out_its_own_run_and_a_lead_or_the_manager_anybodys() {
     let case = Case::new();
-    case.refused("ada", &["hold", "--because", "quiet"]);
-    case.passes("lead", &["hold", "--because", "quiet"]);
+    let hold = |front, span| ["hold", "--front", front, "--because", "quiet", "--for", span];
+    case.refused("ada", &hold("measurement", "20m"));
+    let longer = case.refused("lead", &hold("measurement", "21m"));
+    assert!(longer.contains("lasts 20m at most"), "{longer}");
+    let beside = case.refused("lead", &hold("pin", "20m"));
+    assert!(beside.contains("does not go alone"), "{beside}");
+    case.passes("lead", &["hold", "--front", "measurement", "--because", "quiet"]);
     case.passes("ada", &["add", "--", "cargo", "test"]);
     case.passes("ada", &["add", "--", "cargo", "check"]);
     let said = case.refused("grace", &["out", "2", "--because", "mine first"]);
@@ -241,7 +246,7 @@ fn a_member_takes_out_its_own_run_and_a_lead_or_the_manager_anybodys() {
 #[test]
 fn the_owner_s_hold_set_after_a_run_was_added_holds_it_until_the_lift() {
     let case = Case::new();
-    case.passes("lead", &["hold", "--because", "quiet"]);
+    case.passes("lead", &["hold", "--front", "measurement", "--because", "quiet"]);
     // A pipe in place of its log: it ends with the run, so a run that the hold does not stop turns this red.
     let log = Home::at(case.home.path()).work().join("runs/2.log");
     mkfifo(&log, Mode::S_IRWXU).expect("a pipe");
