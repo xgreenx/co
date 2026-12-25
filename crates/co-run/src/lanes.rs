@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use co_core::{Build, ConfigError, Refusal, Repo};
 use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::entry::What;
 
@@ -32,6 +34,65 @@ pub struct Lanes {
     mac: Mac,
     #[serde(default)]
     repo: BTreeMap<Repo, RepoRun>,
+    /// When this machine is too busy for builds at full speed; never without it.
+    busy: Option<Busy>,
+}
+
+/// When this machine's builds go slowly by themselves, and when at full speed again.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "BusyRow")]
+pub struct Busy {
+    /// The load above which it is busy.
+    pub above: u32,
+    /// How long the load stays above that until the builds go slowly.
+    pub after: Duration,
+    /// The load below which it is not.
+    pub below: u32,
+    /// How long the load stays below that until they go at full speed again.
+    pub rest: Duration,
+}
+
+/// `[busy]` as the file has it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BusyRow {
+    above: u32,
+    after: SignedDuration,
+    below: u32,
+    rest: SignedDuration,
+}
+
+/// Why `[busy]` is refused.
+#[derive(Debug, Error)]
+enum BusyError {
+    /// One load would be both busy and not.
+    #[error("[busy]: `below` is {below}, which is more than `above`, {above}")]
+    Overlap { above: u32, below: u32 },
+    /// A time that runs backwards.
+    #[error("[busy]: `after` and `rest` are times of 0s or more")]
+    Backwards(#[from] jiff::Error),
+}
+
+impl TryFrom<BusyRow> for Busy {
+    type Error = BusyError;
+
+    fn try_from(row: BusyRow) -> Result<Busy, BusyError> {
+        let BusyRow {
+            above,
+            after,
+            below,
+            rest,
+        } = row;
+        if below > above {
+            return Err(BusyError::Overlap { above, below });
+        }
+        Ok(Busy {
+            above,
+            after: after.try_into()?,
+            below,
+            rest: rest.try_into()?,
+        })
+    }
 }
 
 /// Why a run may stay here though GitHub's jobs would answer it.
@@ -327,6 +388,16 @@ impl Lanes {
     /// The settings in `build`.
     pub fn of(build: &Build) -> Result<Lanes, ConfigError> {
         build.read(FILE)
+    }
+
+    /// The settings in `build`; none for a company without a queue of its own.
+    pub fn if_there(build: &Build) -> Result<Option<Lanes>, ConfigError> {
+        build.read_if_there(FILE)
+    }
+
+    /// When this machine is too busy for builds at full speed; none where the settings do not say.
+    pub fn busy(&self) -> Option<&Busy> {
+        self.busy.as_ref()
     }
 
     fn one() -> NonZeroUsize {

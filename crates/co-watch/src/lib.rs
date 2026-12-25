@@ -32,6 +32,7 @@ pub mod leadlast;
 pub mod leadless;
 pub mod leftapprovals;
 pub mod listed;
+pub mod load;
 pub mod moves;
 pub mod next;
 pub mod notesources;

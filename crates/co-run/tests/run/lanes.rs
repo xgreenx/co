@@ -2,10 +2,11 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use co_core::Build;
 use co_fixtures::github::Repo as _;
-use co_run::{Files, Front, Lane, Lanes, NamedTests, Places, What};
+use co_run::{Busy, Files, Front, Lane, Lanes, NamedTests, Places, What};
 use jiff::SignedDuration;
 use tempfile::TempDir;
 
@@ -252,4 +253,29 @@ fn a_command_that_picks_tests_says_which() {
     ] {
         assert_eq!(NamedTests::of(&words(line)), None, "{line}");
     }
+}
+
+/// Break: take the row as it stands, and one load is both busy and not: the builds turn slow and fast each minute.
+#[test]
+fn a_busy_machine_is_told_by_two_loads_that_do_not_overlap() {
+    let read = |busy: &str| {
+        let folder = TempDir::new().expect("a folder");
+        fs::write(folder.path().join("lanes.toml"), format!("programs = []\n{busy}")).expect("the settings");
+        Lanes::of(&Build::at(folder.path())).map(|lanes| lanes.busy().cloned())
+    };
+    assert_eq!(read("").expect("they read"), None);
+    let busy = read("[busy]\nabove = 40\nafter = \"2m\"\nbelow = 20\nrest = \"10m\"\n").expect("they read");
+    let minutes = |minutes: u64| Duration::from_secs(60 * minutes);
+    let (after, rest) = (minutes(2), minutes(10));
+    assert_eq!(
+        busy,
+        Some(Busy {
+            above: 40,
+            after,
+            below: 20,
+            rest
+        })
+    );
+    let refused = read("[busy]\nabove = 20\nafter = \"2m\"\nbelow = 40\nrest = \"10m\"\n").expect_err("they overlap");
+    assert!(refused.to_string().contains("`below` is 40"), "{refused}");
 }

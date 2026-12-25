@@ -34,8 +34,8 @@ use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
-    StaffLimits, System, SystemClock, WATCHER, Wakes,
+    At, Build, Clock, Command, CommandRunner, Config, Env, Home, LauncherRoots, PrState, PullRequestRef, Refusal,
+    SessionRecords, StaffLimits, System, SystemClock, WATCHER, Wakes,
 };
 use co_github::{Carry, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
@@ -52,7 +52,7 @@ use co_reader::ReportReader;
 use co_review::company::Company;
 use co_review::holds::Untold;
 use co_review::step::Seen;
-use co_run::Runs as Queue;
+use co_run::{Busy, Lanes, Runs as Queue};
 use co_session::conversation::Reads;
 use co_shown::PageFile;
 use co_slack::Doorkeeper;
@@ -83,6 +83,7 @@ use co_watch::hook::{
 use co_watch::lastmerge::LastMerge;
 use co_watch::leadlast::{LeadLast, Looked};
 use co_watch::leadless::Leadless;
+use co_watch::load::ThisMachine;
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::offers::{OfferNews, Offers};
@@ -824,6 +825,16 @@ impl Daemon {
             .ok()?
     }
 
+    /// When this machine is too busy for builds at full speed; none where the settings do not say, and with an error in
+    /// the log where they do not read.
+    fn busy(&self) -> Option<Busy> {
+        Lanes::if_there(&Build::at(self.main.join(BUILD)))
+            .inspect_err(|error| tracing::error!(%error, "co daemon: a busy machine does not slow its builds"))
+            .ok()??
+            .busy()
+            .cloned()
+    }
+
     /// Where the changes no message tells of show.
     fn sources(&self) -> Result<Sources, Refusal> {
         let journal = self.store.journal();
@@ -1112,6 +1123,15 @@ impl Daemon {
                     SlowBuilds {
                         store: Arc::clone(store.reading()),
                         file,
+                        busy: self.busy(),
+                        load: ThisMachine {
+                            runner: System::default(),
+                            runs: Queue::home(&self.home)
+                                .map_err(|error| Refusal::new(format!("co daemon: {error}")))?,
+                            callers: SessionRecords(self.home.claude_sessions())
+                                .with_launchers(LauncherRoots::of(&self.home, Arc::new(System::default()))),
+                            staff: Arc::<KeptStaff>::clone(&kept),
+                        },
                     },
                 )
                 .map_err(started)?;

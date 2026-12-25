@@ -24,6 +24,7 @@ mod lastmerge;
 mod leadlast;
 mod leadless;
 mod leftapprovals;
+mod load;
 mod moves;
 mod next;
 mod notesources;
