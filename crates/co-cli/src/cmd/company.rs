@@ -1834,7 +1834,7 @@ impl crate::Company<'_> {
             Some(_) => None,
             None => {
                 let carry = Carry::new(github, Known::home(self.home()?), Carry::monotonic());
-                Some(carry.looking(SecondLook::of(self.build()).map_err(|e| Refusal::new(e.to_string()))?))
+                Some(carry.looking(SecondLook::of(self.build()).map_err(Refusal::of)?))
             }
         })
     }
