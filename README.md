@@ -98,7 +98,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 |---|---|
 | `company.toml` | the owner, the company's repository, its GitHub App and its folders; `program` is the repository of `co`'s own code, for `co update`; `public` lists your own repositories that strangers read: what a member writes there or in `program` with `gh` first passes `build/names.sh text`, a program of yours that ends with 1 where it finds a word you don't want read. Without it nothing is sent there |
 | `roles.toml`, `templates`, `briefs`, `docs/org.md` | the roles, and the texts their prompts are made from; a role's `effort` (`medium` where unset), `user_servers = true` for a role whose sessions load your own MCP servers, `records = true` for one that may write a knowledge record |
-| `routing.toml` | the triage questions, and which reviews a change needs |
+| `routing.toml` | the triage questions, which reviews a change needs, and in `next_piece` which members hear of their next piece of work as a turn ends |
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |
 | `app.toml` | the GitHub App's id, key file and installations |
 | `reviews.toml`, `limits.toml` | the roles that review, and what a member never takes |
@@ -263,6 +263,7 @@ Each folder in `crates` is one crate; its `Cargo.toml` says in a line what it do
 - **Its list, `page.json`:** `version`, which is 1; `owner`, the document at `/` for the owner; `stranger`, the document that every other browser gets at each address; `open`, the files that load without a sign-in.
 - **The answers:** `GET /answers/<route>`, such as `/answers/page.tasks`, for a signed-in browser alone. `crates/co-web/answers` has a sample of each one, written by `cargo run -p co-web --example samples`.
 - **The headers:** every answer has a `Content-Security-Policy` with which a page loads its scripts, its styles and its answers from its own address alone, shows pictures as `blob:` and stands in no frame. A script or a style inside a document doesn't run.
+- **A new commit goes live** with `co page live`. It takes the newest commit after the one in `web.toml` whose checks passed, opens the pull request that names it and says which approvals to wait for. Run again, it merges, pulls and answers once the page's server serves that commit. A pull that brings more than the page is refused, since it starts every service again.
 - **Without a page** the answers and the sign-in work as before, every other address gives 404, and `co page` says so in its log as it starts.
 
 ## Licence

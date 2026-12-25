@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
+use super::pieces::Pieces;
 use co_core::daemon::Handler;
 use co_core::{
     At, Build, Clock, Env, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System, SystemClock,
@@ -75,6 +76,7 @@ use co_page::wishes::WishList;
 use co_page::written::Written;
 use co_review::company::CompanyError;
 use co_review::decided::Holdings as _;
+use co_review::next_piece::PieceRoute;
 use co_run::Runs;
 use co_shown::{Line, PageFile, Site};
 use co_store::board::Boards;
@@ -561,6 +563,11 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
         };
         let questioning = self.questioning();
+        let pieces = Pieces {
+            looks: self.daemon.looks(&self.room, &self.github),
+            store: Arc::clone(&self.daemon.store),
+            home: home.clone(),
+        };
         let nexts = Nexts {
             store: Arc::clone(store.reading()),
             merge: self.daemon.config.approvals.merge.clone(),
@@ -634,6 +641,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<question::RaisedRoute, _>::of(questioning, identify.clone())),
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
+            Arc::new(Served::<PieceRoute, _>::of(pieces, identify.clone())),
         ];
         if let Some(docker) = &self.followed.docker {
             handlers.extend::<Handlers>(vec![

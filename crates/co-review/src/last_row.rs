@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
-use co_core::{Body, LastRows, StaffLimits, TaskId};
+use co_core::{Body, Event, LastRows, StaffLimits, TaskId};
+use co_store::raised::TaskQuestions;
 use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Listing, Task, TaskFile, Tasks};
@@ -89,7 +90,7 @@ impl OpenTask<'_> {
             requested || waiting.iter().any(|(waits, _)| waits == row.id())
         };
         Share {
-            ready: rows.iter().filter(|row| !held(row)).count(),
+            ready: rows.iter().filter(|row| !held(row)).copied().collect(),
             rows,
             prs: linked.len(),
             rowless: linked.iter().filter(|named| named.is_none()).count(),
@@ -104,8 +105,8 @@ struct Share<'p> {
     rows: Vec<&'p Row>,
     /// Those that wait, each with why.
     waiting: Vec<(String, Wait)>,
-    /// How many of its rows wait for nothing and have no open pull request that names them.
-    ready: usize,
+    /// Its rows that wait for nothing and have no open pull request that names them.
+    ready: Vec<&'p Row>,
     /// How many of its pull requests are open.
     prs: usize,
     /// How many of those name no row.
@@ -115,7 +116,7 @@ struct Share<'p> {
 impl Share<'_> {
     /// How many rows it can work on now: each open pull request that names no row takes one off those that are ready.
     fn to_start(&self) -> usize {
-        self.ready.saturating_sub(self.rowless)
+        self.ready.len().saturating_sub(self.rowless)
     }
 }
 
@@ -127,15 +128,16 @@ pub(crate) struct Board<'r> {
 
 impl<'r> Board<'r> {
     /// The open ones of `listing`, each with the plan that `text` reads for its id and the owners among `members`, at
-    /// `now`.
+    /// `now`, with the questions as `told` tells them.
     pub(crate) fn of(
         members: &'r [Member],
         mut listing: Listing,
         text: impl Fn(&str) -> Result<String, StoreError>,
         now: Timestamp,
+        told: &TaskQuestions,
     ) -> Result<Board<'r>, StoreError> {
         listing.tasks.sort_by(|one, other| one.by_orbit(other));
-        let waits = Waits::of(&listing.tasks, text, now)?;
+        let waits = Waits::of(&listing.tasks, text, now, told)?;
         let open = listing.tasks.into_iter().filter(|task| task.open());
         let sole = |row: &Row| {
             let mut owners = members.iter().filter(|one| row.owned_by(&one.name));
@@ -168,11 +170,33 @@ impl<'r> Board<'r> {
         self.tasks.iter().flat_map(of).collect()
     }
 
+    /// The rows of its own that `member` can work on now, none of a paused task. Where some of its open pull requests
+    /// name no row, those of a task with more ready rows than such requests are all here: nothing tells which of them
+    /// the requests are for.
+    pub(crate) fn to_start(&self, member: &Member) -> Vec<FreeRow> {
+        let of = |open: &OpenTask<'_>| {
+            let share = open.share(member, self);
+            let ready = if share.to_start() > 0 { share.ready } else { Vec::new() };
+            let rows = ready.into_iter().map(|row| FreeRow {
+                task: open.task.id.clone(),
+                row: row.clone(),
+            });
+            rows.collect::<Vec<_>>()
+        };
+        let going = self.tasks.iter().filter(|open| open.task.paused.is_none());
+        going.flat_map(of).collect()
+    }
+
+    /// What the logs of its tasks hold, each line with its task.
+    pub(crate) fn events(&self) -> impl Iterator<Item = (&str, &Event)> {
+        let tasks = self.tasks.iter().map(|open| &open.task);
+        tasks.flat_map(|task| task.events.iter().map(|event| (task.id.as_str(), event)))
+    }
+
     /// Whether the leads heard already that `member` has no row after `rows`.
     fn said(&self, member: &Member, rows: &BTreeSet<String>) -> bool {
-        let events = self.tasks.iter().flat_map(|planned| &planned.task.events);
-        events
-            .filter_map(|event| match &event.body {
+        self.events()
+            .filter_map(|(_, event)| match &event.body {
                 Body::LastRows(last) if last.member == member.session => Some(&last.rows),
                 _ => None,
             })
@@ -186,12 +210,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     pub fn busy(&self, roster: &Roster) -> Result<BTreeSet<String>, CompanyError> {
         let store = self.store.as_ref();
         let snapshot = store.snapshot()?;
-        let board = Board::of(
-            roster.members(),
-            snapshot.tasks()?,
-            |id| snapshot.planned(id),
-            store.now(),
-        )?;
+        let listing = snapshot.tasks()?;
+        let told = self.questions_of(&listing.tasks)?;
+        let board = Board::of(roster.members(), listing, |id| snapshot.planned(id), store.now(), &told)?;
         let at_work = |member: &&Member| {
             board
                 .tasks
@@ -222,12 +243,14 @@ impl Company<'_> {
         };
         let limits = self.build.limits()?;
         let store = self.store;
+        let told = self.questions_of(&store.tasks()?.tasks)?;
         store.write(|write| {
             let board = Board::of(
                 roster.members(),
                 write.tasks()?,
                 |id| write.text(id, TaskFile::Plan),
                 write.now(),
+                &told,
             )?;
             let here = |planned: &&OpenTask<'_>| planned.task.id == task_id.as_str();
             let owns_here = board.tasks.iter().find(here);
@@ -246,7 +269,7 @@ impl Company<'_> {
             for planned in &board.tasks {
                 let (task, share) = (&planned.task, planned.share(member, &board));
                 to_start += share.to_start();
-                had_one |= here(&planned) && share.ready + ended.len() > share.rowless;
+                had_one |= here(&planned) && share.ready.len() + ended.len() > share.rowless;
                 held.extend(share.rows.iter().map(|row| format!("{} {}", task.id, row.id())));
                 last.rows += share.rows.len();
                 last.prs += if share.rows.is_empty() { 0 } else { share.prs };

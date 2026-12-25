@@ -27,8 +27,29 @@ pub struct Lanes {
     away: NonZeroUsize,
     #[serde(default)]
     front: BTreeMap<String, Front>,
+    /// What makes only this machine answer a run.
+    #[serde(default)]
+    mac: Mac,
     #[serde(default)]
     repo: BTreeMap<Repo, RepoRun>,
+}
+
+/// Why a run may stay here though GitHub's jobs would answer it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mac {
+    /// The reasons; any text where there are none.
+    reasons: Vec<String>,
+}
+
+/// The reasons by which only this machine answers a run, on one line.
+impl fmt::Display for Mac {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.reasons.is_empty() {
+            true => f.write_str("a reason in your words"),
+            false => f.write_str(&self.reasons.join(", ")),
+        }
+    }
 }
 
 /// How many runs go at once in the lanes that may take more than one.
@@ -343,6 +364,33 @@ impl Lanes {
                 known.join(", ")
             ))
         })
+    }
+
+    /// Refuses a reason to run here that the settings do not list.
+    pub fn stays(&self, reason: &str) -> Result<(), Refusal> {
+        let reasons = &self.mac.reasons;
+        if reasons.is_empty() || reasons.iter().any(|listed| listed == reason) {
+            return Ok(());
+        }
+        Err(Refusal::new(format!(
+            "`{reason}` is no reason of `[mac]` in `{FILE}`; the reasons: {}",
+            self.mac
+        )))
+    }
+
+    /// Refuses `what`, which GitHub's jobs would answer and have not yet: `why` says what they lack. A run in front, a
+    /// run on another machine and one of tests that it names, the step between two changes, start all the same.
+    pub fn leaves_to_ci(&self, what: &What, why: &str) -> Result<(), Refusal> {
+        let named = NamedTests::of(&what.command).is_some_and(|tests| !tests.whole_crates());
+        if named || what.front.is_some() || what.lane == Lane::Away {
+            return Ok(());
+        }
+        Err(Refusal::new(format!(
+            "not queued: GitHub answers `{}`, and {why}. A test you name runs here at once, and so does all of it with \
+             `--mac <reason>`: {}",
+            what.command.join(" "),
+            self.mac
+        )))
     }
 
     /// The script that starts the runs of `repo` in `lane`, relative to the company's checkout. Without one the runs

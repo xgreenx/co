@@ -23,6 +23,7 @@ use clap::{CommandFactory, Parser};
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::daemon::managers::Managers;
 use co_cli::cmd::settings::Setting;
+use co_cli::cmd::update::live::{Live, Requests};
 use co_cli::cmd::update::{
     CommandPath, CommandsArgs, Failed, FailedRoute, Job, Page, Step, Tell, Told, Tree, Update, UpdateArgs,
 };
@@ -30,13 +31,16 @@ use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
-use co_core::{Acts, At, Build, Env, Home, IfThere as _, Refusal, Sha, SystemClock, WATCHER, Whole as _};
-use co_fixtures::github::{FakeGitHub, Repo};
+use co_core::{
+    Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, Repo as RepoName, Sha, ShortSha as _,
+    SystemClock, WATCHER, Whole as _,
+};
+use co_fixtures::github::{FakeGitHub, Repo, opened};
 use co_fixtures::staff::hired;
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
 use co_fixtures::{Prepared, Program};
-use co_github::{ActionsRun, Conclusion, JobAttempt, RunEvent, RunStatus};
+use co_github::{ActionsRun, Conclusion, JobAttempt, Landed, RunEvent, RunStatus};
 use co_messages::doubles::{OpenPrs, Planted, Unasked};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
@@ -2281,11 +2285,28 @@ impl Paged {
     /// An update with `vars` set, where GitHub says that `proven` is on the page's main with its checks passed.
     fn update(&self, vars: &[(&str, &str)], proven: &[&str]) -> Ran {
         let checkout = &self.checkout;
-        let mut env = checkout.env.clone();
+        let env = self.env(vars);
+        let github = self.github(proven);
+        let heard = Heard {
+            launches: checkout.launches.clone(),
+            deaf: false,
+            failures: Mutex::new(Vec::new()),
+        };
+        checkout.update_by(&env, &heard, 0, &github)
+    }
+
+    /// The checkout's environment with `vars`, where GitHub's repositories are folders.
+    fn env(&self, vars: &[(&str, &str)]) -> Env {
+        let mut env = self.checkout.env.clone();
         let pages = [("PAGES", self.pages.as_os_str())].into_iter();
         for (name, value) in pages.chain(vars.iter().map(|&(name, value)| (name, value.as_ref()))) {
             env.0.insert(OsString::from(name), value.to_owned());
         }
+        env
+    }
+
+    /// GitHub, which says that `proven` is on the page's main with its checks passed.
+    fn github(&self, proven: &[&str]) -> FakeGitHub {
         let mut github = FakeGitHub::cloned(self.repo());
         for rev in proven {
             let run = ActionsRun {
@@ -2297,12 +2318,7 @@ impl Paged {
             github.attempts.insert((at.clone(), run.id), jobs(&run));
             github.head_runs_at.insert((at, (*rev).to_owned()), vec![run]);
         }
-        let heard = Heard {
-            launches: checkout.launches.clone(),
-            deaf: false,
-            failures: Mutex::new(Vec::new()),
-        };
-        checkout.update_by(&env, &heard, 0, &github)
+        github
     }
 
     /// The folder that `tree`'s page stands in, and its list; none without a page.
@@ -2871,6 +2887,221 @@ impl Route for Worded {
     const NAME: &'static str = FailedRoute::NAME;
     type Ask = WordedFailure;
     type Answer = Told;
+}
+
+/// The origin of a checkout that names a page, where requests are opened and merged.
+struct Origin {
+    paged: Paged,
+    folder: PathBuf,
+    /// The page's commits, oldest first; the main checkout names the first.
+    pages: Vec<String>,
+    /// The commits of the page whose checks passed.
+    passed: Vec<usize>,
+    /// The branch and text of each request.
+    requests: Mutex<Vec<(String, String)>>,
+    /// Whether the requests have their approvals.
+    approved: bool,
+}
+
+impl Requests for Origin {
+    fn open(&self, repo: &RepoName, branch: &str, _: &str, body: &str) -> Result<PullRequestRef, Refusal> {
+        assert_eq!(repo.as_str(), Origin::REPO);
+        let mut requests = self.requests.lock().whole();
+        requests.push((branch.to_owned(), body.to_owned()));
+        Ok(Origin::link(requests.len()))
+    }
+
+    fn merge(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), Refusal> {
+        if !self.approved {
+            return Err(Refusal::new(format!("{pr} waits for an approval")));
+        }
+        self.folder.run(&["update-ref", "refs/heads/main", head.as_str()]);
+        Ok(())
+    }
+}
+
+impl Origin {
+    const REPO: &str = "example/company";
+
+    fn link(number: usize) -> PullRequestRef {
+        let link = format!("https://github.com/{}/pull/{number}", Origin::REPO);
+        link.parse().expect("a link")
+    }
+
+    /// One whose page has three commits, the last with no passed checks.
+    fn open() -> Origin {
+        let paged = Paged::open();
+        let pages: Vec<_> = ["one", "two", "three"].map(|text| paged.draw(text)).into();
+        paged.name(&pages[0]);
+        let main = &paged.checkout;
+        let folder = paged.pages.join(Origin::REPO);
+        main.root.copy_to(&folder);
+        let address = format!("https://github.com/{}", Origin::REPO);
+        main.git(&["remote", "add", "origin", &address]);
+        let instead = format!("url.{}.insteadOf", folder.display());
+        main.git(&["config", &instead, &address]);
+        Origin {
+            paged,
+            folder,
+            pages,
+            passed: vec![0, 1],
+            requests: Mutex::default(),
+            approved: false,
+        }
+    }
+
+    /// `co page live`: what it prints, or why it stopped.
+    fn live(&self) -> Result<String, Refusal> {
+        let passed: Vec<_> = self.passed.iter().map(|&page| self.pages[page].as_str()).collect();
+        let mut github = self.paged.github(&passed);
+        let landed = self.pages.iter().rev().map(|page| Landed {
+            commit: sha(page),
+            pr: None,
+        });
+        github.merged_in.insert(Paged::REPO.to_owned(), landed.collect());
+        for (at, (branch, _)) in self.requests.lock().whole().iter().enumerate() {
+            let head = self.folder.run(&["rev-parse", branch]);
+            github.prs.insert(branch.clone(), opened(Origin::link(at + 1), head));
+        }
+        let env = self.paged.env(&[
+            ("GIT_AUTHOR_NAME", "t"),
+            ("GIT_AUTHOR_EMAIL", "t@t"),
+            ("GIT_COMMITTER_NAME", "t"),
+            ("GIT_COMMITTER_EMAIL", "t@t"),
+        ]);
+        let live = Live {
+            main: self.paged.checkout.root.clone(),
+            env: &env,
+            github: &github,
+            requests: self,
+            page: &self.paged.checkout,
+        };
+        let mut out = Vec::new();
+        live.run(&mut out)?;
+        Ok(String::from_utf8(out).expect("its output"))
+    }
+
+    /// The commit of the main checkout, and what is not committed there.
+    fn main(&self) -> (String, String) {
+        let git = |args| self.paged.checkout.git(args);
+        (git(&["rev-parse", "HEAD"]), git(&["status", "--porcelain"]))
+    }
+}
+
+/// The page's newest commit whose checks passed gets a request that changes the one line which names it, and a newer
+/// one whose checks have not is named. With the approvals in, the same command merges the request, pulls it and hears the
+/// server; once more, it opens nothing. Break: take the newest commit without a look at its checks.
+#[test]
+fn a_page_goes_live_once_its_request_has_its_approvals() {
+    let mut origin = Origin::open();
+    let before = origin.main();
+    let [one, two, three] = [0, 1, 2].map(|page| origin.pages[page].clone());
+    let branch = format!("page-{}", two.short_sha());
+
+    let opened = origin.live().expect("a request");
+    let waits = origin.live().expect_err("an approval is missing");
+
+    let link = Origin::link(1);
+    assert!(
+        opened.contains(&format!("passed over: example/page@{three} has no run")),
+        "{opened}"
+    );
+    assert!(
+        opened.contains(&format!("{link} names example/page@{two}\n")),
+        "{opened}"
+    );
+    assert_eq!(waits, Refusal::new(format!("{link} waits for an approval")));
+    assert_eq!(origin.main(), before, "nothing moves in the main checkout");
+    let requests = origin.requests.lock().whole().clone();
+    let [(at, body)] = &requests[..] else {
+        panic!("one request: {requests:?}")
+    };
+    assert_eq!(*at, branch);
+    assert!(
+        body.contains(&two) && body.contains(&one) && !body.contains(&three),
+        "{body}"
+    );
+    let changed = origin.folder.run(&["diff", "--numstat", &format!("main..{branch}")]);
+    assert_eq!(changed, "1\t1\tbuild/web.toml");
+    let message = origin.folder.run(&["log", "-1", "--format=%B", &branch]);
+    assert!(message.ends_with("Signed-off-by: t <t@t>"), "{message}");
+
+    origin.approved = true;
+    let live = origin.live().expect("live");
+    let head = origin.folder.run(&["rev-parse", &branch]);
+    let done = format!("merged {link}\npulled {head}\nlive: example/page@{two}\n");
+    assert!(live.ends_with(&done), "{live}");
+    assert_eq!(origin.main(), (head, String::new()));
+    let again = origin.live().expect("live already");
+    assert!(
+        again.ends_with(&format!("live: example/page@{two}\n")) && !again.contains("pulled"),
+        "{again}"
+    );
+    assert_eq!(origin.requests.lock().whole().len(), 1);
+}
+
+/// A request that waits when a newer commit's checks pass goes in first, and the newer one gets its own after it. Break:
+/// look for the newest commit's request alone.
+#[test]
+fn a_newer_page_waits_until_the_request_before_it_is_merged() {
+    let mut origin = Origin::open();
+    let [two, three] = [1, 2].map(|page| origin.pages[page].clone());
+    origin.live().expect("a request");
+    origin.passed.push(2);
+    origin.approved = true;
+
+    let first = origin.live().expect("live");
+    let second = origin.live().expect("a request");
+
+    let done = format!("live: example/page@{two}\nexample/page@{three} is newer: run `co page live` again\n");
+    assert!(first.ends_with(&done), "{first}");
+    let link = Origin::link(2);
+    assert!(
+        second.contains(&format!("{link} names example/page@{three}\n")),
+        "{second}"
+    );
+}
+
+/// A pull that brings settings beside the page is refused with the main checkout as it was, since it restarts every
+/// service. Break: pull without a look at the other files.
+#[test]
+fn a_page_does_not_go_live_by_a_pull_that_brings_settings() {
+    let mut origin = Origin::open();
+    origin.approved = true;
+    let settings = origin.folder.join("build").join("company.toml");
+    fs::write(settings, "two").expect("the settings");
+    origin.folder.commit_all("other settings");
+    let before = origin.main();
+
+    origin.live().expect("a request");
+    let refused = origin.live().expect_err("the settings changed");
+
+    assert!(
+        refused
+            .to_string()
+            .contains("restarts every service: build/company.toml."),
+        "{refused}"
+    );
+    assert_eq!(origin.main(), before);
+}
+
+/// A server that serves another commit after the pull is a failure that names both. Break: take any answer for the
+/// page.
+#[test]
+fn a_page_that_the_server_put_back_is_not_live() {
+    let mut origin = Origin::open();
+    origin.approved = true;
+    let one = origin.pages[0].clone();
+    *origin.paged.checkout.says.lock().whole() = Some(Served::Commit(sha(&one)));
+
+    origin.live().expect("a request");
+    let refused = origin.live().expect_err("the page before serves");
+
+    let told = refused.to_string();
+    assert!(
+        told.contains(&format!("serves {one}, not example/page@{}", origin.pages[1])),
+        "{told}"
+    );
 }
 
 #[test]

@@ -5,7 +5,7 @@ use std::fmt;
 use co_core::{PrRow, PullRequestRef, Refusal, TaskId};
 use co_store::roster::Roster;
 use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{OwnerCell, Plan, Row};
+use co_store::{OwnerCell, Plan, Row, Waits};
 
 use crate::company::{Company, CompanyError};
 use crate::take::Taking;
@@ -138,6 +138,7 @@ impl Company<'_> {
     ) -> Result<RowOfPr, CompanyError> {
         let store = self.store;
         let (roster, limits) = (self.staff()?, self.build.limits()?);
+        let told = self.questions_of(&store.tasks()?.tasks)?;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let member = task.member_id(&self.session.id);
@@ -170,11 +171,18 @@ impl Company<'_> {
             let row = row.id().to_owned();
             let begun = match roster.by_session(&self.session.id).filter(|_| begins) {
                 Some(member) => {
+                    let waits = Waits::of(
+                        &write.tasks()?.tasks,
+                        |id| write.text(id, TaskFile::Plan),
+                        write.now(),
+                        &told,
+                    )?;
                     let taking = Taking {
                         member,
                         limits: &limits,
                         named: &row,
-                        waits: None,
+                        waits: &waits,
+                        begun: true,
                     };
                     Begun::of(self.take_in(write, task_id, &taking))?
                 }
