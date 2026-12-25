@@ -3,6 +3,7 @@
 mod label;
 mod owner;
 mod state;
+mod typed;
 mod waits;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -18,6 +19,7 @@ pub use label::{Label, unmarked};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
 pub use state::RowState;
+pub use typed::{Typed, Untyped};
 pub use waits::{Need, Needed, Outside, Stands, Wait, Waits, What};
 
 use crate::task::Take;
@@ -620,12 +622,11 @@ impl Plan {
                 let Some(cell) = written.get(line.trim()) else {
                     continue;
                 };
-                let edges: Vec<usize> = pipes(line).collect();
-                let (Some(&start), Some(&end)) = (edges.get(column), edges.get(column + 1)) else {
+                let Some(spliced) = spliced(line, column, cell) else {
                     continue;
                 };
                 let ending = &lines[*i][line.len()..];
-                lines[*i] = format!("{} {cell} {}{ending}", &line[..start + 1], &line[end..]);
+                lines[*i] = format!("{spliced}{ending}");
             }
         }
         lines.concat()
@@ -845,6 +846,13 @@ impl<'r> FromIterator<&'r str> for Counts<'r> {
         }
         Counts(counts)
     }
+}
+
+/// `line` with its cell at `column` reading `cell`; none where it has no such cell.
+fn spliced(line: &str, column: usize, cell: &str) -> Option<String> {
+    let edges: Vec<usize> = pipes(line).collect();
+    let (start, end) = (*edges.get(column)?, *edges.get(column + 1)?);
+    Some(format!("{} {cell} {}", &line[..start + 1], &line[end..]))
 }
 
 /// Where each pipe markdown does not escape as `\|` stands in `line`.

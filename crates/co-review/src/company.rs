@@ -331,7 +331,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
 impl Company<'_> {
     /// Writes a task's hand file whole, for the task's own manager or team lead; the text it replaced and the one
-    /// written. A row that names a member anew is refused while the task is paused. A file that moved since the
+    /// written. A row that names a member anew is refused while the task is paused, and one that says what only `co`
+    /// may, [`Plan::typed`], always. A file that moved since the
     /// rewrite's base (another lead's write, a member's take) is refused under the store lock, naming the lines that
     /// moved, so no write reverts them.
     pub fn plan(&self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
@@ -346,16 +347,22 @@ impl Company<'_> {
             let roster = task.paused.map(|_| Roster::of(self.store.as_ref())).transpose()?;
             let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_ref()?);
             let names = self.build.role_names()?;
-            let over = |held: &str| match given(held) {
-                Some(refusal) => Err(refusal),
-                None => rewrite.over(held).map(|text| rewrite.keyed(text, &names)),
+            // A missing plan reads as an empty text, so each fault here is one of the store.
+            let others = |id: &str| {
+                let text = self.store.as_ref().text(id, TaskFile::Plan)?;
+                Ok::<_, CompanyError>(Plan::from(text.as_str()))
             };
-            let (before, after) = write.replace(
-                rewrite.task_id.as_str(),
-                file,
-                |held| over(held).map_err(CompanyError::from),
-                file.name(),
-            )?;
+            let over = |held: &str| -> Result<String, CompanyError> {
+                if let Some(refusal) = given(held) {
+                    return Err(refusal.into());
+                }
+                let text = rewrite.over(held)?;
+                if let Some(refusal) = rewrite.typed(held, others)? {
+                    return Err(refusal.into());
+                }
+                Ok(rewrite.keyed(text, &names))
+            };
+            let (before, after) = write.replace(rewrite.task_id.as_str(), file, over, file.name())?;
             if rewrite.file == HandFile::Plan {
                 let member = task.member_of(&self.session).and_then(|member| task.names.get(member));
                 let by = member.map_or(self.session.id.as_str(), String::as_str);
