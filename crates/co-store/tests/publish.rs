@@ -15,7 +15,8 @@ use co_fixtures::Program;
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::store::{Clones, command, git};
 use co_store::board::Table;
-use co_store::publish::{AT_ONCE, AppLogin, LOG, LoginError, Pause, Publisher, Push, Spawn, Stall};
+use co_store::origin::{Origin, OriginError};
+use co_store::publish::{AT_ONCE, AppLogin, LOG, LoginError, Pause, PublishError, Publisher, Push, Spawn, Stall};
 use co_store::store::{Store, StoreError, Writers};
 use serde::Deserialize;
 
@@ -52,6 +53,11 @@ impl Main {
 
     fn login(&self) -> AppLogin {
         AppLogin::of(&self.checkout, &self.home).expect("the App's settings")
+    }
+
+    /// The address the company's settings name: the origin the clone was made from.
+    fn address(&self) -> Origin {
+        Origin::at(self.clones.dir().join("origin.git").display().to_string())
     }
 
     /// One write: one commit on the store's branch.
@@ -178,7 +184,7 @@ fn a_commit_is_pushed_once() {
     let main = Main::open();
     let store = main.store();
     Main::write(&store, "{}");
-    let mut publisher = Publisher::new(&store, main.login());
+    let mut publisher = Publisher::new(&store, main.login(), main.address());
     let mut told = Vec::new();
 
     publisher
@@ -189,6 +195,30 @@ fn a_commit_is_pushed_once() {
     assert!(told.is_empty(), "{told:?}");
     let held = publisher.lock().expect("the lock").expect("free");
     assert_eq!(publisher.turn(&held).expect("a turn"), Push::Clean);
+}
+
+/// Break: push to `origin` by its name, or skip the comparison, and the store's commits land where `origin` points.
+#[test]
+fn a_push_goes_nowhere_while_origin_names_another_repository() {
+    let main = Main::open();
+    let store = main.store();
+    Main::write(&store, "{}");
+    let elsewhere = main.clones.dir().join("elsewhere.git");
+    git(main.clones.dir(), &["init", "-q", "--bare", "elsewhere.git"]);
+    let named = elsewhere.display().to_string();
+    git(&main.checkout, &["remote", "set-url", "origin", &named]);
+    let mut publisher = Publisher::new(&store, main.login(), main.address());
+    let held = publisher.lock().expect("the lock").expect("free");
+
+    let refused = publisher.turn(&held);
+
+    let Err(PublishError::Origin(OriginError::Elsewhere { named: said, address })) = refused else {
+        panic!("{refused:?}")
+    };
+    assert_eq!(said.trim(), named);
+    assert_eq!(address, main.clones.dir().join("origin.git").display().to_string());
+    assert_eq!(main.origin(), "");
+    assert_eq!(git(&elsewhere, &["for-each-ref"]), "");
 }
 
 /// A push leaves the store's commit-graph holding every commit with its changed-path filters, so a path-limited log
@@ -202,7 +232,7 @@ fn a_push_writes_the_commit_graph_with_its_changed_path_filters() {
         Main::write(&store, &format!("{{\"n\": {n}}}"));
     }
 
-    Publisher::new(&store, main.login())
+    Publisher::new(&store, main.login(), main.address())
         .run(&mut Never, &mut |stall| panic!("{stall:?}"))
         .expect("the run");
 
@@ -233,7 +263,7 @@ fn a_push_runs_under_the_home_the_apps_helper_was_found_in() {
         format!("[url \"file://{}\"]\n\tinsteadOf = {moved}\n", origin.display()),
     )
     .expect("the home's git settings");
-    let mut publisher = Publisher::new(&store, main.login());
+    let mut publisher = Publisher::new(&store, main.login(), main.address());
     let held = publisher.lock().expect("the lock").expect("free");
 
     assert_eq!(publisher.turn(&held).expect("a turn"), Push::Pushed);
@@ -245,7 +275,7 @@ fn a_refused_push_stops_tells_once_and_changes_nothing_locally() {
     let main = Main::open();
     let store = main.store();
     Main::write(&store, "{}");
-    Publisher::new(&store, main.login())
+    Publisher::new(&store, main.login(), main.address())
         .run(&mut Never, &mut |_| {})
         .expect("the first publish");
     let other = main.clones.clone("other");
@@ -256,7 +286,7 @@ fn a_refused_push_stops_tells_once_and_changes_nothing_locally() {
     let foreign = main.origin();
     Main::write(&store, "{\"n\": 2}");
     let local = main.heads();
-    let mut publisher = Publisher::new(&store, main.login());
+    let mut publisher = Publisher::new(&store, main.login(), main.address());
     let mut told = Vec::new();
     let mut stop = Stop { asked: Vec::new() };
 
@@ -299,13 +329,13 @@ fn a_long_backlog_goes_in_parts() {
     let main = Main::open();
     let store = main.store();
     Main::write(&store, "{}");
-    Publisher::new(&store, main.login())
+    Publisher::new(&store, main.login(), main.address())
         .run(&mut Never, &mut |_| {})
         .expect("the first publish");
     let published = main.origin_count();
     let backlog = 2 * AT_ONCE + 100;
     main.write_behind(backlog);
-    let mut publisher = Publisher::new(&store, main.login());
+    let mut publisher = Publisher::new(&store, main.login(), main.address());
     let held = publisher.lock().expect("the lock").expect("free");
 
     let mut counts = Vec::new();
@@ -324,7 +354,7 @@ fn a_long_first_push_goes_in_parts() {
     let store = main.store();
     Main::write(&store, "{}");
     main.write_behind(AT_ONCE);
-    let mut publisher = Publisher::new(&store, main.login());
+    let mut publisher = Publisher::new(&store, main.login(), main.address());
     let held = publisher.lock().expect("the lock").expect("free");
     assert_eq!(publisher.turn(&held).expect("a turn"), Push::Pushed);
     assert_eq!(main.origin_count(), AT_ONCE);
@@ -335,7 +365,7 @@ fn a_write_while_the_publisher_lets_go_is_pushed_by_it() {
     let main = Main::open();
     let store = main.store();
     Main::write(&store, "{}");
-    let publisher = Publisher::new(&store, main.login());
+    let publisher = Publisher::new(&store, main.login(), main.address());
     let mut publisher = publisher;
     let held = publisher.lock().expect("the lock").expect("free");
     while publisher.turn(&held).expect("a turn") == Push::Pushed {}
@@ -343,7 +373,7 @@ fn a_write_while_the_publisher_lets_go_is_pushed_by_it() {
     // The publisher found origin clean; a write lands before it lets go, and the write's own publisher finds the
     // lock held and leaves.
     Main::write(&store, "{\"n\": 2}");
-    let theirs = Publisher::new(&store, main.login());
+    let theirs = Publisher::new(&store, main.login(), main.address());
     assert!(theirs.lock().expect("the lock").is_none());
     let again = publisher.release(held).expect("the release").expect("taken again");
 

@@ -12,6 +12,7 @@ use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::{QueueCheck, Stop};
 use co_review::company::{Merges, NewTask, Pin};
 use co_store::board::{BoardRoute, Form};
+use co_store::origin::Origin;
 use co_store::page::Page;
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
@@ -411,7 +412,7 @@ impl Heard {
         let main = company.main_checkout()?;
         let user = Home::of_user().map_err(|e| Heard::refused(&e))?;
         let login = AppLogin::of(&main, user.path()).map_err(|e| Heard::refused(&e))?;
-        let publisher = Publisher::new(store, login);
+        let publisher = Publisher::new(store, login, Origin::company());
         let kernel = Kernel::start(self.0.sender()).map_err(|e| Heard::refused(&e))?;
         kernel
             .follow(&publisher.ref_folder().map_err(|e| Heard::refused(&e))?)

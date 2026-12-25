@@ -21,6 +21,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::origin::{Origin, OriginError};
 use crate::store::{HEADS, ReadStore, SEEN, StoreError, UNSEEN, Unpublished};
 
 /// One push carries at most this many commits: a push given up on sends nothing, and 300 commits took 13 s.
@@ -352,6 +353,9 @@ pub enum PublishError {
     /// The store did not read.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The checkout's `origin` names another repository than the company's settings.
+    #[error(transparent)]
+    Origin(#[from] OriginError),
     /// git did not run.
     #[error(transparent)]
     Run(#[from] RunError),
@@ -385,6 +389,8 @@ pub trait Pause {
 pub struct Publisher<'s> {
     store: &'s ReadStore,
     login: AppLogin,
+    /// Where the pushes go.
+    origin: Origin,
     /// Origin's branch as this clone saw it at a refused push; empty when the store lacked it then.
     refused: Option<String>,
     /// Whether the managers heard of the failing pushes since the oldest unpublished commit, by its time.
@@ -392,11 +398,12 @@ pub struct Publisher<'s> {
 }
 
 impl<'s> Publisher<'s> {
-    /// The publisher of `store`, pushing with `login`.
-    pub fn new(store: &'s ReadStore, login: AppLogin) -> Publisher<'s> {
+    /// The publisher of `store`, pushing to `origin` with `login`.
+    pub fn new(store: &'s ReadStore, login: AppLogin, origin: Origin) -> Publisher<'s> {
         Publisher {
             store,
             login,
+            origin,
             refused: None,
             told: None,
         }
@@ -488,9 +495,13 @@ impl<'s> Publisher<'s> {
             }
             self.refused = None;
         }
-        let refspec = format!("{}:{HEADS}", self.next(&waiting)?);
-        let pushed = self.git(&["push", "--porcelain", "origin", &refspec])?;
+        let named = self.git(&["remote", "get-url", "origin"])?.checked()?.stdout;
+        let address = self.origin.checked(&String::from_utf8_lossy(&named))?.to_owned();
+        let next = self.next(&waiting)?;
+        let pushed = self.git(&["push", "--porcelain", &address, &format!("{next}:{HEADS}")])?;
         if pushed.succeeded() {
+            // A push by address moves no remote branch: origin's is set to what it now holds.
+            self.git(&["update-ref", SEEN, &next])?.checked()?;
             for upkeep in UPKEEP {
                 let done = self.git(upkeep)?;
                 if !done.succeeded() {
