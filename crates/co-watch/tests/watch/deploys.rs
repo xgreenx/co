@@ -190,6 +190,8 @@ fn event(kind: Kind, repo: &str, head: &str) -> GitHubEvent {
         change: None,
         branch: None,
         workflow: None,
+        base: None,
+        base: None,
     }
 }
 

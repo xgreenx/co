@@ -404,7 +404,10 @@ impl<'d> Routes<'d> {
         handlers.extend(desk.map(|desk| desk.handlers(&self.identify())).unwrap_or_default());
         handlers.extend(challenges);
         handlers.extend(chat.map(|chat| chat.handlers(&self.identify())).unwrap_or_default());
-        handlers.push(Arc::new(Misses(missing)));
+        handlers.push(Arc::new(Misses {
+            missing,
+            carry: self.carry.clone(),
+        }));
         handlers.extend(self.messages(takes.clone()));
         handlers.extend(self.views(buttons));
         handlers.push(Arc::new(disk));
@@ -701,6 +704,7 @@ impl<'d> Routes<'d> {
             presses,
             self.followed.runs.clone(),
             self.followed.conflicts.clone(),
+            self.carry.clone(),
             Arc::new(self.followed.offers.clone()),
             Arc::new(self.followed.merges.clone()),
         ];
