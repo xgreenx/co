@@ -333,6 +333,7 @@ impl Reader {
             | Body::Learned(_)
             | Body::PrOutside(_)
             | Body::PrRow(_)
+            | Body::Published(_)
             | Body::PrHeld(_)
             | Body::PrTagged(_)
             | Body::PrUntagged(_)

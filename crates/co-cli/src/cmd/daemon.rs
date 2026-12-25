@@ -80,6 +80,7 @@ use co_watch::notesources::NoteSources;
 use co_watch::offers::{OfferNews, Offers};
 use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
+use co_watch::published::Releases;
 use co_watch::quiet::SlowBuilds;
 use co_watch::reminders::DueReminders;
 use co_watch::resolved::Resolved;
@@ -991,6 +992,16 @@ impl Daemon {
                     store: store.clone(),
                     github: self.github(),
                     approvals: self.config.approvals.clone(),
+                },
+            )
+            .map_err(started)?;
+        running
+            .start(
+                &duties,
+                Releases {
+                    store: store.clone(),
+                    github: self.github(),
+                    routing: self.config.routing.clone(),
                 },
             )
             .map_err(started)?;
