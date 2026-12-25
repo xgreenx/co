@@ -139,11 +139,13 @@ fn a_request_that_lacks_its_leads_verdict_alone_asks_that_lead_once() {
     assert_eq!(asks.told(), []);
 }
 
-/// Break: ask while any other seat is silent too.
+/// Breaks: ask while any other seat is silent too; or while a reviewer's `changes` waits for the author.
 #[test]
 fn a_request_that_lacks_another_verdict_too_asks_nobody() {
     let mut asks = Asks::new();
     asks.verdict("developer", "developer", Decision::Approve);
+    assert_eq!(asks.told(), []);
+    asks.verdict("peer", "developer", Decision::Changes);
     assert_eq!(asks.told(), []);
 }
 

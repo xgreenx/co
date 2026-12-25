@@ -1004,7 +1004,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
 
     /// The turn of a PR that waits for its judge alone ([`Task::judge`]): each review group that is silent at its latest
     /// head is the team lead's to fill, or a `changes` given after the lead's approve awaits the lead's call. None
-    /// before the author's own approve there: the author hasn't called it ready.
+    /// before the author's own approve there, since the author hasn't called it ready, nor while a reviewer asks for
+    /// changes there: those are the author's to answer first.
     pub fn judges(&mut self, pr: &PullRequestRef) -> Result<Option<Turn>, C::Error> {
         let Some(turn) = self.turn(pr)?.filter(|turn| turn.who == Who::Reviewers) else {
             return Ok(None);
@@ -1016,6 +1017,9 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         }
         if !turn.decide.is_empty() {
             return Ok(Some(turn));
+        }
+        if !self.objectors(pr, sha, None)?.is_empty() {
+            return Ok(None);
         }
         let judged = self.reviews(pr, sha)?.contains_key(self.task.judge(pr));
         let alone = |group: &Group| group.iter().any(|role| role == TEAM_LEAD);
