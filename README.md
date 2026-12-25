@@ -92,10 +92,10 @@ A task goes from its intake, where its goal is written down, through triage, dis
 
 The page is a repository of its own, [`co-ui`](https://github.com/xgreenx/co-ui), and needs no build. `co page` serves it on a socket file that your account alone can open, and a proxy of yours brings the browser there. Here that is [Caddy](https://github.com/caddyserver/caddy/releases) 2, whose releases list the checksum of each file.
 
-1. **The page** goes beside the program, under the program's name with `.page` behind it:
+1. **The page** goes beside the program, under the program's name with `.web` behind it:
    ```sh
    git clone https://github.com/xgreenx/co-ui ../co-ui
-   ln -s "$PWD/../co-ui/page" target/debug/co.page
+   ln -s "$PWD/../co-ui/page" target/debug/co.web
    ```
 2. **The server** runs beside the daemon. Its log names its socket file:
    ```sh
