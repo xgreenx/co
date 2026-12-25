@@ -385,7 +385,7 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
         "Porch | whoever comes first | any | open".to_owned(),
         "Roof | dev-1 | any | done".to_owned(),
     ];
-    let [before, after] = [&before, &after].map(|rows| rows.iter().map(String::as_str).collect::<Vec<_>>());
+    let [before, after] = [&before[..], &after[..]].map(|rows| rows.iter().map(String::as_str).collect::<Vec<_>>());
     let line = |text: &str| Some(format!("| {text} |"));
 
     assert_eq!(
