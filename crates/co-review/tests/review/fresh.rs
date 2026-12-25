@@ -113,9 +113,8 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
     desk.plan(&[("A", free, "any", "open"), ("B", free, "any", "open")])?;
     desk.begins("dev-row", "c-1", HEARD, false)?;
     let desk = desk.later();
-    for row in ["A", "B"] {
-        desk.co("dev-row").take(desk.id(), row)?;
-    }
+    // It takes B with it: both fit into what a member may hold.
+    desk.co("dev-row").take(desk.id(), "A")?;
     desk.logs_end("dev-row", "A", None)?;
     fs::write(
         desk.path("plan.md"),
@@ -136,11 +135,9 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
     })?;
     assert_eq!(begins()?, [""; 0], "B goes on after the hold");
     let plan = desk.file("plan.md");
-    let waits = plan.lines().map(|line| match line.contains("| B |") {
-        true => line.replacen("| any |", "| Q-0001 |", 1) + "\n",
-        false => format!("{line}\n"),
-    });
-    fs::write(desk.path("plan.md"), waits.collect::<String>())?;
+    let (before, after) = plan.rsplit_once("| any |").ok_or("B waits for nothing")?;
+    fs::write(desk.path("plan.md"), format!("{before}| Q-0001 |{after}"))?;
+    desk.questions.0.replace(None);
     begins().expect_err("nobody tells the questions");
     let open = Stands::Open {
         asker: "local_dev".to_owned(),
