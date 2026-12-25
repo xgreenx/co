@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use co_core::{MANAGER, Refusal, TEAM_LEAD};
 use co_store::task::{TaskFile, Tasks as _};
-use co_store::{Given, Ordered, Plan, Typed, Ungiven};
+use co_store::{Given, Ordered, Plan, Typed, Ungiven, Untyped};
 use jiff::tz::TimeZone;
 
 use crate::company::{Company, CompanyError};
@@ -53,8 +53,8 @@ pub enum Left {
 impl Company<'_> {
     /// Gives each open task's plan the columns `after` and `points`, as [`Plan::ordered`] makes it from the plan as it stands, with
     /// the rows of `given`; with `write`, all of them in one write under the store lock, so no plan moves between its
-    /// read and its write; else nothing is written. A new plan that [`Plan::typed`] refuses, as it refuses a hand
-    /// write, is left as it stands. For the manager and the team leads.
+    /// read and its write; else nothing is written. A plan whose rows given by hand [`Plan::typed`] refuses, as it
+    /// refuses a hand write, is left as it stands. For the manager and the team leads.
     pub fn order(&self, given: &[Given], write: bool) -> Result<Orders, CompanyError> {
         let staff = self.staff()?;
         let member = self.standing(&staff)?;
@@ -84,7 +84,24 @@ impl Company<'_> {
             let mut orders = orders.borrow_mut();
             Ok(match Plan::from(held).ordered(today, &mine) {
                 Ok(Some((text, rows))) => {
-                    let typed = Plan::from(text.as_str()).typed(&Plan::from(held), task, &others)?;
+                    // The plan as `co` orders it alone differs only in the rows given: only those are checked.
+                    let alone = match mine.is_empty() {
+                        true => text.clone(),
+                        false => Plan::from(held)
+                            .ordered(today, &[])
+                            .ok()
+                            .flatten()
+                            .map_or_else(|| held.to_owned(), |(alone, _)| alone),
+                    };
+                    let typed = Plan::from(text.as_str()).typed(&Plan::from(alone.as_str()), task, others)?;
+                    // The order writes no owner cell: a take or an owner cell it finds stood so before.
+                    let typed: Vec<Typed> = typed
+                        .into_iter()
+                        .filter_map(|mut one| {
+                            one.why.retain(|why| !matches!(why, Untyped::Owner | Untyped::Took));
+                            (!one.why.is_empty()).then_some(one)
+                        })
+                        .collect();
                     if !typed.is_empty() {
                         orders.left.push(Left::Typed {
                             task: task.to_owned(),
@@ -127,7 +144,7 @@ impl Company<'_> {
         let mut orders = orders.into_inner();
         let elsewhere = given.iter().filter(|one| !open.contains(&one.task));
         orders.left.extend(elsewhere.map(|one| {
-            Left::from(Ungiven {
+            Left::from(Ungiven::Unopen {
                 task: one.task.clone(),
                 row: one.row.clone(),
             })

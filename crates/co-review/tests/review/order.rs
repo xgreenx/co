@@ -66,7 +66,7 @@ fn a_given_row_the_plan_lacks_leaves_the_plan_and_is_named() -> Outcome {
     ];
     let orders = desk.co("manager").order(&rows, true)?;
     assert!(orders.ordered.is_empty());
-    let named = |task: &str, row: &str| Ungiven {
+    let named = |task: &str, row: &str| Ungiven::Unopen {
         task: task.to_owned(),
         row: row.to_owned(),
     };
@@ -103,6 +103,29 @@ fn a_given_after_naming_no_row_leaves_the_plan_and_is_named() -> Outcome {
     let why: Vec<(&str, &[Untyped])> = typed.iter().map(|row| (row.id.as_str(), &row.why[..])).collect();
     assert_eq!(why, [("Mark", &[Untyped::Unnamed("Gone".to_owned())][..])]);
     assert_eq!(desk.file("plan.md"), BEFORE);
+    Ok(())
+}
+
+/// The order writes no owner cell: an owner cell nobody is offered, on a row given or not, stood so before and leaves no
+/// plan as it is. Break: check every row of the new plan, or keep `Owner` among the faults of a given row.
+#[test]
+fn only_what_the_given_cells_write_is_checked() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("manager", "manager", "claude")?;
+    let before = format!("{BEFORE}| Old | the lead decides | open |\n| Kept | the lead decides | open |\n");
+    fs::write(desk.path("plan.md"), &before)?;
+    let given = ["Mark", "Kept"].map(|row| Given {
+        task: desk.id().to_string(),
+        row: row.to_owned(),
+        after: Some(cell("Core")),
+        state: None,
+    });
+    let orders = desk.co("manager").order(&given, true)?;
+    assert_eq!(orders.left, []);
+    let plan = desk.file("plan.md");
+    assert!(plan.contains("| Old | the lead decides | any | open |"), "{plan}");
+    assert!(plan.contains("| Mark | dev-1 | Core | open |"), "{plan}");
+    assert!(plan.contains("| Kept | the lead decides | Core | open |"), "{plan}");
     Ok(())
 }
 

@@ -721,9 +721,32 @@ fn a_given_row_goes_to_the_open_row_of_its_word() {
     assert!(text.contains("| Kiln | dev-2 | – | Core |  | open |"), "{text}");
     assert_eq!(
         before.ordered(date(2026, 12, 25), &[given("Gone")]),
-        Err(Ungiven {
+        Err(Ungiven::Unopen {
             task: "T-0001".to_owned(),
             row: "Gone".to_owned()
+        })
+    );
+}
+
+/// A row given by hand whose word two open rows share is for neither, and refuses the plan. Break: give the cells to
+/// the first open row of the word.
+#[test]
+fn a_given_row_whose_word_two_open_rows_share_is_refused() {
+    let before = Plan::from(
+        "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n| Core | dev-1 | – | open |\n\
+         | Lost | dev-1 | – | open |\n| Lost | dev-2 | – | open |\n",
+    );
+    let given = Given {
+        task: "T-0001".to_owned(),
+        row: "Lost".to_owned(),
+        after: Some(cell("Core")),
+        state: None,
+    };
+    assert_eq!(
+        before.ordered(date(2026, 12, 25), &[given]),
+        Err(Ungiven::Twice {
+            task: "T-0001".to_owned(),
+            row: "Lost".to_owned()
         })
     );
 }
@@ -831,7 +854,7 @@ fn a_row_given_by_hand_has_its_cells_and_a_given_row_the_plan_lacks_leaves_it_al
     );
     assert_eq!(
         before.ordered(date(2026, 12, 25), &[given("Gone", None, Some("open"))]),
-        Err(Ungiven {
+        Err(Ungiven::Unopen {
             task: "T-0001".to_owned(),
             row: "Gone".to_owned()
         })

@@ -108,14 +108,25 @@ impl From<Cell> for String {
     }
 }
 
-/// A row given by hand that its plan does not have open, which leaves the plan as it is.
+/// A row given by hand that names no one open row of its plan, which leaves the plan as it is.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{task} has no open row {row} in a table without `after`, which its lead gave by hand")]
-pub struct Ungiven {
-    /// The task.
-    pub task: String,
-    /// The row it lacks.
-    pub row: String,
+pub enum Ungiven {
+    /// The plan has no open row of that word.
+    #[error("{task} has no open row {row} in a table without `after`, which its lead gave by hand")]
+    Unopen {
+        /// The task.
+        task: String,
+        /// The row it lacks.
+        row: String,
+    },
+    /// The plan has two open rows of that word, so the cells given are for neither.
+    #[error("{task} has two open rows {row}, so what its lead gave by hand is for neither: give each its own word")]
+    Twice {
+        /// The task.
+        task: String,
+        /// The word of both rows.
+        row: String,
+    },
 }
 
 /// One row of a plan given the column `after`.
@@ -137,7 +148,7 @@ impl Plan {
     /// is, but where its state names what `co` can watch, which goes to `after` and opens it, and `waiting` or `waits`:
     /// open with something named, else held, since nothing would end that wait. A day counts from `today` on. A row of
     /// `given` has its cells as given on the open row of its word, what its `after` names waited for; one the plan has
-    /// no open row for refuses it all.
+    /// no open row for, or two, refuses it all.
     pub fn ordered(&self, today: Date, given: &[Given]) -> Result<Option<(String, Vec<Ordered>)>, Ungiven> {
         let rows = self.rows();
         let outside = Outside::default();
@@ -232,11 +243,13 @@ impl Plan {
                 });
             }
         }
-        if let Some(lacked) = given.iter().find(|one| !handed.contains(&one.row.as_str())) {
-            return Err(Ungiven {
-                task: lacked.task.clone(),
-                row: lacked.row.clone(),
-            });
+        for one in given {
+            let (task, row) = (one.task.clone(), one.row.clone());
+            match handed.iter().filter(|word| **word == one.row).count() {
+                0 => return Err(Ungiven::Unopen { task, row }),
+                1 => {}
+                _ => return Err(Ungiven::Twice { task, row }),
+            }
         }
         let text = Plan::from(lines.concat().as_str()).pointed();
         Ok((text != self.text).then_some((text, found)))
