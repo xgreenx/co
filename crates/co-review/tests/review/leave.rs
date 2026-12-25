@@ -3,9 +3,12 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::path::Path;
 
-use co_core::{Body, Left, PushRef, QuestionId, System};
+use co_core::{Body, Left, PrLinked, PushRef, QuestionId, System};
+use co_fixtures::pr;
 use co_fixtures::store::git;
+use co_fixtures::tasks::pull;
 use co_review::leave::{HowFar, Leaving};
 use co_store::raised::{Answer, Stands};
 use co_store::roster::Roster;
@@ -145,9 +148,36 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     Ok(())
 }
 
-/// A clone with a change or a commit no remote has is no place to let a row go from, nor one on no branch, nor a folder
-/// in no clone; a pushed one names its branch. Breaks: skip the status, the log against the remotes, or the branch, and
-/// the let-go goes on.
+/// A link that names the row takes it as a take does, so it too waits for the question the row was let go with.
+/// Break: run the let-go's check only for a take, and dev-10's link takes row A while Q-0012 is open.
+#[test]
+fn a_link_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
+    let desk = desk()?;
+    desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
+    desk.questions.0.replace(Some(vec![question("Q-0012", unanswered())?]));
+    desk.write_to(
+        &desk.task,
+        "dev-10",
+        PrLinked {
+            url: pull(pr!(21)),
+            author: String::new(),
+        },
+    )?;
+    let mut co = desk.co("dev-10");
+    let row = co.open_row(desk.id(), "A")?;
+    assert_eq!(
+        co.row_of(desk.id(), &pull(pr!(21)), Some(row)).refused(),
+        format!(
+            "row A of {} waits for `Q-0012` since dev-9 let it go: it is offered once that is answered.",
+            desk.task
+        )
+    );
+    Ok(())
+}
+
+/// A clone with a change or a commit no remote has is no place to let a row go from, nor one on no branch of origin at its
+/// commit, nor a folder in no clone; a pushed one names its branch as origin names it. Breaks: skip the status, the log
+/// against the remotes, the branch, or whether origin's branch is at the commit, and the let-go goes on.
 #[test]
 fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     let folder = tempfile::tempdir()?;
@@ -215,12 +245,41 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
         ))
     );
     git(&clone, &["checkout", "-q", "reader"]);
+    let not_origins = |clone: &Path| -> Outcome<Result<(), String>> {
+        let leaving = Leaving::of(summary())?.from_clone(clone, &System::default());
+        Ok(leaving.map(|_| ()).map_err(|refusal| refusal.to_string()))
+    };
+    let refused = Err(format!(
+        "{} stands on no branch of an origin GitHub holds; check out the pushed branch of the work.",
+        clone.display()
+    ));
+    assert_eq!(not_origins(&clone)?, refused, "pushed to another remote alone");
+    git(&clone, &["update-ref", "refs/remotes/origin/work", "HEAD"]);
+    git(&clone, &["branch", "-q", "--set-upstream-to", "origin/work"]);
+    fs::write(clone.join("writer.rs"), "fn write() {}\n")?;
+    git(&clone, &["add", "writer.rs"]);
+    git(
+        &clone,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "the writer",
+        ],
+    );
+    git(&clone, &["push", "-q", "kept", "reader"]);
+    assert_eq!(not_origins(&clone)?, refused, "origin's branch is behind");
+    git(&clone, &["update-ref", "refs/remotes/origin/work", "HEAD"]);
     let pushed = Leaving::of(summary())?.from_clone(&clone, &System::default())?;
     let desk = desk()?;
     let (task, _) = desk.co("dev-9").leave(desk.id(), "A", pushed)?;
     let branch = PushRef {
         repo: "o/r".parse()?,
-        branch: "reader".to_owned(),
+        branch: "work".to_owned(),
     };
     assert_eq!(
         task.row_lefts.get("A").and_then(|left| left.branch.as_ref()),

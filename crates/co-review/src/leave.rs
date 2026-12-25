@@ -113,15 +113,23 @@ impl Leaving {
                 folder.display()
             )));
         }
-        let branch = text(&["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
+        // The branch as origin holds it, by the name it has there, and only while it is at this commit.
+        let upstream = text(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).unwrap_or_default();
+        let at_head = text(&["rev-parse", "@{upstream}"]).ok() == text(&["rev-parse", "HEAD"]).ok();
+        let branch = upstream
+            .strip_prefix("origin/")
+            .filter(|name| !name.is_empty() && at_head);
         let origin = text(&["remote", "get-url", "origin"]).unwrap_or_default();
-        let Some(repo) = Repo::of_remote(&origin).filter(|_| !branch.is_empty()) else {
+        let Some((repo, branch)) = Repo::of_remote(&origin).zip(branch) else {
             return Err(Refusal::new(format!(
                 "{} stands on no branch of an origin GitHub holds; check out the pushed branch of the work.",
                 folder.display()
             )));
         };
-        self.branch = Some(PushRef { repo, branch });
+        self.branch = Some(PushRef {
+            repo,
+            branch: branch.to_owned(),
+        });
         Ok(self)
     }
 }
