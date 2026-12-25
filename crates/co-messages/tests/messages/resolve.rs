@@ -1586,8 +1586,8 @@ fn a_park_until_a_settled_or_unread_pr_or_an_unsent_message_is_refused() {
     assert_eq!(
         refused[1],
         format!(
-            "{} did not read on GitHub, so a park until it might never return: gh: HTTP 502; park {ask} until a \
-             moment instead",
+            "{} did not read on GitHub, so a park until it might never return: gh: HTTP 502; park {ask} again \
+             once GitHub answers",
             pr(14)
         )
     );
@@ -1668,7 +1668,7 @@ fn a_park_until_a_message_that_asks_no_answer_or_the_ask_itself_is_refused() {
     let refused = [ask, notice, answer].map(|id| desk.resolve(ME, park(id)).expect_err("refused"));
     assert_eq!(
         refused[0],
-        format!("{ask} would wait for its own answer: park it until another ask's answer, a PR or a moment")
+        format!("{ask} would wait for its own answer: park it until another ask's answer or a PR")
     );
     for (id, refusal) in [(notice, &refused[1]), (answer, &refused[2])] {
         assert_eq!(

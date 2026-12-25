@@ -258,8 +258,8 @@ impl Sending {
                 }
                 Err(e) => {
                     return Err(Refusal::new(format!(
-                        "{pr} did not read on GitHub, so a park until it might never return: {e}; try \
-                         again, or park {item} until what waits behind it"
+                        "{pr} did not read on GitHub, so a park until it might never return: {e}; park \
+                         {item} again once GitHub answers"
                     )));
                 }
             }

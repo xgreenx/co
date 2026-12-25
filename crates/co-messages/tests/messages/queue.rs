@@ -488,7 +488,7 @@ fn a_read_ask_in_the_queue_is_work_and_a_parked_one_is_none() {
     assert_eq!(room.inbox("dev_4").load(), 1, "an unread ask is one piece of work");
     assert_eq!(room.inbox("dev_2").load(), 0);
     assert!(room.settle(&pr, at(5), Settling::Closed).expect("a settle"));
-    assert_eq!(room.inbox("dev_2").load(), 1, "back from its park");
+    assert_eq!(room.queue("dev_2"), [id(2)], "back from its park");
     assert_eq!(room.dispatch(&["dev_1", "dev_3"], &[]), Some("dev_3"));
 }
 
