@@ -1,10 +1,10 @@
 //! `answers.jsonl` in a task's folder: what the author of a pull request was asked at each head, what it answered, and
-//! how a reviewer judged each answer. [`AnswerLog`] tells from it what is open at a head.
+//! how a reviewer judged each answer; and what each reviewer was asked for its role, with its answers. [`AnswerLog`] tells from it what is open at a head.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use co_core::{At, PullRequestRef, Sha, checked_text};
+use co_core::{At, PullRequestRef, RoleKey, Sha, checked_text};
 use co_ledger::LogError;
 use co_store::log::TaskRow;
 use co_store::task::{TaskFile, Tasks};
@@ -12,7 +12,7 @@ use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
 use crate::outside::{CallId, CallKind, OutsideCall, QuestionName};
-use crate::scope::ScopeName;
+use crate::scope::{InScope, ScopeName};
 
 mod asking;
 mod given;
@@ -20,7 +20,7 @@ mod lot;
 
 pub use asking::{AskedAt, Ring, Weighed};
 pub(crate) use given::Entry;
-pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds};
+pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds, Own};
 pub(crate) use lot::Half;
 pub use lot::Halves;
 
@@ -80,6 +80,15 @@ enum RowBody {
     Refused(Waiting),
     /// The reviewer's judgements.
     Judged { judgements: Vec<Judged> },
+    /// The questions of its role put to a reviewer, once per head.
+    #[serde(rename = "review-asked")]
+    ReviewAsked {
+        role: RoleKey,
+        questions: Vec<QuestionName>,
+    },
+    /// The reviewer's answers to them, given with its verdict.
+    #[serde(rename = "review-answered")]
+    ReviewAnswered { role: RoleKey, answers: Vec<OwnAnswered> },
     /// A kind of a later version.
     #[serde(other)]
     Unknown,
@@ -102,6 +111,9 @@ struct AskedHere {
     /// The files GitHub gives no patch of, which nobody read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unread: Vec<String>,
+    /// The scopes the change is in, by which a reviewer's questions fit it; none in a line of an earlier version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scopes: Option<Vec<InScope>>,
 }
 
 /// One place of a change and the questions it is asked.
@@ -251,6 +263,17 @@ struct Answered {
     mended: Option<Sha>,
 }
 
+/// A reviewer's answer to a question of its role.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+struct OwnAnswered {
+    question: QuestionName,
+    #[serde(flatten)]
+    grounds: Grounds,
+    /// The number of the review's finding it led to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finding: Option<usize>,
+}
+
 /// What an answer rests on.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -366,18 +389,26 @@ impl AnswerLog {
                         }
                     }
                 }
-                RowBody::Refused(_) | RowBody::Unknown => {}
+                RowBody::Refused(_)
+                | RowBody::ReviewAsked { .. }
+                | RowBody::ReviewAnswered { .. }
+                | RowBody::Unknown => {}
             }
         }
         answers
     }
 
-    /// What was asked at `sha`, with how each question stands; none where nobody asked there yet.
-    fn at(&self, sha: &Sha) -> Option<AskedHead> {
-        let asked = self.0.iter().rev().find_map(|row| match &row.body {
+    /// What the change was found to ask at `sha`; none where nobody asked there yet.
+    fn here(&self, sha: &Sha) -> Option<&AskedHere> {
+        self.0.iter().rev().find_map(|row| match &row.body {
             RowBody::Asked(asked) if row.sha == *sha => Some(asked),
             _ => None,
-        })?;
+        })
+    }
+
+    /// The same with how each question stands.
+    fn at(&self, sha: &Sha) -> Option<AskedHead> {
+        let asked = self.here(sha)?;
         let answers = self.answers(sha);
         let points = asked.points.iter().map(|point| {
             let stands = |name: &QuestionName| {
