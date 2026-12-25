@@ -237,10 +237,10 @@ impl Scene {
         if !here.is_empty() {
             return here;
         }
-        let everywhere = directory.roles.get(role).into_iter().flatten();
-        everywhere
-            .filter(|member| directory.staff.contains(*member))
-            .cloned()
+        let holders = directory.holders(role).into_iter();
+        holders
+            .filter(|member| directory.staff.contains_key(*member))
+            .map(str::to_owned)
             .collect()
     }
 
