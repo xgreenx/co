@@ -98,10 +98,11 @@ impl Lines {
 
     /// Starts the conversation `claude` over, as when it opens or was compacted: every line can come again. `role` is
     /// its member's, none for a session off the staff. One told of the battery stays told, since the hold it was given
-    /// outlives a compaction: it still hears that power is back.
+    /// outlives a compaction: it still hears that power is back. What its turn was held on stays too.
     pub fn renew(&self, claude: &str, role: Option<&str>) -> Result<(), LinesError> {
         let conversation: Conversation = claude.parse().map_err(|_| LinesError::Named(claude.to_owned()))?;
         let on_battery = self.clear(&conversation, BATTERY)?;
+        let held = self.held_on(&conversation)?;
         let folder = self.folder(&conversation);
         fs::remove_dir_all(&folder)
             .if_there()
@@ -111,6 +112,9 @@ impl Lines {
         }
         if on_battery {
             self.mark(&conversation, BATTERY)?;
+        }
+        if held != HeldOn::default() {
+            self.hold_on(&conversation, &held)?;
         }
         Ok(())
     }

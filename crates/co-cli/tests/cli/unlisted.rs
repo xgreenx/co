@@ -69,7 +69,7 @@ impl Desk {
     }
 }
 
-/// Break: forget what the turn was held on; the judge reads "Noted." alone and the question is lost.
+/// A compaction between two replies changes nothing. Break: forget what the turn was held on; the judge reads "Noted." alone and the question is lost.
 #[test]
 fn a_question_holds_the_turn_until_the_list_covers_it_and_a_short_reply_does_not_end_it() -> Result<(), Box<dyn Error>>
 {
@@ -79,6 +79,7 @@ fn a_question_holds_the_turn_until_the_list_covers_it_and_a_short_reply_does_not
     let held = desk.ends(&format!("The page is live. {ASKED}"), &ask)?;
     assert_eq!((held.went, held.sentences), (Went::Held, vec![ASKED.to_owned()]));
 
+    Lines::of(&desk.home()).renew(CONVERSATION, Some(MANAGER))?;
     let still = desk.ends("Noted.", &ask)?;
     assert_eq!((still.went, still.sentences), (Went::Held, vec![ASKED.to_owned()]));
     let read = fs::read_to_string(desk.root.path().join("stdin"))?;
