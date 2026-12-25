@@ -2,6 +2,7 @@
 
 mod label;
 mod owner;
+mod state;
 mod waits;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -16,6 +17,7 @@ use regex::{Captures, Regex};
 pub use label::{Label, unmarked};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
+pub use state::RowState;
 pub use waits::{Need, Needed, Outside, Stands, Wait, Waits, What};
 
 use crate::task::Take;
@@ -267,6 +269,17 @@ impl Row {
     pub fn taker(&self) -> Option<&str> {
         match self.cell()? {
             OwnerCell::Took { by, .. } => Some(by),
+            _ => None,
+        }
+    }
+
+    /// The member it named before the take that its owner cell reads as.
+    pub fn taken_from(&self) -> Option<&str> {
+        match self.cell()? {
+            OwnerCell::Took { was, .. } => match OwnerCell::try_from(was) {
+                Ok(OwnerCell::Wish(name)) => Some(name),
+                _ => None,
+            },
             _ => None,
         }
     }

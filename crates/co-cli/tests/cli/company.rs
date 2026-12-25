@@ -18,6 +18,7 @@ use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{
     At, Blocker, Body, Build, Env, Pid, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock, TaskId,
+    WATCHER,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
@@ -33,6 +34,7 @@ use co_messages::files::Picked;
 use co_messages::messages::record::Wake;
 use co_messages::msg::answer_files::NoteFilesRoute;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
+use co_messages::msg::taken::{Marked, TakenRoute};
 use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_messages::word::AnswerRoomRoute;
@@ -88,6 +90,8 @@ struct Queue {
     open: Vec<Item>,
     /// Each resolution the daemon took.
     resolved: Vec<Resolve>,
+    /// Each message marked taken.
+    taken: Vec<MessageId>,
     /// Whether the caller asked for the owner's decisions new to it.
     decided: bool,
     /// Whether a member's file has room.
@@ -264,6 +268,13 @@ impl Case {
                 }
                 (AnswerRoomRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").roomy),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
+                (TakenRoute::NAME, Some(Written::Shown(id)), _) => {
+                    taken.1.lock().expect("the queue").taken.push(id);
+                    Answer::of(&Marked {
+                        sender: WATCHER.to_owned(),
+                        question: None,
+                    })
+                }
                 (ReadRoute::NAME, Some(Written::Read(ids)), _) => {
                     let read = |item: &Item| matches!(item, Item::Unread { id, .. } if ids.contains(id));
                     taken.1.lock().expect("the queue").open.retain(|item| !read(item));
@@ -2054,8 +2065,22 @@ fn review_ask(id: &str, key: &str, pr: &str) -> Item {
     }
 }
 
+/// The open ask `id` of the watcher, for a review of PR 9.
+fn watcher_ask(id: &str) -> Item {
+    Item::Ask {
+        id: id.parse::<MessageId>().expect("an id"),
+        from: member_name(WATCHER),
+        at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
+        review: Some(ReviewAsk {
+            pr: URL.parse().expect("a pull request"),
+            sender: WATCHER.to_owned(),
+        }),
+    }
+}
+
 /// Breaks: leave the author's ask open, and the reviewer answers it by hand after its verdict; answer each ask that
-/// names the PR, and the lead's question is closed by a verdict that does not answer it.
+/// names the PR, and the lead's question is closed by a verdict that does not answer it; or answer the watcher, which
+/// reads nothing.
 #[test]
 fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
     for decision in ["approve", "changes"] {
@@ -2064,6 +2089,7 @@ fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
             review_ask("M-0011", "developer", URL),
             review_ask("M-0012", "team-lead", URL),
             review_ask("M-0013", "developer", &format!("https://github.com/{REPO}/pull/10")),
+            watcher_ask("M-0014"),
         ];
         let printed = desk.judge("peer", &[decision]);
         let answer = Resolve::Re {
@@ -2074,8 +2100,15 @@ fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
             ask: false,
             files: Vec::new(),
         };
-        assert_eq!(desk.sent.1.lock().expect("the queue").resolved, [answer], "{decision}");
-        assert_eq!(settled(&printed), [SETTLED], "{decision}");
+        let queue = desk.sent.1.lock().expect("the queue");
+        assert_eq!(queue.resolved, [answer], "{decision}");
+        assert_eq!(
+            queue.taken,
+            ["M-0014".parse::<MessageId>().expect("an id")],
+            "{decision}"
+        );
+        let watcher = SETTLED.replace("M-0011 from dry-developer", "M-0014 from co-watch");
+        assert_eq!(settled(&printed), [SETTLED, &watcher], "{decision}");
     }
 }
 
@@ -2167,4 +2200,37 @@ fn a_plan_s_save_asks_what_an_opened_row_waits_for_where_the_routing_table_says_
 
     let question = "`C` waits for `A`. What does it need from it: a type, a trait, an endpoint?";
     assert_eq!(out.matches(question).count(), 1, "{out}");
+}
+
+/// Breaks: tell the team lead alone, and the member that the row named goes on to begin it; leave the row as it is
+/// without a moment in the settings, and nobody but that member ever takes it.
+#[test]
+fn who_a_taken_row_named_hears_who_took_it() {
+    let desk = Desk::new();
+    desk.case.hire("dev-9", "developer");
+    desk.case.hire("dev-8", "developer");
+    let plan = PLAN.replace("free (developer)", "dev-8");
+    fs::write(desk.case.path("plan.md"), plan).expect("a plan");
+    let take = || {
+        let env = desk.env("dev-9");
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: co_cli::Company::new(&env, Build::at(&desk.build), SystemClock),
+            out: &mut out,
+        };
+        ctx.run(action(&["take", &desk.case.task, "A"]))
+    };
+    take().expect_err("a row that waits for dev-8");
+    assert_eq!(desk.inbox("dev-8"), Vec::<String>::new());
+
+    let routing = desk.build.join("routing.toml");
+    let shipped = fs::read_to_string(&routing).expect("the shipped table");
+    fs::remove_file(&routing).expect("the link to it");
+    let opened = format!("named_rows_free = \"2026-01-01T00:00:00+00:00\"\n{shipped}");
+    fs::write(&routing, opened).expect("a table that opens such rows");
+    assert_eq!(take().expect("the row"), ExitCode::SUCCESS);
+
+    let told = format!("{}: dev-9 took row A.", desk.case.task);
+    assert_eq!(desk.inbox("dev-8"), [format!("{told} It named you.")]);
+    assert_eq!(desk.inbox("team-lead"), [told]);
 }

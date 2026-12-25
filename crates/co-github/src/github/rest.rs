@@ -91,6 +91,12 @@ pub(crate) struct Pulled {
     /// The commit it was merged by; of an open one it is a merge that GitHub tried.
     #[serde(default)]
     pub(crate) merge_commit_sha: Option<Sha>,
+    /// When it was merged.
+    #[serde(default)]
+    pub(crate) merged_at: Option<Stamp>,
+    /// How many commits it has.
+    #[serde(default)]
+    pub(crate) commits: usize,
     /// What GitHub says of its merge.
     pub(crate) mergeable_state: MergeableState,
     pub(crate) draft: bool,

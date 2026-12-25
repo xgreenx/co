@@ -21,7 +21,7 @@ use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, DirectoryError, Member, Roster, RosterError, Session};
 use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
-use co_store::{Need, Plan, Row, Stands, Wait, Waits, What};
+use co_store::{Need, Plan, Row, RowState, Stands, Waits, What};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
@@ -541,6 +541,7 @@ impl Company<'_> {
             let taking = Taking {
                 member,
                 limits: &limits,
+                staff: self.sharing(&roster, write.now()),
                 named,
                 waits: &waits,
                 begun: false,
@@ -579,6 +580,7 @@ impl Company<'_> {
         let Taking {
             member,
             limits,
+            staff,
             named,
             waits,
             begun,
@@ -602,6 +604,7 @@ impl Company<'_> {
                 member,
                 session: &session,
                 limits,
+                staff,
             };
             if let Some(refusal) = task.take_refusal(&taker, &row) {
                 return Err(task.refused_take(refusal, &plan, &taker));
@@ -609,12 +612,15 @@ impl Company<'_> {
             if let Some(refusal) = Company::awaits_answer(waits, &task, &row) {
                 return Err(refusal);
             }
-            let wait = match begun {
-                true => row.on_hold().map(|state| Wait::State(Row::cut(state))),
-                false => waits.wait(&task.id, &row),
+            // Work that has begun goes on past what the row waits for, and past its other open requests.
+            let state = waits.state(&task.id, &row);
+            let stops = match state {
+                RowState::Held(_) => true,
+                RowState::Waits { .. } | RowState::InReview { .. } => !begun,
+                RowState::Done | RowState::Dropped | RowState::Taken(_) | RowState::Ready(_) => false,
             };
-            if let Some(wait) = wait {
-                return Err(Refusal::new(format!("row {} of {task_id} {wait}.", row.id())));
+            if stops {
+                return Err(Refusal::new(format!("row {} of {task_id} {state}.", row.id())));
             }
             Ok(plan.with_owners(&HashMap::from([(row.line.clone(), row.taken_by(&name))])))
         };

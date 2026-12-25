@@ -1,7 +1,6 @@
 //! The walk from a daemon's caller to its member over real processes: a copy of this test binary named `claude`,
 //! recorded as Claude Code records its session's process, is the caller its audit token names.
 
-use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -36,7 +35,7 @@ impl Staff for Me {
                 roles: Default::default(),
                 aliases: Default::default(),
                 former: Default::default(),
-                staff: BTreeSet::from([ME.to_owned()]),
+                staff: [(ME.to_owned(), "developer".to_owned())].into(),
                 ..Directory::default()
             }),
         })

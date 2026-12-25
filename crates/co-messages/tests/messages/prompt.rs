@@ -108,10 +108,9 @@ fn directory() -> Directory {
         .into(),
         aliases: Default::default(),
         former: Default::default(),
-        staff: [DEV, LEAD, MANAGER]
-            .map(str::to_owned)
-            .into_iter()
-            .collect::<BTreeSet<_>>(),
+        staff: [(DEV, "developer"), (LEAD, "team-lead"), (MANAGER, "manager")]
+            .map(|(member, role)| (member.to_owned(), role.to_owned()))
+            .into(),
         ..Directory::default()
     }
 }

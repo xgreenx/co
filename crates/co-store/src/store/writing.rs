@@ -186,6 +186,7 @@ impl Store {
                 clock: Arc::new(clock),
                 writing: Mutex::default(),
                 index: Mutex::default(),
+                plans: Mutex::default(),
             }),
             ..self
         }

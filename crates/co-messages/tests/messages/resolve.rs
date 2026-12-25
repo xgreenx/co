@@ -3,7 +3,7 @@
 //! returns the ask at its moment, its awaited answer or its pull request's settle; no member resolves another's ask; a
 //! pull request stays held until its holder or a manager lets it go.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -92,10 +92,14 @@ fn directory() -> Directory {
         former: [(BEFORE, "other"), (GONE, "gone")]
             .map(|(id, name)| (id.to_owned(), name.to_owned()))
             .into(),
-        staff: [ME, LEAD, OTHER, BOSS]
-            .map(str::to_owned)
-            .into_iter()
-            .collect::<BTreeSet<_>>(),
+        staff: [
+            (ME, "developer"),
+            (LEAD, "team-lead"),
+            (OTHER, "developer"),
+            (BOSS, "manager"),
+        ]
+        .map(|(member, role)| (member.to_owned(), role.to_owned()))
+        .into(),
         ..Directory::default()
     }
 }
