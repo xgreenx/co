@@ -1,0 +1,1 @@
+- **An offer names small rows that own a folder too:** a folder no longer counts as asking for a further reviewer because a file in it does.
