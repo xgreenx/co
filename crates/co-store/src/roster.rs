@@ -302,6 +302,8 @@ pub struct Roster {
     members: Vec<Member>,
     /// The name each session was last hired under, on the staff still or not.
     names: BTreeMap<String, String>,
+    /// The harness each member was last hired in, by name, on the staff still or not.
+    harnesses: BTreeMap<String, String>,
     /// The sessions fired, or replaced by the hire of another under their name, that hold no other place on the staff.
     pub fired: BTreeSet<String>,
     /// The hold that stands, as the owner said it last.
@@ -359,6 +361,7 @@ impl Roster {
             } => {
                 self.fired.remove(&session);
                 self.names.insert(session.clone(), name.clone());
+                self.harnesses.insert(name.clone(), harness.clone());
                 let member = Member {
                     session,
                     name,
@@ -473,6 +476,13 @@ impl Roster {
         self.fired
             .iter()
             .filter_map(|session| Some((session.as_str(), self.names.get(session)?.as_str())))
+    }
+
+    /// The harness each member was last hired in, by name, those included who left the staff.
+    pub fn harnesses(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.harnesses
+            .iter()
+            .map(|(name, harness)| (name.as_str(), harness.as_str()))
     }
 
     /// The member whose session is `session`, if on the staff.

@@ -1,5 +1,5 @@
 //! Google's Antigravity CLI as a company member: one headless `agy` per summon. A missing sign-in and a lost
-//! conversation are heard through what agy 1.5.29 printed (`tests/antigravity/RECORDING.md`); a turn's own lines are
+//! conversation are heard through what agy 1.5.30 printed (`tests/antigravity/RECORDING.md`); a turn's own lines are
 //! built from the fields of agy's stream-json reference.
 
 use std::fs;

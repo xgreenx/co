@@ -1,11 +1,12 @@
 //! What the application says: checked texts alone, and only where nobody else reads along.
 
-use co_core::{ChatMessage, SlackConversation, SlackIdError, SlackPerson, SlackStanding, SlackTime, SlackWorkspace};
+use co_core::{ChatMessage, SlackConversation, SlackIdError, SlackPerson, SlackTime, SlackWorkspace};
 use co_reader::{Leaving, Proof};
 use serde::{Deserialize, Serialize};
 
 use crate::call::{Slack, SlackCallError};
 use crate::event::Mark;
+use crate::settings::SlackStanding;
 
 /// What stands under each answer a model wrote.
 const NOTICE: &str = "Written by an AI. Please check it before you rely on it.";

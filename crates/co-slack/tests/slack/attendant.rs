@@ -3,11 +3,11 @@
 use std::sync::mpsc::sync_channel;
 use std::thread;
 
-use co_core::{ChatPerson, SlackPlace, SlackStanding};
+use co_core::ChatPerson;
 use co_reader::Ask;
 use co_slack::{
-    Attendant, Cancelled, ChatAsker, ChatStep, ChatTask, ChatWords, Handover, Heard, News, NewsId, NewsKind, TaskNews,
-    TaskNewsKind, Unsettled,
+    Attendant, Cancelled, ChatAsker, ChatStep, ChatTask, ChatWords, Handover, Heard, News, NewsId, NewsKind,
+    SlackPlace, SlackStanding, TaskNews, TaskNewsKind, Unsettled,
 };
 
 use crate::made_up::{MadeUp, Reply};

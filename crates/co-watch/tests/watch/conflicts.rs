@@ -112,24 +112,19 @@ impl Desk {
 
     /// Commits the work tree to `main` with the first line `subject`, and GitHub tells of the push.
     fn lands(&self, subject: &str) {
-        self.commit(subject);
+        self.work().commit_paths(&["."], subject);
         self.work().run(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
         self.news.hear(&event(Kind::Push, None, Some("main")));
     }
 
     /// Commits the work tree as the request's new head, GitHub tells of it, and the work tree is `main` again.
     fn pushes(&mut self) {
-        self.commit("The request");
+        self.work().commit_paths(&["."], "The request");
         let work = self.work();
         work.run(&["push", "-q", "-f", "origin", "HEAD:refs/pull/9/head"]);
-        self.head().sha = commit_id(&work.run(&["rev-parse", "HEAD"]));
+        self.head().sha = commit_id(&work.head());
         work.run(&["checkout", "-q", "--detach", "origin/main"]);
         self.news.hear(&event(Kind::PullRequest, Some(9), None));
-    }
-
-    fn commit(&self, subject: &str) {
-        self.work().run(&["add", "-A"]);
-        self.work().run(&["commit", "-q", "-m", subject]);
     }
 
     /// The request as GitHub tells it.
@@ -205,6 +200,7 @@ fn event(kind: Kind, number: Option<u64>, branch: Option<&str>) -> GitHubEvent {
         change: None,
         branch: branch.map(str::to_owned),
         workflow: None,
+        base: None,
     }
 }
 
@@ -311,7 +307,7 @@ fn a_draft_s_author_gets_a_notice_and_the_message_once_it_is_ready() {
     let told = desk.look();
     assert_eq!(told.len(), 1);
     assert_eq!((told[0].notice, told[0].wake), (true, Wake::Ride));
-    let commit = desk.work().run(&["rev-parse", "HEAD"]);
+    let commit = desk.work().head();
     let ready = conflict(&format!("https://github.com/{REPO}/commit/{commit}"));
     let draft = format!("{}\nGitHub runs no `pull_request` check on it until then.", ready.text);
     assert_eq!(told[0].text, draft);
@@ -471,8 +467,8 @@ fn a_head_nobody_tried_has_no_conflict_yet() {
     desk.lands("The first line (#11)");
     desk.look();
     desk.put(FILE, "both\ntwo\n");
-    desk.commit("Not at the origin yet");
-    let head = desk.work().run(&["rev-parse", "HEAD"]);
+    desk.work().commit_paths(&["."], "Not at the origin yet");
+    let head = desk.work().head();
     desk.head().sha.clone_from(&commit_id(&head));
     desk.news.hear(&event(Kind::PullRequest, Some(9), None));
     desk.look();
@@ -494,9 +490,9 @@ fn a_merge_says_which_open_requests_it_gives_a_conflict() {
         let work = desk.work();
         work.run(&["checkout", "-q", "--detach", from]);
         desk.put(file, text);
-        desk.commit("Another request");
+        desk.work().commit_paths(&["."], "Another request");
         work.run(&["push", "-q", "origin", &format!("HEAD:refs/pull/{n}/head")]);
-        let sha = work.run(&["rev-parse", "HEAD"]);
+        let sha = work.head();
         desk.links(
             n,
             Head {

@@ -426,7 +426,7 @@ impl State {
             .collect();
         let points = (!points.is_empty()).then(|| format!("open points of the repo's people:\n{}", points.trim_end()));
         let objections = self.objections(seen);
-        let objections = objections.map(|reviewers| format!("changes asked, with no verdict since: {reviewers}"));
+        let objections = objections.map(|reviewers| format!("still asking for changes: {reviewers}"));
         // Any look read a check GitHub gives no time for.
         let checks = self.owed_checks().filter(|_| match self.standing.ci.last_owed {
             Some(owed) => !seen(owed),
@@ -448,12 +448,12 @@ impl State {
             .collect();
         match ci.state {
             _ if !failed.is_empty() && !ci.running.is_empty() => Some(format!(
-                "failed checks: {}; still running: {}",
+                "these checks failed: {}; still running: {}",
                 failed.join(", "),
                 ci.running.join(", ")
             )),
-            _ if !failed.is_empty() => Some(format!("failed checks: {}", failed.join(", "))),
-            _ if ci.red() => Some("the checks failed, and GitHub names none".to_owned()),
+            _ if !failed.is_empty() => Some(format!("these checks failed: {}", failed.join(", "))),
+            _ if ci.red() => Some("its checks failed, and GitHub doesn't say which".to_owned()),
             Some(RollupState::Pending | RollupState::Expected) => Some("checks still running".to_owned()),
             _ => None,
         }
@@ -753,7 +753,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .map(|stop| stop.of_joint(pr)),
         );
         if state.held() {
-            let why = format!("the {} holds {pr}: their changes stand at its head.", called(MANAGER));
+            let why = format!(
+                "the {} asked for changes on {pr} that aren't made yet.",
+                called(MANAGER)
+            );
             stops.push(Stop::company(why));
         }
         let reviews = github.reviews(pr)?;

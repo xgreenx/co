@@ -1,0 +1,61 @@
+{
+    "data": {
+        "p0": {
+            "pullRequest": {
+                "url": "https://github.com/acme/site/pull/67",
+                "headRefName": "bo/search-page",
+                "baseRefName": "main",
+                "title": "Keep a deal",
+                "isCrossRepository": false,
+                "author": {
+                    "login": "acme-agent",
+                    "__typename": "Bot"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "6767676767676767676767676767676767676767",
+                                "checkSuites": {
+                                    "nodes": [
+                                        {
+                                            "id": "s-670",
+                                            "status": "COMPLETED",
+                                            "createdAt": "2026-12-25T05:08:14Z",
+                                            "workflowRun": null
+                                        }
+                                    ]
+                                },
+                                "statusCheckRollup": {
+                                    "state": "SUCCESS",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-670",
+                                                "name": "DCO",
+                                                "status": "COMPLETED",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-25T05:08:14Z",
+                                                "completedAt": "2026-12-25T05:08:16Z",
+                                                "checkSuite": {
+                                                    "id": "s-670",
+                                                    "createdAt": "2026-12-25T05:08:14Z",
+                                                    "app": {
+                                                        "slug": "dco"
+                                                    },
+                                                    "workflowRun": null
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    }
+}

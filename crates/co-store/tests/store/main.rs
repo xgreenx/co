@@ -10,6 +10,7 @@ mod index;
 mod journal;
 mod log;
 mod orbit;
+mod origin;
 mod owners;
 mod plan;
 mod query;

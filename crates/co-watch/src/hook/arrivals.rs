@@ -5,6 +5,7 @@ use crate::event::{GitHubEvent, MissedRoute};
 use crate::hook::notices::Notices;
 use crate::prs::Hears;
 use co_core::daemon::{Caller, Handler, Reply, Serves};
+use co_github::KeptCarry;
 use serde_json::value::RawValue;
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -38,16 +39,22 @@ impl<H: Handler> Handler for Arrivals<H> {
 }
 
 /// The `watch.missed` route, on a channel of one place, so what the listener tells while nobody waits for it is heard
-/// as one.
-pub struct Misses(pub SyncSender<()>);
+/// as one; what a carry kept by the events that came stands no more.
+pub struct Misses {
+    /// Where each is announced.
+    pub missing: SyncSender<()>,
+    /// What keeps answers by the events that come.
+    pub carry: Arc<KeptCarry>,
+}
 
 impl Serves for Misses {
     type Route = MissedRoute;
     type Error = Infallible;
 
     fn serve(&self, (): ()) -> Result<(), Infallible> {
+        self.carry.missed();
         // A full channel already says so; a closed one has nobody waiting.
-        let _ = self.0.try_send(());
+        let _ = self.missing.try_send(());
         Ok(())
     }
 }

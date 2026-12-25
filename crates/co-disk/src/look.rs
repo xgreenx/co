@@ -284,7 +284,7 @@ impl Disk<'_> {
         let named = self.rules.builds.iter().any(|path| self.home.join(path) == folder);
         if !named {
             let Some(top) = self.clone_around(folder).filter(|top| folder.parent() == Some(top)) else {
-                return Ok(Examined::Stays("the settings do not name it".to_owned()));
+                return Ok(Examined::Stays("we don't know what it is, so it stays".to_owned()));
             };
             if let Some(why) = self.clone_keeps(top, folder)? {
                 return Ok(Examined::Stays(why));
@@ -310,7 +310,7 @@ impl Disk<'_> {
     fn cache(&self, folder: &Path) -> io::Result<Examined> {
         let named = |cache: &&Cache| self.home.join(&cache.path) == folder;
         let Some(cache) = self.rules.caches.iter().find(named) else {
-            return Ok(Examined::Stays("the settings do not name it".to_owned()));
+            return Ok(Examined::Stays("we don't know what it is, so it stays".to_owned()));
         };
         let Some(held) = Held::of(cache.locks.iter().map(|lock| self.home.join(lock)))? else {
             return Ok(Examined::Stays("a program fetches into it".to_owned()));
@@ -321,7 +321,7 @@ impl Disk<'_> {
     /// Packages go only where the same ones are installed again.
     fn packages(&self, folder: &Path) -> io::Result<Examined> {
         let (Some(top), Some(beside)) = (self.clone_around(folder), folder.parent()) else {
-            return Ok(Examined::Stays("the settings do not name it".to_owned()));
+            return Ok(Examined::Stays("we don't know what it is, so it stays".to_owned()));
         };
         if let Some(why) = self.clone_keeps(top, folder)? {
             return Ok(Examined::Stays(why));
@@ -333,9 +333,7 @@ impl Disk<'_> {
         let again = clone.installs_again(&fs::canonicalize(beside)?);
         match again.map_err(Disk::unanswered)? {
             true => Disk::whole(folder, Held::default()),
-            false => Ok(Examined::Stays(
-                "no committed lockfile installs the same again".to_owned(),
-            )),
+            false => Ok(Examined::Stays("we couldn't install exactly the same again".to_owned())),
         }
     }
 
@@ -367,7 +365,7 @@ impl Disk<'_> {
             || within.as_os_str().is_empty()
             || fs::canonicalize(folder)? != fs::canonicalize(self.home)?.join(within)
         {
-            return Ok(Some("a link leads to it, or it stands outside the home".to_owned()));
+            return Ok(Some("it belongs to another place".to_owned()));
         }
         let held = fs::symlink_metadata(folder)?;
         if !held.is_dir() || held.dev() != fs::metadata(self.home)?.dev() {
@@ -385,7 +383,7 @@ impl Disk<'_> {
             .keep
             .iter()
             .any(kept)
-            .then(|| "the settings keep it".to_owned()))
+            .then(|| "it is marked to be kept".to_owned()))
     }
 
     /// A folder the settings keep that is not there: a word that holds nothing, such as a misspelt one.
@@ -401,14 +399,14 @@ impl Disk<'_> {
             runner: self.runner,
         };
         let Some(origin) = clone.origin() else {
-            return Ok(Some("it stands in no clone".to_owned()));
+            return Ok(Some("it belongs to no repository".to_owned()));
         };
         if !self.rules.repos.contains(&origin) {
-            return Ok(Some(format!("the settings do not name {origin}")));
+            return Ok(Some(format!("we don't know its repository {origin}, so it stays")));
         }
         let tracks = clone.tracks(&fs::canonicalize(folder)?);
         if tracks.map_err(Disk::unanswered)? {
-            return Ok(Some("git tracks a file in it".to_owned()));
+            return Ok(Some("it has a file that is part of the code".to_owned()));
         }
         Ok(None)
     }
@@ -417,12 +415,12 @@ impl Disk<'_> {
     pub(crate) fn used(folder: &Path, users: &Result<Users, UsersError>) -> Option<String> {
         let users = match users {
             Ok(users) => users,
-            Err(error) => return Some(format!("nobody knows who uses it: {error}")),
+            Err(error) => return Some(format!("we can't tell who uses it: {error}")),
         };
         // The system names an open file by its path without links.
         let folder = &fs::canonicalize(folder).unwrap_or_else(|_| folder.to_owned());
         if let Some(open) = users.process_in(folder) {
-            return Some(format!("{} uses it (process {})", open.program, open.pid));
+            return Some(format!("{} is using it (process {})", open.program, open.pid));
         }
         users.container_near(folder).map(str::to_owned)
     }

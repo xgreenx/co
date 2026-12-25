@@ -141,7 +141,6 @@ impl Said {
             pause: PauseNotices {
                 room,
                 staff: page.days.staff.clone(),
-                store: Arc::clone(store.reading()),
                 clock: Arc::new(SystemClock),
                 turn: Mutex::default(),
             },

@@ -9,8 +9,8 @@ use co_core::{Body, Event, LastRows, StaffLimits, TaskId};
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Listing, Task, TaskFile, Tasks};
-use co_store::{Row, Wait, Waits};
+use co_store::task::{Listing, Take, Task, TaskFile, Tasks};
+use co_store::{Row, RowState, Wait, Waits};
 use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError};
@@ -81,16 +81,18 @@ impl OpenTask<'_> {
         let rows: Vec<&Row> = mine.map(|(row, _)| row).collect();
         let linked = self.task.unsettled_links().filter(|(_, by)| *by == member.session);
         let linked: Vec<Option<&String>> = linked.map(|(pr, _)| self.task.pr_rows.get(pr)).collect();
+        let states: Vec<RowState<'_>> = rows.iter().map(|row| board.waits.state(&self.task.id, row)).collect();
         let waiting: Vec<(String, Wait)> = rows
             .iter()
-            .filter_map(|row| Some((row.id().to_owned(), board.waits.wait(&self.task.id, row)?)))
+            .zip(&states)
+            .filter_map(|(row, state)| Some((row.id().to_owned(), state.wait()?)))
             .collect();
-        let held = |row: &&&Row| {
-            let requested = linked.iter().flatten().any(|named| *named == row.id());
-            requested || waiting.iter().any(|(waits, _)| waits == row.id())
-        };
+        let ready = rows.iter().zip(&states);
+        let ready = ready.filter(|(_, state)| matches!(state, RowState::Taken(_) | RowState::Ready(_)));
+        // A row the plan gives it and nobody took reads ready beside its own request.
+        let ready = ready.filter(|(row, _)| !linked.iter().flatten().any(|named| *named == row.id()));
         Share {
-            ready: rows.iter().filter(|row| !held(row)).copied().collect(),
+            ready: ready.map(|(row, _)| *row).collect(),
             rows,
             prs: linked.len(),
             rowless: linked.iter().filter(|named| named.is_none()).count(),
@@ -160,7 +162,7 @@ impl<'r> Board<'r> {
         let of = |open: &OpenTask<'_>| {
             let rows = FreeRow::among(member, &open.rows, &open.task, limits, staff);
             let free = rows
-                .filter(|row| self.waits.wait(&open.task.id, row).is_none())
+                .filter(|row| matches!(self.waits.state(&open.task.id, row), RowState::Ready(_)))
                 .map(|row| FreeRow {
                     task: open.task.id.clone(),
                     row: row.clone(),
@@ -187,6 +189,12 @@ impl<'r> Board<'r> {
         going.flat_map(of).collect()
     }
 
+    /// The take that wrote the owner cell of `one`; none where the plan names its owner itself.
+    pub(crate) fn take(&self, one: &FreeRow) -> Option<&Take> {
+        let open = self.tasks.iter().find(|open| open.task.id == one.task)?;
+        open.task.take_of(&one.row)
+    }
+
     /// What the logs of its tasks hold, each line with its task.
     pub(crate) fn events(&self) -> impl Iterator<Item = (&str, &Event)> {
         let tasks = self.tasks.iter().map(|open| &open.task);
@@ -205,14 +213,20 @@ impl<'r> Board<'r> {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The open tasks as the store has them at `now`, with the owners of their rows among `roster`. A turn's end waits
+    /// for it, so it reads the store's index and files and starts no git: a take checks what is committed.
+    pub(crate) fn board<'r>(&self, roster: &'r Roster, now: Timestamp) -> Result<Board<'r>, CompanyError> {
+        let store = self.store.as_ref();
+        let listing = store.tasks()?;
+        let told = self.questions_of(&listing.tasks)?;
+        let plan = |id: &str| store.text(id, TaskFile::Plan);
+        Ok(Board::of(roster.members(), listing, plan, now, &told)?)
+    }
+
     /// The sessions of `roster` that a freed row is not offered to: each with a row to work on now, counted as
     /// [`Company::last_row`] counts them.
     pub fn busy(&self, roster: &Roster) -> Result<BTreeSet<String>, CompanyError> {
-        let store = self.store.as_ref();
-        let snapshot = store.snapshot()?;
-        let listing = snapshot.tasks()?;
-        let told = self.questions_of(&listing.tasks)?;
-        let board = Board::of(roster.members(), listing, |id| snapshot.planned(id), store.now(), &told)?;
+        let board = self.board(roster, self.store.as_ref().now())?;
         let at_work = |member: &&Member| {
             board
                 .tasks

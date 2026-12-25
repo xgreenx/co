@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use co_core::{At, Body, Build, Conclusion, Deployed, PrLinked, RunRef};
 use co_fixtures::github::FakeGitHub;
+use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::{TaskFolder, URL, pull, session};
 use co_github::{JobAttempt, Landed, RunStatus, WorkflowRun};
 use co_messages::members::KeptStaff;
@@ -189,6 +190,7 @@ fn event(kind: Kind, repo: &str, head: &str) -> GitHubEvent {
         change: None,
         branch: None,
         workflow: None,
+        base: None,
     }
 }
 
@@ -332,6 +334,24 @@ fn a_run_a_member_started_belongs_to_the_task_of_its_rows() {
     assert_eq!(of(&[FIRST, SECOND], "a"), [1, 0]);
     assert_eq!(of(&[FIRST, SECOND], "b"), [0, 0]);
     assert_eq!(of(&[], "a"), [1, 0]);
+}
+
+/// A run whose starter has several tasks and whose commit came with no pull request belongs to none, and the log says
+/// so, since nobody hears of its end. Break: answer well with nothing written, unheard.
+#[test]
+fn a_run_that_belongs_to_no_task_is_said_in_the_log() {
+    let mut desk = Desk::with_rows(&[FIRST, SECOND]);
+    desk.news
+        .started(&ADA.parse().expect("a name"), &BTreeSet::from([link(8)]));
+    desk.run(8, "workflow_dispatch", "b", None);
+    desk.look();
+    desk.run(8, "workflow_dispatch", "b", Some(Conclusion::Failure));
+    let ((), said) = Warnings::during(|| desk.look());
+    assert_eq!([FIRST, SECOND].map(|task| desk.told(task).len()), [0, 0]);
+    assert!(
+        said.contains("co daemon: a deployment's end belongs to no task"),
+        "{said}"
+    );
 }
 
 /// Break: write into one of two tasks that link the pull request, or into a closed one.

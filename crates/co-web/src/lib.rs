@@ -13,6 +13,7 @@
 )]
 
 mod answer;
+mod body;
 mod copies;
 mod door;
 mod follow;
@@ -22,7 +23,6 @@ mod served;
 mod server;
 mod site;
 mod speech;
-mod text;
 mod web_page;
 
 pub use door::AtDoor;

@@ -29,7 +29,7 @@ use co_cli::cmd::update::{
 };
 use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
-use co_core::company::PROGRAM_REPOSITORY;
+use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{
     Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, Repo as RepoName, Sha, ShortSha as _,
@@ -46,6 +46,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
 use co_messages::send::{Secrets, Sending};
+use co_store::origin::NAMED;
 use co_store::store::Store;
 use co_web::Served;
 use rustix::process::getuid;
@@ -246,8 +247,7 @@ impl Checkout {
             fs::create_dir_all(root.join("build").join("rust"))?;
             fs::write(root.join("build").join("rust").join("lib.rs"), "one")?;
             fs::write(root.join("build").join("company.toml"), "one")?;
-            root.run(&["add", "-A"]);
-            root.run(&["commit", "-q", "-m", "one"]);
+            root.commit_paths(&["."], "one");
             root.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
             Ok(())
         });
@@ -298,8 +298,7 @@ impl Checkout {
     /// Commits `text` as build/rust's one file: the tree it makes.
     fn commit(&self, text: &str) -> Tree {
         fs::write(self.root.join("build").join("rust").join("lib.rs"), text).expect("the file");
-        self.git(&["add", "-A", "build"]);
-        self.git(&["commit", "-q", "-m", text]);
+        self.root.commit_paths(&["build"], text);
         self.merged();
         self.tree()
     }
@@ -315,8 +314,7 @@ impl Checkout {
     /// Commits `text` as the limits, which the services read at their start and no build does.
     fn limit(&self, text: &str) {
         fs::write(self.root.join("build").join("limits.toml"), text).expect("the limits");
-        self.git(&["add", "-A", "build"]);
-        self.git(&["commit", "-qm", text]);
+        self.root.commit_paths(&["build"], text);
         self.merged();
     }
 
@@ -355,7 +353,7 @@ impl Checkout {
 
     /// Pins HEAD of the company's `program` with `release` under `[package.metadata.co]`, and answers it.
     fn release(&self, release: &str) -> String {
-        let rev = self.git(&["rev-parse", "HEAD"]);
+        let rev = self.root.head();
         self.release_at(&rev, release);
         rev
     }
@@ -532,8 +530,7 @@ impl Checkout {
             fs::write(acts.join(name), text).expect("the file");
             fs::set_permissions(acts.join(name), Permissions::from_mode(*mode)).expect("its permissions");
         }
-        self.git(&["add", "-A", "build"]);
-        self.git(&["commit", "-qm", "the acts"]);
+        self.root.commit_paths(&["build"], "the acts");
         self.merged();
     }
 
@@ -710,7 +707,7 @@ fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
     assert_eq!(checkout.update(&[]).result, Ok(()));
     assert_eq!(checkout.serves(), format!("built {own}"));
 
-    let rev = checkout.git(&["rev-parse", "HEAD"]);
+    let rev = checkout.root.head();
     checkout.pin(&rev);
     let ran = checkout.update_from(&checkout.github(&rev, vec![checked(&rev)]));
 
@@ -756,12 +753,12 @@ fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
 #[test]
 fn a_new_pin_serves_its_own_commit() {
     let checkout = Checkout::open();
-    let first = checkout.git(&["rev-parse", "HEAD"]);
+    let first = checkout.root.head();
     checkout.pin(&first);
     let ran = checkout.update_from(&checkout.github(&first, vec![checked(&first)]));
     assert_eq!(ran.result, Ok(()), "{}", ran.err);
 
-    let second = checkout.git(&["rev-parse", "HEAD"]);
+    let second = checkout.root.head();
     checkout.pin(&second);
     let ran = checkout.update_from(&checkout.github(&second, vec![checked(&second)]));
 
@@ -873,9 +870,9 @@ fn a_program_that_is_not_there_is_built_here() {
 #[test]
 fn a_release_of_another_commit_is_not_the_pin_s() {
     let checkout = Checkout::open();
-    let old = checkout.git(&["rev-parse", "HEAD"]);
+    let old = checkout.root.head();
     checkout.git(&["commit", "-qm", "a repair", "--allow-empty"]);
-    let rev = checkout.git(&["rev-parse", "HEAD"]);
+    let rev = checkout.root.head();
     checkout.release_built(&rev, &old, &release_of(RELEASED));
     let server = Releases::open(vec![Releases::holds(RELEASED)]);
     let ran = checkout.fetch(&rev, &server, 0);
@@ -923,7 +920,7 @@ fn a_release_named_by_half_stops_the_update() {
 #[test]
 fn a_commit_without_main_s_passed_checks_is_not_built() {
     let checkout = Checkout::open();
-    let rev = checkout.git(&["rev-parse", "HEAD"]);
+    let rev = checkout.root.head();
     let side = checkout.git(&["commit-tree", "-m", "side", "HEAD^{tree}", "-p", "HEAD"]);
     assert_eq!(checkout.update(&[]).result, Ok(()));
     let serves = checkout.serves();
@@ -1028,7 +1025,7 @@ const MACOS: u64 = 3;
 impl Pushed {
     fn open() -> Pushed {
         let checkout = Checkout::open();
-        let rev = checkout.git(&["rev-parse", "HEAD"]);
+        let rev = checkout.root.head();
         Pushed {
             github: checkout.github(&rev, vec![checked(&rev)]),
             checkout,
@@ -1243,7 +1240,7 @@ fn a_line_that_names_no_whole_commit_stops_the_update() {
 #[test]
 fn a_commit_of_another_repository_is_not_built() {
     let checkout = Checkout::open();
-    let rev = checkout.git(&["rev-parse", "HEAD"]);
+    let rev = checkout.root.head();
     let other = "o/other";
     checkout.depend(&format!(r#"{{ git = "https://github.com/{other}", rev = "{rev}" }}"#));
     let mut github = FakeGitHub::cloned(&checkout.root);
@@ -1482,7 +1479,7 @@ fn a_failed_git_read_is_a_refusal_naming_the_read() {
     let checkout = Checkout::open();
     checkout.git(&["rm", "-rq", "build/rust"]);
     checkout.git(&["commit", "-qm", "gone"]);
-    let head = checkout.git(&["rev-parse", "HEAD"]);
+    let head = checkout.root.head();
 
     let ran = checkout.update(&[]);
 
@@ -2081,10 +2078,10 @@ fn a_pull_during_an_update_waits_for_the_next() {
     let before = checkout.tree();
     assert_eq!(checkout.update(&[]).stopped(), None);
     let read = checkout.acts(&before);
-    let head = checkout.git(&["rev-parse", "HEAD"]);
+    let head = checkout.root.head();
     checkout.act(&[("acts.toml", "[act]\nmerge = \"app\"\n", 0o644)]);
     let after = checkout.settle("two");
-    let pulled = checkout.git(&["rev-parse", "HEAD"]);
+    let pulled = checkout.root.head();
     checkout.git(&["reset", "-q", "--hard", &head]);
     let git = checkout._folder.path().join("tools").join("git");
     git.script(PULLING).expect("git");
@@ -2092,7 +2089,7 @@ fn a_pull_during_an_update_waits_for_the_next() {
     let ran = checkout.update(&[("PULLED", &pulled)]);
 
     assert_eq!(ran.stopped(), None, "{}", ran.err);
-    assert_eq!(checkout.git(&["rev-parse", "HEAD"]), pulled);
+    assert_eq!(checkout.root.head(), pulled);
     assert_eq!(checkout.current(), format!("co-{before}"));
     assert_eq!(checkout.acts(&before), read);
     fs::remove_file(git).expect("git goes");
@@ -2211,8 +2208,7 @@ fn a_link_among_the_acts_stops_the_update() {
     checkout.act(&[TABLE]);
     let link = checkout.root.join("build").join("acts").join("roll");
     symlink("/usr/bin/true", link).expect("the link");
-    checkout.git(&["add", "-A", "build"]);
-    checkout.git(&["commit", "-qm", "a link"]);
+    checkout.root.commit_paths(&["build"], "a link");
     checkout.merged();
 
     let ran = checkout.update(&[]);
@@ -2278,8 +2274,7 @@ impl Paged {
     fn name(&self, rev: &str) {
         let text = format!("repository = \"{}\"\ncommit = \"{rev}\"\n", Paged::REPO);
         fs::write(self.checkout.root.join("build").join("web.toml"), text).expect("the settings");
-        self.checkout.git(&["add", "-A", "build"]);
-        self.checkout.git(&["commit", "-qm", "the page"]);
+        self.checkout.root.commit_paths(&["build"], "the page");
         self.checkout.merged();
     }
 
@@ -2621,10 +2616,10 @@ fn a_history_git_cannot_read_is_no_head_off_main() {
     let checkout = Checkout::open();
     let served = checkout.tree();
     checkout.update(&[]);
-    let head = checkout.git(&["rev-parse", "HEAD"]);
+    let head = checkout.root.head();
     let [lost, tip] = ["lost", "tip"].map(|text| {
         checkout.commit(text);
-        checkout.git(&["rev-parse", "HEAD"])
+        checkout.root.head()
     });
     checkout.git(&["reset", "-q", "--hard", &head]);
     checkout.git(&["update-ref", "refs/remotes/origin/main", &tip]);
@@ -2906,7 +2901,7 @@ struct Origin {
 
 impl Requests for Origin {
     fn open(&self, repo: &RepoName, branch: &str, _: &str, body: &str) -> Result<PullRequestRef, Refusal> {
-        assert_eq!(repo.as_str(), Origin::REPO);
+        assert_eq!(repo.as_str(), &*REPOSITORY);
         let mut requests = self.requests.lock().whole();
         requests.push((branch.to_owned(), body.to_owned()));
         Ok(Origin::link(requests.len()))
@@ -2922,10 +2917,8 @@ impl Requests for Origin {
 }
 
 impl Origin {
-    const REPO: &str = "example/company";
-
     fn link(number: usize) -> PullRequestRef {
-        let link = format!("https://github.com/{}/pull/{number}", Origin::REPO);
+        let link = format!("https://github.com/{}/pull/{number}", REPOSITORY);
         link.parse().expect("a link")
     }
 
@@ -2935,9 +2928,10 @@ impl Origin {
         let pages: Vec<_> = ["one", "two", "three"].map(|text| paged.draw(text)).into();
         paged.name(&pages[0]);
         let main = &paged.checkout;
-        let folder = paged.pages.join(Origin::REPO);
+        let folder = paged.pages.join(&*REPOSITORY);
+        fs::create_dir_all(folder.parent().expect("an owner's folder")).expect("the owner's folder");
         main.root.copy_to(&folder);
-        let address = format!("https://github.com/{}", Origin::REPO);
+        let address = format!("https://github.com/{}", REPOSITORY);
         main.git(&["remote", "add", "origin", &address]);
         let instead = format!("url.{}.insteadOf", folder.display());
         main.git(&["config", &instead, &address]);
@@ -2964,11 +2958,13 @@ impl Origin {
             let head = self.folder.run(&["rev-parse", branch]);
             github.prs.insert(branch.clone(), opened(Origin::link(at + 1), head));
         }
+        let folder = self.folder.display().to_string();
         let env = self.paged.env(&[
             ("GIT_AUTHOR_NAME", "t"),
             ("GIT_AUTHOR_EMAIL", "t@t"),
             ("GIT_COMMITTER_NAME", "t"),
             ("GIT_COMMITTER_EMAIL", "t@t"),
+            (NAMED, &folder),
         ]);
         let live = Live {
             main: self.paged.checkout.root.clone(),
@@ -2980,6 +2976,14 @@ impl Origin {
         let mut out = Vec::new();
         live.run(&mut out)?;
         Ok(String::from_utf8(out).expect("its output"))
+    }
+
+    /// Commits a change of each of `files` of `build/`.
+    fn settings(&self, files: &[&str]) {
+        for file in files {
+            fs::write(self.folder.join("build").join(file), "two").expect("the settings");
+        }
+        self.folder.commit_all("other settings");
     }
 
     /// The commit of the main checkout, and what is not committed there.
@@ -3063,15 +3067,13 @@ fn a_newer_page_waits_until_the_request_before_it_is_merged() {
     );
 }
 
-/// A pull that brings settings beside the page is refused with the main checkout as it was, since it restarts every
-/// service. Break: pull without a look at the other files.
+/// A pull that brings settings a service reads only at its start is refused with the main checkout as it was, since it
+/// restarts every service; of a file read at each use it says nothing. Break: pull without a look at the other files.
 #[test]
-fn a_page_does_not_go_live_by_a_pull_that_brings_settings() {
+fn a_page_does_not_go_live_by_a_pull_that_brings_settings_read_at_the_start() {
     let mut origin = Origin::open();
     origin.approved = true;
-    let settings = origin.folder.join("build").join("company.toml");
-    fs::write(settings, "two").expect("the settings");
-    origin.folder.commit_all("other settings");
+    origin.settings(&["company.toml", "lanes.toml", "routing.toml"]);
     let before = origin.main();
 
     origin.live().expect("a request");
@@ -3080,10 +3082,26 @@ fn a_page_does_not_go_live_by_a_pull_that_brings_settings() {
     assert!(
         refused
             .to_string()
-            .contains("restarts every service: build/company.toml."),
+            .contains("restarts every service: build/company.toml, build/routing.toml."),
         "{refused}"
     );
     assert_eq!(origin.main(), before);
+}
+
+/// Settings that are read at each use come with the page. Break: refuse every table of `build/`.
+#[test]
+fn a_page_goes_live_by_a_pull_that_brings_settings_read_at_each_use() {
+    let mut origin = Origin::open();
+    origin.approved = true;
+    origin.settings(&["lanes.toml"]);
+
+    origin.live().expect("a request");
+    let live = origin.live().expect("live");
+
+    assert!(
+        live.ends_with(&format!("live: example/page@{}\n", origin.pages[1])),
+        "{live}"
+    );
 }
 
 /// A server that serves another commit after the pull is a failure that names both. Break: take any answer for the
@@ -3114,8 +3132,7 @@ fn the_daemon_serves_update_failed_once_per_failure_and_refuses_a_caller_s_words
     let store = GitStore::open();
     fs::create_dir(store.root().join("staff")).expect("the staff folder");
     fs::write(store.root().join("staff").join("events.jsonl"), &*STAFF).expect("the staff");
-    store.git(&["add", "-A"]);
-    store.git(&["commit", "-q", "-m", "staff"]);
+    store.root().commit_paths(&["."], "staff");
     let home = tempfile::Builder::new()
         .prefix("co")
         .tempdir_in("/tmp")

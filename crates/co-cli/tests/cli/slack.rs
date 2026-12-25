@@ -5,8 +5,7 @@ use std::fs;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 
-use co_core::SlackLevel;
-use co_reader::{Page, Shelf};
+use co_reader::{Page, Shelf, SlackLevel};
 
 /// The look-ups answer from the file alone: a home without a company, a session or a sign-in is enough.
 /// Break: read the company's store before the file.

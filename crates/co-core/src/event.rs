@@ -247,6 +247,9 @@ pub struct Left {
     pub known: String,
     /// What each answer it waits for changes.
     pub changes: String,
+    /// Why `co` gave the row back, its member's name before it; none where the member let go of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub because: Option<String>,
 }
 
 /// The task's leads heard that a member has no row to start after these.

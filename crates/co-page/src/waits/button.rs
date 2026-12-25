@@ -132,9 +132,9 @@ pub struct WaitingFailure {
 }
 
 /// What the owner reads in place of a press of which a part may not leave.
-const HELD: &str = "A part of what it does is not shown here: do it on GitHub.";
+const HELD: &str = "Something is hidden here, so you can't press it here. Do it on GitHub.";
 /// What stands in place of a text that may not leave.
-const ELSEWHERE: &str = "A text stands here that is not shown: read it on GitHub.";
+const ELSEWHERE: &str = "Some text is hidden here. Read it on GitHub.";
 const GITHUB: &str = "https://github.com/";
 
 impl Reader {

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use co_core::{Body, Left, PrLinked, PushRef, QuestionId, System, TaskId};
+use co_core::{Body, Left, PrLinked, PrRow, PushRef, QuestionId, System, TaskId};
 use co_fixtures::pr;
 use co_fixtures::store::git;
 use co_fixtures::tasks::pull;
@@ -13,6 +13,7 @@ use co_review::leave::{HowFar, Leaving};
 use co_review::pr_row::RowOfPr;
 use co_store::raised::{Answer, Stands};
 use co_store::roster::Roster;
+use co_store::task::Tasks as _;
 
 use crate::fixture::{Desk, LATER, Outcome, Refused, question, unanswered};
 
@@ -67,11 +68,41 @@ fn a_row_let_go_reads_free_again_and_keeps_its_summary() -> Outcome {
         tried: "one file a day".to_owned(),
         known: "the store locks".to_owned(),
         changes: "yes: one file; no: a file a task".to_owned(),
+        because: None,
     };
     assert_eq!(task.row_lefts.get("A"), Some(&left));
     let last = task.events.last().map(|event| &event.body);
     assert_eq!(last, Some(&Body::Left(left)));
     assert!(!task.row_takes.contains_key("A"), "the take ended");
+    Ok(())
+}
+
+/// The daemon gives a row back by the take it read. Break: leave the take's moment unasked, and it frees a row whose
+/// member took it anew meanwhile.
+#[test]
+fn a_row_is_given_back_only_from_the_take_that_was_read() -> Outcome {
+    let desk = desk()?;
+    let taken = desk.store().load(&desk.task)?.row_takes.get("A").map(|take| take.at);
+    let left = Left {
+        name: "dev-9".to_owned(),
+        row: "A".to_owned(),
+        waits: Vec::new(),
+        branch: None,
+        done: "run 7 of `cargo test`: passed".to_owned(),
+        left: String::new(),
+        tried: String::new(),
+        known: String::new(),
+        changes: String::new(),
+        because: Some("is off".to_owned()),
+    };
+    let refused = desk.co("watcher").take_back(desk.id(), None, left.clone()).refused();
+    assert_eq!(
+        refused,
+        format!("row A of {} was taken again or let go since it was read.", desk.id())
+    );
+    let (task, row) = desk.co("watcher").take_back(desk.id(), taken, left.clone())?;
+    assert_eq!(row.owner, "free (developer)");
+    assert_eq!(task.row_lefts.get("A"), Some(&left));
     Ok(())
 }
 
@@ -161,6 +192,33 @@ fn a_question_taken_back_frees_the_row() -> Outcome {
     desk.questions
         .1
         .replace(vec![("Q-0012".parse::<QuestionId>()?, Answer::TakenBack)]);
+    let (_, row) = desk.co("dev-10").take(desk.id(), "A")?;
+    assert_eq!(row.owner, "dev-10 (took; was free (developer))");
+    Ok(())
+}
+
+/// A row let go with its request open is ready once its question is answered: the next member goes on in that request.
+/// Break: count the open request of a row let go and not taken since, and the row is in review with nobody on it.
+#[test]
+fn a_row_let_go_with_an_open_request_is_taken_once_answered() -> Outcome {
+    let desk = desk()?;
+    let url = pull(pr!(21));
+    let link = PrLinked {
+        url: url.clone(),
+        author: String::new(),
+    };
+    desk.write_to(&desk.task, "dev-9", link)?;
+    desk.write_to(&desk.task, "dev-9", PrRow { url, row: "A".into() })?;
+    desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
+    desk.questions
+        .0
+        .replace(Some(vec![question("Q-0012", Stands::Ended(LATER.parse()?))?]));
+    let words = Answer::Words("the new one".to_owned());
+    desk.questions.1.replace(vec![("Q-0012".parse::<QuestionId>()?, words)]);
+    let roster = Roster::of(desk.store())?;
+    let co = desk.co("dev-10");
+    let free = co.free_rows(co.standing(&roster)?, &BTreeSet::new())?.to_string();
+    assert!(free.contains(&format!("`co take {} A`", desk.task)), "{free}");
     let (_, row) = desk.co("dev-10").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-10 (took; was free (developer))");
     Ok(())

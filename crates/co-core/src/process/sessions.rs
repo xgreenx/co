@@ -37,6 +37,8 @@ pub enum Presence {
     Working,
     /// A live session of the member waits for input.
     Idle,
+    /// A question in the window of a live session of the member holds its turn up until a person answers it there.
+    Stuck,
     /// No live session, but the watcher's wakes run the member.
     Headless,
     /// No live session and no wake.
@@ -50,7 +52,7 @@ pub enum Presence {
 pub struct Attendance {
     /// What it does.
     pub state: Presence,
-    /// Since when a live session of it works, or all of them wait; none where no record says.
+    /// Since when a live session of it works or stands at a question, or all of them wait; none where no record says.
     pub since: Option<At>,
 }
 
@@ -86,7 +88,12 @@ impl SessionRecord {
         self.status.as_deref() == Some("busy")
     }
 
-    /// Since when its claude runs a turn, or waits for one.
+    /// Whether a question in its window, such as one for a permission, holds its turn up.
+    fn stuck(&self) -> bool {
+        self.status.as_deref() == Some("waiting")
+    }
+
+    /// Since when its claude runs a turn, stands at a question, or waits for a turn.
     fn since(&self) -> Option<At> {
         Timestamp::from_millisecond(self.status_updated_at?).ok().map(At::from)
     }
@@ -164,26 +171,29 @@ impl Sessions {
         (mine, claude)
     }
 
-    /// The state of the member whose session is `member`: working or idle by its live records, which `alive`
+    /// The state of the member whose session is `member`: working, stuck or idle by its live records, which `alive`
     /// tells, else headless when it `woke`, else down.
     pub fn presence(&self, member: &str, alive: impl Fn(&SessionRecord) -> bool, woke: bool) -> Presence {
         self.attendance(member, alive, woke).state
     }
 
-    /// The member's [`Sessions::presence`] and since when: it works since the first of its busy sessions began, and
-    /// waits since the last of its sessions ended a turn.
+    /// The member's [`Sessions::presence`] and since when: it works since the first of its busy sessions began, is
+    /// stuck since the first question came, and waits since the last of its sessions ended a turn.
     pub fn attendance(&self, member: &str, alive: impl Fn(&SessionRecord) -> bool, woke: bool) -> Attendance {
         let live: Vec<&SessionRecord> = self.0.iter().filter(|r| r.runs_for(member) && alive(r)).collect();
-        let busy: Vec<&SessionRecord> = live.iter().copied().filter(|record| record.busy()).collect();
+        let first = |is: fn(&SessionRecord) -> bool| {
+            let mut those = live.iter().copied().filter(|record| is(record)).peekable();
+            those.peek()?;
+            Some(those.filter_map(SessionRecord::since).min())
+        };
         let (state, since) = if live.is_empty() {
             (if woke { Presence::Headless } else { Presence::Down }, None)
-        } else if busy.is_empty() {
-            (Presence::Idle, live.into_iter().filter_map(SessionRecord::since).max())
+        } else if let Some(since) = first(SessionRecord::busy) {
+            (Presence::Working, since)
+        } else if let Some(since) = first(SessionRecord::stuck) {
+            (Presence::Stuck, since)
         } else {
-            (
-                Presence::Working,
-                busy.into_iter().filter_map(SessionRecord::since).min(),
-            )
+            (Presence::Idle, live.into_iter().filter_map(SessionRecord::since).max())
         };
         Attendance { state, since }
     }

@@ -119,6 +119,28 @@ fn a_member_s_state_stands_since_its_sessions_records_say() {
     assert_eq!(attendance("local_lead-1"), untimed(Presence::Down));
 }
 
+/// A session at a question in its window is stuck since the question came, whatever its other sessions wait for, but
+/// not while another of them runs a turn. Break: read every status but `busy` as idle.
+#[test]
+fn a_session_at_a_question_in_its_window_is_stuck_since_it_came() {
+    let at_question = r#"{"hostSessionId": "local_dev-1", "status": "waiting", "waitingFor": "permission prompt",
+        "statusUpdatedAt": 3000}"#;
+    let mut sessions = Sessions(vec![
+        serde_json::from_str(at_question).expect("a record"),
+        record("local_dev-1", "c-2", "idle", 9),
+    ]);
+    let attendance = |sessions: &Sessions| sessions.attendance("local_dev-1", |_| true, false);
+    assert_eq!(
+        attendance(&sessions),
+        Attendance {
+            state: Presence::Stuck,
+            since: Some("1970-01-01T00:00:03+00:00".parse().expect("a moment")),
+        }
+    );
+    sessions.0.push(record("local_dev-1", "c-3", "busy", 10));
+    assert_eq!(attendance(&sessions).state, Presence::Working);
+}
+
 /// A record whose status changed at a moment co can't read still says its status, with no moment.
 /// Break: drop `deserialize_with` on `status_updated_at`; the record does not parse.
 #[test]

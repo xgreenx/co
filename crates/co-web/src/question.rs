@@ -33,9 +33,9 @@ use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::body::Body;
 use crate::copies::Copies;
 use crate::follow::Follower;
-use crate::text::Text;
 
 /// How long the daemon has for one answer.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(10);
@@ -159,10 +159,10 @@ impl Question {
     }
 
     /// The daemon's answer as JSON to the ask that `query` holds, the text behind the address's `?`.
-    pub(crate) fn ask(self, query: &str, daemon: &dyn Daemon, shared: &Shared) -> Result<Arc<Text>, NoAnswer> {
+    pub(crate) fn ask(self, query: &str, daemon: &dyn Daemon, shared: &Shared) -> Result<Arc<Body>, NoAnswer> {
         let read = || {
             let json = (self.read)(Fields::read(query)?, daemon, &shared.follower)?;
-            Ok(Arc::new(Text::from(json)))
+            Ok(Arc::new(Body::from(json.into_bytes())))
         };
         match self.name {
             // A copy would begin no new look, and hold an old free space.

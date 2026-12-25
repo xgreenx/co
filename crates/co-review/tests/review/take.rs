@@ -7,7 +7,8 @@ use std::fs;
 use co_core::{Assigned, Body, Paused, Refusal, Resumed, StaffLimits, StepTaken, Taken};
 use co_fixtures::tasks::REPO;
 use co_fixtures::{account, name};
-use co_review::plan::{HandFile, Planned};
+use co_review::plan::{Freed, HandFile};
+use co_store::Plan;
 use co_store::roster::Roster;
 use co_store::task::{Step, Tasks};
 
@@ -619,18 +620,12 @@ fn a_paused_task_gives_and_offers_no_row() -> Outcome {
     assert!(refused.contains("paused") && refused.contains("W-0001"), "{refused}");
     assert_eq!(desk.file("plan.md"), PLAN, "nothing written");
 
-    let planned = Planned {
-        file: HandFile::Plan,
-        before: String::new(),
-        after: PLAN.to_owned(),
-    };
     let task = desk.store().load(&desk.task)?;
-    let freed = planned.freed(
-        &task,
-        &Roster::of(desk.store())?,
-        BTreeSet::new,
-        &StaffLimits::default(),
-    );
+    let (roster, limits) = (Roster::of(desk.store())?, StaffLimits::default());
+    let rows = Plan::from(PLAN).open_rows().into_iter();
+    let freed: Vec<Freed> = rows
+        .filter_map(|row| Freed::of(row, &task, &roster, &BTreeSet::new(), &limits))
+        .collect();
     assert!(!freed.is_empty());
     for row in &freed {
         let why = row.takers.as_ref().map_err(Refusal::reason);
