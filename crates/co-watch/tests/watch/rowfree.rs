@@ -693,7 +693,7 @@ fn a_hold_counts_for_the_rows_it_stops_and_asks_nothing_of_them() {
 
     let stands = Case::new();
     holds(&stands, "Docs", "2026-12-17T20:00:00Z", "");
-    assert_eq!(stands.passes("2026-12-20T10:00:00Z"), []);
+    assert_eq!(stands.told_at("2026-12-20T10:00:00Z"), []);
     assert!(stands.cell().starts_with("dry-peer (took"));
 
     let left_out = Case::new();
