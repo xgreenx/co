@@ -6,8 +6,8 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::slice;
 
-use co_core::{IfThere as _, Size};
-use co_sys::FreeSpace as _;
+use co_core::IfThere as _;
+use co_sys::{FreeSpace as _, Size};
 use serde::Deserialize;
 
 use crate::lanes::Lane;

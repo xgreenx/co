@@ -45,7 +45,6 @@ mod row_id;
 mod scoped;
 mod seen;
 mod sha;
-mod size;
 mod staff;
 mod subject;
 mod text;
@@ -102,7 +101,6 @@ pub use row_id::{ChatTaskId, DecisionId, NoteId, QuestionId, ReminderId, RowId, 
 pub use scoped::ScopedAnswer;
 pub use seen::{AsSeen, WrittenOut};
 pub use sha::{NotASha, ORIGIN_MAIN, Sha, ShortSha};
-pub use size::Size;
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use text::{Beginning, Cell, EveryLine, Fold, Headed, Hex, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};

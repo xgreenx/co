@@ -6,8 +6,8 @@ use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
-use co_core::{Clock, IfThere as _, Size};
-use co_sys::FreeSpace as _;
+use co_core::{Clock, IfThere as _};
+use co_sys::{FreeSpace as _, Size};
 
 use crate::log::{Record, RunLog, Take};
 use crate::look::{Disk, Examined, Goods, Kind, KindName, Stay};

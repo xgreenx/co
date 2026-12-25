@@ -2,11 +2,9 @@
 
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
-use std::io;
+use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-
-use crate::there::IfThere as _;
 
 /// The bytes of the files counted so far, each file once however many names it has.
 #[derive(Debug, Default)]
@@ -29,7 +27,7 @@ impl Size {
     /// Counts `path` and all in it. No link is followed, and a file that went meanwhile counts
     /// nothing. Refused where another disk is mounted in it.
     pub fn add(&mut self, path: &Path) -> io::Result<()> {
-        let Some(held) = fs::symlink_metadata(path).if_there()? else {
+        let Some(held) = Size::if_there(fs::symlink_metadata(path))? else {
             return Ok(());
         };
         if *self.disk.get_or_insert(held.dev()) != held.dev() {
@@ -39,13 +37,20 @@ impl Size {
         if !held.is_dir() {
             return Ok(());
         }
-        let Some(entries) = fs::read_dir(path).if_there()? else {
+        let Some(entries) = Size::if_there(fs::read_dir(path))? else {
             return Ok(());
         };
         for entry in entries {
             self.add(&entry?.path())?;
         }
         Ok(())
+    }
+
+    fn if_there<T>(answer: io::Result<T>) -> io::Result<Option<T>> {
+        match answer {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            answer => answer.map(Some),
+        }
     }
 
     fn count(&mut self, held: &Metadata) {
