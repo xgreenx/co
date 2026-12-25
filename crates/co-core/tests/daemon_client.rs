@@ -2,7 +2,6 @@
 //! store id and home that name its socket.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,7 +16,6 @@ use co_core::daemon::{
 };
 use co_core::{Home, Refusal};
 use co_fixtures::daemon::Played;
-use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, bind, socket};
 use serde::{Deserialize, Serialize};
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
@@ -87,18 +85,9 @@ impl Fake {
             .restarting_within(SHORT)
     }
 
-    /// Leaves the socket file a stopped daemon leaves, which refuses every connect: bound and never listening. A
-    /// listener bound and dropped would keep listening while a child that another test spawns at that moment holds a
-    /// copy of it, until the child's exec closes it; a connect then reaches it, and the ask reads as lost.
+    /// Leaves the socket file a stopped daemon leaves.
     fn stopped(&self) {
-        Fake::ended(&self.path);
-    }
-
-    /// [`Fake::stopped`]'s file at `path`.
-    fn ended(path: &Path) {
-        let socket = socket(AddressFamily::Unix, SockType::Stream, SockFlag::empty(), None).expect("a socket");
-        let address = UnixAddr::new(path).expect("a short path");
-        bind(socket.as_raw_fd(), &address).expect("the stopped daemon's socket");
+        Played::ended(&self.path);
     }
 
     /// Serves one connection with `serve`, which reads the request line itself; the handle gives what it returns.
@@ -685,7 +674,7 @@ fn a_copy_whose_daemon_ended_is_not_running_at_once() {
     let id: StoreId = ID.parse().expect("an id");
     let socket = Socket::of(&id, StoreKind::Copy(&Home::at(home.path()))).expect("a socket");
     std::fs::create_dir_all(socket.path().parent().expect("the socket's folder")).expect("the folder is made");
-    Fake::ended(socket.path());
+    Played::ended(socket.path());
     let started = Instant::now();
     let unanswered = ask::<Echo>(&socket, &said("hi"), LONG).expect_err("no daemon");
     let took = started.elapsed();
