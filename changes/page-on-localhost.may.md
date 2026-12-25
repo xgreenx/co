@@ -1,0 +1,1 @@
+- **Open the owner's page on its own computer without a certificate:** where `host` under `[site]` of `page.toml` is a `localhost` name, such as `co.localhost:8444`, the page is `http://…`. The sample company has such a page, and the README leads there from `git clone`.

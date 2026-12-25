@@ -13,7 +13,7 @@ use co_core::{
     Way,
 };
 use co_fixtures::logs::Warnings;
-use co_shown::{Held, Line, PageFile, PageList, PageScreen, Passage, Shows, Site, Speech, Stored};
+use co_shown::{Held, Line, PageFile, PageList, PageScreen, Passage, Shows, Site, SiteName, Speech, Stored};
 
 /// The pull request a task of the sample's list links.
 const LINKED: &str = "https://github.com/acme/site/pull/41";
@@ -525,6 +525,24 @@ fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
         read("[site]\nhost = \"mac.example\"\n"),
     ] {
         assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
+    }
+}
+
+/// Breaks, each in turn: name `https` for a `localhost` name, and its owner can't sign in there; or `http` for a host that
+/// only begins or ends like one, and what the owner sends goes over the network unsealed.
+#[test]
+fn a_page_on_this_machine_alone_goes_without_https() {
+    let origin = |host: &str| host.parse::<SiteName>().expect("a host").origin();
+    for here in ["localhost", "localhost:8444", "co.localhost:8444", "Co.LocalHost"] {
+        assert_eq!(origin(here), format!("http://{here}"));
+    }
+    for away in [
+        "mac.example:8444",
+        "localhost.example",
+        "notlocalhost",
+        "127.0.0.1:8444",
+    ] {
+        assert_eq!(origin(away), format!("https://{away}"));
     }
 }
 

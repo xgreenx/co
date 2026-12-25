@@ -34,7 +34,7 @@ A member hears of a message from `co msg wait`. Its card, the short text that `c
 
 You need git, a C linker and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`. On a Mac, `xcode-select --install` brings git and the linker. Git needs your `user.name` and `user.email`: `co` commits too.
 
-On Linux `co` builds and its tests run, but it knows no Claude Code session there, so its commands refuse.
+On Linux `co` builds, its tests run and the sample company below works, its page too. A company of your own needs a Mac.
 
 ```sh
 git clone https://github.com/xgreenx/co && cd co
@@ -53,28 +53,32 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+fp16
 
 ## Try it
 
-The sample's `co` works on a separate folder, named in `CO_STORE`. It knows who calls it by the Claude Code session it runs in, so start Claude Code in your clone and have it run these commands. Its shell keeps no variable from one call to the next, so each block sets `CO_STORE`.
+The sample's `co` works on a separate folder, named in `CO_STORE`. There it takes the session that `CLAUDE_CODE_SESSION_ID` names, so the tasks need no Claude Code: stay in your clone and give each new terminal these two lines first.
+
+```sh
+export CO_STORE="$PWD/target/store"
+export CLAUDE_CODE_SESSION_ID=trial
+```
+
+**To open the page too,** start Claude Code in your clone and have it run the blocks: the page's first passkey is let in by a code that you type to it. It names its session itself, so leave the second line out. Its shell keeps no variable, so it puts the first line before each block. The daemon, the page's server and the proxy run in terminals of yours, with the first line alone.
 
 Make the folder and its first task, which your session manages:
 
 ```sh
-export CO_STORE="$PWD/target/store"
 git init -q -b tasks "$CO_STORE"
 target/debug/co task new --repo acme/site "Set up the company"
 git -C "$CO_STORE" add . && git -C "$CO_STORE" commit -q -m "The first task"
 ```
 
-The daemon reads the tasks from a git branch, which exists with this first commit. Start it in the background, and stop it when you are done:
+The daemon reads the tasks from a git branch, which exists with this first commit. Start it in a second terminal, and stop it with Ctrl+C when you are done:
 
 ```sh
-export CO_STORE="$PWD/target/store"
 target/debug/co daemon --tasks "$CO_STORE"
 ```
 
 Then open a task, move it on and look at it:
 
 ```sh
-export CO_STORE="$PWD/target/store"
 target/debug/co task new --repo acme/site "The sign-in page"
 target/debug/co step T-0002 triage
 target/debug/co route T-0002 --yes unknown
@@ -83,6 +87,43 @@ cat "$CO_STORE/T-0002/status.md"
 ```
 
 A task goes from its intake, where its goal is written down, through triage, discovery, clarification, planning and execution to what was learned. `route` answers the sample's triage questions, which decide the steps it takes. "Yes" to `unknown` sends the task to discovery, where somebody finds out what it needs before anybody plans it. The sample has no `origin`, so `task list` ends by saying what is unpublished.
+
+### Open its page
+
+The page is a repository of its own, [`co-ui`](https://github.com/xgreenx/co-ui), and needs no build. `co page` serves it on a socket file that your account alone can open, and a proxy of yours brings the browser there. Here that is [Caddy](https://github.com/caddyserver/caddy/releases) 2, whose releases list the checksum of each file.
+
+1. **The page** goes beside the program, under the program's name with `.page` behind it:
+   ```sh
+   git clone https://github.com/xgreenx/co-ui ../co-ui
+   ln -s "$PWD/../co-ui/page" target/debug/co.page
+   ```
+2. **The server** runs beside the daemon. Its log names its socket file:
+   ```sh
+   RUST_LOG=info target/debug/co page
+   ```
+3. **The proxy** listens for this computer alone and tells the server who comes, whatever a browser says of it. Write the path of the socket file for `<socket>`:
+   ```sh
+   cat > target/Caddyfile <<'EOF'
+   http://co.localhost:8444 {
+     bind 127.0.0.1
+     reverse_proxy unix/<socket> {
+       header_up X-Page-Owner ada
+       header_up -X-Page-Outside
+     }
+   }
+   EOF
+   caddy run --config target/Caddyfile
+   ```
+4. **The first sign-in** takes a passkey. Have Claude Code let the page take one:
+   ```sh
+   target/debug/co page take-new
+   ```
+   Open `http://co.localhost:8444` in Chrome or Firefox and make the passkey there. The page shows a code. Type it to Claude Code yourself, and have it run this:
+   ```sh
+   target/debug/co page add <the code>
+   ```
+
+The page then shows both tasks. Its address and its owner stand under `[site]` in `crates/co-fixtures/build/page.toml`. The daemon reads them from `origin`'s `main`, so a change there counts once it is pushed.
 
 ## Set up a company
 
@@ -116,7 +157,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 | `outside.toml` | the questions about calls to other services: which lines of which languages are such a call, and what each kind of call is asked. `co pr link` prints them for the author, who answers with `--answers`, and one reviewer judges the answers in the findings of `co verdict`; `mode` is `off`, `told`, which refuses nothing, or `held`, where an approve and the merge wait for them; without the file, nobody is asked |
 | `questions.toml` | the questions about a whole change, in sets: each is asked of a change in one of its scopes, such as SQL or a stored shape, or of `any`; the scopes tell by its lines what a change touches. `asked_at_once` says how many questions, those of `outside.toml` first, stand before an author at one time, of a small change and of a large one; `co pr link --all` prints the rest. With `by_lot`, half of the pull requests, drawn by their branches' names, are asked its one question in place of the sets, and `co pr halves` compares how many of each half a review asked for changes. Nothing waits for these answers; without the file, only calls are asked about |
 | `scopes.toml` | what a change touches, such as SQL, a lock or a stored shape: each scope names its files and the added or removed lines that tell it |
-| `page.toml` | what the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request; a row does not bring its pull request, so list its link beside it; `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as `x.example` in `x.example/name` and `name.x.example`; `versions`, which workflow's report tells the versions pinned for testnet and mainnet; `wishes`, the file with the owner's wishes, as `T-0001/wishes.md`: its tables have the columns `action` or `wish`, `row` (the plan rows that make it, as `T-0002 Cart, Till`) and `state` (an empty one is `planned`), and may have `#`, `what happens` and `said`; `quiet`, if set, the file that keeps this machine's builds quiet while it stands; `[site]`, for `co page`, with five texts: `host`, the address without `https://` as a browser sends it, `asked`, the header in which the proxy before the page hands that on, as `Host` or `X-Forwarded-Host`, `owner`, your login as the proxy writes it, `login`, the header it writes that into, and `outside`, the header that marks a request from the open internet; `[site.sign_in]`, without which nobody opens the page: `new` and `known`, how many kinds of proofs a browser shows that never signed in before and one that did, and `providers`, by a name of yours for each, who vouch for an account over OpenID Connect, a passkey being one more kind; a provider has `name`, what its button says, `issuer`, `authorize`, `token` and `client`, as its own documents and your registration there give them, `shows`, if set, `email` or `profile`, what you see of a new account before it joins, and `nonce = false` where its answer repeats none; you register `https://<host>/door/back/<its name here>` there as the address to come back to; and `internet`, if set, the page's address for whoever comes over the open internet, as `page.example:10000`: the proxy brings those requests to a socket of their own, `page-internet.sock` beside `page.sock`, where a browser gets nothing but the sign-in before it is signed in, and you register that address with each provider too; `stumbles`, if set, the member or the role that is told of a fault the open page met, once for each place of a commit's page: every report stands in the log of `co page`; without `page.toml`, the page gets no answer; and, where a company wants its own, the creature of each role and the name of each orbit |
+| `page.toml` | what the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request; a row does not bring its pull request, so list its link beside it; `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as `x.example` in `x.example/name` and `name.x.example`; `versions`, which workflow's report tells the versions pinned for testnet and mainnet; `wishes`, the file with the owner's wishes, as `T-0001/wishes.md`: its tables have the columns `action` or `wish`, `row` (the plan rows that make it, as `T-0002 Cart, Till`) and `state` (an empty one is `planned`), and may have `#`, `what happens` and `said`; `quiet`, if set, the file that keeps this machine's builds quiet while it stands; `[site]`, for `co page`, with five texts: `host`, the address without `https://` as a browser sends it (a `localhost` name goes with `http://`), `asked`, the header in which the proxy before the page hands that on, as `Host` or `X-Forwarded-Host`, `owner`, your login as the proxy writes it, `login`, the header it writes that into, and `outside`, the header that marks a request from the open internet; `[site.sign_in]`, without which nobody opens the page: `new` and `known`, how many kinds of proofs a browser shows that never signed in before and one that did, and `providers`, by a name of yours for each, who vouch for an account over OpenID Connect, a passkey being one more kind; a provider has `name`, what its button says, `issuer`, `authorize`, `token` and `client`, as its own documents and your registration there give them, `shows`, if set, `email` or `profile`, what you see of a new account before it joins, and `nonce = false` where its answer repeats none; you register `https://<host>/door/back/<its name here>` there as the address to come back to; and `internet`, if set, the page's address for whoever comes over the open internet, as `page.example:10000`: the proxy brings those requests to a socket of their own, `page-internet.sock` beside `page.sock`, where a browser gets nothing but the sign-in before it is signed in, and you register that address with each provider too; `stumbles`, if set, the member or the role that is told of a fault the open page met, once for each place of a commit's page: every report stands in the log of `co page`; without `page.toml`, the page gets no answer; and, where a company wants its own, the creature of each role and the name of each orbit |
 | `web.toml` | the owner's page: `repository`, a public one on GitHub, and `commit`, on its `main` with the job `ci` of `.github/workflows/ci.yml` passed. `co update` lays the folder `page/` of that commit beside the program, starts the page's server again and asks it at `/commit` which commit it serves: where it does not answer with that one within a minute, the page before stands again until the file names another commit; [The owner's page](#the-owners-page) says what stands in the folder; without the file, a browser gets answers alone |
 | `acts/acts.toml`, `acts` | who merges, approves, starts a workflow and publishes a release on GitHub, for a member and for a button of the page, and your own programs that do some of it. `co` reads the folder beside itself, `co-….acts`, where `co update` puts the merged one once it reads; without `co update` copy it yourself: `rm -rf bin/co.acts && cp -R build/acts bin/co.acts`, again after each change |
 | `buttons.toml` | what a merge, a workflow's start, another attempt or an approval does, in a sentence for each repository and workflow; an act no entry covers says that nobody wrote it down; a press that comes over the open internet takes the owner's passkey, unless its entry says `passkey = false` |
