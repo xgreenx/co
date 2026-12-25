@@ -2,8 +2,7 @@ name: Release
 
 # Builds `co` for macOS on Apple's chips from every commit pushed to main, once `ci` passed it, and puts it into a
 # release: a numbered version where the push changes the number in crates/co-cli/Cargo.toml, else the latest state of
-# main, whose files join those of the others in the release `states`: a release of its own would send a mail to
-# everybody who watches the repository.
+# main, marked as a pre-release.
 on:
   # Nothing else starts it. A tag would run the workflow file of its own commit.
   push:
@@ -146,7 +145,7 @@ jobs:
               # The newest part of the changes, without its heading.
               awk '/^## / { part++; next } part == 1' "$GITHUB_WORKSPACE/CHANGELOG.md"
             else
-              echo "The state of \`main\` at $GITHUB_SHA."
+              echo "The state of \`main\` at $GITHUB_SHA. It has no number, and is deleted after a day."
             fi
           } > "$RUNNER_TEMP/notes.md"
           mv "$RUNNER_TEMP/notes.md" .
@@ -301,8 +300,6 @@ jobs:
       VERSION: ${{ needs.number.outputs.version }}
       TAG: ${{ needs.number.outputs.tag }}
       SHA256: ${{ join(needs.*.outputs.sha256, '') }}
-      # The release that holds the files of the states of main.
-      STATES: states
       PROGRAM: co-aarch64-apple-darwin
     steps:
       - name: Take the files
@@ -325,7 +322,6 @@ jobs:
             release/co-licences.txt
 
       - name: Make a draft
-        if: needs.number.outputs.version == 'yes'
         working-directory: release
         run: |
           # An earlier attempt of this run may have left its draft. A release that is out is never touched.
@@ -342,64 +338,52 @@ jobs:
             echo "::error::the tag $TAG stands already"
             exit 1
           fi
-          # From what this job knows itself: people copy these lines.
-          {
-            echo '**The lines of your pin**'
-            echo
-            echo '```toml'
-            echo "co-cli = { git = \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY\", rev = \"$GITHUB_SHA\" }"
-            echo
-            echo '[package.metadata.co]'
-            echo "version = \"$TAG\""
-            echo "commit = \"$GITHUB_SHA\""
-            echo "sha256.${PROGRAM#co-} = \"$SHA256\""
-            echo '```'
-          } >> notes.md
-          gh release create "$TAG" --draft --target "$GITHUB_SHA" --notes-file notes.md --prerelease --title "$TAG" \
+          if [ "$VERSION" = yes ]; then
+            # From what this job knows itself: people copy these lines.
+            {
+              echo '**The lines of your pin**'
+              echo
+              echo '```toml'
+              echo "co-cli = { git = \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY\", rev = \"$GITHUB_SHA\" }"
+              echo
+              echo '[package.metadata.co]'
+              echo "version = \"$TAG\""
+              echo "commit = \"$GITHUB_SHA\""
+              echo "sha256.${PROGRAM#co-} = \"$SHA256\""
+              echo '```'
+            } >> notes.md
+            kind=(--prerelease --title "$TAG")
+          else
+            kind=(--prerelease --title "main, $(date -u '+%-d %B %H:%M'), ${GITHUB_SHA:0:8}")
+          fi
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --notes-file notes.md "${kind[@]}" \
             "$PROGRAM" "$PROGRAM.sha256" LICENSE.md co-licences.txt
 
       - name: Publish it
-        if: needs.number.outputs.version == 'yes'
         run: |
-          if [ "$VERSIONS_PUBLISH" = yes ]; then
+          case "$VERSION" in
+            yes) publishes=$VERSIONS_PUBLISH ;;
+            *) publishes=$MAIN_PUBLISHES ;;
+          esac
+          if [ "$publishes" = yes ]; then
             gh release edit "$TAG" --draft=false
           else
             echo "$TAG stays a draft until a person publishes it" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
-      # The tag comes last: whoever finds it finds the files.
-      - name: Put a state of main beside the others
-        if: needs.number.outputs.version == 'no'
-        working-directory: release
-        run: |
-          # A pin holds the checksum of the files of a tag, and no second build has the same.
-          if [ -n "$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')" ]; then
-            echo "$TAG stands already"
-            exit
-          fi
-          if ! gh release view "$STATES" > /dev/null 2>&1; then
-            gh release create "$STATES" --prerelease --title 'The states of main' --target "$GITHUB_SHA" \
-              --notes 'The program of each state of main between two numbers. One is deleted after a day.'
-          fi
-          for file in "$PROGRAM" "$PROGRAM.sha256" co-licences.txt; do
-            cp "$file" "$TAG-$file"
-          done
-          # An attempt that ended before the tag may have left files.
-          gh release upload "$STATES" "$TAG-$PROGRAM" "$TAG-$PROGRAM.sha256" "$TAG-co-licences.txt" --clobber
-          gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" > /dev/null
-
-      # One that a company serves has the label `served` on its program, and stays.
+      # One that a company serves has lost its mark as a pre-release, and stays.
       - name: Delete the states of main that are older than a day
         if: needs.number.outputs.version == 'no'
         run: |
-          id=$(gh api "repos/$GH_REPO/releases/tags/$STATES" --jq .id)
-          gh api --paginate "repos/$GH_REPO/releases/$id/assets?per_page=100" --jq '.[] | {id, name, label, created_at}' |
-            jq -rs '
-              group_by(.name[0:13])[]
-              | select(.[0].name | test("^main-[0-9a-f]{8}-"))
-              | select(all(.label != "served") and all((.created_at | fromdate) < now - 86400))
-              | "\(.[0].name[0:13]) \([.[].id] | join(" "))"' |
-            while read -r tag files; do
-              gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$tag"
-              for file in $files; do gh api -X DELETE "repos/$GH_REPO/releases/assets/$file"; done
+          gh release list --limit 200 --json tagName,isDraft,isPrerelease,createdAt --jq '
+              .[] | select(.tagName | test("^main-[0-9a-f]{8}$"))
+              | select(.isPrerelease and (.createdAt | fromdate) < now - 86400)
+              | "\(.tagName) \(.isDraft)"' |
+            while read -r tag draft; do
+              # A draft has no tag yet.
+              if [ "$draft" = true ]; then
+                gh release delete "$tag" --yes
+              else
+                gh release delete "$tag" --yes --cleanup-tag
+              fi
             done
