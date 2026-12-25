@@ -47,6 +47,11 @@ impl News {
         let Some(member) = roster.by_session(asking.member.as_str()) else {
             return Ok(None);
         };
+        let company = self.looks.company();
+        // Every turn of every member ends here: the page is read only for one the company names news to.
+        if !company.config.routing.news.serves(&member.name) {
+            return Ok(None);
+        }
         let hidden = hidden_tasks(&self.staff, &*self.screens, &self.build)?;
         let words = self
             .words
@@ -59,7 +64,7 @@ impl News {
             talk: &talk,
             now: Timestamp::now(),
         };
-        let news = self.looks.company().untold(&looking)?;
+        let news = company.untold(&looking)?;
         Ok(news.map(|news| news.given(member)))
     }
 }
