@@ -232,6 +232,24 @@ fn a_hold_that_leaves_rows_out_is_the_managers_and_every_member_reads_it() {
     assert!(!case.next("dev-1").contains("held"));
 }
 
+/// Breaks: read the list for the rows it names alone, and a row written into a task that goes on is held; or name a task
+/// that the store does not have.
+#[test]
+fn a_row_written_into_a_task_that_goes_on_can_be_taken() {
+    let case = Case::new();
+    let nowhere = ["staff", "hold", "--word", "W-0001", "--except", "T-9999"];
+    case.refused("manager", &nowhere);
+    case.co(
+        "manager",
+        &["staff", "hold", "--word", "W-0001", "--except", &case.task],
+    );
+    case.plans();
+    case.co(
+        "dev-1",
+        &["take", &case.task, "Docs", "--alone", "the page stands alone"],
+    );
+}
+
 /// Breaks: end the turns of all members while a hold leaves rows out; or go on ringing while it leaves none out.
 #[test]
 fn a_hold_that_leaves_rows_out_stops_no_turn() {

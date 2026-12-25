@@ -269,7 +269,7 @@ fn the_hours_of_a_stop_are_no_quiet_ones() {
         at: at(hours),
         entry: entry.to_owned(),
         words: "Stop.".to_owned(),
-        except: BTreeSet::from([row.to_owned()]),
+        except: [row.to_owned()].into(),
     };
     let lift = |hours: i64, entry: &str| Change::Lifted {
         at: at(hours),

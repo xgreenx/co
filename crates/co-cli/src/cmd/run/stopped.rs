@@ -59,7 +59,7 @@ impl Stopped {
                 let mut here = self.owned.iter().filter(|(of, _)| of == task.as_str()).peekable();
                 match here.peek() {
                     Some(_) => !here.any(|owned| going(&owned)),
-                    None => self.hold.going(task.as_str()).next().is_none(),
+                    None => self.hold.holds_all(task.as_str()),
                 }
             }
             (None, _) => !self.owned.iter().any(|owned| going(&owned)),
@@ -72,13 +72,22 @@ impl Stopped {
             .owned
             .iter()
             .find(going)
-            .map(|(task, row)| (task.as_str(), row.as_str()));
-        let of_task = task.and_then(|task| Some((task.as_str(), self.hold.going(task.as_str()).next()?)));
-        let any = self.hold.except.iter().find_map(|named| named.split_once('/'));
+            .map(|(task, row)| (task.as_str(), Some(row.as_str())));
+        let of_task = task.and_then(|task| Some((task.as_str(), Some(self.hold.going(task.as_str()).next()?))));
+        let any = self
+            .hold
+            .except
+            .names()
+            .next()
+            .map(|named| match named.split_once('/') {
+                Some((task, row)) => (task, Some(row)),
+                None => (named, None),
+            });
         let again = match mine.or(of_task).or(any) {
             Some((task, row)) => {
                 let words = shlex::try_join(command.iter().map(String::as_str)).unwrap_or_default();
-                format!("; a run for a row that goes on names it: `co run add --task {task} --row {row} -- {words}`")
+                let row = row.map(|row| format!(" --row {row}")).unwrap_or_default();
+                format!("; a run for work that goes on names it: `co run add --task {task}{row} -- {words}`")
             }
             None => String::new(),
         };
