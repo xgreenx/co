@@ -123,7 +123,7 @@ impl Origin {
             },
         };
         for (target, by) in targets {
-            // Of rewrites equally long, which git takes depends on its version: each of them has to lead home.
+            // Of rewrites equally long git takes the first in the order its settings list them: each has to lead home.
             let rewrites = |kind: &str| -> Vec<(&str, &str, &str)> {
                 let matching: Vec<_> = settings
                     .iter()
