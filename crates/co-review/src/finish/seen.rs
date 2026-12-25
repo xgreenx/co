@@ -93,7 +93,8 @@ impl Ending<'_> {
         if !asked.answered() {
             why += &format!(
                 "This went wrong on the way, by the records, the dearest first:{asked}\nFor each, what keeps it from the \
-                 next member? A note you wrote (`co memory propose`), or why it was a single case.\n"
+                 next member? A note you wrote (`co memory propose`), a fault in one \
+                 line for the list of gripes, or why it was a single case.\n"
             );
             typed += &asked.lacks();
         }

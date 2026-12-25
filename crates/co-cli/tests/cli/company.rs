@@ -753,9 +753,10 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
 }
 
 /// Breaks: count another member's runs, those of another row, those that ended before the take, or one that picks tests by
-/// name; or leave the queue out, and a row whose tests ended red five times ends without a word.
+/// name; or leave the queue out, and a row whose tests ended red five times ends without a word. Count a time in which two
+/// runs waited twice, or another's waits.
 #[test]
-fn a_finish_asks_about_the_whole_runs_of_its_row_that_ended_red() {
+fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited() {
     let case = Case::new();
     let _post = case.daemon();
     case.hire("dev-9", "developer");
@@ -789,10 +790,10 @@ fn a_finish_asks_about_the_whole_runs_of_its_row_that_ended_red() {
             },
             added: added.into(),
             process: None,
-            started: Some(added.into()),
+            started: Some((added + SignedDuration::from_mins(4)).into()),
             place: Some(1),
             shut: None,
-            ended: Some((added + SignedDuration::from_mins(3)).into()),
+            ended: Some((added + SignedDuration::from_mins(7)).into()),
             end: Some(End::Failed(Some(101))),
         };
         fs::write(
@@ -808,11 +809,11 @@ fn a_finish_asks_about_the_whole_runs_of_its_row_that_ended_red() {
     for id in 10..=15 {
         red(id, "dev-9", "A", "cargo test bakes", now + SignedDuration::from_mins(1));
     }
-    red(20, "dev-8", "A", "cargo test", now + SignedDuration::from_mins(1));
-    red(21, "dev-9", "B", "cargo test", now + SignedDuration::from_mins(1));
+    red(20, "dev-8", "A", "cargo test", now + SignedDuration::from_mins(30));
+    red(21, "dev-9", "B", "cargo test", now + SignedDuration::from_mins(30));
     let report = case.saved("report.md", "what was found\n");
     let end = ["finish", task, "A", "--result", &report, "--part", "1=done"];
-    red(22, "dev-9", "A", "cargo test", now + SignedDuration::from_mins(1));
+    red(22, "dev-9", "A", "cargo test", now + SignedDuration::from_mins(3));
     let asked = case.co("dev-9", &end, "");
     assert_eq!(asked.code, Some(1), "{}", asked.out);
     assert!(
@@ -826,6 +827,13 @@ fn a_finish_asks_about_the_whole_runs_of_its_row_that_ended_red() {
         "",
     );
     assert_eq!(ended.code, Some(0), "{}", ended.err);
+    let asks = "\nWhat was bad or slow? co gripe \"<one line>\" --lost 40m\n";
+    assert!(ended.out.contains(asks), "{}", ended.out);
+    let gripes = case.co("dev-9", &["gripes"], "").out;
+    assert_eq!(
+        gripes,
+        "G-0001: waits in the queue of runs\n  named once by co; 6 min lost\n"
+    );
 }
 
 /// Break: write the plan before the rows it adds are read, and a typed `waiting` stands where `co` alone says it.

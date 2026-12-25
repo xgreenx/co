@@ -74,7 +74,7 @@ use crate::cmd::plan_row::{PlanPart, PlanRowArgs, PlanStepsArgs};
 use crate::cmd::question::{AskArgs, BlockArgs};
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
-use crate::red_runs::QueueRuns;
+use crate::row_runs::QueueRuns;
 use crate::{Checked, Command, Context};
 
 /// `assign`, `take`, `finish`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`:
@@ -159,8 +159,9 @@ pub enum ForwardArgs {
         #[arg(long = "part", value_name = "numbers=done|row")]
         parts: Vec<Part>,
         /// What you say of each thing that went wrong, by the numbers `co finish` prints without it: `1=N-0001` for a
-        /// note you wrote on it, or `2=once <why it was a single case>`.
-        #[arg(long = "met", value_name = "number=note|once why")]
+        /// note you wrote on it, `1=fault <what is broken or missing>` for the list of gripes, or `1=once <why it was a
+        /// single case>`.
+        #[arg(long = "met", value_name = "number=note|fault what|once why")]
         met: Vec<MetAnswer>,
         /// Give the row up (team lead or manager): the rows that wait for it wait on.
         #[arg(long = "drop", requires = "because", conflicts_with_all = ["results", "seen", "parts", "met"])]

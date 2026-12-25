@@ -3,28 +3,60 @@
 use std::fmt;
 use std::str::FromStr;
 
-use co_core::{MetEnd, MetSaid, NoteId, Refusal, Refuses};
+use co_core::{NoteId, Refusal, Refuses};
+use co_ledger::gripes::GripeId;
 use thiserror::Error;
 
 use crate::hindsight::Met;
 
 /// What a single case begins with.
 const ONCE: &str = "once";
-/// The fewest words that say why something was a single case.
+/// What a fault begins with.
+const FAULT: &str = "fault";
+/// What a fault that no gripe on the list names begins with.
+const NEW: &str = "new fault";
+/// The fewest words of an answer in words.
 const FEWEST: usize = 4;
 
-/// What a member says of one thing that went wrong, by its number: `1=N-0001`, or `2=once <why>`.
+/// What a member says of one thing that went wrong, by its number: `1=N-0001`, `2=fault <one line>` or `3=once <why>`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MetAnswer {
     number: usize,
-    pub(crate) said: MetSaid,
+    saying: Saying,
+}
+
+/// What keeps a thing that went wrong from the next member.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Saying {
+    /// A note the member wrote.
+    Note(NoteId),
+    /// This gripe on the list, named once more.
+    Gripe(GripeId),
+    /// This fault, as the list of gripes gets it.
+    Fault(String),
+    /// This fault, which is none of the near ones on the list.
+    New(String),
+    /// Nothing: it was a single case, for this reason.
+    Once(String),
+}
+
+impl fmt::Display for Saying {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Saying::Note(note) => note.fmt(f),
+            Saying::Gripe(gripe) => gripe.fmt(f),
+            Saying::Fault(line) => write!(f, "{FAULT} {line}"),
+            Saying::New(line) => write!(f, "{NEW} {line}"),
+            Saying::Once(why) => write!(f, "{ONCE} {why}"),
+        }
+    }
 }
 
 /// A text that says nothing of what went wrong.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error(
-    "{0:?} says nothing of what went wrong: `1=N-0001` for a note you wrote on it, or `1=once <why it was a single case>` \
-     in at least {FEWEST} words"
+    "{0:?} says nothing of what went wrong: `1=N-0001` for a note you wrote on it, `1=fault <what is broken or missing>`, \
+     or `1=once <why it was a single case>`, the last two in at least {FEWEST} words"
 )]
 pub struct MetAnswerError(String);
 
@@ -38,44 +70,46 @@ impl FromStr for MetAnswer {
         let (number, said) = text.split_once('=').ok_or_else(refused)?;
         let number = number.trim().parse().map_err(|_| refused())?;
         let said = said.trim();
-        let said = match said.parse::<NoteId>() {
-            Ok(note) => MetSaid::Note(note),
-            Err(_) => {
-                let why = said.strip_prefix(ONCE).ok_or_else(refused)?;
-                if !why.starts_with(char::is_whitespace) || why.split_whitespace().count() < FEWEST {
-                    return Err(refused());
-                }
-                MetSaid::Once(why.trim().to_owned())
-            }
+        let words = |opening: &str| {
+            let line = said.strip_prefix(opening)?;
+            let enough = line.starts_with(char::is_whitespace) && line.split_whitespace().count() >= FEWEST;
+            enough.then(|| line.trim().to_owned())
         };
-        Ok(MetAnswer { number, said })
+        let id = said.parse().map(Saying::Note);
+        let saying = id
+            .or_else(|_| said.parse().map(Saying::Gripe))
+            .ok()
+            .or_else(|| words(ONCE).map(Saying::Once))
+            .or_else(|| words(FAULT).map(Saying::Fault))
+            .or_else(|| words(NEW).map(Saying::New));
+        Ok(MetAnswer {
+            number,
+            saying: saying.ok_or_else(refused)?,
+        })
     }
 }
 
 impl fmt::Display for MetAnswer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.said {
-            MetSaid::Note(note) => write!(f, "{}={note}", self.number),
-            MetSaid::Once(why) => write!(f, "{}={ONCE} {why}", self.number),
-        }
+        write!(f, "{}={}", self.number, self.saying)
     }
 }
 
 /// What went wrong, each with its answer.
 #[derive(Default)]
-pub(crate) struct Asked(Vec<(Met, Option<MetSaid>)>);
+pub(crate) struct Asked(Vec<(Met, Option<Saying>)>);
 
 impl Asked {
     /// How `answers` stand to what was `met`. Refused where one names a number that is not there, or one twice.
     pub(crate) fn of(met: Vec<Met>, answers: &[MetAnswer]) -> Result<Asked, Refusal> {
-        let mut asked: Vec<(Met, Option<MetSaid>)> = met.into_iter().map(|met| (met, None)).collect();
-        for MetAnswer { number, said } in answers {
+        let mut asked: Vec<(Met, Option<Saying>)> = met.into_iter().map(|met| (met, None)).collect();
+        for MetAnswer { number, saying } in answers {
             let Some((_, answer)) = number.checked_sub(1).and_then(|at| asked.get_mut(at)) else {
                 return Err(Refusal::new(format!(
                     "--met {number}: `co` asks about no such number here."
                 )));
             };
-            if answer.replace(said.clone()).is_some() {
+            if answer.replace(saying.clone()).is_some() {
                 return Err(Refusal::new(format!("--met answers twice for {number}.")));
             }
         }
@@ -84,7 +118,7 @@ impl Asked {
 
     fn open(&self) -> impl Iterator<Item = (usize, &Met)> {
         let numbered = (1..).zip(&self.0);
-        numbered.filter_map(|(number, (met, said))| said.is_none().then_some((number, met)))
+        numbered.filter_map(|(number, (met, saying))| saying.is_none().then_some((number, met)))
     }
 
     /// Whether each has its answer.
@@ -96,19 +130,14 @@ impl Asked {
     pub(crate) fn lacks(&self) -> String {
         let lacks = self
             .open()
-            .map(|(number, _)| format!(" --met \"{number}=<N-… or {ONCE} why>\""));
+            .map(|(number, _)| format!(" --met \"{number}=<N-…, {FAULT} what, or {ONCE} why>\""));
         lacks.collect()
     }
 
-    /// Each with its answer, as the row's end records it.
-    pub(crate) fn ends(self) -> Vec<MetEnd> {
-        let ends = self.0.into_iter().filter_map(|(met, said)| {
-            Some(MetEnd {
-                what: met.to_string(),
-                said: said?,
-            })
-        });
-        ends.collect()
+    /// Each with its number and its answer.
+    pub(super) fn answers(self) -> impl Iterator<Item = (usize, Met, Saying)> {
+        let numbered = (1..).zip(self.0);
+        numbered.filter_map(|(number, (met, saying))| Some((number, met, saying?)))
     }
 }
 

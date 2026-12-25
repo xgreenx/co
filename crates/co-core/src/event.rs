@@ -25,7 +25,7 @@ use crate::named;
 use crate::orbit::Orbit;
 use crate::pr_state::PrState;
 use crate::role::RoleKey;
-use crate::row_id::{DecisionId, NoteId, WordId};
+use crate::row_id::{DecisionId, NoteId, RowId, WordId};
 use crate::sha::Sha;
 use crate::subject::{PullRequestRef, PushRef, ReleaseRef, RunRef, Subject};
 
@@ -267,6 +267,8 @@ pub struct MetEnd {
 pub enum MetSaid {
     /// It wrote this note for others.
     Note(NoteId),
+    /// It is a fault, on the list of gripes by this id.
+    Fault(RowId<'G'>),
     /// It was a single case, for this reason.
     Once(String),
 }

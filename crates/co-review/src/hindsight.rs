@@ -37,10 +37,19 @@ pub struct RunsOf<'a> {
     pub since: Timestamp,
 }
 
+/// What the runs for a row came to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RowRuns {
+    /// The whole runs that failed.
+    pub red: Vec<RedRun>,
+    /// How long one of them, of any end, waited for its turn; a time in which two waited counts once.
+    pub waited: SignedDuration,
+}
+
 /// The machine's record of runs, as far as the end of a row reads it.
-pub trait RedRuns: fmt::Debug {
-    /// The whole runs that failed. A record that does not read holds up no end, so it is as one without a run.
-    fn red(&self, of: RunsOf<'_>) -> Vec<RedRun>;
+pub trait TellsRuns: fmt::Debug {
+    /// The runs of the row. A record that does not read holds up no end, so it is as one without a run.
+    fn runs(&self, of: RunsOf<'_>) -> RowRuns;
 }
 
 /// One thing that went wrong, with the time it took.

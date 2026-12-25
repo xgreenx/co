@@ -10,9 +10,11 @@ use co_core::{Body, Decision, Finished, MetSaid, PartEnd, PrLinked, PrRow, PrSet
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
+use co_ledger::gripes::{End, Gripe, Gripes, Minutes, Named, Naming, Standing, Which};
+use co_ledger::signature::Signature;
 use co_review::company::CompanyError;
 use co_review::finish::{Closed, Done, Finish, How, LiveLook, MetAnswer, Part, Proof};
-use co_review::hindsight::{RedRun, RedRuns, RunsOf};
+use co_review::hindsight::{RedRun, RowRuns, RunsOf, TellsRuns};
 use co_store::page::Page;
 use co_store::task::{Task, Tasks as _};
 use jiff::SignedDuration;
@@ -503,12 +505,12 @@ fn a_part_names_sentences_and_how_they_stand() {
     assert_eq!(part.to_string(), "1-4,6=T-0002/Menu");
 }
 
-/// A queue in which the same command of `dev-row` for row A ended red so often.
+/// A queue in which the same command of `dev-row` for row A ended red so often, after ten minutes' wait.
 #[derive(Debug)]
 struct Red(usize);
 
-impl RedRuns for Red {
-    fn red(&self, of: RunsOf<'_>) -> Vec<RedRun> {
+impl TellsRuns for Red {
+    fn runs(&self, of: RunsOf<'_>) -> RowRuns {
         let times = if (of.owner, of.row) == ("dev-row", "A") {
             self.0
         } else {
@@ -518,7 +520,10 @@ impl RedRuns for Red {
             command: "cargo test".into(),
             took: SignedDuration::from_mins(2),
         };
-        vec![run; times]
+        RowRuns {
+            red: vec![run; times],
+            waited: SignedDuration::from_mins(10),
+        }
     }
 }
 
@@ -584,7 +589,7 @@ fn a_row_that_went_wrong_ends_once_its_owner_said_what_of_each() -> Outcome {
         "{refused}"
     );
     assert!(
-        refused.ends_with(" --met \"1=<N-… or once why>\" --met \"2=<N-… or once why>\""),
+        refused.ends_with(" --met \"1=<N-…, fault what, or once why>\" --met \"2=<N-…, fault what, or once why>\""),
         "{refused}"
     );
     let one = "1=once the runner had no disk left".parse()?;
@@ -592,7 +597,7 @@ fn a_row_that_went_wrong_ends_once_its_owner_said_what_of_each() -> Outcome {
     assert!(!refused.contains("\n1. "), "{refused}");
     assert!(
         refused.contains(" --met '1=once the runner had no disk left' ")
-            && refused.ends_with(" --met \"2=<N-… or once why>\""),
+            && refused.ends_with(" --met \"2=<N-…, fault what, or once why>\""),
         "{refused}"
     );
     assert!(desk.file("plan.md").contains("| open |"));
@@ -607,6 +612,147 @@ fn a_row_that_went_wrong_ends_once_its_owner_said_what_of_each() -> Outcome {
     assert_eq!(said[0].what, "`cargo test` ended red 5 times: 10 min");
     assert_eq!(said[0].said, MetSaid::Once("the runner had no disk left".into()));
     assert_eq!(said.len(), 2);
+    Ok(())
+}
+
+/// Row A of [`hard`], ended by its owner with `met` said of what went wrong.
+fn ended(desk: &Desk, met: &[&str]) -> Result<Finish, CompanyError> {
+    let met: Vec<MetAnswer> = met.iter().map(|text| text.parse().expect("an answer")).collect();
+    let done = Done {
+        results: &[],
+        seen: Some(&LOOK.parse().expect("a look")),
+        parts: &["1=done".parse().expect("a part")],
+        met: &met,
+        runs: Some(&Red(5)),
+    };
+    desk.ends("dev-row", "A", How::Done(done))
+}
+
+/// The gripes of `desk`, by id.
+fn gripes(desk: &Desk) -> Outcome<Vec<Gripe>> {
+    let gripes = Gripes::of(desk.store())?;
+    let mut gripes: Vec<Gripe> = gripes.by_cost().into_iter().cloned().collect();
+    gripes.sort_by_key(|gripe| gripe.id);
+    Ok(gripes)
+}
+
+/// `text` named by `by` as a gripe of its own.
+fn griped(desk: &Desk, by: &str, text: &str) -> Outcome {
+    let naming = Naming {
+        at: desk.store().now().into(),
+        by: by.into(),
+        row: None,
+        text: text.into(),
+        minutes: None,
+    };
+    let gripes = Gripes::of(desk.store())?;
+    let named = gripes.name(Which::New, naming, &desk.config().approvals, |_| {
+        unreachable!("no gripe ended")
+    })?;
+    let Named::Recorded { line, .. } = named else {
+        return Err("a new gripe is recorded".into());
+    };
+    desk.store().write(|write| write.add_rows(&[line], "gripe"))?;
+    Ok(())
+}
+
+/// Breaks: record the end without the id of the gripe; leave the lost minutes or the row out; read the list once for all
+/// answers, so that two new gripes take one id.
+#[test]
+fn a_fault_goes_on_the_list_of_gripes_and_its_id_into_the_end() -> Outcome {
+    let desk = hard()?;
+    let Finish::Closed(closed) = ended(
+        &desk,
+        &["1=fault the tests need a disk", "2=fault verdicts read stale commits"],
+    )?
+    else {
+        return Err("the row was over".into());
+    };
+    let gripes = gripes(&desk)?;
+    let [disk, stale, _] = &gripes[..] else {
+        return Err(format!("{gripes:?}").into());
+    };
+    let said = closed.task.events.iter().rev().find_map(|event| match &event.body {
+        Body::Finished(finished) => Some(finished.met.iter().map(|end| end.said.clone()).collect()),
+        _ => None,
+    });
+    assert_eq!(said, Some(vec![MetSaid::Fault(disk.id), MetSaid::Fault(stale.id)]));
+    assert_eq!(disk.text(), "the tests need a disk");
+    assert_eq!((disk.minutes(), stale.minutes()), (Minutes(10), Minutes(0)));
+    let first = &disk.named[0];
+    assert_eq!(first.by, "dev-row");
+    assert_eq!(
+        first.row.as_ref().map(ToString::to_string),
+        Some(format!("{}/A", desk.id()))
+    );
+    Ok(())
+}
+
+/// Breaks: record a fault beside one that says the same; write the first fault though the second is refused; refuse the
+/// one named by its id.
+#[test]
+fn a_fault_near_a_gripe_ends_nothing_until_its_member_says_which_it_is() -> Outcome {
+    let desk = hard()?;
+    griped(&desk, "ada", "tests need too much disk")?;
+    let once = "2=once ada read an old commit";
+    let refused = ended(&desk, &["1=fault the tests need a disk", once]).refused();
+    assert!(
+        refused.contains("\n1. `cargo test` ended red 5 times: 10 min\n   G-0001: tests need too much disk\n"),
+        "{refused}"
+    );
+    let new = ["1=new fault the oven has no door", "2=fault the tests need a disk"];
+    assert!(ended(&desk, &new).refused().contains("   G-0001: "));
+    assert!(
+        ended(&desk, &["1=G-0007", once])
+            .refused()
+            .contains("G-0007 is no gripe")
+    );
+    assert_eq!(gripes(&desk)?[0].named.len(), 1);
+    assert_eq!(gripes(&desk)?.len(), 1, "a refused end records no gripe");
+
+    ended(&desk, &["1=G-0001", once])?;
+    let gripes = gripes(&desk)?;
+    assert_eq!(gripes[0].named.len(), 2);
+    assert_eq!(gripes[0].minutes(), Minutes(10));
+    Ok(())
+}
+
+/// Breaks: a gripe of its own for each row's waits; one that was ended stays so though rows wait again.
+#[test]
+fn co_counts_what_the_runs_of_every_row_waited_on_one_gripe() -> Outcome {
+    let desk = desk(&["| A. one | dev-row | | open |", "| B. two | dev-row | | open |"])?;
+    desk.co("dev-row").take(desk.id(), "A")?;
+    desk.co("dev-row").take(desk.id(), "B")?;
+    let page = [Proof::Link("https://example.org/run/7".into())];
+    let end = |row: &str| {
+        let done = Done {
+            results: &page,
+            seen: Some(&LOOK.parse().expect("a look")),
+            parts: &["1=done".parse().expect("a part")],
+            runs: Some(&Red(0)),
+            ..Done::default()
+        };
+        desk.ends("dev-row", row, How::Done(done))
+    };
+    end("A")?;
+    let waits = gripes(&desk)?.remove(0);
+    let no = End::No {
+        reason: "one more machine came".into(),
+    };
+    let signature = Signature {
+        by: "manager",
+        at: desk.store().now().into(),
+    };
+    let (_, line) = Gripes::of(desk.store())?.end(waits.id, no, signature, &desk.config().approvals)?;
+    desk.store().write(|write| write.add_rows(&[line], "gripe ended"))?;
+    end("B")?;
+    let gripes = gripes(&desk)?;
+    assert_eq!(gripes.len(), 1);
+    assert_eq!(gripes[0].minutes(), Minutes(20));
+    assert_eq!(
+        gripes[0].standing(|_| unreachable!("no subtask mends it"))?,
+        Standing::Open
+    );
     Ok(())
 }
 
@@ -628,7 +774,13 @@ fn only_the_owner_of_a_row_is_asked_what_went_wrong() -> Outcome {
 /// Break: take any text for an answer, and `nothing` ends every row again.
 #[test]
 fn an_answer_is_a_note_or_a_reason_of_a_few_words() {
-    for text in ["1=N-0001", "2=once the runner had no disk"] {
+    for text in [
+        "1=N-0001",
+        "1=G-0001",
+        "2=once the runner had no disk",
+        "2=fault the runner's disk is small",
+        "2=new fault the runner's disk is small",
+    ] {
         let answer: MetAnswer = text.parse().expect("an answer");
         assert_eq!(answer.to_string(), text);
     }
@@ -636,6 +788,8 @@ fn an_answer_is_a_note_or_a_reason_of_a_few_words() {
         "1=nothing",
         "1=once",
         "1=once bad luck",
+        "1=fault bad luck",
+        "1=new gripe the disk is small",
         "1=oncethe runner had none",
         "N-0001",
         "x=N-0001",

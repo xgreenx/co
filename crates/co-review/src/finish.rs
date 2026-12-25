@@ -7,12 +7,9 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 
-use co_core::{
-    At, Body, DecisionId, Finished, MANAGER, MetSaid, PartEnd, PrState, PullRequestRef, Refusal, TEAM_LEAD, TaskId,
-};
+use co_core::{At, Body, DecisionId, Finished, MANAGER, PartEnd, PrState, PullRequestRef, Refusal, TEAM_LEAD, TaskId};
 use co_github::GitHub;
 use co_ledger::decisions::Ledger;
-use co_ledger::notes::Notes;
 use co_messages::envelope::MessageId;
 use co_store::called::called;
 use co_store::roster::Roster;
@@ -21,9 +18,10 @@ use co_store::{Plan, Row, Wait, Waits};
 use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError, not_one};
-use crate::hindsight::{Met, RedRun, RedRuns, RunsOf, Work};
+use crate::hindsight::{Met, RedRun, RowRuns, RunsOf, TellsRuns, Work};
 use crate::plan::{HandFile, LastPlanned, Planned};
 
+mod fault;
 mod met;
 mod seen;
 mod whole;
@@ -99,7 +97,7 @@ pub struct Done<'a> {
     /// What it says of what went wrong.
     pub met: &'a [MetAnswer],
     /// The machine's runs; none where nobody keeps them.
-    pub runs: Option<&'a dyn RedRuns>,
+    pub runs: Option<&'a dyn TellsRuns>,
 }
 
 /// How a row ends.
@@ -208,7 +206,7 @@ impl fmt::Display for Closed {
                 "Its text names {pr}, open and linked by nobody in {task}: link it if it is yours."
             )?;
         }
-        Ok(())
+        writeln!(f, "What was bad or slow? co gripe \"<one line>\" --lost 40m")
     }
 }
 
@@ -508,9 +506,9 @@ impl Company<'_> {
         };
         let told = self.questions_of(&store.tasks()?.tasks)?;
         // The queue's files are read before the store is locked.
-        let red = match how {
-            How::Done(done) if !row.closed() => self.red_runs(&task, &row, done)?,
-            How::Done(_) | How::Dropped(_) => Vec::new(),
+        let runs = match how {
+            How::Done(done) if !row.closed() => self.runs(&task, &row, done)?,
+            How::Done(_) | How::Dropped(_) => RowRuns::default(),
         };
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
@@ -542,6 +540,8 @@ impl Company<'_> {
                 ))
                 .into());
             }
+            let own = task.member_of(&self.session).unwrap_or(&self.session.id);
+            let by = task.name_of(own, &staff).to_owned();
             let (state, results, dropped, parts, beside, met) = match how {
                 How::Done(done) => {
                     for proof in done.results {
@@ -557,14 +557,11 @@ impl Company<'_> {
                     };
                     let results = ending.results(done.results)?;
                     let whole = ending.whole(done)?;
-                    let asked = Asked::of(self.met(&ending, &results, &red, write.now()), done.met)?;
+                    let asked = Asked::of(self.met(&ending, &results, &runs.red, write.now()), done.met)?;
                     ending.told(done, &results, &whole, &asked)?;
-                    for answer in done.met {
-                        if let MetSaid::Note(note) = answer.said {
-                            self.wrote(&Notes::of(write)?, note)?;
-                        }
-                    }
-                    ("done", results, None, whole.parts, ending.beside(), asked.ends())
+                    let met = self.said(write, &ending, &by, asked)?;
+                    self.count_waits(write, runs.waited)?;
+                    ("done", results, None, whole.parts, ending.beside(), met)
                 }
                 How::Dropped(because) => {
                     if because.trim().is_empty() {
@@ -584,11 +581,7 @@ impl Company<'_> {
                 How::Done(done) => done.seen.map(ToString::to_string),
                 How::Dropped(_) => None,
             };
-            let whys = met.iter().filter_map(|end| match &end.said {
-                MetSaid::Once(why) => Some(why),
-                MetSaid::Note(_) => None,
-            });
-            for text in results.iter().chain(&dropped).chain(&seen).chain(whys) {
+            for text in results.iter().chain(&dropped).chain(&seen) {
                 self.clean(text)?;
             }
             let last = LastPlanned::of(store, task_id.as_str())?;
@@ -602,8 +595,6 @@ impl Company<'_> {
                 },
                 file.name(),
             )?;
-            let own = task.member_of(&self.session).unwrap_or(&self.session.id);
-            let by = task.name_of(own, &staff).to_owned();
             self.end_built(write, task_id, &by, (&held, &now))?;
             let finished = Finished {
                 row: row.id().to_owned(),
@@ -656,14 +647,14 @@ impl Company<'_> {
         })
     }
 
-    /// The red runs of this session's member for `row` of `task` since it took it; none where it took it not.
-    fn red_runs(&self, task: &Task, row: &Row, done: Done<'_>) -> Result<Vec<RedRun>, CompanyError> {
+    /// The runs of this session's member for `row` of `task` since it was taken; none where nobody took it.
+    fn runs(&self, task: &Task, row: &Row, done: Done<'_>) -> Result<RowRuns, CompanyError> {
         let (Some(runs), Some(take)) = (done.runs, task.take_of(row)) else {
-            return Ok(Vec::new());
+            return Ok(RowRuns::default());
         };
         let staff = self.staff()?;
         let own = self.member_of(task, &staff).unwrap_or(&self.session.id);
-        Ok(runs.red(RunsOf {
+        Ok(runs.runs(RunsOf {
             owner: task.name_of(own, &staff),
             task: &task.id,
             row: row.id(),
