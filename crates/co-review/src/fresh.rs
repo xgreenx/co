@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{At, Body, Event, MANAGER};
+use co_core::{At, Body, Event, MANAGER, TEAM_LEAD};
 use co_store::roster::Roster;
 use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
@@ -38,12 +38,13 @@ impl EndedRow {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The members of `roster` that begin an empty conversation before anything new, by session, each with the row it
-    /// ended last since its conversation began. Only those the company names for it, never a manager, and only sessions
-    /// whose conversation `co` knows: any other could not be told to begin one.
+    /// ended last since its conversation began. Only those the company names for it; never a manager or a
+    /// team lead, who end rows that others did; and only sessions whose conversation `co` knows: any other could not be
+    /// told to begin one.
     pub fn awaiting_fresh(&self, roster: &Roster) -> Result<BTreeMap<String, EndedRow>, CompanyError> {
         let served = roster.members().iter().filter(|member| {
             let named = self.config.routing.fresh_start.serves(&member.name);
-            named && member.role != MANAGER
+            named && ![MANAGER, TEAM_LEAD].contains(&member.role.as_str())
         });
         let since: BTreeMap<&str, At> = served
             .filter_map(|member| Some((member.session.as_str(), roster.running.get(&member.session)?.since)))
