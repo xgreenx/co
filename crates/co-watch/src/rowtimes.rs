@@ -51,12 +51,18 @@ impl RowTimes {
         week: &Range<Timestamp>,
     ) -> Result<RowTimes, CountError> {
         let mut rows: BTreeMap<Option<Points>, Vec<Took>> = BTreeMap::new();
-        let entries: Vec<Entry> = runs.all()?.into_iter().map(|seen| seen.entry).collect();
-        for task in &store.tasks()?.tasks {
-            let ended = task.ended_in(week);
-            if ended.is_empty() {
-                continue;
-            }
+        let tasks = store.tasks()?.tasks;
+        let ended = tasks.iter().map(|task| (task, task.ended_in(week)));
+        let ended: Vec<_> = ended.filter(|(_, ended)| !ended.is_empty()).collect();
+        let takes = ended.iter().flat_map(|(task, ended)| {
+            let takes = ended.iter().filter_map(|row| task.row_takes.get(row.row));
+            takes.map(|take| take.at)
+        });
+        let entries = match takes.min() {
+            Some(first) => runs.added_since(first)?,
+            None => Vec::new(),
+        };
+        for (task, ended) in ended {
             let plan = Plan::from(store.text(&task.id, TaskFile::Plan)?.as_str()).rows();
             for row in ended {
                 let turns = RowTimes::turns(task, row.row, &entries);

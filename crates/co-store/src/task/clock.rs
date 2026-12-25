@@ -69,6 +69,8 @@ pub struct Ended<'t> {
 struct Round<'t> {
     sha: Option<&'t Sha>,
     approved: BTreeSet<&'t str>,
+    /// Who asked for changes and did not approve it after: its author mends it, whoever else approves.
+    against: BTreeSet<&'t str>,
     /// What the request waits for, and since when; none while its author works on it.
     waits: Option<(Goes, Timestamp)>,
 }
@@ -164,24 +166,28 @@ impl Task {
             if at >= end {
                 break;
             }
-            if verdict.decision != Decision::Approve {
-                round.turns(at, None, &mut over);
-                continue;
-            }
             if round.sha != verdict.sha.as_ref() {
                 round.sha = verdict.sha.as_ref();
                 round.approved.clear();
+                round.against.clear();
                 round.turns(at, None, &mut over);
             }
+            if verdict.decision != Decision::Approve {
+                round.against.insert(&event.session);
+                round.turns(at, None, &mut over);
+                continue;
+            }
+            round.against.remove(event.session.as_str());
             if author != Some(self.member_id(&event.session)) {
                 round.approved.insert(verdict.role.as_str());
             }
             let every = |group: &Vec<String>| group.iter().any(|role| round.approved.contains(role.as_str()));
             let next = match verdict.required.iter().all(every) {
-                true => Goes::Queue,
-                false => Goes::Reviews,
+                _ if !round.against.is_empty() => None,
+                true => Some(Goes::Queue),
+                false => Some(Goes::Reviews),
             };
-            round.turns(at, Some(next), &mut over);
+            round.turns(at, next, &mut over);
         }
         round.turns(end, None, &mut over);
         over

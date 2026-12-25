@@ -73,6 +73,7 @@ fn rounds() -> Vec<String> {
         judges("10:20", "ada", "developer", "approve", "a"),
         judges("10:25", "bob", "developer", "approve", "a"),
         judges("10:30", "cid", "architect", "changes", "a"),
+        judges("10:35", "eve", "team-lead", "approve", "a"),
         judges("10:50", "ada", "developer", "approve", "b"),
         judges("10:55", "cid", "architect", "approve", "b"),
         judges("11:00", "bob", "developer", "approve", "b"),
@@ -83,7 +84,7 @@ fn rounds() -> Vec<String> {
 }
 
 /// Breaks: count the author's own approve as a review; keep the first round's approves for the second; let a review that
-/// asks for changes go on as a wait; or count the time behind the merge.
+/// asks for changes go on as a wait, or a later approve of another bring the wait back; or count the time behind the merge.
 #[test]
 fn a_rows_time_is_told_apart_by_what_it_waited_for() -> Outcome {
     let task = task(rounds())?;
