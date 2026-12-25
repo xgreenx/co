@@ -108,9 +108,9 @@ impl From<Cell> for String {
     }
 }
 
-/// A row given by hand that its plan does not have, which leaves the plan as it is.
+/// A row given by hand that its plan does not have open, which leaves the plan as it is.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{task} has no row {row} in a table without `after`, which its lead gave by hand")]
+#[error("{task} has no open row {row} in a table without `after`, which its lead gave by hand")]
 pub struct Ungiven {
     /// The task.
     pub task: String,
@@ -136,12 +136,14 @@ impl Plan {
     /// rows became; none where every such table has it. A row that has not ended has its state read as a hand write's
     /// is, but where its state names what `co` can watch, which goes to `after` and opens it, and `waiting` or `waits`:
     /// open with something named, else held, since nothing would end that wait. A day counts from `today` on. A row of
-    /// `given` has its cells as given, what its `after` names waited for; one the plan lacks refuses it all.
+    /// `given` has its cells as given on the open row of its word, what its `after` names waited for; one the plan has
+    /// no open row for refuses it all.
     pub fn ordered(&self, today: Date, given: &[Given]) -> Result<Option<(String, Vec<Ordered>)>, Ungiven> {
         let rows = self.rows();
         let outside = Outside::default();
         let mut lines: Vec<String> = self.text.split_inclusive('\n').map(str::to_owned).collect();
         let mut found = Vec::new();
+        let mut handed = Vec::new();
         let owned = self
             .tables
             .iter()
@@ -163,14 +165,17 @@ impl Plan {
                     .map(|one| one.need.text)
                     .collect();
                 add(&mut named, watched(&row.beside, today, true));
-                let by_hand = given.iter().find(|one| one.row == row.id());
+                // An ended row keeps its cells: what its lead gives is for the open row of that word.
+                let open = RowState::ended(row).is_none();
+                let by_hand = given.iter().find(|one| open && one.row == row.id());
+                handed.extend(by_hand.map(|one| one.row.as_str()));
                 // What its lead gives the row to wait for is named as much as what its cells say.
                 let handed = by_hand
                     .and_then(|one| one.after.as_deref())
                     .filter(|after| *after != NOTHING);
                 add(&mut named, handed.map(str::to_owned).into_iter().collect());
                 let was = row.state.as_deref().map(str::trim);
-                let became = match was.filter(|_| RowState::ended(row).is_none()) {
+                let became = match was.filter(|_| open) {
                     None => Became::Kept,
                     Some(was) => match retyped(was) {
                         None => Became::Kept,
@@ -227,7 +232,7 @@ impl Plan {
                 });
             }
         }
-        if let Some(lacked) = given.iter().find(|one| !found.iter().any(|row| row.id == one.row)) {
+        if let Some(lacked) = given.iter().find(|one| !handed.contains(&one.row.as_str())) {
             return Err(Ungiven {
                 task: lacked.task.clone(),
                 row: lacked.row.clone(),

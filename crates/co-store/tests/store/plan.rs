@@ -674,6 +674,34 @@ fn a_state_or_an_old_order_naming_what_co_watches_opens_its_row() {
     );
 }
 
+/// A row given by hand goes to the open row of its word, not to an ended one, and a word with only an ended row
+/// refuses the plan. Break: give the cells to every row of the word.
+#[test]
+fn a_given_row_goes_to_the_open_row_of_its_word() {
+    let before = Plan::from(
+        "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n| Core | dev-1 | – | open |\n\
+         | Kiln | dev-1 | – | done |\n| Kiln | dev-2 | – | waiting |\n| Gone | dev-1 | – | done |\n",
+    );
+    let given = |row: &str| Given {
+        task: "T-0001".to_owned(),
+        row: row.to_owned(),
+        after: Some(cell("Core")),
+        state: None,
+    };
+    let Ok(Some((text, _))) = before.ordered(date(2026, 12, 25), &[given("Kiln")]) else {
+        panic!("a plan without after is left as it was");
+    };
+    assert!(text.contains("| Kiln | dev-1 | – | any | done |"), "{text}");
+    assert!(text.contains("| Kiln | dev-2 | – | Core | open |"), "{text}");
+    assert_eq!(
+        before.ordered(date(2026, 12, 25), &[given("Gone")]),
+        Err(Ungiven {
+            task: "T-0001".to_owned(),
+            row: "Gone".to_owned()
+        })
+    );
+}
+
 /// A state that holds the row keeps its hold whatever it names, and gives `after` nothing. Break: open a row by what
 /// any state names.
 #[test]
