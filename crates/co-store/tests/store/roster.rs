@@ -866,17 +866,17 @@ fn lifted_at(when: &str, entry: &str) -> Change {
 /// member of an excepted row waits too.
 #[test]
 fn a_hold_with_excepted_rows_holds_every_other_row() {
-    let roster = [held_but("2026-12-25T14:24:00+00:00", "u-1", &["T-0315/Stop"])].roster();
+    let roster = [held_but("2026-12-17T14:24:00+00:00", "u-1", &["T-0001/Row"])].roster();
 
     let hold = roster.hold.expect("the hold stands");
 
-    assert!(!hold.holds("T-0315", "Stop"));
-    assert!(hold.holds("T-0315", "Gaps"));
+    assert!(!hold.holds("T-0001", "Row"));
+    assert!(hold.holds("T-0001", "Other"));
     assert!(!hold.of_every_turn());
     assert_eq!(
         hold.to_string(),
         format!(
-            "held by {OWNER} since 2026-12-25 14:24 UTC but for T-0315/Stop: no other row is offered, taken, freed or merged"
+            "held by {OWNER} since 2026-12-17 14:24 UTC but for T-0001/Row: no other row is offered, taken, freed or merged"
         )
     );
 }
@@ -892,22 +892,22 @@ fn a_hold_line_without_exceptions_is_one_of_every_turn() {
     assert!(roster.hold.expect("the hold stands").of_every_turn());
 }
 
-/// Breaks: count a hold's hours for a row it excepted, and Stop's quiet time shrinks; keep the last hold alone, and the
+/// Breaks: count a hold's hours for a row it excepted, and the row's quiet time shrinks; keep the last hold alone, and the
 /// first one's hours count as quiet; count the hold that stands to its start alone, and its hours are lost.
 #[test]
 fn the_hours_of_every_hold_but_those_that_excepted_the_row_are_held_hours() {
     let roster = [
-        held_but("2026-12-25T10:00:00+00:00", "u-1", &[]),
-        lifted_at("2026-12-25T11:00:00+00:00", "u-2"),
-        held_but("2026-12-25T12:00:00+00:00", "u-3", &["T-0315/Stop"]),
-        lifted_at("2026-12-25T14:00:00+00:00", "u-4"),
-        held_but("2026-12-25T15:00:00+00:00", "u-5", &[]),
+        held_but("2026-12-17T10:00:00+00:00", "u-1", &[]),
+        lifted_at("2026-12-17T11:00:00+00:00", "u-2"),
+        held_but("2026-12-17T12:00:00+00:00", "u-3", &["T-0001/Row"]),
+        lifted_at("2026-12-17T14:00:00+00:00", "u-4"),
+        held_but("2026-12-17T15:00:00+00:00", "u-5", &[]),
     ]
     .roster();
-    let (from, to) = (moment("2026-12-25T10:30:00Z"), moment("2026-12-25T15:30:00Z"));
+    let (from, to) = (moment("2026-12-17T10:30:00Z"), moment("2026-12-17T15:30:00Z"));
 
-    let gaps = roster.held_for("T-0315", "Gaps", from, to);
-    let stop = roster.held_for("T-0315", "Stop", from, to);
+    let gaps = roster.held_for("T-0001", "Other", from, to);
+    let stop = roster.held_for("T-0001", "Row", from, to);
 
     assert_eq!(gaps.as_secs(), (30 + 120 + 30) * 60);
     assert_eq!(stop.as_secs(), (30 + 30) * 60);
@@ -917,13 +917,13 @@ fn the_hours_of_every_hold_but_those_that_excepted_the_row_are_held_hours() {
 /// and the excepted work never merges.
 #[test]
 fn a_request_merges_through_a_hold_only_for_excepted_rows() {
-    let roster = [held_but("2026-12-25T14:24:00+00:00", "u-1", &["T-0315/Stop"])].roster();
+    let roster = [held_but("2026-12-17T14:24:00+00:00", "u-1", &["T-0001/Row"])].roster();
     let standing = Standing::Held(roster.hold.expect("the hold stands"));
 
-    assert!(!standing.holds_request("T-0315", &["Stop".to_owned()]));
-    assert!(standing.holds_request("T-0315", &["Stop".to_owned(), "Gaps".to_owned()]));
-    assert!(standing.holds_request("T-0315", &[]));
-    assert!(!Standing::Going.holds_request("T-0315", &[]));
+    assert!(!standing.holds_request("T-0001", &["Row".to_owned()]));
+    assert!(standing.holds_request("T-0001", &["Row".to_owned(), "Other".to_owned()]));
+    assert!(standing.holds_request("T-0001", &[]));
+    assert!(!Standing::Going.holds_request("T-0001", &[]));
 }
 
 /// Break: read a staff log that does not read as no hold, and every row is offered while nobody knows.
@@ -935,6 +935,37 @@ fn a_staff_log_that_does_not_read_holds_every_row() {
 
     let standing = Standing::Unread(unread);
 
-    assert!(standing.holds("T-0315", "Stop"));
-    assert!(standing.refusal("T-0315", "Stop").is_some());
+    assert!(standing.holds("T-0001", "Row"));
+    assert!(standing.refusal("T-0001", "Row").is_some());
+}
+
+/// Break: take any words for a hold that excepts a row, and a yes of the day before loosens a stop of today.
+#[test]
+fn a_hold_that_lets_a_row_go_on_takes_words_said_after_the_hold_it_loosens() {
+    let said = [
+        typed("u-0", "2026-12-16T09:00:00+00:00", "yes"),
+        typed("u-1", "2026-12-17T14:24:00+00:00", "stop"),
+    ];
+    let roster = [held("2026-12-17T14:25:00+00:00", "u-1")].roster();
+    let open = ["T-0001/Row".to_owned()].into_iter().collect();
+
+    let hold = roster.hold(&spoken("yes", &said), open, moment("2026-12-17T14:30:00Z"));
+
+    assert!(hold.is_err(), "loosened by a yes of the day before: {hold:?}");
+}
+
+/// Break: let a hold said again with exceptions replace the one before back to its start, and the row it excepted
+/// loses the two hours the full hold held it.
+#[test]
+fn the_hours_before_a_row_was_excepted_were_held() {
+    let roster = [
+        held_but("2026-12-17T10:00:00+00:00", "u-1", &[]),
+        held_but("2026-12-17T12:00:00+00:00", "u-2", &["T-0001/Row"]),
+        lifted_at("2026-12-17T14:00:00+00:00", "u-3"),
+    ]
+    .roster();
+    let (from, to) = (moment("2026-12-17T10:00:00Z"), moment("2026-12-17T14:00:00Z"));
+
+    assert_eq!(roster.held_for("T-0001", "Row", from, to).as_secs(), 120 * 60);
+    assert_eq!(roster.held_for("T-0001", "Other", from, to).as_secs(), 240 * 60);
 }
