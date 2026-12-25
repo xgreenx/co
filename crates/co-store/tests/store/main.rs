@@ -27,6 +27,7 @@ mod recalls;
 mod renamed;
 mod roster;
 mod snapshot;
+mod stage;
 mod steps;
 mod tasks;
 mod template;

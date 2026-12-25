@@ -151,6 +151,10 @@ impl Command for SettingsArgs {
             let places = Places::at(&root).map_err(|e| refused(&e))?;
             if !hooks {
                 for laid in Laid::ALL {
+                    if let Some(wanting) = laid.wants(&places) {
+                        writeln!(io::stderr(), "co settings lay: {laid}: {wanting}").ok();
+                        continue;
+                    }
                     match laid.lay(&root, &places).map_err(|e| refused(&e))? {
                         Laying::Stood => {}
                         Laying::Laid => ctx.out.print(format_args!("{laid}\n"))?,

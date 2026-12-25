@@ -201,6 +201,8 @@ pub struct FakeGitHub {
     pub settled_first: Mutex<Option<BTreeMap<String, Settlement>>>,
     /// What happens once, while a read of the PRs' states is in flight.
     pub while_settling: Mutex<Option<Meanwhile>>,
+    /// What happens once, while a PR's files are listed.
+    pub while_listing: Mutex<Option<Meanwhile>>,
     /// Each commit's parents, answered before `clone`'s for every sha it names.
     pub parents_of: BTreeMap<String, Vec<String>>,
     /// Whether every parents read fails.
@@ -871,6 +873,10 @@ impl GitHub for FakeGitHub {
     }
 
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>> {
+        let meanwhile = self.while_listing.lock().whole().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
         self.file_reads.fetch_add(1, Ordering::Relaxed);
         self.arrive(Read::Files)?;
         let url = pr.to_string();

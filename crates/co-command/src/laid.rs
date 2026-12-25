@@ -51,6 +51,14 @@ impl Laid {
         Laid::GitShim,
     ];
 
+    /// What the company's settings lack for its text; none where they hold all it names.
+    pub fn wants(self, places: &Places) -> Option<Wanting> {
+        match self {
+            Laid::PublicConfig if places.email.is_none() => Some(Wanting::Email),
+            _ => None,
+        }
+    }
+
     /// Its path in the checkout.
     pub fn path(self) -> &'static str {
         match self {
@@ -126,6 +134,14 @@ impl fmt::Display for Laid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.path())
     }
+}
+
+/// A setting that a laid file's text names and the company's settings lack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum Wanting {
+    /// `[owner] email`, the address of the owner's commits in a clone of a repository strangers read.
+    #[error("co lays it once `email` under `[owner]` in build/company.toml names the address of the owner's commits")]
+    Email,
 }
 
 /// How a file co lays stands otherwise.
@@ -248,8 +264,8 @@ pub struct Places {
     checkout: Place,
     /// The folder of the members' clones, below the home.
     work: Place,
-    /// The address of the owner's commits in a clone of a repository strangers read.
-    email: Place,
+    /// The address of the owner's commits in a clone of a repository strangers read, where the settings name one.
+    email: Option<Place>,
     /// The repositories strangers read.
     public: Vec<&'static str>,
 }
@@ -281,16 +297,19 @@ impl Places {
         Ok(Places {
             checkout: settings.checkout.parse()?,
             work: settings.work.parse()?,
-            email: settings.email.parse()?,
+            email: settings.email.as_deref().map(str::parse).transpose()?,
             public: settings.public_repositories.clone(),
         })
     }
 
     /// `template` with each place in it.
     fn fill(&self, template: &str) -> String {
-        template
+        let filled = template
             .replace("@CHECKOUT@", &self.checkout.0)
-            .replace("@WORK@", &self.work.0)
-            .replace("@EMAIL@", &self.email.0)
+            .replace("@WORK@", &self.work.0);
+        match &self.email {
+            Some(email) => filled.replace("@EMAIL@", &email.0),
+            None => filled,
+        }
     }
 }

@@ -1025,7 +1025,7 @@ impl Refuses for CarryError {}
 /// What tells a task's ballot which earlier heads' verdicts count at a PR's commit.
 pub trait Carries {
     /// Why an answer was not read; [`Infallible`] for a carry that reads nothing.
-    type Error: Error;
+    type Error: Error + 'static;
 
     /// The earlier heads whose verdicts count at `sha` of `pr`, nearest first.
     fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, Self::Error>;

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::cmd::settings::head::HeadCheck;
 use clap::{Args, Subcommand};
@@ -67,6 +68,7 @@ use co_watch::calls::CallsRoute;
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{ApprovedRoute, GitHubEvent, GitHubRoute};
 use co_watch::leftapprovals::LeftApprovals;
+use co_watch::stages::{self, Stages, StagesRoute};
 use jiff::tz::TimeZone;
 use thiserror::Error;
 
@@ -1742,6 +1744,10 @@ impl fmt::Display for Tagged<'_> {
     }
 }
 
+/// How long a command waits for the stages, which it prints beside its own lines: the daemon has them at once, unless it
+/// hangs.
+const STAGES: Duration = Duration::from_secs(1);
+
 /// The holds as the daemon tells them.
 struct Told<'c, 'a>(&'c crate::Company<'a>);
 
@@ -1765,6 +1771,16 @@ impl crate::Company<'_> {
     /// about none.
     pub(crate) fn acting<'s>(&'s self, store: &'s Store) -> Result<Company<'s>, Refusal> {
         self.over(store)
+    }
+
+    /// How far each open row of `task` is, or of every open task without one, as the daemon tells it.
+    pub(crate) fn stages(&self, task: Option<&TaskId>) -> Result<Stages, Refusal> {
+        let asked = ask::<StagesRoute>(self.daemon()?, &stages::Ask { task: task.cloned() }, STAGES);
+        asked.map_err(|e| {
+            Refusal::new(format!(
+                "how far the subtasks are is not known yet, so ask again in a minute: {e}"
+            ))
+        })
     }
 
     /// [`Company::acting`] for who only looks.

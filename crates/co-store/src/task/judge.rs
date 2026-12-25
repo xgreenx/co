@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
@@ -321,17 +321,52 @@ const KEPT: Duration = Duration::from_secs(60 * 60);
 
 /// The files of each pull request asked about, read from GitHub once for each head and hour, whoever asks.
 #[derive(Debug, Default)]
-pub struct KeptFiles(Mutex<BTreeMap<PullRequestRef, Listed>>);
+pub struct KeptFiles(Mutex<BTreeMap<PullRequestRef, Arc<FilesAt>>>);
 
 /// The files a pull request changes at a head, as GitHub listed them at a moment.
 #[derive(Debug)]
-struct Listed {
+pub struct FilesAt {
     head: Option<Sha>,
     at: Timestamp,
     files: Option<Vec<FileDiff>>,
 }
 
+impl FilesAt {
+    /// The head they were listed at.
+    pub fn head(&self) -> Option<&Sha> {
+        self.head.as_ref()
+    }
+
+    /// The path of each, and the old path of each that was renamed; none where GitHub may have cut the list short.
+    pub fn paths(&self) -> Option<Vec<String>> {
+        let files = self.files.as_ref()?;
+        Some(files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect())
+    }
+}
+
 impl KeptFiles {
+    /// The files of `pr` at `head`: the ones read there within the hour before `now`, else read of `github`.
+    pub fn list<G: GitHub + ?Sized>(
+        &self,
+        github: &G,
+        pr: &PullRequestRef,
+        head: Option<&Sha>,
+        now: Timestamp,
+    ) -> Result<Arc<FilesAt>, GitHubError> {
+        let mut kept = self.0.lock().whole();
+        kept.retain(|_, listed| now.duration_since(listed.at).unsigned_abs() < KEPT);
+        if let Some(listed) = kept.get(pr).filter(|listed| listed.head.as_ref() == head) {
+            return Ok(Arc::clone(listed));
+        }
+        let listed = Arc::new(FilesAt {
+            files: github.whole_files(pr)?,
+            head: head.cloned(),
+            at: now,
+        });
+        kept.insert(pr.clone(), Arc::clone(&listed));
+        Ok(listed)
+    }
+
     /// What `judge` rules on `pr` at `head` where `said` and `approvals` tell its reviews, by the files read there
     /// within the hour before `now`, else read by it.
     pub fn ruling<G: GitHub + ?Sized>(
@@ -341,16 +376,7 @@ impl KeptFiles {
         (said, approvals): (&Said, &dyn Approvals),
         now: Timestamp,
     ) -> Result<Ruling, GitHubError> {
-        let mut kept = self.0.lock().whole();
-        kept.retain(|_, listed| now.duration_since(listed.at).unsigned_abs() < KEPT);
-        if let Some(listed) = kept.get(pr).filter(|listed| listed.head.as_ref() == head) {
-            return judge.over(pr, said, listed.files.as_deref(), approvals);
-        }
-        let files = judge.github.whole_files(pr)?;
-        let ruling = judge.over(pr, said, files.as_deref(), approvals)?;
-        let head = head.cloned();
-        kept.insert(pr.clone(), Listed { head, at: now, files });
-        drop(kept);
-        Ok(ruling)
+        let listed = self.list(judge.github, pr, head, now)?;
+        judge.over(pr, said, listed.files.as_deref(), approvals)
     }
 }

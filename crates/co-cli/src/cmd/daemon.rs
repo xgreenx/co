@@ -56,7 +56,7 @@ use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::underway::Underway;
 use co_messages::word::Words;
-use co_reader::ReportReader;
+use co_reader::{DayReader, ReportReader};
 use co_review::company::Company;
 use co_review::holds::Untold;
 use co_review::step::Seen;
@@ -79,6 +79,7 @@ use co_watch::authorless::Authorless;
 use co_watch::calls::{self, CallBoard, CallNews, Calls};
 use co_watch::checks::{Checks, OwnChecks, OwnCosts, TestsOf};
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
+use co_watch::dayreader::ReadDays;
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
 use co_watch::diskspace::{DiskOf, DiskSpace};
 use co_watch::dockerkeep::{self, DockerHeard, DockerKeep, Keeping};
@@ -1231,6 +1232,24 @@ impl Daemon {
             build: self.build.clone(),
         };
         running.start(&duties, gripes).map_err(started)?;
+        if let Some((model, day)) = self.parts.days.clone() {
+            let days = ReadDays {
+                staff: StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(store.reading())),
+                store: Arc::clone(store.reading()),
+                room: Arc::clone(room),
+                build: self.build.clone(),
+                home: self.home.clone(),
+                model,
+                day,
+                reader: DayReader {
+                    runner: Arc::new(System::default()),
+                    program: self.home.claude(),
+                    env: Env::current(),
+                    folder: PathBuf::from("/"),
+                },
+            };
+            running.start(&duties, days).map_err(started)?;
+        }
         running
             .start(
                 &duties,
