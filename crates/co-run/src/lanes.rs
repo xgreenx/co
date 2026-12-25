@@ -9,7 +9,6 @@ use co_core::{Build, ConfigError, Refusal, Repo};
 use serde::{Deserialize, Serialize};
 
 use crate::entry::What;
-use crate::tree::TreeError;
 
 /// The file's name in the build folder.
 const FILE: &str = "lanes.toml";
@@ -312,11 +311,11 @@ impl Lanes {
         }
     }
 
-    /// Whether `what` asks another machine first: its repository has a script for that, its files are a commit's, and
-    /// nothing binds it to this machine.
-    pub fn leaves(&self, what: &What) -> Result<bool, TreeError> {
+    /// Whether `what` asks another machine first: its repository has a script for that, and nothing binds it to this
+    /// machine. The script says no for files that may not go there.
+    pub fn leaves(&self, what: &What) -> bool {
         let script = what.repo.as_ref().and_then(|repo| self.script(repo, Lane::Away));
-        Ok(script.is_some() && !what.alone && what.mac.is_none() && what.committed()?.is_some())
+        script.is_some() && !what.alone && what.mac.is_none()
     }
 
     /// Refuses a command the settings do not list, by its program and first word.

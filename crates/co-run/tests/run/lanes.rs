@@ -162,19 +162,18 @@ fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
     assert_eq!(check("ada/other", "cargo test -p engine"), None);
 }
 
-/// Breaks: let a measurement leave; or files that no commit holds.
+/// Breaks: let a measurement leave; or keep files that no commit holds.
 #[test]
-fn a_run_leaves_with_a_commit_s_files_where_its_repository_has_a_script_for_it() {
+fn a_run_leaves_where_its_repository_has_a_script_for_it() {
     let machine = Machine::new();
     let clone = machine.clone();
     clone.commit_all("tested");
     let lanes = lanes();
-    let leaves = |what: &What| lanes.leaves(what).expect("git answers");
     let engine = What {
         repo: Some("ada/engine".parse().expect("a repository")),
         ..machine.what(&["cargo", "test"])
     };
-    assert!(leaves(&engine));
+    assert!(lanes.leaves(&engine));
     for bound in [
         What {
             repo: Some("ada/other".parse().expect("a repository")),
@@ -189,7 +188,7 @@ fn a_run_leaves_with_a_commit_s_files_where_its_repository_has_a_script_for_it()
             ..engine.clone()
         },
     ] {
-        assert!(!leaves(&bound), "{bound:?}");
+        assert!(!lanes.leaves(&bound), "{bound:?}");
     }
     fs::write(clone.join("tested"), "edited since\n").expect("an edit");
     let files = Files::of(&clone).expect("the files");
@@ -197,7 +196,7 @@ fn a_run_leaves_with_a_commit_s_files_where_its_repository_has_a_script_for_it()
         tree: Some(files.tree),
         ..engine
     };
-    assert!(!leaves(&edited));
+    assert!(lanes.leaves(&edited));
 }
 
 /// Breaks: read one crate or one suite alone; let a crate alone count as a run that picks nothing.

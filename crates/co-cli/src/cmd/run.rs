@@ -280,7 +280,7 @@ impl AddArgs {
             mac: self.mac,
             until: None,
         };
-        if lanes.leaves(&what)? {
+        if lanes.leaves(&what) {
             what.lane = Lane::Away;
         }
         let lane = what.lane;
