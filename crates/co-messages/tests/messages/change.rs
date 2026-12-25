@@ -52,8 +52,8 @@ impl Company for Open {
         Ok(None)
     }
 
-    fn files(&self) -> BTreeSet<Sum> {
-        self.0.read(|mailroom| mailroom.files().clone())
+    fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        Ok(self.0.read(|mailroom| mailroom.files().clone()))
     }
 }
 

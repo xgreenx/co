@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use co_core::daemon::{Daemon, ask};
 use co_core::{EveryLine, Refusal, WordId, WrittenOut};
+use co_messages::files::Described;
 use co_messages::queue::QueueCheck;
 use co_messages::word::{Said, ShowRoute};
 
@@ -56,7 +57,7 @@ impl fmt::Display for Shown<'_> {
         let Shown(said) = self;
         writeln!(f, "{} at {} from {}", said.id, said.at, WrittenOut(&said.browser))?;
         for file in &said.files {
-            writeln!(f, "with {file}, sum {}", file.sum)?;
+            writeln!(f, "with {}, sum {}", Described(file), file.sum)?;
         }
         let sentence = said.way.tell(&said.sentence);
         match said.typed() {

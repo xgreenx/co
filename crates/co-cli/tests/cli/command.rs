@@ -770,6 +770,7 @@ fn each_command_meets_the_queue_as_it_says() {
         (
             QueueCheck::Forward,
             &[
+                "tell T-0001 --body-file -",
                 "task move T-0001 now",
                 "task release T-0001",
                 "task repos T-0001 add a/b",
