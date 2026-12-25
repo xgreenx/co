@@ -99,19 +99,30 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
             token: token.as_deref(),
             lock,
         };
+        // With 405 and 409 GitHub answers how the pull request stands; any other no is to the call itself.
+        let refuses = |status| (400..500).contains(&status) && ![405, 409].contains(&status);
         match on.prepare(self.github, self.again, sign, before) {
             Ok(None) => {}
-            Ok(Some(why)) => return Ended::Refused(why),
-            Err(e) => return Ended::Refused(format!("GitHub did not make it ready for the act: {e}")),
+            Ok(Some(why)) => return Ended::HeldBack(why),
+            Err(e) => {
+                let why = format!("GitHub did not make it ready for the act: {e}");
+                return match e.refused(refuses) {
+                    true => Ended::Refused(why),
+                    false => Ended::HeldBack(why),
+                };
+            }
         }
         match on.send(self.github, self.again, sign) {
             Ok(link) => Ended::Took { link },
             Err(ref e @ GitHubError::Failed { ref stderr, .. }) => {
                 let why = self.programs.told(stderr);
                 // An answer of 400 to 499 is GitHub's no; after any other failure the call may have arrived.
-                match e.refused(|status| (400..500).contains(&status)) {
-                    true => Ended::Refused(format!("GitHub refused it: {why}")),
-                    false => Ended::Open(why),
+                if e.refused(refuses) {
+                    Ended::Refused(format!("GitHub refused it: {why}"))
+                } else if e.refused(|status| (400..500).contains(&status)) {
+                    Ended::HeldBack(format!("GitHub refused it: {why}"))
+                } else {
+                    Ended::Open(why)
                 }
             }
             Err(
@@ -189,7 +200,6 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         on.before(self.github, self.again, empty)
     }
 
-    /// A start that did nothing waits where what stopped it can pass.
     fn start(&self, act: &Act, doer: &Doer, before: &Before) -> Seen {
         let not_done = |why: String| Seen::NotDone { why };
         let Some(on) = act.on_github() else {
@@ -200,10 +210,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
             Ok(None) => return not_done("another start on the same page still runs, so nothing was started".into()),
             Err(e) => return not_done(format!("its lock can't be taken, so nothing was started: {e}")),
         };
-        match self.started(Start { act, doer, before }, on.as_ref(), &lock) {
-            seen @ Seen::NotDone { .. } => on.waits(self.github, before).map_or(seen, |back| back.seen()),
-            seen => seen,
-        }
+        self.started(Start { act, doer, before }, on.as_ref(), &lock)
     }
 
     fn waits(&self, act: &Act, before: &Before) -> Option<HeldBack> {
@@ -239,6 +246,14 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         Some(Rules { checks, decision })
     }
 
+    /// How a start of `on` that did nothing ends, for `why`: it waits where what stopped it can pass.
+    fn held_back(&self, on: &dyn OnGitHub, before: &Before, why: String) -> Seen {
+        match on.waits(self.github, before) {
+            Some(back) => Seen::Waits { on: back.on, why },
+            None => Seen::NotDone { why },
+        }
+    }
+
     /// Has the doer of `start` do its act, which is `on`, once while `lock` is held, then reads what became of it.
     fn started(&self, start: Start<'_>, on: &dyn OnGitHub, lock: &FileLock) -> Seen {
         let not_done = |why: String| Seen::NotDone { why };
@@ -246,12 +261,12 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         // Read again under the lock: whoever held it before may have done the same act.
         match on.stood(self.github, before, None) {
             Ok(Stood::Waits(None)) => {}
-            Ok(Stood::Never(why) | Stood::Waits(Some(why))) => return not_done(why),
+            Ok(Stood::Never(why)) => return not_done(why),
+            Ok(Stood::Waits(Some(why))) => return self.held_back(on, before, why),
             Ok(stood) => return self.told(stood, before),
             Err(e) => {
-                return not_done(format!(
-                    "GitHub did not say what stands there, so nothing was started: {e}"
-                ));
+                let why = format!("GitHub did not say what stands there, so nothing was started: {e}");
+                return self.held_back(on, before, why);
             }
         }
         let ended = self.run(start, on, lock.file().as_fd());
@@ -261,6 +276,7 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         };
         match (on.stood(self.github, before, link.as_deref()), ended) {
             (Ok(Stood::Waits(_)), Ended::Refused(why)) => not_done(why),
+            (Ok(Stood::Waits(_)), Ended::HeldBack(why)) => self.held_back(on, before, why),
             (Ok(Stood::Waits(_)), Ended::Open(why)) => self.told(Stood::Unclear { why, again: true }, before),
             (Ok(Stood::Waits(_)), Ended::Took { .. }) => {
                 let why = "GitHub took it and doesn't show it yet".into();
