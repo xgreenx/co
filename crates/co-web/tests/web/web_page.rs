@@ -9,7 +9,9 @@ use co_core::daemon::Reply;
 use co_web::{WebPage, WebPageError};
 use tempfile::TempDir;
 
-use super::{Company, OWNER, Page, SAFARI, Standing, StartRoute, TasksRoute, begun, cookie};
+use super::{
+    Company, FollowRoute, Followed, OWNER, Page, SAFARI, Standing, StartRoute, TasksRoute, begun, cookie, marks,
+};
 
 /// The list of the small page.
 const LIST: &str = r#"{"version": 1, "owner": "start.html", "stranger": "hello.html", "open": ["hello.js"]}"#;
@@ -84,7 +86,7 @@ fn a_laid_page_is_served_as_its_list_says() {
 #[test]
 fn an_answer_names_the_sum_of_the_pages_files() {
     let sum = |laid: &Laid| {
-        let company = Company::default();
+        let company = Company::default().replies::<FollowRoute>(&Reply::Answer(Followed::Marks(marks(1))));
         let door = company.door.clone();
         let page = Page::laid(Way::Inside, Some(laid.read().expect("a page")), company);
         let sum = page.get("/answers/page.follow").headers["Page-Sum"].clone();
