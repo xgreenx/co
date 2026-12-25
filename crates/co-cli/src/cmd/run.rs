@@ -52,7 +52,7 @@ pub struct AddArgs {
     /// Go ahead of the runs that wait, for one of the reasons `lanes.toml` lists.
     #[arg(long)]
     front: Option<String>,
-    /// Why only this machine can answer it.
+    /// Why only this machine can answer it: one of the reasons `lanes.toml` lists.
     #[arg(long)]
     mac: Option<String>,
     /// The command, after `--`: its program and words, read by no shell.
@@ -267,6 +267,7 @@ impl AddArgs {
         let lanes = Lanes::of(queue.company.build())?;
         lanes.admits(&self.command)?;
         let front = self.front.as_deref().map(|reason| lanes.front(reason)).transpose()?;
+        self.mac.as_deref().map(|reason| lanes.stays(reason)).transpose()?;
         let folder = std::env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let files = Files::of(&folder)?;
         let mut what = What {
@@ -296,10 +297,20 @@ impl AddArgs {
         let github = match queue.github(&what) {
             Ok(Some(Said::Answered(answer))) => {
                 return Ok(format!(
-                    "not queued: {answer}\n`--mac \"<why>\"` runs them here all the same\n"
+                    "not queued: {answer}\n`--mac <reason>` runs them here all the same\n"
                 ));
             }
-            said => Told(said).to_string(),
+            said => {
+                let wait = match &said {
+                    Ok(Some(Said::Unseen)) => {
+                        Some("has not seen these files: commit them, push a draft pull request and go on".to_owned())
+                    }
+                    Ok(Some(Said::Going(run))) => Some(format!("tests them now: {run}")),
+                    _ => None,
+                };
+                wait.map(|why| lanes.leaves_to_ci(&what, &why)).transpose()?;
+                Told(said).to_string()
+            }
         };
         let id = queue.start(what)?;
         let log = queue.runs.log(id);

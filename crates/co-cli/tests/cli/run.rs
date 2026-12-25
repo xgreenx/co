@@ -181,15 +181,34 @@ fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
         "{said}"
     );
     assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");
-    case.passes("ada", &["add", "--mac", "a macOS call", "--", "cargo", "test"]);
+    case.passes("ada", &["add", "--mac", "macos", "--", "cargo", "test"]);
     case.ended(1);
     assert_eq!(case.journal(), "cargo test\n");
     // GitHub tested the commit, not what was changed since.
     fs::write(case.path("clone/engine.rs"), "fn main() { }\n").expect("a change");
-    let said = case.passes("ada", &["add", "--", "cargo", "test"]);
+    let named = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    let said = case.passes("ada", &named);
     assert!(said.contains("GitHub has not tested these files"), "{said}");
     case.ended(2);
-    assert_eq!(case.journal(), "cargo test\ncargo test\n");
+    assert_eq!(case.journal(), "cargo test\ncargo test -p engine a_name\n");
+}
+
+/// Breaks: queue all tests of files that GitHub has not seen, and they take the machine from the tests that only it
+/// runs; or take any words for a reason.
+#[test]
+fn a_whole_run_that_github_would_answer_waits_for_it() {
+    let case = Case::new();
+    case.checked("success");
+    fs::write(case.path("clone/engine.rs"), "fn main() { }\n").expect("a change");
+    for whole in [&["cargo", "test"][..], &["cargo", "test", "-p", "engine"]] {
+        let said = case.refused("ada", &[&["add", "--"], whole].concat());
+        assert!(said.contains("has not seen these files"), "{said}");
+    }
+    let said = case.refused("ada", &["add", "--mac", "CI is slow", "--", "cargo", "test"]);
+    assert!(said.contains("the reasons: macos"), "{said}");
+    assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");
+    case.passes("ada", &["add", "--front", "pin", "--", "cargo", "test"]);
+    case.ended(1);
 }
 
 /// Break: ask GitHub for a measurement too, and it ends without a number.
