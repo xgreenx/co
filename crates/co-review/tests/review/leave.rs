@@ -142,7 +142,9 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     git(&clone, &["remote", "add", "kept", &remote.to_string_lossy()]);
     git(&clone, &["checkout", "-q", "-b", "reader"]);
     fs::write(clone.join("reader.rs"), "fn read() {}\n")?;
-    let changed = Leaving::of(summary())?.from_clone(&clone, &System).map(|_| ());
+    let changed = Leaving::of(summary())?
+        .from_clone(&clone, &System::default())
+        .map(|_| ());
     let changed = changed.map_err(|refusal| refusal.to_string());
     assert_eq!(
         changed,
@@ -165,7 +167,9 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
             "the reader",
         ],
     );
-    let unpushed = Leaving::of(summary())?.from_clone(&clone, &System).map(|_| ());
+    let unpushed = Leaving::of(summary())?
+        .from_clone(&clone, &System::default())
+        .map(|_| ());
     let unpushed = unpushed.map_err(|refusal| refusal.to_string());
     let newest = git(&clone, &["log", "--format=%h", "-1"]);
     assert_eq!(
@@ -177,7 +181,7 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
         ))
     );
     git(&clone, &["push", "-q", "kept", "reader"]);
-    let pushed = Leaving::of(summary())?.from_clone(&clone, &System)?;
+    let pushed = Leaving::of(summary())?.from_clone(&clone, &System::default())?;
     let desk = desk()?;
     let (task, _) = desk.co("dev-9").leave(desk.id(), "A", pushed)?;
     let branch = Branch {
@@ -189,7 +193,7 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
         Some(&branch)
     );
     let nowhere = tempfile::tempdir()?;
-    let none = Leaving::of(summary())?.from_clone(nowhere.path(), &System)?;
+    let none = Leaving::of(summary())?.from_clone(nowhere.path(), &System::default())?;
     assert_eq!(none, Leaving::of(summary())?);
     Ok(())
 }

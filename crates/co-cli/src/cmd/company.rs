@@ -316,7 +316,7 @@ impl Command for ForwardArgs {
                 let roster = Roster::of(&**store)?;
                 let (task, row) = co.take(&id, &row.join(" "))?;
                 let questions = Question::open(store, &[&task])?;
-                let asked = TellsQuestions::of(place, std::slice::from_ref(&task.id)).ok();
+                let asked = TellsQuestions::of(place, std::slice::from_ref(&id)).ok();
                 let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
                 out.print(BeforeCode {
                     taker,
@@ -371,7 +371,7 @@ impl Command for ForwardArgs {
                 let id = ask.about.task.clone();
                 let named = row.to_string();
                 let folder = std::env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
-                let leaving = Leaving::of(summary.into())?.from_clone(&folder, &System)?;
+                let leaving = Leaving::of(summary.into())?.from_clone(&folder, &System::default())?;
                 co.may_leave(&id, &named)?;
                 let asked = TellsQuestions::of(place, std::slice::from_ref(&id))?;
                 let mine = asked
