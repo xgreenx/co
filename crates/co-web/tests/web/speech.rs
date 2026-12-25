@@ -138,6 +138,17 @@ fn told(text: &str) -> Told {
     }
 }
 
+/// Break: tell it always, or never.
+#[test]
+fn a_page_hears_that_no_speech_program_is_here() {
+    let without = Page::serving(Way::Inside, None, Company::default(), None);
+    assert_eq!(without.get("/answers/page.follow").headers["Speech"], "none");
+    let with = Microphone::of(true);
+    let answer = with.page.get("/answers/page.follow");
+    assert_eq!(answer.status, "HTTP/1.1 200 OK");
+    assert!(!answer.headers.contains_key("Speech"));
+}
+
 /// Breaks: leave the sound open at the end, and the program waits for more; give the program the server's environment,
 /// and it has a home; keep its folder, which then stays; or start the file the settings name, which may have changed
 /// since it was hashed.

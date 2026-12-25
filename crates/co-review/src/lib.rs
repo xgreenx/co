@@ -32,6 +32,7 @@ pub mod live;
 pub mod merge;
 pub mod next_piece;
 pub mod offer;
+pub mod order;
 pub mod outside;
 pub mod plain;
 pub mod plan;

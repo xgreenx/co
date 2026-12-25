@@ -663,7 +663,7 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     case.hire("dev-9", "developer");
     case.plan(
         "| task | owner | after | state |\n|---|---|---|---|\n| A. the docs | dev-9 | | open |\n| B. the page | \
-         dry-peer | A | waiting |\n",
+         dry-peer | A | open |\n",
     );
     post.mail("dev-9");
     let task = &case.task;
@@ -690,6 +690,25 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     assert!(!again.out.contains("Did you learn"), "{}", again.out);
     let dropped = case.co("dev-9", &["finish", task, "B", "--drop"], "");
     assert_eq!(dropped.code, Some(2), "a row is given up for a reason: {}", dropped.err);
+}
+
+/// Break: write the plan before the rows it adds are read, and a typed `waiting` stands where `co` alone says it.
+#[test]
+fn a_plan_that_types_a_row_s_state_is_refused_with_the_line_as_it_should_read() {
+    let case = Case::new();
+    let _post = case.daemon();
+    let header = "| task | owner | after | state |\n|---|---|---|---|\n";
+    case.plan(&format!("{header}| A. the docs | dev-9 | | open |\n"));
+    let typed = format!("{header}| A. the docs | dev-9 | | open |\n| B. the page | dev-9 | A | waiting |\n");
+
+    let ran = case.plan_as("manager", &typed);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(
+        ran.err.contains("B: `waiting` is `co`'s to say") && ran.err.contains("\n  | B. the page | dev-9 | A | open |"),
+        "{}",
+        ran.err
+    );
+    assert!(!case.file("plan.md").contains("B. the page"));
 }
 
 /// Break: name the next piece at a finish alone, and a member that let its row go rests with nothing.

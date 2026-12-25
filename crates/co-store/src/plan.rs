@@ -1,8 +1,10 @@
 //! The rows of a task's `plan.md` tables: each row's label, owner cell and state.
 
+mod after;
 mod label;
 mod owner;
 mod state;
+mod typed;
 mod waits;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -14,10 +16,12 @@ use indexmap::IndexMap;
 use jiff::civil::Date;
 use regex::{Captures, Regex};
 
+pub use after::{Became, Cell, Given, HandState, Ordered, Split, Ungiven, Unstated};
 pub use label::{Label, unmarked};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
 pub use state::RowState;
+pub use typed::{Typed, Untyped};
 pub use waits::{Need, Needed, Outside, Stands, Wait, Waits, What};
 
 use crate::task::Take;
@@ -59,6 +63,10 @@ const BESIDE: [&str; 5] = [
 const WAITED_FOR: [&str; 3] = ["waits for", "after", "starts after"];
 /// The column that lists what a row waits for, each by its name alone.
 const NEEDS: &str = WAITED_FOR[1];
+/// The column of how much work a row is.
+const POINTS: &str = "points";
+/// The column of which features of its task a row serves.
+const FEATURE: &str = "feature";
 /// The columns whose text says nothing of a row's order, beside its first: the files it owns.
 const FILES: [&str; 2] = ["files it owns", "files"];
 /// What a cell says a row comes after, to the end of the clause: `after Mark and Runs`, `waits on Mark`.
@@ -620,12 +628,11 @@ impl Plan {
                 let Some(cell) = written.get(line.trim()) else {
                     continue;
                 };
-                let edges: Vec<usize> = pipes(line).collect();
-                let (Some(&start), Some(&end)) = (edges.get(column), edges.get(column + 1)) else {
+                let Some(spliced) = spliced(line, column, cell) else {
                     continue;
                 };
                 let ending = &lines[*i][line.len()..];
-                lines[*i] = format!("{} {cell} {}{ending}", &line[..start + 1], &line[end..]);
+                lines[*i] = format!("{spliced}{ending}");
             }
         }
         lines.concat()
@@ -845,6 +852,13 @@ impl<'r> FromIterator<&'r str> for Counts<'r> {
         }
         Counts(counts)
     }
+}
+
+/// `line` with its cell at `column` reading `cell`; none where it has no such cell.
+fn spliced(line: &str, column: usize, cell: &str) -> Option<String> {
+    let edges: Vec<usize> = pipes(line).collect();
+    let (start, end) = (*edges.get(column)?, *edges.get(column + 1)?);
+    Some(format!("{} {cell} {}", &line[..start + 1], &line[end..]))
 }
 
 /// Where each pipe markdown does not escape as `\|` stands in `line`.
