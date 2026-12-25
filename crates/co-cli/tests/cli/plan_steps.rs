@@ -1,5 +1,7 @@
 //! `co plan steps`: the steps in which a row of a plan is built are written, marked and printed.
 
+use co_fixtures::pr;
+
 use crate::company::Desk;
 
 const PLAN: &str = "# The plan\n\n| task | owner | after | points | state |\n|---|---|---|---|---|\n\
@@ -294,4 +296,34 @@ fn a_row_that_gets_another_name_takes_its_steps_along() {
     assert!(!told.contains("stay behind"), "{told}");
     let steps = "1 of 3 steps done\n1. done: draw it\n2. open: print it\n3. open: see it live\n";
     assert_eq!(desk.steps("developer", "Sheet", &[]).as_deref(), Ok(steps));
+}
+
+/// Breaks: refuse the mark of a member where an earlier request stands for it, take one more than there are, or take one
+/// for the live end; or take back a mark of `co`'s, or say nothing of why it stays.
+#[test]
+fn a_member_marks_what_was_merged_before_the_list() {
+    let desk = Rows::new();
+    for url in [pr!(21), pr!(22)] {
+        desk.0.merged(url, "Page");
+    }
+    let list = "merged: the page\nmerged: the reader\ndraw it\nmerged: the bill\nlive: a guest pays";
+    let told = desk.writes("developer", "Page", list).expect("steps");
+    assert!(told.starts_with("0 of 5 steps done\n"), "{told}");
+    let done = |number| desk.steps("developer", "Page", &["--done", number]);
+    assert!(done("1").expect("a mark").starts_with("1 of 5 steps done\n"));
+    assert!(done("2").expect("a mark").starts_with("2 of 5 steps done\n"));
+    for number in ["4", "5"] {
+        let why = done(number).expect_err("a refusal");
+        assert!(why.contains("by itself") && why.contains("none is left"), "{why}");
+    }
+    let open = desk.steps("developer", "Page", &["--open", "2"]).expect("a mark");
+    assert!(open.starts_with("1 of 5 steps done\n"), "{open}");
+
+    let named = format!("draw it\nmerged: the page {}\nlive: a guest pays", pr!(21));
+    desk.writes("developer", "Page", &named).expect("steps");
+    let why = desk
+        .steps("developer", "Page", &["--open", "1"])
+        .expect_err("a refusal");
+    let saw = format!("`co` saw `merged: the page {}`, so `draw it` is done", pr!(21));
+    assert!(why.contains(&saw), "{why}");
 }
