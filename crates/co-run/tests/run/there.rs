@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::Read as _;
+use std::time::{Duration, Instant};
 
 use co_core::{Clock as _, SystemClock};
 use co_fixtures::Program as _;
@@ -113,7 +114,7 @@ fn whoever_takes_a_run_out_ends_its_call() -> Outcome {
     mkfifo(&line, Mode::S_IRWXU)?;
     // What the call starts holds the line too, so it ends once the last of them is gone.
     let call = format!(
-        "exec 3> '{}'\necho up >&3\necho 'base none'\n{STARTED}\nexec sleep 600",
+        "exec 3> '{}'\necho up >&3\necho 'base none'\n{STARTED}\nexec sleep 60",
         line.display()
     );
     let id = sent(&queue, &bench, bench.run(&TEST)?, &call)?;
@@ -124,8 +125,11 @@ fn whoever_takes_a_run_out_ends_its_call() -> Outcome {
         why: "no longer needed".to_owned(),
         at: SystemClock.now().into(),
     };
+    let began = Instant::now();
     assert!(queue.runs.take_out(id, &out, GRACE)?);
     assert_eq!(line.read_to_end(&mut Vec::new())?, 0);
+    // Left to itself the call would have gone on for a minute.
+    assert!(began.elapsed() < Duration::from_secs(40));
     assert_eq!(queue.ended(id), State::Out { out, building: false });
     Ok(())
 }
