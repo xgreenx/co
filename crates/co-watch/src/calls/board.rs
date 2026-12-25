@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use co_core::daemon::Answer;
 use co_core::{At, Group, PullRequestRef, Refusal, Repo, Sha, Whole as _};
+use co_messages::answer::Answer;
 use co_messages::envelope::{Asking, Kind, Outgoing, SendRoute, SentTo};
 use co_messages::messages::room::{Part, Room};
 use co_messages::send::Sending;

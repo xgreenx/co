@@ -135,7 +135,10 @@ impl<G: GitHub> Teller<G> {
         let gone = self.gone()?;
         for task in &self.linking(pr) {
             let pushed = Pushed { task, url: pr, head };
-            if pushed.over() {
+            // Where the reviewers are called, a call tells them.
+            let linked = task.linked_at(pr);
+            let called = linked.is_some_and(|at| self.reads.config.routing.calls_reviewers(at));
+            if pushed.over() || called {
                 continue;
             }
             let text = pushed.passed(&self.co);

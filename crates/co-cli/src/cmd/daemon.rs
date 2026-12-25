@@ -970,6 +970,7 @@ impl Daemon {
             sends: duties.sends.clone(),
             github: self.github(),
             known: self.known.clone(),
+            routing: self.config.routing.clone(),
             looked: Looked::default(),
         };
         running.start(&duties, leads).map_err(started)?;
