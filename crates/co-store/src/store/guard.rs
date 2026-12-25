@@ -26,6 +26,10 @@ enum Unlaid {
     /// The hook's file did not read or write.
     #[error(transparent)]
     Io(#[from] io::Error),
+    /// The settings send git for hooks outside the repository's own folder: into a work tree, whose files a write
+    /// would commit, or to a folder that other repositories share, whose branches of the store's name it would refuse.
+    #[error("git looks for hooks in {0}, outside the repository's own folder; the mark alone guards the branch")]
+    Outside(PathBuf),
 }
 
 impl ReadStore {
@@ -33,9 +37,7 @@ impl ReadStore {
     /// does a hook that could not be laid: the store writes on, its next commit still checked against its logs.
     pub(crate) fn guard(&self) {
         self.guarded.get_or_init(|| {
-            let laid = self
-                .hooks()
-                .and_then(|places| places.iter().try_for_each(|hooks| Ok(Self::lay(hooks)?)));
+            let laid = self.hooks().and_then(|hooks| Ok(Self::lay(&hooks)?));
             if let Err(e) = laid {
                 tracing::warn!(root = %self.root.display(), error = %e, "co-store: the branch's guard is not laid");
             }
@@ -71,10 +73,9 @@ impl ReadStore {
     }
 
     /// Where git looks for the repository's hooks: `core.hooksPath` as the repository's or the user's settings give
-    /// it, else the `hooks` of the folder its work trees share. git reads a relative path against the work tree it runs
-    /// in, so that one names two folders: the store's and the main checkout's. co's own git sets the path to nothing on
-    /// its command line, which is no setting of theirs.
-    fn hooks(&self) -> Result<Vec<PathBuf>, Unlaid> {
+    /// it, read against the store's work tree, else the `hooks` of the folder its work trees share. A path outside that
+    /// folder is refused. co's own git sets the path to nothing on its command line, which is no setting of theirs.
+    fn hooks(&self) -> Result<PathBuf, Unlaid> {
         let common = self
             .root
             .join(self.run(&["rev-parse", "--git-common-dir"], None)?.trim());
@@ -85,14 +86,18 @@ impl ReadStore {
             .filter_map(|line| line.split_once('\t'))
             .next_back();
         let Some((_, path)) = named else {
-            return Ok(vec![common.join("hooks")]);
+            return Ok(common.join("hooks"));
         };
-        let mut places = vec![self.root.join(path.trim())];
-        let checkout = common.parent().unwrap_or(&common).join(path.trim());
-        if checkout != places[0] {
-            places.push(checkout);
+        let hooks = self.root.join(path.trim());
+        let within = |folder: &Path| fs::canonicalize(folder).ok();
+        let found = within(&hooks).or_else(|| {
+            let name = hooks.file_name()?;
+            Some(within(hooks.parent()?)?.join(name))
+        });
+        match (found, within(&common)) {
+            (Some(found), Some(common)) if found.starts_with(&common) => Ok(found),
+            _ => Err(Unlaid::Outside(hooks)),
         }
-        Ok(places)
     }
 
     fn lay(hooks: &Path) -> io::Result<()> {
