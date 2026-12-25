@@ -27,6 +27,9 @@ work = "company-work"
 [claude]
 # What co starts as Claude Code: a name on PATH, or with a slash a path under the home folder.
 program = "claude"
+# What each claude that signs in as the user starts with, beside its caller's variables. A `~/` at a value's start is the
+# home folder.
+env = { HTTPS_PROXY = "http://127.0.0.1:8080", NODE_EXTRA_CA_CERTS = "~/.proxy/ca.pem" }
 
 [launchd]
 prefix = "example.co"

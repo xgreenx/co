@@ -19,7 +19,7 @@ use thiserror::Error;
 use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::post::{Conversation, GAP};
-use crate::cmd::hook::refused::Refusals;
+use crate::cmd::hook::refused::{Gained, Recorded};
 use crate::cmd::hook::triggers::{Said, Table};
 use crate::cmd::hook::unlisted::HeldOn;
 
@@ -34,7 +34,7 @@ const READ: &str = "transcript.read";
 
 /// Claude Code's hook input, the field that names the conversation's transcript.
 #[derive(Debug, Deserialize)]
-struct Recorded {
+struct Named {
     /// The transcript.
     transcript_path: PathBuf,
 }
@@ -157,16 +157,16 @@ impl Lines {
         added
     }
 
-    /// The calls refused in `conversation` since its last hook, from the transcript the hook input `text` names. A
-    /// transcript that does not read gives none, logged.
-    pub fn refused(&self, conversation: &Conversation, text: &str) -> Vec<ToolCall> {
-        let Ok(input) = serde_json::from_str::<Recorded>(text) else {
-            return Vec::new();
+    /// What the transcript of `conversation`, which the hook input `text` names, gained since its last hook. One that
+    /// does not read gives nothing, logged.
+    pub fn gained(&self, conversation: &Conversation, text: &str) -> Gained {
+        let Ok(input) = serde_json::from_str::<Named>(text) else {
+            return Gained::default();
         };
-        let refusals = Refusals::of(input.transcript_path, self.folder(conversation).join(READ));
-        refusals.take().unwrap_or_else(|error| {
-            tracing::warn!(%error, "co hook: the transcript did not read for refused calls");
-            Vec::new()
+        let recorded = Recorded::of(input.transcript_path, self.folder(conversation).join(READ));
+        recorded.take().unwrap_or_else(|error| {
+            tracing::warn!(%error, "co hook: the transcript did not read");
+            Gained::default()
         })
     }
 

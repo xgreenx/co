@@ -2,7 +2,6 @@
 //! rows and what GitHub tells: how each row stands after each act, who is offered it and what whoever ended one starts
 //! next, with nobody typing a state.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -24,6 +23,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::decisions::DecisionsRoute;
 use co_messages::question::{AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, RaisedRoute, Reply};
 use co_messages::queue::Item;
+use co_review::at_rest::Moves;
 use co_review::next_piece::{GivenPiece, Looking, OnTheWay, PieceAsk, PieceRoute};
 use co_store::Waits;
 use co_store::log::LogRow as _;
@@ -290,7 +290,7 @@ impl Case {
         let looking = Looking {
             member: roster.by_session(&session)?,
             ask: PieceAsk::Ended,
-            queued: &BTreeSet::new(),
+            moves: &Moves::default(),
             on_the_way: &OnTheWay::default(),
             now: Timestamp::now(),
         };

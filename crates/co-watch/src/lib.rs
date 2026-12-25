@@ -38,6 +38,7 @@ pub mod next;
 pub mod notesources;
 pub mod offers;
 pub mod pace;
+pub mod passedkeys;
 mod plain;
 pub mod power;
 pub mod prs;

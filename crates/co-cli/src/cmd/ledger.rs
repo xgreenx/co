@@ -42,6 +42,7 @@ use std::ops::Deref;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use crate::about::About;
 use crate::{Checked, Command, Context};
 
 /// `decision`, `recall`, `needs`, `remind` and `note`.
@@ -161,6 +162,11 @@ impl Command for LedgerArgs {
             | LedgerArgs::Decision(DecisionCommand::List(_) | DecisionCommand::Show(_)) => QueueCheck::Read,
             LedgerArgs::Decision(_) | LedgerArgs::Remind(_) | LedgerArgs::Note(_) => QueueCheck::Forward,
         }
+    }
+
+    /// A record is about no pull request and no row.
+    fn about(&self) -> Option<About> {
+        Some(About::default())
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {

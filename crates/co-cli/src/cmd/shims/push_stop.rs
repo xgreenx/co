@@ -247,7 +247,25 @@ impl Held {
                 format!("; a request for a row that goes on is linked for it: `co pr link {task} {pr} --row {row}`"),
             ),
             (true, None) => ("no row".to_owned(), String::new()),
-            (false, _) => (format!("rows {}", rows.join(", ")), String::new()),
+            (false, _) => {
+                let (held, going): (Vec<&String>, Vec<&String>) =
+                    rows.iter().partition(|row| stopped.holds_row(task, row));
+                // A link of this request that drops a held row is refused, so the way names a request of its own.
+                let way_out = if going.is_empty() {
+                    String::new()
+                } else {
+                    let held: Vec<&str> = held.iter().map(|row| row.as_str()).collect();
+                    let names: Vec<&str> = going.iter().map(|row| row.as_str()).collect();
+                    let flags: String = going.iter().map(|row| format!(" --row {row}")).collect();
+                    format!(
+                        "; {} waits, and this request with it: push the work of {} on a branch of its own and link its \
+                         request for it alone: `co pr link {task} <its request>{flags}`",
+                        held.join(", "),
+                        names.join(", ")
+                    )
+                };
+                (format!("rows {}", rows.join(", ")), way_out)
+            }
         };
         Held::Refused(format!(
             "{pr} is for {rows} of {task}, and all work is {}{way_out}",

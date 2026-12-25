@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "co-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cargo_metadata",
  "clap",
@@ -777,6 +777,7 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "thiserror 2.0.21",
+ "toml",
  "tracing",
 ]
 

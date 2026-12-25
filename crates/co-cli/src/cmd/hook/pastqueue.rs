@@ -318,7 +318,7 @@ impl Look<'_> {
         };
         let text = match written {
             Some(text) => text,
-            None => Look::text(&at(self.home, folder, path))?,
+            None => at(self.home, folder, path).script_text()?,
         };
         let past = self.line(&text, folder)?;
         Some(PastQueue {
@@ -326,13 +326,20 @@ impl Look<'_> {
             ..past
         })
     }
+}
 
-    /// What the script `file` holds; none where it is no plain file of a script's length.
-    fn text(file: &Path) -> Option<String> {
+/// A script's file.
+pub(crate) trait ScriptText {
+    /// What it holds; none where it is no plain file of a script's length.
+    fn script_text(&self) -> Option<String>;
+}
+
+impl ScriptText for Path {
+    fn script_text(&self) -> Option<String> {
         // A pipe would keep the call waiting.
-        let found = fs::metadata(file).ok()?;
+        let found = fs::metadata(self).ok()?;
         let reads = found.is_file() && found.len() <= LONGEST;
-        reads.then(|| fs::read_to_string(file).ok())?
+        reads.then(|| fs::read_to_string(self).ok())?
     }
 }
 

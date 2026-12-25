@@ -9,7 +9,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, RunError, pattern};
-use co_usage::Headless;
+use co_usage::{Headless, SignedIn as _};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -299,7 +299,7 @@ impl ReportReader {
     /// The fields of `told`, each listed one from `lists`.
     pub fn read(&self, told: &Told, lists: &[FieldList]) -> Result<Summary, ReportError> {
         let command = Command::new(self.argv(lists)?, DEADLINE)
-            .env(bare(&self.env))
+            .env(bare(&self.env).signed_in())
             .cwd(&self.folder)
             .input(input(&told.given())?);
         let answer = self.runner.run(&command)?.answer("read a report");

@@ -5,6 +5,7 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use super::fresh::Freshness;
+use super::moving::Moving;
 use super::news::News;
 use super::own_runs::OwnRuns;
 use super::passing::Passing;
@@ -575,7 +576,10 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
         };
         let questioning = self.questioning();
-        let runs = Arc::new(OwnRuns::of(home.clone()));
+        let moving = Moving {
+            room: self.room.clone(),
+            runs: Arc::new(OwnRuns::of(home.clone())),
+        };
         let passing = Passing {
             offers: self.daemon.offers(&self.room, &self.staff),
             sends: WatcherSends {
@@ -589,7 +593,7 @@ impl<'d> Routes<'d> {
         let pieces = Pieces {
             looks: self.daemon.looks(&self.room, &self.github),
             store: Arc::clone(&self.daemon.store),
-            runs: Arc::clone(&runs),
+            moving: moving.clone(),
             identify: identify.clone(),
             on_the_way: Mutex::default(),
         };
@@ -605,7 +609,7 @@ impl<'d> Routes<'d> {
             looks: self.daemon.looks(&self.room, &self.github),
             store: Arc::clone(&self.daemon.store),
             room: self.room.clone(),
-            runs,
+            moving,
             identify: identify.clone(),
             said: Mutex::default(),
         };

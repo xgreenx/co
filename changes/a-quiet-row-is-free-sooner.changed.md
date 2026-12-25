@@ -1,1 +1,0 @@
-- **A row that nobody works on is free sooner:** its member is asked after 4 hours without a sign of work, and it is free again an hour later without an answer, in place of a day and a day. Only hours in which the member could work count.

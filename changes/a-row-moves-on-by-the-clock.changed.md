@@ -1,1 +1,0 @@
-- A free row goes to the next member ten minutes after the last one heard of it, also when that one is busy or its wake failed. Under a stop with exceptions, the pull request of an excepted row merges by itself and is offered to the owner.

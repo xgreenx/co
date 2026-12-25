@@ -1,1 +1,0 @@
-- `co msg send`: a text that opens as a merge line does, `merge <link>`, but goes without `--merge` says so in one line, with the command that makes it one; it is sent as it is.

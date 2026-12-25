@@ -1,1 +1,0 @@
-- **A restart of the daemon no longer walks the whole work folder.** The list of closed places that the last daemon left serves until its hour is over or the settings change.

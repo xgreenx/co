@@ -32,6 +32,7 @@ mod notices;
 mod offers;
 mod opening;
 mod pace;
+mod passedkeys;
 mod power;
 mod prs;
 mod published;
