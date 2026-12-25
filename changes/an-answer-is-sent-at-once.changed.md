@@ -1,2 +1,2 @@
 - **The page says that an answer of the owner's is sent as soon as it is written down and on its way:** its decision is recorded right after, and no longer holds up the page while the store is busy. Where it can't be recorded, the managers hear of it after two minutes in place of ten.
-- **The page's routes read the log of the decisions again only once it changed.** Each of them read all of it before, one after the other.
+- **The check of what the page never shows reads the log of the decisions again only once it changed.** Each route of the page asks that check, and each time it read the whole log, one after the other.
