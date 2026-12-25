@@ -137,7 +137,7 @@ impl Live<'_> {
         let ours = ours.ok_or_else(|| Refusal::new("the main checkout's origin is no repository on GitHub"))?;
         let Some(request) = self.asked(&ours, &next)? else {
             let branch = next.branch();
-            if self.tip(&branch)?.is_none() {
+            if self.tip(&self.address()?, &branch)?.is_none() {
                 self.push(&head, &next)?;
             }
             let link = self.requests.open(&ours, &branch, &next.title(), &next.body())?;
@@ -319,12 +319,15 @@ impl Live<'_> {
         told.trim().parse().map_err(|e| Refusal::new(format!("{rev}: {e}")))
     }
 
-    /// The commit at the end of `branch` of the company's repository now; none without that branch.
-    fn tip(&self, branch: &str) -> Result<Option<Sha>, Refusal> {
-        let told = self.git(&["ls-remote", &self.address()?, &format!("refs/heads/{branch}")])?;
+    /// The commit at the end of `branch` of `remote` now; none without that branch.
+    fn tip(&self, remote: &str, branch: &str) -> Result<Option<Sha>, Refusal> {
+        let told = self.git(&["ls-remote", remote, &format!("refs/heads/{branch}")])?;
         let tip = told.split_whitespace().next();
-        tip.map(|tip| tip.parse().map_err(|e| Refusal::new(format!("{branch}: {e}"))))
-            .transpose()
+        tip.map(|tip| {
+            tip.parse()
+                .map_err(|e| Refusal::new(format!("{remote}, {branch}: {e}")))
+        })
+        .transpose()
     }
 
     /// Where the main checkout's pushes and fetches go: the company's address, checked against its settings.
