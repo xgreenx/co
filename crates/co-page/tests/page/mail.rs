@@ -181,14 +181,14 @@ fn what_merged_on_one_day_is_one_line() {
     assert_eq!(desk.mail(), [], "a day is unread once");
 }
 
-/// Breaks: name a piece by its row's id, or by one that the page never names; count each piece of a day, or one given
-/// up.
+/// Breaks: name a piece by its row's id, or one whose row names elsewhere what the page never shows; count each piece
+/// of a day, or one given up.
 #[test]
 fn the_pieces_finished_on_one_day_are_one_line() {
     let desk = Desk::open("2026-01-01T00:00:00Z");
     let rows = [
         "Bill **the bill shows the day** | dev-1 | done",
-        &format!("Fix **the fix of {HIDDEN}** | dev-1 | done"),
+        &format!("Fix **the fix** | dev-1 | done, see {HIDDEN}"),
         "Sunday **Sunday prices** | dev-1 | done",
         "Ovens **two ovens** | dev-1 | dropped",
     ];
