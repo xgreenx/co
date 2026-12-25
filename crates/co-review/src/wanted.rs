@@ -7,6 +7,9 @@ use co_store::{Label, Row};
 
 use crate::allowance::InWork;
 
+/// The most other rows a take names.
+const NAMED: usize = 5;
+
 /// The rows a take names, and what the member says with it.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Wanted {
@@ -29,17 +32,16 @@ impl From<&str> for Wanted {
 pub(crate) struct Filled<'a> {
     /// The task.
     pub(crate) task: &'a TaskId,
-    /// The rows the member names.
-    pub(crate) named: Vec<&'a Row>,
+    /// The rows the member names, each with the words it used.
+    pub(crate) named: Vec<(&'a str, &'a Row)>,
     /// Why the take gives none of these, which the member names too.
     pub(crate) gone: &'a [Refusal],
     /// What the member has in work with everything the take gives.
     pub(crate) in_work: InWork,
     /// The other free rows of the task that the member could take now, the nearest first.
     pub(crate) others: Vec<Row>,
-    /// The ids of the big rows it takes for the first time without a word why they stay whole; none where the settings
-    /// don't ask it.
-    pub(crate) big: Vec<&'a str>,
+    /// The big rows it gives of which no take said yet why they stay whole; none where the settings don't ask it.
+    pub(crate) big: Vec<&'a Row>,
     /// What the member says.
     pub(crate) said: &'a TakeSaid,
 }
@@ -85,7 +87,7 @@ impl Filled<'_> {
         if self.in_work.short() && !more.is_empty() {
             asked(TakeAsk::More(more));
         }
-        let big = self.named.iter().filter(|row| self.big.contains(&row.id()));
+        let big = self.big.iter();
         let big: Vec<String> = big
             .map(|row| format!("{} ({})", row.id(), InWork::weight(row)))
             .collect();
@@ -100,14 +102,25 @@ impl Filled<'_> {
 }
 
 impl TakeAsks<'_> {
+    /// `text` as one word of a shell's command.
+    fn quoted(text: &str) -> String {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+
     /// The command that takes the same rows and `more`, with what was said and a place for each answer that is missing,
     /// but for the one that `more` answers.
     fn command(&self, more: Option<&Row>) -> String {
         let Filled { task, named, said, .. } = &self.filled;
         let mut command = format!("co take {task}");
-        for (at, row) in named.iter().copied().chain(more).enumerate() {
+        let rows = named.iter().map(|(words, _)| *words).chain(more.map(Row::id));
+        for (at, words) in rows.enumerate() {
             command += if at == 0 { " " } else { " --with " };
-            command += row.id();
+            let plain = words.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c));
+            command += &if plain {
+                words.to_owned()
+            } else {
+                TakeAsks::quoted(words)
+            };
         }
         for (flag, said) in [
             ("alone", &said.alone),
@@ -120,7 +133,7 @@ impl TakeAsks<'_> {
                 TakeAsk::Whole(_) => flag == "whole",
             });
             match said {
-                Some(said) => command += &format!(" --{flag} '{}'", said.replace('\'', r"'\''")),
+                Some(said) => command += &format!(" --{flag} {}", TakeAsks::quoted(said)),
                 None if asked => command += &format!(" --{flag} \"<why>\""),
                 None => {}
             }
@@ -140,9 +153,12 @@ impl fmt::Display for TakeAsks<'_> {
             match ask {
                 TakeAsk::More(rows) => {
                     f.write_str("\nTake one more that fits, the nearest first, or say why none of them goes with it:")?;
-                    for row in rows {
+                    for row in rows.iter().take(NAMED) {
                         let (points, name) = (InWork::weight(row), Label::from(row.label.as_str()).name);
                         write!(f, "\n- `{}`: {points}, {name}", self.command(Some(row)))?;
+                    }
+                    if rows.len() > NAMED {
+                        write!(f, "\n- {} more: `co take` lists them", rows.len() - NAMED)?;
                     }
                 }
                 TakeAsk::OneArea => f.write_str(

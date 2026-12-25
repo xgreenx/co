@@ -292,6 +292,84 @@ fn a_take_under_the_aim_names_the_nearest_rows_first() -> Outcome {
     Ok(())
 }
 
+/// Breaks: name every row that fits, however many; or give back a row's id where the member typed more of its label.
+#[test]
+fn a_question_names_five_rows_and_keeps_the_members_words() -> Outcome {
+    const APART: &str = ".github/workflows/ci.yml";
+    let free = ["B", "C", "D", "E", "F", "G", "H"].map(|id| (id, FREE, APART, "1"));
+    let rows = [&[("A", FREE, "a.rs", "1"), ("A", OWN, "b.rs", "0")], &free[..]].concat();
+    let desk = spread(&rows)?;
+    let plan = fs::read_to_string(desk.path("plan.md"))?;
+    fs::write(desk.path("plan.md"), plan.replacen("A. bake", "A. knead", 1))?;
+    let asked = desk
+        .co("dev-a")
+        .take(desk.id(), "A knead")
+        .err()
+        .ok_or("A was given")?
+        .to_string();
+    let task = &desk.task;
+    assert_eq!(
+        asked.matches(&format!("`co take {task} 'A knead' --with ")).count(),
+        5,
+        "{asked}"
+    );
+    assert!(asked.contains("\n- 2 more: `co take` lists them"), "{asked}");
+    assert!(
+        asked.ends_with(&format!("Run: `co take {task} 'A knead' --alone \"<why>\"`")),
+        "{asked}"
+    );
+    Ok(())
+}
+
+/// Breaks: join small rows although the member said why it takes this one alone; or drop the reason.
+#[test]
+fn a_row_taken_alone_brings_no_other() -> Outcome {
+    let desk = spread(&[("A", FREE, "a.rs", "1"), ("B", FREE, "a.rs", "1")])?;
+    let Took { task, row, joined, .. } = desk
+        .co("dev-a")
+        .take(desk.id(), wanted(&["A"], Some("B waits"), None))?;
+    assert_eq!((row.id(), joined.len()), ("A", 0));
+    let kept = task.events.iter().any(|event| match &event.body {
+        Body::Taken(taken) => taken.said.alone.as_deref() == Some("B waits"),
+        _ => false,
+    });
+    assert!(kept);
+    Ok(())
+}
+
+/// Break: ask only of the rows the member names, and a big one joins them without a word.
+#[test]
+fn a_big_row_that_joins_is_asked_about_too() -> Outcome {
+    let desk = spread(&[("A", FREE, "a.rs", "0"), ("B", FREE, "a.rs", "5")])?;
+    let asked = desk
+        .co("dev-a")
+        .take(desk.id(), "A")
+        .err()
+        .ok_or("B joined")?
+        .to_string();
+    assert!(asked.contains("a part of B (5) now?"), "{asked}");
+    Ok(())
+}
+
+/// Break: offer a row beside another by an id that two rows share, and the command that takes both is refused.
+#[test]
+fn a_row_whose_id_another_shares_goes_beside_none() -> Outcome {
+    let desk = spread(&[
+        ("A", FREE, "a.rs", "1"),
+        ("B", FREE, "a.rs", "1"),
+        ("B", OWN, "b.rs", "1"),
+        ("C", FREE, "c.rs", "1"),
+    ])?;
+    let roster = Roster::of(desk.store())?;
+    let co = desk.co("dev-a");
+    let member = roster.by_session("local_dev-a").ok_or("no member")?;
+    let first = co.free_rows(member)?.0.remove(0);
+    let beside = co.small_rows_with(member, &first)?;
+    let beside: Vec<&str> = beside.iter().map(|row| row.id()).collect();
+    assert_eq!((first.row.id(), beside), ("A", vec!["C"]));
+    Ok(())
+}
+
 /// Breaks: refuse the whole set for a row that is gone; keep still about it; or give nothing back when all are gone.
 #[test]
 fn a_set_with_a_row_gone_gives_the_rest() -> Outcome {

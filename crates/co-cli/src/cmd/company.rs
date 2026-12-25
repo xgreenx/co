@@ -122,7 +122,7 @@ pub enum ForwardArgs {
         /// Another row to take with it, once for each. One that is gone meanwhile is left out.
         #[arg(long, requires = "row")]
         with: Vec<String>,
-        /// Why no other free row goes with it, where co names some that fit.
+        /// Why no other free row goes with it, where co names some that fit: it gives the rows you name alone then.
         #[arg(long, requires = "row")]
         alone: Option<String>,
         /// Why you take several rows that go past the points you should have in work.

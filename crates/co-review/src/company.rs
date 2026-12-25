@@ -787,20 +787,23 @@ impl Company<'_> {
                     left: before.clone().with(task_id.as_str(), rows().skip(1)).left(),
                     routing: &self.config.routing,
                 };
-                joined = group.beside(free.clone());
+                // Whoever says why it takes a row alone gets that row alone.
+                if wanted.said.alone.is_none() {
+                    joined = group.beside(free.clone());
+                }
                 free.retain(|row| !joined.iter().any(|one| one.line == row.line));
                 let area = Area::of(first, &task.repos);
                 free.sort_by_cached_key(|row| area.near(&Area::of(row, &task.repos)));
                 let filled = Filled {
                     task: task_id,
-                    named: rows().collect(),
+                    named: given.iter().map(|(words, row)| (*words, row)).collect(),
                     gone: &gone,
                     in_work: before.with(task_id.as_str(), rows().chain(&joined)),
                     others: free,
                     big: rows()
+                        .chain(&joined)
                         .filter(|row| self.config.routing.asks_split && InWork::big(row))
-                        .map(Row::id)
-                        .filter(|id| !task.kept_whole().any(|kept| kept == *id))
+                        .filter(|row| !task.kept_whole().any(|kept| kept == row.id()))
                         .collect(),
                     said: &wanted.said,
                 };

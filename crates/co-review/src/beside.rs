@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 
 use co_core::Routing;
-use co_store::Row;
 use co_store::roster::Member;
 use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks as _};
+use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::{Plan, Row};
 
-use crate::allowance::InWork;
+use crate::allowance::{ABOUT, InWork};
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
 
@@ -120,7 +120,7 @@ impl Group<'_> {
                 }
             }
         }
-        let fullest = sets.pop_last().filter(|(most, _)| sum + 1 < left && *most > sum);
+        let fullest = sets.pop_last().filter(|(most, _)| sum + ABOUT < left && *most > sum);
         let chosen = fullest.map_or(in_turn, |(_, set)| set);
         let rows = rows.into_iter().enumerate();
         rows.filter(|(at, _)| chosen.contains(at)).map(|(_, row)| row).collect()
@@ -138,7 +138,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let board = self.board(&roster, now)?;
         let on_offer = board.on_offer(member, (&first.task, first.row.id()), now);
         let free = board.free(member, &limits, None).into_iter();
-        let free = free.filter(|free| free.task == first.task && !on_offer.contains(&free.id()));
+        // A command names a row by its id, which no other open row may share.
+        let plan = Plan::from(store.text(&first.task, TaskFile::Plan)?.as_str());
+        let alone = |free: &FreeRow| plan.named(&[free.row.id()]).len() == 1;
+        let free = free.filter(|free| free.task == first.task && !on_offer.contains(&free.id()) && alone(free));
         let group = Group {
             task: &task,
             first: &first.row,

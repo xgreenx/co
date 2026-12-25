@@ -7,7 +7,7 @@ use co_store::Row;
 use crate::free::FreeRow;
 
 /// The points by which a sum may stay under the aim and still reach it.
-const ABOUT: u32 = 1;
+pub(crate) const ABOUT: u32 = 1;
 /// The most points of a row that nobody is asked to split.
 const SMALL: u32 = 3;
 
