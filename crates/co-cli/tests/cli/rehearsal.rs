@@ -6,11 +6,11 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use co_cli::cmd::daemon::Daemon;
 use co_cli::unwound::Unwound;
+use co_core::daemon::Restart;
 use co_core::{Build, Home};
 use co_fixtures::store::GitStore;
 use co_github::GitHub as _;
@@ -120,7 +120,7 @@ fn a_rehearsal_asks_no_gh_and_fetches_from_nowhere() {
     let daemon = lab.rehearsing(lab.copy.root(), lab.home.path()).expect("a rehearsal");
     let repo = "acme/app".parse().expect("a repository");
     let read = daemon.github().pull_request(Some("1"), Some(&repo), lab.home.path());
-    let read = read.err().expect("no gh").to_string();
+    let read = read.expect_err("no gh").to_string();
     let mirrors = daemon.mirrors("mirrors");
     let mirror = mirrors.of(&repo);
     let fetched = mirror.fetch(&BTreeSet::from(["main".to_owned()]), &BTreeSet::new());
@@ -129,7 +129,7 @@ fn a_rehearsal_asks_no_gh_and_fetches_from_nowhere() {
         read.contains("/dev/null/gh ") && read.contains("did not start"),
         "{read}"
     );
-    let fetched = fetched.err().expect("no repository").to_string();
+    let fetched = fetched.expect_err("no repository").to_string();
     assert!(fetched.contains("/dev/null/acme/app.git"), "{fetched}");
 }
 
@@ -160,6 +160,10 @@ fn the_duties_run_over_the_copy_and_start_no_gh() {
     let path = env::var_os("PATH").expect("a PATH");
     let path = env::join_paths([programs].into_iter().chain(env::split_paths(&path))).expect("a longer PATH");
 
+    let record = daemon.folder().with_file_name("watch-told").join("runs.json");
+    let records = record.parent().expect("the records' folder");
+    fs::create_dir_all(records).expect("the records' folder");
+    let mut kept = Restart::of(records, DEADLINE).expect("a watch on it");
     let mut serving = Command::new(env::current_exe().expect("this program"))
         .args(["--exact", RUNS, "--nocapture"])
         .env("PATH", path)
@@ -168,12 +172,7 @@ fn the_duties_run_over_the_copy_and_start_no_gh() {
         .env(TASKS, lab.copy.root())
         .spawn()
         .expect("a daemon");
-    let record = daemon.folder().with_file_name("watch-told").join("runs.json");
-    // Nothing announces that a duty kept its record.
-    let until = Instant::now() + DEADLINE;
-    while !record.exists() && Instant::now() < until {
-        thread::sleep(Duration::from_millis(20));
-    }
+    while !record.exists() && kept.wait() {}
     let ran = record.exists();
     serving.kill().expect("the daemon stops");
     serving.wait().expect("its end");
