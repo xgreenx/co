@@ -534,7 +534,8 @@ impl Way<'_> {
             // Nothing tells that a fault stays away: the time has to pass.
             let left = (began + log.after).duration_since(Timestamp::now());
             if left.is_positive() {
-                out.print(format_args!("serves; its log is read in {left:#}\n"))?;
+                let shown = SignedDuration::from_secs(left.as_secs());
+                out.print(format_args!("serves; its log is read in {shown:#}\n"))?;
                 SystemClock.sleep(left.unsigned_abs());
             }
             let mut named: Named = self.kept(version, FAULTS).at(Stage::Look)?.unwrap_or_default();

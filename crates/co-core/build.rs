@@ -1,4 +1,5 @@
-//! Names the folder cargo puts this build into, where alone a program without a settings file serves the sample.
+//! Names the folder cargo puts this build into: a program without a settings file serves the sample there, and where a
+//! note beside its copy names that folder.
 
 use std::env;
 use std::ffi::OsStr;

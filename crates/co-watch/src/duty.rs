@@ -10,6 +10,7 @@ use std::iter;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -415,11 +416,14 @@ impl Duties {
 pub struct Running {
     bells: Vec<Sender<Input>>,
     threads: Vec<JoinHandle<()>>,
+    /// Whether they were told to stop: what told them of news ends with them, and that is no fault.
+    stopped: Arc<AtomicBool>,
 }
 
 impl Running {
     /// Tells each duty's thread to stop at its next wait.
     fn ring(&self) {
+        self.stopped.store(true, Ordering::Release);
         for bell in &self.bells {
             if bell.send(STOP).is_err() {
                 tracing::debug!("duties: a duty's thread had ended");
@@ -445,7 +449,7 @@ impl Running {
             }
         }
         match duty.news() {
-            Ok(Some(news)) => Self::hear(news, bell.clone(), D::NAME)?,
+            Ok(Some(news)) => self.hear(news, bell.clone(), D::NAME)?,
             Ok(None) => {}
             Err(error) => tracing::warn!(duty = D::NAME, %error, "duties: no news there brings a pass"),
         }
@@ -466,12 +470,16 @@ impl Running {
         Ok(())
     }
 
-    /// Rings `bell` at each of `news`, on a thread of its own, which ends at the first news after the duty stopped.
-    fn hear(mut news: Box<dyn News>, bell: Sender<Input>, duty: &'static str) -> io::Result<()> {
+    /// Rings `bell` at each of `news`, on a thread of its own, which ends at the first news after the duty stopped, or
+    /// with the news: a warning unless the duties were told to stop.
+    fn hear(&self, mut news: Box<dyn News>, bell: Sender<Input>, duty: &'static str) -> io::Result<()> {
+        let stopped = Arc::clone(&self.stopped);
         let hearing = move || {
             loop {
                 if let Err(error) = news.wait() {
-                    tracing::warn!(duty, %error, "duties: its news is heard no more");
+                    if !stopped.load(Ordering::Acquire) {
+                        tracing::warn!(duty, %error, "duties: its news is heard no more");
+                    }
                     break;
                 }
                 if bell.send(Input::News).is_err() {
