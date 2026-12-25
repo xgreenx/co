@@ -195,6 +195,9 @@ enum Row {
         by: String,
         at: At,
     },
+    /// A kind this version does not know.
+    #[serde(other)]
+    Other,
 }
 
 /// Why a draft or a decision's source does not check against the store.
@@ -330,6 +333,12 @@ impl FromStr for Ledger {
                 }
                 Row::Ended { id, why, .. } => {
                     ended.insert(id, why);
+                }
+                Row::Other => {
+                    tracing::warn!(
+                        row = lines,
+                        "co_ledger::decisions: a row of a kind this version does not know"
+                    );
                 }
             }
         }

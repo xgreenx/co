@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use co_core::company::OWNER_LOGIN;
 use co_core::details::{Details, His};
-use co_core::{MergesWithoutOwner, PrState, PullRequestRef};
+use co_core::{MergesWithoutOwner, PrRow, PrState, PullRequestRef};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL, commit_id};
 use co_github::{Act, IssueText, Login, MergeMethod, MergeStatus, ReviewDecision, RollupState, Settlement, Title};
@@ -253,17 +253,26 @@ fn a_merge_after_another_is_offered_once_that_one_is_merged() -> Outcome {
     Ok(())
 }
 
-/// Break: leave the stop out.
+/// Breaks: leave the stop out; or let it hold a row that it leaves out.
 #[test]
-fn no_merge_is_offered_while_the_owner_stops_all_work() -> Outcome {
-    let desk = Desk::asking()?;
-    desk.staff(Change::Held {
-        at: "2026-12-17T10:00:00+00:00".parse()?,
-        entry: "P-1".to_owned(),
-        words: "stop".to_owned(),
-        except: Default::default(),
-    })?;
-    assert_eq!(desk.whose(&titled(github())?, &line()?)?, Whose::Untold);
+fn no_merge_is_offered_while_the_owner_stops_the_work_on_its_row() -> Outcome {
+    for (except, held) in [(None, true), (Some("Docs"), true), (Some("Fee"), false)] {
+        let desk = Desk::asking()?;
+        let fee = PrRow {
+            url: URL.parse()?,
+            row: "Fee".to_owned(),
+            beside: Vec::new(),
+        };
+        desk.write_as("developer", fee)?;
+        desk.staff(Change::Held {
+            at: "2026-12-17T10:00:00+00:00".parse()?,
+            entry: "P-1".to_owned(),
+            words: "stop".to_owned(),
+            except: except.iter().map(|row| format!("{}/{row}", desk.id())).collect(),
+        })?;
+        let whose = desk.whose(&titled(github())?, &line()?)?;
+        assert_eq!(whose == Whose::Untold, held, "{except:?}: {whose:?}");
+    }
     Ok(())
 }
 

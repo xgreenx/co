@@ -869,6 +869,33 @@ fn a_corrected_time_is_read_over_the_row_that_stays_as_written() -> Outcome {
     Ok(())
 }
 
+/// Breaks: refuse a row of a later version's kind, and no decision reads; or pass over what a decision asks to be built.
+#[test]
+fn a_later_versions_rows_leave_the_decisions_readable() -> Outcome {
+    let log = [
+        r#"{"v": 1, "kind": "added", "id": "P-0001", "at": "2026-12-17T10:00:00+00:00", "said": "2026-11-27", "words": "v", "settles": "t", "task": "", "source": "chat:2", "supersedes": "", "wanted": "unsaid"}"#,
+        r#"{"v": 1, "kind": "weighed", "id": "P-0001", "weight": {"grams": 3}, "at": "2026-12-17T11:00:00+00:00"}"#,
+    ]
+    .join("\n");
+    let wanted = |log: &str| -> Result<Option<Wanted>, Box<dyn Error>> {
+        let ledger: Ledger = log.parse()?;
+        let decision = ledger.recorded("P-0001".parse()?).ok_or("no such decision")?;
+        Ok(decision.wanted.clone())
+    };
+    assert_eq!(wanted(&log)?, Some(Wanted::Unsaid));
+
+    let said = r#"{"v": 1, "kind": "wanted", "id": "P-0001", "wanted": {"features": ["T-0002/Files"]}, "by": "ada", "at": "2026-12-17T12:00:00+00:00"}"#;
+    let files = "T-0002/Files".into();
+    assert_eq!(wanted(&format!("{log}\n{said}"))?, Some(Wanted::Features(vec![files])));
+
+    let torn = said.replace("\"by\": \"ada\", ", "");
+    assert!(
+        wanted(&format!("{log}\n{torn}")).is_err(),
+        "a known kind without its fields"
+    );
+    Ok(())
+}
+
 /// A correction names a decision the ledger records and a time other than its own, and a refused one writes no line;
 /// a correction of a decision the log never added reads as nothing, as a reminder's move does. Breaks: write a
 /// correction of any id, and the log holds a row no read applies; write one of the same time, and the log grows by a

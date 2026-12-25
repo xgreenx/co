@@ -314,11 +314,32 @@ fn a_developer_s_ask_is_refused() {
     assert_eq!(
         refused,
         Err(format!(
-            "the word of {OWNER}'s hold belongs to the {}",
-            called("manager")
+            "the word of {OWNER}'s hold belongs to the {} or a {}",
+            called("manager"),
+            called("team-lead")
         ))
     );
     assert_eq!(desk.notices(), []);
+}
+
+/// A team lead's ask tells the members of the hold it wrote, but for the lead. Break: leave the word to the manager
+/// alone, and the lead's hold reaches nobody.
+#[test]
+fn a_team_lead_s_ask_tells_the_members() {
+    let desk = Desk::new();
+    desk.roster(&[&HIRED, &HOLD]);
+    let told = desk.ask(
+        LEAD,
+        Running {
+            live: &[MANAGER, LEAD, DEV],
+            waking: &[],
+        },
+    );
+    let told = told
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("no notice posted"));
+    let to: Vec<&str> = told.sent.to.iter().map(|r| r.session.as_str()).collect();
+    assert_eq!(to, [DEV, MANAGER]);
 }
 
 /// A lift posts LIFTED to the live members and to each one told of the hold, whose session may have ended since: one
