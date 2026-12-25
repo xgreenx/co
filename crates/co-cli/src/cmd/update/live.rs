@@ -103,8 +103,7 @@ impl Requests for CompanyRequests<'_> {
 impl CompanyRequests<'_> {
     fn ran(&self, command: Command<'_>) -> Result<Done, Refusal> {
         let command = command.cwd(self.main).env(self.env.clone());
-        let done = System::default().run(&command).and_then(Done::checked);
-        done.map_err(|e| Refusal::new(e.to_string()))
+        Ok(System::default().run(&command).and_then(Done::checked)?)
     }
 }
 
@@ -200,7 +199,7 @@ impl Live<'_> {
                     let named = named.clone();
                     return Ok(Some(Next { named, newest, brings }));
                 }
-                Err(e @ PinError::Unread { .. }) => return Err(Refusal::new(e.to_string())),
+                Err(e @ PinError::Unread { .. }) => return Err(e.into()),
                 Err(e) => out.print(format_args!("passed over: {e}\n"))?,
             }
             brings.remove(0);

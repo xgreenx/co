@@ -7,7 +7,7 @@ use std::fmt;
 use std::iter;
 
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{Env, Repo, Sha};
+use co_core::{Env, Refuses, Repo, Sha};
 use co_github::{ActionsRun, Gate, GitHub, GitHubError, NO_MACHINE, RunEvent, Tested};
 use serde::Deserialize;
 use toml::de::Error as TomlError;
@@ -63,6 +63,8 @@ pub(crate) enum PinError {
     #[error("{0} has no run of {checks} on main that ended in success, the newest: {1}", checks = LINUX.path)]
     Unchecked(Source, String),
 }
+
+impl Refuses for PinError {}
 
 /// A workflow whose run checks a commit.
 struct Checks {
