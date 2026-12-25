@@ -15,7 +15,7 @@ use jiff::civil::date;
 use crate::fixture::{Company, Counts, Line, Log, MODEL, Mail, carried, listed, seat};
 
 /// Two developers on one task, and the message log: local_a sent a message, local_l sent one to both and both read it,
-/// local_b sent one, and one more went to each of them, which read it.
+/// local_b sent one, and one more went to each of them, which read it, local_a twice.
 fn company() -> (Company, Ask) {
     let company = Company::new();
     Log(company.places().messages.join("0001.jsonl")).write(&[
@@ -25,6 +25,7 @@ fn company() -> (Company, Ask) {
         Mail::read("M-0101", "local_b"),
         Mail::sent("M-0102", "local_b", &["local_l"], ""),
         Mail::sent("M-0103", "local_l", &["local_a"], ""),
+        Mail::read("M-0103", "local_a"),
         Mail::read("M-0103", "local_a"),
         Mail::sent("M-0104", "local_l", &["local_b"], ""),
         Mail::read("M-0104", "local_b"),
@@ -68,7 +69,14 @@ fn a_member_whose_transcript_sent_a_logged_message_keeps_its_spend() {
     other.extend(Line::send("s3", "bin/co msg read M-0101", "", "2026-11-01T11:03:00Z"));
     company.transcript("cx").write(&other);
 
-    assert_eq!(company.answer(&ask).member_input("T-0001", "local_a"), 1);
+    let document = company.answer(&ask);
+    assert_eq!(
+        (
+            document.member_input("T-0001", "local_a"),
+            document.member_input("T-0001", "local_b")
+        ),
+        (1, 0)
+    );
 }
 
 /// A message a hook carried ties the transcript to the member that read it; one its text quotes does not. Break: take
