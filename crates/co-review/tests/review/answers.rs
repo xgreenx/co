@@ -1167,6 +1167,30 @@ fn a_lot_asks_half_of_the_requests_one_question_in_place_of_the_sets() -> Outcom
     Ok(())
 }
 
+/// Breaks: leave out of one half a set that both are asked, or ask one of them the other sets too.
+#[test]
+fn a_set_for_both_halves_is_asked_beside_the_lot_s_question() -> Outcome {
+    let expected = [
+        &[
+            "1. the change (stored-shape: src/net.rs:1): old-reader, old-rows",
+            "2. the change: simpler",
+        ][..],
+        &["1. the change: simpler", "2. the change: once-more"],
+    ];
+    for (branch, expected) in BRANCHES.into_iter().zip(expected) {
+        let mut case = Case::by_lot(1)?;
+        let lot = "by_lot = { text = \"Look once more.\", each = 1 }\n[[set]]";
+        let both = SETS
+            .replacen("[[set]]", lot, 1)
+            .replace("any = true", "any = true\nboth_halves = true");
+        case.set("questions.toml", &both)?;
+        case.push(HEAD, &["#[derive(Serialize)]", "struct Row;"]);
+        case.branch(URL, branch);
+        assert_eq!(places(&case.link("developer", None)?), expected, "{branch}");
+    }
+    Ok(())
+}
+
 /// Breaks: count the author's own verdict as a review; count changes after the 24 hours; count a request that was asked
 /// after its review, or one that nothing fits; tell of changes before both halves are full.
 #[test]
