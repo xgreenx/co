@@ -1,5 +1,6 @@
 //! `answers.jsonl` in a task's folder: what the author of a pull request was asked at each head, what it answered, and
-//! how a reviewer judged each answer; and what each reviewer was asked for its role, with its answers. [`AnswerLog`] tells from it what is open at a head.
+//! how a reviewer judged each answer; and what each reviewer was asked for its role, with its answers. [`AnswerLog`]
+//! tells from it what is open at a head.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
