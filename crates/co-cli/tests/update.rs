@@ -23,7 +23,7 @@ use clap::{CommandFactory, Parser};
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::daemon::managers::Managers;
 use co_cli::cmd::settings::Setting;
-use co_cli::cmd::update::faults::Faults;
+use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Requests};
 use co_cli::cmd::update::trial::Tries;
 use co_cli::cmd::update::version::{VersionArgs, Way};
@@ -3955,14 +3955,16 @@ fn the_way_back_undoes_the_request_that_moved_the_pin() {
 
 /// A new fault stops each look until somebody says why it is no reason to go back. Breaks: pass over a fault that the time
 /// before has not; stop on one that every start brings, or that came before; read no log for a version that serves
-/// already; forget the reason, or take one before a look named a fault.
+/// already; forget the reason, or take one before a look named a fault; say
+/// nothing of a known one that comes far more often.
 #[test]
 fn a_new_fault_in_the_log_stops_each_look_until_it_is_seen() {
-    for (starts, earlier, stops) in [
-        ("[]", None, true),
-        ("[]", Some("2h"), true),
-        ("[]", Some("30m"), false),
-        ("[\"broken pipe\"]", None, false),
+    for (starts, earlier, times, stops) in [
+        ("[]", None, 1, true),
+        ("[]", Some("2h"), 1, true),
+        ("[]", Some("30m"), 1, false),
+        ("[]", Some("30m"), 4, false),
+        ("[\"broken pipe\"]", None, 1, false),
     ] {
         let mut versions = Versions::open(&format!(
             "passed = [[\"/bin/sh\", \"-c\", \"echo told >&2; exit 1\"]]\n\
@@ -3977,7 +3979,7 @@ fn a_new_fault_in_the_log_stops_each_look_until_it_is_seen() {
         let link = fs::symlink_metadata(versions.checkout.bin.join("co-current")).expect("the link");
         let installed = Timestamp::try_from(link.modified().expect("its time")).expect("a time");
         let earlier = earlier.map(|ago: &str| installed - ago.parse::<SignedDuration>().expect("a time"));
-        let lines = earlier.into_iter().chain([installed]).zip(17..);
+        let lines = earlier.into_iter().chain(vec![installed; times]).zip(17..);
         let lines: String = lines
             .map(|(at, id)| format!("{at} ERROR a broken pipe {id}\n"))
             .collect();
@@ -3993,6 +3995,8 @@ fn a_new_fault_in_the_log_stops_each_look_until_it_is_seen() {
         assert_eq!(looked.is_err(), stops, "{said}");
         assert_eq!(said.contains("co version back"), stops, "{said}");
         assert_eq!(said.contains("told"), !stops, "{said}");
+        let grown = "known, but 4 times, where as long a time before had 1 at most: ERROR a broken pipe #";
+        assert_eq!(said.contains(grown), times == 4, "{said}");
         if stops {
             assert!(said.contains("1 times: ERROR a broken pipe #"), "{said}");
             let seen = versions.go_on("0.3.0", Some("a caller went away")).expect("live");
@@ -4045,6 +4049,49 @@ fn a_warning_is_new_by_its_words_and_an_error_by_its_whole_line() {
     ]);
 
     assert_eq!(since.new_since(&before), [("ERROR co: no page error=no key", 1)]);
+}
+
+/// Breaks: tell of a new cause at its second time; take a field after the cause for a part of it; tell of a fault that
+/// comes three times as often; hold its count against the whole time before, not against the busiest stretch.
+#[test]
+fn a_known_fault_is_told_for_a_new_cause_and_when_it_comes_far_more_often() {
+    let at =
+        |minute: i64| "2026-12-25T18:00:00Z".parse::<Timestamp>().expect("a time") + SignedDuration::from_mins(minute);
+    let faults = |lines: &[(i64, &str)]| {
+        let log: String = lines
+            .iter()
+            .map(|(minute, line)| format!("{}  WARN co: {line}\n", at(*minute)))
+            .collect();
+        Faults::between(&log, at(0), at(60))
+    };
+    let stretch = SignedDuration::from_mins(10);
+    let before = faults(&[
+        (0, "unread error=no net repo=a"),
+        (5, "late"),
+        (9, "late"),
+        (15, "late"),
+        (40, "late"),
+    ]);
+    let known = (20, "unread error=no net repo=b");
+    let new = (20, "unread error=no key repo=b");
+
+    for quiet in [vec![known, new, new], vec![(20, "late"); 6]] {
+        assert_eq!(faults(&quiet).grown_since(&before, stretch), [], "{quiet:?}");
+    }
+    let line = "WARN co: unread error=no key repo=b";
+    assert_eq!(
+        faults(&[known, new, new, new]).grown_since(&before, stretch),
+        [Grown::Caused { line, count: 3 }]
+    );
+    let line = "WARN co: late";
+    assert_eq!(
+        faults(&[(20, "late"); 7]).grown_since(&before, stretch),
+        [Grown::Oftener {
+            line,
+            count: 7,
+            most: 2
+        }]
+    );
 }
 
 #[test]
