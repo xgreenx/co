@@ -19,9 +19,10 @@ use crate::task::{Task, TaskFile, Tasks as _};
 /// How many ended rows stand there with what was said at their end.
 const ENDED_SHOWN: usize = 5;
 
-/// A task's step and title, its members by role, how many of its PRs are open and whose move each of those waits on, its
-/// open blockers and how much work its subtasks are. Then the open ones, the rows of the plan `co plan` last wrote, as
-/// `co order` orders them, each with its owner and its points, the last ended ones with what was said at their end, and the features of its `spec.md` that no row builds.
+/// A task's step and title, its members by role, how many of its PRs are open and whose move each of those waits on,
+/// its open blockers and how much work its subtasks are. Then the open ones, the rows of the plan `co plan` last wrote,
+/// as `co order` orders them, each with its owner and its points, the last ended ones with what was said at their end,
+/// and the features of its `spec.md` that no row builds.
 pub struct Page(String);
 
 /// How much work a task's subtasks are: its open rows and the done ones, each with the sum of their points. A dropped
