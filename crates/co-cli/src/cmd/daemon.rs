@@ -92,6 +92,7 @@ use co_watch::runwatch::Runs;
 use co_watch::safeguards::Safeguards;
 use co_watch::selfmerge::Unmerged;
 use co_watch::storelink::StoreLink;
+use co_watch::stuck::Stuck;
 use co_watch::unbegun::{Clocks, Unbegun};
 use co_watch::unnamed::{LostEntries, StoreScreens};
 use co_watch::weekly::WeeklyRuns;
@@ -917,6 +918,13 @@ impl Daemon {
             clocks: Clocks::default(),
         };
         running.start(&duties, unbegun).map_err(started)?;
+        let stuck = Stuck {
+            attendance: Present(self.standings(room, self.limits()?)),
+            staff: StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(self.store.reading())),
+            room: Arc::clone(room),
+            due: None,
+        };
+        running.start(&duties, stuck).map_err(started)?;
         let leads = LeadLast {
             staff: Arc::clone(&kept),
             sends: duties.sends.clone(),

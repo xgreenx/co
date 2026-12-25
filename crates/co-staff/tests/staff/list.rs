@@ -189,6 +189,22 @@ fn the_table_prints_a_member_a_line() -> Outcome {
     Ok(())
 }
 
+/// A member stuck at a question says so in the table, and since when. Break: print the state alone.
+#[test]
+fn the_table_says_since_when_a_question_holds_a_member_up() -> Outcome {
+    let staff = Staff::open()?;
+    let mut list = staff.standings.list()?;
+    list.staff.truncate(1);
+    list.staff[0].state = Presence::Stuck;
+    list.staff[0].since = Some("2026-12-18T10:00:00+00:00".parse()?);
+    assert_eq!(
+        list.table(&RoleNames::default()),
+        "dev-1                developer              stuck    2 unread, at a question in its window since \
+         2026-12-18T10:00:00+00:00, takes no reviews (a test)\n"
+    );
+    Ok(())
+}
+
 /// A member that had its name before a role was called so says why no message to that name arrives; a member
 /// named by a role's key and every other one says nothing. Break: leave the clash out of the line, or take a key for one.
 #[test]
