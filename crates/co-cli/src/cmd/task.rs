@@ -7,10 +7,9 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
-use co_core::{ChatTaskId, DecisionId, Home, Orbit, Refusal, TaskId, daemon};
+use co_core::{ChatTaskId, DecisionId, Home, Refusal, TaskId, daemon};
 use co_github::github::GitHub;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
-use co_messages::question::About;
 use co_messages::queue::{QueueCheck, Stop};
 use co_review::company::{Merges, NewTask, Pin};
 use co_store::board::{BoardRoute, Form};
@@ -25,6 +24,7 @@ use co_store::task::{NoCarry, Task, Tasks, Telling};
 use co_watch::kernel::Kernel;
 use co_watch::watcher::{Input, Next, Watch};
 
+use crate::cmd::order::{MoveArgs, OrderArgs};
 use crate::cmd::slack::handed::HandedFile;
 use crate::main_head::MainHead;
 use crate::{Checked, Command, Company, Context};
@@ -46,6 +46,9 @@ pub enum TaskArgs {
     Task(TaskCommand),
     /// for each review seat type, the PRs waiting on it, the oldest wait first, and how many no member holds
     Queue(QueueArgs),
+    /// the open tasks in the order their work is offered, or one task's open rows; the first line is the base that a new
+    /// order is made from
+    Order(OrderArgs),
     /// Push the task store's commits to origin's `tasks` branch as the company's App while any wait, then exit. Each
     /// write that leaves commits unpublished starts it; a second one exits at once.
     Publish,
@@ -58,7 +61,7 @@ pub enum TaskCommand {
     List(ListArgs),
     /// one task on one screen: its step, members, open PRs, blockers and open rows
     Show(ShowArgs),
-    /// place an open task, or an open row of one, on an orbit, last of those there: how soon it is wanted (manager)
+    /// put an open task first or last among the tasks, or an open row of one first or last in it (manager)
     Move(MoveArgs),
     /// let a task be told of in the chat (its manager or team lead)
     Release(TellArgs),
@@ -233,28 +236,6 @@ impl QueueArgs {
     }
 }
 
-/// `co task move`.
-#[derive(Debug, Args)]
-pub struct MoveArgs {
-    /// the task, or a row of it, such as T-0001/Menu
-    pub about: About,
-    /// now, next or later
-    pub to: Orbit,
-}
-
-impl MoveArgs {
-    /// Writes the move through `store` as the caller's, refused unless it runs as a manager.
-    fn write(&self, company: &Company<'_>, store: &Store) -> Result<(), Refusal> {
-        let mut co = company.acting(store)?;
-        let task = self.about.task.as_str();
-        match &self.about.row {
-            Some(row) => co.place_row(task, &row.to_string(), self.to)?,
-            None => co.place(task, self.to)?,
-        };
-        Ok(())
-    }
-}
-
 /// `co task release` and `co task keep-back`.
 #[derive(Debug, Args)]
 pub struct TellArgs {
@@ -320,6 +301,7 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::List(_)) => QueueCheck::Read,
             TaskArgs::Task(TaskCommand::Show(_)) => QueueCheck::Read,
             TaskArgs::Queue(_) => QueueCheck::Read,
+            TaskArgs::Order(order) => order.queue(),
             TaskArgs::Task(TaskCommand::Move(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Repos(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::KeepBack(_)) => QueueCheck::Stop(Stop::Hold),
@@ -357,6 +339,13 @@ impl Command for TaskArgs {
                     .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
+            TaskArgs::Order(order) => {
+                let printed = order.run(&ctx.company, &checked)?;
+                ctx.out
+                    .write_all(printed.as_bytes())
+                    .map_err(|e| Refusal::new(format!("co order: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
             TaskArgs::Task(TaskCommand::Repos(repos)) => {
                 let after = repos.write(&ctx.company, ctx.company.store(&checked)?)?;
                 ctx.out
@@ -383,9 +372,9 @@ impl Command for TaskArgs {
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Task(TaskCommand::Move(moved)) => {
-                moved.write(&ctx.company, ctx.company.store(&checked)?)?;
+                let said = moved.write(&ctx.company, ctx.company.store(&checked)?)?;
                 ctx.out
-                    .write_all(format!("{:<5}  {}\n", moved.to, moved.about).as_bytes())
+                    .write_all(said.as_bytes())
                     .map_err(|e| Refusal::new(format!("co task move: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }

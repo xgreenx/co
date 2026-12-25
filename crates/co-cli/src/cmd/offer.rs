@@ -48,8 +48,6 @@ pub struct Offered<'a> {
     pub task: &'a str,
     /// The row, and who takes it.
     pub freed: &'a Freed,
-    /// The orbit the row was placed on; none where nobody placed it.
-    pub orbit: Option<Orbit>,
     /// The small free rows that fit in one pull request with it.
     pub beside: &'a [Row],
     /// The `co` a take line names.
@@ -63,10 +61,9 @@ impl fmt::Display for Offered<'_> {
             let asks: Vec<String> = self.freed.asks.iter().map(ToString::to_string).collect();
             write!(f, "{RECENT_ASK} ({}): ", asks.join(", "))?;
         }
-        let orbit = self.orbit.map(|orbit| format!(", wanted {orbit}")).unwrap_or_default();
         write!(
             f,
-            "{task} row {} is free for a {}{orbit}: run `{} take {task} {}`.\n{}",
+            "{task} row {} is free for a {}: run `{} take {task} {}`.\n{}",
             row.id(),
             called(&self.freed.free_for),
             self.co.display(),
@@ -203,7 +200,6 @@ impl LiveOffers {
         let text = Offered {
             task: &one.task.id,
             freed,
-            orbit: one.task.row_place(one.row).map(|place| place.orbit),
             beside: &beside,
             co: &self.co,
         }

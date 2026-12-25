@@ -12,7 +12,7 @@ use co_store::{Label, OwnerCell, Row};
 use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError};
-use crate::last_row::Board;
+use crate::last_row::{Board, Open};
 use crate::take::{Taker, Takes as _};
 
 /// A row of an open task that a member can start.
@@ -104,15 +104,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// The rows that `co take` gives `member` now and that wait for nothing: the free ones before those that name another
     /// member; of each, those citing a decision of `asked` first, then in the order of the company's list of tasks, each
-    /// task's as [`Task::by_row_orbit`] has them.
+    /// task's as [`co_store::order::Orders::by_row`] has them.
     pub fn free_rows(&self, member: &Member, asked: &BTreeSet<DecisionId>) -> Result<FreeRows, CompanyError> {
         let limits = self.build.limits()?;
         let store = self.store.as_ref();
         let snapshot = store.snapshot()?;
         // Whose the rows are says nothing of the free ones.
-        let listing = snapshot.tasks()?;
-        let told = self.questions_of(&listing.tasks)?;
-        let board = Board::of(&[], listing, |id| snapshot.planned(id), store.now(), &told)?;
+        let open = Open::of(&snapshot)?;
+        let told = self.questions_of(open.tasks())?;
+        let board = Board::of(&[], open, |id| snapshot.planned(id), store.now(), &told)?;
         let roster = Roster::of(store)?;
         let mut rows = board.free(member, &limits, self.sharing(&roster, store.now()));
         rows.sort_by_key(|free| (free.meant_for().is_some(), !asked.iter().any(|id| free.row.cites(*id))));

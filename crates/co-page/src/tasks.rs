@@ -13,6 +13,7 @@ use co_ledger::Projects;
 use co_ledger::decisions::{Ledger, Moment};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
+use co_store::order::Orders;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::store::ReadStore;
 use co_store::task::{Place, Step, Take, Task, TaskFile, Tasks as _};
@@ -152,9 +153,10 @@ impl Serves for OpenTasks {
         // The questions have a lock of their own, so they are read before the staff is taken again.
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.questions.of(&ids)?;
+        let orders = Orders::of(&*self.store).map_err(Refusal::of)?;
         let (heads, missing, places, stand) = self.staff.read(|index, _| {
             let mut open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
-            open.sort_by(|a, b| a.by_orbit(b));
+            open.sort_by(|a, b| orders.by_task(a, b));
             let heads: Vec<Head> = open
                 .into_iter()
                 .filter_map(|task| Head::of(task, &questions, &reader))

@@ -8,8 +8,8 @@ use std::sync::Arc;
 use co_core::company::OWNER;
 use co_core::{
     Assigned, At, Body, Build, CODE_OWNER, Chatted, CompanyRoles, Config, ConfigError, DEVELOPER, DecisionId, Event,
-    GateName, Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, PullRequestRef,
-    REVIEWER, Refusal, Released, Repo, ReposAdded, ReposRemoved, RowMoved, SECURITY_AUDITOR, SessionRecords, Sha,
+    GateName, Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Pinned, PullRequestRef,
+    REVIEWER, Refusal, Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha,
     TEAM_LEAD, Taken, TaskId, Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
@@ -18,6 +18,7 @@ use co_ledger::decisions::{Ledger, Moment};
 use co_messages::button::fixed::FixedError;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions};
+use co_store::order::OrderError;
 use co_store::roster::{Directory, DirectoryError, Member, Roster, RosterError, Session};
 use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
@@ -68,6 +69,9 @@ pub enum CompanyError {
     /// The store could not be read or written.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The orders of the work do not read, or one is not written.
+    #[error(transparent)]
+    Order(#[from] OrderError),
     /// The staff's roster does not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
@@ -885,44 +889,6 @@ impl Company<'_> {
                 .into());
             }
             self.append(write, task_id, ReposAdded { repos: names }.into(), None)
-        })
-    }
-
-    /// Places an open task on an orbit, last of those there. A caller who is no manager and a closed task are refused.
-    pub fn place(&mut self, task_id: &str, to: Orbit) -> Result<Task, CompanyError> {
-        if !Directory::load(self.store.as_ref())?.manages(&self.session) {
-            return Err(Refusal::new(format!("the {} places the tasks", called(MANAGER))).into());
-        }
-        let store = self.store;
-        store.write(|write| {
-            if !write.load(task_id)?.open() {
-                return Err(Refusal::new(format!("{task_id} is closed; only an open task has an orbit")).into());
-            }
-            self.append(write, task_id, Moved { to, word: None }.into(), None)
-        })
-    }
-
-    /// Places an open row of a task's plan on an orbit, last of those there. A caller who is no manager and a row that the
-    /// plan has not open are refused.
-    pub fn place_row(&mut self, task_id: &str, row: &str, to: Orbit) -> Result<Task, CompanyError> {
-        if !Directory::load(self.store.as_ref())?.manages(&self.session) {
-            return Err(Refusal::new(format!("the {} places the rows", called(MANAGER))).into());
-        }
-        let store = self.store;
-        store.write(|write| {
-            if !write.load(task_id)?.open() {
-                return Err(Refusal::new(format!("{task_id} is closed; only an open task has an orbit")).into());
-            }
-            let plan = Plan::from(write.text(task_id, TaskFile::Plan)?.as_str());
-            let Some(row) = plan.unfinished_row(row) else {
-                return Err(Refusal::new(format!("{task_id} has no open row {row}")).into());
-            };
-            let moved = RowMoved {
-                row: row.id().to_owned(),
-                to: Some(to),
-                word: None,
-            };
-            self.append(write, task_id, moved.into(), None)
         })
     }
 

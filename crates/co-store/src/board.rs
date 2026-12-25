@@ -15,6 +15,7 @@ use co_github::github::{ByPr, GitHub};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use crate::order::{OrderError, Orders};
 use crate::raised::{RaisedId, Stands, TaskQuestions, TellsQuestions};
 use crate::roster::{Roster, RosterError, Seating};
 use crate::store::{ReadStore, StoreError};
@@ -260,6 +261,9 @@ pub enum BoardError {
     /// The staff log reads as no roster.
     #[error(transparent)]
     Roster(#[from] RosterError),
+    /// The orders of the work do not read.
+    #[error(transparent)]
+    Order(#[from] OrderError),
     /// The store's git did not say what is unpublished.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -273,7 +277,8 @@ pub enum BoardError {
 
 impl Refuses for BoardError {}
 
-/// The store's tasks in the order `co task list` prints them: the open ones by orbit, then the closed ones by id.
+/// The store's tasks in the order `co task list` prints them: the open ones as [`Orders::by_task`] has them, then the
+/// closed ones by id.
 struct Lineup {
     /// Each task that loads.
     tasks: Vec<Arc<Task>>,
@@ -285,7 +290,8 @@ impl Lineup {
     /// The tasks of `store`, read without its lock.
     fn of(store: &ReadStore) -> Result<Lineup, BoardError> {
         let mut listing = store.tasks()?;
-        listing.tasks.sort_by(|a, b| a.by_orbit(b));
+        let orders = Orders::of(store)?;
+        listing.tasks.sort_by(|a, b| orders.by_task(a, b));
         Ok(Lineup {
             tasks: listing.tasks,
             broken: listing.broken,

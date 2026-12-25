@@ -6,6 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::{Body, Event, LastRows, StaffLimits, TaskId};
+use co_store::order::Orders;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, StoreError};
@@ -146,10 +147,32 @@ impl Share<'_> {
     }
 }
 
+/// Every task of one read, with the orders written over them.
+pub(crate) struct Open {
+    listing: Listing,
+    orders: Orders,
+}
+
+impl Open {
+    /// Those `tasks` has, a write included.
+    pub(crate) fn of(tasks: &impl Tasks) -> Result<Open, CompanyError> {
+        Ok(Open {
+            listing: tasks.tasks()?,
+            orders: Orders::of(tasks)?,
+        })
+    }
+
+    /// The tasks.
+    pub(crate) fn tasks(&self) -> &[Arc<Task>] {
+        &self.listing.tasks
+    }
+}
+
 /// The open tasks as one read has them, in the order of the company's list.
 pub(crate) struct Board<'r> {
     tasks: Vec<OpenTask<'r>>,
     waits: Waits,
+    orders: Orders,
 }
 
 impl<'r> Board<'r> {
@@ -157,12 +180,12 @@ impl<'r> Board<'r> {
     /// `now`, with the questions as `told` tells them.
     pub(crate) fn of(
         members: &'r [Member],
-        mut listing: Listing,
+        Open { mut listing, orders }: Open,
         text: impl Fn(&str) -> Result<String, StoreError>,
         now: Timestamp,
         told: &TaskQuestions,
     ) -> Result<Board<'r>, StoreError> {
-        listing.tasks.sort_by(|one, other| one.by_orbit(other));
+        listing.tasks.sort_by(|one, other| orders.by_task(one, other));
         let waits = Waits::of(&listing.tasks, text, now, told)?;
         let open = listing.tasks.into_iter().filter(|task| task.open());
         let sole = |row: &Row| {
@@ -178,10 +201,11 @@ impl<'r> Board<'r> {
         Ok(Board {
             tasks: open.map(read).collect(),
             waits,
+            orders,
         })
     }
 
-    /// The rows of [`FreeRow::among`] that wait for nothing, those of each task as [`Task::by_row_orbit`] has them.
+    /// The rows of [`FreeRow::among`] that wait for nothing, those of each task as [`Orders::by_row`] has them.
     pub(crate) fn free(&self, member: &Member, limits: &StaffLimits, staff: Option<&Roster>) -> Vec<FreeRow> {
         let of = |open: &OpenTask<'_>| {
             let rows = FreeRow::among(member, &open.rows, &open.task, limits, staff);
@@ -192,7 +216,7 @@ impl<'r> Board<'r> {
                     row: row.clone(),
                 });
             let mut free: Vec<FreeRow> = free.collect();
-            free.sort_by(|one, other| open.task.by_row_orbit(&one.row, &other.row));
+            free.sort_by(|one, other| self.orders.by_row(&open.task, &one.row, &other.row));
             free
         };
         self.tasks.iter().flat_map(of).collect()
@@ -207,12 +231,12 @@ impl<'r> Board<'r> {
 
     /// The rows of its own that `member` can work on now, none of a paused task. Where some of its open pull requests
     /// name no row, those of a task with more ready rows than such requests are all here: nothing tells which of them
-    /// the requests are for. Those of each task go as [`Task::by_row_orbit`] has them.
+    /// the requests are for. Those of each task go as [`Orders::by_row`] has them.
     pub(crate) fn to_start(&self, member: &Member) -> Vec<FreeRow> {
         let of = |open: &OpenTask<'_>| {
             let share = open.share(member, self);
             let mut ready = if share.to_start() > 0 { share.ready } else { Vec::new() };
-            ready.sort_by(|one, other| open.task.by_row_orbit(one, other));
+            ready.sort_by(|one, other| self.orders.by_row(&open.task, one, other));
             let rows = ready.into_iter().map(|row| FreeRow {
                 task: open.task.id.clone(),
                 row: row.clone(),
@@ -256,10 +280,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// for it, so it reads the store's index and files and starts no git: a take checks what is committed.
     pub(crate) fn board<'r>(&self, roster: &'r Roster, now: Timestamp) -> Result<Board<'r>, CompanyError> {
         let store = self.store.as_ref();
-        let listing = store.tasks()?;
-        let told = self.questions_of(&listing.tasks)?;
+        let open = Open::of(store)?;
+        let told = self.questions_of(open.tasks())?;
         let plan = |id: &str| store.text(id, TaskFile::Plan);
-        Ok(Board::of(roster.members(), listing, plan, now, &told)?)
+        Ok(Board::of(roster.members(), open, plan, now, &told)?)
     }
 
     /// The sessions of `roster` that a freed row is not offered to: each with a row to work on now, counted as
@@ -296,7 +320,7 @@ impl Company<'_> {
         store.write(|write| {
             let board = Board::of(
                 roster.members(),
-                write.tasks()?,
+                Open::of(write)?,
                 |id| write.text(id, TaskFile::Plan),
                 write.now(),
                 &told,

@@ -14,7 +14,7 @@ const MOST: u8 = 5;
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The rows that `member` can take now beside the offered `first`: small ones of the same task and the same one
     /// repository that ask for no reviewer beyond the usual, with `first` at most [`MOST`] points and as many rows. Those
-    /// that share a file with it come first, then the order of `co_store::task::Task::by_row_orbit`.
+    /// that share a file with it come first, then the order of `co_store::order::Orders::by_row`.
     pub fn small_rows_with(&self, member: &Member, first: &FreeRow) -> Result<Vec<Row>, CompanyError> {
         let Some(mut left) = first.row.points.and_then(|points| MOST.checked_sub(points.into())) else {
             return Ok(Vec::new());
