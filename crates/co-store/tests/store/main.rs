@@ -6,6 +6,7 @@
 mod beside;
 mod board;
 mod by_id;
+mod clock;
 mod copy;
 mod directory;
 mod guard;
