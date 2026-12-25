@@ -21,9 +21,22 @@ impl Stopped {
     /// The stop as it stands for the runs of `owner`. None while no hold stands, and while one stops every turn: the
     /// queue waits that one out.
     pub(crate) fn of(store: &ReadStore, owner: &str) -> Result<Option<Stopped>, Refusal> {
-        let Some(hold) = Roster::of(store)?.hold.filter(|hold| !hold.of_every_turn()) else {
-            return Ok(None);
-        };
+        match Roster::of(store)?.hold {
+            Some(hold) if !hold.of_every_turn() => Stopped::with(store, owner, hold).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// The stop as it stands for the work of `owner`, a stop of every turn too; none while no hold stands.
+    pub(crate) fn standing(store: &ReadStore, owner: &str) -> Result<Option<Stopped>, Refusal> {
+        Roster::of(store)?
+            .hold
+            .map(|hold| Stopped::with(store, owner, hold))
+            .transpose()
+    }
+
+    /// `hold` for `owner`, with the open rows it owns.
+    fn with(store: &ReadStore, owner: &str, hold: Hold) -> Result<Stopped, Refusal> {
         let mut owned = Vec::new();
         for task in store.tasks()?.tasks.into_iter().filter(|task| task.open()) {
             let plan = store.text(&task.id, TaskFile::Plan)?;
@@ -33,7 +46,7 @@ impl Stopped {
                     .map(|row| (task.id.clone(), row.id().to_owned())),
             );
         }
-        Ok(Some(Stopped { hold, owned }))
+        Ok(Stopped { hold, owned })
     }
 
     /// Why the stop holds a run of `task` for `row`, with the command that adds it for a row that goes on; none where
@@ -85,6 +98,17 @@ impl Stopped {
     /// Whether it holds a pull request of `task` linked for `rows` ([`Hold::holds_request`]).
     pub(crate) fn holds_request(&self, task: &str, rows: &[String]) -> bool {
         self.hold.holds_request(task, rows)
+    }
+
+    /// The rows of `task` that go on: the member's own first, then the task's others.
+    pub(crate) fn going<'s>(&'s self, task: &'s str) -> impl Iterator<Item = &'s str> {
+        let own = self
+            .owned
+            .iter()
+            .filter(move |(of, _)| of == task)
+            .map(|(_, row)| row.as_str());
+        let own = own.filter(move |row| !self.hold.holds(task, row));
+        own.chain(self.hold.going(task))
     }
 
     /// The member's open row, where it owns one alone, as its task and its id.

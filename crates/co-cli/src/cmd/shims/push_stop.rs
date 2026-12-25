@@ -12,8 +12,8 @@ use co_core::{GitDir, PullRequestRef, Refusal, Repo};
 use co_github::{GitHub as _, GitReads as _};
 use co_store::task::Tasks as _;
 
-use crate::Company;
 use crate::cmd::run::stopped::Stopped;
+use crate::{Company, NO};
 
 /// git's own options that take the next word as their value.
 const VALUED_OWN: [&str; 7] = [
@@ -138,7 +138,7 @@ impl Words {
 }
 
 impl PushStopArgs {
-    /// Refused where the stop holds the push; any other answer lets git run it.
+    /// Ends with [`NO`] where the stop holds the push; any other end lets git run it.
     pub(crate) fn run(self, company: &Company<'_>) -> Result<ExitCode, Refusal> {
         let cwd = std::env::current_dir().map_err(|error| Refusal::new(format!("this process's folder: {error}")))?;
         let push = match Words::of(&self.words, &cwd) {
@@ -148,9 +148,15 @@ impl PushStopArgs {
         };
         match PushStopArgs::held(company, &push) {
             Ok(None) => Ok(ExitCode::SUCCESS),
-            Ok(Some(Held::Refused(why))) => Err(Refusal::new(format!(
-                "nothing was sent: {why}. Your commits stay in the clone: `git push` again once the stop is lifted."
-            ))),
+            Ok(Some(Held::Refused(why))) => {
+                // Standard error may be closed; the answer is the exit code.
+                writeln!(
+                    io::stderr(),
+                    "co: nothing was sent: {why}. Your commits stay in the clone: `git push` again once the stop is lifted."
+                )
+                .ok();
+                Ok(ExitCode::from(NO))
+            }
             Ok(Some(Held::Unplaced(why))) => Ok(PushStopArgs::told(&why)),
             Err(error) => {
                 tracing::warn!(%error, "co push-stop: the stop is not asked, so the push goes");
@@ -169,7 +175,7 @@ impl PushStopArgs {
     /// How the stop stands to `push`: none where it goes on.
     fn held(company: &Company<'_>, push: &Push) -> Result<Option<Held>, Refusal> {
         let store = company.reader()?;
-        let Some(stopped) = Stopped::of(store, &company.caller(store)?)? else {
+        let Some(stopped) = Stopped::standing(store, &company.caller(store)?)? else {
             return Ok(None);
         };
         let repo = match push.remote.as_deref() {
@@ -184,13 +190,15 @@ impl PushStopArgs {
         };
         let github = company.github()?;
         let tasks = store.tasks()?.tasks;
+        let mut unplaced = None;
         for branch in &push.branches {
             let branch = match branch {
                 Some(branch) => branch.clone(),
                 None => company.git()?.current_branch(&push.folder)?,
             };
             if branch.is_empty() {
-                return Ok(Some(Held::Unplaced("the folder is on no branch".to_owned())));
+                unplaced = Some(Held::Unplaced("the folder is on no branch".to_owned()));
+                continue;
             }
             let linked = github.open_pr(&repo, &branch)?.and_then(|pr| {
                 let task = tasks.iter().find(|task| task.open() && task.prs.contains_key(&pr))?;
@@ -212,11 +220,13 @@ impl PushStopArgs {
                     None => Some(Held::Unplaced(format!("no open pull request of a task has {branch}"))),
                 },
             };
-            if refused.is_some() {
-                return Ok(refused);
+            match refused {
+                Some(Held::Refused(why)) => return Ok(Some(Held::Refused(why))),
+                Some(told) => unplaced = unplaced.or(Some(told)),
+                None => {}
             }
         }
-        Ok(None)
+        Ok(unplaced)
     }
 }
 
@@ -231,12 +241,16 @@ enum Held {
 impl Held {
     /// Refused for `pr`, the pull request of `task` for `rows`.
     fn request(pr: &PullRequestRef, task: &str, rows: &[String], stopped: &Stopped) -> Held {
-        let rows = match rows.is_empty() {
-            true => "no row".to_owned(),
-            false => format!("rows {}", rows.join(", ")),
+        let (rows, way_out) = match (rows.is_empty(), stopped.going(task).next()) {
+            (true, Some(row)) => (
+                "no row".to_owned(),
+                format!("; a request for a row that goes on is linked for it: `co pr link {task} {pr} --row {row}`"),
+            ),
+            (true, None) => ("no row".to_owned(), String::new()),
+            (false, _) => (format!("rows {}", rows.join(", ")), String::new()),
         };
         Held::Refused(format!(
-            "{pr} is for {rows} of {task}, and all work is {}",
+            "{pr} is for {rows} of {task}, and all work is {}{way_out}",
             stopped.hold()
         ))
     }

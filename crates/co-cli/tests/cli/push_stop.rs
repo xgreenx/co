@@ -5,6 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+use co_cli::NO;
 use co_core::{At, PrRow};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
@@ -17,6 +18,9 @@ use tempfile::TempDir;
 
 /// The request of the branch `lights`.
 const REQUEST: &str = "https://github.com/ada/engine/pull/7";
+
+/// The request of the branch `spare`, linked for no row.
+const SPARE: &str = "https://github.com/ada/engine/pull/8";
 
 /// A company with two developers, a task whose plan gives ada `Brakes` and `Wheels` and grace `Lights`, the request
 /// of `lights` linked for `Lights`, a clone of ada/engine, and a gh that knows that one request.
@@ -69,6 +73,9 @@ impl Case {
         case.folder
             .append(&case.task, &lead, row.into(), None)
             .expect("its row");
+        case.folder
+            .append(&case.task, &lead, linked(SPARE), None)
+            .expect("a link");
         for folder in ["bin", "clone"] {
             fs::create_dir(case.path(folder)).expect("a folder");
         }
@@ -77,6 +84,7 @@ impl Case {
         clone.run(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
         let gh = format!(
             "#!/bin/sh\ncase \"$*\" in\n*pulls*head=ada%3Alights*) echo '[{{\"html_url\":\"{REQUEST}\"}}]' ;;\n\
+             *pulls*head=ada%3Aspare*) echo '[{{\"html_url\":\"{SPARE}\"}}]' ;;\n\
              *pulls*) echo '[]' ;;\n*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;\nesac\n"
         );
         case.path("bin/gh").script(&gh).expect("the stand-in gh");
@@ -135,7 +143,7 @@ impl Case {
     fn refused(&self, name: &str, words: &[&str]) -> String {
         let asked = self.ask(name, words);
         let said = String::from_utf8(asked.stderr).expect("text");
-        assert_eq!(asked.status.code(), Some(1), "{words:?}: {said}");
+        assert_eq!(asked.status.code(), Some(i32::from(NO)), "{words:?}: {said}");
         said
     }
 }
@@ -161,6 +169,37 @@ fn a_push_of_a_request_whose_rows_the_stop_holds_is_refused() {
             "{refused}"
         );
     }
+}
+
+/// Break: answer none for a stop of every row.
+#[test]
+fn a_push_under_a_stop_of_all_work_is_refused() {
+    let case = Case::new();
+    case.holds_but(&[]);
+    let refused = case.refused("grace", &["push", "origin", "lights"]);
+    assert!(
+        refused.contains(&format!("{REQUEST} is for rows Lights of {}", case.task)),
+        "{refused}"
+    );
+}
+
+/// Break: end the look at the first branch the stop cannot place.
+#[test]
+fn a_held_branch_is_refused_beside_one_the_stop_cannot_place() {
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    let refused = case.refused("ada", &["push", "origin", "other", "lights"]);
+    assert!(refused.contains(&format!("{REQUEST} is for rows Lights")), "{refused}");
+}
+
+/// Break: leave the way out off the refusal.
+#[test]
+fn a_push_of_a_request_linked_for_no_row_names_the_link_for_a_row_that_goes_on() {
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    let refused = case.refused("ada", &["push", "origin", "spare"]);
+    let way_out = format!("`co pr link {} {SPARE} --row Brakes`", case.task);
+    assert!(refused.contains(&way_out), "{refused}");
 }
 
 #[test]
