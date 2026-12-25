@@ -13,19 +13,20 @@ fn rows(lines: &[&str]) -> Vec<Row> {
 /// Why nobody can start the row `id` of `own`, where T-0002's plan has the rows `other`; empty for a row to start.
 fn wait(own: &[Row], other: &[Row], id: &str) -> String {
     let row = own.iter().find(|row| row.id() == id).expect("the row");
-    let wait = row.wait(
+    let needed = row.needed(
         own,
         |task| (task.as_str() == "T-0002").then_some(other),
         &Outside::default(),
     );
-    wait.map(|wait| wait.to_string()).unwrap_or_default()
+    row.held(needed).map(|wait| wait.to_string()).unwrap_or_default()
 }
 
 /// Why nobody can start the row `id` of `own`, as `outside` tells; empty for a row to start.
 fn wait_outside(own: &[Row], id: &str, outside: &Outside) -> String {
     let row = own.iter().find(|row| row.id() == id).expect("the row");
-    let wait = row.wait(own, |_| None, outside);
-    wait.map(|wait| wait.to_string()).unwrap_or_default()
+    row.held(row.needed(own, |_| None, outside))
+        .map(|wait| wait.to_string())
+        .unwrap_or_default()
 }
 
 /// The questions of T-0001: each id, open where no end is given, else ended with that answer.

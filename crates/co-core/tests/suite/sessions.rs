@@ -396,7 +396,7 @@ fn a_resumed_session_names_its_conversation() {
     let host = ("CLAUDE_CODE_HOST_SESSION_ID".to_owned(), "local_s".to_owned());
     chain[0].env = Some([host].into());
     assert_eq!(records.claude_session(&chain), Some(("local_s".to_owned(), None)));
-    assert_eq!(records.conversation(&chain), Some("X".to_owned()));
+    assert_eq!(records.conversation(&chain, None), Some("X".to_owned()));
     drop(dir);
 }
 
@@ -412,7 +412,7 @@ fn an_empty_flag_falls_through_to_the_next_id() {
     drop(dir);
     let (dir, records, chain) = claude(&["claude", "--resume", "", "--session-id", "X"], "Y");
     assert_eq!(
-        records.conversation(&chain),
+        records.conversation(&chain, None),
         None,
         "X and the record's Y are two conversations"
     );

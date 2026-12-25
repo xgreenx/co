@@ -15,11 +15,12 @@ use std::time::{Duration, Instant};
 use clap::Args;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::{
-    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, Refusal, Replace as _, Sha, ShortSha as _,
-    System, SystemClock,
+    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, PullRequestRef, Refusal, Replace as _, Sha,
+    ShortSha as _, System, SystemClock,
 };
 use co_github::Commit;
 use co_messages::queue::QueueCheck;
+use co_store::order::Subtask;
 use co_store::store::Store;
 use co_sys::FileLock;
 use jiff::{SignedDuration, Timestamp};
@@ -29,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use super::beside::ACTS;
 use super::faults::Faults;
 use super::fetch::{Release, Version};
-use super::live::{CompanyRequests, Requests};
+use super::live::{CompanyRequests, Offer, Offered, Requests};
 use super::main_git::MainGit;
 use super::pin::{FOLDER, PIN, Pin};
 use super::trial::{Trial, Tries};
@@ -61,6 +62,10 @@ pub struct VersionArgs {
     /// the look goes on.
     #[arg(long, value_name = "WHY")]
     pub seen: Option<String>,
+    /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
+    /// its caller as the author, and prints the questions on it.
+    #[arg(long)]
+    pub row: Option<Subtask>,
 }
 
 /// Where a version goes.
@@ -265,7 +270,7 @@ impl Way<'_> {
                 if args.seen.is_some() {
                     return Err(format!("--seen is for the faults of {named}, which main names")).at(Stage::Checks);
                 }
-                return self.requested(&next, to, out);
+                return self.requested(&next, args, out);
             }
         }
         if let Some(why) = &args.seen {
@@ -279,7 +284,8 @@ impl Way<'_> {
     }
 
     /// Opens the request of `next`, or merges the open one and installs what it names.
-    fn requested(&self, next: &Next, to: &To, out: &mut dyn Write) -> Result<(), Refusal> {
+    fn requested(&self, next: &Next, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
+        let to = &args.to;
         let main = self.main();
         let ours = main.repository()?;
         if let Some(request) = self.update.github.open_pr(&ours, &next.branch).at(Stage::Request)? {
@@ -300,11 +306,17 @@ impl Way<'_> {
             return self.install(&head, &next.commit, to, out);
         }
         next.commit.prove(self.update.github).at(Stage::Checks)?;
-        let link = self.offered(next, out)?;
+        let (link, head) = self.offered(next, out)?;
+        out.print(format_args!("{link} names {}\n", next.commit))?;
+        let offered = Offered {
+            pr: &link,
+            branch: &next.branch,
+            head: &head,
+        };
+        offered.asks(self.requests, args.row.as_ref(), out).at(Stage::Request)?;
         out.print(format_args!(
-            "{link} names {}\nonce the approvals that `co pr state {link}` asks for are in, run `co version {to}` again: \
-             it merges the request and installs the version\n",
-            next.commit
+            "once the approvals that `co pr state {link}` asks for are in, run `co version {to}` again: \
+             it merges the request and installs the version\n"
         ))
     }
 
@@ -380,7 +392,7 @@ impl Way<'_> {
     }
 
     /// Makes the pin of `next` on `head` in a checkout of its own, tries it there and opens its request.
-    fn offered(&self, next: &Next, out: &mut dyn Write) -> Result<String, Refusal> {
+    fn offered(&self, next: &Next, out: &mut dyn Write) -> Result<(PullRequestRef, Sha), Refusal> {
         let own = self.own(&next.commit);
         let main = self.main();
         let checkout = own.join("checkout");
@@ -498,10 +510,13 @@ impl Way<'_> {
         main.git(&["push", "--quiet", &main.address()?, &to])
             .at(Stage::Request)?;
         let body = next.body(&trials, took);
-        let link = self
-            .requests
-            .open(&main.repository()?, &next.branch, &next.title(), &body);
-        Ok(link.at(Stage::Request)?.to_string())
+        let offer = Offer {
+            repo: &main.repository()?,
+            branch: &next.branch,
+            title: &next.title(),
+            body: &body,
+        };
+        Ok((self.requests.open(&offer).at(Stage::Request)?, tried))
     }
 
     /// Runs `commands` in `checkout`, each told of the `program` under trial.

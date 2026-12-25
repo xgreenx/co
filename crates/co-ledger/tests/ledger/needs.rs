@@ -1041,6 +1041,46 @@ fn a_task_belongs_to_the_project_of_its_first_repo() -> Outcome {
     Ok(())
 }
 
+/// A gripe that nobody answered for a week waits on the owner, from the day it opened last. Break: count from its first
+/// naming, list one that is answered, or show one of a task that is held back.
+#[test]
+fn a_gripe_open_for_a_week_shows_on_the_board() -> Outcome {
+    let case = Case::new();
+    let log = case.folder.root().join("gripes");
+    fs::create_dir_all(&log)?;
+    let line = |kind: &str, id: u32, day: &str, more: &str| {
+        let naming = format!("\"by\":\"bo\",\"text\":\"The oven queue is long\",\"row\":\"T-0001/Oven\"{more}");
+        format!("{{\"v\":1,\"kind\":\"{kind}\",\"id\":\"G-000{id}\",\"at\":\"{day}T10:00:00+00:00\",{naming}}}\n")
+    };
+    let now = Timestamp::from(at(STOPPED));
+    let ago = |days: i64| {
+        (now - SignedDuration::from_hours(24 * days))
+            .strftime("%Y-%m-%d")
+            .to_string()
+    };
+    let no = ",\"how\":\"no\",\"reason\":\"w\"";
+    let text = [
+        line("added", 1, &ago(9), ",\"minutes\":40"),
+        line("added", 2, &ago(3), ""),
+        line("added", 3, &ago(9), ""),
+        line("ended", 3, &ago(8), no),
+        line("added", 4, &ago(9), ""),
+        line("ended", 4, &ago(8), no),
+        line("again", 4, &ago(2), ",\"opens\":true"),
+    ];
+    fs::write(log.join("events.jsonl"), text.concat())?;
+    let needs = case.needs()?;
+    let ids: Vec<String> = needs.gripes.iter().map(|gripe| gripe.id.to_string()).collect();
+    assert_eq!(ids, ["G-0001"]);
+    let text = needs.text();
+    assert!(
+        text.contains("  G-0001  named 1  40 min lost  The oven queue is long\n"),
+        "{text}"
+    );
+    assert!(needs.shown(|task| task != "T-0001").gripes.is_empty());
+    Ok(())
+}
+
 /// The board lists the reminders still due; `reminders.rs` tests their order and that a done one goes.
 #[test]
 fn a_reminder_shows_on_the_board() -> Outcome {

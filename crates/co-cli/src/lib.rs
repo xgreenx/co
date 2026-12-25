@@ -584,12 +584,14 @@ impl<'a> Company<'a> {
     }
 
     /// The Claude conversation the command runs in: the one the environment names beside a `CO_STORE` folder, else
-    /// the one the Claude Code process above runs, started or resumed; none outside one.
-    pub fn conversation(&self) -> Result<Option<String>, Refusal> {
+    /// the one the Claude Code process above runs, started, resumed or cleared, as `store`'s staff log knows it; none
+    /// outside one.
+    pub fn conversation(&self, store: &ReadStore) -> Result<Option<String>, Refusal> {
         if self.copy()?.is_some() {
             return Ok(self.session()?.claude.clone());
         }
-        Ok(Company::user_records()?.conversation(&Pid::own().ancestors()))
+        let records = Company::user_records()?;
+        Ok(Roster::of(store)?.conversation(&records, &Pid::own().ancestors()))
     }
 
     /// Whether the claude that runs the command was started inside another one; beside a `CO_STORE` folder, which the

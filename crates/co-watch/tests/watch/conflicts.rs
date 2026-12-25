@@ -378,7 +378,7 @@ fn a_fetch_that_fails_is_no_conflict_and_is_tried_again() {
     assert_eq!(desk.look().len(), 1);
 }
 
-/// Break: ask GitHub again only of the requests whose base moved.
+/// Breaks: let a deleted base fail the fetch of all; or ask GitHub no more of a request whose base is deleted.
 #[test]
 fn a_request_whose_base_is_deleted_holds_up_no_other() {
     let mut desk = Desk::open();
@@ -401,8 +401,8 @@ fn a_request_whose_base_is_deleted_holds_up_no_other() {
     desk.stands(beside, moved);
     desk.put(FILE, "the base\ntwo\n");
     desk.lands("The first line (#11)");
-    assert_eq!(desk.look(), [], "the fetch asks for the deleted base");
-    assert_eq!(desk.look().len(), 2);
+    assert_eq!(desk.look().len(), 1, "the other request's conflict");
+    assert_eq!(desk.look().len(), 1, "its own, with the base that GitHub gave it");
 }
 
 /// Breaks: count a failed look as none, and the duty turns without a pause; wait the same each time; or wait longer after

@@ -28,6 +28,7 @@ use co_memory::config::MemoryToml;
 use co_messages::button::Buttons;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
+use co_review::fresh_reviews::FreshReviews;
 use co_review::outside::OutsideCalls;
 use co_review::scope::Scopes;
 use co_review::sets::Questions;
@@ -210,6 +211,8 @@ pub enum Setting {
     Disk,
     /// The virtual machine Docker runs in.
     Docker,
+    /// After how many reviews a member begins an empty conversation.
+    Fresh,
     /// The members that run another vendor's program.
     Harness,
     /// The issues somebody is told of.
@@ -260,7 +263,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 35] = [
+    pub const ALL: [Setting; 36] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -273,6 +276,7 @@ impl Setting {
         Setting::Deploys,
         Setting::Disk,
         Setting::Docker,
+        Setting::Fresh,
         Setting::Harness,
         Setting::Issues,
         Setting::Lanes,
@@ -313,6 +317,7 @@ impl Setting {
             Setting::Deploys => "deploys.toml",
             Setting::Disk => "disk.toml",
             Setting::Docker => "docker.toml",
+            Setting::Fresh => "fresh.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
             Setting::Lanes => "lanes.toml",
@@ -419,6 +424,7 @@ impl Setting {
             Setting::Deploys => drop(DeployRow::all(build)?),
             Setting::Disk => drop(DiskRules::of(build)?),
             Setting::Docker => drop(DockerRules::of(build)?),
+            Setting::Fresh => drop(FreshReviews::of(build)?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(IssueWatch::all(build)?),
             Setting::Lanes => drop(Lanes::of(build)?),

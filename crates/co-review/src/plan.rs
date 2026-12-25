@@ -12,7 +12,7 @@ use co_core::{CompanyRoles, MANAGER, PassedOver, Refusal, Repo, RoleNames, Staff
 use co_store::called::called;
 use co_store::roster::{Member, Roster, Session};
 use co_store::spec::COLUMNS;
-use co_store::steps::RowList;
+use co_store::steps::{RowList, RowStep};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
 use co_store::{Plan, Row};
@@ -413,6 +413,8 @@ pub struct Planned {
     pub after: String,
     /// The rows whose split the plan's next write has to answer for; none where nothing is owed.
     pub owes: Vec<String>,
+    /// The done steps that the steps written with it took out of their rows, each with its row.
+    pub lost: Vec<(String, RowStep)>,
 }
 
 impl Planned {

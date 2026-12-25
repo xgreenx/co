@@ -181,6 +181,9 @@ impl<'a> Named<'a> {
         let mut positional = false;
         let mut words = self.words.iter();
         while let Some(&word) = words.next() {
+            if command.passes_on() {
+                return None;
+            }
             let word = word.trim_end_matches([',', '.', ')', '`']);
             if let Some(long) = word.strip_prefix("--") {
                 if long.is_empty() {
@@ -223,6 +226,20 @@ impl<'a> Named<'a> {
     /// A word that stands for a value the reader fills in: `<task>`, `…`, `$TASK`, `"text"`.
     fn placeholder(word: &str) -> bool {
         word.starts_with(['<', '[', '{', '$', '"', '\'']) || word.contains('…') || word.contains("...")
+    }
+}
+
+/// What a command takes of the words behind it.
+trait Takes {
+    /// Whether it hands the words from its first argument on to another program, as `co claude` does: they are no
+    /// options of co.
+    fn passes_on(&self) -> bool;
+}
+
+impl Takes for Command {
+    fn passes_on(&self) -> bool {
+        // A command behind `--`, as `co run add` takes one, ends the walk there; the words before it are co's.
+        self.get_positionals().any(|arg| arg.is_trailing_var_arg_set())
     }
 }
 

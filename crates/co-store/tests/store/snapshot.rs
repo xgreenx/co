@@ -68,7 +68,7 @@ impl Branch {
         };
         Ok(self
             .store
-            .create(title, &["ada/company".into()], writer, &self.build)?
+            .write(|write| write.create(title, &["ada/company".into()], writer, &self.build))?
             .id)
     }
 
