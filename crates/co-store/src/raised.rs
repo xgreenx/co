@@ -82,13 +82,19 @@ pub enum Stands {
 
 /// The questions asked in some tasks, by task.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TaskQuestions(BTreeMap<TaskId, Vec<Raised>>);
+pub struct TaskQuestions {
+    /// The questions, by task.
+    asked: BTreeMap<TaskId, Vec<Raised>>,
+    /// The words that answered each ended question, by its id; none for one taken back.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    answers: BTreeMap<QuestionId, String>,
+}
 
 impl FromIterator<(TaskId, Raised)> for TaskQuestions {
     fn from_iter<I: IntoIterator<Item = (TaskId, Raised)>>(questions: I) -> TaskQuestions {
         let mut told = TaskQuestions::default();
         for (task, raised) in questions {
-            told.0.entry(task).or_default().push(raised);
+            told.asked.entry(task).or_default().push(raised);
         }
         told
     }
@@ -97,16 +103,35 @@ impl FromIterator<(TaskId, Raised)> for TaskQuestions {
 impl TaskQuestions {
     /// The questions asked in the task `task_id`, ended or not.
     pub fn asked(&self, task_id: &str) -> impl Iterator<Item = &Raised> {
-        let of_task = self.0.iter().filter(move |(id, _)| id.as_str() == task_id);
+        let of_task = self.asked.iter().filter(move |(id, _)| id.as_str() == task_id);
         of_task.flat_map(|(_, asked)| asked)
+    }
+
+    /// The questions of every task, ended or not.
+    pub fn all(&self) -> impl Iterator<Item = &Raised> {
+        self.asked.values().flatten()
+    }
+
+    /// These, with the words that answered each of `answers`.
+    pub fn answered(mut self, answers: impl IntoIterator<Item = (QuestionId, String)>) -> TaskQuestions {
+        self.answers.extend(answers);
+        self
+    }
+
+    /// The words that answered `question`; none while it is open, and for one taken back.
+    pub fn answer(&self, question: &QuestionId) -> Option<&str> {
+        self.answers.get(question).map(String::as_str)
     }
 
     /// These, with the line of each open question of `task` replaced by one that says who may read it.
     pub fn without_texts(mut self, task: &TaskId) -> TaskQuestions {
-        for raised in self.0.get_mut(task).into_iter().flatten() {
+        for raised in self.asked.get_mut(task).into_iter().flatten() {
             if let Stands::Open { what, beside, .. } = &mut raised.stands {
                 *what = format!("its text stays with the members of {task}");
                 beside.clear();
+            }
+            if let RaisedId::Question(id) = &raised.id {
+                self.answers.remove(id);
             }
         }
         self

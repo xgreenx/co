@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, MANAGER, MergeTable, PullRequestRef, Refusal,
-    ReposAdded, TaskId, Verdict,
+    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, MANAGER, MergeTable, PullRequestRef, QuestionId,
+    Refusal, ReposAdded, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
@@ -99,8 +99,11 @@ impl Holds for &Told {
     }
 }
 
-/// The questions a test sets; none, and nobody tells them.
-pub(crate) struct AskedOf(pub(crate) RefCell<Option<Vec<Raised>>>);
+/// The questions a test sets, none and nobody tells them, and the words that answered the ended ones.
+pub(crate) struct AskedOf(
+    pub(crate) RefCell<Option<Vec<Raised>>>,
+    pub(crate) RefCell<Vec<(QuestionId, String)>>,
+);
 
 /// The question `id` to the manager, which blocks nothing and `stands` so.
 pub(crate) fn question(id: &str, stands: Stands) -> Outcome<Raised> {
@@ -131,7 +134,8 @@ impl TellsQuestions for AskedOf {
                 .map(|raised| (task.clone(), raised.clone()))
                 .collect::<Vec<_>>()
         };
-        Ok(tasks.iter().flat_map(each).collect())
+        let told: TaskQuestions = tasks.iter().flat_map(each).collect();
+        Ok(told.answered(self.1.borrow().clone()))
     }
 }
 
@@ -199,7 +203,7 @@ impl Desk {
             build,
             config,
             holds: Told(RefCell::new(Some(Vec::new()))),
-            questions: AskedOf(RefCell::new(Some(Vec::new()))),
+            questions: AskedOf(RefCell::new(Some(Vec::new())), RefCell::new(Vec::new())),
             later: None,
             task,
             id: OnceCell::new(),

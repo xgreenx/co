@@ -176,6 +176,19 @@ pub enum How {
     Unknown,
 }
 
+impl How {
+    /// The words that answered: a member's, the line the owner's choice settles, or the decision's id; none where
+    /// nothing answered.
+    fn words(&self) -> Option<String> {
+        match self {
+            How::Answered { words, .. } => Some(words.clone()),
+            How::Owner { settles, word, .. } => Some(settles.clone().unwrap_or_else(|| word.to_string())),
+            How::Decision { decision } => Some(decision.to_string()),
+            How::TakenBack | How::Unknown => None,
+        }
+    }
+}
+
 impl Whom {
     /// The list as this co knows it: one of a kind a later co wrote is left out.
     fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Whom>, D::Error> {
@@ -372,6 +385,11 @@ impl Questions {
         self.past.get(&id).map(|past| &past.ended)
     }
 
+    /// How many questions ended, answered or taken back.
+    pub fn ends(&self) -> usize {
+        self.past.len()
+    }
+
     /// The questions of `tasks`, the ended ones too, in the order asked.
     pub fn of(&self, tasks: &[TaskId]) -> TaskQuestions {
         let open = self
@@ -384,10 +402,16 @@ impl Questions {
             .map(|(id, past)| (*id, &past.task, past.raised.clone()));
         let mut asked: Vec<_> = open.chain(past).filter(|(_, task, _)| tasks.contains(task)).collect();
         asked.sort_unstable_by_key(|(id, ..)| *id);
-        asked
+        let answers = self
+            .past
+            .iter()
+            .filter(|(_, past)| tasks.contains(&past.task))
+            .filter_map(|(id, past)| Some((*id, past.ended.how.words()?)));
+        let told: TaskQuestions = asked
             .into_iter()
             .map(|(_, task, raised)| (task.clone(), raised))
-            .collect()
+            .collect();
+        told.answered(answers)
     }
 
     /// The open questions, in the order asked.

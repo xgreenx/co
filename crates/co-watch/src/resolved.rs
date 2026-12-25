@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use co_core::{Body, FileStamp, Finished, MANAGER, PrState, Refusal};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
+use co_store::raised::{TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
@@ -75,6 +76,9 @@ pub enum ResolvedError {
     /// The roster did not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
+    /// Nobody could tell how the questions of the open tasks stand.
+    #[error("the questions of the open tasks did not read: {0}")]
+    Questions(Refusal),
     /// Nobody could tell who takes a free row.
     #[error(transparent)]
     Offers(#[from] Refusal),
@@ -85,16 +89,25 @@ struct Look {
     tasks: Vec<Arc<Task>>,
     roster: Roster,
     waits: Waits,
+    /// The open tasks' questions, with their answers.
+    questions: TaskQuestions,
 }
 
 impl Look {
-    fn of(store: &ReadStore, now: Timestamp) -> Result<Look, ResolvedError> {
+    fn of(store: &ReadStore, room: &Room, now: Timestamp) -> Result<Look, ResolvedError> {
         let tasks = store.tasks()?.tasks;
-        let waits = Waits::of(&tasks, |id| store.text(id, TaskFile::Plan), now)?;
+        let open: Vec<_> = tasks
+            .iter()
+            .filter(|task| task.open())
+            .map(|task| task.id.clone())
+            .collect();
+        let questions = room.of(&open).map_err(ResolvedError::Questions)?;
+        let waits = Waits::of(&tasks, |id| store.text(id, TaskFile::Plan), now)?.told(&questions);
         Ok(Look {
             roster: Roster::of(store)?,
             tasks,
             waits,
+            questions,
         })
     }
 
@@ -174,8 +187,12 @@ impl Look {
                 What::Row { .. } => "is done",
                 What::Request(_) => "is merged",
                 What::Day(_) => "has begun",
+                What::Question { .. } => "is answered",
             };
-            let left = self.end(task, need).map(|end| end.results.join(", "));
+            let left = match &need.what {
+                What::Question { id, .. } => self.questions.answer(id).map(str::to_owned),
+                _ => self.end(task, need).map(|end| end.results.join(", ")),
+            };
             match left.filter(|left| !left.is_empty()) {
                 Some(left) => format!("- `{}` {how}: {left}\n", need.text),
                 None => format!("- `{}` {how}.\n", need.text),
@@ -324,7 +341,7 @@ impl<O: Offering> Duty for Resolved<O> {
     }
 
     fn pass(&mut self, told: &mut ResolvedTold, now: Timestamp) -> Result<Vec<Tell>, ResolvedError> {
-        let look = Look::of(&self.store, now)?;
+        let look = Look::of(&self.store, &self.room, now)?;
         let (waiting, never) = (look.waiting(), look.never());
         let mut tells = Vec::new();
         match &told.waiting {
@@ -363,13 +380,13 @@ struct Seen {
     requests: [usize; 3],
 }
 
-/// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, or a pull
-/// request linked, settled or opened again.
+/// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
+/// request linked, settled or opened again, or a question ended.
 struct PlanNews {
     store: Arc<ReadStore>,
     room: Arc<Room>,
-    /// How many changes of the store the last look followed.
-    moves: Option<u64>,
+    /// How many changes of the store, and how many ends of questions, the last look followed.
+    moves: Option<(u64, usize)>,
     /// None before the first look, and after one that failed, which the pass tells of.
     seen: Option<Seen>,
 }
@@ -400,16 +417,17 @@ impl News for PlanNews {
     fn wait(&mut self) -> io::Result<()> {
         loop {
             let seen = self.moves;
-            let moves = self.room.wait(Instant::now() + IDLE, |_| {
-                let moves = self.room.moves(Part::Store);
+            let moves = self.room.wait(Instant::now() + IDLE, |mailroom| {
+                let moves = (self.room.moves(Part::Store), mailroom.questions().ends());
                 (seen != Some(moves)).then_some(moves)
             });
-            if moves.is_none() {
+            let Some(now) = moves else {
                 continue;
-            }
+            };
             self.moves = moves;
+            let ended = seen.is_some_and(|(_, ends)| ends != now.1);
             let look = self.look().ok();
-            if look.is_none() || look != self.seen {
+            if ended || look.is_none() || look != self.seen {
                 self.seen = look;
                 return Ok(());
             }
