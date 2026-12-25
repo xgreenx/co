@@ -3772,36 +3772,36 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     assert_eq!(versions.tried.lock().whole().len(), 1);
 }
 
-/// The request of a version is linked to the row that the call names, and says what its author still answers; the next call
-/// says it again before it merges. Without a row the call says how to link it. Breaks: open it without `--draft`; link
-/// it at the first call alone.
+/// A version's request says how to link it, or is linked to the row that the call names; either way it says what its author
+/// answers first. A later call that names the row says it again before it merges. Breaks: open it without `--draft`; link
+/// it at the first call alone; at a later one alone.
 #[test]
 fn a_version_s_request_is_a_draft_whose_questions_are_printed() {
     let mut versions = Versions::open("");
-    let unlinked = versions.go("0.4.0").expect("a request");
-    let named = format!(
-        "`co pr link <task> {} --row <row> --head {} --branch co-0.4.0` prints the questions on it\nit is a draft: ",
-        Origin::link(1),
-        versions.origin.run(&["rev-parse", "co-0.4.0"])
+    let opened = versions.go("0.3.0").expect("a request");
+    let (link, head) = (Origin::link(1), versions.origin.run(&["rev-parse", "co-0.3.0"]));
+    let how = format!(
+        "`co pr link <task> {link} --row <row> --head {head} --branch co-0.3.0` prints the questions on it\nit is a \
+         draft: once each question is answered, `gh pr ready {link}` opens it"
     );
-    assert!(unlinked.contains(&named), "{unlinked}");
+    assert!(opened.contains(&how), "{opened}");
 
     versions.row = Some("T-0001/Menu".parse().expect("a row"));
-    let link = Origin::link(2);
-    let opened = versions.go("0.3.0").expect("a request");
-    let head = versions.origin.run(&["rev-parse", "co-0.3.0"]);
-    let asked = format!("{link} at {head} of co-0.3.0 is for T-0001/Menu. left: ");
-    assert!(
-        opened.contains(&asked) && opened.contains(&format!("`gh pr ready {link}`")),
-        "{opened}"
-    );
-
     versions.approved = true;
     let live = versions.go("0.3.0").expect("live");
+    let asked = format!("{link} at {head} of co-0.3.0 is for T-0001/Menu. left: ");
     assert!(
         live.starts_with(&asked) && live.contains(&format!("merged {link}\n")),
         "{live}"
     );
+
+    let back = versions.go("back").expect("a request");
+    let link = Origin::link(2);
+    assert!(
+        back.contains(&format!("{link} at ")) && back.contains(" is for T-0001/Menu. left: "),
+        "{back}"
+    );
+    assert!(back.contains(&format!("`gh pr ready {link}`")), "{back}");
 }
 
 /// The page's request too. Break: link none of the page's.
