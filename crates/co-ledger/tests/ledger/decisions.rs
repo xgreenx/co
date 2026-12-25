@@ -75,7 +75,7 @@ impl<'r> Row<'r> {
     }
 
     /// As the owner's page records it: what its words ask to be built, nobody has said.
-    fn from_page(self) -> Self {
+    fn page_said(self) -> Self {
         Row {
             wanted: Some(Wanted::Unsaid),
             ..self
@@ -904,7 +904,7 @@ fn a_correction_of_no_decision_or_of_its_own_time_is_refused() -> Outcome {
 fn a_page_decision_waits_until_somebody_says_what_it_asks() -> Outcome {
     let mut records = Records::new();
     records.task("T-0001", "Chat", &[]);
-    let page = |n: &'static str| row("2026-12-18", "chat:1", n, n).task("T-0001").from_page();
+    let page = |n: &'static str| row("2026-12-18", "chat:1", n, n).task("T-0001").page_said();
     let worked = records.add(page("worked"))?;
     let replaced = records.add(page("replaced"))?;
     let ended = records.add(page("ended"))?;
