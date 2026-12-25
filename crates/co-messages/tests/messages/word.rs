@@ -661,7 +661,7 @@ fn a_word_keeps_the_files_it_was_sent_with() {
     let [file] = said.files.as_slice() else {
         panic!("{:?}", said.files)
     };
-    assert!(file.is(&note));
+    assert!(note.names(file));
     assert_eq!((file.kind, file.size), (FileKind::Text, 6));
     assert_eq!(desk.again().get(said.id).expect("the word"), said);
     let mark = desk.words.ask(line("Look here."), &[]).expect("a sentence").mark;

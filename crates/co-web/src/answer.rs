@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use co_messages::files::Stored;
+use co_messages::files::{Stored, StoredAs as _};
 use serde::Serialize;
 
 use crate::question::{NoAnswer, json};

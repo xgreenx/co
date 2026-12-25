@@ -272,7 +272,8 @@ impl Words {
         let word = word.tidy(&files)?;
         let mut log = self.log()?;
         if let Some(said) = log.said().iter().rev().find(|said| said.form == form) {
-            let same = said.files.len() == files.len() && said.files.iter().zip(&files).all(|(had, sent)| had.is(sent));
+            let same =
+                said.files.len() == files.len() && said.files.iter().zip(&files).all(|(had, sent)| sent.names(had));
             return match same && said.word.as_ref() == Some(&word) && said.browser == came.browser {
                 true => Ok(said.clone()),
                 false => Err(NotSaid::Sent(said.id)),

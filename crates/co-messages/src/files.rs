@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::{fmt, str};
 
 use co_core::IfThere as _;
-pub use co_core::attached::{Attached, FileKind, FileName, NotASum, Picked, Sum};
+pub use co_core::attached::{Attached, FileKind, FileName, NotASum, Sum};
 use co_sys::{Bytes, FreeSpace as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,93 @@ const SPARE: u64 = 1024 * 1024 * 1024;
 const PART: &str = "part";
 /// How many of its first bytes tell what a file is.
 const HEAD: usize = 12;
+
+/// How a file of a kind is stored and sent.
+pub trait StoredAs: Sized {
+    /// Every kind.
+    const ALL: [FileKind; 7];
+
+    /// The ending of its name on this machine.
+    fn ending(self) -> &'static str;
+
+    /// The type a browser is told.
+    fn content_type(self) -> &'static str;
+
+    /// Whether a browser shows it under a policy that lets it do nothing; any other is only saved. Chrome opens no PDF
+    /// there.
+    fn shows(self) -> bool;
+
+    /// The kind whose files begin as `head` does.
+    fn begun(head: &[u8]) -> Option<FileKind>;
+}
+
+impl StoredAs for FileKind {
+    const ALL: [FileKind; 7] = [
+        FileKind::Png,
+        FileKind::Jpeg,
+        FileKind::Webp,
+        FileKind::Gif,
+        FileKind::Pdf,
+        FileKind::Text,
+        FileKind::Other,
+    ];
+
+    fn ending(self) -> &'static str {
+        match self {
+            FileKind::Png => "png",
+            FileKind::Jpeg => "jpg",
+            FileKind::Webp => "webp",
+            FileKind::Gif => "gif",
+            FileKind::Pdf => "pdf",
+            FileKind::Text => "txt",
+            FileKind::Other => "bin",
+        }
+    }
+
+    fn content_type(self) -> &'static str {
+        match self {
+            FileKind::Png => "image/png",
+            FileKind::Jpeg => "image/jpeg",
+            FileKind::Webp => "image/webp",
+            FileKind::Gif => "image/gif",
+            FileKind::Pdf => "application/pdf",
+            FileKind::Text => "text/plain; charset=utf-8",
+            FileKind::Other => "application/octet-stream",
+        }
+    }
+
+    fn shows(self) -> bool {
+        !matches!(self, FileKind::Pdf | FileKind::Other)
+    }
+
+    fn begun(head: &[u8]) -> Option<FileKind> {
+        match head {
+            [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some(FileKind::Png),
+            [0xff, 0xd8, 0xff, ..] => Some(FileKind::Jpeg),
+            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some(FileKind::Webp),
+            [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some(FileKind::Gif),
+            [b'%', b'P', b'D', b'F', b'-', ..] => Some(FileKind::Pdf),
+            _ => None,
+        }
+    }
+}
+
+/// A file picked for a text, once it is stored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Picked {
+    /// Its sum.
+    pub sum: Sum,
+    /// Its name.
+    pub name: FileName,
+}
+
+impl Picked {
+    /// Whether `file` is what this names.
+    pub fn names(&self, file: &Attached) -> bool {
+        self.sum == file.sum && self.name == file.name
+    }
+}
 
 /// A file as a person reads it: what it is, its name and its size.
 pub struct Described<'a>(pub &'a Attached);
