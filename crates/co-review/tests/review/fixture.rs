@@ -518,6 +518,7 @@ impl Desk {
             base,
             same: &[],
             split: SplitAnswer::Missing,
+            steps: &[],
         }
     }
 

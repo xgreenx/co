@@ -451,7 +451,15 @@ impl Company<'_> {
             }
             _ => None,
         };
+        let steps = match rewrite.steps.is_empty() {
+            true => Vec::new(),
+            false => {
+                let held = write.text(id, file)?;
+                self.step_rows(At::from(write.now()), rewrite, &over(&held)?)?
+            }
+        };
         let (before, after) = write.replace(id, file, over, file.name())?;
+        write.add_task_rows(id, &steps, "steps")?;
         let mut owes = Vec::new();
         if let Some(split) = split {
             if split.answer.is_none() {

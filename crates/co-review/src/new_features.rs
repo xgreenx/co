@@ -8,6 +8,7 @@ use std::str::FromStr;
 
 use co_core::{DecisionId, OneLine as _, Refusal, TaskId};
 use co_store::spec::{Building, COLUMNS, FeatureName, Spec};
+use co_store::steps::{RowList, StepList};
 use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
 use co_store::{Plan, Points, Row};
@@ -62,7 +63,7 @@ struct NewFeature {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(
     untagged,
-    expecting = "`row` is the word of an open row, or a new row's `word`, `text`, `owner`, `files`, `after` and `points`"
+    expecting = "`row` is the word of an open row, or a new row's `word`, `text`, `owner`, `files`, `after` and `points`, and `steps`, a list of lines"
 )]
 enum BuiltBy {
     /// An open row of the plan, by its first word.
@@ -81,6 +82,8 @@ struct NewRow {
     files: String,
     after: String,
     points: Points,
+    /// The steps in which it is built.
+    steps: Option<StepList>,
 }
 
 /// What the owner's words touch, as a command says it: `Talk, T-0002/Files`, or `none`.
@@ -165,6 +168,21 @@ impl NewFeatures {
     /// Whether they get a task of their own.
     pub fn opens(&self) -> bool {
         matches!(self.task, Whose::New(_))
+    }
+
+    /// The steps that their new rows come with.
+    fn steps(&self) -> Vec<RowList> {
+        let rows = self.feature.iter().filter_map(|feature| match &feature.row {
+            BuiltBy::New(row) => Some(row),
+            BuiltBy::Standing(_) => None,
+        });
+        let list = |row: &NewRow| {
+            Some(RowList {
+                row: row.word.clone(),
+                steps: row.steps.clone()?,
+            })
+        };
+        rows.filter_map(list).collect()
     }
 
     /// `held`, a task's `spec.md`, with each of them in it: a new one last of its area, whose table is added at the end
@@ -386,6 +404,7 @@ impl Company<'_> {
             ))
             .into());
         }
+        let steps = new.steps();
         let mut planned = Vec::new();
         for file in [HandFile::Spec, HandFile::Plan] {
             let held = write.text(task_id.as_str(), file.file())?;
@@ -400,6 +419,10 @@ impl Company<'_> {
                 base: None,
                 same: &[],
                 split,
+                steps: match file {
+                    HandFile::Plan => &steps,
+                    _ => &[],
+                },
             };
             planned.push(self.planned(write, &rewrite)?);
         }
