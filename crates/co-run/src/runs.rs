@@ -21,7 +21,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::entry::{Entry, Out, State, VERSION, What};
+use crate::entry::{End, Entry, Out, Shut, State, VERSION, What};
 use crate::lanes::Lane;
 use crate::parts::Parts;
 
@@ -210,6 +210,7 @@ impl Runs {
             process: None,
             started: None,
             place: None,
+            shut: None,
             ended: None,
             end: None,
         };
@@ -383,7 +384,10 @@ impl Runs {
             let same_lane = entry.what.lane == mine.what.lane;
             let away = [entry.what.lane, mine.what.lane].contains(&Lane::Away);
             let alone = (entry.what.alone || mine.what.alone) && !away;
-            if !alive || !(same_lane || alone) || !(entry.started.is_some() || parts.place(&entry) < parts.place(mine))
+            if !alive
+                || entry.shut.is_some()
+                || !(same_lane || alone)
+                || !(entry.started.is_some() || parts.place(&entry) < parts.place(mine))
             {
                 continue;
             }
@@ -402,14 +406,38 @@ impl Runs {
         })
     }
 
-    /// Waits until the process of run `id`, and what a dead one started, is gone, or until the run leaves `lane`.
+    /// The try of run `id` that ended at `at` on another machine, which ran nothing of it.
+    pub(crate) fn shut(&self, id: u64, at: At) -> Result<Shut, RunsError> {
+        let newest = self.ids()?.last().copied().unwrap_or(id);
+        let others = self.only(|other| other != id)?.into_iter();
+        let others = others.filter(|seen| seen.state.open() && seen.entry.what.lane == Lane::Away);
+        let others = others.map(|seen| seen.entry.id).collect();
+        Ok(Shut { at, newest, others })
+    }
+
+    /// Whether the other machine may answer since that try: a run was added, or one of the others ended there.
+    pub(crate) fn answers(&self, shut: &Shut) -> Result<bool, RunsError> {
+        let newer = self.ids()?.last().is_some_and(|last| *last > shut.newest);
+        let ran = |Seen { entry, state, .. }: &Seen| {
+            entry.what.lane == Lane::Away && matches!(state, State::Ended(End::Passed | End::Failed(_)))
+        };
+        Ok(newer || self.only(|id| shut.others.contains(&id))?.iter().any(ran))
+    }
+
+    /// Waits until the process of run `id`, and what a dead one started, is gone, or until the run leaves `lane` or
+    /// waits for the other machine.
     pub(crate) fn gone(&self, id: u64, lane: Lane) -> Result<(), RunsError> {
+        self.left(id, |entry| entry.what.lane != lane || entry.shut.is_some())
+    }
+
+    /// Waits until the process of run `id`, and what a dead one started, is gone, or until `moved` holds for it.
+    fn left(&self, id: u64, moved: impl Fn(&Entry) -> bool) -> Result<(), RunsError> {
         let path = self.file(id, "lock");
         let Some(lock) = File::open(&path).if_there().map_err(RunsError::io(&path))? else {
             return Ok(());
         };
-        // The lane is read after the lock is opened: a run that moved between the two shows its new one here.
-        if self.one(id).is_ok_and(|seen| seen.entry.what.lane != lane) {
+        // Its file is read after the lock is opened: a run that moved between the two shows it here.
+        if self.one(id).is_ok_and(|seen| moved(&seen.entry)) {
             return Ok(());
         }
         lock.lock_shared().map_err(RunsError::io(&path))?;
@@ -458,7 +486,7 @@ impl Runs {
             }
             let (runs, lane) = (self.clone(), seen.entry.what.lane);
             let (told, gone) = mpsc::channel();
-            thread::spawn(move || told.send(runs.gone(id, lane)));
+            thread::spawn(move || told.send(runs.left(id, |entry| entry.what.lane != lane)));
             if gone.recv_timeout(grace).is_ok() {
                 return Ok(true);
             }

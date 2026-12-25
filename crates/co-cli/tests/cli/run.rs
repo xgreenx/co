@@ -3,7 +3,7 @@
 
 use std::fs::{self, File};
 use std::io::{BufRead as _, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use co_core::{At, Home};
@@ -66,11 +66,15 @@ impl Case {
 
     /// `co run <args>` by the member `name`, in the clone.
     fn run(&self, name: &str, args: &[&str]) -> Output {
+        self.run_in(&self.path("clone"), name, args)
+    }
+
+    fn run_in(&self, folder: &Path, name: &str, args: &[&str]) -> Output {
         let path = std::env::var("PATH").expect("a PATH");
         Command::new(env!("CARGO_BIN_EXE_co"))
             .arg("run")
             .args(args)
-            .current_dir(self.path("clone"))
+            .current_dir(folder)
             .env_clear()
             .env("PATH", format!("{}:{path}", self.path("bin").display()))
             .env("HOME", self.home.path())
@@ -166,6 +170,37 @@ fn a_program_the_settings_do_not_list_is_refused_and_not_queued() {
         );
     }
     assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");
+}
+
+/// Breaks: queue the run for this machine; or leave the harness of the clone's owner out of account.
+#[test]
+fn a_run_for_another_machine_alone_is_never_queued_for_this_one() {
+    let case = Case::new();
+    let test = ["--", "cargo", "test", "a_name"];
+    let said = case.refused("ada", &[&["add", "--server", "an outsider's code"], &test[..]].concat());
+    assert!(said.contains("(an outsider's code)"), "{said}");
+    case.staff(Change::Hired {
+        at: at(),
+        session: "local_joan".to_owned(),
+        name: "joan".to_owned(),
+        role: "developer".to_owned(),
+        harness: "codex".to_owned(),
+    });
+    let work = Home::at(case.home.path()).work();
+    for (folder, runs) in [("joan/clone", false), ("joanna/clone", true)] {
+        let folder = work.join(folder);
+        fs::create_dir_all(&folder).expect("a folder");
+        folder.init("main");
+        for mac in [&["--mac", "macos"][..], &[]] {
+            let ran = case.run_in(&folder, "ada", &[&["add"], mac, &test[..]].concat());
+            let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+            assert_eq!(ran.status.success(), runs, "{said}");
+            assert!(runs || said.contains("joan's, who works in codex"), "{said}");
+        }
+    }
+    case.ended(2);
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert_eq!(listed.lines().count(), 2, "{listed}");
 }
 
 #[test]
