@@ -74,8 +74,8 @@ pub struct State {
     pub approved: Approved,
     /// The members' holds on it, or why nobody tells them.
     pub holds: Result<Vec<HeldPr>, Refusal>,
-    /// The path that still waits for a check of a reviewer, once [`Company::stands`] asked.
-    waits: Option<Critical>,
+    /// The path that still waits for a check of a reviewer, once [`Company::stands`] asked, or why nobody tells it.
+    waits: Result<Option<Critical>, Refusal>,
     /// The files it changes, once somebody asked for them.
     files: OnceLock<Option<Vec<FileDiff>>>,
 }
@@ -279,7 +279,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             reviews: self.reviews(pr)?,
             holds: self.holds.on(pr),
             standing,
-            waits: None,
+            waits: Ok(None),
             files: OnceLock::new(),
         })
     }
@@ -291,17 +291,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if state.standing.merge.state != PrState::Open || state.reviews.is_none() {
             return Ok(state);
         }
-        if let Ruling::Owner(why) = self.ruling(github, pr, &state)?
-            && matches!(
-                why,
-                Critical::Path {
+        state.waits = match self.ruling(github, pr, &state) {
+            Ok(Ruling::Owner(
+                why @ Critical::Path {
                     why: HeldBy::Asked { .. },
                     ..
-                }
-            )
-        {
-            state.waits = Some(why);
-        }
+                },
+            )) => Ok(Some(why)),
+            Ok(_) => Ok(None),
+            Err(error) => Err(Refusal::new(error.to_string())),
+        };
         Ok(state)
     }
 
@@ -413,7 +412,10 @@ impl fmt::Display for State {
             }
         }
         if self.reviews.is_some() && merge.state == PrState::Open {
-            let waits = self.waits.as_ref().map(Critical::to_string);
+            let waits = match &self.waits {
+                Ok(path) => path.as_ref().map(Critical::to_string),
+                Err(why) => Some(format!("a path may wait for a check, its files were not read: {why}")),
+            };
             let missing: Vec<String> = self.approved.lacks().into_iter().chain(waits).collect();
             if !missing.is_empty() {
                 writeln!(f, "missing: {}", missing.join("; "))?;

@@ -182,6 +182,12 @@ fn a_verdict_shows_its_checks_and_a_path_that_waits_for_one_is_missing() -> Outc
     let printed = state(live, PrState::Open)?;
     let said = "\n- team-lead dry-team-lead: approve at this head, checks on-testnet\n";
     assert!(printed.contains(said) && !printed.contains("missing:"), "{printed}");
+    // GitHub fails on the files alone: what else was read stays.
+    let mut github = Answers::passing().github(&url)?;
+    github.files.clear();
+    let printed = desk.co("developer").stands(&github, &url.parse()?)?.to_string();
+    let unread = "\nmissing: a path may wait for a check, its files were not read: ";
+    assert!(printed.contains(said) && printed.contains(unread), "{printed}");
     Ok(())
 }
 
