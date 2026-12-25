@@ -1398,21 +1398,18 @@ fn an_answer_to_an_item_that_left_the_list_meanwhile_says_so() {
     assert_eq!(office.kitchen.unread(PEER), []);
 }
 
-/// Breaks: add it beside the open one; let an item that the asker named hide another; compare the task alone; take two
-/// pull requests for one.
+/// Breaks: add it beside the open one; let an item that the asker named hide another; take another question of the task
+/// for a like one; take two pull requests for one.
 #[test]
 fn what_the_owners_list_asks_already_is_shown_and_not_added() {
     let office = Office::new();
     let (id, first) = office.with_the_owner();
     let again = Asking {
-        what: "May the oven be cleaned?".to_owned(),
+        what: "Does the menu go live on Monday?".to_owned(),
         owner: Some(Box::new(beside())),
         ..office.kitchen.question()
     };
-    let refused = office
-        .kitchen
-        .ask(MANAGER, &again)
-        .expect_err("one of the task is open");
+    let refused = office.kitchen.ask(MANAGER, &again).expect_err("one like it is open");
     let shown = format!("\n{}. Does the menu go live? ({}, since ", first.n, office.kitchen.task);
     assert!(refused.contains(&shown), "{refused}");
     assert!(
@@ -1421,6 +1418,15 @@ fn what_the_owners_list_asks_already_is_shown_and_not_added() {
     );
     assert_eq!((office.items().len(), office.kitchen.open()), (1, vec![id]));
 
+    let oven = Asking {
+        what: "May the oven be cleaned?".to_owned(),
+        ..again.clone()
+    };
+    office
+        .kitchen
+        .ask(MANAGER, &oven)
+        .expect("another question of the task");
+
     let other = Asking {
         unlike: vec![first.n],
         ..again
@@ -1428,7 +1434,10 @@ fn what_the_owners_list_asks_already_is_shown_and_not_added() {
     let second = office.kitchen.ask(MANAGER, &other).expect("another question").item;
     let second = second.expect("its item");
     let refused = office.kitchen.ask(MANAGER, &other).expect_err("the second is open too");
-    assert!(refused.contains(&format!("\n{second}. May the oven")), "{refused}");
+    assert!(
+        refused.contains(&format!("\n{second}. Does the menu go live on Monday?")),
+        "{refused}"
+    );
     assert!(!refused.contains("Does the menu go live?"), "{refused}");
     let third = office
         .kitchen
