@@ -508,6 +508,7 @@ impl Case {
 
     /// The daemon's duty over this case's store and home, which has seen the plan as it stands.
     fn offers(&self) -> Offers {
+        git(self.folder.root(), &["init", "-q", "-b", "tasks"]);
         let build = Build::compiled();
         let daemon = Daemon::at(&build, Home::at(self.home.path()), Some(self.folder.root().to_owned()));
         let daemon = daemon.expect("a daemon");

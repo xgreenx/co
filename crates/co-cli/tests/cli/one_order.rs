@@ -245,7 +245,7 @@ fn a_task_moves_on_the_board_and_a_row_in_its_task() {
         assert!(line.starts_with(&starts), "{list}");
     }
     for key in [&case.first, &rows[0]] {
-        case.refused("manager", &["task", "move", key, "next"]);
+        case.staffed.misused("manager", &["task", "move", key, "next"]);
     }
     assert_eq!((case.order(None).1, case.rows()), (tasks.to_vec(), rows.to_vec()));
 }
@@ -388,7 +388,8 @@ fn a_wrong_place_key_or_base_sets_nothing() {
     };
     let (b2, gone) = (global.key("B2"), global.key("B9"));
     set("dev-1", &b2, "1", &base);
-    set("manager", &b2, "0", &base);
+    let none = ["order", "set", &b2, "--at", "0", "--base", &base];
+    global.0.staffed.misused("manager", &none);
     let why = set("manager", &gone, "1", &base);
     assert!(why.contains(&gone), "{why}");
     assert_eq!(global.reads(), "A1 A2 A3 B1 B2 B3");

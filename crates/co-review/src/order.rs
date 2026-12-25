@@ -216,7 +216,7 @@ impl Work {
 
 impl Company<'_> {
     /// Writes the whole order of the board, made from `base`; refused for a caller who is no manager.
-    pub fn order_board(&mut self, list: Vec<TaskId>, base: Base) -> Result<Set, CompanyError> {
+    pub fn order_board(&mut self, list: &str, base: Base) -> Result<Set, CompanyError> {
         self.manages()?;
         let store = self.store;
         store.write(|write| {
@@ -228,7 +228,7 @@ impl Company<'_> {
     }
 
     /// Writes the whole order of the rows of `task`, made from `base`; refused for a caller who is no manager.
-    pub fn order_rows(&mut self, task: &TaskId, list: Vec<Subtask>, base: Base) -> Result<Set, CompanyError> {
+    pub fn order_rows(&mut self, task: &TaskId, list: &str, base: Base) -> Result<Set, CompanyError> {
         self.manages()?;
         let store = self.store;
         store.write(|write| {

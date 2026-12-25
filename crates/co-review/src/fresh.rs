@@ -13,7 +13,7 @@ use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError, Named as _};
-use crate::last_row::{Board, Crew};
+use crate::last_row::{Board, Crew, Open};
 
 /// A row that a member finished or let go of. One that its lead gave up is not the lead's own work.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,15 +144,9 @@ impl FreshStart<'_> {
         }
         let roster = self.roster;
         let plan = |id: &str| store.text(id, TaskFile::Plan);
-        let listing = store.tasks()?;
-        let told = questions.named_in(store, &listing.tasks)?;
-        let board = Board::of(
-            Crew::of(roster, allowance).past_hold(),
-            listing,
-            plan,
-            store.now(),
-            &told,
-        )?;
+        let open = Open::of(store)?;
+        let told = questions.named_in(store, open.tasks())?;
+        let board = Board::of(Crew::of(roster, allowance).past_hold(), open, plan, store.now(), &told)?;
         let due = awaiting.into_iter().filter_map(|(session, ended)| {
             let (member, running) = (roster.by_session(&session)?, roster.running.get(&session)?);
             let writes = board.to_start(member).iter().any(|row| {

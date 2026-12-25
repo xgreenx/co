@@ -1,10 +1,9 @@
 //! `order`: the orders by which work is offered, printed for all and written by the manager.
 
 use std::num::NonZeroUsize;
-use std::str::FromStr;
 
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
-use co_core::{Refusal, Refuses, TaskId};
+use co_core::{Refusal, TaskId};
 use co_messages::question::About;
 use co_messages::queue::QueueCheck;
 use co_review::order::Set;
@@ -107,8 +106,8 @@ impl SetArgs {
                 let row = row.to_string();
                 co.set_place(&Subtask { task, row }, place, self.base)?
             }
-            (Some(About { task, row: None }), None) => co.order_rows(&task, keys::<Subtask>(&list)?, self.base)?,
-            (None, None) => co.order_board(keys::<TaskId>(&list)?, self.base)?,
+            (Some(About { task, row: None }), None) => co.order_rows(&task, &list, self.base)?,
+            (None, None) => co.order_board(&list, self.base)?,
             (_, Some(_)) => {
                 return Err(Refusal::new(
                     "--at sets the place of one row: name it, such as T-0001/Menu",
@@ -120,25 +119,6 @@ impl SetArgs {
                 )));
             }
         })
-    }
-}
-
-/// The keys of a list, one a line, blank lines left out; refused whole, with every line that is none.
-fn keys<K>(text: &str) -> Result<Vec<K>, Refusal>
-where
-    K: FromStr<Err: Refuses>,
-{
-    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-    let (mut keys, mut wrong) = (Vec::new(), Vec::new());
-    for line in lines {
-        match line.parse::<K>() {
-            Ok(key) => keys.push(key),
-            Err(error) => wrong.push(error.to_string()),
-        }
-    }
-    match wrong.is_empty() {
-        true => Ok(keys),
-        false => Err(Refusal::new(format!("the order stays as it was: {}", wrong.join("; ")))),
     }
 }
 

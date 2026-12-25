@@ -313,24 +313,23 @@ impl<K: Clone + Eq + Hash + ToString> Order<K> {
         self.stands() && !self.places.contains_key(key)
     }
 
-    /// What `list`, made from `base`, gives where `placed` holds now: what it names, then what it leaves out, in the
+    /// What `list`, a key a line, made from `base`, gives where `placed` holds now: what it names, then what it leaves out, in the
     /// places before. A new thing that it leaves out stays new. Refused whole for another base, for what is not open and
     /// for what is named twice.
-    pub fn listed(&self, list: Vec<K>, base: Base, placed: &[Placed<K>]) -> Result<Listed<K>, OrderError> {
+    pub fn listed(&self, list: &str, base: Base, placed: &[Placed<K>]) -> Result<Listed<K>, OrderError> {
         if base != self.base {
             return Err(OrderError::Moved {
                 read: base,
                 stands: self.base,
             });
         }
-        let open: HashSet<&K> = placed.iter().map(|one| &one.key).collect();
-        let mut named = HashSet::new();
-        let mut wrong = Vec::new();
-        for key in &list {
-            if !open.contains(key) {
-                wrong.push(format!("{} is not open", key.to_string()));
-            } else if !named.insert(key) {
-                wrong.push(format!("{} is named twice", key.to_string()));
+        let open: HashMap<String, &K> = placed.iter().map(|one| (one.key.to_string(), &one.key)).collect();
+        let (mut keys, mut named, mut wrong) = (Vec::new(), HashSet::new(), Vec::new());
+        for line in list.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            match open.get(line) {
+                None => wrong.push(format!("{line} names nothing open here")),
+                Some(key) if named.insert(*key) => keys.push((*key).clone()),
+                Some(_) => wrong.push(format!("{line} is named twice")),
             }
         }
         if !wrong.is_empty() {
@@ -339,7 +338,7 @@ impl<K: Clone + Eq + Hash + ToString> Order<K> {
         let left = placed.iter().filter(|one| !named.contains(&one.key)).cloned();
         let (new, left_out): (Vec<Placed<K>>, Vec<Placed<K>>) = left.partition(|one| one.new);
         let [new, left_out] = [new, left_out].map(|placed| placed.into_iter().map(|one| one.key).collect::<Vec<K>>());
-        let keys = list.into_iter().chain(left_out.iter().cloned()).collect();
+        keys.extend(left_out.iter().cloned());
         Ok(Listed { keys, left_out, new })
     }
 }
