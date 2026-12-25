@@ -11,14 +11,14 @@ use co_store::roster::Roster;
 use crate::fixture::{Desk, Outcome, Refused as _};
 
 /// The head of a plan's table.
-const HEAD: &str = "| row | owner | files | runs in parallel with | state |\n|---|---|---|---|---|\n";
+const HEAD: &str = "| row | owner | files | after | state |\n|---|---|---|---|---|\n";
 
 impl Desk {
-    /// Writes the plan of `task`: each of `rows` its label, role, the rows beside it and state.
+    /// Writes the plan of `task`: each of `rows` its label, role, the rows it waits for and state.
     fn frees(&self, task: &str, rows: &[(&str, &str, &str, &str)]) -> Outcome {
         let mut text = HEAD.to_owned();
-        for (label, role, beside, state) in rows {
-            text += &format!("| {label} | free ({role}) | docs/flow.md | {beside} | {state} |\n");
+        for (label, role, after, state) in rows {
+            text += &format!("| {label} | free ({role}) | docs/flow.md | {after} | {state} |\n");
         }
         Ok(fs::write(self.store().root().join(task).join("plan.md"), text)?)
     }
