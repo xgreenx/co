@@ -26,8 +26,10 @@ const COUNTS: &str = "#!/bin/sh\n\
     printf '%s %s %s %s\\n' \"$heard\" \"$TMPDIR\" \"${HOME-none}\" \"$0\"\n";
 /// A stand-in that never reads its sound.
 const DEAF: &str = "#!/bin/sh\nexec /bin/sleep 60\n";
-/// The sandbox the stand-in runs in, which lets it do all it does.
-const OPEN: &str = "(version 1)\n(allow default)\n";
+/// The sandbox the stand-in runs in: like the real program's, it starts no program but `SELF`, which the sandbox
+/// matches by its resolved path, and the system's tools the stand-in uses.
+const OPEN: &str = "(version 1)\n(allow default)\n(deny process-exec)\n\
+    (allow process-exec (literal (param \"SELF\")) (subpath \"/bin\") (subpath \"/usr/bin\"))\n";
 /// The largest piece one request carries.
 const PIECE: usize = 64 * 1024;
 
