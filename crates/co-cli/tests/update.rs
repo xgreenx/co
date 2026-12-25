@@ -417,8 +417,16 @@ impl Checkout {
 
     /// Pins `rev` with `release`, built of the commit `built`.
     fn release_built(&self, rev: &str, built: &str, release: &str) {
+        self.release_lines(
+            rev,
+            &format!("[package.metadata.co]\ncommit = \"{built}\"\n{release}\n"),
+        );
+    }
+
+    /// Pins `rev` with the `lines` of its release.
+    fn release_lines(&self, rev: &str, lines: &str) {
         self.manifest(&format!(
-            "[package.metadata.co]\ncommit = \"{built}\"\n{release}\n[dependencies]\n\
+            "{lines}[dependencies]\n\
              co-cli = {{ git = \"https://github.com/{PROGRAM_REPOSITORY}\", rev = \"{rev}\" }}\n"
         ));
     }
@@ -1652,7 +1660,8 @@ fn a_checkout_s_program_is_named_as_an_update_names_it() {
     assert_ne!(name().expect("a name"), named);
 }
 
-/// Breaks: print the lines, or leave the file, without the record; or print a checksum that is not the file's.
+/// Breaks: print the lines, or leave the file, without the record; print a checksum that is not the file's, or a line
+/// that a pin does not read; or write over a file that stands there.
 #[test]
 fn a_version_no_pin_names_is_fetched_with_its_record_and_its_lines() {
     let checkout = Checkout::open();
@@ -1676,10 +1685,22 @@ fn a_version_no_pin_names_is_fetched_with_its_record_and_its_lines() {
 
     let lines = fetch(true).expect("the lines");
     assert_eq!(fs::read_to_string(&file).expect("the program"), RELEASED);
-    let sum = hex::encode(Sha256::digest(RELEASED));
-    let head = format!("[package.metadata.co]\nversion = \"0.2.0\"\ncommit = \"{rev}\"\nsha256.");
-    assert!(lines.starts_with(&head), "{lines}");
-    assert!(lines.ends_with(&format!(" = \"{sum}\"\n")), "{lines}");
+    checkout.release_lines(&rev, &lines);
+    let server = Releases::open(vec![Releases::holds(RELEASED)]);
+    assert_eq!(checkout.fetch(&rev, &server, 0).result, Ok(()));
+    assert_eq!(checkout.current(), format!("co-{}", checkout.fetched(&rev, RELEASED)));
+    let named = Only::Name {
+        checkout: checkout.root.clone(),
+    };
+    let named = only(&checkout, &checkout.env, named).expect("a name");
+    assert_eq!(named, format!("{}\n", checkout.current()));
+
+    fs::write(&file, "mine").expect("a file");
+    for proven in [true, false] {
+        let refused = fetch(proven).expect_err("a file stands there").to_string();
+        assert!(refused.contains("exists"), "{refused}");
+        assert_eq!(fs::read_to_string(&file).expect("the file"), "mine");
+    }
 }
 
 #[test]

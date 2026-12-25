@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::env::consts::{ARCH, OS};
 use std::fmt;
-use std::fs::{self, OpenOptions, Permissions};
+use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
@@ -140,6 +140,14 @@ pub(crate) enum FetchError {
 }
 
 impl FetchError {
+    /// That `to` was not written, by its cause.
+    fn unwritten(to: &Path) -> impl Fn(io::Error) -> FetchError {
+        move |why| FetchError::Unwritten {
+            path: to.to_owned(),
+            why,
+        }
+    }
+
     /// The step of an update that it stops.
     pub(crate) fn step(&self) -> Step {
         match self {
@@ -155,38 +163,37 @@ impl FetchError {
 struct Program(Vec<u8>);
 
 impl Program {
-    /// Lays it at `to` once `github` shows the signed record that a release built it of `commit`. Without one, no file
-    /// stands there.
+    /// Lays it at `to`, where nothing may stand, once `github` shows the signed record that a release built it of
+    /// `commit`. Without one, no file stands there.
     fn lay(&self, commit: &Commit, github: &dyn GitHub, to: &Path) -> Result<(), FetchError> {
-        let laid = self.write(to, || {
+        let unwritten = FetchError::unwritten(to);
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(to)
+            .map_err(&unwritten)?;
+        let laid = self.write(file, to, || {
             github.built(to, commit, WORKFLOW).map_err(|why| FetchError::Unsigned {
                 commit: commit.clone(),
                 why: Box::new(why),
             })
         });
         if laid.is_err() {
-            fs::remove_file(to).if_there().map_err(|why| FetchError::Unwritten {
-                path: to.to_owned(),
-                why,
-            })?;
+            fs::remove_file(to).if_there().map_err(unwritten)?;
         }
         laid
     }
 
-    /// Writes it to `to` as a new file, which anybody may run only once `proven` says what built it.
-    fn write(&self, to: &Path, proven: impl FnOnce() -> Result<(), FetchError>) -> Result<(), FetchError> {
-        let unwritten = |why| FetchError::Unwritten {
-            path: to.to_owned(),
-            why,
-        };
-        fs::remove_file(to).if_there().map_err(unwritten)?;
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(to)
-            .map_err(unwritten)?;
-        file.write_all(&self.0).map_err(unwritten)?;
+    /// Writes it to `file`, the new one at `to`, which anybody may run only once `proven` says what built it.
+    fn write(
+        &self,
+        mut file: File,
+        to: &Path,
+        proven: impl FnOnce() -> Result<(), FetchError>,
+    ) -> Result<(), FetchError> {
+        let unwritten = FetchError::unwritten(to);
+        file.write_all(&self.0).map_err(&unwritten)?;
         proven()?;
         file.set_permissions(Permissions::from_mode(0o755)).map_err(unwritten)
     }
@@ -194,13 +201,16 @@ impl Program {
 
 impl Release {
     /// Lays the program of `commit` for this platform at `to`, fetched with `env`, once its SHA-256 is the pin's and
-    /// `github` shows the signed record of what built it. Without both, no file stands there.
+    /// `github` shows the signed record of what built it. Without both, no file stands there. One that an update cut
+    /// short left there goes first.
     pub(crate) fn lay(&self, commit: &Commit, github: &dyn GitHub, env: &Env, to: &Path) -> Result<(), FetchError> {
-        self.fetch(&commit.repo, &commit.rev, env)?.lay(commit, github, to)
+        let program = self.fetch(&commit.repo, &commit.rev, env)?;
+        fs::remove_file(to).if_there().map_err(FetchError::unwritten(to))?;
+        program.lay(commit, github, to)
     }
 
-    /// The release `version` of `commit`, which no pin names yet, its program for this platform laid at `to` as
-    /// [`Release::lay`] does, on the signed record alone.
+    /// The release `version` of `commit`, which no pin names yet, its program for this platform laid at `to` on
+    /// the signed record alone. Where something stands at `to`, it stays and nothing is fetched.
     pub(crate) fn unpinned(
         version: Version,
         commit: &Commit,
@@ -208,6 +218,14 @@ impl Release {
         env: &Env,
         to: &Path,
     ) -> Result<Release, FetchError> {
+        if to
+            .symlink_metadata()
+            .if_there()
+            .map_err(FetchError::unwritten(to))?
+            .is_some()
+        {
+            return Err(FetchError::unwritten(to)(io::ErrorKind::AlreadyExists.into()));
+        }
         let program = Release::program(&version.program(&commit.repo), env)?;
         program.lay(commit, github, to)?;
         Ok(Release {

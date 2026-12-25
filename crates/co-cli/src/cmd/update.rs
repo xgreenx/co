@@ -99,13 +99,13 @@ pub enum Only {
         version: Version,
         /// The commit it was built of.
         commit: Sha,
-        /// Where the program goes.
+        /// Where the program goes: a path where nothing stands.
         file: PathBuf,
     },
 }
 
 impl UpdateArgs {
-    /// Starts this update again with the company's settings, once it wrote them to `missing`, the file the program
+    /// Starts this command again, with the words it was called with and the company's settings, once it wrote them to `missing`, the file the program
     /// lacks beside it: they are those of origin's main, as the checkout around the program last saw it. Answers only
     /// why it did not.
     pub fn restored(missing: PathBuf) -> Refusal {
@@ -128,7 +128,7 @@ impl UpdateArgs {
             return refused(&e);
         }
         match env::current_exe() {
-            Ok(program) => refused(&process::Command::new(program).arg("update").exec()),
+            Ok(program) => refused(&process::Command::new(program).args(env::args_os().skip(1)).exec()),
             Err(e) => refused(&e),
         }
     }
