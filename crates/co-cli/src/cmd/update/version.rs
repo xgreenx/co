@@ -2,6 +2,7 @@
 //! GitHub, the main checkout and `bin` say: it tries the version with its pin, opens the request that names it, merges
 //! it once its approvals are in, updates, and looks at what serves. It stops at the first step that fails, and says which.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
@@ -22,6 +23,7 @@ use co_messages::queue::QueueCheck;
 use co_store::store::Store;
 use co_sys::FileLock;
 use jiff::{SignedDuration, Timestamp};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::beside::ACTS;
@@ -40,6 +42,8 @@ const FILE: &str = "version.toml";
 const LOCKED: &str = "build/co/Cargo.lock";
 /// What a trial passed on, in the folder of its version.
 const TRIAL: &str = "tried.json";
+/// The new faults that its looks named, beside it.
+const FAULTS: &str = "faults.json";
 /// How long one command of a trial or a look may take.
 const TRIED: Duration = Duration::from_secs(60 * 60);
 /// The variable that names a trial's command the program under trial.
@@ -52,6 +56,10 @@ const NUMBER: &str = "CO_VERSION";
 pub struct VersionArgs {
     /// The version to bring live, such as 0.3.0, or `back` for the one before the version that main names.
     pub to: To,
+    /// You looked at the faults that the last look named, and they are no reason to go back: why. It is kept with them, and
+    /// the look goes on.
+    #[arg(long, value_name = "WHY")]
+    pub seen: Option<String>,
 }
 
 /// Where a version goes.
@@ -146,8 +154,10 @@ pub struct Trials {
 struct Log {
     /// The file, from the company's work folder.
     file: PathBuf,
-    /// How long it is read after an install, and as long before.
+    /// How long it is read after an install.
     after: SignedDuration,
+    /// How long before the install a fault has to be missing to count as new.
+    before: SignedDuration,
     /// Parts of the faults that every start brings: they are named and stop nothing.
     #[serde(default)]
     starts: Vec<String>,
@@ -169,6 +179,10 @@ struct Tried {
     back: bool,
 }
 
+/// The new faults that the looks at a version named, each with why it is no reason to go back once somebody said so.
+#[derive(Default, Serialize, Deserialize)]
+struct Named(BTreeMap<String, Option<String>>);
+
 /// The way of a version into the main checkout and onto its services.
 pub struct Way<'a> {
     /// The update that installs it.
@@ -181,7 +195,11 @@ pub struct Way<'a> {
 
 impl CliCommand for VersionArgs {
     fn queue(&self) -> QueueCheck {
-        QueueCheck::Forward
+        match self.to {
+            To::Version(_) => QueueCheck::Forward,
+            // It is called where the version that serves misbehaves, and waits on nobody's messages.
+            To::Back => QueueCheck::Read,
+        }
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
@@ -205,14 +223,14 @@ impl CliCommand for VersionArgs {
             requests: &CompanyRequests { main: &main, env },
             work: &work,
         };
-        way.go(&self.to, ctx.out)?;
+        way.go(&self, ctx.out)?;
         Ok(ExitCode::SUCCESS)
     }
 }
 
 impl Way<'_> {
     /// Goes as far as it can, saying each step on `out`. Refused while another one is under way.
-    pub fn go(&self, to: &To, out: &mut dyn Write) -> Result<(), Refusal> {
+    pub fn go(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
         let folder = self.folder();
         let unwritten = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         fs::create_dir_all(&folder).map_err(unwritten)?;
@@ -221,11 +239,14 @@ impl Way<'_> {
             let other = fs::read_to_string(&under_way).unwrap_or_default();
             return Err(Refusal::new(format!("`co version {}` is under way", other.trim())));
         };
-        under_way.replace_with(to.to_string().as_bytes()).map_err(unwritten)?;
-        self.locked(to, out)
+        under_way
+            .replace_with(args.to.to_string().as_bytes())
+            .map_err(unwritten)?;
+        self.locked(args, out)
     }
 
-    fn locked(&self, to: &To, out: &mut dyn Write) -> Result<(), Refusal> {
+    fn locked(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
+        let to = &args.to;
         let main = self.main();
         let head = main.fetched().at(Stage::Checks)?;
         let named = Way::pin(&main.git(&["show", &format!("{head}:{PIN}")])?).at(Stage::Checks)?;
@@ -235,8 +256,14 @@ impl Way<'_> {
         if !went_back {
             let next = Next::of(to, &main, (&head, &named)).at(Stage::Checks)?;
             if next.commit != named {
+                if args.seen.is_some() {
+                    return Err(format!("--seen is for the faults of {named}, which main names")).at(Stage::Checks);
+                }
                 return self.requested(&next, to, out);
             }
+        }
+        if let Some(why) = &args.seen {
+            self.seen(&named, why).at(Stage::Look)?;
         }
         if serves {
             self.look(&named, to, out)
@@ -287,11 +314,40 @@ impl Way<'_> {
 
     /// What the last trial of `version` on this machine passed on; none without one that passed.
     fn tried(&self, version: &Commit) -> Result<Option<Tried>, Refusal> {
-        let file = self.own(version).join(TRIAL);
+        self.kept(version, TRIAL)
+    }
+
+    /// What `file` keeps of `version`; none where it is not there.
+    fn kept<T: DeserializeOwned>(&self, version: &Commit, file: &str) -> Result<Option<T>, Refusal> {
+        let file = self.own(version).join(file);
         let unread = |why: String| Refusal::new(format!("{}: {why}", file.display()));
         let text = fs::read(&file).if_there().map_err(|e| unread(e.to_string()))?;
         text.map(|text| serde_json::from_slice(&text).map_err(|e| unread(e.to_string())))
             .transpose()
+    }
+
+    /// Keeps `what` of `version` in `file`.
+    fn keep(&self, version: &Commit, file: &str, what: &impl Serialize) -> Result<(), Refusal> {
+        let own = self.own(version);
+        let file = own.join(file);
+        let unwritten = |why: String| Refusal::new(format!("{}: {why}", file.display()));
+        let text = serde_json::to_vec(what).map_err(|e| unwritten(e.to_string()))?;
+        fs::create_dir_all(&own)
+            .and_then(|()| file.replace_with(&text))
+            .map_err(|e| unwritten(e.to_string()))
+    }
+
+    /// Keeps `why` with each fault of `version` that a look named and nobody answered yet.
+    fn seen(&self, version: &Commit, why: &str) -> Result<(), Refusal> {
+        let mut named: Named = self.kept(version, FAULTS)?.unwrap_or_default();
+        let mut open = named.0.values_mut().filter(|seen| seen.is_none()).peekable();
+        if open.peek().is_none() {
+            return Err(Refusal::new(format!(
+                "no look at {version} named a fault that waits for --seen"
+            )));
+        }
+        open.for_each(|seen| *seen = Some(why.to_owned()));
+        self.keep(version, FAULTS, &named)
     }
 
     fn main(&self) -> MainGit<'_> {
@@ -326,12 +382,20 @@ impl Way<'_> {
         fs::create_dir_all(&own).at(Stage::Pin)?;
         self.leave(&checkout).at(Stage::Pin)?;
         let shown = checkout.display().to_string();
-        main.git(&["worktree", "add", "--quiet", "--detach", &shown, next.on.as_str()])
+        // A program finds its company's settings through the git folder that a checkout shares, so this one has its own.
+        let from = main.main.display().to_string();
+        main.git(&["clone", "--quiet", "--shared", "--no-checkout", &from, &shown])
             .at(Stage::Pin)?;
         let there = MainGit {
             main: &checkout,
             env: self.update.env,
         };
+        there
+            .git(&["remote", "set-url", "origin", &main.address()?])
+            .at(Stage::Pin)?;
+        there
+            .git(&["checkout", "--quiet", "--detach", next.on.as_str()])
+            .at(Stage::Pin)?;
         fs::create_dir_all(&bin).at(Stage::Pin)?;
         let laid = bin.join(CURRENT);
         match &next.made {
@@ -366,9 +430,24 @@ impl Way<'_> {
                     .checkout
                     .join("bin")
                     .join(Tree::in_files(&checkout)?.binary());
-                fs::copy(&before, &laid)
-                    .map_err(|e| format!("{}, the program before: {e}", before.display()))
-                    .at(Stage::Fetch)?;
+                if before.exists() {
+                    fs::copy(&before, &laid)
+                        .map_err(|e| format!("{}, the program before: {e}", before.display()))
+                        .at(Stage::Fetch)?;
+                } else {
+                    let text = fs::read_to_string(checkout.join(PIN)).at(Stage::Pin)?;
+                    let pin = Pin::of(&text).at(Stage::Pin)?;
+                    pin.and_then(|pin| pin.lay(self.update.github, self.update.env, &laid))
+                        .ok_or_else(|| {
+                            format!(
+                                "bin holds {} no longer and its pin names no release: open a request that puts the pin \
+                                 back by hand, and `co update` builds it",
+                                next.commit
+                            )
+                        })
+                        .at(Stage::Fetch)?
+                        .at(Stage::Fetch)?;
+                }
             }
         }
         // It reads the settings beside it and the tables in `build` beside its folder.
@@ -395,12 +474,13 @@ impl Way<'_> {
                 .at(Stage::Trial)?;
             out.print(format_args!("passed: {}\n", command.join(" ")))?;
         }
-        let record = serde_json::to_vec(&Tried {
+        let record = Tried {
             head: tried.clone(),
             back: matches!(next.made, Made::Merge(_)),
-        });
-        let record = record.at(Stage::Trial)?;
-        own.join(TRIAL).replace_with(&record).at(Stage::Trial)?;
+        };
+        self.keep(&next.commit, TRIAL, &record).at(Stage::Trial)?;
+        main.git(&["fetch", "--quiet", "--no-write-fetch-head", &shown, "HEAD"])
+            .at(Stage::Request)?;
         let to = format!("+{tried}:refs/heads/{}", next.branch);
         main.git(&["push", "--quiet", &main.address()?, &to])
             .at(Stage::Request)?;
@@ -413,11 +493,9 @@ impl Way<'_> {
 
     /// Takes away the checkout of a trial.
     fn leave(&self, checkout: &Path) -> Result<(), Refusal> {
-        if checkout.exists() {
-            let shown = checkout.display().to_string();
-            self.main().git(&["worktree", "remove", "--force", &shown])?;
-        }
-        Ok(())
+        let gone = fs::remove_dir_all(checkout).if_there();
+        gone.map(drop)
+            .map_err(|e| Refusal::new(format!("{}: {e}", checkout.display())))
     }
 
     /// Brings `head`, which names `version`, into the main checkout, updates, and looks at what serves.
@@ -441,7 +519,7 @@ impl Way<'_> {
     }
 
     /// Looks at `version`, which serves: its own word on the settings, the company's looks, and the faults in the log
-    /// since it serves that the same time before has not. A later call finds the same faults.
+    /// since it serves that the time before has not. A later call finds the same faults.
     fn look(&self, version: &Commit, to: &To, out: &mut dyn Write) -> Result<(), Refusal> {
         let checkout = &self.update.checkout;
         let program = checkout.join("bin").join(CURRENT);
@@ -459,17 +537,23 @@ impl Way<'_> {
                 out.print(format_args!("serves; its log is read in {left:#}\n"))?;
                 SystemClock.sleep(left.unsigned_abs());
             }
-            let new = log.new_faults(self.work, began).at(Stage::Look)?;
-            let (start, other): (Vec<_>, Vec<_>) = new
-                .into_iter()
-                .partition(|fault| log.starts.iter().any(|known| fault.contains(known.as_str())));
-            for fault in start {
-                out.print(format_args!("as each start brings: {fault}\n"))?;
+            let mut named: Named = self.kept(version, FAULTS).at(Stage::Look)?.unwrap_or_default();
+            let mut stops = Vec::new();
+            for (fault, count) in log.new_faults(self.work, began).at(Stage::Look)? {
+                if log.starts.iter().any(|known| fault.contains(known.as_str())) {
+                    out.print(format_args!("as each start brings, {count} times: {fault}\n"))?;
+                } else if let Some(why) = named.0.entry(fault.clone()).or_default() {
+                    out.print(format_args!("seen, {why}, {count} times: {fault}\n"))?;
+                } else {
+                    stops.push(format!("{count} times: {fault}"));
+                }
             }
-            if !other.is_empty() {
+            if !stops.is_empty() {
+                self.keep(version, FAULTS, &named).at(Stage::Look)?;
                 let why = format!(
-                    "the log has faults that it had not before:\n{}\n`co version back` takes the version back",
-                    other.join("\n")
+                    "the log has faults that it had not before:\n{}\n`co version back` takes a version back; \
+                     `co version {to} --seen \"<why>\"` goes on once you looked at them",
+                    stops.join("\n")
                 );
                 return Err(why).at(Stage::Look);
             }
@@ -504,17 +588,17 @@ impl Way<'_> {
 }
 
 impl Log {
-    /// The faults in the time after `began` that the same time before it has not, each with its count.
-    fn new_faults(&self, work: &Path, began: Timestamp) -> Result<Vec<String>, Refusal> {
+    /// The faults in the time after `began` that the time before it has not, each with its count.
+    fn new_faults(&self, work: &Path, began: Timestamp) -> Result<Vec<(String, usize)>, Refusal> {
         let file = work.join(&self.file);
         let log = fs::read(&file).map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
         let log = String::from_utf8_lossy(&log);
-        let before = Faults::between(&log, began - self.after, began);
+        let before = Faults::between(&log, began - self.before, began);
         let since = Faults::between(&log, began, began + self.after);
         let new = since.new_since(&before);
         Ok(new
             .into_iter()
-            .map(|(fault, count)| format!("{count} times: {fault}"))
+            .map(|(fault, count)| (fault.to_owned(), count))
             .collect())
     }
 }
