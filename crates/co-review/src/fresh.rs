@@ -1,13 +1,19 @@
 //! Members whose memory still holds a row they ended: each begins an empty conversation before it takes the next one.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
-use co_core::{At, Body, Event, MANAGER, TEAM_LEAD};
+use co_core::{At, Body, Event, ForWhom, MANAGER, TEAM_LEAD};
+use co_store::raised::TellsQuestions;
 use co_store::roster::Roster;
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
+use co_store::store::{ReadStore, StoreError};
+use co_store::task::{TaskFile, Tasks as _};
+use jiff::Timestamp;
 
-use crate::company::{Company, CompanyError};
+use crate::company::{Company, CompanyError, Named as _};
+use crate::last_row::{Board, Crew};
 
 /// A row that a member finished or let go of. One that its lead gave up is not the lead's own work.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,24 +42,70 @@ impl EndedRow {
     }
 }
 
-impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The members of `roster` that begin an empty conversation before anything new, by session, each with the row it
-    /// ended last since its conversation began. Only those the company names for it; never a manager or a
-    /// team lead, who end rows that others did; and only sessions whose conversation `co` knows: any other could not be
-    /// told to begin one.
-    pub fn awaiting_fresh(&self, roster: &Roster) -> Result<BTreeMap<String, EndedRow>, CompanyError> {
-        let served = roster.members().iter().filter(|member| {
-            let named = self.config.routing.fresh_start.serves(&member.name);
+/// The file in a member's work folder where it writes what its next conversation has to know.
+const NOTE: &str = "next.md";
+
+/// A member's note for its next conversation, which knows nothing but that and its card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandOver(pub PathBuf);
+
+impl HandOver {
+    /// The note of `member`, whose folder is one of `work`.
+    pub fn of(work: &Path, member: &str) -> HandOver {
+        HandOver(work.join(member).join(NOTE))
+    }
+
+    /// Whether it says something and was written after `at`.
+    pub fn written_since(&self, at: At) -> bool {
+        let written = fs::metadata(&self.0).and_then(|note| Ok((note.len(), note.modified()?)));
+        written.is_ok_and(|(size, written)| size > 0 && written > SystemTime::from(Timestamp::from(at)))
+    }
+}
+
+/// A member whose memory nothing needs any more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Due {
+    /// The row it ended last.
+    pub ended: EndedRow,
+    /// Its note.
+    pub note: HandOver,
+}
+
+impl Due {
+    /// Whether it wrote its note since that end, so that it can begin anew.
+    pub fn noted(&self) -> bool {
+        self.note.written_since(self.ended.at)
+    }
+}
+
+/// Whose sessions begin an empty conversation once a row of their own has ended.
+#[derive(Clone, Copy)]
+pub struct FreshStart<'a> {
+    /// Whom the company names for it.
+    pub served: &'a ForWhom,
+    /// The staff.
+    pub roster: &'a Roster,
+}
+
+impl FreshStart<'_> {
+    /// The members that begin an empty conversation before anything new, by session, each with the row it ended last
+    /// since its conversation began, as the logs of `store`'s tasks tell. Only those named for it; never a manager or
+    /// a team lead, who end rows that others did; and only sessions whose conversation `co` knows: any other could not
+    /// be told to begin one.
+    pub fn awaiting(&self, store: &ReadStore) -> Result<BTreeMap<String, EndedRow>, StoreError> {
+        let FreshStart { served, roster } = *self;
+        let members = roster.members().iter().filter(|member| {
+            let named = served.serves(&member.name);
             named && ![MANAGER, TEAM_LEAD].contains(&member.role.as_str())
         });
-        let since: BTreeMap<&str, At> = served
+        let since: BTreeMap<&str, At> = members
             .filter_map(|member| Some((member.session.as_str(), roster.running.get(&member.session)?.since)))
             .collect();
         let mut awaiting: BTreeMap<String, EndedRow> = BTreeMap::new();
         let Some(oldest) = since.values().min() else {
             return Ok(awaiting);
         };
-        let listing = self.store.as_ref().tasks()?;
+        let listing = store.tasks()?;
         for task in listing.iter() {
             for event in task.events.iter().rev().take_while(|event| event.at > *oldest) {
                 if since.get(event.session.as_str()).is_none_or(|since| event.at <= *since) {
@@ -72,5 +124,61 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
         }
         Ok(awaiting)
+    }
+
+    /// Those of [`FreshStart::awaiting`] whose memory nothing needs any more: none that still writes a row it took in
+    /// the same conversation, which it can work on now, or could without a hold of the owner's, and has no open request
+    /// for. `questions` tells those that rows
+    /// wait for: one it does not know would pass for a wait, and a half-written row for nothing to remember. `allowance`
+    /// is what a member may hold, and `work` holds the members' folders.
+    pub fn due(
+        &self,
+        store: &ReadStore,
+        questions: &dyn TellsQuestions,
+        allowance: u8,
+        work: &Path,
+    ) -> Result<BTreeMap<String, Due>, CompanyError> {
+        let awaiting = self.awaiting(store)?;
+        if awaiting.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let roster = self.roster;
+        let plan = |id: &str| store.text(id, TaskFile::Plan);
+        let listing = store.tasks()?;
+        let told = questions.named_in(store, &listing.tasks)?;
+        let board = Board::of(
+            Crew::of(roster, allowance).past_hold(),
+            listing,
+            plan,
+            store.now(),
+            &told,
+        )?;
+        let due = awaiting.into_iter().filter_map(|(session, ended)| {
+            let (member, running) = (roster.by_session(&session)?, roster.running.get(&session)?);
+            let writes = board.to_start(member).iter().any(|row| {
+                let take = board.take(row).filter(|take| take.name == member.name);
+                take.is_some_and(|take| take.at > running.since)
+            });
+            let note = HandOver::of(work, &member.name);
+            (!writes).then_some((session, Due { ended, note }))
+        });
+        Ok(due.collect())
+    }
+}
+
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The members of `roster` that begin an empty conversation before anything new, as [`FreshStart::awaiting`] finds
+    /// them with whom the company names for it.
+    pub fn awaiting_fresh(&self, roster: &Roster) -> Result<BTreeMap<String, EndedRow>, CompanyError> {
+        let served = &self.config.routing.fresh_start;
+        Ok(FreshStart { served, roster }.awaiting(self.store.as_ref())?)
+    }
+
+    /// Those of [`Company::awaiting_fresh`] whose memory nothing needs any more, as [`FreshStart::due`] finds them;
+    /// `work` holds the members' folders.
+    pub fn due_fresh(&self, roster: &Roster, work: &Path) -> Result<BTreeMap<String, Due>, CompanyError> {
+        let routing = &self.config.routing;
+        let served = &routing.fresh_start;
+        FreshStart { served, roster }.due(self.store.as_ref(), &*self.questions, routing.allowance, work)
     }
 }
