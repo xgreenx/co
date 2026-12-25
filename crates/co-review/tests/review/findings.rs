@@ -50,6 +50,8 @@ pub(crate) struct Doc<'a> {
     pub(crate) components: Vec<Part<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) prior: Vec<Judged>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) back: Vec<&'a str>,
 }
 
 pub(crate) const KEPT: Found = Found {
@@ -90,6 +92,7 @@ impl<'a> Doc<'a> {
             findings: findings.to_vec(),
             components: vec![HELD],
             prior: Vec::new(),
+            back: Vec::new(),
         }
     }
 
