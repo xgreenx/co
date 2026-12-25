@@ -79,11 +79,11 @@ fn a_row_that_names_another_is_listed_last_with_that_member() -> Outcome {
     let plan = format!("{HEAD}| A. one | dev-b | a.rs | | open |\n| B. two | free (developer) | b.rs | | open |\n");
     fs::write(desk.store().root().join(task).join("plan.md"), plan)?;
     let first = "Free for you, the one to take first at the top:";
-    let free = format!("- `co take {task} B`: two");
+    let free = format!("- `co take {task} B`: Two");
     assert_eq!(desk.free_to("dev-b", &[])?, format!("{first}\n{free}"));
     assert_eq!(
         desk.free_to("dev-a", &[])?,
-        format!("{first}\n{free}\n- `co take {task} A`: one (It names dev-b, who has not begun it.)")
+        format!("{first}\n{free}\n- `co take {task} A`: One (It names dev-b, who has not begun it.)")
     );
     Ok(())
 }
