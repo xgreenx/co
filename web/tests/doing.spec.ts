@@ -31,7 +31,7 @@ test('a member in the list says which piece they hold, of several the latest, an
   expect(Math.round(lines)).toBeLessThanOrEqual(2)
   await page.screenshot({ path: info.outputPath('list.png') })
   await ring.getByRole('button', { name: 'dev-2' }).click()
-  await expect(does).toHaveText(/^Calendar: days without deliveryOld maps for 45 minAt rest since/)
+  await expect(does).toHaveText(/^Days without deliveryOld maps for 45 minAt rest since/)
   await ring.getByRole('button', { name: 'rev-1' }).click()
   await expect(does).toContainText('On no piece shown here')
   // Without any moment nobody says which is the latest.
@@ -56,7 +56,7 @@ test('on the map a name under the pointer says what that member does, clear of t
   test.skip(info.project.name === 'android', 'a phone has no pointer: a tap opens the task')
   const { planet, note } = await map(company, page)
   await planet.getByText('dev-1', { exact: true }).hover()
-  await expect(note).toHaveText(/^dev-1Calendar: days without deliveryGarden shop for 45 minAt work since [\d:]+$/)
+  await expect(note).toHaveText(/^dev-1Days without deliveryGarden shop for 45 minAt work since [\d:]+$/)
   await page.screenshot({ path: info.outputPath('map.png') })
   const [words, sign] = [(await note.boundingBox())!, (await planet.locator('.sign').boundingBox())!]
   const beside = words.x + words.width <= sign.x || words.x >= sign.x + sign.width

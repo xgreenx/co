@@ -240,7 +240,7 @@ export const rows: Rows = {
     },
     {
       "id": "Calendar",
-      "label": "Calendar: days without delivery",
+      "label": "Days without delivery",
       "text": "Calendar: days without delivery",
       "owners": [
         "dev-1"
@@ -253,7 +253,7 @@ export const rows: Rows = {
     },
     {
       "id": "Basket",
-      "label": "Basket: seeds by weight",
+      "label": "Seeds by weight",
       "text": "Basket: seeds by weight",
       "owners": [
         "dev-2",

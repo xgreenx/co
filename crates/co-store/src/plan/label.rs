@@ -1,5 +1,6 @@
 //! A row's label as a reader takes it in: its name, a sentence on it, and all of it.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -18,7 +19,7 @@ static TAG: LazyLock<Regex> = pattern!(r"\[[^\[\]]*\]([^(]|$)");
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Label {
     /// The bold words it opens with, else its first sentence, or what stands before the first `:` or `;` of a long one;
-    /// without its id and what stands in parentheses.
+    /// without the row's id and what stands in parentheses, and with a capital where the id went.
     pub name: String,
     /// The first sentence after the name, whole; none where it is long or begins inside another sentence.
     pub says: Option<String>,
@@ -29,10 +30,7 @@ pub struct Label {
 impl From<&str> for Label {
     fn from(label: &str) -> Label {
         let text = unmarked(label);
-        let own = match label.split_once(char::is_whitespace) {
-            Some((first, rest)) if short_id(first) && !rest.trim().is_empty() => rest.trim_start(),
-            _ => label,
-        };
+        let own = without_id(label);
         let (name, rest) = match own.strip_prefix("**").and_then(|bold| bold.split_once("**")) {
             // A lone bold word is the row's id, or the first of its name.
             Some((bold, rest)) if bold.trim().contains(char::is_whitespace) => {
@@ -51,7 +49,10 @@ impl From<&str> for Label {
             Some(brief) if name.chars().count() > BRIEF => brief,
             _ => name.trim_end_matches(STOPS),
         };
-        let name = name.to_owned();
+        let name = match own == label {
+            true => name.to_owned(),
+            false => opened(name, own.trim_start_matches("**").starts_with('`')),
+        };
         let rest = tidy(&unmarked(&rest));
         let (next, _) = sentence(rest.trim_start_matches(STOPS).trim_start());
         let whole =
@@ -61,6 +62,42 @@ impl From<&str> for Label {
             says: (whole && next.chars().count() <= BRIEF).then(|| next.to_owned()),
             text,
         }
+    }
+}
+
+/// `label` without the row's id where that stands apart from the words on it: before a `:` or `.`, in the bold words or not,
+/// or before bold words of their own. An id that opens the sentence itself stays.
+fn without_id(label: &str) -> Cow<'_, str> {
+    let Some((first, rest)) = label.split_once(char::is_whitespace) else {
+        return label.into();
+    };
+    let (word, rest) = (first.trim_matches(['*', '_', '.', ':']), rest.trim_start());
+    let one_word = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '~'));
+    if rest.is_empty() || !one_word {
+        return label.into();
+    }
+    let bold = first.starts_with("**") && !first.ends_with("**");
+    match first.trim_end_matches('*').ends_with(['.', ':']) {
+        true if bold => format!("**{rest}").into(),
+        true => rest.into(),
+        false if short_id(first) || !bold && rest.starts_with("**") => rest.into(),
+        false => label.into(),
+    }
+}
+
+/// `name` as a sentence begins, with a capital; a word of code, or one with other signs or capitals in it, stays.
+fn opened(name: &str, code: bool) -> String {
+    let plain = name
+        .split_whitespace()
+        .next()
+        .is_some_and(|word| word.chars().all(char::is_lowercase));
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if plain && !code => first.to_uppercase().chain(chars).collect(),
+        _ => name.to_owned(),
     }
 }
 

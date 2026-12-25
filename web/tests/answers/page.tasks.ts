@@ -16,7 +16,7 @@ export const tasks: Tasks = {
       "rows": [
         {
           "id": "Calendar",
-          "label": "Calendar: days without delivery",
+          "label": "Days without delivery",
           "says": null,
           "owners": [
             "dev-1"
@@ -28,7 +28,7 @@ export const tasks: Tasks = {
         },
         {
           "id": "Basket",
-          "label": "Basket: seeds by weight",
+          "label": "Seeds by weight",
           "says": null,
           "owners": [
             "dev-2",
@@ -131,7 +131,7 @@ export const tasks: Tasks = {
       "rows": [
         {
           "id": "Stops",
-          "label": "Stops: the next three buses",
+          "label": "The next three buses",
           "says": null,
           "owners": [
             "rev-1"
@@ -299,7 +299,7 @@ export const tasks: Tasks = {
       "rows": [
         {
           "id": "Scans",
-          "label": "Scans: sorted by year",
+          "label": "Sorted by year",
           "says": null,
           "owners": [],
           "taken": null,
