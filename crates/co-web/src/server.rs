@@ -324,7 +324,6 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         ))
     }
 
-    /// The answer to what a page of this site sends.
     /// Begins, feeds, ends or stops the owner's recording, for a browser that holds a pass alone.
     fn speak(&self, connection: &mut Connection<UnixStream>, head: &RequestHead) -> Result<Answer, RequestError> {
         let Some(microphone) = &self.server.microphone else {
@@ -362,6 +361,7 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         }
     }
 
+    /// The answer to what a page of this site sends.
     fn post(&self, connection: &mut Connection<UnixStream>, mut head: RequestHead) -> Result<Answer, RequestError> {
         let length = head.length(match head.path() {
             PRESS | CHALLENGE => PRESS_MAX,
