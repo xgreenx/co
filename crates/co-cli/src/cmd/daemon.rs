@@ -958,12 +958,12 @@ impl Daemon {
             looked: Looked::default(),
         };
         running.start(&duties, leads).map_err(started)?;
-        let merges = LastMerge {
+        let last = LastMerge {
             staff: Arc::clone(&kept),
             store: Arc::clone(self.store.reading()),
             sends: duties.sends.clone(),
         };
-        running.start(&duties, merges).map_err(started)?;
+        running.start(&duties, last).map_err(started)?;
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(self.store.reading()));
         running.start(&duties, Safeguards { staff }).map_err(started)?;
         let store = self.store.clone();
