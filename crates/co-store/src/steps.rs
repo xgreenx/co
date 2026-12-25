@@ -38,7 +38,8 @@ checked_text!(
 );
 
 /// The steps of one row as their writer gives them, a line each, in the order they are done.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "Vec<StepText>")]
 pub struct StepList(Vec<StepText>);
 
 /// A text that is no list of steps.
@@ -50,6 +51,24 @@ pub enum NoSteps {
     /// Two lines say the same.
     #[error("two steps say the same: {0}")]
     Twice(StepText),
+    /// A step stands above the first row's name.
+    #[error("name the row on a line of its own above its steps: {0}")]
+    Rowless(StepText),
+    /// Two lists name one row.
+    #[error("the steps of `{0}` are given twice")]
+    RowTwice(String),
+}
+
+impl TryFrom<Vec<StepText>> for StepList {
+    type Error = NoSteps;
+
+    fn try_from(steps: Vec<StepText>) -> Result<StepList, NoSteps> {
+        let again = |(at, step): &(usize, &StepText)| steps[..*at].contains(step);
+        match steps.iter().enumerate().find(again) {
+            Some((_, step)) => Err(NoSteps::Twice(step.clone())),
+            None => Ok(StepList(steps)),
+        }
+    }
 }
 
 impl FromStr for StepList {
@@ -57,15 +76,52 @@ impl FromStr for StepList {
 
     /// A step for each line that is not empty, a list's `- ` before it left out.
     fn from_str(text: &str) -> Result<StepList, NoSteps> {
-        let mut steps: Vec<StepText> = Vec::new();
+        let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        let steps = lines.map(|line| line.strip_prefix("- ").unwrap_or(line).trim_start().parse::<StepText>());
+        steps.collect::<Result<Vec<_>, _>>()?.try_into()
+    }
+}
+
+/// The steps given for one row of a plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowList {
+    /// The row, by its short name.
+    pub row: String,
+    /// Its steps.
+    pub steps: StepList,
+}
+
+/// The steps given for several rows of a plan: each row's name on a line, and below it its steps, each behind `- `.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RowLists(pub Vec<RowList>);
+
+impl FromStr for RowLists {
+    type Err = NoSteps;
+
+    fn from_str(text: &str) -> Result<RowLists, NoSteps> {
+        let mut rows: Vec<(String, Vec<StepText>)> = Vec::new();
         for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-            let step: StepText = line.strip_prefix("- ").unwrap_or(line).trim_start().parse()?;
-            if steps.contains(&step) {
-                return Err(NoSteps::Twice(step));
+            let Some(step) = line.strip_prefix("- ") else {
+                let row = line.trim_end_matches(':').to_owned();
+                if rows.iter().any(|(named, _)| *named == row) {
+                    return Err(NoSteps::RowTwice(row));
+                }
+                rows.push((row, Vec::new()));
+                continue;
+            };
+            let step: StepText = step.trim_start().parse()?;
+            match rows.last_mut() {
+                Some((_, steps)) => steps.push(step),
+                None => return Err(NoSteps::Rowless(step)),
             }
-            steps.push(step);
         }
-        Ok(StepList(steps))
+        let list = |(row, steps): (String, Vec<StepText>)| {
+            Ok(RowList {
+                row,
+                steps: steps.try_into()?,
+            })
+        };
+        Ok(RowLists(rows.into_iter().map(list).collect::<Result<_, NoSteps>>()?))
     }
 }
 

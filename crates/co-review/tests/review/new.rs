@@ -137,6 +137,7 @@ fn the_manager_writes_the_new_task_s_intake_and_its_team_lead_does_not() -> Outc
         base: None,
         same: &[],
         split: SplitAnswer::Missing,
+        steps: &[],
     };
     let lead = Assigned {
         role: "team-lead".into(),
