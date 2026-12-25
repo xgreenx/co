@@ -96,8 +96,8 @@ pub struct Send {
     /// With `--re`: the answer asks one back, such as new work, and stays open for its reader until answered.
     #[arg(long, requires = "re", conflicts_with = "notice")]
     pub ask: bool,
-    /// With `--re`, to `owner`: a file that goes with the answer, 50 MB at most, up to 10 of them. He sees a picture,
-    /// opens a PDF or a text, and saves any other. It is taken from your own work folder; a text is refused where the
+    /// With `--re`, to `owner`: a file that goes with the answer, 50 MB at most, up to 10 of them. They see a picture,
+    /// open a PDF or a text, and save any other. It is taken from your own work folder; a text is refused where the
     /// page may not show what it says, and nobody reads the others: look at each yourself.
     #[arg(long, requires = "re", value_name = "PATH")]
     pub file: Vec<PathBuf>,
