@@ -31,7 +31,7 @@ use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
-    StaffLimits, System, SystemClock, Unwound, WATCHER, Wakes,
+    StaffLimits, System, SystemClock, WATCHER, Wakes,
 };
 use co_github::{Carry, FetchLogin, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
@@ -43,6 +43,7 @@ use co_messages::queue::QueueCheck;
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::underway::Underway;
+use co_messages::word::Words;
 use co_reader::ReportReader;
 use co_review::company::Company;
 use co_review::holds::Untold;
@@ -79,6 +80,7 @@ use co_watch::notesources::NoteSources;
 use co_watch::offers::{OfferNews, Offers};
 use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
+use co_watch::published::Releases;
 use co_watch::quiet::SlowBuilds;
 use co_watch::reminders::DueReminders;
 use co_watch::resolved::Resolved;
@@ -112,6 +114,7 @@ use staffed::StoreStaffed;
 
 use crate::cmd::msg::Print;
 use crate::cmd::reading::AppReads;
+use crate::unwound::Unwound;
 use crate::{Checked, Command as CliCommand, Context};
 
 /// The store's message log, which the daemon's log starts from.
@@ -119,7 +122,7 @@ const MESSAGES: &str = "messages";
 /// What the stop judgements read of the transcripts, in the daemon's state folder, saved as it ends.
 const READS: &str = "transcript-reads";
 /// The folder of the repositories' copies in the daemon's state.
-const MIRRORS: &str = "mirrors";
+pub const MIRRORS: &str = "mirrors";
 /// The file of GitHub's news that is taken and not told, in the daemon's state.
 const UNTOLD: &str = "github-untold.json";
 /// The settings folder of the main checkout, whose roles name their weekly runs.
@@ -224,6 +227,8 @@ pub struct Started {
     slack: Option<SlackDoor>,
     /// The room every answer reads, which the log opens into.
     room: Arc<Room>,
+    /// The owner's words, whose files that waited too long go once the log is open: it names those of answers.
+    words: Arc<Words>,
     log: Log,
     listener: UnixListener,
     socket: PathBuf,
@@ -254,6 +259,7 @@ impl Started {
             server,
             slack,
             room,
+            words,
             log,
             listener,
             socket,
@@ -278,6 +284,9 @@ impl Started {
                     let opening = Instant::now();
                     room.open(log.open()?);
                     tracing::debug!("co daemon: the mailroom opened in {} ms", opening.elapsed().as_millis());
+                    if let Err(error) = words.room() {
+                        tracing::warn!(%error, "the files that waited too long stay");
+                    }
                     if let Some(tended) = tended {
                         tended
                             .follow()
@@ -533,6 +542,7 @@ impl Daemon {
             server: Arc::new(server),
             slack,
             room,
+            words: routes.words(),
             log: Log {
                 folder: self.folder(),
                 store: Arc::clone(&self.store),
@@ -937,7 +947,7 @@ impl Daemon {
             };
             running.start(&duties, deploys).map_err(started)?;
         }
-        let mirrors = self.mirrors();
+        let mirrors = self.mirrors(MIRRORS);
         let conflicts = Conflicts::of(self.github(), Arc::clone(&kept), mirrors, conflicts, Arc::clone(room));
         running.start(&duties, conflicts).map_err(started)?;
         match self.self_merging(room, &kept, sending.clone(), merges.clone()) {
@@ -965,6 +975,7 @@ impl Daemon {
                 machine: Machine::of(self.home.clone(), Arc::clone(&kept), Arc::new(SystemClock)),
                 co: self.home.co(),
             },
+            owes: Arc::default(),
         };
         running.start(&duties, resolved).map_err(started)?;
         running
@@ -982,6 +993,16 @@ impl Daemon {
                     store: store.clone(),
                     github: self.github(),
                     approvals: self.config.approvals.clone(),
+                },
+            )
+            .map_err(started)?;
+        running
+            .start(
+                &duties,
+                Releases {
+                    store: store.clone(),
+                    github: self.github(),
+                    routing: self.config.routing.clone(),
                 },
             )
             .map_err(started)?;
@@ -1026,15 +1047,16 @@ impl Daemon {
         Ok(Some(running))
     }
 
-    /// The copies of the repositories in which git tries merges, signed in as the App where it is installed.
-    pub fn mirrors(&self) -> Mirrors {
+    /// The copies of the repositories in which git tries merges, in the folder `name` of the daemon's state, signed in as
+    /// the App where it is installed.
+    pub fn mirrors(&self, name: &str) -> Mirrors {
         let login = if AppConfig::named(&self.build) {
             FetchLogin::Helper(GitValue::AppHelper.to_string())
         } else {
             FetchLogin::Home
         };
         Mirrors {
-            folder: self.home.state_dir(&self.id).join(MIRRORS),
+            folder: self.home.state_dir(&self.id).join(name),
             source: Source::github(login),
         }
     }

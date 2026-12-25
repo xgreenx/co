@@ -1428,6 +1428,7 @@ impl Post<'_, '_> {
                 text: text.trim_end().to_owned(),
                 notice: true,
                 ask: false,
+                files: Vec::new(),
             };
             ask::<ResolveRoute>(self.place.daemon()?, &answer, ANSWER)?;
             self.out.print(format_args!(
@@ -1668,7 +1669,11 @@ impl Post<'_, '_> {
             let left = member.session == co.session.id || gone == Some(member.session.as_str());
             !left && idle.hears(member)
         };
-        let waits = Waits::of(&co.store.tasks()?.tasks, |id| co.store.text(id, TaskFile::Plan))?;
+        let waits = Waits::of(
+            &co.store.tasks()?.tasks,
+            |id| co.store.text(id, TaskFile::Plan),
+            co.store.now(),
+        )?;
         for one in &freed {
             let (row, free_for) = (one.row.id(), called(&one.free_for));
             if let Some(wait) = waits.wait(id, &one.row) {
@@ -1744,6 +1749,12 @@ impl fmt::Display for Recorded<'_> {
         if !verdict.checks.is_empty() {
             write!(f, ", checks {}", verdict.checks.join(", "))?;
         }
+        if let Some(limit) = &verdict.beside {
+            write!(
+                f,
+                "\nbeside the seats, so it fills no place and holds no merge: its writer {limit}"
+            )?;
+        }
         writeln!(f)
     }
 }
@@ -1765,8 +1776,12 @@ impl Written<'_> {
     }
 
     /// Tells whose move the PR is after the write: its developer once every seat answered, else its team lead once the
-    /// approvals are in; then prints whom the writer wakes.
+    /// approvals are in; then prints whom the writer wakes. A verdict beside the seats moves nobody.
     fn round(&self, carry: &mut dyn Carries<Error = CarryError>, post: &mut Post<'_, '_>) -> Result<(), Refusal> {
+        let last = self.task.verdicts().next_back();
+        if last.is_some_and(|given| given.body.beside.is_some()) {
+            return self.untold(post.out);
+        }
         let sent_back = self.send_back(carry).or_else(|e| {
             self.untold(post.out)?;
             Err(e)
@@ -1879,7 +1894,7 @@ impl Written<'_> {
         let mut by = Vec::new();
         for entry in entries.iter().skip(last) {
             let approved = entry
-                .verdict()
+                .counted()
                 .is_some_and(|verdict| verdict.decision == Decision::Approve);
             let name = self.reviewer(task.member_id(&entry.event.session), entry.role(), entry.name());
             if approved && !own(entry) && !by.contains(&name) {

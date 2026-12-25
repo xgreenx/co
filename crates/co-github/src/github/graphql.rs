@@ -1239,6 +1239,7 @@ pub(crate) struct Numbered {
 
 /// A file at a commit, and the commit.
 pub(crate) const FILE: &str = include_str!("../../graphql/file.graphql");
+pub(crate) const RELEASE: &str = include_str!("../../graphql/release.graphql");
 
 /// The open and merged pull requests of a repository that changed last.
 pub(crate) const NEWEST: &str = include_str!("../../graphql/newest.graphql");
@@ -1284,6 +1285,18 @@ impl NewestRaw {
 #[derive(Debug, Deserialize)]
 pub(crate) struct InRepository<T> {
     pub(crate) repository: Option<T>,
+}
+
+/// The release of a tag, null where there is none.
+#[derive(Debug, Deserialize)]
+pub(crate) struct ReleaseAt {
+    pub(crate) release: Option<ReleaseRaw>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReleaseRaw {
+    pub(crate) is_draft: bool,
 }
 
 /// A commit, null for a ref GitHub cannot resolve, and what stands at a path of it, null where nothing does. Its

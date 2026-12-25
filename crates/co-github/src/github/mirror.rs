@@ -7,13 +7,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner as _, Done, PullRequestRef, Repo, RunError, Sha};
+use co_core::{Command, CommandRunner as _, Done, PrState, PullRequestRef, Repo, RunError, Sha};
 use co_sys::OwnFolder as _;
 
 use crate::github::Result;
 use crate::github::actions::Landed;
 use crate::github::ancestry::{Ancestry, Fork};
 use crate::github::error::GitHubError;
+use crate::github::gh::Gh;
 use crate::github::merging::Merging;
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::MergeMethod;
@@ -84,6 +85,9 @@ impl Source {
     }
 }
 
+/// How many merges of the base one mended request may take between two looks.
+const STEPS: usize = 20;
+
 /// The folder of the copies, one for each repository.
 #[derive(Clone, Debug)]
 pub struct Mirrors {
@@ -108,6 +112,22 @@ impl Mirrors {
             path,
             git,
         }
+    }
+
+    /// The newest commit of `pr`, as `github` and its copy show it, where that brings nothing of its own since `covered`
+    /// but merges of `base` and the conflicts they mend. None where it still ends at `covered`, and where it isn't open
+    /// or brings more. Nor of a fork's: a stranger pushes there, and what mends a conflict is theirs to write.
+    pub fn mended(&self, github: &Gh, pr: &PullRequestRef, covered: &Sha, base: &str) -> Result<Option<Sha>> {
+        let pull = github.pulled(pr)?;
+        let ours = pull.head.repo.is_some_and(|repo| repo.full_name == pr.repo);
+        if pull.state != PrState::Open || pull.head.sha == *covered || !ours {
+            return Ok(None);
+        }
+        let mirror = self.of(&pr.repo);
+        mirror.fetch(&BTreeSet::from([base.to_owned()]), &BTreeSet::from([pr.number]))?;
+        let head = mirror.head(pr.number)?;
+        let mends = mirror.only_takes_the_base(covered, &head, &mirror.base(base)?)?;
+        Ok(mends.then_some(head))
     }
 }
 
@@ -202,6 +222,38 @@ impl Mirror<'_> {
             args.extend(["-p", head.as_str()]);
         }
         self.sha(self.git(&args)?.trim()).map(Some)
+    }
+
+    /// Whether `head` brings nothing of its own beyond `covered`: each step from there merges commits of the base in, which
+    /// stands at `tip`, and differs from git's own merge in no file but those that conflict.
+    fn only_takes_the_base(&self, covered: &Sha, head: &Sha, tip: &Sha) -> Result<bool> {
+        let most = format!("--max-count={}", STEPS + 1);
+        let printed = self.git(&["log", "--first-parent", "--format=%H %T %P", &most, head.as_str()])?;
+        for step in printed.lines() {
+            let parts: Vec<&str> = step.split(' ').collect();
+            match parts[..] {
+                [commit, ..] if commit == covered.as_str() => return Ok(true),
+                [_, tree, ours, theirs] if self.is_mended(tree, &self.sha(ours)?, &self.sha(theirs)?, tip)? => {}
+                _ => return Ok(false),
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether `tree` is what merging `theirs`, a commit of the base that stands at `tip`, into `ours` gives, but for the
+    /// files that conflict there.
+    fn is_mended(&self, tree: &str, ours: &Sha, theirs: &Sha, tip: &Sha) -> Result<bool> {
+        if self.fork(tip, theirs)?.as_ref() != Some(theirs) {
+            return Ok(false);
+        }
+        Ok(match self.merge(ours, theirs)? {
+            Merging::Clean(merged) => merged == tree,
+            Merging::Conflicts { tree: left, files } => {
+                let other = self.git(&["diff-tree", "-r", "-z", "--name-only", &left, tree])?;
+                let mut other = other.split('\0').filter(|file| !file.is_empty());
+                other.all(|file| files.iter().any(|conflicts| conflicts == file))
+            }
+        })
     }
 
     /// Where `head` left `base`; none where the two share no commit.

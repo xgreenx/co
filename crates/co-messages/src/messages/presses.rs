@@ -37,10 +37,15 @@ impl PressedAct {
     /// Whether more is to come of it, so that its item takes no press.
     pub fn is_open(&self) -> bool {
         match self.seen.as_ref().map(|read| &read.seen) {
-            None | Some(Seen::Runs { .. } | Seen::Unknown { until: Some(_), .. }) => true,
+            None | Some(Seen::Runs { .. } | Seen::Waits { .. } | Seen::Unknown { until: Some(_), .. }) => true,
             Some(Seen::Done { .. }) => self.goes_on(),
             Some(Seen::NotDone { .. } | Seen::Unknown { until: None, .. }) => false,
         }
+    }
+
+    /// Whether it waits for what holds it back.
+    pub(crate) fn waits(&self) -> bool {
+        matches!(self.seen.as_ref().map(|read| &read.seen), Some(Seen::Waits { .. }))
     }
 
     /// Whether its last step did not happen, so that its item takes another press.
@@ -57,7 +62,7 @@ impl PressedAct {
     pub fn run(&self) -> Option<&str> {
         match &self.seen.as_ref()?.seen {
             Seen::Runs { link, .. } => Some(link),
-            Seen::Done { .. } | Seen::NotDone { .. } | Seen::Unknown { .. } => None,
+            Seen::Done { .. } | Seen::Waits { .. } | Seen::NotDone { .. } | Seen::Unknown { .. } => None,
         }
     }
 
@@ -68,6 +73,7 @@ impl PressedAct {
             return Stand::Pressed {
                 at: self.since,
                 link: None,
+                waits: None,
             };
         };
         match seen {
@@ -78,10 +84,17 @@ impl PressedAct {
             Seen::Done { link, .. } => Stand::Pressed {
                 at: self.since,
                 link: link.clone(),
+                waits: None,
             },
             Seen::Runs { link, .. } => Stand::Pressed {
                 at: self.since,
                 link: Some(link.clone()),
+                waits: None,
+            },
+            Seen::Waits { why, .. } => Stand::Pressed {
+                at: self.since,
+                link: Some(page()),
+                waits: Some(self.failure(why)),
             },
             Seen::NotDone { why } => Stand::Failed {
                 at: *at,
@@ -106,6 +119,7 @@ impl PressedAct {
             },
             Seen::Runs { link, waits: false } => News::Runs { link: link.clone() },
             Seen::Runs { link, waits: true } => News::Waits { link: link.clone() },
+            Seen::Waits { .. } => News::Waits { link: page() },
             Seen::NotDone { why } => News::Failed {
                 why: self.failure(why),
                 link: Some(page()),
@@ -129,9 +143,23 @@ impl PressedAct {
         }
     }
 
+    /// Why it ended once the owner took it back: an approval that was given stays.
+    pub(crate) fn taken_back(&self) -> &'static str {
+        match self.step.step {
+            0 => "It was taken back.",
+            _ => "It stays on GitHub. The merge was taken back.",
+        }
+    }
+
     /// Its act's steps, in order.
     fn steps(&self) -> Vec<Act> {
-        self.step.button.as_ref().map(Act::steps).unwrap_or_default()
+        let Pressed { button, head, .. } = &self.step;
+        let act = match (button, head) {
+            (Some(button), Some(head)) => &button.at(head),
+            (Some(button), None) => button,
+            (None, _) => return Vec::new(),
+        };
+        act.steps()
     }
 }
 
@@ -150,9 +178,10 @@ impl Presses {
         self.0.values().filter(|press| press.is_open())
     }
 
-    /// Folds in a step of an item that `by` added: the first of a press replaces the press before.
+    /// Folds in a step of an item that `by` added: the first of a press replaces the press before, and one that waited
+    /// goes on.
     pub(crate) fn started(&mut self, step: &Pressed, by: Option<&str>) {
-        let earlier = self.0.remove(&step.n).filter(|_| step.step > 0);
+        let earlier = self.0.remove(&step.n).filter(|press| step.step > 0 || press.waits());
         let (since, by) = match earlier {
             Some(press) => (press.since, press.by),
             None => (step.at, by.map(str::to_owned)),

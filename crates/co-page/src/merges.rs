@@ -281,7 +281,7 @@ impl Reader {
             _ if merge.is_merged() => Ended::Merged(merge.by().and_then(|by| self.line(by, repos))),
             Some(Seen::NotDone { why }) => Ended::NotMerged(self.line(why, repos)),
             Some(Seen::Unknown { why, .. }) => Ended::Untold(self.line(why, repos)),
-            Some(Seen::Done { .. } | Seen::Runs { .. }) | None => Ended::Started,
+            Some(Seen::Done { .. } | Seen::Runs { .. } | Seen::Waits { .. }) | None => Ended::Started,
         };
         Some(MergedRequest {
             at,

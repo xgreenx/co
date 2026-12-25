@@ -1,4 +1,5 @@
-//! The files the owner sends with a word, as this machine keeps them: each once, under the sum of its bytes.
+//! The files that go with the owner's words and with the answers to them, as this machine keeps them: each once, under
+//! the sum of its bytes.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -19,7 +20,7 @@ use crate::door::Random as _;
 
 /// The most bytes one file has.
 pub const LARGEST: u64 = 50 * 1024 * 1024;
-/// The most files one word carries.
+/// The most files that go with one word or one answer.
 pub const MOST: usize = 10;
 /// How long a file waits for a word that names it.
 const WAITS: SignedDuration = SignedDuration::from_hours(24);
@@ -53,7 +54,7 @@ co_core::checked_text!(Sum, |text| text.len() == Sum::DIGITS && text.is_hex(), N
     NotASum
 });
 
-/// What the owner's computer called a file: one line, with each character a reader does not see written out. It names
+/// What its sender's computer called a file: one line, with each character a reader does not see written out. It names
 /// nothing on this machine.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "String", into = "String")]
@@ -174,7 +175,7 @@ impl fmt::Display for FileKind {
     }
 }
 
-/// A file the owner picked for a word, once it is stored.
+/// A file picked for a word or an answer, once it is stored.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Picked {
@@ -184,7 +185,7 @@ pub struct Picked {
     pub name: FileName,
 }
 
-/// A file a word carries.
+/// A file that goes with a word or an answer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attached {
     /// Its sum.
@@ -201,6 +202,12 @@ impl Attached {
     /// Whether this is what `picked` names.
     pub fn is(&self, picked: &Picked) -> bool {
         self.sum == picked.sum && self.name == picked.name
+    }
+}
+
+impl From<Attached> for Picked {
+    fn from(Attached { sum, name, .. }: Attached) -> Picked {
+        Picked { sum, name }
     }
 }
 
@@ -221,7 +228,16 @@ pub struct Stored {
     pub size: u64,
 }
 
-/// The folder of the owner's files.
+impl Stored {
+    /// The file as it goes with a word or an answer, under `name`.
+    pub fn named(self, name: impl Into<FileName>) -> Attached {
+        let Stored { sum, kind, size } = self;
+        let name = name.into();
+        Attached { sum, name, kind, size }
+    }
+}
+
+/// The folder of the files.
 #[derive(Clone, Debug)]
 pub struct Files {
     folder: PathBuf,
@@ -262,6 +278,18 @@ impl Files {
         }))
     }
 
+    /// `picked` as this machine holds it; none where it doesn't.
+    pub(crate) fn attached(&self, picked: &Picked) -> io::Result<Option<Attached>> {
+        let stored = self.get(&picked.sum)?;
+        Ok(stored.map(|stored| stored.named(picked.name.clone())))
+    }
+
+    /// Whether the disk has room for one more file.
+    fn fits(&self) -> io::Result<bool> {
+        self.make()?;
+        Ok(self.folder.free_space()? >= LARGEST + SPARE)
+    }
+
     /// Makes the folder where there is none: nobody else reads in it.
     fn make(&self) -> io::Result<()> {
         self.folder.make_own()
@@ -288,7 +316,7 @@ impl Files {
         })
     }
 
-    /// Deletes each file that no word of `named` names for a day, and each that stopped arriving an hour ago. Whether
+    /// Deletes each file that `named` lacks for a day, and each that stopped arriving an hour ago. Whether
     /// there is room for one more that waits, on the disk too.
     pub(crate) fn tidy(&self, named: &BTreeSet<&Sum>, now: Timestamp) -> io::Result<bool> {
         self.make()?;
@@ -313,7 +341,7 @@ impl Files {
             }
             fs::remove_file(entry.path())?;
         }
-        Ok(waiting + LARGEST <= WAITING && self.folder.free_space()? >= LARGEST + SPARE)
+        Ok(waiting + LARGEST <= WAITING && self.fits()?)
     }
 }
 

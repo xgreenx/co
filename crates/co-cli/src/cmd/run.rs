@@ -284,7 +284,7 @@ impl AddArgs {
             mac: self.mac,
             part: front.filter(|front| front.alone).and_then(|front| front.part),
         };
-        if lanes.leaves(&what)? {
+        if lanes.leaves(&what) {
             what.lane = Lane::Away;
         }
         let lane = what.lane;

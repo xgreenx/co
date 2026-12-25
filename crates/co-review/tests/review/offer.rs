@@ -134,18 +134,24 @@ fn a_merge_that_github_wants_approved_is_approved_by_the_same_press() -> Outcome
     Ok(())
 }
 
-/// GitHub lets nobody approve their own. Break: give the approval first, and the owner is never asked for a merge that
-/// only their press lets past the rule.
+/// GitHub lets nobody approve their own. Breaks, each in turn: give the approval first, or give it alone where GitHub then
+/// merges by itself, and the owner is never asked for a merge that only their press lets past the rule.
 #[test]
 fn a_request_that_the_owner_opened_is_offered_without_an_approval() -> Outcome {
     let desk = Desk::asking()?;
-    let own = with(|ci, merge, _| {
-        ci.opener = Login::from(&*OWNER_LOGIN);
-        merge.status = MergeStatus::Blocked;
-        merge.decision = Some(ReviewDecision::ReviewRequired);
-    })?;
-    let act = desk.offer(&titled(own)?)?.act;
-    assert!(matches!(act, Act::Merge { approves: false, .. }), "{act:?}");
+    for by_itself in [false, true] {
+        let own = with(|ci, merge, _| {
+            ci.opener = Login::from(&*OWNER_LOGIN);
+            merge.status = MergeStatus::Blocked;
+            merge.decision = Some(ReviewDecision::ReviewRequired);
+            merge.by_itself = by_itself;
+        })?;
+        let act = desk.offer(&titled(own)?)?.act;
+        assert!(
+            matches!(act, Act::Merge { approves: false, .. }),
+            "{by_itself}: {act:?}"
+        );
+    }
     Ok(())
 }
 

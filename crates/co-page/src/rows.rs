@@ -90,10 +90,11 @@ impl Serves for TaskPlan {
             .ok_or_else(|| Refusal::new(format!("page.rows: the plan of {task} cannot be read")))?;
         let clauses = plan.rows.iter().flat_map(|row| &row.after);
         let plans = Plans::of(&self.store, clauses.flat_map(|clause| tasks(&clause.text)));
-        let taken = self.staff.read(|index, _| {
+        let (taken, plans) = self.staff.read(|index, _| {
             let known = index.task(&task);
             let since = |row| known.and_then(|known| known.take_of(row)).map(|take| take.at);
-            plan.rows.iter().map(since).collect()
+            let taken = plan.rows.iter().map(since).collect();
+            (taken, plans.beside(&plan.rows, index, self.store.now()))
         })?;
         let sources = Sources {
             task: &task,

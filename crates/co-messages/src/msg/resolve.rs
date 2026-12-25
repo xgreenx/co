@@ -9,13 +9,24 @@ use co_store::roster::Directory;
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MessageId, Outgoing, SentTo};
+use crate::files::Attached;
 use crate::members::Reach;
 use crate::messages::mailroom::{Line, Mailroom};
-use crate::messages::record::{Ending, Parked, Record, Sent, Settling, Until};
+use crate::messages::record::{Parked, Record, Sent, Until};
+use crate::msg::answer_files::AnswerFiles;
 use crate::queue::{Resolve, ResolveRoute, Resolved};
 use crate::send::{Resolves, Sending};
 
-impl Answer<ResolveRoute> for Sending {
+/// The `queue.resolve` answer.
+#[derive(Clone)]
+pub struct Resolving {
+    /// What sends the members' messages.
+    pub sending: Sending,
+    /// The files that go with an answer to the owner.
+    pub files: AnswerFiles,
+}
+
+impl Answer<ResolveRoute> for Resolving {
     /// Answers, hands on or parks the caller's ask. An answer to a message that is no open ask of the caller's goes out
     /// and resolves nothing; its hand or park is refused.
     fn answer(&self, asking: &Asking, ask: Resolve) -> Result<Resolved, Refusal> {
@@ -26,7 +37,14 @@ impl Answer<ResolveRoute> for Sending {
                 text,
                 notice,
                 ask,
+                files,
             } => {
+                let sending = &self.sending;
+                if !files.is_empty() && to != OWNER_WORD {
+                    return Err(Refusal::new(
+                        "only an answer to the owner carries files: name a member the path in your words",
+                    ));
+                }
                 let answer = Outgoing {
                     address: to,
                     text,
@@ -39,10 +57,15 @@ impl Answer<ResolveRoute> for Sending {
                     no_deadline: false,
                     merge: None,
                 };
-                self.re(asking, item, answer)
+                match answer.address == OWNER_WORD {
+                    true => sending.to_owner(asking, item, answer, self.files.attached(&files, &sending.room)?),
+                    false => sending.re(asking, item, answer),
+                }
             }
-            Resolve::Hand { item, to, text } => self.hand(asking, item, &to, text).map(Resolved::Sent),
-            Resolve::Park { item, until, reason } => self.park(asking, item, until, reason).map(Resolved::Parked),
+            Resolve::Hand { item, to, text } => self.sending.hand(asking, item, &to, text).map(Resolved::Sent),
+            Resolve::Park { item, until, reason } => {
+                self.sending.park(asking, item, until, reason).map(Resolved::Parked)
+            }
         }
     }
 }
@@ -56,9 +79,6 @@ impl Sending {
     /// member it goes to sent the caller `item`, and is a new message where not. One that repeats the answer `item` got
     /// is that answer.
     fn re(&self, asking: &Asking, item: MessageId, answer: Outgoing) -> Result<Resolved, Refusal> {
-        if answer.address == OWNER_WORD {
-            return self.to_owner(asking, item, answer);
-        }
         let to = answer.address.as_str();
         let member = asking.member.as_str();
         let sender = self
@@ -89,6 +109,7 @@ impl Sending {
             id: item,
             answers: Some(asker),
             own,
+            files: Vec::new(),
         });
         let mut logged = self.send(asking, answer, resolves)?;
         logged.sent.question = self.room.read(|mailroom| mailroom.question_of(item));
@@ -100,7 +121,13 @@ impl Sending {
 
     /// `answer` to the owner's word that reached the caller as `item`, which the page shows beside the word. Refused
     /// where the word asks another member, so that it gets one answer.
-    fn to_owner(&self, asking: &Asking, item: MessageId, answer: Outgoing) -> Result<Resolved, Refusal> {
+    fn to_owner(
+        &self,
+        asking: &Asking,
+        item: MessageId,
+        answer: Outgoing,
+        files: Vec<Attached>,
+    ) -> Result<Resolved, Refusal> {
         if matches!(answer.kind, Kind::Ask) {
             return Err(Refusal::new(
                 "the owner has no queue for --ask: send the answer without it, and ask in its words",
@@ -125,6 +152,7 @@ impl Sending {
             id: item,
             answers: Some(word.to_string()),
             own: true,
+            files,
         };
         self.send(asking, answer, Some(resolves))
             .map(|logged| Resolved::Sent(logged.sent))
@@ -198,6 +226,7 @@ impl Sending {
             id: item,
             answers: None,
             own: false,
+            files: Vec::new(),
         };
         self.send(asking, handed, Some(resolves)).map(|logged| logged.sent)
     }
@@ -279,23 +308,19 @@ impl Sending {
         Ok(until)
     }
 
-    /// Reads `pr` once more after a park until it logged, and logs its settle when it merged or closed meanwhile: its
-    /// webhook came before any ask waited on it, so `watch.github` logged nothing. One that does not read is left to
-    /// the next webhook or the daemon's next start.
-    fn settled_meanwhile(&self, pr: &PullRequestRef) {
-        match self.settlements.settled(pr) {
+    /// Reads `pr` once more after a park until it or a merge line naming it logged, and logs its settle when it merged or
+    /// closed meanwhile: its webhook came before any ask waited on it, so `watch.github` logged nothing. One that does not
+    /// read is left to the next webhook or the daemon's next start.
+    pub(crate) fn settled_meanwhile(&self, pr: &PullRequestRef) {
+        match self.settlements.settling(pr) {
             Ok(None) => {}
-            Ok(Some(ending)) => {
-                let how = match ending {
-                    Ending::Closed => Settling::Closed,
-                    Ending::Merged(_) | Ending::Approved(_) | Ending::Removed(_) => Settling::Merged(None),
-                };
+            Ok(Some(how)) => {
                 if let Err(error) = self.room.settle(pr, self.now(), how) {
-                    tracing::warn!(%pr, %error, "queue.resolve: a PR that settled during its park did not log");
+                    tracing::warn!(%pr, %error, "queue.resolve: a PR that settled before an ask waited on it did not log");
                 }
             }
             Err(error) => {
-                tracing::warn!(%pr, %error, "queue.resolve: a PR did not read again after its park logged");
+                tracing::warn!(%pr, %error, "queue.resolve: a PR did not read again after an ask that waits on it logged");
             }
         }
     }
