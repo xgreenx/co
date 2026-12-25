@@ -9,7 +9,7 @@ use crate::pattern;
 
 static PROXY: LazyLock<Regex> = pattern!(r"^https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?/?$");
 static HOSTS: LazyLock<Regex> = pattern!(r"^[A-Za-z0-9.*:/-]+(?:,[A-Za-z0-9.*:/-]+)*$");
-static CERTIFICATE: LazyLock<Regex> = pattern!(r"^(?:~/|/)[\w ./-]+$");
+static CERTIFICATE: LazyLock<Regex> = pattern!(r"^(?:~/|/)[A-Za-z0-9_ ./-]+$");
 static PLACEHOLDER: LazyLock<Regex> = pattern!("^placeholder$");
 
 /// Each variable that `env` may set, the form of its value, and that form in words. The token is a word that a proxy
