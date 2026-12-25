@@ -402,11 +402,9 @@ impl Rule {
     }
 }
 
-/// Whether `path` is stars below the root alone, such as `/**`: the end of a pattern in most lines, and as a path the
-/// folders at the root, which only a search goes into.
-fn is_every_folder(path: &str) -> bool {
-    path.starts_with('/') && path.contains('*') && path.trim_matches(['/', '*']).is_empty()
-}
+/// A star for each folder and all below it: the end of a pattern in most lines. A shell fills it in with the entries at
+/// the root, as it does `/*`.
+const EVERY_FOLDER: &str = "/**";
 
 /// Whether a part of `path` is hidden.
 fn is_hidden(path: &str) -> bool {
@@ -732,11 +730,7 @@ impl Look<'_> {
         let run_in = self.folder.to_string_lossy();
         let folders = mem::take(&mut search.folders);
         folders.into_iter().flat_map(braced).find_map(|spelled| {
-            let path = if is_every_folder(&spelled) {
-                "/"
-            } else {
-                start(&spelled)
-            };
+            let path = if spelled == EVERY_FOLDER { "/" } else { start(&spelled) };
             let folder = at(self.home, &self.folder, path);
             let folder = folder.to_string_lossy();
             let small = folder.to_lowercase();
@@ -925,7 +919,7 @@ impl Look<'_> {
             return None;
         }
         let path = start(path);
-        if is_every_folder(path) {
+        if path == EVERY_FOLDER {
             return None;
         }
         let whole = at(self.home, &self.folder, path);
