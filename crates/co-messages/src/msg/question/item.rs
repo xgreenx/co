@@ -123,10 +123,10 @@ impl Answer<EditRoute> for Questioning {
             };
             if self.store.load(about.task.as_str()).is_ok_and(|task| task.open()) {
                 self.scene(&about.task)?.one_subtask(&about)?;
-            }
-            if about.row.is_some() {
-                let held = || stood.map(|stood| stood.holds).unwrap_or_default();
-                about.held_in(edit.details.holds.get_or_insert_with(held));
+                if about.row.is_some() {
+                    let held = || stood.map(|stood| stood.holds).unwrap_or_default();
+                    about.held_in(edit.details.holds.get_or_insert_with(held));
+                }
             }
         }
         Answer::<EditRoute>::answer(&self.sending, by, edit)
