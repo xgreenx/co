@@ -115,7 +115,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let open = Open::of(&snapshot)?;
         let told = self.questions_of(open.tasks())?;
         let roster = Roster::of(store)?;
-        let board = Board::of(self.crew(&roster), open, |id| snapshot.planned(id), store.now(), &told)?;
+        let board = Board::of(self.crew(&roster), open, |id| snapshot.planned(id), &told)?;
         let mut rows = board.free(member, &limits, self.sharing(&roster, store.now()));
         rows.sort_by_key(|free| free.meant_for().is_some());
         Ok(FreeRows(rows))

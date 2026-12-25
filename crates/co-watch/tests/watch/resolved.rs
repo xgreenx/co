@@ -278,7 +278,7 @@ fn a_row_is_offered_once_whenever_somebody_can_take_it_who_could_not_before() {
     );
     let let_go = "T-0001 New is free, dry-peer had it";
     assert_eq!(offers("| New | free (developer) | | open |"), [let_go]);
-    assert_eq!(offers("| New | free (developer) | | held (a yes) |"), [""; 0]);
+    assert_eq!(offers("| New | free (developer) | | held (until run 128) |"), [""; 0]);
     assert_eq!(offers("| New | free (developer) | | open |"), [free]);
     let twice = "| New one | free (developer) | | open |\n| New two | free (developer) | | open |";
     assert_eq!(offers(twice), [""; 0]);
@@ -290,7 +290,7 @@ fn a_row_is_offered_once_whenever_somebody_can_take_it_who_could_not_before() {
 /// wrote them.
 #[test]
 fn free_rows_without_points_are_asked_for_once_and_offered_once_they_have_them() {
-    let desk = Desk::waits(&["| Later | free (developer) | | held (next week) |"]);
+    let desk = Desk::waits(&["| Later | free (developer) | | held (until run 128) |"]);
     assert_eq!(desk.heard(), []);
     let [first, second] = ["First", "Second"].map(|id| format!("| {id} | free (developer) | | open |"));
     desk.after(&[&format!("{first} |"), &format!("{second} |")]);
@@ -339,7 +339,7 @@ fn the_rows_that_come_free_at_once_are_offered_by_the_board_and_the_order_in_the
         let plan = format!("{head}| Till | free (developer) | | {state} | 1 |\n");
         fs::write(desk.store.root().join(&second).join("plan.md"), plan).unwrap();
     };
-    till("held (next week)");
+    till("held (until run 128)");
     assert_eq!(desk.heard(), []);
     let placed = Moved {
         to: Orbit::Now,
@@ -653,16 +653,15 @@ fn a_row_waits_for_a_request_until_it_is_merged() {
     assert!(heard[1].starts_with(&format!("T-0001: `{three}` is linked in no task, so nobody hears")));
 }
 
-/// Breaks: tell of the hold while one of the names has work left, of a request that no task links, or of a hold that
-/// names nothing; ask at each pass; or keep quiet of a request closed without a merge.
+/// Breaks: tell of the hold while one of the names goes on, or of a request that no task links; ask at each pass; or keep
+/// quiet of a request closed without a merge.
 #[test]
 fn a_hold_for_what_has_ended_is_asked_of_the_lead_once() {
     let (one, two, three) = (pr!(31), pr!(32), pr!(33));
-    let held = format!("held ({one} waits for the owner, and it is not 2026-12-20)");
+    let held = format!("held ({one} merges first, then run 128)");
     let desk = Desk::waits(&[
         &format!("| Till | dry-peer | | {held} |"),
         &format!("| Sign | dry-peer | | held (somebody reads {three}) |"),
-        "| Lamp | dry-peer | | held (the paint dries) |",
         &format!("| Door | dry-peer | | held (until {two} is in) |"),
     ]);
     desk.settled(one, PrState::Merged);
@@ -681,9 +680,11 @@ fn a_hold_for_what_has_ended_is_asked_of_the_lead_once() {
         &format!("- `{two}` was closed without a merge."),
     );
     assert_eq!(desk.heard(), [closed]);
-    let ended = format!("- `{one}` is merged.\n- `2026-12-20` has begun.");
-    assert_eq!(desk.heard_at("2026-12-20T00:00:00Z"), [ask("Till", &held, &ended)]);
-    assert_eq!(desk.heard_at("2026-12-20T01:00:00Z"), []);
+    let over = RunOver { run: 128 };
+    desk.tasks.append(TASK, &session(MANAGER), over.into(), None).unwrap();
+    let ended = format!("- `{one}` is merged.\n- `run 128` is over.");
+    assert_eq!(desk.heard(), [ask("Till", &held, &ended)]);
+    assert_eq!(desk.heard(), []);
 }
 
 /// Breaks: judge only what rows wait for, and an ask parked until a row stays out for good; return what is open still.
@@ -700,14 +701,18 @@ fn an_ask_parked_until_a_row_comes_back_as_the_row_ends_or_is_in_no_plan() {
     assert_eq!(desk.queue(), asks);
 }
 
-/// Break: read the day once at the start, or sleep over its first hour.
+/// Breaks: ask nobody of a hold that names nothing; ask at each pass; ask of one that names a run; or ask while the
+/// owner holds the row.
 #[test]
-fn a_row_waits_for_a_day_until_it_begins() {
-    let desk = Desk::waits(&["| Last | dry-peer | 2026-12-19 | waiting |"]);
+fn rows_held_for_nothing_that_ends_are_asked_of_the_managers_once() {
+    let desk = Desk::waits(&[
+        "| Lamp | dry-peer | | held (the paint dries) |",
+        "| Till | dry-peer | | held (until 2026-12-19) |",
+        "| Oven | dry-peer | | held (until run 128) |",
+    ]);
+    let text = "These rows are held for nothing whose end `co` can see, so nobody hears when one may go on. Name the row, \
+                request, release, run or question that each waits for, or write `open` as its state.\n\
+                - T-0001 `Lamp` is held (the paint dries)\n- T-0001 `Till` is held (until 2026-12-19)";
+    assert_eq!(desk.heard(), [(MANAGER.to_owned(), true, text.to_owned())]);
     assert_eq!(desk.heard(), []);
-    let resolved = desk.duty(To(&[]));
-    let late = "2026-12-18T23:59:00Z".parse().unwrap();
-    assert_eq!(resolved.every(late), Duration::from_secs(60));
-    let text = "T-0001 row `Last` waits for nothing now: go on with it.\n- `2026-12-19` has begun.\nLast";
-    assert_eq!(desk.heard_at("2026-12-19T00:00:00Z"), [told(PEER, text)]);
 }

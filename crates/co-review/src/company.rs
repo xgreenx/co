@@ -667,7 +667,6 @@ impl Company<'_> {
                 self.crew(&roster),
                 Open::of(write)?,
                 |id| write.text(id, TaskFile::Plan),
-                write.now(),
                 &told,
             )?;
             let taking = Taking {

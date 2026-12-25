@@ -46,11 +46,11 @@ fn the_cells_of_one_row_change_and_every_other_line_stays() {
         desk.row(
             "team-lead",
             "Page",
-            &["--set", "after=", "--set", "state=held (next week)"]
+            &["--set", "after=", "--set", "state=held (until run 128)"]
         ),
         None
     );
-    let page = "| Page: its part | dry-developer | `page.rs` |  | 2 | held (next week) |\n";
+    let page = "| Page: its part | dry-developer | `page.rs` |  | 2 | held (until run 128) |\n";
     assert_eq!(desk.0.plan(), [HEAD, fee, page, TAIL].concat());
 }
 

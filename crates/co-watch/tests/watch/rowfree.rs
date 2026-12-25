@@ -477,7 +477,6 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
     let waits = Case::with(
         "| Mark | dry-team-lead | | open |\n| Menu: the page | dry-peer (took; was free (developer)) | Mark | open |",
     );
-    let due = Case::with("| Menu: the page, due 2026-12-18 | dry-peer (took; was free (developer)) | | open |");
     let held = Case::with("| Menu: the page | dry-peer (took; was free (developer)) | | held (the owner's word) |");
 
     let asked = Case::new();
@@ -493,7 +492,6 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         ("a request", requested),
         ("a merged request", merged),
         ("a wait", waits),
-        ("a day", due),
         ("a hold", held),
         ("a question", asked),
         ("a pause", paused),

@@ -82,36 +82,6 @@ fn a_write_names_the_rows_it_leaves_open_and_the_owners_no_brief_reaches() -> Ou
     Ok(())
 }
 
-/// Breaks: say nothing of a hold; name no question where the owner is waited for; take a day, a request or a question for
-/// nothing; or say it again of a hold the write left as it was.
-#[test]
-fn a_hold_that_names_nothing_to_see_end_is_told_to_its_writer_once() -> Outcome {
-    let desk = Desk::open()?;
-    let (task, roster) = (desk.store().load(&desk.task)?, Roster::of(desk.store())?);
-    let row = |text: &str, state: &str| {
-        format!("| task | owner | state |\n|---|---|---|\n| B. {text} | free (developer) | {state} |\n")
-    };
-    let said = |before: &str, after: &str| planned(before, after).undone(&task, &roster);
-    let hold = |state: &str| said(&row("two", "open"), &row("two", state));
-
-    let nothing = "B is held for nothing that `co` can see end, so nobody hears when it may go on: name the request, \
-                   release, run, day or question, as in `held (until 2026-12-24)`";
-    assert_eq!(hold("held (the trials end first)"), [nothing]);
-    let owner = hold(&format!("held ({OWNER_WORD} looks at the page)"));
-    let asks = format!("ask it with `co ask {}`", desk.task);
-    assert!(matches!(&owner[..], [one] if one.contains(&asks)), "{owner:?}");
-    for names in [
-        "until 2026-12-31",
-        "https://github.com/o/r/pull/1 merges first",
-        "Q-0001, which the owner answers",
-    ] {
-        assert_eq!(hold(&format!("held ({names})")), Vec::<String>::new(), "{names}");
-    }
-    let kept = "held (the trials end first)";
-    assert_eq!(said(&row("two", kept), &row("two, edited", kept)), Vec::<String>::new());
-    Ok(())
-}
-
 /// An assignment briefs the member with its plan rows, and one before the plan says the part comes in it. Breaks: read no rows from plan.md, and an assigned member hears nothing of its row; name another member's
 /// rows, and it reads the developer's.
 #[test]
