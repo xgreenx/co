@@ -802,7 +802,7 @@ fn its_asker_ends_a_question_with_what_the_owner_wrote_to_it() {
     for (who, word, why) in [
         (PEER, said.id, "only the asker"),
         (DEVELOPER, strange.id, "nothing that the owner wrote"),
-        (DEVELOPER, said.id.next(), "no word"),
+        (DEVELOPER, said.id.next(), "no word of the owner's"),
     ] {
         let refused = ends(who, word).expect_err("it does not end it");
         assert!(refused.contains(why), "{refused}");

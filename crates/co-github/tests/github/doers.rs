@@ -496,7 +496,10 @@ fn a_draft_that_a_rule_holds_back_is_marked_ready_and_not_merged() {
     let Seen::NotDone { why } = seen else {
         panic!("{seen:?}")
     };
-    assert!(why.contains("marked ready") && why.contains("a rule of main"), "{why}");
+    assert!(
+        why.contains("marked ready") && why.contains("is still missing"),
+        "{why}"
+    );
     assert_eq!(script.writes(), 1);
 }
 

@@ -132,7 +132,7 @@ pub enum NotSaid {
     #[error("{0} is more than 30 days away")]
     Far(At),
     /// No word has this number.
-    #[error("we can't find the answer {0}")]
+    #[error("we can't find {0} in this Mac's own log, so it is no word of the owner's")]
     NoWord(WordId),
     /// The word can't be taken back.
     #[error("{0} can't be taken back")]

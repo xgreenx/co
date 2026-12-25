@@ -230,11 +230,11 @@ fn an_answer_names_the_pull_request_of_its_item_once() {
     for (what, said) in [
         (
             "Parcels arrive on Sundays.",
-            "Item 5, “Parcels arrive on Sundays. https://github.com/acme/shop/pull/7”: yes",
+            "“Parcels arrive on Sundays. https://github.com/acme/shop/pull/7”: yes",
         ),
         (
             "Merge https://github.com/acme/shop/pull/7 now?",
-            "Item 5, “Merge https://github.com/acme/shop/pull/7 now?”: yes",
+            "“Merge https://github.com/acme/shop/pull/7 now?”: yes",
         ),
     ] {
         let desk = Desk::open();
@@ -258,7 +258,7 @@ fn each_form_makes_its_sentence() {
     let desk = Desk::open();
     assert_eq!(
         desk.sentence(1, answer("Which colour?", " Blue. ")),
-        "Item 5, “Which colour?”: Blue."
+        "“Which colour?”: Blue."
     );
     assert_eq!(desk.sentence(2, line("Look here.\r\nNow.")), "To ada: Look here.\nNow.");
     let text = "Draw a map.".to_owned();
@@ -274,30 +274,30 @@ fn each_form_makes_its_sentence() {
     );
     assert_eq!(
         desk.sentence(5, more(false)),
-        format!("One {:#} fewer.", called("team-lead"))
+        format!("Remove one {:#}.", called("team-lead"))
     );
     let assign = Word::Assign {
         member: name("ada"),
         task: task("T-0001"),
     };
-    assert_eq!(desk.sentence(6, assign), "ada goes to T-0001.");
+    assert_eq!(desk.sentence(6, assign), "Move ada to T-0001.");
     let free = |on| Word::Free {
         task: task("T-0001"),
         on,
     };
     assert_eq!(
         desk.sentence(7, free(true)),
-        "In T-0001 only critical requests need me."
+        "In T-0001, ask me only about critical pull requests."
     );
-    assert_eq!(desk.sentence(8, free(false)), "I see every request of T-0001 first.");
-    assert_eq!(desk.sentence(9, next()), "T-0001 goes to Next.");
+    assert_eq!(desk.sentence(8, free(false)), "In T-0001, ask me before every merge.");
+    assert_eq!(desk.sentence(9, next()), "Move T-0001 to Next.");
     desk.clock.pass(SignedDuration::from_mins(2));
     assert_eq!(desk.sentence(10, Word::Stop), "Stop all work.");
     assert_eq!(
         desk.sentence(18, about("T-0001", " The oven is hot. ")),
         "About T-0001: The oven is hot."
     );
-    assert_eq!(desk.sentence(17, Word::GoOn), "Go on with all work.");
+    assert_eq!(desk.sentence(17, Word::GoOn), "Let all work go on.");
     let later = Word::Later {
         item: 5,
         until: at("2026-12-24T09:00:00+01:00"),
@@ -311,7 +311,7 @@ fn each_form_makes_its_sentence() {
         on,
     };
     assert_eq!(desk.sentence(12, pause(true)), "Nobody starts anything new in T-0001.");
-    assert_eq!(desk.sentence(13, pause(false)), "T-0001 goes on.");
+    assert_eq!(desk.sentence(13, pause(false)), "Continue T-0001.");
     let quiet = |on| Word::Quiet { on };
     assert_eq!(
         desk.sentence(14, quiet(true)),
@@ -319,7 +319,7 @@ fn each_form_makes_its_sentence() {
     );
     assert_eq!(desk.sentence(15, quiet(false)), "This Mac builds at full speed.");
     let undo = Word::Undo { word: id("W-0009") };
-    assert_eq!(desk.sentence(16, undo), "Take back W-0009: T-0001 goes to Next.");
+    assert_eq!(desk.sentence(16, undo), "Undo: Move T-0001 to Next.");
 }
 
 /// Break: quote a pressed sentence as the owner's text.
@@ -392,7 +392,10 @@ fn an_answer_to_an_item_that_changed_is_refused() {
         .say(1, answer("Which colour?", "Blue."))
         .expect_err("it is off the list");
     assert!(matches!(gone, NotSaid::Gone(_)), "{gone}");
-    assert_eq!(gone.to_string(), "item 5 is not on your list any more");
+    assert_eq!(
+        gone.to_string(),
+        "item 5 is not on your list any more: it was answered or taken off"
+    );
     assert_eq!(desk.log(), "");
 }
 
@@ -490,7 +493,7 @@ fn a_browser_says_sixty_words_a_minute_and_always_stop() {
     }
     let refused = desk.say(61, line("Look here.")).expect_err("one too many");
     assert!(matches!(refused, NotSaid::Often(40)), "{refused}");
-    assert!(refused.to_string().ends_with("the next one goes in 40 s"), "{refused}");
+    assert!(refused.to_string().ends_with("Try again in 40 seconds"), "{refused}");
     desk.words
         .press("a phone, Safari", 62, line("Look here."))
         .expect("another browser");

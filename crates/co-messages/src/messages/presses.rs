@@ -147,7 +147,7 @@ impl PressedAct {
     pub(crate) fn taken_back(&self) -> &'static str {
         match self.step.step {
             0 => "It was taken back.",
-            _ => "Your approval stays on GitHub. The merge is cancelled.",
+            _ => "The merge is cancelled; your approval stays on GitHub.",
         }
     }
 
