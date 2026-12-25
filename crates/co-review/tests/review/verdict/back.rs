@@ -61,7 +61,7 @@ fn an_approve_names_the_files_that_bring_the_request_back() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out the files of its findings, the globs that ask for its role, or what its last approve named; or
+/// Breaks: offer a file that its last list holds already; leave out the files of its findings, the globs that ask for its role, or what its last approve named; or
 /// offer the glob of a rule that no file of the change matches.
 #[test]
 fn co_offers_the_files_of_its_findings_and_of_its_role() -> Outcome {
@@ -88,6 +88,13 @@ fn co_offers_the_files_of_its_findings_and_of_its_role() -> Outcome {
     bench.reviews_as("architect", &named)??;
     let asked = bench.asked_back("architect")?;
     assert!(asked.contains(&offered(&["src/**", TASK, "web/**"])), "{asked}");
+    let wide = Doc {
+        back: vec!["build/**"],
+        ..Doc::of("approve", &[])
+    };
+    bench.reviews_as("architect", &wide)??;
+    let asked = bench.asked_back("architect")?;
+    assert!(asked.contains(&offered(&["build/**", "web/**"])), "{asked}");
     Ok(())
 }
 

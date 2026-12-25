@@ -1,6 +1,7 @@
 //! A task: its log of events, its turns and who moves next.
 
 mod ahead;
+mod back;
 mod clock;
 mod file;
 mod judge;
@@ -32,6 +33,7 @@ use thiserror::Error;
 use crate::roster::{Roster, Session};
 
 pub use ahead::Ahead;
+pub use back::BackFiles;
 pub use clock::{Clock, Ended};
 pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
