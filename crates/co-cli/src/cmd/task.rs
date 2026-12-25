@@ -9,10 +9,12 @@ use std::time::{Duration, Instant};
 use clap::{Args, Subcommand};
 use co_core::{ChatTaskId, DecisionId, Home, Orbit, Refusal, TaskId, daemon};
 use co_github::github::GitHub;
+use co_ledger::Projects;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::question::About;
 use co_messages::queue::{QueueCheck, Stop};
 use co_review::company::{Merges, NewTask, Pin};
+use co_review::decided::Holdings as _;
 use co_store::board::{BoardRoute, Form};
 use co_store::origin::Origin;
 use co_store::page::Page;
@@ -192,9 +194,9 @@ pub struct ShowArgs {
 }
 
 impl ShowArgs {
-    /// The task's page. One whose texts stay with its members is refused to any other caller, a
+    /// The task's page, with what the owner decided for all of it. One whose texts stay with its members is refused to any other caller, a
     /// member that left the staff too.
-    fn page(&self, company: &Company<'_>) -> Result<Page, Refusal> {
+    fn page(&self, company: &Company<'_>) -> Result<String, Refusal> {
         let refused = |e: &dyn fmt::Display| Refusal::new(format!("co task show: {e}"));
         let store = company.reader()?;
         let id = self.id.as_str();
@@ -212,7 +214,10 @@ impl ShowArgs {
             .map_err(|e| refused(&e))
             .and_then(|id| company.of(&[id]));
         let questions = questions.inspect_err(|error| tracing::warn!(%error, "co task show: the questions"));
-        Page::of(store, &task, github, questions.as_ref().ok()).map_err(|e| refused(&e))
+        let page = Page::of(store, &task, github, questions.as_ref().ok()).map_err(|e| refused(&e))?;
+        let projects = Projects::of(company.build()).map_err(|e| refused(&e))?;
+        let decided = store.whole_task(&task, &projects).map_err(|e| refused(&e))?;
+        Ok(format!("{page}{}", decided.page()))
     }
 }
 
@@ -364,7 +369,7 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::Show(show)) => {
                 let page = show.page(&ctx.company)?;
                 ctx.out
-                    .write_all(page.to_string().as_bytes())
+                    .write_all(page.as_bytes())
                     .map_err(|e| Refusal::new(format!("co task show: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }

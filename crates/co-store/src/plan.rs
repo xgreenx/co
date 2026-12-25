@@ -142,6 +142,15 @@ impl Row {
         !name.is_empty() && whole(&self.own_part(), name, name_char).is_some()
     }
 
+    /// Whether `other` says the same in its cells, but for the empty ones: a column its table got changes the line alone.
+    pub(crate) fn says_as(&self, other: &Row) -> bool {
+        let said = |row: &Row| -> Vec<String> {
+            let cells = row.line.split('|').map(str::trim).filter(|cell| !cell.is_empty());
+            cells.map(str::to_owned).collect()
+        };
+        said(self) == said(other)
+    }
+
     /// Whose the row is; none where its owner cell says it in no form [`OwnerCell`] reads.
     pub fn cell(&self) -> Option<OwnerCell<'_>> {
         OwnerCell::try_from(self.owner.as_str()).ok()

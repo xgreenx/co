@@ -1,6 +1,6 @@
 //! What a hand write of a plan may not say of a row, since `co` alone knows it: a state other than `open`, `dropped` or
 //! `held (<why>)`, that a row is done, a take, a wait for what nothing names, a circle of waits, an owner cell nobody can
-//! be offered, a second open row of the same first word, and a new row without its points.
+//! be offered, a second open row of the same first word, and a new or changed row without its points.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,7 +62,7 @@ pub enum Untyped {
     Twice,
     /// A row taken and not ended that the write leaves out.
     Left,
-    /// A row that says not how much work it is: a new one, or one that said it.
+    /// An open row, new or changed, that says not how much work it is.
     Unpointed,
     /// How much work it is in another number, or in words.
     Points(OffScale),
@@ -239,16 +239,13 @@ impl Plan {
                     why.push(Untyped::State(state.to_owned()));
                     line = mend(line, "state", should);
                 }
-                // A row from before the column was there stays without its points until its lead gives them.
-                let had = old
-                    .filter(|_| ended.is_none())
-                    .map(|old| before.cell(old, POINTS).unwrap_or_default());
-                let points = match self.cell(row, POINTS) {
-                    Some(cell) if cell.is_empty() && had.as_deref() != Some("") => Some(Untyped::Unpointed),
-                    Some(cell) if !cell.is_empty() && had.as_ref() != Some(&cell) => {
-                        cell.parse::<Points>().err().map(Untyped::Points)
-                    }
-                    Some(_) | None => None,
+                // One that only its table changed, by a column more, stays without its points until its lead gives them.
+                let old = old.filter(|_| ended.is_none());
+                let points = match self.cell(row, POINTS).filter(|cell| !cell.is_empty()) {
+                    None if old.is_some_and(|old| old.says_as(row)) => None,
+                    None => Some(Untyped::Unpointed),
+                    Some(cell) if old.and_then(|old| before.cell(old, POINTS)).as_ref() == Some(&cell) => None,
+                    Some(cell) => cell.parse::<Points>().err().map(Untyped::Points),
                 };
                 if let Some(points) = points {
                     why.push(points);
