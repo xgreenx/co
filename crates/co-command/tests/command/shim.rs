@@ -289,8 +289,17 @@ fn an_api_call_opens_a_pull_request_too() {
     let api = |repo: Option<&str>| Some((repo.map(str::to_owned), OpeningKind::Api));
     let ready = "query=mutation { markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }";
     assert_eq!(opens(&["api", "graphql", "-f", ready], ""), api(None));
-    assert_eq!(opens(&["api", "graphql", "--input", "-"], ready), api(None));
+    let body = r#"{"query": "mutation { mark\u0050ullRequestReadyForReview(input: {}) { clientMutationId } }"}"#;
+    assert_eq!(opens(&["api", "graphql", "--input", "-"], body), api(None));
+    assert_eq!(opens(&["api", "graphql?of=x", "-f", ready], ""), api(None));
     let post = ["api", "repos/Acme/shop/pulls", "-f", "title=x"];
+    assert_eq!(opens(&post, ""), api(Some("acme/shop")));
+    let post = [
+        "api",
+        "HTTPS://api.github.com/repos/acme/sho%70/%70ulls/?of=x",
+        "-f",
+        "title=x",
+    ];
     assert_eq!(opens(&post, ""), api(Some("acme/shop")));
     for other in [
         &["api", "graphql", "-f", "query={ viewer { login } }"][..],
