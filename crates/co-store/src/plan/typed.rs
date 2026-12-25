@@ -159,7 +159,9 @@ impl Plan {
                 line.and_then(|line| self.mended(row, &line, heading, cell))
             };
             let table = self.table_of(row);
-            if old.is_some_and(|old| waits(before.table_of(old))) && !waits(table) {
+            // A finished row may go to a table of finished rows, which needs no order.
+            let open = RowState::ended(row).is_none();
+            if open && old.is_some_and(|old| waits(before.table_of(old))) && !waits(table) {
                 unwaited.insert(table.and_then(|table| table.under.as_deref()).unwrap_or_default());
             }
             // An ended row's take is over: its word may open a new row, free again. Where the ended row still stands,

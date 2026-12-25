@@ -366,7 +366,7 @@ fn typed(before: &[&str], after: &[&str], others: &[&str]) -> Vec<(String, Vec<U
 /// Breaks: let a row of a new state through, or refuse `held (<why>)`, a closed row or a state as it stood; let a take
 /// be written, changed or taken away by hand, or a taken row be left out; let an owner cell no offer reaches through;
 /// hold a finished row's take against a new row of its word, or against its leaving; let a new row copy a finished
-/// one's take; compare a row with the other of its pair.
+/// one's take, or give its word to another member by hand; compare a row with the other of its pair.
 #[test]
 fn a_hand_write_types_no_state_and_no_take_of_co_s() {
     let took = "dev-1 (took; was free (developer))";
@@ -385,6 +385,7 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
         format!("Kiln | {took} | any | done"),
         format!("Vise | {took} | any | done"),
         format!("Oven | {took} | any | done"),
+        format!("Mill | {took} | any | done"),
         format!("Rail | {took} | any | open"),
         "Rail | dev-2 | any | open".to_owned(),
     ];
@@ -403,6 +404,7 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
         "Rail | dev-2 | any | held (the paint dries)".to_owned(),
         format!("Oven | {took} | any | done"),
         format!("Oven anew | {took} | any | open"),
+        "Mill anew | dev-2 (took; was free (developer)) | any | open".to_owned(),
     ];
     let [before, after] = [&before[..], &after[..]].map(|rows| rows.iter().map(String::as_str).collect::<Vec<_>>());
     let line = |text: &str| Some(format!("| {text} |"));
@@ -440,6 +442,11 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
                 "Oven".to_owned(),
                 vec![Untyped::Took],
                 line("Oven anew | free (developer) | any | open")
+            ),
+            (
+                "Mill".to_owned(),
+                vec![Untyped::Took],
+                line("Mill anew | free (developer) | any | open")
             ),
             (
                 "Bench".to_owned(),
@@ -535,7 +542,7 @@ fn a_circle_of_waits_and_a_second_row_of_one_word_are_refused() {
 }
 
 /// Breaks: refuse a typed state in a table without `after`, or let a write take `after` out of a table; set a row's
-/// table beside the first table under its heading.
+/// table beside the first table under its heading; refuse a finished row moved to a table without `after`.
 #[test]
 fn a_table_without_after_keeps_its_states_and_keeps_after_once_it_has_it() {
     let old = Plan::from("## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | open |\n");
@@ -561,6 +568,17 @@ fn a_table_without_after_keeps_its_states_and_keeps_after_once_it_has_it() {
         )
     };
     let Ok(typed) = two("held (the rain)").typed(&two("open"), "T-0001", none);
+    assert_eq!(typed, []);
+
+    let was = Plan::from(
+        "## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Bolt | dev-1 | any | open |\n\
+         | Cart | dev-1 | any | done |\n",
+    );
+    let moved = Plan::from(
+        "## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Bolt | dev-1 | any | open |\n\n\
+         ## Done\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | done |\n",
+    );
+    let Ok(typed) = moved.typed(&was, "T-0001", none);
     assert_eq!(typed, []);
 }
 
