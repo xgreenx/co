@@ -282,6 +282,13 @@ pub enum Seen {
         /// Whether the run waits for somebody's approval.
         waits: bool,
     },
+    /// The owner pressed it, and it is started once what stands in its way is gone.
+    Waits {
+        /// What it waits for.
+        on: WaitsOn,
+        /// The same as GitHub tells it.
+        why: String,
+    },
     /// It is not done.
     NotDone {
         /// What stands there instead.
@@ -294,6 +301,18 @@ pub enum Seen {
         /// How long it is worth another read; none where none will tell.
         until: Option<At>,
     },
+}
+
+/// What a merge that the owner pressed waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitsOn {
+    /// Its conflict with the base is mended.
+    Conflict,
+    /// A rule that GitHub lets the owner's account pass neither is met, such as a check that runs.
+    Rule,
+    /// GitHub answers.
+    Github,
 }
 
 /// An act as GitHub takes it and shows it.

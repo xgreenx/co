@@ -329,7 +329,7 @@ impl Pressing {
                 at: self.now(),
                 link: link.unwrap_or_else(|| act.page()),
             }),
-            Seen::Runs { .. } | Seen::NotDone { .. } | Seen::Unknown { .. } => None,
+            Seen::Runs { .. } | Seen::Waits { .. } | Seen::NotDone { .. } | Seen::Unknown { .. } => None,
         }
     }
 

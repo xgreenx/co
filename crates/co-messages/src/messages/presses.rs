@@ -37,7 +37,7 @@ impl PressedAct {
     /// Whether more is to come of it, so that its item takes no press.
     pub fn is_open(&self) -> bool {
         match self.seen.as_ref().map(|read| &read.seen) {
-            None | Some(Seen::Runs { .. } | Seen::Unknown { until: Some(_), .. }) => true,
+            None | Some(Seen::Runs { .. } | Seen::Waits { .. } | Seen::Unknown { until: Some(_), .. }) => true,
             Some(Seen::Done { .. }) => self.goes_on(),
             Some(Seen::NotDone { .. } | Seen::Unknown { until: None, .. }) => false,
         }
@@ -57,7 +57,7 @@ impl PressedAct {
     pub fn run(&self) -> Option<&str> {
         match &self.seen.as_ref()?.seen {
             Seen::Runs { link, .. } => Some(link),
-            Seen::Done { .. } | Seen::NotDone { .. } | Seen::Unknown { .. } => None,
+            Seen::Done { .. } | Seen::Waits { .. } | Seen::NotDone { .. } | Seen::Unknown { .. } => None,
         }
     }
 
@@ -68,6 +68,7 @@ impl PressedAct {
             return Stand::Pressed {
                 at: self.since,
                 link: None,
+                waits: None,
             };
         };
         match seen {
@@ -78,10 +79,17 @@ impl PressedAct {
             Seen::Done { link, .. } => Stand::Pressed {
                 at: self.since,
                 link: link.clone(),
+                waits: None,
             },
             Seen::Runs { link, .. } => Stand::Pressed {
                 at: self.since,
                 link: Some(link.clone()),
+                waits: None,
+            },
+            Seen::Waits { why, .. } => Stand::Pressed {
+                at: self.since,
+                link: Some(page()),
+                waits: Some(self.failure(why)),
             },
             Seen::NotDone { why } => Stand::Failed {
                 at: *at,
@@ -106,6 +114,7 @@ impl PressedAct {
             },
             Seen::Runs { link, waits: false } => News::Runs { link: link.clone() },
             Seen::Runs { link, waits: true } => News::Waits { link: link.clone() },
+            Seen::Waits { .. } => News::Waits { link: page() },
             Seen::NotDone { why } => News::Failed {
                 why: self.failure(why),
                 link: Some(page()),

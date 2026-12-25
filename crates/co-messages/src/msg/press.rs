@@ -539,7 +539,12 @@ impl Pressing {
                         format!("Nobody can tell what became of the owner's press on item {n}: {why}\n{page}"),
                         at,
                     ),
-                    Seen::Done { .. } | Seen::Runs { .. } | Seen::Unknown { until: Some(_), .. } => return None,
+                    Seen::Done { .. }
+                    | Seen::Runs { .. }
+                    | Seen::Waits { .. }
+                    | Seen::Unknown { until: Some(_), .. } => {
+                        return None;
+                    }
                 })
             });
             let told = notice.map(|notice| Record::Sent(notice.sent(mailroom.next_id())));
@@ -576,6 +581,7 @@ impl Begun {
         Stand::Pressed {
             at: self.step.at,
             link: None,
+            waits: None,
         }
     }
 

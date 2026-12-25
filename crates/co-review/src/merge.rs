@@ -313,7 +313,9 @@ impl Mergeable<'_> {
                 unnamed: self.unnamed,
                 yes,
             }),
-            Seen::NotDone { why } => Err(Refusal::new(format!("{pr} is not merged as asked: {why}."))),
+            Seen::NotDone { why } | Seen::Waits { why, .. } => {
+                Err(Refusal::new(format!("{pr} is not merged as asked: {why}.")))
+            }
             Seen::Unknown { why, .. } | Seen::Runs { link: why, .. } => {
                 // What the start itself met, which no later look tells.
                 let first = first.filter(|first| *first != why);
