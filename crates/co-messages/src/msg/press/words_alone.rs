@@ -44,6 +44,7 @@ impl WordsAlone {
             | Sent::PressList(_)
             | Sent::GoOn { .. }
             | Sent::Skip { .. }
+            | Sent::TakeBack { .. }
             | Sent::FreeDisk { .. }
             | Sent::Docker { .. }
             | Sent::SelfMerge { .. }

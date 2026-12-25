@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Condvar, Mutex};
 use std::{iter, slice};
 
-use co_core::{Acts, At, Clock, Doer, Refusal, Whole as _};
+use co_core::{Acts, At, Clock, Doer, Refusal, Sha, Whole as _};
 use co_github::{Act, ActError, Acting, Before, HeldBack, Seen, WaitsOn};
 use co_store::called::called;
 use co_store::roster::RosterError;
@@ -42,6 +42,10 @@ use waiting::WaitingPress;
 pub trait Looks: Send + Sync {
     /// `act` as the owner reads it before a press.
     fn look(&self, act: &Act) -> Result<Look, Refusal>;
+
+    /// The newest commit of the pull request that `act` merges, where it only took its base in since the act's own: a
+    /// press on the one covers the other. None where it still ends there, and where it brings anything else.
+    fn mended(&self, act: &Act) -> Result<Option<Sha>, Refusal>;
 }
 
 /// Why a press starts nothing.
@@ -56,6 +60,9 @@ pub enum NotPressed {
     /// Its act runs, or nobody can tell what became of it.
     #[error("item {0} was pressed already")]
     Already(u32),
+    /// No press of it waits: it was taken back, or its act began or ended meanwhile.
+    #[error("no press of item {0} waits any more: its act began, or the press ended")]
+    WaitsNot(u32),
     /// It stands in a pressed list that has not ended.
     #[error("item {0} is part of the list that runs")]
     InList(u32),
@@ -248,10 +255,14 @@ impl Pressing {
         }
         let names = self.staff.reach();
         let mut held = self.room.read(|mailroom| Self::held(mailroom, &names, item))?;
-        let conflict = Self::conflict(&self.room, item);
+        let mending = Self::conflict(&self.room, item).map(|by| format!("Conflict, {} is fixing it.", called(&by)));
+        let told = |stand: Stand| match mending {
+            Some(line) => stand.told(line),
+            None => stand,
+        };
         let stand = self.ready_or_not(item, look)?;
-        if held.is_empty() && conflict.is_none() {
-            return Ok(stand);
+        if held.is_empty() {
+            return Ok(stand.map(told));
         }
         let (why, failed) = match stand {
             Some(Stand::Ready(_)) => (Vec::new(), None),
@@ -268,15 +279,7 @@ impl Pressing {
             }) => (Vec::new(), Some(LastFailure { at, why, link })),
             stand => return Ok(stand),
         };
-        Ok(Some(match conflict {
-            Some(by) if held.is_empty() => Stand::Conflict { by, why, failed },
-            Some(by) => {
-                let conflict = iter::once(format!("Conflict, {} is fixing it.", called(&by)));
-                let why = conflict.chain(why).collect();
-                Stand::Held { by: held, why, failed }
-            }
-            None => Stand::Held { by: held, why, failed },
-        }))
+        Ok(Some(told(Stand::Held { by: held, why, failed })))
     }
 
     /// Who mends the conflict of what `item` merges; none where none is known.
@@ -490,6 +493,7 @@ impl Pressing {
                 browser: browser.name.to_string(),
                 button: item.button.clone(),
                 step,
+                head: item.moved_to(&act),
                 before: before.clone(),
             };
             let told = mailroom.awaited_item(n).filter(|_| alone);
@@ -623,7 +627,8 @@ impl Begun {
             tried,
             _held,
         } = self;
-        let steps = item.button.as_ref().map(Act::steps).unwrap_or_default();
+        let button = item.button.as_ref().map(|button| button.at(now.act.head()));
+        let steps = button.as_ref().map(Act::steps).unwrap_or_default();
         loop {
             let step = now.nth + 1;
             let seen = pressing.acting.start(&now.act, &now.doer, &now.before);

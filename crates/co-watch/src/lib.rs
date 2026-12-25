@@ -35,6 +35,7 @@ pub mod pace;
 mod plain;
 pub mod power;
 pub mod prs;
+pub mod published;
 pub mod quiet;
 pub mod quote;
 pub mod reminders;

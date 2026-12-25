@@ -303,6 +303,16 @@ fn a_pr_with_a_standing_changes_is_not_told() {
     assert_eq!(merges.told(DUE).len(), 1);
 }
 
+/// Break: take the thread's last verdict whether it counts or not, and the approved PR is told to nobody.
+#[test]
+fn a_changes_beside_the_seats_keeps_no_approved_pr_back() {
+    let merges = Merges::approved();
+    let beside = Some("takes no reviews (a word)".to_owned());
+    let changes = verdict_of("developer", Decision::Changes);
+    merges.write("limited", Verdict { beside, ..changes });
+    assert_eq!(merges.told(DUE).len(), 1);
+}
+
 /// Break: read the approves at the thread's head instead of GitHub's.
 #[test]
 fn a_pr_pushed_since_its_approve_is_not_told() {

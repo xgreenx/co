@@ -24,6 +24,8 @@ indexmap.workspace = true
 jiff.workspace = true
 # libc: the O_NOFOLLOW, O_NONBLOCK and ELOOP constants only; the workspace forbids `unsafe` calls.
 libc.workspace = true
+# percent-encoding: the tag in the link of a release's page.
+percent-encoding.workspace = true
 # regex: the marks of a plan's cells.
 regex.workspace = true
 serde.workspace = true

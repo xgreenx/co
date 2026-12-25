@@ -1,5 +1,6 @@
 //! `page.talk` and `page.mail`: what was said about a task, and what of it the owner has not read.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::sync::{Arc, Mutex};
 
@@ -12,9 +13,10 @@ use co_core::{
 use co_fixtures::tasks::pull;
 use co_ledger::decisions::Draft;
 use co_messages::awaited::Item;
+use co_messages::files::Sum;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::questions::{Asked, PutToOwner, Question};
-use co_messages::messages::record::{Awaited, Ending, MessageId, Read, Record, RunNow, Sent};
+use co_messages::messages::record::{Awaited, Ending, MessageId, Read, Record, RunNow, Sent, Settling};
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::question::About;
@@ -56,6 +58,10 @@ impl WordCompany for Led {
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
         Ok(Some(LEAD.into()))
     }
+
+    fn files(&self) -> BTreeSet<Sum> {
+        BTreeSet::new()
+    }
 }
 
 /// What a question of a task would need: nobody asks one here.
@@ -63,6 +69,10 @@ struct Unasked;
 
 impl Settlements for Unasked {
     fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
+        Ok(None)
+    }
+
+    fn settling(&self, _: &PullRequestRef) -> Result<Option<Settling>, Refusal> {
         Ok(None)
     }
 

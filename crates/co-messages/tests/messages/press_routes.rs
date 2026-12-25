@@ -504,6 +504,7 @@ fn a_copy_takes_the_owner_s_words_and_starts_nothing() {
         Sent::PressList(office.page.press(&[1, 2])),
         Sent::GoOn { list, press: one },
         Sent::Skip { list, item: 1 },
+        Sent::TakeBack { item: 1 },
         Sent::End { list },
         free,
         Sent::Docker { wish: Wish::Hold },

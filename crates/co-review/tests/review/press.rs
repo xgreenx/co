@@ -230,15 +230,29 @@ fn neither_has_a_button_at_another_commit_or_once_it_is_closed() -> Outcome {
     Ok(())
 }
 
-/// Break: stop the approval too, and the owner can't approve what merges after its base; or say nothing of it.
+/// Breaks: stop the merge for the conflict, or for the rebase that GitHub can't do meanwhile, and the owner has to come
+/// back for it; or say of an approval that it merges.
 #[test]
-fn what_stops_a_merge_is_read_before_an_approval() -> Outcome {
+fn a_conflict_is_a_note_and_the_press_waits_for_its_end() -> Outcome {
     let desk = Desk::open()?;
-    let conflict = with(|_, merge, _| merge.status = MergeStatus::Dirty)?;
-    let why = desk.stopped(&conflict, &merge(MergeMethod::Squash, true)?)?;
-    assert!(why.contains("conflicts"), "{why}");
-    let shown = desk.ready(&conflict, &approval()?)?;
-    assert!(shown.notes.iter().any(|note| note.contains("conflicts")), "{shown:?}");
+    let conflict = with(|_, merge, _| {
+        merge.status = MergeStatus::Dirty;
+        merge.rebaseable = false;
+    })?;
+    let waits = "Your press merges it as soon as that is solved.";
+    for (act, merges) in [
+        (merge(MergeMethod::Squash, true)?, true),
+        (merge(MergeMethod::Rebase, false)?, true),
+        (approval()?, false),
+    ] {
+        let shown = desk.ready(&conflict, &act)?;
+        let note = shown
+            .notes
+            .iter()
+            .find(|note| note.contains("conflicts"))
+            .ok_or("no note")?;
+        assert_eq!(note.contains(waits), merges, "{act:?}: {note}");
+    }
     Ok(())
 }
 

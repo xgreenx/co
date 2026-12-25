@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
-use co_core::{Acts, Blocker, Config, Doer, Refusal};
+use co_core::{Acts, Blocker, Config, Doer, Refusal, Sha};
 use co_github::{ActError, Acting, Before, HeldBack, MergeMethod, Seen};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
@@ -37,6 +37,10 @@ impl Looks for Ready {
         let title = ShownPart::new("Title", "A calendar of the days without delivery");
         let shown = Shown::of(act.clone(), vec![title], meaning, Vec::new());
         Ok(Look::Ready(Box::new(shown)))
+    }
+
+    fn mended(&self, _: &Act) -> Result<Option<Sha>, Refusal> {
+        Ok(None)
     }
 }
 

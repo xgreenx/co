@@ -143,9 +143,23 @@ impl PressedAct {
         }
     }
 
+    /// Why it ended once the owner took it back: an approval that was given stays.
+    pub(crate) fn taken_back(&self) -> &'static str {
+        match self.step.step {
+            0 => "It was taken back.",
+            _ => "It stays on GitHub. The merge was taken back.",
+        }
+    }
+
     /// Its act's steps, in order.
     fn steps(&self) -> Vec<Act> {
-        self.step.button.as_ref().map(Act::steps).unwrap_or_default()
+        let Pressed { button, head, .. } = &self.step;
+        let act = match (button, head) {
+            (Some(button), Some(head)) => &button.at(head),
+            (Some(button), None) => button,
+            (None, _) => return Vec::new(),
+        };
+        act.steps()
     }
 }
 
