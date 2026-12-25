@@ -8,10 +8,10 @@ use std::time::Duration;
 use std::{panic, thread};
 
 use co_core::daemon::Serves;
-use co_core::{Clock, Env, Refusal, Repo, Sha, SlackLevel, SlackRevision, SlackSettings, SlackSource, Whole as _};
+use co_core::{Clock, Env, Refusal, Repo, Sha, Whole as _};
 use co_github::{GitHub, GitHubError, Mirrors};
-use co_reader::{Files, Page, Request, Shelf};
-use co_slack::ShelfRoute;
+use co_reader::{Files, Page, Request, Shelf, SlackLevel, SlackRevision, SlackSource};
+use co_slack::{ShelfRoute, SlackSettings};
 use co_watch::versions::Versions;
 use jiff::Timestamp;
 

@@ -3,10 +3,11 @@
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 
-use co_core::{Approvals, At, Build, ChatMessage, Config, SlackSettings};
+use co_core::{Approvals, At, Build, ChatMessage, Config};
 use co_reader::{Ask, AskError, Leaving, Replied, Reply as Answer, ReplyError, Shelf};
 use co_slack::{
-    Attendant, Book, Cancelled, ChatAsker, ChatQuestion, ChatTask, Handover, Heard, Mind, News, NewsId, Team, TeamShut,
+    Attendant, Book, Cancelled, ChatAsker, ChatQuestion, ChatTask, Handover, Heard, Mind, News, NewsId, SlackSettings,
+    Team, TeamShut,
 };
 use jiff::Timestamp;
 use serde::Deserialize;

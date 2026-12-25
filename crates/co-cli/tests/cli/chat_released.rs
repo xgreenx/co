@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use co_cli::cmd::slack::released::ReleasedTasks;
 use co_cli::cmd::slack::shelf::Pages as _;
-use co_core::{Build, Config, KeptBack, PrLinked, Released, SlackLevel};
+use co_core::{Build, Config, KeptBack, PrLinked, Released};
 use co_fixtures::tasks::{URL, session};
 use co_page::tasks::OpenTasks;
 use co_page::written::Written;
+use co_reader::SlackLevel;
 use co_watch::unnamed::StoreScreens;
 
 use crate::chat_tasks::{ADA, Office, Outcome, message, words};

@@ -3,20 +3,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroUsize};
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
 
+use co_core::{OneLine as _, Repo, SlackPerson, SlackWorkspace};
+use co_reader::{SlackLevel, SlackSource};
 use jiff::fmt::serde::unsigned_duration;
 use serde::{Deserialize, Serialize};
 use toml::de::Error as TomlError;
 
-use crate::subject::Repo;
-use crate::text::OneLine as _;
-
-mod id;
-
-pub use id::{SlackChannel, SlackConversation, SlackIdError, SlackLink, SlackPerson, SlackTime, SlackWorkspace};
+use crate::place::{SlackChannel, SlackPlace};
 
 /// What somebody may do, each with what stands before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -77,16 +74,6 @@ pub enum SlackStanding {
     Outside,
 }
 
-/// Where a message stands.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SlackPlace {
-    /// A channel, or a message to several people at once.
-    Channel(SlackChannel),
-    /// A message to the application alone.
-    Direct,
-}
-
 /// The settings, read from their text: whoever has only a folder first takes the text of a merged commit.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(try_from = "SlackFile")]
@@ -120,62 +107,6 @@ struct Defaults {
     outside: Unnamed,
     /// The most a channel without a line of its own allows.
     channels: Right,
-}
-
-/// Files of one repository that an answer may draw on.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SlackSource {
-    /// The repository.
-    pub repository: Repo,
-    /// The files and folders, `.` for all of it.
-    pub paths: Vec<PathBuf>,
-    /// The version that is read.
-    pub at: SlackRevision,
-    /// Whose questions it answers.
-    pub level: SlackLevel,
-    /// Whether the repository's pull requests may be told of too.
-    #[serde(default)]
-    pub requests: bool,
-}
-
-impl SlackSource {
-    /// Whether `path` is one of its files.
-    pub fn holds(&self, path: &Path) -> bool {
-        inside(path)
-            && self
-                .paths
-                .iter()
-                .any(|open| path.starts_with(open.strip_prefix(".").unwrap_or(open)))
-    }
-}
-
-/// Whether `path` names something in the repository, and no way out of it.
-fn inside(path: &Path) -> bool {
-    path.components().next().is_some()
-        && path
-            .components()
-            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
-}
-
-/// The version of a repository that is read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SlackRevision {
-    /// Its main branch.
-    Main,
-    /// What its users have now.
-    Live,
-}
-
-/// Whose questions a source answers, each with what stands before it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SlackLevel {
-    /// Everybody's in a channel of the company.
-    Company,
-    /// A direct message of somebody who gives tasks.
-    Work,
 }
 
 /// What answering may cost.
@@ -348,10 +279,10 @@ impl TryFrom<SlackFile> for SlackSettings {
             if source.paths.is_empty() {
                 return Err(Unusable::Closed(source.repository.clone()));
             }
-            if let Some(path) = source.paths.iter().find(|path| !inside(path)) {
+            if let Some(path) = source.stray() {
                 return Err(Unusable::Path {
                     repository: source.repository.clone(),
-                    path: path.clone(),
+                    path: path.to_owned(),
                 });
             }
         }
