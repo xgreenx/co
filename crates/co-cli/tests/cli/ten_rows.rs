@@ -195,12 +195,18 @@ impl Case {
     }
 
     fn takes(&self, name: &str, row: &str) {
-        self.co(name, &["take", &self.task, row]);
+        self.co(
+            name,
+            &["take", &self.task, row, "--alone", "each row is another's part"],
+        );
     }
 
     /// `co finish` of `name` with `results`.
     fn ends(&mut self, name: &str, row: &str, results: &[&str]) {
-        self.co(name, &[&["finish", &self.task, row], results].concat());
+        self.co(
+            name,
+            &[&["finish", &self.task, row, "--part", "1=done"], results].concat(),
+        );
         self.ended = Some(name.to_owned());
     }
 
