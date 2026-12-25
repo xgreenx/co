@@ -282,6 +282,8 @@ pub struct Task {
     pub prs: IndexMap<PullRequestRef, String>,
     /// Each linked PR someone outside the company opened, with its GitHub login: no member self-reviews it.
     pub outside: IndexMap<PullRequestRef, String>,
+    /// The plan row each linked PR is for, by its id, where its link names one.
+    pub pr_rows: IndexMap<PullRequestRef, String>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
     /// Each linked PR's importances its team lead tagged it with, in order: their review groups join its paths'.
@@ -445,6 +447,9 @@ impl Task {
             }
             Body::PrOutside(outside) => {
                 self.outside.insert(outside.url.clone(), outside.author.clone());
+            }
+            Body::PrRow(named) => {
+                self.pr_rows.insert(named.url.clone(), named.row.clone());
             }
             Body::PrSettled(settled) if settled.state == PrState::Open => {
                 self.settled.shift_remove(&settled.url);

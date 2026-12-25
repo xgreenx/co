@@ -107,13 +107,21 @@ impl OpenTask<'_> {
         let mine = owned.filter(|(_, owner)| owner.is_some_and(|owner| owner.session == member.session));
         let rows: Vec<&Row> = mine.map(|(row, _)| row).collect();
         let linked = self.task.unsettled_links().filter(|(_, by)| *by == member.session);
+        let linked: Vec<Option<&String>> = linked.map(|(pr, _)| self.task.pr_rows.get(pr)).collect();
+        let waiting: Vec<(String, Wait)> = rows
+            .iter()
+            .filter_map(|row| Some((row.id().to_owned(), Wait::of(row, &self.rows)?)))
+            .collect();
+        let held = |row: &&&Row| {
+            let requested = linked.iter().flatten().any(|named| *named == row.id());
+            requested || waiting.iter().any(|(waits, _)| waits == row.id())
+        };
         Share {
-            waiting: rows
-                .iter()
-                .filter_map(|row| Some((row.id().to_owned(), Wait::of(row, &self.rows)?)))
-                .collect(),
+            ready: rows.iter().filter(|row| !held(row)).count(),
             rows,
-            prs: linked.count(),
+            prs: linked.len(),
+            rowless: linked.iter().filter(|named| named.is_none()).count(),
+            waiting,
         }
     }
 }
@@ -124,19 +132,18 @@ struct Share<'p> {
     rows: Vec<&'p Row>,
     /// Those that wait, each with why.
     waiting: Vec<(String, Wait)>,
+    /// How many of its rows wait for nothing and have no open pull request that names them.
+    ready: usize,
     /// How many of its pull requests are open.
     prs: usize,
+    /// How many of those name no row.
+    rowless: usize,
 }
 
 impl Share<'_> {
-    /// How many of its rows wait for nothing.
-    fn ready(&self) -> usize {
-        self.rows.len() - self.waiting.len()
-    }
-
-    /// How many rows it can work on now: each open pull request takes one off those that wait for nothing.
+    /// How many rows it can work on now: each open pull request that names no row takes one off those that are ready.
     fn to_start(&self) -> usize {
-        self.ready().saturating_sub(self.prs)
+        self.ready.saturating_sub(self.rowless)
     }
 }
 
@@ -210,8 +217,8 @@ impl Company<'_> {
     /// a write closed its rows `ended` there: that it has no row left to start. None while it has one, when it owns no
     /// open row there and `ended` none, and when they heard it for these rows before; the task records that they did.
     ///
-    /// A row counts when it is unfinished, the member alone owns it and nothing holds it ([`Wait`]); each open pull
-    /// request it linked takes one off among the rows of its own task.
+    /// A row counts when it is unfinished, the member alone owns it and nothing holds it ([`Wait`]); an open pull
+    /// request it linked takes off the row it names, or one among the rows of its own task where it names none.
     pub fn last_row(
         &mut self,
         task_id: &TaskId,
@@ -243,7 +250,7 @@ impl Company<'_> {
             for planned in &board.tasks {
                 let (task, share) = (&planned.task, planned.share(member));
                 to_start += share.to_start();
-                had_one |= here(&planned) && share.ready() + ended.len() > share.prs;
+                had_one |= here(&planned) && share.ready + ended.len() > share.rowless;
                 held.extend(share.rows.iter().map(|row| format!("{} {}", task.id, row.id())));
                 last.rows += share.rows.len();
                 last.prs += if share.rows.is_empty() { 0 } else { share.prs };

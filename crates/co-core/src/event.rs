@@ -393,6 +393,15 @@ pub struct PrLinked {
     pub author: String,
 }
 
+/// The plan row a linked PR is for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrRow {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The row's id.
+    pub row: String,
+}
+
 /// The GitHub login of someone outside the company who opened a linked PR, read from GitHub for a link that recorded
 /// no author: the member who linked it stays its linker.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -913,6 +922,7 @@ bodies! {
     LearnedOwed => "learned-owed",
     Learned => "learned",
     PrLinked => "pr",
+    PrRow => "pr-row",
     PrOutside => "outside",
     PrSettled => "settled",
     PrHeld => "held",
