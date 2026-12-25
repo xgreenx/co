@@ -14,6 +14,8 @@ use std::time::Duration;
 use co_slack::{APP_TOKEN, BOT_TOKEN, Slack, SlackHost, SlackSelf};
 use tempfile::TempDir;
 use tungstenite::WebSocket;
+use tungstenite::handshake::derive_accept_key;
+use tungstenite::protocol::Role;
 
 /// The stand-in.
 pub(crate) struct MadeUp {
@@ -44,6 +46,76 @@ const LONG: Duration = Duration::from_secs(30);
 /// The answers left for each method and its query, the last one again and again.
 type Replies = Arc<Mutex<BTreeMap<&'static str, Vec<Reply>>>>;
 
+/// The end that answers, one for each connection.
+#[derive(Clone)]
+struct Server {
+    port: u16,
+    replies: Replies,
+    hears: Sender<Request>,
+    opens: Sender<WebSocket<TcpStream>>,
+}
+
+impl Server {
+    /// Answers the call of `stream`, or opens the WebSocket it asks for.
+    fn serve(&self, mut stream: TcpStream) {
+        let mut reader = BufReader::new(&stream);
+        let mut next = || {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("a line");
+            line.trim_end().to_owned()
+        };
+        let line = next().trim_end_matches(" HTTP/1.1").to_owned();
+        let (mut bearer, mut length, mut key) = (String::new(), 0, None);
+        loop {
+            let header = next();
+            match header.split_once(": ") {
+                None => break,
+                Some(("Authorization", value)) => value.clone_into(&mut bearer),
+                Some(("Content-Length", value)) => length = value.parse().expect("a length"),
+                Some(("Sec-WebSocket-Key", value)) => key = Some(derive_accept_key(value.as_bytes())),
+                Some(_) => {}
+            }
+        }
+        if let Some(key) = key {
+            write!(
+                stream,
+                "HTTP/1.1 101 Made Up\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {key}\r\n\r\n"
+            )
+            .expect("a WebSocket");
+            self.opens
+                .send(WebSocket::from_raw_socket(stream, Role::Server, None))
+                .ok();
+            return;
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).expect("a body");
+        let sent = String::from_utf8(body).expect("UTF-8");
+        let asked = line.split_once("/api/").expect("a method").1.to_owned();
+        let reply = {
+            let mut replies = self.replies.lock().expect("the replies");
+            replies.get_mut(asked.as_str()).map(|left| match left.len() {
+                1 => left[0],
+                _ => left.remove(0),
+            })
+        };
+        let Reply(status, header, body) = reply.unwrap_or_else(|| panic!("no reply for {asked}"));
+        self.hears
+            .send(Request {
+                line,
+                bearer,
+                body: sent,
+            })
+            .ok();
+        let body = body.replace("PORT", &self.port.to_string());
+        let length = body.len();
+        write!(
+            stream,
+            "HTTP/1.1 {status} Made Up\r\n{header}Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+        )
+        .expect("an answer");
+    }
+}
+
 impl MadeUp {
     /// One that answers `replies`: a method with the query it is asked with, and its answers in turn.
     pub(crate) fn with(replies: &[(&'static str, &[Reply])]) -> MadeUp {
@@ -52,18 +124,19 @@ impl MadeUp {
         fs::write(folder.path().join(BOT_TOKEN), "xoxb-made-up\n").expect("a token");
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a port");
         let port = listener.local_addr().expect("its address").port();
-        let replies: Replies = Arc::new(Mutex::new(
-            replies
-                .iter()
-                .map(|(asked, answers)| (*asked, answers.to_vec()))
-                .collect(),
-        ));
+        let replies = replies.iter().map(|(asked, answers)| (*asked, answers.to_vec()));
         let (hears, heard) = mpsc::channel();
         let (opens, sockets) = mpsc::channel();
+        let server = Server {
+            port,
+            replies: Arc::new(Mutex::new(replies.collect())),
+            hears,
+            opens,
+        };
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let (replies, hears, opens) = (Arc::clone(&replies), hears.clone(), opens.clone());
-                thread::spawn(move || MadeUp::serve(stream, port, &replies, &hears, &opens));
+                let server = server.clone();
+                thread::spawn(move || server.serve(stream));
             }
         });
         MadeUp {
@@ -72,64 +145,6 @@ impl MadeUp {
             heard,
             sockets,
         }
-    }
-
-    fn serve(
-        mut stream: TcpStream,
-        port: u16,
-        replies: &Replies,
-        hears: &Sender<Request>,
-        opens: &Sender<WebSocket<TcpStream>>,
-    ) {
-        let mut start = [0; 9];
-        while stream.peek(&mut start).expect("a request") < start.len() {}
-        if &start == b"GET /link" {
-            opens.send(tungstenite::accept(stream).expect("a WebSocket")).ok();
-            return;
-        }
-        let mut reader = BufReader::new(&stream);
-        let mut next = || {
-            let mut line = String::new();
-            reader.read_line(&mut line).expect("a line");
-            line.trim_end().to_owned()
-        };
-        let line = next().trim_end_matches(" HTTP/1.1").to_owned();
-        let (mut bearer, mut length) = (String::new(), 0);
-        loop {
-            let header = next();
-            match header.split_once(": ") {
-                None => break,
-                Some(("Authorization", value)) => value.clone_into(&mut bearer),
-                Some(("Content-Length", value)) => length = value.parse().expect("a length"),
-                Some(_) => {}
-            }
-        }
-        let mut body = vec![0; length];
-        reader.read_exact(&mut body).expect("a body");
-        let sent = String::from_utf8(body).expect("UTF-8");
-        let asked = line.split_once("/api/").expect("a method").1.to_owned();
-        let reply = {
-            let mut replies = replies.lock().expect("the replies");
-            replies.get_mut(asked.as_str()).map(|left| match left.len() {
-                1 => left[0],
-                _ => left.remove(0),
-            })
-        };
-        let Reply(status, header, body) = reply.unwrap_or_else(|| panic!("no reply for {asked}"));
-        hears
-            .send(Request {
-                line,
-                bearer,
-                body: sent,
-            })
-            .ok();
-        let body = body.replace("PORT", &port.to_string());
-        let length = body.len();
-        write!(
-            stream,
-            "HTTP/1.1 {status} Made Up\r\n{header}Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
-        )
-        .expect("an answer");
     }
 
     /// The application's folder.

@@ -7,14 +7,12 @@ use std::io::{self, ErrorKind, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use co_core::{
-    At, ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, IfThere as _, SlackConversation, SlackPerson,
-    SlackTime,
-};
+use co_core::{At, ChatMessage, ChatPerson, IfThere as _, SlackConversation, SlackPerson, SlackTime};
 use co_sys::FileLock;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::event::Heard;
+use crate::record::{ChatRecord, ChatRecordError, ChatStep};
 
 /// Its name in the application's folder.
 const FILE: &str = "record.jsonl";

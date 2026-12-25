@@ -9,8 +9,8 @@ use co_cli::cmd::slack::handed::{HandedError, HandedFile, Terms};
 use co_cli::cmd::slack::merged::{Merged, SETTINGS};
 use co_cli::cmd::slack::tasks::ChatTasks;
 use co_core::{
-    Assigned, Body, Build, ChatMessage, ChatPerson, ChatWords, Clock, Config, Env, SlackPlace, SlackStanding,
-    StaffLimits, TaskId, Whole as _,
+    Assigned, Body, Build, ChatMessage, ChatPerson, Clock, Config, Env, SlackPlace, SlackStanding, StaffLimits, TaskId,
+    Whole as _,
 };
 use co_fixtures::github::Repo as _;
 use co_fixtures::tasks::{AT, TaskFolder, session, step};
@@ -18,7 +18,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
-use co_slack::{Cancelled, Cancels, ChatAsker, ChatTask, Handover};
+use co_slack::{Cancelled, Cancels, ChatAsker, ChatTask, ChatWords, Handover};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::StoreError;
