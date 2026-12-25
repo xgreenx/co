@@ -244,9 +244,18 @@ impl Kept<'_> {
     fn question(&self, id: TaskId, intake: &str, last: Timestamp, unsure: bool) -> Question {
         let day = last.utc_day();
         let goal = Goal::of(intake).map(|goal| format!("What it is for: {} ", goal.sentence));
-        let lead = match unsure {
-            true => "Its lead can't say whether we need it.",
-            false => "Its lead gave no answer in a day.",
+        // A lead that is down says nothing of the task, so silence recommends no end.
+        let (lead, recommend, because) = match unsure {
+            true => (
+                "Its lead can't say whether we need it.",
+                "no",
+                "Nobody who leads it says that it is needed.",
+            ),
+            false => (
+                "Its lead gave no answer in a day.",
+                "yes",
+                "Its lead did not answer, and going on closes nothing.",
+            ),
         };
         let rows = self.plan.open_rows();
         let names: Vec<String> = rows
@@ -270,8 +279,8 @@ impl Kept<'_> {
                 .into_iter()
                 .flatten()
                 .collect(),
-            recommend: "no".parse().ok(),
-            because: Some("Nobody who leads it says that it is needed.".to_owned()),
+            recommend: recommend.parse().ok(),
+            because: Some(because.to_owned()),
             topic: None,
             kept_by: None,
             needs: Vec::new(),

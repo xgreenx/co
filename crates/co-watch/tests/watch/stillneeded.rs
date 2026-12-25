@@ -166,7 +166,7 @@ impl Case {
 }
 
 /// Breaks, each in turn: ask before five days; ask twice; ask the owner before the lead had a day, or never; leave the
-/// lead's ask open then; or ask again though the owner said yes.
+/// lead's ask open then; recommend to close it where the lead only gave no answer; or ask again though the owner said yes.
 #[test]
 fn a_task_nothing_moves_is_asked_of_its_lead_and_then_of_the_owner() {
     let mut case = Case::new();
@@ -185,6 +185,7 @@ fn a_task_nothing_moves_is_asked_of_its_lead_and_then_of_the_owner() {
     let why = "Nothing moved it since 2026-12-18. Its lead gave no answer in a day. Left: The page, Oven.";
     assert!(asking.why.ends_with(why), "{}", asking.why);
     assert_eq!((asking.about.row, asking.blocks), (None, true));
+    assert_eq!(asking.recommend, "yes".parse().ok());
 
     case.answers("yes: it goes on");
     assert_eq!((case.told(150), case.told(150 + 14 * 24 - 1)), (vec![], vec![]));
@@ -205,8 +206,13 @@ fn a_lead_s_word_spares_a_task_or_brings_the_owner_s() {
     assert_eq!(case.told(120).len(), 1);
     case.says(None);
     assert_eq!((case.told(121), case.asked()), (vec![], vec![TASK.to_owned()]));
-    let why = case.duty.owner.asked.lock().expect("the list")[0].why.clone();
-    assert!(why.contains("Its lead can't say whether we need it."), "{why}");
+    let asking = case.duty.owner.asked.lock().expect("the list")[0].clone();
+    assert!(
+        asking.why.contains("Its lead can't say whether we need it."),
+        "{}",
+        asking.why
+    );
+    assert_eq!(asking.recommend, "no".parse().ok());
     case.answers("no: its manager closes it");
     assert_eq!((case.told(170), case.told(300)), (vec![], vec![]));
     assert_eq!(case.asked().len(), 1);
