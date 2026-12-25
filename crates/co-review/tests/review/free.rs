@@ -8,7 +8,7 @@ use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_store::roster::Roster;
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{Desk, Outcome, Refused as _};
 
 /// The head of a plan's table.
 const HEAD: &str = "| row | owner | files | runs in parallel with | state |\n|---|---|---|---|---|\n";
