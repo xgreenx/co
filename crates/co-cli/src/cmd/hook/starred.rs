@@ -67,7 +67,7 @@ impl Starred {
 }
 
 impl Simple {
-    /// The folders it gives `git grep` by a path with a star.
+    /// The folders it gives `git grep` by a path with a star, without those whose files it names itself.
     fn starred(&self) -> Vec<Folder> {
         let Some(mut given) = self.given_to("git") else {
             return Vec::new();
@@ -75,8 +75,10 @@ impl Simple {
         while let Some((word, _)) = given.next() {
             match word.as_str() {
                 "grep" => {
-                    let paths = given.skip_while(|(word, _)| *word != "--");
-                    return paths.filter_map(|(word, end)| Folder::of(word, *end)).collect();
+                    let paths: Vec<_> = given.skip_while(|(word, _)| *word != "--").collect();
+                    let named = |below: &str| paths.iter().any(|(word, _)| *word == below);
+                    let folders = paths.iter().filter_map(|(word, end)| Folder::of(word, **end));
+                    return folders.filter(|folder| !named(&folder.below)).collect();
                 }
                 option if VALUED.contains(&option) => drop(given.next()),
                 option if option.starts_with('-') => {}
