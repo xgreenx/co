@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 use std::{fmt, fs, io};
 
@@ -289,7 +290,7 @@ pub trait Owner: Send + 'static {
 /// The duty: one pass an hour over the open tasks.
 pub struct StillNeeded<O> {
     /// The tasks, their plans and the roster.
-    pub store: Store,
+    pub store: Arc<Store>,
     /// The log with the questions, and what takes an ask back.
     pub sends: WatcherSends,
     /// Whom each role escalates to, for the log's writer.

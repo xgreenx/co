@@ -969,7 +969,7 @@ impl Daemon {
             .start(
                 &duties,
                 LostEntries {
-                    screens: Arc::clone(&screens),
+                    screens: screens.clone(),
                     list,
                 },
             )

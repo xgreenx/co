@@ -83,7 +83,7 @@ impl Case {
         };
         let clock = desk.tasks.clock().clone();
         let duty = StillNeeded {
-            store: Store::folder(desk.store.root().to_owned()).with_clock(clock.clone()),
+            store: Arc::new(Store::folder(desk.store.root().to_owned()).with_clock(clock)),
             sends: desk.duties.sends.clone(),
             routing: desk.tasks.routing().clone(),
             owner: list,

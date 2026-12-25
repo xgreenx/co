@@ -4,6 +4,7 @@
 use std::ffi::OsStr;
 use std::process::Command;
 
+use co_core::Body;
 use co_core::daemon::Request;
 use co_fixtures::tasks::{REPO, TaskFolder, session};
 use co_messages::queue::Item;
@@ -143,6 +144,28 @@ fn a_task_s_screen_says_whether_a_chat_hears_of_it() {
         assert_eq!(ran.out, format!("{} is {said}\n", case.staffed));
         assert!(screen().contains(&format!("\nin a chat: {said}\n")), "{}", screen());
     }
+}
+
+/// Breaks: let any member answer; take it for a task that is closed; or drop the reason.
+#[test]
+fn a_lead_says_whether_a_task_is_still_needed() {
+    let case = Case::new();
+    let says = |key: &str, args: &[&str]| case.co(key, &["task", "needed", &case.staffed], args);
+    let other = says("developer", &["--unsure"]);
+    assert_eq!((other.code, other.out.as_str()), (Some(1), ""), "{}", other.err);
+    assert!(other.err.contains("says whether"), "{}", other.err);
+    assert_eq!(says("team-lead", &[]).code, Some(2));
+
+    let unsure = says("team-lead", &["--unsure"]);
+    assert_eq!((unsure.code, unsure.err.as_str()), (Some(0), ""), "{}", unsure.err);
+    let needed = says("team-lead", &["--because", "the row Menu asks for it"]);
+    assert_eq!(needed.out, format!("{} is needed\n", case.staffed));
+    let task = case.folder.store().load(&case.staffed).expect("the task");
+    let said = task.events.iter().filter_map(|event| match &event.body {
+        Body::Needed(needed) => Some(needed.because.as_deref()),
+        _ => None,
+    });
+    assert_eq!(said.collect::<Vec<_>>(), [None, Some("the row Menu asks for it")]);
 }
 
 /// A task with no repo is refused before co runs. Break: drop `required` from `--repo`, and the run reaches the pin
