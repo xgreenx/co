@@ -13,10 +13,12 @@ use crate::entry::What;
 use crate::lanes::{NamedTests, Program};
 
 mod git;
+mod machine;
 mod macos;
 mod seen;
 
 use git::{Change, Git};
+pub use machine::Machine;
 use macos::MacCode;
 use seen::{GitHub, Shown};
 

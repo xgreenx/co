@@ -4,6 +4,7 @@
 
 mod away;
 mod lanes;
+mod machine;
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};

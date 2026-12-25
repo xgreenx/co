@@ -1,0 +1,401 @@
+//! The call that hands a job to another machine and reads what comes back: text alone, a log and an exit code.
+
+use std::collections::VecDeque;
+use std::fs;
+use std::io::{self, BufRead as _, BufReader, Read as _, Write};
+use std::net::IpAddr;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::LazyLock;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::thread;
+use std::time::Duration;
+
+use co_core::{AsSeen as _, Repo, Sha, pattern};
+use regex::Regex;
+use serde::Serialize;
+
+use super::{Job, Stays};
+
+/// What the machine says while every place is taken: how many calls came earlier.
+static WAITS: LazyLock<Regex> = pattern!(r"^waits ([0-9]{1,4})$");
+/// The machine's first line of a job and its last. Both hold one word, new for each job, that the job never sees: it could
+/// print an end of its own.
+static STARTED: LazyLock<Regex> = pattern!(r"^started [0-9]+ ([0-9a-f]{32})$");
+static ENDED: LazyLock<Regex> = pattern!(r"^ended ([0-9a-f]{32}) ([0-9]{1,3}) [0-9]+$");
+
+/// How each test runner tells what it ran: every number of a match counts.
+static RESULTS: [LazyLock<Regex>; 6] = [
+    pattern!(r"test result: .* ([0-9]+) passed; ([0-9]+) failed"),
+    pattern!(r"^ *Summary .* ([0-9]+) tests? run:"),
+    pattern!(r"^ +([0-9]+) (?:passed|failed|flaky)\b"),
+    pattern!(r"^Ran .*: ([0-9]+) tests passed, ([0-9]+) failed"),
+    pattern!(r"\bTests +(?:([0-9]+) failed(?: \| ([0-9]+) passed)?|([0-9]+) passed)"),
+    pattern!(r"^No tests (?:found|match)"),
+];
+
+/// The longest piece of a line that is read at once.
+const LONGEST_LINE: u64 = 20_000;
+/// How many lines are read ahead of the log.
+const AHEAD: usize = 256;
+
+/// The first line of a call, which asks for the job; the files follow it.
+#[derive(Serialize)]
+struct Asked<'a> {
+    repository: &'a Repo,
+    commit: &'a Sha,
+    command: &'a [String],
+}
+
+/// Another machine, as the words of the call that reaches it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Machine {
+    /// The program of the call and its words.
+    pub call: Vec<String>,
+    /// How long it may take to say its first line.
+    pub opens: Duration,
+    /// How long it may then say nothing: a proof is silent until its end.
+    pub silent: Duration,
+    /// How many bytes of the log's start are shown as they come, and how many of its end after that.
+    pub kept: usize,
+}
+
+impl Machine {
+    /// The machine whose `address`, host key in `known_hosts` and `job-key` lie in `folder`. The key can hand in a job and
+    /// do nothing else.
+    pub fn of(folder: &Path) -> Result<Machine, Stays> {
+        let address = match fs::read_to_string(folder.join("address")) {
+            Ok(address) => address,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(Stays::Shut("there is no other machine".to_owned()));
+            }
+            Err(error) => {
+                return Err(Stays::Here(format!(
+                    "the other machine's address does not read: {error}"
+                )));
+            }
+        };
+        // Any other text could be an option of ssh, and one of those starts a program here.
+        let address: IpAddr = address
+            .trim()
+            .parse()
+            .map_err(|_| Stays::here("the other machine's address is no IP address"))?;
+        let folder = folder.display();
+        let known = format!("UserKnownHostsFile=\"{folder}/known_hosts\"");
+        let options = [
+            "BatchMode=yes",
+            "ConnectTimeout=5",
+            "ServerAliveInterval=15",
+            "ServerAliveCountMax=4",
+            "StrictHostKeyChecking=yes",
+            known.as_str(),
+            "GlobalKnownHostsFile=/dev/null",
+            "HostKeyAlias=build-server",
+            "UpdateHostKeys=no",
+            "IdentitiesOnly=yes",
+            "IdentityAgent=none",
+            "PreferredAuthentications=publickey",
+            "ClearAllForwardings=yes",
+            "ForwardAgent=no",
+            "ForwardX11=no",
+            "PermitLocalCommand=no",
+            "ControlMaster=no",
+            "ControlPath=none",
+        ];
+        let mut call: Vec<String> = ["/usr/bin/ssh", "-F", "none", "-T", "-i"].map(str::to_owned).into();
+        call.push(format!("{folder}/job-key"));
+        call.extend(
+            options
+                .iter()
+                .flat_map(|option| ["-o".to_owned(), (*option).to_owned()]),
+        );
+        call.extend(["-l", "job", "--"].map(str::to_owned));
+        call.extend([address.to_string(), "job".to_owned()]);
+        Ok(Machine {
+            call,
+            opens: Duration::from_secs(20),
+            // Its jobs end after 30 minutes.
+            silent: Duration::from_secs(31 * 60),
+            kept: 2_000_000,
+        })
+    }
+
+    /// Runs `job` over `files`, a tar of its commit, and gives the exit code of its command. The log goes to `log`;
+    /// `waits` stands while the job waits for a place there. The call is of this process's group, and ends with it.
+    pub fn run(&self, job: &Job, files: Vec<u8>, waits: &Path, log: &mut impl Write) -> Result<i32, Stays> {
+        let asked = Asked {
+            repository: &job.repo,
+            commit: &job.commit,
+            command: &job.command,
+        };
+        let mut sent =
+            serde_json::to_vec(&asked).map_err(|error| Stays::Here(format!("the job is not written: {error}")))?;
+        sent.push(b'\n');
+        let (program, words) = self
+            .call
+            .split_first()
+            .ok_or_else(|| Stays::here("the call has no program"))?;
+        let mut call = Command::new(program);
+        // What the session holds stays here.
+        call.args(words)
+            .env_clear()
+            .envs([("PATH", "/usr/bin:/bin"), ("HOME", "/var/empty")]);
+        call.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let child = call
+            .spawn()
+            .map_err(|error| Stays::Here(format!("the call does not start: {error}")))?;
+        let mut call = Call(child);
+        if let Some(mut to) = call.0.stdin.take() {
+            // A machine that is closed ends the call before it read all.
+            thread::spawn(move || to.write_all(&sent).and_then(|()| to.write_all(&files)));
+        }
+        let said = Said {
+            lines: call.lines()?,
+            patience: self.opens,
+        };
+        Heard {
+            job,
+            said,
+            log: Log::of(log, self.kept),
+        }
+        .end(&mut call, waits, self.silent)
+    }
+}
+
+/// A call under way, which ends with this value.
+struct Call(Child);
+
+impl Call {
+    /// The lines it says, a very long one in pieces.
+    fn lines(&mut self) -> Result<Receiver<String>, Stays> {
+        let out = self
+            .0
+            .stdout
+            .take()
+            .ok_or_else(|| Stays::here("the call says nothing"))?;
+        let (told, lines) = mpsc::sync_channel(AHEAD);
+        thread::spawn(move || {
+            let mut out = BufReader::new(out);
+            let mut line = Vec::new();
+            while out
+                .by_ref()
+                .take(LONGEST_LINE)
+                .read_until(b'\n', &mut line)
+                .is_ok_and(|read| read > 0)
+            {
+                let text = String::from_utf8_lossy(line.strip_suffix(b"\n").unwrap_or(&line)).into_owned();
+                line.clear();
+                if told.send(text).is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(lines)
+    }
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        // One that ended already is no fault.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The lines that come, each within the time the machine has for it.
+struct Said {
+    lines: Receiver<String>,
+    patience: Duration,
+}
+
+impl Said {
+    /// The next line; none once the call has ended or was silent for too long.
+    fn next(&mut self) -> Result<String, RecvTimeoutError> {
+        self.lines.recv_timeout(self.patience)
+    }
+}
+
+/// The file that stands while a run waits for its place, by which the queue's list tells it from one that runs.
+struct Waits<'a>(&'a Path);
+
+impl Drop for Waits<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_file(self.0) {
+            tracing::warn!(path = %self.0.display(), %error, "co run: a run is still listed as one that waits");
+        }
+    }
+}
+
+/// What the machine says of a job, as it is read.
+struct Heard<'a, W: Write> {
+    job: &'a Job,
+    said: Said,
+    log: Log<'a, W>,
+}
+
+impl<W: Write> Heard<'_, W> {
+    /// The word of the machine's first line, once the job has its place.
+    fn place(&mut self, waits: &Path) -> Option<String> {
+        let mut before = None;
+        let mut stands = None;
+        loop {
+            let line = self.said.next().ok()?;
+            let Some(count) = WAITS
+                .captures(&line)
+                .map(|found| found[1].parse::<u16>().unwrap_or(u16::MAX))
+            else {
+                return STARTED.captures(&line).map(|found| found[1].to_owned());
+            };
+            if stands.is_none() && fs::write(waits, "").is_ok() {
+                stands = Some(Waits(waits));
+            }
+            if before.replace(count) != Some(count) {
+                self.log.say(&format!(
+                    "away: waits for a place on the other machine, {count} before it"
+                ));
+            }
+        }
+    }
+
+    fn end(mut self, call: &mut Call, waits: &Path, silent: Duration) -> Result<i32, Stays> {
+        let closed = || Stays::Shut("the other machine is closed or silent".to_owned());
+        let word = self.place(waits).ok_or_else(closed)?;
+        self.said.patience = silent;
+        self.log
+            .say(&format!("away: on the other machine, commit {}", self.job.commit));
+        let mut ran = Ran::default();
+        // The machine's own end is its last line, which is no part of the log.
+        let mut held: Option<String> = None;
+        let last = loop {
+            match self.said.next() {
+                Ok(line) => {
+                    if let Some(line) = held.replace(line) {
+                        let line = line.shown();
+                        ran.read(&line, self.job);
+                        self.log.add(line);
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => break held,
+                Err(RecvTimeoutError::Timeout) => break None,
+            }
+        };
+        self.log.end();
+        let end = last.as_deref().and_then(|last| ENDED.captures(last));
+        let code = end
+            .filter(|end| end[1] == word)
+            .and_then(|end| end[2].parse::<u8>().ok())
+            .map(i32::from);
+        // The call ends with the job's code too.
+        let ended = code.filter(|code| call.0.wait().is_ok_and(|status| status.code() == Some(*code)));
+        let code = ended.ok_or_else(|| Stays::Shut("the other machine was lost before the end".to_owned()))?;
+        let tests = ran.tests.unwrap_or(0);
+        if tests == 0 {
+            // A test may print the same words, once what it needs is there.
+            if code != 0 && ran.lacks {
+                return Err(Stays::here("the other machine lacks a dependency of this commit"));
+            }
+            if code != 0 && self.job.runs("playwright") {
+                return Err(Stays::here("the browser tests did not start on the other machine"));
+            }
+            if ran.tests.is_some() {
+                return Err(Stays::here("no test ran on the other machine's Linux"));
+            }
+        }
+        let unbuilt = match self.job.runs("cargo") {
+            true => ": code for macOS alone was not built",
+            false => "",
+        };
+        self.log.say(&format!(
+            "away: ended with {code}; {tests} tests ran, on Linux{unbuilt}"
+        ));
+        Ok(code)
+    }
+}
+
+/// What the lines of a log tell of the tests.
+#[derive(Default)]
+struct Ran {
+    /// How many ran; none where no line tells of any.
+    tests: Option<u64>,
+    /// Whether something the build needs is missing there.
+    lacks: bool,
+}
+
+impl Ran {
+    fn read(&mut self, line: &str, job: &Job) {
+        for found in RESULTS.iter().flat_map(|result| result.captures_iter(line)) {
+            let numbers = found.iter().skip(1).flatten();
+            let ran: u64 = numbers.filter_map(|number| number.as_str().parse::<u64>().ok()).sum();
+            self.tests = Some(self.tests.unwrap_or(0).saturating_add(ran));
+        }
+        let missing = match job.runs("cargo") {
+            true => "offline",
+            false if job.runs("forge") => "error sending request for url",
+            false => return,
+        };
+        self.lacks |= line.contains(missing);
+    }
+}
+
+impl Job {
+    /// Whether `program` is a word of the command.
+    fn runs(&self, program: &str) -> bool {
+        self.command.iter().any(|word| word == program)
+    }
+}
+
+/// The log of a job: its first part goes out as it comes, its last part at the end.
+struct Log<'a, W: Write> {
+    out: &'a mut W,
+    kept: usize,
+    shown: usize,
+    last: VecDeque<String>,
+    held: usize,
+    left_out: bool,
+}
+
+impl<W: Write> Log<'_, W> {
+    fn of(out: &mut W, kept: usize) -> Log<'_, W> {
+        Log {
+            out,
+            kept,
+            shown: 0,
+            last: VecDeque::new(),
+            held: 0,
+            left_out: false,
+        }
+    }
+
+    /// Writes a line. One that is not written changes nothing of how the run ended.
+    fn say(&mut self, line: &str) {
+        let written = writeln!(self.out, "{line}").and_then(|()| self.out.flush());
+        if let Err(error) = written {
+            tracing::warn!(%error, "co run: a line of the log is not written");
+        }
+    }
+
+    fn add(&mut self, line: String) {
+        let size = line.len() + 1;
+        if self.shown < self.kept {
+            self.shown += size;
+            return self.say(&line);
+        }
+        self.held += size;
+        self.last.push_back(line);
+        while self.held > self.kept
+            && let Some(gone) = self.last.pop_front()
+        {
+            self.held -= gone.len() + 1;
+            self.left_out = true;
+        }
+    }
+
+    fn end(&mut self) {
+        if self.left_out {
+            self.say("away: the middle of the log is left out");
+        }
+        for line in std::mem::take(&mut self.last) {
+            self.say(&line);
+        }
+    }
+}
