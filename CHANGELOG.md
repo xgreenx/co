@@ -69,6 +69,8 @@ What `main` has and no version yet.
 - **A merge that the owner didn't press needs each check that the branch requires:** `co` reads them right before the merge, whoever does it, and starts none past one that failed, still runs or never ran. GitHub's own call merges past them from an account that the rule doesn't bind.
 - **`co pr merge … --reverts <link> --decision P-…` merges a revert past a red check,** by the owner's recorded word. git tells whether it is one: it has to leave the very files that git's own revert of the named merge does. Two are refused: a word that links the undone request alone and was recorded before that one merged, since it was the yes to the merge; and a request of several commits that were pushed to the branch as they are.
 - The page over a copy of a store takes files too. Before, it answered each with an error.
+- **A lead is asked for the verdict that a pull request lacks alone.** Once its author approved it and nobody else is due, the watcher sends the lead, or the manager in their place, one open ask with the commit, who approved and since when. A draft counts too. Their verdict ends the ask. It ends by itself once the request waits for somebody else, merges or closes.
+- `co msg send --notice` tells its writer when the text asks something: a notice holds nobody to an answer. "Until your word", "waits for your yes" and "for you to decide" count as asking.
 - **A message to a role passes over a standing member of another role,** and so does a question to one that nobody of its task has. Before, it could go to whoever one open task had given the role. Where nobody else has it, that member still gets the message.
 
 ## 0.2.0

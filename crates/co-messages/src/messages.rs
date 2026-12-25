@@ -292,9 +292,10 @@ impl Sent {
     }
 
     /// Whether the turn it summons owes its sender a private answer: a notice, an answer that closes, a meeting's
-    /// message, the watcher's and the panel's ask none.
+    /// message, the panel's and the watcher's ask none, but for a watcher's that says it does.
     pub fn asks_answer(&self) -> bool {
-        !self.notice && !self.closes() && self.meeting.is_none() && self.sender != WATCHER && self.sender != PANEL
+        let owed = self.sender != WATCHER || self.asks_back;
+        !self.notice && !self.closes() && self.meeting.is_none() && owed && self.sender != PANEL
     }
 
     /// Whether it is an ask of `member`'s: a message to it from another member that owes a private answer,

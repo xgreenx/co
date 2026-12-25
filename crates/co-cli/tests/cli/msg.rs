@@ -1618,6 +1618,7 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
         ran.out.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
     };
     let unheld = "this answer asks; its reader is not held to it without --ask";
+    let noticed = "this notice asks; its reader is not held to it";
     for text in [
         "Yes. **Who takes it?**",
         "Is it `main`?",
@@ -1627,10 +1628,13 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
         "**Done.** Send me the count.",
         "After you merge main in (https://example.com/pull/1), tell me the head.",
         "It holds; and if it breaks, let me know.",
+        "I leave it as it is until your word.",
+        "The change waits for your yes.",
+        "Which of the two is for you to decide.",
     ] {
         assert_eq!(answer(Resolved::Sent(sent()), text, false, false), [unheld], "{text}");
         assert!(answer(Resolved::Sent(sent()), text, true, false).is_empty(), "{text}");
-        assert!(answer(Resolved::Sent(sent()), text, false, true).is_empty(), "{text}");
+        assert_eq!(answer(Resolved::Sent(sent()), text, false, true), [noticed], "{text}");
     }
     for text in [
         "Merged, and every check passed.",

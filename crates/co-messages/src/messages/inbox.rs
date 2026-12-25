@@ -82,10 +82,7 @@ impl Inbox {
         if let Some(ask) = self.asks.iter_mut().find(|a| a.sent.id == id) {
             ask.read.get_or_insert(at);
         }
-        while let Some(place) = self.unread_place(id) {
-            self.places.remove(&(id, place));
-            self.unread.remove(&place);
-        }
+        self.delivered(id);
     }
 
     /// Whether the member has a message `id` it has not read.
@@ -111,6 +108,20 @@ impl Inbox {
         self.asks.retain(|a| a.sent.id != id);
     }
 
+    /// The message `id` is unread no more.
+    fn delivered(&mut self, id: MessageId) {
+        while let Some(place) = self.unread_place(id) {
+            self.places.remove(&(id, place));
+            self.unread.remove(&place);
+        }
+    }
+
+    /// The sender took its ask `id` back: the member neither owes an answer nor reads it any more.
+    pub(crate) fn withdrawn(&mut self, id: MessageId) {
+        self.resolved(id);
+        self.delivered(id);
+    }
+
     /// The member's park of its ask `id` until `until`.
     pub(crate) fn park(&mut self, id: MessageId, until: &Until) {
         if let Some(ask) = self.asks.iter_mut().find(|a| a.sent.id == id) {
@@ -131,7 +142,7 @@ impl Inbox {
     }
 
     /// Whether an ask of the member's not resolved yet, parked or not, links `pr`.
-    pub(crate) fn asked_about(&self, pr: &PullRequestRef) -> bool {
+    pub fn asked_about(&self, pr: &PullRequestRef) -> bool {
         self.asks
             .iter()
             .any(|a| PullRequestRef::linked(&a.sent.text).any(|linked| linked == *pr))

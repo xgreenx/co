@@ -158,7 +158,8 @@ pub struct Sent {
     /// its sender.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_from: Option<String>,
-    /// An answer whose sender asks for one back: it waits in the recipient's queue as any ask.
+    /// An answer whose sender asks for one back, or a watcher's message that does: it waits in the recipient's queue as
+    /// any ask.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub asks_back: bool,
     /// The recipient's own message it answers, which was no open ask of the sender's, or a merge line that a notice
