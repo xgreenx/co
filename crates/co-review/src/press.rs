@@ -259,7 +259,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         };
         needs.extend(asking);
         if !needs.is_empty() {
-            more.push(ShownPart::new("It needs you for", needs.join("; ")));
+            more.push(ShownPart::new("It needs you for", needs.join(" ")));
         }
         if merges.is_none() && by_itself {
             let lands = "If you approve, GitHub merges it by itself once nothing else is missing.";

@@ -431,10 +431,10 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
 
     joint.files = guarded.files;
     let shown = desk.ready(&joint, &act)?;
-    let both = fact(&shown, "It needs you for").unwrap_or_default();
-    assert!(
-        both.starts_with(&format!("It changes {workflow}")) && both.ends_with(&waits),
-        "{shown:?}"
+    let checks = "That decides which checks run or who has to review, and only you may allow it.";
+    assert_eq!(
+        fact(&shown, "It needs you for"),
+        Some(format!("It changes {workflow}. {checks} {waits}").as_str())
     );
     Ok(())
 }
