@@ -19,7 +19,7 @@ use crate::cmd::hook::closed::{Closed, Refused};
 use crate::cmd::hook::triggers::Table;
 
 /// The file, in `build/`.
-pub const FILE: &str = "expected.toml";
+pub(super) const FILE: &str = "expected.toml";
 /// The task pin a brief names here; a line writes `{pin}`.
 const PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// The personality commit a review brief names; `{personality}`.
@@ -36,7 +36,7 @@ const SEARCH: Duration = Duration::from_secs(20);
 /// The lines of each kind. A kind that is missing, empty or unknown is refused, so nobody empties the file unseen.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Expected {
+pub(super) struct Expected {
     /// The tables of `build/` that a program of the company's own reads, each with that program's file.
     #[serde(default, rename = "read-by")]
     pub(super) read_by: BTreeMap<String, String>,
@@ -291,7 +291,7 @@ impl Checkout {
 
 /// What is wrong with one line.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Unmet {
+pub(super) struct Unmet {
     kind: &'static str,
     why: String,
     said: String,
@@ -312,6 +312,7 @@ pub(super) struct Checkout {
     config: Config,
     limits: StaffLimits,
     closed: Closed,
+    table: Table,
 }
 
 impl Checkout {
@@ -324,6 +325,7 @@ impl Checkout {
             catalog: Catalog::load(&build).map_err(|e| refused("the roles", &e))?,
             config: Config::load(&build).map_err(|e| refused("the settings", &e))?,
             limits: build.limits().map_err(|e| refused("limits.toml", &e))?,
+            table: Table::of(&build).map_err(|e| refused("triggers.toml", &e))?,
             closed: Closed::of(root, Path::new(HOME))?,
             root: root.to_owned(),
             build,
@@ -406,7 +408,7 @@ trait Asked {
 
 impl Expected {
     /// Every line that `checkout` answers otherwise.
-    pub fn unmet(&self, checkout: &Checkout) -> Vec<Unmet> {
+    pub(super) fn unmet(&self, checkout: &Checkout) -> Vec<Unmet> {
         let mut unmet = Vec::new();
         self.text.ask(checkout, &mut unmet);
         self.trigger.ask(checkout, &mut unmet);
@@ -576,17 +578,18 @@ impl Asked for TriggerLine {
     }
 
     fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
-        let table = Table::of(&checkout.build).map_err(|e| e.to_string())?;
-        if let Some(rule) = self.fires.iter().find(|rule| !table.names(rule)) {
+        let table = &checkout.table;
+        if let Some(rule) = self.fires.iter().find(|rule| table.named(rule).is_none()) {
             return Err(format!("triggers.toml has no rule {rule}"));
         }
-        let table = match &self.role {
-            Some(role) => table.for_role(Some(role)),
-            None => table,
-        };
+        let role = self.role.as_deref();
+        let read = |rule: &str| role.is_none() || table.named(rule).is_some_and(|rule| rule.is_for(role));
         let mut unmet = Vec::new();
         for (name, call) in self.calls() {
-            let said: Vec<_> = table.said_on(&call, Path::new("/no/such/disk")).collect();
+            let said: Vec<_> = table
+                .said_on(&call, Path::new("/no/such/disk"))
+                .filter(|said| read(said.rule))
+                .collect();
             let fired: Vec<&str> = said.iter().map(|said| said.rule).collect();
             if fired != self.fires {
                 unmet.push(format!("{name} fires {}, not {}", listed(&fired), listed(&self.fires)));

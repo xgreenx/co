@@ -2,7 +2,7 @@
 //! `settings check`: what they and the company's texts must say.
 
 pub mod check;
-pub mod expected;
+mod expected;
 
 use std::collections::BTreeMap;
 use std::error::Error;

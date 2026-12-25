@@ -408,11 +408,11 @@ fn every_wrong_line_is_told_at_once() -> Outcome {
 }
 
 /// A rule that a line names and no table has is a fault of the line; a call fires the rules it names, in their order.
-/// Break: compare what fires alone, and a line that names a rule nobody has passes where nothing fires.
+/// Breaks: compare what fires alone, and a line that names a rule nobody has is told as one that did not fire; or read
+/// every role's rules for a line that names one.
 #[test]
 fn a_line_names_the_rules_that_its_call_fires() -> Outcome {
-    let rules =
-        "[[rule]]\nname = \"listing\"\nwhen = [{ command = '^ls' }]\nsay = { live = true, line = \"Look closely.\" }\n";
+    let rules = "[[rule]]\nname = \"listing\"\nroles = [\"developer\"]\nwhen = [{ command = '^ls' }]\nsay = { live = true, line = \"Look closely.\" }\n";
     let told = |fires: &str| -> Result<Vec<String>, Box<dyn Error>> {
         Checkout::open()?
             .turned("build/triggers.toml", "rule = []\n", rules)?
@@ -426,6 +426,9 @@ fn a_line_names_the_rules_that_its_call_fires() -> Outcome {
     assert!(told("[\"listing\"]")?.is_empty(), "{:#?}", told("[\"listing\"]")?);
     let faults = told("[]")?;
     assert!(faults[0].ends_with("fires listing, not nothing"), "{faults:#?}");
+    assert!(told("[\"listing\"]\nrole = \"developer\"")?.is_empty());
+    let faults = told("[\"listing\"]\nrole = \"reviewer\"")?;
+    assert!(faults[0].ends_with("fires nothing, not listing"), "{faults:#?}");
     let faults = told("[\"gone\"]")?;
     assert!(faults[0].ends_with("triggers.toml has no rule gone"), "{faults:#?}");
     Ok(())
