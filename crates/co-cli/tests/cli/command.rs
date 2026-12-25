@@ -483,7 +483,7 @@ fn a_command_says_which_request_and_row_it_is_about() {
     assert_eq!(about("take T-0001 Oven"), Some(About::default().rows([&oven])));
     assert_eq!(about("take"), None);
     assert_eq!(about("remind add 2026-12-30 bake"), Some(About::default()));
-    assert_eq!(about("plan T-0001 plan.md"), None);
+    assert_eq!(about("step T-0001 execution"), None);
 }
 
 /// Break: let a merge wait on what its merger learned, and a finished PR waits for a note; let it pass an unread
@@ -926,7 +926,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "handover local_x local_y",
                 "plan T-0001 plan.md --body-file - --base-file a.md",
                 "route T-0001",
-                "step T-0001 done",
+                "step T-0001 execution",
                 "verdict T-0001 https://github.com/ada/company/pull/9 approve --body-file -",
                 "decision add --said 2026-12-18 --source a.md:1 --settles s --words w",
                 "decision fix P-0001 --said 2026-12-18",
