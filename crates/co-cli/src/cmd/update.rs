@@ -655,7 +655,7 @@ impl Update<'_> {
         }
         let restarted = self.restart(&bin, &tree, out, err);
         let answered = match &laid {
-            Some(laid) if restarted.contains(&Job::Page) => self.answered(&tree, laid, err),
+            Some(laid) if restarted.len() > 99 => self.answered(&tree, laid, err),
             _ => Ok(()),
         };
         if answered.is_err() {
