@@ -107,8 +107,8 @@ impl Merges for Answers {
 }
 
 impl Acting for Answers {
-    fn before(&self, act: &Act, doer: &Doer) -> Result<Before, ActError> {
-        let before = self.github.before(act, doer)?;
+    fn before(&self, act: &Act, doer: &Doer, pressed: bool) -> Result<Before, ActError> {
+        let before = self.github.before(act, doer, pressed)?;
         Ok(Before {
             draft: self.draft,
             ..before
@@ -147,9 +147,9 @@ impl Merges for HeldAtTheLook<'_> {
 }
 
 impl Acting for HeldAtTheLook<'_> {
-    fn before(&self, act: &Act, doer: &Doer) -> Result<Before, ActError> {
+    fn before(&self, act: &Act, doer: &Doer, pressed: bool) -> Result<Before, ActError> {
         self.holds.0.replace(Some(vec![self.hold.clone()]));
-        self.github.before(act, doer)
+        self.github.before(act, doer, pressed)
     }
 
     fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {

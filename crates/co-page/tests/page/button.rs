@@ -92,7 +92,7 @@ impl Clock for Noon {
 struct Nobody;
 
 impl Acting for Nobody {
-    fn before(&self, _: &Act, _: &Doer) -> Result<Before, ActError> {
+    fn before(&self, _: &Act, _: &Doer, _: bool) -> Result<Before, ActError> {
         Ok(nothing_before(Noon.now().into()))
     }
 

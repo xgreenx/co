@@ -290,7 +290,7 @@ impl Mergeable<'_> {
             approves: false,
         };
         let doer = by.acts.of_member(act.kind(), act.repo());
-        let before = by.acting.before(&act, doer);
+        let before = by.acting.before(&act, doer, false);
         let before = before.map_err(|why| Refusal::new(format!("{pr} is not merged: {why}.")))?;
         if before.draft {
             return Err(Refusal::new(Stop::draft(pr).why));

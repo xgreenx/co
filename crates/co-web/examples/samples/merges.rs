@@ -52,6 +52,7 @@ fn started(number: u64, at: &str) -> Outcome<Record> {
             approvals: Vec::new(),
             base: None,
             draft: false,
+            pressed: false,
         },
     }))
 }

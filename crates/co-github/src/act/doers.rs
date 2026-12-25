@@ -160,7 +160,7 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
 }
 
 impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
-    fn before(&self, act: &Act, doer: &Doer) -> Result<Before, ActError> {
+    fn before(&self, act: &Act, doer: &Doer, pressed: bool) -> Result<Before, ActError> {
         let on = act.on_github().ok_or(ActError::NoStart)?;
         let by = match doer {
             Doer::Account(Account::Owner) => Some(OWNER_LOGIN.to_owned()),
@@ -183,6 +183,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
             approvals: Vec::new(),
             base: None,
             draft: false,
+            pressed,
         };
         on.before(self.github, self.again, empty)
     }
