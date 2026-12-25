@@ -1,1 +1,0 @@
-- **A refused `co take` lists only rows that a take gives:** a free row that still waits for another, or that is held, is left out until it can start.

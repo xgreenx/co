@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
-use co_core::{Acts, Build, Config, Refusal};
+use co_core::{Acts, Build, Config, Refusal, SettingsReader};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
 use co_github::{MainRow, Runnable as _};
@@ -74,7 +74,7 @@ impl Command for SettingsArgs {
     }
 
     /// Reads each file from the main checkout, then prints its name where a change of it restarts the services; the
-    /// first that does not read is the refusal. A switch that a file leaves out is told on standard error: `co update`
+    /// first that does not read is the refusal. A switch that a file leaves out, and a key that waits for a later version, is told on standard error: `co update`
     /// reads the names.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let main = ctx.company.main_checkout()?;
@@ -114,6 +114,19 @@ impl Command for SettingsArgs {
                 writeln!(
                     io::stderr(),
                     "co settings: build/{setting} does not say `{switch}`, so it is off"
+                )
+                .ok();
+            }
+            let waiting = build
+                .waiting(setting.file(), SettingsReader::here())
+                .map_err(|e| Refusal::new(format!("co settings: build/{setting}: {e}")))?;
+            for key in waiting.passed {
+                writeln!(io::stderr(), "co settings: build/{setting}: passed over {key}").ok();
+            }
+            for key in waiting.over {
+                writeln!(
+                    io::stderr(),
+                    "co settings: build/{setting}: this version knows {key}, so its line under [newer] can go"
                 )
                 .ok();
             }

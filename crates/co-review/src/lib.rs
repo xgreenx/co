@@ -43,6 +43,7 @@ pub mod outside;
 pub mod passed_on;
 pub mod plain;
 pub mod plan;
+pub mod plan_row;
 pub mod pr_row;
 pub mod press;
 pub mod program;

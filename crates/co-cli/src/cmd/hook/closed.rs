@@ -21,11 +21,13 @@ use serde::Deserialize;
 use thiserror::Error;
 
 mod find;
+mod folders;
 mod kinds;
 mod places;
 mod reach;
 
 use find::{Find, NAMES, PATHS, Pattern, RUNNERS};
+pub use folders::Walk;
 use kinds::kept_to;
 pub use places::Places;
 use reach::Reach;

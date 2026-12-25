@@ -1,1 +1,0 @@
-- Under a stop that leaves rows out, a request merges only where the stop holds no row of another whose commits it holds. `co pr link --row` and `co leave` keep a held row in the request it is for.

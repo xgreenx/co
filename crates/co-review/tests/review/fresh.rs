@@ -1,6 +1,5 @@
 //! Whose memory still holds a row they ended, until they begin an empty conversation.
 
-use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs::{self, File};
 use std::path::Path;
@@ -133,7 +132,7 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
         at: LATER.parse()?,
         entry: "W-0001".to_owned(),
         words: "stop all but F".to_owned(),
-        except: BTreeSet::from([format!("{}/F", desk.task)]),
+        except: [format!("{}/F", desk.task)].into(),
     })?;
     assert_eq!(begins()?, [""; 0], "B goes on after the hold");
     let plan = desk.file("plan.md");

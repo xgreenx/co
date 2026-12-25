@@ -1,1 +1,0 @@
-- **A lead is asked to decide a reviewer's changes only once they have stood for 30 minutes** with no newer commit: their author answers them first. The ask names each finding with its file and line. The ask for a verdict that a pull request lacks alone goes out at once, as before. There is nothing to set.

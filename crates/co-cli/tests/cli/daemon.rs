@@ -2037,7 +2037,7 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
         at: "2026-12-18T10:00:00+00:00".parse()?,
         entry: "W-0001".to_owned(),
         words: "stop all work".to_owned(),
-        except: BTreeSet::new(),
+        except: Default::default(),
     })?;
     assert_eq!(
         lab.prompted(LAST).clear,

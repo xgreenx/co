@@ -1,5 +1,8 @@
-//! The checks duty: runs the company's own programs in `build/checks/`, which `build/checks.toml` names, each at its
-//! pace, and sends what one prints. One that needs Docker also waits until it answers.
+//! The checks duty: runs the checks that `build/checks.toml` names, each at its pace, and sends what one says. A check is
+//! one of co's own, with the company's figures, or a program of the company's in `build/checks/`. A program that needs
+//! Docker also waits until it answers.
+
+mod docker_disk;
 
 use std::collections::{BTreeMap, HashSet};
 use std::convert::Infallible;
@@ -8,6 +11,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 use co_core::{Build, Command, CommandRunner, ConfigError, Env, ProgramFile, RunError};
+use co_docker::{Docker, DockerError};
 use co_messages::messages::record::Wake;
 use jiff::{Span, SpanRelativeTo, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -15,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use crate::dockerkeep::DockerHeard;
 use crate::duty::{Duty, News, RETRY, Tell};
 use crate::tried::Tried;
+
+pub use docker_disk::DockerDisk;
 
 /// The table in the build folder.
 const FILE: &str = "checks.toml";
@@ -27,20 +33,77 @@ const LONGEST: usize = 4_000;
 /// The daemon's variables a check gets: whose home, where programs are, and the locale.
 const KEPT: [&str; 5] = ["HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE"];
 
-/// A program of the company's own.
+/// A row of `checks.toml`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "Written")]
 pub struct Check {
     /// What its last run is recorded under, and its log lines name.
     pub name: String,
-    /// The program, in the folder [`PROGRAMS`].
-    pub run: ProgramFile,
+    /// What it does.
+    pub work: Work,
     /// How long after a run the next one is due.
     pub every: Every,
-    /// What has to answer before it runs; none for one that runs once it is due.
-    pub needs: Option<Needs>,
-    /// Who hears what it prints, as `co msg send` addresses them.
+    /// Who hears what it says, as `co msg send` addresses them.
     pub to: String,
+}
+
+/// What a check does.
+#[derive(Clone, Debug)]
+pub enum Work {
+    /// Runs a program of the company's, and says what it prints.
+    Run {
+        /// The program, in the folder [`PROGRAMS`].
+        program: ProgramFile,
+        /// What has to answer before it runs; none for one that runs once it is due.
+        needs: Option<Needs>,
+    },
+    /// Looks at what Docker keeps on its disk.
+    DockerDisk(DockerDisk),
+}
+
+/// A row as it is written: `run`, or the key of one of co's own checks.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Written {
+    name: String,
+    run: Option<ProgramFile>,
+    docker_disk: Option<DockerDisk>,
+    every: Every,
+    needs: Option<Needs>,
+    to: String,
+}
+
+/// A row that names no one check.
+#[derive(Debug, thiserror::Error)]
+pub enum NoCheck {
+    /// It names none, or more than one.
+    #[error("the check {0} has to hold exactly one of `run` and `docker_disk`")]
+    NotOne(String),
+    /// It says what a check of co's own needs, which that check knows itself.
+    #[error("the check {0}: `needs` goes with `run` alone")]
+    Needs(String),
+}
+
+impl TryFrom<Written> for Check {
+    type Error = NoCheck;
+
+    fn try_from(written: Written) -> Result<Check, NoCheck> {
+        let Written {
+            name,
+            run,
+            docker_disk,
+            every,
+            needs,
+            to,
+        } = written;
+        let work = match (run, docker_disk) {
+            (Some(program), None) => Work::Run { program, needs },
+            (None, Some(_)) if needs.is_some() => return Err(NoCheck::Needs(name)),
+            (None, Some(disk)) => Work::DockerDisk(disk),
+            (None, None) | (Some(_), Some(_)) => return Err(NoCheck::NotOne(name)),
+        };
+        Ok(Check { name, work, every, to })
+    }
 }
 
 /// What a check that is due waits for.
@@ -151,9 +214,12 @@ impl<R> Checks<R> {
 
     /// Whether what `check` needs is there.
     fn met(&self, check: &Check) -> bool {
-        match check.needs {
-            Some(Needs::Docker) => self.docker.as_ref().is_none_or(DockerHeard::answers),
-            None => true,
+        match check.work {
+            Work::Run {
+                needs: Some(Needs::Docker),
+                ..
+            } => self.docker.as_ref().is_none_or(DockerHeard::answers),
+            Work::Run { needs: None, .. } | Work::DockerDisk(_) => true,
         }
     }
 }
@@ -175,12 +241,47 @@ enum CheckError {
     /// It did not start, was stopped at its deadline, or ended with a failure.
     #[error(transparent)]
     Run(#[from] RunError),
+    /// Docker answers, but not what it was asked.
+    #[error(transparent)]
+    Docker(#[from] DockerError),
+}
+
+/// What a run of a check found.
+struct Found {
+    /// What it says; empty for a run that tells nothing.
+    text: String,
+    /// Whether a bar it looks at is passed now.
+    over: bool,
 }
 
 impl<R: CommandRunner> Checks<R> {
-    /// What `check` prints, cut to [`LONGEST`].
-    fn run(&self, check: &Check) -> Result<String, CheckError> {
-        let path = check.run.within(&self.main.join(PROGRAMS));
+    /// What `check` finds, whose last run found its bar passed where `was_over`.
+    fn found(&self, check: &Check, was_over: bool) -> Result<Found, CheckError> {
+        match &check.work {
+            Work::Run { program, .. } => Ok(Found {
+                text: self.printed(program)?,
+                over: false,
+            }),
+            Work::DockerDisk(disk) => Ok(match Docker::of_account(&self.runner).kept()? {
+                Some(kept) => {
+                    let passed = disk.passed(&kept).map(|passed| passed.to_string());
+                    Found {
+                        over: passed.is_some(),
+                        text: passed.filter(|_| !was_over).unwrap_or_default(),
+                    }
+                }
+                // Docker is off: what was told stays told.
+                None => Found {
+                    text: String::new(),
+                    over: was_over,
+                },
+            }),
+        }
+    }
+
+    /// What `program` prints, cut to [`LONGEST`].
+    fn printed(&self, program: &ProgramFile) -> Result<String, CheckError> {
+        let path = program.within(&self.main.join(PROGRAMS));
         match fs::symlink_metadata(&path) {
             Ok(found) if found.is_file() => {}
             Ok(_) => return Err(CheckError::NoFile(path)),
@@ -199,10 +300,32 @@ impl<R: CommandRunner> Checks<R> {
     }
 }
 
-/// When each check last ran, by its name.
+/// Each check's last run, by its name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct ChecksTold(BTreeMap<String, Timestamp>);
+pub struct ChecksTold(BTreeMap<String, Ran>);
+
+/// A check's last run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Ran {
+    /// When it was, with nothing left to remember.
+    At(Timestamp),
+    /// When it was, with the bar it looks at passed, which is told already.
+    Over {
+        /// The moment.
+        over: Timestamp,
+    },
+}
+
+impl Ran {
+    /// When it was.
+    fn at(self) -> Timestamp {
+        match self {
+            Ran::At(at) | Ran::Over { over: at } => at,
+        }
+    }
+}
 
 impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
     const NAME: &'static str = "checks";
@@ -227,10 +350,8 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
         let mut tried = Vec::new();
         for check in &self.checks {
             let Every(every) = check.every;
-            let since = told
-                .0
-                .get(&check.name)
-                .map(|ran| Duration::try_from(now.duration_since(*ran)).unwrap_or_default());
+            let last = told.0.get(&check.name).copied();
+            let since = last.map(|ran| Duration::try_from(now.duration_since(ran.at())).unwrap_or_default());
             if let Some(left) = since
                 .and_then(|since| every.checked_sub(since))
                 .filter(|left| !left.is_zero())
@@ -242,17 +363,21 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 // The news of it brings the next pass.
                 continue;
             }
-            let ran = self.run(check);
+            let ran = self.found(check, matches!(last, Some(Ran::Over { .. })));
             tried.push(Tried {
                 what: format!("the check `{}`", check.name),
                 to: check.to.clone(),
                 failed: ran.as_ref().err().map(ToString::to_string),
             });
             match ran {
-                Ok(text) => {
+                Ok(Found { text, over }) => {
                     // What it needs went while it ran: it stays due.
                     if self.met(check) {
-                        told.0.insert(check.name.clone(), now);
+                        let ran = match over {
+                            true => Ran::Over { over: now },
+                            false => Ran::At(now),
+                        };
+                        told.0.insert(check.name.clone(), ran);
                         next = next.min(every);
                     }
                     if !text.is_empty() {

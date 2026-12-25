@@ -19,7 +19,7 @@ mod routes;
 mod rules;
 
 pub use containers::{Container, Docker, DockerError};
-pub use disk::{GaveBack, TRIMMER, TrimError, UNHURRIED};
+pub use disk::{GaveBack, Kept, NoSize, Size, TRIMMER, TrimError, UNHURRIED};
 pub use holds::{Due, Hold, HoldError, Holder, Holds};
 pub use kernel::KernelSeen;
 pub use machine::{Machine, MachineError};
