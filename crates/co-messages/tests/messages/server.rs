@@ -148,11 +148,16 @@ impl Bench {
         (Client::of(client), logged)
     }
 
-    /// Waits for the handler to hold a request, then lets it go.
-    fn let_go(&self) {
+    /// Waits for the handler to hold a request.
+    fn holds(&self) {
         self.held
             .recv_timeout(Duration::from_secs(10))
             .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// Waits for the handler to hold a request, then lets it go.
+    fn let_go(&self) {
+        self.holds();
         self.release.send(()).unwrap_or_else(|e| panic!("{e}"));
     }
 }
@@ -292,10 +297,7 @@ fn a_request_its_handler_holds_holds_no_other_connection() {
     let bench = Bench::of(Limits::DAEMON);
     let mut waiting = bench.connected();
     waiting.ask(HOLD, "held");
-    bench
-        .held
-        .recv_timeout(Duration::from_secs(10))
-        .unwrap_or_else(|e| panic!("{e}"));
+    bench.holds();
     let mut other = bench.connected();
     other.ask(ECHO, "meanwhile");
     assert_eq!(other.reply(), Echoed::of("meanwhile"));
@@ -308,9 +310,12 @@ fn a_request_its_handler_holds_holds_no_other_connection() {
 #[test]
 fn a_handler_hears_of_each_answer_that_reached_its_waiting_caller_alone() {
     let bench = Bench::of(Limits::DAEMON);
-    let hung_up = bench.connected_after(HOLD, "hung up");
+    let mut hung_up = bench.connected();
+    hung_up.ask(HOLD, "hung up");
+    bench.holds();
+    // Only now: macOS sets no read timeout on a socket whose other end is closed, so the server would read no request.
     drop(hung_up);
-    bench.let_go();
+    bench.release.send(()).unwrap_or_else(|e| panic!("{e}"));
     let mut client = bench.connected();
     client.ask_within(HOLD, "late", Duration::ZERO);
     bench.let_go();
@@ -397,10 +402,7 @@ fn a_served_socket_names_each_caller_by_its_process_and_closes_a_connection_past
 
     let mut first = Client::of(UnixStream::connect(&path).unwrap_or_else(|e| panic!("{e}")));
     first.ask(HOLD, "held");
-    bench
-        .held
-        .recv_timeout(Duration::from_secs(10))
-        .unwrap_or_else(|e| panic!("{e}"));
+    bench.holds();
     let mut second = Client::of(UnixStream::connect(&path).unwrap_or_else(|e| panic!("{e}")));
     assert!(second.closed(), "a connection past the limit is closed unanswered");
 
