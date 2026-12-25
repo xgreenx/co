@@ -349,7 +349,7 @@ fn planned(rows: &[&str]) -> Plan {
 
 /// What `after`, written over `before` as the plan of T-0001, says that only `co` may, by row id, with the line as it
 /// should read; `T-0002` has the rows `others`.
-fn typed(before: &[&str], after: &[&str], others: &[&str]) -> Vec<(String, Untyped, Option<String>)> {
+fn typed(before: &[&str], after: &[&str], others: &[&str]) -> Vec<(String, Vec<Untyped>, Option<String>)> {
     let other = planned(others);
     let plans = |task: &str| (task == "T-0002").then(|| other.clone());
     let typed = planned(after).typed(&planned(before), "T-0001", plans);
@@ -357,7 +357,7 @@ fn typed(before: &[&str], after: &[&str], others: &[&str]) -> Vec<(String, Untyp
 }
 
 /// Breaks: let a row of a new state through, or refuse `held (<why>)`, a closed row or a state as it stood; let a take
-/// be written, changed or taken away by hand; let an owner cell no offer reaches through.
+/// be written, changed or taken away by hand, or a taken row be left out; let an owner cell no offer reaches through.
 #[test]
 fn a_hand_write_types_no_state_and_no_take_of_co_s() {
     let took = "dev-1 (took; was free (developer))";
@@ -371,6 +371,8 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
         format!("Shelf | {took} | any | open"),
         "Porch | dev-1 | any | open".to_owned(),
         "Roof | dev-1 | any | open".to_owned(),
+        format!("Bench | {took} | any | open"),
+        "Stair | dev-1 | any | open".to_owned(),
     ];
     let after = [
         "Cart | dev-1 | any | waiting".to_owned(),
@@ -391,37 +393,42 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
         [
             (
                 "Cart".to_owned(),
-                Untyped::State("waiting".to_owned()),
+                vec![Untyped::State("waiting".to_owned())],
                 line("Cart | dev-1 | any | open")
             ),
             (
                 "Till".to_owned(),
-                Untyped::State("in review".to_owned()),
+                vec![Untyped::State("in review".to_owned())],
                 line("Till | dev-1 | any | open")
             ),
             (
                 "Sign".to_owned(),
-                Untyped::State("parked till Monday".to_owned()),
+                vec![Untyped::State("parked till Monday".to_owned())],
                 line("Sign | dev-1 | any | held (parked till Monday)")
             ),
             (
                 "Gate".to_owned(),
-                Untyped::Took,
+                vec![Untyped::Took],
                 line("Gate | free (developer) | any | open")
             ),
             (
                 "Shelf".to_owned(),
-                Untyped::Took,
+                vec![Untyped::Took],
                 line(&format!("Shelf | {took} | any | open"))
             ),
-            ("Porch".to_owned(), Untyped::Owner, None),
+            ("Porch".to_owned(), vec![Untyped::Owner], None),
+            (
+                "Bench".to_owned(),
+                vec![Untyped::Left],
+                line(&format!("Bench | {took} | any | dropped"))
+            ),
         ]
     );
     assert_eq!(typed(&after, &after, &[]), []);
 }
 
 /// Breaks: let a name no plan has through, or the owner with no question; refuse a row of another plan, a question, a
-/// request or a day.
+/// request or a day; mend one fault of a row alone.
 #[test]
 fn an_after_cell_names_only_what_co_can_watch() {
     let before = ["Core | dev-1 | any | open"];
@@ -431,6 +438,7 @@ fn an_after_cell_names_only_what_co_can_watch() {
         "Till | dev-1 | Core, the paint dries | open",
         "Sign | dev-1 | owner | open",
         "Lamp | dev-1 | T-0002 Quill | open",
+        "Rack | dev-1 | Core, the rain stops | waiting",
     ];
     let cell = |text: &str| Some(format!("| {text} |"));
 
@@ -439,14 +447,26 @@ fn an_after_cell_names_only_what_co_can_watch() {
         [
             (
                 "Till".to_owned(),
-                Untyped::Unnamed("the paint dries".to_owned()),
+                vec![Untyped::Unnamed("the paint dries".to_owned())],
                 cell("Till | dev-1 | Core | open")
             ),
-            ("Sign".to_owned(), Untyped::Unasked, cell("Sign | dev-1 | any | open")),
+            (
+                "Sign".to_owned(),
+                vec![Untyped::Unasked],
+                cell("Sign | dev-1 | any | open")
+            ),
             (
                 "Lamp".to_owned(),
-                Untyped::Unnamed("T-0002 Quill".to_owned()),
+                vec![Untyped::Unnamed("T-0002 Quill".to_owned())],
                 cell("Lamp | dev-1 | any | open")
+            ),
+            (
+                "Rack".to_owned(),
+                vec![
+                    Untyped::State("waiting".to_owned()),
+                    Untyped::Unnamed("the rain stops".to_owned())
+                ],
+                cell("Rack | dev-1 | Core | open")
             ),
         ]
     );
@@ -477,11 +497,15 @@ fn a_circle_of_waits_and_a_second_row_of_one_word_are_refused() {
         [
             (
                 "Cart".to_owned(),
-                Untyped::Circle(vec!["Cart".to_owned(), "T-0002 Ink".to_owned(), "Cart".to_owned()]),
+                vec![Untyped::Circle(vec![
+                    "Cart".to_owned(),
+                    "T-0002 Ink".to_owned(),
+                    "Cart".to_owned()
+                ])],
                 None
             ),
-            ("Lamp".to_owned(), Untyped::Twice, None),
-            ("Lamp".to_owned(), Untyped::Twice, None),
+            ("Lamp".to_owned(), vec![Untyped::Twice], None),
+            ("Lamp".to_owned(), vec![Untyped::Twice], None),
         ]
     );
 }

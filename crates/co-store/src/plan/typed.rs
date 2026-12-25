@@ -10,7 +10,7 @@ use co_core::company::{OWNER, OWNER_NAME_WORD, OWNER_WORD};
 use co_core::pattern;
 use regex::Regex;
 
-use super::{NEEDS, OwnerCell, Plan, Row, RowState, What};
+use super::{DROPPED, NEEDS, OwnerCell, Plan, Row, RowState, What};
 
 /// The state of a row a person holds, with why.
 static HELD: LazyLock<Regex> = pattern!(r"(?i)^held \(.+\)$");
@@ -23,14 +23,14 @@ const OPEN: &str = "open";
 /// The cell of an `after` column that names nothing.
 const NOTHING: &str = "any";
 
-/// A row of a hand write that says what only `co` may, and the line as it should read where one can be told.
+/// A row of a hand write that says what only `co` may, and the line that mends all of it where one can be told.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Typed {
     /// The row's id.
     pub id: String,
-    /// What it says.
-    pub why: Untyped,
-    /// The line as it should read.
+    /// What it says, each fault once.
+    pub why: Vec<Untyped>,
+    /// The line as it should read, every fault mended; none where one of them has no mend in its cells.
     pub line: Option<String>,
 }
 
@@ -51,11 +51,16 @@ pub enum Untyped {
     Owner,
     /// Another open row of its plan begins with the same word.
     Twice,
+    /// A row taken and not ended that the write leaves out.
+    Left,
 }
 
 impl fmt::Display for Typed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.id, self.why)?;
+        write!(f, "{}:", self.id)?;
+        for why in &self.why {
+            write!(f, " {why}")?;
+        }
         match &self.line {
             Some(line) => write!(f, " As it should read:\n  {line}"),
             None => Ok(()),
@@ -98,6 +103,10 @@ impl fmt::Display for Untyped {
                  offered it.",
             ),
             Untyped::Twice => f.write_str("another open row of this plan begins with the same word: give it its own."),
+            Untyped::Left => f.write_str(
+                "it is taken, and a taken row leaves the plan by `dropped` in its state, which ends the take, never \
+                 by its line taken out.",
+            ),
         }
     }
 }
@@ -126,74 +135,92 @@ impl Plan {
                 .clone()
                 .find(|old| !lines.contains(old.line.as_str()))
                 .or(same.clone().next());
-            let mut tell = |why: Untyped, line: Option<String>| {
+            let mut why = Vec::new();
+            let mut line = Some(row.line.clone());
+            let mend = |line: Option<String>, heading: &str, cell: &str| {
+                line.and_then(|line| self.mended(row, &line, heading, cell))
+            };
+            if take(row) != old.and_then(take) {
+                let cell = old.map_or_else(|| take(row).map_or("", |(_, was)| was), |old| old.owner.as_str());
+                why.push(Untyped::Took);
+                line = mend(line, "owner", cell);
+            }
+            if RowState::ended(row).is_none() {
+                if row.cell().is_none() {
+                    why.push(Untyped::Owner);
+                    line = None;
+                }
+                if let Some(state) = row.state.as_deref().map(str::trim)
+                    && !state.eq_ignore_ascii_case(OPEN)
+                    && !HELD.is_match(state)
+                    && old.and_then(|old| old.state.as_deref()).map(str::trim) != Some(state)
+                {
+                    let held = format!("held ({state})");
+                    let should = match WAITING.is_match(state) || REVIEW.is_match(state) || state.is_empty() {
+                        true => OPEN,
+                        false => held.as_str(),
+                    };
+                    why.push(Untyped::State(state.to_owned()));
+                    line = mend(line, "state", should);
+                }
+                let mut left = Vec::new();
+                for need in &row.needs {
+                    let What::Row { task: other, id } = &need.what else {
+                        left.push(need.text.as_str());
+                        continue;
+                    };
+                    let named = other.as_ref().map_or(task, |other| other.as_str());
+                    let plan = read
+                        .entry(named.to_owned())
+                        .or_insert_with(|| plans(named).map(|plan| plan.rows()).unwrap_or_default());
+                    if plan.iter().any(|one| one.id() == id) {
+                        left.push(need.text.as_str());
+                        continue;
+                    }
+                    let owner = [OWNER_WORD, &*OWNER_NAME_WORD]
+                        .iter()
+                        .any(|word| id.eq_ignore_ascii_case(word));
+                    why.push(match owner {
+                        true => Untyped::Unasked,
+                        false => Untyped::Unnamed(need.text.clone()),
+                    });
+                }
+                if left.len() < row.needs.len() {
+                    let cell = if left.is_empty() {
+                        NOTHING.to_owned()
+                    } else {
+                        left.join(", ")
+                    };
+                    line = mend(line, NEEDS, &cell);
+                }
+                if let Some(circle) = Plan::circle(task, row, &mut read, &plans) {
+                    why.push(Untyped::Circle(circle));
+                    line = None;
+                }
+                let open = rows
+                    .iter()
+                    .filter(|one| one.id() == row.id() && RowState::ended(one).is_none());
+                if open.count() > 1 {
+                    why.push(Untyped::Twice);
+                    line = None;
+                }
+            }
+            if !why.is_empty() {
                 found.push(Typed {
                     id: row.id().to_owned(),
                     why,
                     line,
-                })
-            };
-            if take(row) != old.and_then(take) {
-                let cell = old.map_or_else(|| take(row).map_or("", |(_, was)| was), |old| old.owner.as_str());
-                tell(Untyped::Took, self.line_with(row, "owner", cell));
+                });
             }
-            if RowState::ended(row).is_some() {
-                continue;
-            }
-            if row.cell().is_none() {
-                tell(Untyped::Owner, None);
-            }
-            if let Some(state) = row.state.as_deref().map(str::trim)
-                && !state.eq_ignore_ascii_case(OPEN)
-                && !HELD.is_match(state)
-                && old.and_then(|old| old.state.as_deref()).map(str::trim) != Some(state)
-            {
-                let held = format!("held ({state})");
-                let should = match WAITING.is_match(state) || REVIEW.is_match(state) || state.is_empty() {
-                    true => OPEN,
-                    false => held.as_str(),
-                };
-                tell(Untyped::State(state.to_owned()), self.line_with(row, "state", should));
-            }
-            for need in &row.needs {
-                let What::Row { task: other, id } = &need.what else {
-                    continue;
-                };
-                let named = other.as_ref().map_or(task, |other| other.as_str());
-                let plan = read
-                    .entry(named.to_owned())
-                    .or_insert_with(|| plans(named).map(|plan| plan.rows()).unwrap_or_default());
-                if plan.iter().any(|one| one.id() == id) {
-                    continue;
-                }
-                let left: Vec<&str> = row
-                    .needs
-                    .iter()
-                    .filter(|one| *one != need)
-                    .map(|one| one.text.as_str())
-                    .collect();
-                let cell = if left.is_empty() {
-                    NOTHING.to_owned()
-                } else {
-                    left.join(", ")
-                };
-                let owner = [OWNER_WORD, &*OWNER_NAME_WORD]
-                    .iter()
-                    .any(|word| id.eq_ignore_ascii_case(word));
-                let why = match owner {
-                    true => Untyped::Unasked,
-                    false => Untyped::Unnamed(need.text.clone()),
-                };
-                tell(why, self.line_with(row, NEEDS, &cell));
-            }
-            if let Some(circle) = Plan::circle(task, row, &mut read, &plans) {
-                tell(Untyped::Circle(circle), None);
-            }
-            let open = rows
-                .iter()
-                .filter(|one| one.id() == row.id() && RowState::ended(one).is_none());
-            if open.count() > 1 {
-                tell(Untyped::Twice, None);
+        }
+        for old in &was {
+            let gone = !rows.iter().any(|row| row.id() == old.id());
+            if gone && take(old).is_some() && RowState::ended(old).is_none() {
+                found.push(Typed {
+                    id: old.id().to_owned(),
+                    why: vec![Untyped::Left],
+                    line: before.mended(old, &old.line, "state", DROPPED),
+                });
             }
         }
         found
@@ -237,13 +264,13 @@ impl Plan {
         None
     }
 
-    /// The line of `row`, one of its rows, with its cell under `heading` reading `cell`; none where its table has no
-    /// such column.
-    fn line_with(&self, row: &Row, heading: &str, cell: &str) -> Option<String> {
+    /// `line`, the text of `row`, one of its rows, or a mend of it, with its cell under `heading` reading `cell`; none
+    /// where the table of `row` has no such column.
+    fn mended(&self, row: &Row, line: &str, heading: &str, cell: &str) -> Option<String> {
         self.tables.iter().find_map(|table| {
             let column = table.header.iter().position(|name| name == heading)?;
-            let (_, line) = table.body.iter().find(|(_, line)| line.trim() == row.line)?;
-            super::spliced(line.trim(), column, cell)
+            table.body.iter().any(|(_, at)| at.trim() == row.line).then_some(())?;
+            super::spliced(line, column, cell)
         })
     }
 }
