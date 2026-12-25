@@ -470,6 +470,10 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
             }
             told.stuck.insert(member.name.clone(), question);
         }
+        // While another session of a member runs a turn it is at work, and its question may stand on. One without a moment
+        // can't be told from the next.
+        before.retain(|name, was| was.since.is_some() && look.staff.iter().any(|member| member.name == *name));
+        told.stuck.append(&mut before);
         tells
     }
 
@@ -492,7 +496,8 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         let lead = task.standing_lead(roster).unwrap_or(MANAGER);
         let text = format!("{id} row `{row}` is free again: {name} took it and {why}. {known}");
         let mut tells = vec![Tell::notice(lead, text, Wake::Ride)];
-        let here = |one: &&StaffRow| one.name == *name && one.session != lead;
+        // No message goes to one that is off.
+        let here = |one: &&StaffRow| one.name == *name && one.session != lead && one.state != Presence::Off;
         if let Some(member) = staff.iter().find(here) {
             let text = format!(
                 "{id} row `{row}`, which you took, is free again: {why}. If you go on with it, take it back: `{} take \

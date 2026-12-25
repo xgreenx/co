@@ -544,13 +544,8 @@ fn the_row_of_a_member_who_left_or_is_off_is_free_at_once_and_one_without_a_sess
         let told = case.told_at("2026-12-17T10:05:00Z");
         assert_eq!(case.cell() == "free (developer)", because.is_some(), "{state:?}");
         let to: Vec<&str> = told.iter().map(|(to, _)| to.as_str()).collect();
-        // One that is off reads it once it is back.
-        let hear: &[&str] = match state {
-            None => &[LEAD],
-            Some(Presence::Off) => &[LEAD, PEER],
-            Some(_) => &[],
-        };
-        assert_eq!(to, hear, "{state:?}");
+        // `co` refuses a message to one that is off.
+        assert_eq!(to, &[LEAD][..usize::from(because.is_some())], "{state:?}");
         if let Some(because) = because {
             let text = &told.first().unwrap().1;
             assert!(text.contains(&format!("dry-peer took it and {because}. ")), "{text}");
@@ -616,7 +611,8 @@ fn time_in_which_its_member_cannot_work_counts_for_no_row() {
     }
 }
 
-/// Breaks, each in turn: tell of it at each pass; tell of the next question as of this one; free the row.
+/// Breaks, each in turn: tell of it at each pass; forget it while another session of the member works; take the next
+/// question for this one.
 #[test]
 fn a_member_a_day_at_a_question_keeps_its_row_and_the_lead_hears_it_once() {
     let case = Case::new();
@@ -630,6 +626,9 @@ fn a_member_a_day_at_a_question_keeps_its_row_and_the_lead_hears_it_once() {
     case.stops(Stop::State(Presence::Stuck), AT);
     assert_eq!(case.told_at("2026-12-18T09:00:00Z"), [], "an hour early");
     assert_eq!(case.told(), hears(AT));
+    case.peer(Some(Presence::Working));
+    assert_eq!(case.told_at("2026-12-18T11:00:00Z"), [], "another session of it works");
+    case.peer(Some(Presence::Stuck));
     assert_eq!(case.told_at(NEXT), [], "once");
     // Answered, it stands at the next one.
     case.stops(Stop::State(Presence::Stuck), "2026-12-19T09:30:00Z");
