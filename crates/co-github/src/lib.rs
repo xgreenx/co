@@ -42,11 +42,11 @@ pub use github::mirror::{FetchLogin, Mirror, Mirrors, Source};
 pub use github::object::{GitObject, GitObjectError, GitObjects, TreeEntry};
 pub use github::pull_request::{
     Activity, Asked, Association, Base, CheckStands, Checks, Ci, Compare, FileDiff, GitHubReview, Head, HeadCheck,
-    Headline, LinkState, Look, MergeMethod, MergeMethods, MergeState, Merged, Note, Outcome, PinState, PostId, PrText,
-    PullRequest, RequiredChecks, SearchHit, SearchKind, Settlement, Tips, Title, WrittenBy,
+    Headline, LinkState, Look, MergeMethod, MergeMethods, MergeState, Merged, Note, Opened, Outcome, PinState, PostId,
+    PrText, PullRequest, RequiredChecks, SearchHit, SearchKind, Settlement, Tips, Title, WrittenBy,
 };
 pub use github::reader::ReadTokens;
-pub use github::record::{HeadRecord, HeadRun, Push, PushKind, RequiredRun, Unproven};
+pub use github::record::{Found, HeadRecord, HeadRun, Push, PushKind, RequiredRun, Unproven};
 pub use github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState};
 pub use github::touched::{Committed, Touched};
 pub use github::{ByPr, GitHub};

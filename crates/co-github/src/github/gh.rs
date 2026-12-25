@@ -28,7 +28,7 @@ use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
 use crate::github::record::HeadRecord;
@@ -40,6 +40,8 @@ use crate::github::touched::{Touched, TouchedRaw};
 use crate::github::{ByPr, GitHub, Result};
 use crate::mains::MainRow;
 
+/// How many pull requests of one account a read lists, newest first.
+const OPENED: &str = "20";
 /// The open issues one read of a watched label lists, newest first.
 const ISSUES: usize = 100;
 /// The most files GitHub's compare lists; a longer list is cut short with no page to follow.
@@ -528,6 +530,12 @@ impl GitHub for Gh {
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
         let route = format!("repos/{}/actions/runs/{}", run.repo, run.id);
         Ok(self.api.of(&run.repo).rest::<rest::Run>(&route)?.of(workflow))
+    }
+
+    fn opened_by(&self, repo: &Repo, author: &str) -> Result<Vec<Opened>> {
+        let words = ["pr", "list", "-R", repo.as_str(), "--state", "all", "--author", author];
+        let asked = ["--limit", OPENED, "--json", Opened::FIELDS];
+        self.api.of(repo).json(&[&words[..], &asked].concat())
     }
 
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>> {

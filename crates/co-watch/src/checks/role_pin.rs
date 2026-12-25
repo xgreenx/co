@@ -10,12 +10,14 @@ use serde::Deserialize;
 /// The folder of the company's tables, from the main checkout's root.
 const BUILD: &str = "build";
 
-/// The branch that `[personality]` of `roles.toml` is to follow.
+/// The branch that `[personality]` of `roles.toml` is to follow, and how the pin is moved.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RolePin {
     /// A branch of the repository that the pin names.
     branch: String,
+    /// How the pin is moved, which ends what is told.
+    mend: String,
 }
 
 /// Why nobody can tell whether the pin trails.
@@ -36,13 +38,13 @@ impl RolePin {
     /// By how many commits the pin of the checkout `main` trails, and how it is moved; empty where it does not.
     pub(crate) fn trailing(&self, main: &Path, github: &dyn GitHub) -> Result<String, RolePinError> {
         let pin = Catalog::load(&Build::at(main.join(BUILD)))?.pin;
-        let (repo, branch): (Repo, _) = (pin.repo.parse()?, &self.branch);
+        let repo: Repo = pin.repo.parse()?;
+        let RolePin { branch, mend } = self;
         Ok(match github.ahead(&repo, &pin.commit, branch)? {
             0 => String::new(),
             ahead => format!(
                 "{branch} of {repo} is ahead of our pin by {ahead} commit(s): \
-                 https://github.com/{repo}/compare/{}...{branch}. To move it, set `commit` in `build/roles.toml`, run \
-                 `bin/co roles gen` and have the architect read the agents' diff.",
+                 https://github.com/{repo}/compare/{}...{branch}. {mend}",
                 pin.commit
             ),
         })

@@ -12,6 +12,7 @@ mod checks;
 mod conflicts;
 mod daemoncost;
 mod deadline;
+mod deployedimage;
 mod deploys;
 mod diskspace;
 mod dockerkeep;

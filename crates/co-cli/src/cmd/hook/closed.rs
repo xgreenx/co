@@ -362,7 +362,7 @@ impl Closed {
     }
 
     /// The same without its way out: `line` is read as it stands, then with each value of a name it sets twice, then
-    /// with the words of its loops.
+    /// with the words of its loops, as it stands and once its variables are in place.
     fn with_each_value(&self, line: &str, folder: &Path, home: &Path, disk: &Disk) -> Option<Refused> {
         let names = |line: &str| Some(Refused::Names(Box::new(self.first(line, folder, home, disk)?)));
         names(line)
@@ -371,6 +371,7 @@ impl Closed {
                 None => Some(Refused::Crowded),
             })
             .or_else(|| names(&Ran::with_loops(line)?))
+            .or_else(|| names(&Ran::with_loops(&Ran::with_variables(line, &home.to_string_lossy()))?))
     }
 
     /// `line` with each closed path left out that its one search reaches, `named` and then each that `first` still
