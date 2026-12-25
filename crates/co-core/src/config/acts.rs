@@ -16,6 +16,7 @@ use toml::de::Error as TomlError;
 use super::Build;
 use super::merge::{Account, ByRepo, ByRepoError, UnknownWord};
 use crate::company::{OWNER_WORD, running};
+use crate::noted::{Found, Noted, Source};
 use crate::subject::Repo;
 
 /// The tables, in the folder of the programs.
@@ -358,7 +359,14 @@ impl Acts {
     /// them alone has the file, an App counts as there, so that no removal in a checkout moves an act to the owner's
     /// account.
     pub fn has_app(folder: &Path, build: &Path) -> Result<bool, ActsError> {
-        let stands = |path: PathBuf| path.try_exists().map_err(|source| ActsError::Unread { path, source });
+        let stands = |path: PathBuf| {
+            let stands = path.try_exists().map_err(|source| ActsError::Unread {
+                path: path.clone(),
+                source,
+            })?;
+            Noted::read(Source::Disk, &path, if stands { Found::There } else { Found::Missing });
+            Ok(stands)
+        };
         Ok(stands(folder.join(APP))? || stands(build.join(APP))?)
     }
 
@@ -377,7 +385,11 @@ impl Acts {
     /// The tables in `folder`, for a company that has an App or none.
     pub fn read(folder: &Path, app: bool) -> Result<Acts, ActsError> {
         let path = folder.join(ACTS);
-        let file: ActsFile = match fs::read_to_string(&path).if_there() {
+        let read = fs::read_to_string(&path).if_there();
+        if let Ok(text) = &read {
+            Noted::read(Source::Disk, &path, text.as_ref().map_or(Found::Missing, Found::text));
+        }
+        let file: ActsFile = match read {
             Ok(Some(text)) => toml::from_str(&text).map_err(|source| ActsError::Unparsed {
                 path,
                 source: Box::new(source),

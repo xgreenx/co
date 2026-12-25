@@ -1,14 +1,15 @@
 //! How the new binary takes over: the link turns to it, the launchd jobs restart onto it, and what no link
 //! needs any more is removed.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use co_core::company::LAUNCHD_PREFIX;
-use co_core::{Command, CommandRunner as _, IfThere as _, RunError, System};
+use co_core::{Build, Command, CommandRunner as _, Found, IfThere as _, Noted, RunError, Source, System};
 use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -78,7 +79,7 @@ impl Job {
         format!("{LAUNCHD_PREFIX}.{job}")
     }
 
-    /// Its restart marker in `bin`: written before the symlink moves or [`SETTLED`](super::SETTLED) names the changed settings, and
+    /// Its restart marker in `bin`: written before the symlink moves or once a setting it noted changed, and
     /// removed once the job restarted or launchd has it unloaded, so a restart that a kill or a failed kickstart cut is
     /// tried by the next update. It names the job's plist while an update loads the job again.
     pub(crate) fn marker(self) -> &'static str {
@@ -89,6 +90,40 @@ impl Job {
             Job::Slack => ".co-restart-slack",
             Job::Daemon => ".co-restart-daemon",
         }
+    }
+
+    /// Its notes in `bin`: the settings it read since its start, each with what it found, written as it reads them.
+    pub fn notes(self) -> &'static str {
+        match self {
+            Job::Webhook => ".co-settings-webhook",
+            Job::Ring => ".co-settings-ring",
+            Job::Page => ".co-settings-page",
+            Job::Slack => ".co-settings-slack",
+            Job::Daemon => ".co-settings-daemon",
+        }
+    }
+
+    /// Begins this job's notes in the `bin` of `build`'s checkout. Notes that cannot begin are logged: with none, every
+    /// update starts the job anew.
+    pub fn begin(self, build: &Build) {
+        let file = build.checkout().join("bin").join(self.notes());
+        if let Err(error) = Noted::begin(file.clone()) {
+            tracing::warn!(file = %file.display(), %error, "co: the settings this job reads are not written down");
+        }
+    }
+
+    /// Whether a setting that this job noted in `bin` now reads otherwise, or it has no notes that read, so it must
+    /// start anew to read what stands. `now` says what a read of a path from a source finds now, in the kind of the
+    /// note; none where it cannot tell.
+    pub(crate) fn unsettled(self, bin: &Path, now: impl Fn(Source, &Path, &Found) -> Option<Found>) -> bool {
+        let Some(noted) = Noted::of(&bin.join(self.notes())) else {
+            return true;
+        };
+        let changed = |source, read: &BTreeMap<PathBuf, Found>| {
+            read.iter()
+                .any(|(path, found)| now(source, path, found).as_ref() != Some(found))
+        };
+        changed(Source::Disk, &noted.disk) || changed(Source::Main, &noted.main)
     }
 
     /// This user's GUI domain, where launchd loads the job.

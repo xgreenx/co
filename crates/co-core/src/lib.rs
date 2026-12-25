@@ -31,6 +31,7 @@ mod ids;
 mod json;
 mod launchd;
 mod lenient;
+mod noted;
 mod okapi;
 mod orbit;
 mod pattern;
@@ -77,6 +78,7 @@ pub use ids::{AccountNumber, CompanySession, IdError, MemberName, ProviderId, Ta
 pub use json::StoreJson;
 pub use launchd::LaunchdJob;
 pub use lenient::{Lenient, Object};
+pub use noted::{Found, Noted, Source};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use pr_state::{PrState, PrStateError};

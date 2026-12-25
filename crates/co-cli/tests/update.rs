@@ -32,8 +32,8 @@ use co_cli::{Cli, Company, Context};
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{
-    Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, Repo as RepoName, Sha, ShortSha as _,
-    SystemClock, WATCHER, Whole as _,
+    Acts, At, Build, Env, Found, Home, IfThere as _, Noted, PullRequestRef, Refusal, Repo as RepoName, Sha,
+    ShortSha as _, Source, SystemClock, WATCHER, Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, Repo, opened};
 use co_fixtures::staff::hired;
@@ -228,6 +228,9 @@ struct Checkout {
     says: Mutex<Option<Served>>,
     /// Whether the update ends where it asks the page's server.
     ends: AtomicBool,
+    /// The files each job reads at its start, by its name, each by its path in the checkout; `build/limits.toml` for
+    /// one not named.
+    reads: Mutex<BTreeMap<String, Vec<PathBuf>>>,
 }
 
 /// The page's server says what the test has it say, and else the commit it is asked for.
@@ -278,7 +281,7 @@ impl Checkout {
         ] {
             env.0.insert(OsString::from(name), value);
         }
-        Checkout {
+        let checkout = Checkout {
             _alone: alone,
             _folder: folder,
             root,
@@ -288,7 +291,47 @@ impl Checkout {
             env,
             says: Mutex::new(None),
             ends: AtomicBool::new(false),
+            reads: Mutex::new(BTreeMap::new()),
+        };
+        // Every job runs, as on a machine the company works on.
+        checkout.started(EVERY_JOB);
+        checkout
+    }
+
+    /// Has `job` read `files` of the checkout from its next start on.
+    fn reading(&self, job: Job, files: &[&str]) {
+        let files = files.iter().map(PathBuf::from).collect();
+        self.reads.lock().whole().insert(job.to_string(), files);
+    }
+
+    /// Writes the notes of `jobs` in `bin`, as each writes them at its start: what it found where it read.
+    fn started(&self, jobs: impl IntoIterator<Item = Job>) {
+        let reads = self.reads.lock().whole().clone();
+        for job in jobs {
+            let mut noted = Noted::new(self.bin.join(job.notes()));
+            noted.write().expect("the notes");
+            let limits = [PathBuf::from("build/limits.toml")];
+            for file in reads.get(&job.to_string()).map_or(&limits[..], Vec::as_slice) {
+                let path = self.root.join(file);
+                let found = Found::Missing.of(fs::read(&path).ok());
+                noted.note(Source::Disk, &path, found).expect("the notes");
+            }
         }
+    }
+
+    /// The names of every job's notes in `bin`.
+    fn notes() -> impl Iterator<Item = String> {
+        EVERY_JOB.into_iter().map(|job| job.notes().to_owned())
+    }
+
+    /// The jobs that launchd started anew in `launches`, each as often as it did.
+    fn restarted(launches: &[String]) -> Vec<Job> {
+        let uid = getuid().as_raw();
+        let loads = |job: Job| [job.kickstart(), format!("bootstrap gui/{uid} /agents/{job}.plist")];
+        launches
+            .iter()
+            .filter_map(|line| EVERY_JOB.into_iter().find(|job| loads(*job).contains(line)))
+            .collect()
     }
 
     fn git(&self, args: &[&str]) -> String {
@@ -472,7 +515,9 @@ impl Checkout {
             page: self,
             min_free,
         };
+        let launched = self.launches().len();
         let result = update.run(&mut out, &mut err);
+        self.started(Checkout::restarted(&self.launches()[launched..]));
         Ran {
             result,
             out: String::from_utf8(out).expect("its output"),
@@ -813,7 +858,10 @@ fn a_program_of_another_checksum_is_fetched_twice_and_stops_the_update() {
         assert_eq!(checkout.binaries().len(), 1);
         assert_eq!(
             checkout.names(".co-"),
-            BTreeSet::from([".co-settings".to_owned(), ".co-update.lock".to_owned()])
+            [".co-update.lock".to_owned()]
+                .into_iter()
+                .chain(Checkout::notes())
+                .collect()
         );
         assert_eq!(checkout.builds(), 1);
     }
@@ -1519,7 +1567,10 @@ fn prunes_staging_files_and_leaves_other_files_alone() {
 
     assert_eq!(
         checkout.names(".co-"),
-        [".co-settings".to_owned(), ".co-update.lock".to_owned()].into()
+        [".co-update.lock".to_owned()]
+            .into_iter()
+            .chain(Checkout::notes())
+            .collect()
     );
     fs::write(checkout.bin.join("co-notes"), "a member's file").expect("a file");
     fs::write(checkout.bin.join("co-cafe"), "a hex name too short for a tree").expect("a file");
@@ -1666,12 +1717,101 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
     assert_eq!(checkout.builds(), 1);
 }
 
+/// Break: mark every job once any noted setting changed, and a new limit starts the page anew.
+#[test]
+fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    for job in [Job::Webhook, Job::Slack] {
+        checkout.reading(job, &[]);
+    }
+    checkout.reading(Job::Page, &["build/page.toml"]);
+    checkout.started(EVERY_JOB);
+    checkout.limit("one");
+
+    let ran = checkout.update(&[("LOADED", "1")]);
+    checkout.update(&[("LOADED", "1")]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.kicks(), [Job::Ring, Job::Daemon].map(Kickstart::kickstart));
+    assert!(
+        ran.out
+            .contains(&format!("the settings {}, {} read changed", Job::Ring, Job::Daemon)),
+        "{}",
+        ran.out
+    );
+}
+
+/// Break: take a missing file for one that stands, and the page reads no new `page.toml` until it starts for another reason.
+#[test]
+fn a_setting_a_job_found_missing_restarts_it_once_it_stands() {
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    for job in EVERY_JOB {
+        checkout.reading(job, if job == Job::Page { &["build/page.toml"] } else { &[] });
+    }
+    checkout.started(EVERY_JOB);
+    fs::write(checkout.root.join("build").join("page.toml"), "one").expect("the page's settings");
+    checkout.root.commit_paths(&["build"], "the page's settings");
+    checkout.merged();
+
+    checkout.update(&[("LOADED", "1")]);
+    checkout.update(&[("LOADED", "1")]);
+
+    assert_eq!(checkout.kicks(), [Job::Page.kickstart()]);
+}
+
+/// Break: take a job without notes for one whose settings stand, and a job that never noted keeps old settings.
+#[test]
+fn a_job_without_notes_that_read_restarts_with_every_update() {
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    fs::remove_file(checkout.bin.join(Job::Page.notes())).expect("the page's notes");
+    fs::write(checkout.bin.join(Job::Ring.notes()), "half a note").expect("the ringer's notes");
+
+    checkout.update(&[("LOADED", "1")]);
+
+    assert_eq!(checkout.kicks(), [Job::Ring, Job::Page].map(Kickstart::kickstart));
+}
+
+/// A setting read from origin's main is compared with origin's main: the checkout may be behind it.
+/// Break: compare it with the commit of the checkout, and a site merged on GitHub leaves the page on the old one.
+#[test]
+fn a_setting_read_from_origin_s_main_is_compared_with_origin_s_main() {
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    let page = checkout.root.join("build").join("page.toml");
+    fs::write(&page, "one").expect("the page's settings");
+    checkout.root.commit_paths(&["build"], "one");
+    checkout.merged();
+    let mut noted = Noted::new(checkout.bin.join(Job::Page.notes()));
+    noted
+        .note(Source::Main, &page, Found::text("one"))
+        .expect("the page's notes");
+
+    checkout.update(&[("LOADED", "1")]);
+    assert_eq!(
+        checkout.kicks(),
+        Vec::<String>::new(),
+        "origin's main holds what the page read"
+    );
+
+    fs::write(&page, "two").expect("the page's settings");
+    checkout.root.commit_paths(&["build"], "two");
+    checkout.merged();
+    checkout.git(&["reset", "-q", "--hard", "HEAD~1"]);
+    checkout.update(&[("LOADED", "1")]);
+
+    assert_eq!(checkout.kicks(), [Job::Page.kickstart()]);
+}
+
 /// Break: ask the index for the settings, and the services restart for a change nobody committed.
 #[test]
 fn staged_settings_restart_nothing_until_they_are_committed() {
     let checkout = Checkout::open();
     checkout.limit("one");
     checkout.update(&[]);
+    checkout.started(EVERY_JOB);
     fs::write(checkout.root.join("build").join("limits.toml"), "two").expect("the limits");
     checkout.git(&["add", "build/limits.toml"]);
 
@@ -2107,6 +2247,9 @@ fn the_acts_stand_beside_the_binary_as_they_are_merged() {
     let tree = checkout.tree();
     checkout.update(&[]);
     assert_eq!(checkout.acts(&tree), BTreeMap::new());
+    let table = Acts::beside(Path::new("bin").join(format!("co-{tree}")).as_path()).join("acts.toml");
+    checkout.reading(Job::Daemon, &[table.to_str().expect("a path")]);
+    checkout.started([Job::Daemon]);
 
     let build = checkout.root.join("build");
     fs::write(build.join("app.toml"), "the App").expect("the App's settings");
@@ -2122,8 +2265,8 @@ fn the_acts_stand_beside_the_binary_as_they_are_merged() {
     .into();
     assert_eq!(checkout.acts(&tree), merged);
     assert_eq!(
-        checkout.kicks().len(),
-        EVERY_JOB.len(),
+        checkout.kicks(),
+        [Job::Daemon.kickstart()],
         "the daemon reads the table at its start"
     );
 
@@ -2132,7 +2275,7 @@ fn the_acts_stand_beside_the_binary_as_they_are_merged() {
     let ran = checkout.update(&[("LOADED", "1")]);
     assert_eq!(ran.stopped(), None, "{}", ran.err);
     assert_eq!(checkout.acts(&tree), merged, "nobody merged the edits");
-    assert_eq!(checkout.kicks().len(), EVERY_JOB.len());
+    assert_eq!(checkout.kicks(), [Job::Daemon.kickstart()]);
 
     fs::write(build.join("app.toml"), "the App").expect("the App's settings");
     checkout.act(&[("acts.toml", "", 0o644)]);
@@ -2148,7 +2291,11 @@ fn the_acts_stand_beside_the_binary_as_they_are_merged() {
     checkout.merged();
     checkout.update(&[]);
     assert!(!Acts::beside(&checkout.bin.join(checkout.current())).exists());
-    assert_eq!(checkout.names(".co-").len(), 2, "no staging folder stays");
+    assert_eq!(
+        checkout.names(".co-").len(),
+        1 + EVERY_JOB.len(),
+        "no staging folder stays, beside the notes"
+    );
     assert_eq!(checkout.builds(), 1);
 }
 
@@ -2177,7 +2324,11 @@ fn acts_that_do_not_read_leave_the_last_good_ones() {
         (format!("co-{one}"), good.clone())
     );
     assert_eq!(checkout.kicks(), Vec::<String>::new());
-    assert_eq!(checkout.names(".co-").len(), 2, "no staging folder stays");
+    assert_eq!(
+        checkout.names(".co-").len(),
+        1 + EVERY_JOB.len(),
+        "no staging folder stays, beside the notes"
+    );
 
     checkout.act(&[TABLE]);
     let ran = checkout.update(&[]);
@@ -2231,7 +2382,7 @@ fn the_acts_leave_with_their_binary() {
     checkout.update(&[]);
 
     assert_eq!([&one, &two, &three].map(|tree| checkout.acts(tree).len()), [0, 1, 1]);
-    assert_eq!(checkout.names(".co-").len(), 2);
+    assert_eq!(checkout.names(".co-").len(), 1 + EVERY_JOB.len(), "beside the notes");
 }
 
 /// A main checkout whose settings name a page, and that page's repository.

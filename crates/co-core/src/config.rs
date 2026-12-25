@@ -16,6 +16,7 @@ use serde::de::DeserializeOwned;
 use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
 use crate::home::Home;
+use crate::noted::{Found, Noted, Source};
 use crate::process::{Command, CommandRunner, Done, Env, RunError};
 use crate::realpath::Realpath;
 use crate::refusal::{Refusal, Refuses};
@@ -262,9 +263,18 @@ impl Build {
     pub fn text(&self, name: &str) -> Result<String, ConfigError> {
         let path = self.root.join(name);
         if let Some(text) = self.pinned.get(&path.realpath()) {
+            Noted::read(Source::Disk, &path, Found::text(text));
             return Ok(text.clone());
         }
-        Build::on_disk(name, &path)
+        let read = Build::on_disk(name, &path);
+        match &read {
+            Ok(text) => Noted::read(Source::Disk, &path, Found::text(text)),
+            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                Noted::read(Source::Disk, &path, Found::Missing);
+            }
+            Err(_) => {}
+        }
+        read
     }
 
     /// The build file `name` as a `T`, as pinned where this build pinned it.
@@ -318,6 +328,7 @@ impl Build {
             .run(&command)
             .and_then(Done::checked)
             .map_err(|error| Refusal::new(format!("{name} on origin's main is not read: {error}")))?;
+        Noted::read(Source::Main, &self.root.join(name), Found::text(&shown.stdout));
         Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
     }
 
