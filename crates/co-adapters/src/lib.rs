@@ -217,9 +217,9 @@ pub enum Heard {
     /// The turn ended as the member finished it, and the CLI named its conversation only then: the launcher keeps
     /// it, as for [`Heard::Started`].
     Finished(Conversation),
-    /// The CLI cannot run until a person acts, such as signing it in: the launcher stops it, tells the managers once,
-    /// and summons the member no more until a person restarts the launcher.
-    Halt(AdapterError),
+    /// The CLI says that it holds no sign-in. It can say so of one that stands, when its check ran out of time: the
+    /// summon counts as failed, and only such answers alone, as many as make a crash loop, halt the member.
+    SignedOut(AdapterError),
     /// A line the adapter cannot read, for the launcher's log.
     Unread(String),
 }
@@ -313,8 +313,8 @@ pub trait Adapter: Send {
     fn env(&self) -> Vec<(&'static str, String)>;
 
     /// The files written under the CLI's `home` before each summon: its settings and the card. A file the CLI's own
-    /// sign-in writes too is rebuilt on what the sign-in left there. An error halts the member as
-    /// [`Heard::Halt`] does.
+    /// sign-in writes too is rebuilt on what the sign-in left there. A missing sign-in counts as
+    /// [`Heard::SignedOut`] does, and a command that gave no answer as a failed summon; any other error halts the member.
     fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError>;
 
     /// The folder under the CLI's home it reads skills from.
@@ -322,7 +322,7 @@ pub trait Adapter: Send {
 
     /// The process that carries `prompt` for the member `card` names: resuming `conversation` when there is one,
     /// else on a new one, which it names in a line `heard` reads as [`Heard::Started`] or [`Heard::Finished`]. An error
-    /// halts the member as [`Heard::Halt`] does.
+    /// counts as one of `setup` does.
     fn turn(&mut self, card: &Card, conversation: Option<&Conversation>, prompt: &str) -> Result<Turn, AdapterError>;
 
     /// What one line the CLI printed on `from` means; none for a line that means nothing to the launcher.

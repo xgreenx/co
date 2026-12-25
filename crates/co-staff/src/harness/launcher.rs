@@ -213,8 +213,25 @@ struct Running {
     spent: Option<CliTokens>,
     /// A line said the conversation it resumed is gone.
     lost: bool,
+    /// A line said the CLI holds no sign-in: what the owner does then.
+    signed_out: Option<String>,
     /// The launcher stopped it: its exit counts toward no crash loop.
     stopped: bool,
+}
+
+/// Why a summon failed.
+enum Why {
+    /// The CLI said that it holds no sign-in: what the owner does then.
+    SignedOut(String),
+    /// It broke, or gave no answer.
+    Broke(String),
+}
+
+/// A failed summon, as a crash loop counts it.
+struct Failure {
+    at: Instant,
+    /// The CLI said that it holds no sign-in.
+    signed_out: bool,
 }
 
 /// A member's launcher holding its lock, its record and its ring socket.
@@ -233,7 +250,7 @@ pub struct Launcher<'m> {
     ask: Option<Instant>,
     backoff: Duration,
     limit: Duration,
-    failures: VecDeque<Instant>,
+    failures: VecDeque<Failure>,
     halted: bool,
     /// A signal heard while the loop waited on a stopping process.
     signal: Option<i32>,
@@ -505,7 +522,11 @@ impl Launcher<'_> {
                 self.keep(conversation);
                 self.end(Ended::Done);
             }
-            Some(Heard::Halt(why)) => self.halt(&why.to_string()),
+            Some(Heard::SignedOut(why)) => {
+                if let Some(running) = &mut self.running {
+                    running.signed_out = Some(why.to_string());
+                }
+            }
             Some(Heard::Unread(line)) => tracing::warn!(
                 member = %self.launch.member,
                 %line,
@@ -623,6 +644,10 @@ impl Launcher<'_> {
         });
         match turn {
             Ok(turn) => self.start(turn, &home, fresh),
+            Err(SetupError::Adapter(error @ AdapterError::SignIn { .. })) => {
+                self.failed(Why::SignedOut(error.to_string()))
+            }
+            Err(SetupError::Adapter(error @ AdapterError::Run { .. })) => self.failed(Why::Broke(error.to_string())),
             Err(error) => self.halt(&error.to_string()),
         }
     }
@@ -689,6 +714,7 @@ impl Launcher<'_> {
             ended: None,
             spent: None,
             lost: false,
+            signed_out: None,
             stopped: false,
         });
     }
@@ -736,15 +762,15 @@ impl Launcher<'_> {
             }
             return;
         }
-        match running.ended {
-            Some(Ended::Done) => {
+        match (running.ended, running.signed_out) {
+            (Some(Ended::Done), _) => {
                 self.failures.clear();
                 self.backoff = timing.backoff_first;
                 self.limit = timing.limit_first;
                 self.ask = Some(now);
                 self.read_usage();
             }
-            Some(Ended::Limited { error, refresh }) => {
+            (Some(Ended::Limited { error, refresh }), _) => {
                 self.read_usage();
                 tracing::warn!(
                     member = %self.launch.member,
@@ -758,8 +784,9 @@ impl Launcher<'_> {
                 self.ask = Some(now + self.limit.max(lifts));
                 self.limit = (self.limit * 2).min(timing.limit_max);
             }
-            Some(Ended::Failed(error)) => self.failed(&format!("its turn failed: {error}")),
-            None => self.failed(&format!("its CLI exited ({status:?}) before its turn ended")),
+            (_, Some(why)) => self.failed(Why::SignedOut(why)),
+            (Some(Ended::Failed(error)), None) => self.failed(Why::Broke(format!("its turn failed: {error}"))),
+            (None, None) => self.failed(Why::Broke(format!("its CLI exited ({status:?}) before its turn ended"))),
         }
     }
 
@@ -818,26 +845,34 @@ impl Launcher<'_> {
         }
     }
 
-    /// Counts a failed summon, and halts the member on a crash loop; else the next summon waits the backoff.
-    fn failed(&mut self, why: &str) {
-        tracing::warn!(member = %self.launch.member, %why, "co_staff::harness::launcher::Launcher::failed");
+    /// Counts a failed summon, and halts the member on a crash loop; else the next summon waits the backoff. The halt
+    /// names a missing sign-in only when each summon of the loop said so.
+    fn failed(&mut self, why: Why) {
+        let (said, signed_out) = match why {
+            Why::SignedOut(said) => (said, true),
+            Why::Broke(said) => (said, false),
+        };
+        tracing::warn!(member = %self.launch.member, why = %said, "co_staff::harness::launcher::Launcher::failed");
         let timing = self.launch.timing;
         let now = Instant::now();
-        self.failures.push_back(now);
+        self.failures.push_back(Failure { at: now, signed_out });
         while self
             .failures
             .front()
-            .is_some_and(|failure| now.duration_since(*failure) > timing.crash_window)
+            .is_some_and(|failure| now.duration_since(failure.at) > timing.crash_window)
         {
             self.failures.pop_front();
         }
         if self.failures.len() >= timing.crash_ends {
-            let why = format!(
-                "its {} CLI failed {} summons in a row within {:?}; the last: {why}",
-                self.launch.adapter.vendor(),
-                self.failures.len(),
-                timing.crash_window
-            );
+            let summons = self.failures.len();
+            let why = match self.failures.iter().all(|failure| failure.signed_out) {
+                true => format!("{said}; it said so at {summons} summons in a row"),
+                false => format!(
+                    "its {} CLI failed {summons} summons in a row within {:?}; the last: {said}",
+                    self.launch.adapter.vendor(),
+                    timing.crash_window
+                ),
+            };
             return self.halt(&why);
         }
         self.ask = Some(now + self.backoff);

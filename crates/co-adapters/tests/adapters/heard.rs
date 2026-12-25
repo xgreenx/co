@@ -11,7 +11,7 @@ pub(crate) enum Got {
     Started(String),
     Ended(Ended),
     Finished(String),
-    Halt(String),
+    SignedOut(String),
     Unread(String),
     Lost,
 }
@@ -23,7 +23,7 @@ impl Got {
             Heard::Started(conversation) => Got::Started(conversation.0),
             Heard::Ended(ended) => Got::Ended(ended),
             Heard::Finished(conversation) => Got::Finished(conversation.0),
-            Heard::Halt(error) => Got::Halt(error.to_string()),
+            Heard::SignedOut(error) => Got::SignedOut(error.to_string()),
             Heard::Unread(line) => Got::Unread(line),
             Heard::Lost => Got::Lost,
         }

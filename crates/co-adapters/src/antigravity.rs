@@ -33,7 +33,8 @@ const SETTINGS: &str = ".gemini/antigravity-cli/settings.json";
 /// The main agent's tools: an agent file that names none gets a small read-only set, with no command to run.
 const TOOLS: [&str; 4] = ["read_file", "edit_file", "write_file", "run_command"];
 
-/// How agy 1.5.29, the release `build/harness.toml` pins, starts its stderr line when it holds no sign-in. A new
+/// How agy 1.5.29, the release `build/harness.toml` pins, starts its stderr line when it holds no sign-in, or did not
+/// get to check it in time. A new
 /// release is recorded again (`tests/antigravity/RECORDING.md`), and the tests show a change to this text.
 const SIGNED_OUT: &str = "Error: authentication required.";
 
@@ -383,7 +384,7 @@ impl Adapter for Antigravity {
                     .home
                     .as_ref()
                     .map_or_else(String::new, |home| format!("={}", home.display()));
-                Heard::Halt(AdapterError::SignIn {
+                Heard::SignedOut(AdapterError::SignIn {
                     vendor: Vendor::Antigravity,
                     why: format!(
                         "is missing: the member needs `antigravity login` with its own HOME{home}, which {OWNER} runs \

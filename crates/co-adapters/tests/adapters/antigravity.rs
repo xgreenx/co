@@ -382,7 +382,7 @@ fn a_conversation_agy_no_longer_has_is_heard_lost() {
 }
 
 #[test]
-fn an_agy_with_no_sign_in_halts_the_member_on_the_owners_step() {
+fn an_agy_with_no_sign_in_names_the_owners_step() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
     let home = installed.root.path().join("state");
@@ -397,7 +397,7 @@ fn an_agy_with_no_sign_in_halts_the_member_on_the_owners_step() {
         got,
         [
             Got::Ended(Ended::Failed("authentication failed or timed out".to_owned())),
-            Got::Halt(format!(
+            Got::SignedOut(format!(
                 "antigravity's sign-in is missing: the member needs `antigravity login` with its own HOME={}, which \
                  {OWNER} runs in a terminal",
                 home.display()

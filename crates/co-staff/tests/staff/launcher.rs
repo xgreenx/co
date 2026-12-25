@@ -37,6 +37,17 @@ const CRASH: &str = r#"echo "resume=$1" >> "$HOME/starts"
 exit 3
 "#;
 
+/// A CLI that says it holds no sign-in as often as `$HOME/no` has lines, then breaks as often as `$HOME/breaks` has,
+/// and then ends its turns.
+const ASKED: &str = r#"echo x >> "$HOME/starts"
+said() { [ -e "$HOME/$1" ] && wc -l < "$HOME/$1" || echo 0; }
+n=$(wc -l < "$HOME/starts") no=$(said no) breaks=$(said breaks)
+if [ $n -le $no ]; then echo "no sign-in" >&2; echo "ended failed"; exit 1; fi
+[ $n -gt $((no + breaks)) ] || exit 3
+cat > /dev/null
+echo "ended done"
+"#;
+
 /// A CLI that has lost each conversation it resumes, and starts a new one otherwise.
 const FORGETFUL: &str = r#"echo "resume=$1" >> "$HOME/starts"
 if [ -n "$1" ]; then echo "no such thread" >&2; exit 1; fi
@@ -138,7 +149,12 @@ impl Adapter for Script {
                 self.mailbox.step(|steps| steps.done += 1);
                 Some(Heard::Ended(Ended::Done))
             }
+            (Output::Stdout, "ended failed") => Some(Heard::Ended(Ended::Failed("no answer".to_owned()))),
             (Output::Stderr, "no such thread") => Some(Heard::Lost),
+            (Output::Stderr, "no sign-in") => Some(Heard::SignedOut(AdapterError::SignIn {
+                vendor: Vendor::Kimi,
+                why: "is missing: ruby-9 needs `kimi login`".to_owned(),
+            })),
             (Output::Stderr, _) => None,
             (Output::Stdout, _) => Some(Heard::Unread(line.to_owned())),
         }
@@ -669,6 +685,60 @@ fn failed_summons_in_a_row_halt_the_member_with_one_notice() {
     );
     assert_eq!(place.state("starts").lines().count(), 3);
     assert_eq!(mailbox.steps().asks, 3, "a halted member's mail is not asked for");
+}
+
+/// The managers' notices of a launcher whose CLI says `no` times that it holds no sign-in, breaks `breaks` times and
+/// then ends its turns, once it halted or a turn was done.
+fn told_after(no: usize, breaks: usize) -> Vec<String> {
+    let place = Place::new();
+    let home = place.folder().join("state");
+    fs::create_dir_all(&home).expect("the CLI's home");
+    for (file, times) in [("no", no), ("breaks", breaks)] {
+        fs::write(home.join(file), "x\n".repeat(times)).expect("the CLI's script");
+    }
+    let mailbox = Mailbox::holding(&[1]);
+    let launcher = place.launch(ASKED, &mailbox).open().expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.wait("a notice or a done turn", |steps| {
+                !steps.told.is_empty() || steps.over > 0
+            });
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    mailbox.told()
+}
+
+#[test]
+fn a_sign_in_is_missing_only_when_every_summon_in_a_row_says_so() {
+    let told = told_after(3, 0);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].starts_with(
+            "launcher for ruby-9: kimi's sign-in is missing: ruby-9 needs `kimi login`; it said so at 3 summons in a row."
+        ),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_cli_that_breaks_among_answers_of_no_sign_in_is_told_as_broken() {
+    let told = told_after(2, 1);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].starts_with("launcher for ruby-9: its kimi CLI failed 3 summons in a row"),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_sign_in_found_at_a_later_summon_halts_nobody() {
+    assert_eq!(told_after(2, 0), [] as [String; 0]);
 }
 
 #[test]
