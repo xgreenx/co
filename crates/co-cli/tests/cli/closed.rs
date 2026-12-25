@@ -1035,6 +1035,43 @@ fn a_rule_with_a_star_holds_for_searches_and_copies_too() -> Outcome {
     Ok(())
 }
 
+/// Breaks: look only at the rules written whole where `find` hands folders on, or at the star's own letters for a file's
+/// name; or refuse a search of a folder that holds nothing closed.
+#[test]
+fn a_rule_with_a_star_holds_for_what_find_hands_on_too() -> Outcome {
+    let desk = Desk::open(
+        r#"{"permissions":{"deny":["Read(~/work/*/box/**)","Read(~/work/**/seal)","Read(~/work/shut/o*.json)"]}}"#,
+    )?;
+    let work = desk.home.path().join("work");
+    for folder in ["shut/box", "open/src"] {
+        fs::create_dir_all(work.join(folder))?;
+    }
+    for file in ["shut/box/a.js", "shut/seal", "shut/one.json", "open/src/a.rs"] {
+        fs::write(work.join(file), "made up")?;
+    }
+    for line in [
+        "find ~/work -type d | xargs grep -r key",
+        "find ~/work -name shut | xargs grep -r key",
+        "find ~/work -maxdepth 1 -type d | xargs -I{} cp -R {} /tmp/there",
+        "find ~/work -type d -name box | xargs -I{} tar czf /tmp/a.tgz {}",
+        "find ~/work -name a.js | xargs cat",
+        "find ~/work -name one.json | xargs cat",
+        "grep -r key ~/work/shut",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "find ~/work/open -type d | xargs grep -r key",
+        "find ~/work -name open | xargs grep -r key",
+        "find ~/work -name a.rs | xargs cat",
+        "grep -r key ~/work/open",
+        "cp -R ~/work/open /tmp/there",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    Ok(())
+}
+
 /// Break: let a search pass that names the files it reads, and it reads such a file in the closed folder.
 #[test]
 fn a_search_from_above_a_folder_closed_by_name_is_stopped_whatever_files_it_names() -> Outcome {

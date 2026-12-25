@@ -2,6 +2,7 @@
 //!
 //! It judges a line as it is written. A path that no program may reach is closed in the system.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
@@ -154,6 +155,7 @@ struct Permissions {
 }
 
 /// One rule that closes paths.
+#[derive(Clone)]
 struct Rule {
     /// As the settings spell it.
     spelled: String,
@@ -174,6 +176,7 @@ struct Rule {
 }
 
 /// One part of a rule's path.
+#[derive(Clone)]
 enum Part {
     /// A `**`: folders at any depth.
     Deep,
@@ -482,24 +485,28 @@ impl Rule {
         let own = self.path.to_string_lossy();
         let own = own.split('/').filter(|part| !part.is_empty()).collect::<Vec<_>>();
         let small = folder.to_string_lossy().to_lowercase();
-        // How many parts of the rule the folder has met, and whether a `**` was filled in for it.
+        // How many parts of the rule the folder has met, and whether the disk says what stands below: behind a name
+        // that a star was filled in with, unless folders at any depth follow.
         let mut met = BTreeSet::from([(0, false)]);
         for part in small.split('/').filter(|part| !part.is_empty()) {
             let mut next = BTreeSet::new();
-            for (mut at, deep) in met {
+            for (mut at, asks) in met {
                 while matches!(self.parts.get(at), Some(Part::Deep)) {
                     next.insert((at, true));
                     at += 1;
                 }
-                if self.parts.get(at).is_some_and(|own| own.holds(part)) {
-                    next.insert((at + 1, deep));
-                }
+                let Some(own) = self.parts.get(at).filter(|own| own.holds(part)) else {
+                    continue;
+                };
+                let mut rest = self.parts.iter().skip(at);
+                let filled = matches!(own, Part::Wild(_)) && !rest.any(|own| matches!(own, Part::Deep));
+                next.insert((at + 1, asks || filled));
             }
             met = next;
         }
-        met.into_iter().find_map(|(at, deep)| {
+        met.into_iter().find_map(|(at, asks)| {
             let mut rest = own.get(at..).filter(|rest| !rest.is_empty())?;
-            if deep {
+            if asks {
                 while let ["**", after @ ..] = rest {
                     rest = after;
                 }
@@ -510,6 +517,36 @@ impl Rule {
             }
             Some(rest.join("/"))
         })
+    }
+
+    /// The paths on the disk that end in `name` below what this rule closes, or that it closes where `name` is empty. A
+    /// `**` of its own stands for no folder or for one. None where the disk has too many names to say.
+    fn standing(&self, name: &str, disk: &Disk) -> Option<Vec<PathBuf>> {
+        let own = self.path.to_string_lossy();
+        let parts = own.split('/').chain([name]).filter(|part| !part.is_empty());
+        let near = parts.clone().filter(|part| !is_deep(part)).collect::<Vec<_>>();
+        let deep = parts.collect::<Vec<_>>();
+        let mut found = disk.filled(&format!("/{}", near.join("/")))?.to_vec();
+        if deep != near {
+            found.extend(disk.filled(&format!("/{}", deep.join("/")))?.iter().cloned());
+        }
+        found.retain(|path| !disk.lacks(path.clone()));
+        Some(found)
+    }
+
+    /// This rule for each path that it closes on the disk, with no star left; itself where it has none.
+    fn places(&self, disk: &Disk) -> Vec<Cow<'_, Rule>> {
+        if self.whole {
+            return vec![Cow::Borrowed(self)];
+        }
+        let found = self.standing("", disk).unwrap_or_default();
+        let place = |path: PathBuf| Rule {
+            stem: path.to_string_lossy().to_lowercase(),
+            path,
+            whole: true,
+            ..self.clone()
+        };
+        found.into_iter().map(place).map(Cow::Owned).collect()
     }
 
     /// Whether the shell fills `path`, in small letters, in with a path that a rule with a star in its middle closes.
@@ -1052,8 +1089,10 @@ impl Look<'_> {
                 let names = &search.names;
                 let kept = match rule.folder {
                     true => {
-                        let stands =
-                            |name: &String| !name.contains(WILDCARDS) && !self.disk.lacks(rule.path.join(name));
+                        let stands = |name: &String| {
+                            let found = || rule.standing(name, self.disk);
+                            !name.contains(WILDCARDS) && found().is_none_or(|found| !found.is_empty())
+                        };
                         !search.by_name || names.iter().any(stands)
                     }
                     false => {
@@ -1092,8 +1131,8 @@ impl Look<'_> {
             let folder = folder.to_string_lossy();
             let small = folder.to_lowercase();
             let printed = if spelled.starts_with('~') { &*folder } else { &spelled };
-            let mut rules = self.closed.0.iter().filter(|rule| rule.reads && rule.whole);
-            rules.find_map(|rule| {
+            let rules = self.closed.0.iter().filter(|rule| rule.reads);
+            rules.flat_map(|rule| rule.places(self.disk)).find_map(|rule| {
                 let below = rule.below(&small).filter(|below| !below.is_empty())?;
                 let own = rule.spelled_out(below);
                 let mut parts = own.split('/').collect::<Vec<_>>();
