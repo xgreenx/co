@@ -349,6 +349,7 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         "bash -o pipefail build/run.sh cargo test",
         "echo '$(cargo test)'",
         "which cargo",
+        "git commit -m \"$(cat <<'END'\nran:\ncargo test\nEND\n)\"",
         "grep \"\\$(\" notes; cat > case.txt <<'END'\n(cd engine; cargo test)\nEND",
     ] {
         assert_eq!(desk.answer(line)?, None, "{line}");
