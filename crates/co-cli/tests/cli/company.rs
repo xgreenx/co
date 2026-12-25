@@ -450,6 +450,12 @@ impl Case {
         ran.out
     }
 
+    /// `row` of the task ended by `key` with a page it leaves.
+    fn finished(&self, key: &str, row: &str) -> Ran {
+        let left = ["--result", "https://example.org/left"];
+        self.co(key, &[&["finish", &self.task, row][..], &left].concat(), "")
+    }
+
     /// The brief a member of `role` hears with `rows` its rows of plan.md.
     fn brief(&self, role: &str, rows: &str) -> String {
         let folder = self.folder.root().join(&self.task);
@@ -642,28 +648,26 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
     let case = Case::new();
     let post = case.daemon();
     case.hire("dev-ring", "developer");
-    let plan = |a: &str, b: &str| {
-        format!(
-            "| task | owner | state |\n|---|---|---|\n| C. ring | free (developer) | open |\n| A. lock | dev-ring | {a} \
-             |\n| B. bell | dev-ring | {b} |\n"
-        )
-    };
-    case.plan(&plan("open", "open"));
+    case.plan(
+        "| task | owner | state |\n|---|---|---|\n| C. ring | free (developer) | open |\n| A. lock | dev-ring | open \
+         |\n| B. bell | dev-ring | open |\n",
+    );
     post.mail("dev-ring");
     let list = format!(
         "Free for you, the one to take first at the top:\n- `co take {} C`: Ring",
         case.task
     );
-    let heard = |a: &str, b: &str| {
-        case.plan(&plan(a, b));
+    let heard = |row: &str| {
+        let ran = case.finished("manager", row);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
         let mail = post.mail("dev-ring").into_iter();
         let ended = mail.filter(|(_, text)| text.contains(" done. Did you learn"));
         ended
             .map(|(kind, text)| (kind, text.ends_with(&list)))
             .collect::<Vec<_>>()
     };
-    assert_eq!(heard("done", "open"), [(Kind::Notice, false)], "B is left");
-    assert_eq!(heard("done", "done: merged"), [(Kind::Offer, true)], "none is left");
+    assert_eq!(heard("A"), [(Kind::Notice, false)], "B is left");
+    assert_eq!(heard("B"), [(Kind::Offer, true)], "none is left");
 }
 
 /// Breaks: leave the learned question to a plan that somebody writes, and a member that ends its row is asked nothing; run
@@ -1039,24 +1043,24 @@ fn a_note_tells_the_rows_owner_they_changed_and_the_writer_hears_nothing() {
     assert_eq!(post.waiting(), 0, "{}", ran.out);
 }
 
-/// Breaks: drop the ask from `co plan`, and nobody hears that its row is done; send the writer's to its inbox, and it
+/// Breaks: drop the ask from `co finish`, and nobody hears that its row is done; send the writer's to its inbox, and it
 /// reads its own write as a message.
 #[test]
-fn a_row_closed_as_done_asks_its_owner_and_prints_the_writers() {
+fn a_row_the_lead_ends_asks_its_owner_and_prints_the_leads_own() {
     let case = Case::new();
     let post = case.daemon();
     case.hire("dev-ring", "developer");
     case.hire("team-lead", "team-lead");
-    let plan = |state: &str| {
-        format!(
-            "| task | owner | state |\n|---|---|---|\n| A. lock | dev-ring | {state} |\n| B. lead's part | \
-             team-lead | {state} |\n"
-        )
-    };
-    case.plan_as("team-lead", &plan("open"));
+    let plan = "| task | owner | state |\n|---|---|---|\n| A. lock | dev-ring | open |\n| B. lead's part | team-lead | \
+                open |\n";
+    case.plan_as("team-lead", plan);
     post.mail("dev-ring");
-    let ran = case.plan_as("team-lead", &plan("done"));
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let typed = case.plan_as("team-lead", &plan.replace("dev-ring | open", "dev-ring | done"));
+    assert_eq!(typed.code, Some(1), "{}", typed.out);
+    let command = format!("`co finish {} A`", case.task);
+    assert!(typed.err.contains(&command), "{}", typed.err);
+    let [other, ran] = ["A", "B"].map(|row| case.finished("team-lead", row));
+    assert_eq!((other.code, ran.code), (Some(0), Some(0)), "{} {}", other.err, ran.err);
     let own = format!("{} row B done. Did you learn", case.task);
     assert!(ran.out.lines().any(|line| line.starts_with(&own)), "{}", ran.out);
     let mail = post.mail("dev-ring");
@@ -1067,9 +1071,10 @@ fn a_row_closed_as_done_asks_its_owner_and_prints_the_writers() {
     assert_eq!(asks.count(), 1, "{mail:?}");
     assert_eq!(post.waiting(), 0, "{}", ran.out);
     let last = format!("{}: dev-ring owns no open row. Free rows that fit: none.", case.task);
-    let said: Vec<&str> = ran
+    let said: Vec<&str> = other
         .out
         .lines()
+        .chain(ran.out.lines())
         .filter(|line| line.contains(" owns no open row"))
         .collect();
     assert_eq!(said, [last], "the lead who writes reads of dev-ring, and not of itself");

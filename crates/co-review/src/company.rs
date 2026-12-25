@@ -370,9 +370,6 @@ impl Company<'_> {
             }
             let (before, after) = write.replace(rewrite.task_id.as_str(), file, over, file.name())?;
             if rewrite.file == HandFile::Plan {
-                let member = task.member_of(&self.session).and_then(|member| task.names.get(member));
-                let by = member.map_or(self.session.id.as_str(), String::as_str);
-                self.end_built(write, rewrite.task_id, by, (&before, &after))?;
                 self.print_decisions(write, rewrite.task_id.as_str())?;
             }
             if rewrite.file == HandFile::Spec {

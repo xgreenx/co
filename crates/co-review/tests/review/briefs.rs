@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::{fs, slice};
 
+use co_core::company::OWNER_WORD;
 use co_core::{Limit, Never, ReposAdded, StaffLimits};
 use co_fixtures::member_name;
 use co_review::plan::{Freed, HandFile, Planned};
@@ -53,18 +54,13 @@ fn a_write_names_the_rows_it_leaves_open_and_the_owners_no_brief_reaches() -> Ou
     let said = |before: &str, after: &str| planned(before, after).undone(&task, &roster);
     let row = |owner: &str, state: &str| format!("{head}| B. two | {owner} | {state} |\n");
     let open = |state: &str| said(&row("dry-developer", "open"), &row("dry-developer", state));
-    let stays = "B stays open: write its state as `done` or `dropped` alone, and the rest into its text";
-    for state in [
-        "done (https://github.com/o/r/pull/1)",
-        "Done: merged",
-        "dropped, by P-1",
-    ] {
-        assert_eq!(open(state), [stays], "{state}");
-    }
-    for state in ["done", "dropped", "Done", "in review", "done-ish"] {
+    let stays = "B stays open: write its state as `dropped` alone, and the rest into its text";
+    assert_eq!(open("dropped, by P-1"), [stays]);
+    for state in ["done", "dropped", "Done", "in review"] {
         assert_eq!(open(state), Vec::<String>::new(), "{state}");
     }
-    let kept = row("dry-developer", "done: merged");
+    assert!(!open("dropped-ish").contains(&stays.to_owned()));
+    let kept = row("dry-developer", "dropped: merged");
     assert_eq!(said(&kept, &kept.replace("two", "two, edited")), Vec::<String>::new());
 
     let off = "B names dev-ring, who is not on the task, so no brief reaches them: write `free (<role>)` for a take, or \
@@ -82,6 +78,36 @@ fn a_write_names_the_rows_it_leaves_open_and_the_owners_no_brief_reaches() -> Ou
         ..planned(head, &named)
     };
     assert_eq!(discovery.undone(&task, &roster), Vec::<String>::new());
+    Ok(())
+}
+
+/// Breaks: say nothing of a hold; name no question where the owner is waited for; take a day, a request or a question for
+/// nothing; or say it again of a hold the write left as it was.
+#[test]
+fn a_hold_that_names_nothing_to_see_end_is_told_to_its_writer_once() -> Outcome {
+    let desk = Desk::open()?;
+    let (task, roster) = (desk.store().load(&desk.task)?, Roster::of(desk.store())?);
+    let row = |text: &str, state: &str| {
+        format!("| task | owner | state |\n|---|---|---|\n| B. {text} | free (developer) | {state} |\n")
+    };
+    let said = |before: &str, after: &str| planned(before, after).undone(&task, &roster);
+    let hold = |state: &str| said(&row("two", "open"), &row("two", state));
+
+    let nothing = "B is held for nothing that `co` can see end, so nobody hears when it may go on: name the request, \
+                   release, day or question, as in `held (until 2026-12-24)`";
+    assert_eq!(hold("held (the trials end first)"), [nothing]);
+    let owner = hold(&format!("held ({OWNER_WORD} looks at the page)"));
+    let asks = format!("ask it with `co ask {}`", desk.task);
+    assert!(matches!(&owner[..], [one] if one.contains(&asks)), "{owner:?}");
+    for names in [
+        "until 2026-12-31",
+        "https://github.com/o/r/pull/1 merges first",
+        "Q-0001, which the owner answers",
+    ] {
+        assert_eq!(hold(&format!("held ({names})")), Vec::<String>::new(), "{names}");
+    }
+    let kept = "held (the trials end first)";
+    assert_eq!(said(&row("two", kept), &row("two, edited", kept)), Vec::<String>::new());
     Ok(())
 }
 

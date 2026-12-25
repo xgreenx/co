@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use co_command::ghapp::{Age, AppConfig, Mint};
-use co_core::{Build, MainRow};
-use co_github::{Gh, ReadTokens};
+use co_core::Build;
+use co_github::{Gh, MainRow, ReadTokens};
 
 /// The tokens of the App `app.toml` of this build names, read at each ask; none in a company without an App.
 pub(crate) struct AppReads(pub(crate) Build);

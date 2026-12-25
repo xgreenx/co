@@ -1,5 +1,6 @@
 //! The manager places a task or a row of its plan on an orbit, and a refusal writes nothing.
 
+use std::fs;
 use std::path::Path;
 use std::thread;
 
@@ -61,7 +62,7 @@ fn menu(more: &str) -> String {
 fn the_manager_alone_places_an_open_row() -> Outcome {
     let desk = Desk::open()?;
     let plan = menu("| Oven. bake | free (developer) | done |\n");
-    desk.co("team-lead").plan(&desk.rewrite(HandFile::Plan, &plan, None))?;
+    fs::write(desk.path("plan.md"), &plan)?;
     let place = |key: &str, row: &str| desk.co(key).place_row(&desk.task, row, Orbit::Later);
 
     assert_eq!(place("team-lead", "Menu").refused(), "the manager places the rows");
