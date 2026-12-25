@@ -73,9 +73,9 @@ impl Page {
         self.whole().tasks.into_iter().next().expect("a task")
     }
 
-    /// Shuts `file` of T-0001 to every reader.
-    fn shut(&self, file: &str) {
-        let path = self.home.path().join("tasks/T-0001").join(file);
+    /// Shuts `file` of `task` to every reader.
+    fn shut(&self, task: &str, file: &str) {
+        let path = self.home.path().join("tasks").join(task).join(file);
         fs::set_permissions(path, Permissions::from_mode(0o000)).expect("a file shut");
     }
 }
@@ -288,17 +288,20 @@ fn a_decision_that_ends_with_a_listed_thing_is_missing() {
     );
 }
 
-/// A plan nobody can read costs its rows, not the answer, and `unread` tells of it. Break: refuse the answer.
+/// A plan nobody can read costs its rows, not the answer, and `unread_in` names its task, but never a listed one. Break:
+/// refuse the answer.
 #[test]
 fn a_task_whose_plan_cannot_be_read_comes_without_rows() {
     let page = Page::open();
     page.write("T-0001", "intake.md", "- **Goal**: Sell cards.\n");
-    page.write(
-        "T-0001",
-        "plan.md",
-        "| row | owner | state |\n|---|---|---|\n| Cart | dev-1 | open |\n",
-    );
-    page.shut("plan.md");
+    for task in ["T-0001", "T-0008"] {
+        page.write(
+            task,
+            "plan.md",
+            "| row | owner | state |\n|---|---|---|\n| Cart | dev-1 | open |\n",
+        );
+        page.shut(task, "plan.md");
+    }
 
     let Standing {
         tasks,
