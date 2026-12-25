@@ -382,6 +382,7 @@ impl Reader {
             | Body::Deployed(_)
             | Body::ActGranted(_)
             | Body::Finished(_)
+            | Body::ReviewsJudged(_)
             | Body::Left(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)

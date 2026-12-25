@@ -907,6 +907,11 @@ pub struct VerdictArgs {
     /// With --for: the subagent's name, shown in the thread entry.
     #[arg(long, default_value = "")]
     pub name: String,
+    /// What you say of each thing that your reviews missed, by the numbers that `co` printed after your last verdict:
+    /// `1=N-0001` for a note you wrote on it, `1=fault <what is broken or missing>` for the list of gripes, or
+    /// `1=once <why it was a single case>`.
+    #[arg(long = "met", value_name = "number=note|fault what|once why")]
+    pub met: Vec<MetAnswer>,
 }
 
 /// What a verdict reads on GitHub.
@@ -1031,6 +1036,7 @@ impl VerdictArgs {
         if let Some(refused) = weighed.refused {
             return Err(refused);
         }
+        co.judge_reviews(&self.id, &self.met)?;
         let task = co.verdict(&Judgment {
             judged: &weighed.judged,
             ..judgment
@@ -1041,6 +1047,10 @@ impl VerdictArgs {
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         out.print(Recorded(recorded.body))?;
         out.print(&weighed.said)?;
+        // The verdict is recorded: a question that can't be read holds nothing up.
+        if let Ok(overlooked) = co.overlooked() {
+            out.print(overlooked)?;
+        }
         let Some(pr) = pr else {
             return Ok(());
         };

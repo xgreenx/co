@@ -12,6 +12,7 @@ use co_github::GitHub;
 use co_ledger::decisions::Ledger;
 use co_messages::envelope::MessageId;
 use co_store::called::called;
+use co_store::order::Subtask;
 use co_store::roster::Roster;
 use co_store::task::{Task, TaskFile, Tasks};
 use co_store::{Plan, Row, Wait, Waits};
@@ -21,10 +22,11 @@ use crate::company::{Company, CompanyError, not_one};
 use crate::hindsight::{Met, RedRun, RowRuns, RunsOf, TellsRuns, What, Work};
 use crate::plan::{HandFile, LastPlanned, Planned};
 
-mod fault;
-mod met;
+pub(crate) mod fault;
+pub(crate) mod met;
 mod seen;
 mod whole;
+use fault::Speaker;
 use met::Asked;
 pub use met::{MetAnswer, MetAnswerError};
 pub use seen::{LiveLook, LiveLookError};
@@ -559,7 +561,19 @@ impl Company<'_> {
                     let whole = ending.whole(done)?;
                     let asked = Asked::of(self.met(&ending, &results, &runs.red, write.now()), done.met)?;
                     ending.told(done, &results, &whole, &asked)?;
-                    let met = self.said(write, &ending, &by, asked)?;
+                    let met = {
+                        let waits = format!("row {} of {task_id} does not end yet.", row.id());
+                        let speaker = Speaker {
+                            by: &by,
+                            row: Some(Subtask {
+                                task: task_id.clone(),
+                                row: row.id().to_owned(),
+                            }),
+                            tasks: &tasks,
+                            waits: &waits,
+                        };
+                        self.said(write, &speaker, asked)?
+                    };
                     self.count_waits(write, runs.waited)?;
                     ("done", results, None, whole.parts, ending.beside(), met)
                 }
