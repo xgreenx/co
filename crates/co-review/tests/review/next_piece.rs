@@ -6,7 +6,7 @@ use std::fs;
 use co_core::{DecisionId, Every, ForWhom, Moved, Orbit, Paused, RowMoved, TaskId};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
-use co_review::next_piece::{Looking, NextPiece, PieceAsk};
+use co_review::next_piece::{Looking, NextPiece, OnTheWay, PieceAsk};
 use co_store::order::{End, Subtask};
 use co_store::roster::{Change, Roster};
 use jiff::SignedDuration;
@@ -29,6 +29,7 @@ fn desk() -> Outcome<Desk> {
 struct Beside {
     asked: BTreeSet<DecisionId>,
     queued: BTreeSet<TaskId>,
+    on_the_way: OnTheWay,
     /// The member never gets the answer.
     unheard: bool,
 }
@@ -43,12 +44,13 @@ impl Desk {
             ask,
             asked: &beside.asked,
             queued: &beside.queued,
+            on_the_way: &beside.on_the_way,
             now: self.store().now(),
         };
         let mut co = self.co(name);
         let piece = co.next_piece(&looking)?;
         if let Some(piece) = piece.as_ref().filter(|_| !beside.unheard) {
-            co.piece_reached(piece.given(member))?;
+            co.piece_reached(&piece.given(member))?;
         }
         Ok(piece)
     }
@@ -139,11 +141,8 @@ fn a_piece_is_named_once_a_day_to_each_member() -> Outcome {
     desk.plan(&[("F", "free (developer)", "any", "open")])?;
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
     assert_eq!(desk.piece("dev-row", Ended)?, None);
-    assert_eq!(
-        desk.piece("dev-two", Ended)?.as_deref(),
-        Some("F"),
-        "no other row is free"
-    );
+    desk.go_to(desk.store().now() + SignedDuration::from_mins(11));
+    assert_eq!(desk.piece("dev-two", Ended)?.as_deref(), Some("F"));
     desk.go_to(desk.store().now() + SignedDuration::from_hours(25));
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
     Ok(())
@@ -161,6 +160,35 @@ fn a_piece_that_never_reached_its_member_is_named_again() -> Outcome {
     let lost = desk.piece_beside("dev-row", Ended, &unheard)?.ok_or("none")?;
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some(lost.row.id()));
     assert_eq!(desk.piece("dev-row", Ended)?, None);
+    Ok(())
+}
+
+/// Breaks: name it as long as no other row is free, and each member whose turn ends hears of the same one; leave out what
+/// is on its way, and those whose turns end at once do; or keep that forever, and a piece that got lost reaches nobody.
+#[test]
+fn the_only_free_row_is_named_to_one_member_for_ten_minutes() -> Outcome {
+    let mut desk = desk()?.later();
+    desk.plan(&[("F", "free (developer)", "any", "open")])?;
+    let unheard = Beside {
+        unheard: true,
+        ..Beside::default()
+    };
+    let piece = desk.piece_beside("dev-row", Ended, &unheard)?.ok_or("none")?;
+    let mut second = Beside::default();
+    {
+        let roster = Roster::of(desk.store())?;
+        let member = roster.by_session("local_dev-row").ok_or("no member")?;
+        second.on_the_way.add(piece.given(member), desk.store().now());
+    }
+    let hears = |desk: &Desk, name, beside: &Beside| -> Outcome<Option<String>> {
+        let piece = desk.piece_beside(name, Ended, beside)?;
+        Ok(piece.map(|piece| piece.row.id().to_owned()))
+    };
+    assert_eq!(hears(&desk, "dev-two", &second)?, None, "on its way to dev-row");
+    assert_eq!(hears(&desk, "dev-row", &second)?.as_deref(), Some("F"), "named again");
+    assert_eq!(hears(&desk, "dev-two", &Beside::default())?, None, "dev-row heard it");
+    desk.go_to(desk.store().now() + SignedDuration::from_mins(11));
+    assert_eq!(hears(&desk, "dev-two", &second)?.as_deref(), Some("F"));
     Ok(())
 }
 
