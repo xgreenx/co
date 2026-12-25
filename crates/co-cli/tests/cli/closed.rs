@@ -1203,7 +1203,16 @@ fn the_daemon_s_list_says_what_lies_deeper_than_a_line_looks() -> Outcome {
     listed(now - SignedDuration::from_mins(30))?;
     assert!(desk.refuses(search)?);
 
-    listed(now)?;
+    let list = listed(now)?.join("closed-places.json");
+    let read = fs::read_to_string(&list)?;
+    let unread = format!(r#""unread":["{}"]"#, home.join("work/a/1/2").display());
+    let left_out = read.replace(r#""unread":[]"#, &unread);
+    assert_ne!(left_out, read);
+    fs::write(&list, left_out)?;
+    assert!(desk.refuses(search)?, "a folder below failed to read");
+
+    fs::write(&list, read)?;
+    assert!(!desk.refuses(search)?);
     fs::write(desk.main.path().join(".claude/settings.json"), settings(".pail"))?;
     assert!(desk.refuses(search)?);
     Ok(())
