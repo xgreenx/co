@@ -14,7 +14,7 @@ use co_core::{
     ShortSha as _, System,
 };
 use co_github::{GitHub, Landed};
-use co_store::Store;
+use co_store::store::Store;
 use co_web::Served;
 
 use super::beside::ACTS;
