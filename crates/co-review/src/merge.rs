@@ -353,11 +353,17 @@ pub struct Attempt<'a> {
 }
 
 impl State {
+    /// Each reviewer's last verdict, but for those given beside the seats.
+    fn counted(&self) -> impl Iterator<Item = &LastVerdict> {
+        let last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
+        last.filter(|verdict| !verdict.beside)
+    }
+
     /// The points of the repo's people a merger answers or reads first: each written or edited since the last approval, and every
     /// one where no reviewer approved; those `seen` holds for are left out.
     fn open_points(&self, seen: impl Fn(At) -> bool) -> Vec<&Note> {
-        let approvals = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
-        let approved = approvals
+        let approved = self
+            .counted()
             .filter(|verdict| verdict.decision == Decision::Approve)
             .map(|verdict| verdict.at)
             .max();
@@ -371,8 +377,8 @@ impl State {
 
     /// The reviewers whose last verdict asks for changes, each with the head it judged, but for those `seen` holds for.
     fn objections(&self, seen: impl Fn(At) -> bool) -> Option<String> {
-        let last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
-        let named: Vec<String> = last
+        let named: Vec<String> = self
+            .counted()
             .filter(|verdict| verdict.decision == Decision::Changes && !seen(verdict.at))
             .map(|verdict| match verdict.sha.as_ref() == Some(&self.standing.ci.head) {
                 true => format!("{} {} at this head", verdict.role, verdict.by),
@@ -384,8 +390,7 @@ impl State {
 
     /// Whether the manager holds the merge: their last verdict asks for changes at the PR's head.
     fn held(&self) -> bool {
-        let mut last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
-        last.any(|verdict| verdict.holds(&self.standing.ci.head))
+        self.counted().any(|verdict| verdict.holds(&self.standing.ci.head))
     }
 
     /// Why `pr` is no longer open at `head`; none while it is.
