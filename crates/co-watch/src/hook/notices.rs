@@ -1447,7 +1447,7 @@ impl<G: GitHub> Teller<G> {
             None
         })?;
         let mut carry = Carry::new(&*self.github, self.reads.known.clone(), Carry::monotonic());
-        match reviewed.left(pr, head, config, &*self.github, &mut carry) {
+        match reviewed.left(head, config, &*self.github, &mut carry) {
             Ok(Left::Line(_)) if self.settles.lined(pr, head) => None,
             Ok(left) => Some(left),
             Err(e) => {

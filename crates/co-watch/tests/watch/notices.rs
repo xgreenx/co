@@ -16,7 +16,7 @@ use co_core::{
     Routing, RunError, RunRef, Sha, StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::clock::Hands;
-use co_fixtures::github::{Batch, FakeGitHub, ci_at, opened};
+use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::Account;
@@ -3049,9 +3049,7 @@ fn passed_ci(draft: bool) -> FakeGitHub {
     };
     FakeGitHub {
         ci: [(URL.to_owned(), passed)].into(),
-        files: [(URL.to_owned(), vec!["src/lib.rs".to_owned()])].into(),
-        prs: [(URL.to_owned(), opened(URL.parse().expect("a link"), HEAD))].into(),
-        ..FakeGitHub::new()
+        ..open_at(HEAD)
     }
 }
 

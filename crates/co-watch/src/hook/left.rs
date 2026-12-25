@@ -41,6 +41,7 @@ impl Left {
 
 /// A pull request that is no draft, in the task that holds its reviews.
 pub(crate) struct Reviewed {
+    pr: PullRequestRef,
     task: Task,
     /// Whether its author may stand for the reviews every pull request needs.
     own: bool,
@@ -62,6 +63,7 @@ impl Reviewed {
         gone.insert(author.to_owned());
         let links = index.tasks().filter(|task| task.prs.contains_key(pr));
         Some(Reviewed {
+            pr: pr.clone(),
             own: OwnChecks::<()>::allowed(&config.approvals.merge, pr, links),
             to: task
                 .lead(&gone)
@@ -71,10 +73,9 @@ impl Reviewed {
         })
     }
 
-    /// What `pr` waits for at `head`.
+    /// What it waits for at `head`.
     pub(crate) fn left<G: GitHub>(
         self,
-        pr: &PullRequestRef,
         head: &Sha,
         config: &Config,
         github: &G,
@@ -86,7 +87,7 @@ impl Reviewed {
             allowed: self.own,
         };
         let mut turns = self.task.turns(carry);
-        let ballots = turns.ballots(&pr.into(), Some(head), None)?;
+        let ballots = turns.ballots(&(&self.pr).into(), Some(head), None)?;
         let against = ballots
             .iter()
             .filter(|(_, verdict)| verdict.decision != Decision::Approve);
@@ -96,9 +97,9 @@ impl Reviewed {
         if !against.is_empty() {
             return Ok(Left::Changes(against.into_iter().map(str::to_owned).collect()));
         }
-        Ok(match turns.missing(pr, head, &own)? {
+        Ok(match turns.missing(&self.pr, head, &own)? {
             Some(missing) if missing.is_empty() => Left::Line(self.to),
-            Some(missing) => Left::Reviews(Some(own.asked_first(pr, &self.task, missing)?)),
+            Some(missing) => Left::Reviews(Some(own.asked_first(&self.pr, &self.task, missing)?)),
             None => Left::Reviews(None),
         })
     }

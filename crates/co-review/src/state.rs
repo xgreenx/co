@@ -8,7 +8,7 @@ use std::{fmt, slice, thread};
 
 use co_core::{
     At, Beginning as _, Decision, Group, MANAGER, PrState, PullRequestRef, Refusal, RoleKey, ScopedAnswer as _, Sha,
-    ShortSha, Verdict,
+    ShortSha,
 };
 use co_github::{
     Activity, Ci, FileDiff, GitHub, GitHubError, Look, MergeState, MergeStatus, Note, RequiredChecks, RollupState, Tips,
