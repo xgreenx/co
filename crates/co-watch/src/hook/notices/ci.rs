@@ -42,7 +42,7 @@ impl<G: GitHub> Teller<G> {
     /// The notice of `ci`, which ended, for the member `linked` names; where it passed, with what is left to do for `pr`,
     /// and none where the member heard of this head's CI before, whatever was left then, or that every review is in
     /// there.
-    fn with_left(&self, pr: &PullRequestRef, linked: &Linked, ci: Ci) -> Result<Option<Told>, Untold> {
+    fn with_left(&mut self, pr: &PullRequestRef, linked: &Linked, ci: Ci) -> Result<Option<Told>, Untold> {
         let Some(outcome) = ci.outcome() else {
             return Ok(None);
         };
