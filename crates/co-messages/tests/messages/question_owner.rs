@@ -549,9 +549,6 @@ fn only_the_choice_that_replaces_a_decision_ends_it() {
 fn a_choice_replaces_only_a_decision_in_force_that_reaches_no_further_than_its_question() {
     let office = Office::new();
     let Kitchen { task, folder, .. } = &office.kitchen;
-    let plan =
-        "| task | owner | state |\n|---|---|---|\n| Menu the menu | dev-1 | open |\n| Till the till | dev-1 | open |\n";
-    std::fs::write(folder.root().join(task.to_string()).join("plan.md"), plan).expect("a plan");
     let another = folder.create("Another", &session(MANAGER));
     let another: TaskId = another.id.parse().expect("a task");
     let ask = |about: &str, taken: Level, ends: Ends| {
@@ -572,18 +569,63 @@ fn a_choice_replaces_only_a_decision_in_force_that_reaches_no_further_than_its_q
         office.kitchen.ask(MANAGER, &question)
     };
     let (whole, menu) = (task.to_string(), format!("{task}/Menu"));
-    for (about, taken, ends, why) in [
-        (&whole, Level::Company, Ends::Replaced, "it holds for more than"),
-        (&whole, level(&another, None), Ends::Task, "it holds for more than"),
-        (&menu, level(task, None), Ends::Task, "it holds for more than"),
-        (&menu, level(task, Some("Till")), Ends::Rows, "it holds for more than"),
-        (&whole, level(task, None), Ends::Used, "it does not hold any more"),
+    let more = "it holds for more than";
+    for (taken, ends, why) in [
+        (Level::Company, Ends::Replaced, more),
+        (level(&another, None), Ends::Task, more),
+        (level(task, None), Ends::Used, "it does not hold any more"),
     ] {
-        let refused = ask(about, taken, ends).expect_err(why);
+        let refused = ask(&whole, taken, ends).expect_err(why);
         assert!(refused.contains(why), "{refused}");
     }
+    office.kitchen.plans();
+    for (taken, ends) in [(level(task, None), Ends::Task), (level(task, Some("Till")), Ends::Rows)] {
+        let refused = ask(&menu, taken, ends).expect_err(more);
+        assert!(refused.contains(more), "{refused}");
+    }
     ask(&menu, level(task, Some("Menu")), Ends::Rows).expect("it is the row's own");
-    ask(&whole, level(task, Some("Till")), Ends::Rows).expect("the row is the task's");
+}
+
+/// Breaks: ask a question of a whole task that has open rows, from a member or on the owner's list; refuse it without
+/// the rows it can be asked of, or for a row that is closed; or refuse one of a task without rows.
+#[test]
+fn a_question_belongs_to_a_row_of_a_task_that_has_some() {
+    let office = Office::new();
+    let Kitchen { task, .. } = &office.kitchen;
+    let asks = |about: &str| {
+        let question = Asking {
+            about: about.parse().expect("a task or its row"),
+            ..office.kitchen.question()
+        };
+        office.kitchen.ask(DEVELOPER, &question).map(|placed| placed.id)
+    };
+    let whole = task.to_string();
+    let before = asks(&whole).expect("a task without rows");
+    office.kitchen.plans();
+
+    let add = Add {
+        what: "Choose a colour".to_owned(),
+        recommend: "no".parse().expect("an answer"),
+        link: None,
+        details: Draft {
+            task: Some(Belongs::Task(task.clone())),
+            ..beside()
+        },
+        row: None,
+        button: None,
+        unlike: Vec::new(),
+    };
+    let listed = Desk::ask::<AddRoute, _>(office.kitchen.questioning.clone(), MANAGER, &add);
+    for refused in [asks(&whole).map(|_| ()), listed.map(|_| ())] {
+        let why = refused.expect_err("a whole task");
+        let named = [format!("`{task}/Menu`"), format!("`{task}/Till`")].map(|row| why.contains(&row));
+        assert_eq!((named, why.contains("Oven")), ([true, true], false), "{why}");
+    }
+    asks(&format!("{task}/Till")).expect("a row's question");
+    office
+        .kitchen
+        .act(LEAD, before, answer("Yes."))
+        .expect("asked before the rows were there");
 }
 
 /// Breaks: take the answer from the lead or from the manager; or refuse the choice that ends nothing.
