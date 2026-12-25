@@ -194,8 +194,9 @@ fn reads_of_the_list_alone_go_past_co() -> Outcome {
             assert_eq!(ran(args)?, (true, line), "{there}: {args:?}");
         }
         for args in judged {
+            let words = [&["co", "git", "--"], args].concat();
             let line = match there {
-                true => format!("co git -- {}\n", args.join(" ")),
+                true => format!("{}\n", words.join(" ")),
                 false => String::new(),
             };
             assert_eq!(ran(args)?, (there, line), "{there}: {args:?}");
