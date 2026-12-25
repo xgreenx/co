@@ -13,6 +13,7 @@ use co_core::{
 };
 use serde::Deserialize;
 use tempfile::TempDir;
+use toml::Table;
 
 /// The small company's checkout: `build/` and `docs/`.
 fn checkout() -> PathBuf {
@@ -918,6 +919,19 @@ fn an_older_version_leaves_out_a_key_that_names_a_later_one() {
     assert!(why.to_string().contains("unknown field `twice`"), "{why}");
 }
 
+/// Breaks: go by the time alone, and a switch that is on reads as off; or take a type that reads past every key for one
+/// that knows this one.
+#[test]
+fn a_key_that_the_version_knows_is_never_left_out() {
+    let old = version("2026-01-31T12:00:00Z");
+    let on = "on = true\nnext = true\n[newer]\non = 2026-02-01T12:00:00Z\nnext = 2026-02-01T12:00:00Z\n";
+    let why = old.read::<Switches>("shell.toml", on).expect_err("a known switch");
+    assert!(why.to_string().contains("\"on\" is known to this version"), "{why}");
+
+    let (_, waiting) = old.read::<Table>("shell.toml", on).expect("a type that knows no key");
+    assert_eq!(passed(&waiting), ["on", "next"]);
+}
+
 /// Break: pass such a line over, and a slip in it is never found.
 #[test]
 fn a_line_that_names_no_key_or_no_version_is_refused() {
@@ -963,6 +977,7 @@ fn a_file_that_guards_something_leaves_out_no_key_but_a_switch_at_its_top() {
         "limits.toml",
         "page.toml",
         "slack.toml",
+        "wake.toml",
         "web.toml",
         "one-that-nobody-listed.toml",
     ] {

@@ -10,7 +10,8 @@ use jiff::Timestamp;
 use tempfile::TempDir;
 
 /// Breaks: keep nothing of what was told, and each pass tells it again; forget the keys of a file that does not read,
-/// and they are told twice; or stop at such a file, and the next one's keys are never told.
+/// and they are told twice; stop at such a file, and the next one's keys are never told; or follow nothing, and a key waits
+/// for the clock.
 #[test]
 fn the_leads_hear_once_of_each_key_that_the_serving_version_passes_over() {
     let folder = TempDir::new().expect("a folder");
@@ -23,6 +24,7 @@ fn the_leads_hear_once_of_each_key_that_the_serving_version_passes_over() {
             built_from: Some("2026-01-31T12:00:00Z".parse().expect("a time")),
         },
     };
+    assert_eq!(duty.follows(), [folder.path()], "a change of a file brings the pass");
     let mut told = BTreeSet::new();
     let mut pass = || duty.pass(&mut told, Timestamp::UNIX_EPOCH).expect("a pass");
 

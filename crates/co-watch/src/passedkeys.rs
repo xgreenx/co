@@ -2,6 +2,7 @@
 //! once, for nobody can see from the older version whether such a key guards something.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use co_core::{Build, ConfigError, SettingsReader, WaitingKey};
@@ -9,8 +10,8 @@ use jiff::Timestamp;
 
 use crate::duty::{Duty, Tell};
 
-/// How often the files are read.
-const EVERY: Duration = Duration::from_secs(300);
+/// How long after a pass the next one looks, where no change of the folder brings it sooner.
+const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// The duty over the settings `files` of `build`.
 pub struct PassedKeys {
@@ -31,6 +32,10 @@ impl Duty for PassedKeys {
 
     fn every(&self, _: Timestamp) -> Duration {
         EVERY
+    }
+
+    fn follows(&self) -> Vec<PathBuf> {
+        vec![self.build.path().to_owned()]
     }
 
     /// A file that does not read keeps what was told of it, and holds up no other file's keys.

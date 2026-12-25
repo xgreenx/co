@@ -34,8 +34,9 @@ impl Leaves {
     fn of(name: &str) -> Leaves {
         match name {
             "alerts.toml" | "asks.toml" | "budget.toml" | "deploys.toml" | "issues.toml" | "outside.toml"
-            | "questions.toml" | "reader.toml" | "recall.toml" | "reviews.toml" | "scopes.toml" | "triggers.toml"
-            | "wake.toml" => Leaves::Any,
+            | "questions.toml" | "reader.toml" | "recall.toml" | "reviews.toml" | "scopes.toml" | "triggers.toml" => {
+                Leaves::Any
+            }
             super::ROUTING | "shell.toml" => Leaves::Switches,
             _ => Leaves::Nothing,
         }
@@ -60,6 +61,9 @@ pub enum NewerError {
     /// A time at which no version can have been made.
     #[error("{0:?} waits for a version of {1}, which is still to come")]
     ToCome(String, Timestamp),
+    /// A key that this version knows, which would be read as if it were not there.
+    #[error("{0:?} is known to this version, so the time of its line is wrong")]
+    Known(String),
 }
 
 /// A key and the version it waits for.
@@ -124,10 +128,26 @@ impl SettingsReader {
         let Some(Value::Table(newer)) = file.remove(NEWER) else {
             return as_it_is();
         };
-        let waiting = self.pass(name, &mut file, newer).map_err(|source| ConfigError::Newer {
+        let refused = |source| ConfigError::Newer {
             name: name.to_owned(),
             source,
-        })?;
+        };
+        let whole = file.clone();
+        let waiting = self.pass(name, &mut file, newer).map_err(refused)?;
+        for WaitingKey { key, .. } in &waiting.passed {
+            let reads = |change: fn(&mut Table, &str) -> bool| {
+                let mut with = whole.clone();
+                for other in waiting.passed.iter().filter(|other| other.key != *key) {
+                    at(&mut with, &other.key, take);
+                }
+                at(&mut with, key, change);
+                with.try_into::<T>().is_ok()
+            };
+            // A type that reads past any key says nothing of this one.
+            if reads(|_, _| true) && !reads(unname) {
+                return Err(refused(NewerError::Known(key.clone())));
+            }
+        }
         Ok((file.try_into().map_err(toml)?, waiting))
     }
 
@@ -150,7 +170,7 @@ impl SettingsReader {
                 return Err(NewerError::ToCome(key, since));
             }
             let mut without = file.clone();
-            if !take(&mut without, &key) {
+            if !at(&mut without, &key, take) {
                 return Err(NewerError::NoKey(key));
             }
             let old = self.built_from.is_some_and(|built| built < since);
@@ -167,21 +187,33 @@ impl SettingsReader {
     }
 }
 
-/// Takes the key at `path` out of `table`, in a list out of each entry; whether there was one.
-fn take(table: &mut Table, path: &str) -> bool {
+/// Has `change` change each table of `table` that `path` leads to, in a list each entry's, by the path's last name;
+/// whether one did.
+fn at(table: &mut Table, path: &str, change: fn(&mut Table, &str) -> bool) -> bool {
     let Some((first, rest)) = path.split_once('.') else {
-        return table.remove(path).is_some();
+        return change(table, path);
     };
     match table.get_mut(first) {
-        Some(Value::Table(inner)) => take(inner, rest),
+        Some(Value::Table(inner)) => at(inner, rest, change),
         Some(Value::Array(entries)) => entries
             .iter_mut()
             .filter_map(Value::as_table_mut)
-            .map(|entry| take(entry, rest))
+            .map(|entry| at(entry, rest, change))
             // Each entry, not only up to the first that has it.
             .filter(|found| *found)
             .count()
             .gt(&0),
         _ => false,
     }
+}
+
+/// Takes the key `name` out of `table`.
+fn take(table: &mut Table, name: &str) -> bool {
+    table.remove(name).is_some()
+}
+
+/// Gives the key `name` of `table` a name that no version knows.
+fn unname(table: &mut Table, name: &str) -> bool {
+    let value = table.remove(name);
+    value.is_some_and(|value| table.insert(format!("{name}?"), value).is_none())
 }
