@@ -161,6 +161,7 @@ impl Complete {
             at: SINCE.parse()?,
             entry: "P-1".to_owned(),
             words: "stop".to_owned(),
+            except: Default::default(),
         })
     }
 
