@@ -13,6 +13,7 @@ use co_core::{
     Command, CommandRunner as _, Done, Env, PrState, PullRequestRef, Refusal, Repo, Sha, ShortSha as _, System,
 };
 use co_github::{Commit, CommitError, GitHub, Landed, PullRequest};
+use co_store::order::Subtask;
 use co_store::store::Store;
 use co_web::Served;
 
@@ -36,7 +37,12 @@ const BRANCH: &str = "page-";
 
 /// `co page live`.
 #[derive(Debug, Args)]
-pub struct LiveArgs {}
+pub struct LiveArgs {
+    /// The row of a task that its request is for, such as T-0001/Menu: the request is linked to it, and the questions on it
+    /// are printed.
+    #[arg(long)]
+    row: Option<Subtask>,
+}
 
 impl LiveArgs {
     /// Goes on from where the page stands, in the company of `ctx`.
@@ -54,16 +60,76 @@ impl LiveArgs {
             github: &github,
             requests: &requests,
             page: &server,
+            row: self.row,
         };
         live.run(ctx.out)?;
         Ok(ExitCode::SUCCESS)
     }
 }
 
+/// A request for main that is to be opened.
+pub struct Offer<'a> {
+    /// The repository.
+    pub repo: &'a Repo,
+    /// Its branch, which is pushed.
+    pub branch: &'a str,
+    /// Its title.
+    pub title: &'a str,
+    /// Its text.
+    pub body: &'a str,
+}
+
+impl Offer<'_> {
+    /// The words of the gh call that opens it, its text on standard input: as a draft, for its author answers the
+    /// questions on it first.
+    pub fn call(&self) -> Vec<String> {
+        let Offer {
+            repo, branch, title, ..
+        } = self;
+        let args = ["pr", "create", "--draft", "--repo", repo.as_str(), "--base", "main"];
+        let named = ["--head", branch, "--title", title, "--body-file", "-"];
+        args.into_iter().chain(named).map(str::to_owned).collect()
+    }
+}
+
+/// An open request, as its author has it before them.
+pub struct Offered<'a> {
+    /// The request.
+    pub pr: &'a PullRequestRef,
+    /// Its branch.
+    pub branch: &'a str,
+    /// Its head.
+    pub head: &'a Sha,
+}
+
+impl Offered<'_> {
+    /// Links it to `row` and says on `out` what its author still answers; without a row, how to do both.
+    pub(crate) fn asks(
+        &self,
+        requests: &dyn Requests,
+        row: Option<&Subtask>,
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
+        let Offered { pr, branch, head } = self;
+        match row {
+            Some(row) => out.print(format_args!("{}", requests.link(self, row)?))?,
+            None => out.print(format_args!(
+                "`co pr link <task> {pr} --row <row> --head {head} --branch {branch}` prints the questions on it\n"
+            ))?,
+        }
+        out.print(format_args!(
+            "it is a draft: once each question is answered, `gh pr ready {pr}` opens it to its reviewers\n"
+        ))
+    }
+}
+
 /// Where the request that names the page's commit is opened and merged.
 pub trait Requests {
-    /// Opens the request of `branch` for main of `repo`.
-    fn open(&self, repo: &Repo, branch: &str, title: &str, body: &str) -> Result<PullRequestRef, Refusal>;
+    /// Opens `offer`.
+    fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal>;
+    /// Links `offered` to `row`, by which its author is known: what `co pr link` prints, the questions still open with it.
+    /// One that is linked already stays so.
+    fn link(&self, offered: &Offered<'_>, row: &Subtask) -> Result<String, Refusal>;
     /// Merges `pr` at `head`, refused while an approval is missing.
     fn merge(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), Refusal>;
 }
@@ -77,39 +143,47 @@ pub(crate) struct CompanyRequests<'a> {
 }
 
 impl Requests for CompanyRequests<'_> {
-    fn open(&self, repo: &Repo, branch: &str, title: &str, body: &str) -> Result<PullRequestRef, Refusal> {
-        let own = env::current_exe().map_err(|e| Refusal::new(format!("co's own program: {e}")))?;
-        let own = own.to_string_lossy();
-        let args = [
-            own.as_ref(),
-            "gh-app",
-            "gh",
-            "pr",
-            "create",
-            "--repo",
-            repo.as_str(),
-            "--base",
-            "main",
-            "--head",
-            branch,
-        ];
-        let argv = args.into_iter().chain(["--title", title, "--body-file", "-"]);
-        let create = Command::new(argv.map(str::to_owned), CALL).input(body);
+    fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal> {
+        let gh = [CompanyRequests::own()?, "gh-app".to_owned(), "gh".to_owned()];
+        let create = Command::new(gh.into_iter().chain(offer.call()), CALL).input(offer.body);
         let said = self.ran(create)?;
         let link = String::from_utf8_lossy(&said.stdout).trim().to_owned();
         link.parse()
             .map_err(|e| Refusal::new(format!("gh pr create answered {link:?}: {e}")))
     }
 
+    fn link(&self, offered: &Offered<'_>, row: &Subtask) -> Result<String, Refusal> {
+        let (pr, head) = (offered.pr.to_string(), offered.head.as_str());
+        let args = [
+            "pr",
+            "link",
+            row.task.as_str(),
+            &pr,
+            "--row",
+            &row.row,
+            "--head",
+            head,
+            "--branch",
+        ];
+        let args = args.into_iter().chain([offered.branch]).map(str::to_owned);
+        let done = self.ran(Command::new([CompanyRequests::own()?].into_iter().chain(args), CALL))?;
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+    }
+
     fn merge(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), Refusal> {
-        let own = env::current_exe().map_err(|e| Refusal::new(format!("co's own program: {e}")))?;
-        let own = own.to_string_lossy().into_owned();
         let args = ["pr", "merge", &pr.to_string(), "--at", head.as_str()].map(str::to_owned);
-        self.ran(Command::new([own].into_iter().chain(args), MERGE)).map(drop)
+        self.ran(Command::new([CompanyRequests::own()?].into_iter().chain(args), MERGE))
+            .map(drop)
     }
 }
 
 impl CompanyRequests<'_> {
+    /// This program.
+    fn own() -> Result<String, Refusal> {
+        let own = env::current_exe().map_err(|e| Refusal::new(format!("co's own program: {e}")))?;
+        Ok(own.to_string_lossy().into_owned())
+    }
+
     fn ran(&self, command: Command<'_>) -> Result<Done, Refusal> {
         let command = command.cwd(self.main).env(self.env.clone());
         Ok(System::default().run(&command).and_then(Done::checked)?)
@@ -128,6 +202,8 @@ pub struct Live<'a> {
     pub requests: &'a dyn Requests,
     /// The page's server.
     pub page: &'a dyn Page,
+    /// The row of a task that the request is for.
+    pub row: Option<Subtask>,
 }
 
 impl Live<'_> {
@@ -145,12 +221,35 @@ impl Live<'_> {
             if self.here().tip(&self.here().address()?, &branch)?.is_none() {
                 self.push(&head, &next)?;
             }
-            let link = self.requests.open(&ours, &branch, &next.title(), &next.body())?;
+            let offer = Offer {
+                repo: &ours,
+                branch: &branch,
+                title: &next.title(),
+                body: &next.body(),
+            };
+            let link = self.requests.open(&offer)?;
+            out.print(format_args!("{link} names {newest}\n"))?;
+            let tip = self.here().tip(&self.here().address()?, &branch)?;
+            let head = tip.ok_or_else(|| Refusal::new(format!("origin has no {branch}")))?;
+            let offered = Offered {
+                pr: &link,
+                branch: &branch,
+                head: &head,
+            };
+            offered.asks(self.requests, self.row.as_ref(), out)?;
             return out.print(format_args!(
-                "{link} names {newest}\nonce the approvals that `co pr state {link}` asks for are in, run `co page \
+                "once the approvals that `co pr state {link}` asks for are in, run `co page \
                  live` again: it merges the request and brings the page live\n"
             ));
         };
+        if let Some(row) = &self.row {
+            let offered = Offered {
+                pr: &request.reference,
+                branch: &request.head_branch,
+                head: &request.head_sha,
+            };
+            out.print(format_args!("{}", self.requests.link(&offered, row)?))?;
+        }
         self.requests.merge(&request.reference, &request.head_sha)?;
         out.print(format_args!("merged {}\n", request.reference))?;
         let (head, named) = self.fetched()?;

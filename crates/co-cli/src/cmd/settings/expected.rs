@@ -4,9 +4,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use co_core::{Changed, Command, CommandRunner as _, GateName, Group, Repo, Ruling, System, Work};
+use co_core::{Changed, GateName, Group, Repo, Ruling, Work};
 use co_roles::roles::Role;
 use serde::Deserialize;
 
@@ -16,8 +15,6 @@ use crate::cmd::hook::closed::Refused;
 
 /// The file, in `build/`.
 pub(crate) const FILE: &str = "expected.toml";
-/// How long the search for our names has for one text.
-const SEARCH: Duration = Duration::from_secs(20);
 
 /// The lines of each kind. A kind that is missing, empty or unknown is refused, so nobody empties the file unseen.
 #[derive(Debug, Deserialize)]
@@ -26,6 +23,10 @@ pub(crate) struct Expected {
     /// The tables of `build/` that a program of the company's own reads, each with that program's file.
     #[serde(default, rename = "read-by")]
     pub(crate) read_by: BTreeMap<String, String>,
+    /// The texts that tell a member which `co` command to run, each a markdown file or a folder of them, below the
+    /// checkout.
+    #[serde(default)]
+    pub(crate) texts: Vec<String>,
     text: Lines<TextLine>,
     trigger: Lines<TriggerLine>,
     closed: Lines<ClosedLine>,
@@ -656,17 +657,10 @@ impl Asked for NameLine {
     }
 
     fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
-        let search = checkout.build.path().join("names.sh").display().to_string();
         let mut unmet = Vec::new();
         for line in &self.texts.0 {
             let text = checkout.filled(line, "")?;
-            let search = Command::new([search.clone(), "text".to_owned()], SEARCH).input(text);
-            let done = System::default().run(&search).map_err(|e| e.to_string())?;
-            let held = match done.code {
-                Some(0) => false,
-                Some(1) => true,
-                _ => return Err(format!("the search did not run: {}", done.said())),
-            };
+            let held = !checkout.names.text(&text).is_empty();
             if held != self.held {
                 unmet.push(format!("{line:?} {}", if held { "is held back" } else { "goes out" }));
             }

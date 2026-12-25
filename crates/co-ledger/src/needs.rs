@@ -1,8 +1,9 @@
 //! What waits on the owner, as `co needs` prints it for the company board's "Needs you" pane: PRs a person can merge
 //! now, the company's at their merge turn and any other GitHub reports approved, each with what still blocks the
-//! button; issues with the blocking label; the owner's reminders; what the members named as a waste and nobody answered for a week; questions and blockers addressed to the owner; PRs that
-//! request the owner's review; our PRs that wait on our answer to a comment or have had no activity for a week, each
-//! with the task that owns it, or wait with the approvals in on their team lead's merge. GitHub is searched on
+//! button; issues with the blocking label; the owner's reminders; what cost the members time and stands open for a week;
+//! questions and blockers addressed to the owner; PRs that request the owner's review; our PRs that wait on our answer to
+//! a comment or have had no activity for a week, each with the task that owns it, or wait with the approvals in on their
+//! team lead's merge. GitHub is searched on
 //! the board's accounts.
 
 mod company;

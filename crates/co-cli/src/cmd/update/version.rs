@@ -10,16 +10,17 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use clap::Args;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::{
-    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, Refusal, Replace as _, Sha, ShortSha as _,
-    System, SystemClock,
+    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, PullRequestRef, Refusal, Replace as _, Sha,
+    ShortSha as _, System, SystemClock,
 };
 use co_github::Commit;
 use co_messages::queue::QueueCheck;
+use co_store::order::Subtask;
 use co_store::store::Store;
 use co_sys::FileLock;
 use jiff::{SignedDuration, Timestamp};
@@ -29,9 +30,10 @@ use serde::{Deserialize, Serialize};
 use super::beside::ACTS;
 use super::faults::Faults;
 use super::fetch::{Release, Version};
-use super::live::{CompanyRequests, Requests};
+use super::live::{CompanyRequests, Offer, Offered, Requests};
 use super::main_git::MainGit;
 use super::pin::{FOLDER, PIN, Pin};
+use super::trial::{Trial, Tries};
 use super::{BUILDS, BUILT, CURRENT, CompanyDaemon, MIN_FREE, SETTINGS, Tree, Update};
 use crate::cmd::msg::Print as _;
 use crate::{Checked, Command as CliCommand, Context};
@@ -60,6 +62,10 @@ pub struct VersionArgs {
     /// the look goes on.
     #[arg(long, value_name = "WHY")]
     pub seen: Option<String>,
+    /// The row of a task that its request is for, such as T-0001/Menu: the request is linked to it, and the questions on it
+    /// are printed. Named again with an open request, it prints those that are still open.
+    #[arg(long)]
+    pub row: Option<Subtask>,
 }
 
 /// Where a version goes.
@@ -189,6 +195,8 @@ pub struct Way<'a> {
     pub update: Update<'a>,
     /// Where the request is opened and merged.
     pub requests: &'a dyn Requests,
+    /// Who tries its program.
+    pub trial: &'a dyn Tries,
     /// The members' work folder, which holds the log.
     pub work: &'a Path,
 }
@@ -209,7 +217,9 @@ impl CliCommand for VersionArgs {
         };
         let github = ctx.company.github()?;
         let env = ctx.company.env();
-        let work = ctx.company.home()?.work();
+        let home = ctx.company.home()?.clone();
+        let work = home.work();
+        let trial = Trial(home);
         let way = Way {
             update: Update {
                 checkout: main.clone(),
@@ -221,6 +231,7 @@ impl CliCommand for VersionArgs {
                 min_free: MIN_FREE,
             },
             requests: &CompanyRequests { main: &main, env },
+            trial: &trial,
             work: &work,
         };
         way.go(&self, ctx.out)?;
@@ -259,7 +270,7 @@ impl Way<'_> {
                 if args.seen.is_some() {
                     return Err(format!("--seen is for the faults of {named}, which main names")).at(Stage::Checks);
                 }
-                return self.requested(&next, to, out);
+                return self.requested(&next, args, out);
             }
         }
         if let Some(why) = &args.seen {
@@ -273,7 +284,8 @@ impl Way<'_> {
     }
 
     /// Opens the request of `next`, or merges the open one and installs what it names.
-    fn requested(&self, next: &Next, to: &To, out: &mut dyn Write) -> Result<(), Refusal> {
+    fn requested(&self, next: &Next, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
+        let to = &args.to;
         let main = self.main();
         let ours = main.repository()?;
         if let Some(request) = self.update.github.open_pr(&ours, &next.branch).at(Stage::Request)? {
@@ -288,17 +300,32 @@ impl Way<'_> {
                 );
                 return Err(why).at(Stage::Merge);
             }
+            if let Some(row) = &args.row {
+                let offered = Offered {
+                    pr: &open.reference,
+                    branch: &next.branch,
+                    head: &open.head_sha,
+                };
+                let asked = self.requests.link(&offered, row).at(Stage::Request)?;
+                out.print(format_args!("{asked}"))?;
+            }
             self.requests.merge(&open.reference, &open.head_sha).at(Stage::Merge)?;
             out.print(format_args!("merged {request}\n"))?;
             let head = main.fetched().at(Stage::Install)?;
             return self.install(&head, &next.commit, to, out);
         }
         next.commit.prove(self.update.github).at(Stage::Checks)?;
-        let link = self.offered(next, out)?;
+        let (link, head) = self.offered(next, out)?;
+        out.print(format_args!("{link} names {}\n", next.commit))?;
+        let offered = Offered {
+            pr: &link,
+            branch: &next.branch,
+            head: &head,
+        };
+        offered.asks(self.requests, args.row.as_ref(), out).at(Stage::Request)?;
         out.print(format_args!(
-            "{link} names {}\nonce the approvals that `co pr state {link}` asks for are in, run `co version {to}` again: \
-             it merges the request and installs the version\n",
-            next.commit
+            "once the approvals that `co pr state {link}` asks for are in, run `co version {to}` again: \
+             it merges the request and installs the version\n"
         ))
     }
 
@@ -374,7 +401,7 @@ impl Way<'_> {
     }
 
     /// Makes the pin of `next` on `head` in a checkout of its own, tries it there and opens its request.
-    fn offered(&self, next: &Next, out: &mut dyn Write) -> Result<String, Refusal> {
+    fn offered(&self, next: &Next, out: &mut dyn Write) -> Result<(PullRequestRef, Sha), Refusal> {
         let own = self.own(&next.commit);
         let main = self.main();
         let checkout = own.join("checkout");
@@ -468,12 +495,19 @@ impl Way<'_> {
             );
         }
         let trials = Trials::of(&Build::at(checkout.join(BUILT))).at(Stage::Trial)?;
-        commands.extend(trials.trial.iter().cloned());
-        for command in &commands {
-            self.ran(command, &checkout, &[(PROGRAM, program.as_os_str().to_owned())])
-                .at(Stage::Trial)?;
-            out.print(format_args!("passed: {}\n", command.join(" ")))?;
-        }
+        self.passes(&commands, &program, &checkout, out)?;
+        // The version before has served; a fault of the one that serves must not wait for a trial of it.
+        let took = match next.made {
+            Made::Release(_) => {
+                let began = Instant::now();
+                self.trial.run(&program).at(Stage::Trial)?;
+                let took = began.elapsed();
+                out.print(format_args!("served a store of its own in {} s\n", took.as_secs()))?;
+                Some(took)
+            }
+            Made::Merge(_) => None,
+        };
+        self.passes(&trials.trial, &program, &checkout, out)?;
         let record = Tried {
             head: tried.clone(),
             back: matches!(next.made, Made::Merge(_)),
@@ -484,11 +518,30 @@ impl Way<'_> {
         let to = format!("+{tried}:refs/heads/{}", next.branch);
         main.git(&["push", "--quiet", &main.address()?, &to])
             .at(Stage::Request)?;
-        let body = next.body(&trials);
-        let link = self
-            .requests
-            .open(&main.repository()?, &next.branch, &next.title(), &body);
-        Ok(link.at(Stage::Request)?.to_string())
+        let body = next.body(&trials, took);
+        let offer = Offer {
+            repo: &main.repository()?,
+            branch: &next.branch,
+            title: &next.title(),
+            body: &body,
+        };
+        Ok((self.requests.open(&offer).at(Stage::Request)?, tried))
+    }
+
+    /// Runs `commands` in `checkout`, each told of the `program` under trial.
+    fn passes(
+        &self,
+        commands: &[Vec<String>],
+        program: &Path,
+        checkout: &Path,
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
+        for command in commands {
+            self.ran(command, checkout, &[(PROGRAM, program.as_os_str().to_owned())])
+                .at(Stage::Trial)?;
+            out.print(format_args!("passed: {}\n", command.join(" ")))?;
+        }
+        Ok(())
     }
 
     /// Takes away the checkout of a trial.
@@ -534,7 +587,8 @@ impl Way<'_> {
             // Nothing tells that a fault stays away: the time has to pass.
             let left = (began + log.after).duration_since(Timestamp::now());
             if left.is_positive() {
-                out.print(format_args!("serves; its log is read in {left:#}\n"))?;
+                let shown = SignedDuration::from_secs(left.as_secs());
+                out.print(format_args!("serves; its log is read in {shown:#}\n"))?;
                 SystemClock.sleep(left.unsigned_abs());
             }
             let mut named: Named = self.kept(version, FAULTS).at(Stage::Look)?.unwrap_or_default();
@@ -678,7 +732,8 @@ impl Next {
         }
     }
 
-    fn body(&self, trials: &Trials) -> String {
+    /// The text of its request; `took` is how long the program's own trial ran.
+    fn body(&self, trials: &Trials, took: Option<Duration>) -> String {
         let (why, changes) = match &self.made {
             Made::Release(version) => (
                 format!("The company's `co` moves to version {version}."),
@@ -689,6 +744,10 @@ impl Next {
                 format!("All else that {merge} changed is undone with it."),
             ),
         };
+        let served = took.map_or_else(String::new, |took| {
+            let took = took.as_secs();
+            format!("- The program served a manager and two members on a store of its own, in {took} s.\n")
+        });
         let passed: String = trials
             .trial
             .iter()
@@ -697,7 +756,7 @@ impl Next {
         format!(
             "{why}\n\n**Changes**\n- `{PIN}` names {}/commit/{} in place of `{}`. {changes}\n\n\
              **Verified**\n- The commit is on `main` of its repository, and its checks passed there.\n- The program reads \
-             the settings of this request.\n{passed}\n**Not verified**\n- The program on the live store: `co version` \
+             the settings of this request.\n{served}{passed}\n**Not verified**\n- The program on the live store: `co version` \
              looks at it once it serves.\n",
             self.commit.url(),
             self.commit.rev,

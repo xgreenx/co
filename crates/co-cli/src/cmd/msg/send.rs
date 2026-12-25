@@ -56,6 +56,11 @@ impl fmt::Display for BodyFile {
 }
 
 impl BodyFile {
+    /// What its text says as a `T`.
+    pub(crate) fn parsed<T: FromStr<Err: fmt::Display>>(&self) -> Result<T, Refusal> {
+        self.read()?.parse().map_err(Refusal::of)
+    }
+
     /// The text it holds.
     pub fn read(&self) -> Result<String, Refusal> {
         let read = match self {
