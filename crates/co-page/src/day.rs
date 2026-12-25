@@ -383,6 +383,7 @@ impl Reader {
             | Body::Left(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
+            | Body::PlanSplit(_)
             | Body::NewsNamed(_)
             | Body::FeatureSaid(_) => return None,
         })

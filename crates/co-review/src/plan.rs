@@ -8,9 +8,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use co_core::company::{OWNER, OWNER_NAME_WORD, OWNER_WORD};
-use co_core::{
-    CompanyRoles, DecisionId, MANAGER, PassedOver, Refusal, Repo, RoleNames, StaffLimits, TEAM_LEAD, TaskId, Work,
-};
+use co_core::{CompanyRoles, MANAGER, PassedOver, Refusal, Repo, RoleNames, StaffLimits, TEAM_LEAD, TaskId, Work};
 use co_store::called::called;
 use co_store::roster::{Member, Roster, Session};
 use co_store::spec::COLUMNS;
@@ -21,6 +19,7 @@ use jiff::civil::Date;
 use similar::{ChangeTag, TextDiff};
 
 use crate::company::{Company, CompanyError};
+use crate::split::SplitAnswer;
 use crate::take::{Taker, Takes};
 
 /// The rows a `plan.md` write added or changed that name one member of its task.
@@ -34,16 +33,13 @@ pub struct Changed {
     pub new: bool,
 }
 
-/// A row that reads `free (<role>)`: the decisions the owner took lately
-/// that it cites, and the members `co take` gives it, or why it gives it to nobody.
+/// A row that reads `free (<role>)`: the members `co take` gives it, or why it gives it to nobody.
 #[derive(Clone, Debug)]
 pub struct Freed {
     /// The row.
     pub row: Row,
     /// The role it is free for.
     pub free_for: String,
-    /// The decisions of the recent ones that the row cites.
-    pub asks: Vec<DecisionId>,
     /// The members a take gives it, or why a take refuses it to anyone.
     pub takers: Result<Vec<Member>, Refusal>,
     /// The members of its role whose limits keep them from it.
@@ -81,15 +77,9 @@ impl Changed {
 }
 
 impl Freed {
-    /// The free `row` of `task` with the members of `roster` that `co take` gives it, `asked` the decisions the owner
-    /// took lately; none for a row that is not free.
-    pub fn of(
-        row: Row,
-        task: &Task,
-        roster: &Roster,
-        asked: &BTreeSet<DecisionId>,
-        limits: &StaffLimits,
-    ) -> Option<Freed> {
+    /// The free `row` of `task` with the members of `roster` that `co take` gives it; none for a row that is not
+    /// free.
+    pub fn of(row: Row, task: &Task, roster: &Roster, limits: &StaffLimits) -> Option<Freed> {
         let free_for = row.free_for()?.to_owned();
         let takers = match task.row_refusal(&row, CompanyRoles::position_of(&free_for)) {
             Some(refusal) => Err(refusal),
@@ -108,7 +98,6 @@ impl Freed {
             .filter_map(|member| limits.over(&member.name, Work::Row(&works)))
             .collect();
         Some(Freed {
-            asks: asked.iter().copied().filter(|id| row.cites(*id)).collect(),
             row,
             free_for,
             takers,
@@ -219,6 +208,8 @@ pub struct Rewrite<'a> {
     pub base: Option<&'a str>,
     /// The features whose sentences a `spec.md` words anew and that ask for the same as before.
     pub same: &'a [String],
+    /// Why the plan's rows are split as they are.
+    pub split: SplitAnswer<'a>,
 }
 
 impl Rewrite<'_> {
@@ -417,6 +408,8 @@ pub struct Planned {
     pub before: String,
     /// The text written.
     pub after: String,
+    /// The rows whose split the plan's next write has to answer for; none where nothing is owed.
+    pub owes: Vec<String>,
 }
 
 impl Planned {
@@ -593,24 +586,6 @@ impl Planned {
             }
         }
         said
-    }
-
-    /// What each row the write opened needs from the open rows it waits for ([`Plan::waiting_since`]), one question a
-    /// row.
-    pub fn waits(&self) -> Vec<String> {
-        if self.file != HandFile::Plan {
-            return Vec::new();
-        }
-        let waiting = Plan::from(self.after.as_str()).waiting_since(&Plan::from(self.before.as_str()));
-        let asked = waiting.iter().map(|(row, first)| {
-            format!(
-                "`{}` waits for `{}`. What does it need from it: a type, a trait, an endpoint? Make that a small first \
-                 row with the simplest working body, and start both now. If it must wait, write why.",
-                row.id(),
-                first.iter().map(String::as_str).collect::<Vec<_>>().join("`, `")
-            )
-        });
-        asked.collect()
     }
 
     /// The lines the write added or changed, trimmed.

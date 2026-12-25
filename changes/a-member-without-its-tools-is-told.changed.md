@@ -1,0 +1,1 @@
+- **A member whose session lacks the tools every member is given is told to the leads once.** The servers of `wake.toml` say which tools: the daemon reads each member's transcript every ten minutes, and tells of one that still lacks them a pass later.
