@@ -69,7 +69,7 @@ impl Desk {
     fn with(program: Option<Program>) -> Outcome<Desk> {
         // Under `/tmp`, so the daemon's socket path in it fits a socket address.
         let root = short_home();
-        for folder in ["home", "tasks/notes", "bin"] {
+        for folder in ["home/.claude/projects", "tasks/notes", "bin"] {
             fs::create_dir_all(root.path().join(folder))?;
         }
         root.path()
@@ -90,9 +90,14 @@ impl Desk {
     fn form(text: &str, touches: Vec<Touch>, program: Option<Program>) -> Outcome<Checked> {
         let form = Form {
             text: text.parse()?,
-            needed: Needed::Topic(Topic {
-                topic: "run".to_owned(),
-                question: "How long does run wait?".to_owned(),
+            needed: Needed::Event(Event {
+                on: On::Call,
+                has: vec![AnyOf::try_from(vec!["co run".to_owned()])?],
+                lacks: Vec::new(),
+                command: Vec::new(),
+                seen: Shown::Unshown {
+                    why: "nobody saw it".to_owned(),
+                },
             }),
             program,
             without: Without::Unshown {
@@ -167,18 +172,13 @@ impl Desk {
             .output()?)
     }
 
-    /// The note's state, why it moved there, and the topic it is found by.
-    fn note(&self) -> Outcome<(State, Option<String>, Option<Topic>)> {
+    /// The note's state, and why it moved there.
+    fn note(&self) -> Outcome<(State, Option<String>)> {
         let notes = Notes::of(&Store::folder(self.folder("tasks")))?;
         let standing = notes.note("N-0001".parse()?)?;
-        let topic = match standing.needed() {
-            Needed::Topic(topic) => Some(topic.clone()),
-            Needed::Event(_) => None,
-        };
         Ok((
             standing.state,
             standing.moved.as_ref().map(|moved| moved.because.clone()),
-            topic,
         ))
     }
 }
@@ -206,7 +206,7 @@ fn a_note_that_passes_goes_live_and_one_that_does_not_ends_with_the_reason() -> 
     let rest = r#""program":"","say":"src/run.rs waits 60 s.","changes":[]"#;
     let done = desk.read(&stream(Found::Outdated, rest))?;
     assert_eq!(done.status.code(), Some(0), "{done:?}");
-    let (state, because, _) = desk.note()?;
+    let (state, because) = desk.note()?;
     assert_eq!(state, State::Ended(End::Moved(Ending::Refused)));
     assert_eq!(because.as_deref(), Some("src/run.rs waits 60 s."));
     Ok(())
@@ -274,32 +274,18 @@ fn a_half_right_note_goes_live_with_the_reader_s_text_and_its_writer_sees_both()
     Ok(())
 }
 
-/// Break: keep the reader's topic only for an event it turns down, and the question finds nothing.
+/// Break: drop the reader's topic, and the question finds nothing.
 #[test]
-fn a_note_whose_event_stands_is_found_by_its_reader_s_question_too() -> Outcome {
+fn a_live_note_is_found_by_its_reader_s_question_too() -> Outcome {
     let desk = Desk::open()?;
-    let event = Event {
-        on: On::Call,
-        has: vec![AnyOf::try_from(vec!["co run".to_owned()])?],
-        lacks: Vec::new(),
-        command: Vec::new(),
-        seen: Shown::Unshown {
-            why: "nobody saw it".to_owned(),
-        },
-    };
-    let form = Form {
-        needed: Needed::Event(event.clone()),
-        ..Form::from(Desk::form("It waits 30 s.", Vec::new(), None)?)
-    };
-    desk.wait(form.checked(&approvals()?)?)?;
-    fs::create_dir_all(desk.folder("home/.claude/projects"))?;
+    desk.wait(Desk::form("It waits 30 s.", Vec::new(), None)?)?;
 
     let done = desk.read(&stream(Found::Sound, r#""program":"","say":"","changes":[]"#))?;
     assert_eq!(done.status.code(), Some(0), "{done:?}");
     let notes = Notes::of(&Store::folder(desk.folder("tasks")))?;
     let found = notes.answering("Why does it hang?");
-    let needed: Vec<&Needed> = found.iter().map(|standing| standing.needed()).collect();
-    assert_eq!(needed, [&Needed::Event(event)], "its event stands");
+    assert_eq!(found.len(), 1);
+    assert!(found[0].event().is_some(), "its event stands");
     Ok(())
 }
 
@@ -327,16 +313,34 @@ fn a_live_note_a_program_could_replace_gets_its_plan_row() -> Outcome {
     Ok(())
 }
 
+/// Breaks: let a note live whose event is turned down; or pay a reader for one that names no event.
 #[test]
-fn a_note_whose_question_is_turned_down_goes_live_under_the_reader_s() -> Outcome {
+fn a_note_goes_live_only_with_an_event_that_stands() -> Outcome {
     let desk = Desk::open()?;
     let rest = r#""program":"","say":"","changes":[]"#;
     let done = desk.read(&stream(Found::Misplaced, rest))?;
-
     assert_eq!(done.status.code(), Some(0), "{done:?}");
-    let (state, _, topic) = desk.note()?;
-    assert_eq!(state, State::Live);
-    assert_eq!(topic.map(|t| t.question).as_deref(), Some("Why does run hang?"));
+    let (state, because) = desk.note()?;
+    assert_eq!(state, State::Ended(End::Moved(Ending::Refused)));
+    assert_eq!(
+        because.as_deref(),
+        Some("Its event does not bring it when it is needed: w")
+    );
+
+    let desk = Desk::open()?;
+    let bare = Form {
+        needed: Needed::Topic(Topic {
+            topic: "run".to_owned(),
+            question: "How long does run wait?".to_owned(),
+        }),
+        ..Form::from(Desk::form("run waits 30 s.", Vec::new(), None)?)
+    };
+    desk.wait(bare.checked(&approvals()?)?)?;
+    let done = desk.read(&stream(Found::Sound, rest))?;
+    assert_eq!(done.status.code(), Some(1), "{done:?}");
+    assert!(String::from_utf8(done.stderr)?.contains("co note moment N-0001"));
+    assert_eq!(desk.note()?.0, State::Waiting);
+    assert!(!desk.folder("home/asked").exists());
     Ok(())
 }
 

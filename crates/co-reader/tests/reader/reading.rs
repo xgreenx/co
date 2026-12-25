@@ -7,8 +7,7 @@ use std::path::PathBuf;
 
 use co_core::company::OWNER;
 use co_core::{Build, Command, CommandRunner, Config, Done, Env, RunError, System};
-use co_ledger::notes::Topic;
-use co_reader::{Asked, Judged, Mended, Opened, ReadError, Reader, ReaderToml, Screen, Turned, Unproved, Verdict};
+use co_reader::{Asked, Judged, Mended, Opened, ReadError, Reader, ReaderToml, Screen, Unproved, Verdict};
 use serde::Serialize;
 
 use crate::caught::Caught;
@@ -17,18 +16,10 @@ use crate::caught::Caught;
 #[derive(Serialize)]
 struct Note {
     text: &'static str,
-    #[serde(skip)]
-    event: bool,
 }
 
-const NOTE: Note = Note {
-    text: "run waits 30 s",
-    event: true,
-};
-const LIVE: Verdict = Verdict::Live {
-    turned: None,
-    mended: None,
-};
+const NOTE: Note = Note { text: "run waits 30 s" };
+const LIVE: Verdict = Verdict::Live { mended: None };
 
 /// A `claude` that prints `stream`, keeping the command lines it was given.
 struct Claude {
@@ -114,7 +105,6 @@ fn run(stream: String, note: &Note, replaces: Vec<&Note>) -> (Result<Judged, Rea
     let asked = Asked {
         note,
         text: note.text,
-        event: note.event,
         have: Vec::new(),
         replaces,
         opened: vec![Opened {
@@ -151,14 +141,10 @@ fn a_notes_at_sign_is_escaped() -> io::Result<()> {
         env: claude.env(),
         folder: PathBuf::from("/"),
     };
-    let note = Note {
-        text: "ask @ada first",
-        event: false,
-    };
+    let note = Note { text: "ask @ada first" };
     let asked = Asked {
         note: &note,
         text: note.text,
-        event: note.event,
         have: Vec::new(),
         replaces: Vec::new(),
         opened: Vec::new(),
@@ -216,8 +202,9 @@ fn one_no_turns_the_note_away_with_its_reason() {
     assert_eq!(judged.expect("a verdict").verdict, refused);
 }
 
+/// Break: let a no on the event alone pass, and the note goes live with no moment.
 #[test]
-fn an_event_that_mostly_fires_for_nobody_is_turned_down_and_the_note_goes_live() {
+fn a_note_whose_event_mostly_fires_for_nobody_is_turned_away() {
     let at = |useful: &[bool], moment: bool| {
         let places: Vec<String> = useful
             .iter()
@@ -232,21 +219,15 @@ fn an_event_that_mostly_fires_for_nobody_is_turned_down_and_the_note_goes_live()
         );
         read(&said).0.expect("a verdict").verdict
     };
-    let live = |why: Option<&str>| {
-        let turned = why.map(|why| Turned {
-            topic: Topic {
-                topic: "t".to_owned(),
-                question: "q".to_owned(),
-            },
-            why: why.to_owned(),
-        });
-        Verdict::Live { turned, mended: None }
+    let down = |why: &str| Verdict::Refused {
+        why: format!("Its event does not bring it when it is needed: {why}"),
+        text: None,
     };
 
-    assert_eq!(at(&[true, false], true), live(None));
-    let down = live(Some("w It helps at 1 of 3 places. Better: add refused"));
-    assert_eq!(at(&[true, false, false], true), down);
-    assert_eq!(at(&[], false), live(Some("w Better: add refused")));
+    assert_eq!(at(&[true, false], true), LIVE);
+    let noise = down("w It helps at 1 of 3 places. Better: add refused");
+    assert_eq!(at(&[true, false, false], true), noise);
+    assert_eq!(at(&[], false), down("w Better: add refused"));
 }
 
 #[test]
@@ -257,18 +238,12 @@ fn an_answer_no_look_up_bears_out_is_no_verdict() {
         checks
     };
     let unread = answer(&ALL[..5], "", "");
-    let mut noisy = ALL;
-    noisy[5].1 = false;
     let silent = answer(&[("worth", false, "")], " ", "");
     let cases = [
         (answer(&bare(3, ""), "", ""), Unproved::Bare("today")),
         (answer(&bare(4, "2"), "", ""), Unproved::Bare("decisions")),
         (answer(&bare(3, "9"), "", ""), Unproved::Bare("today")),
         (unread, Unproved::Missing("moment")),
-        (
-            answer(&noisy, "", "").replace(r#""q""#, r#"" ""#),
-            Unproved::Missing("topic"),
-        ),
         (silent, Unproved::Silent),
     ];
     for (said, why) in cases {
@@ -291,10 +266,7 @@ fn an_answer_of_a_session_without_the_look_ups_is_no_verdict() {
 
 #[test]
 fn a_note_that_replaces_another_goes_live_only_on_a_yes_about_that_one() {
-    let old = Note {
-        text: "run waits 10 s",
-        ..NOTE
-    };
+    let old = Note { text: "run waits 10 s" };
     let read = |replaces: &[(&str, bool, &str)]| {
         let checks = [&ALL[..], replaces].concat();
         run(
@@ -320,24 +292,19 @@ fn a_note_that_replaces_another_goes_live_only_on_a_yes_about_that_one() {
 
 #[test]
 fn a_note_that_says_what_we_have_goes_live_only_at_its_event() {
-    let read = |event: bool, moment: bool, new: bool| {
+    let read = |moment: bool| {
         let mut checks = ALL;
-        checks[0].1 = new;
+        checks[0].1 = false;
         checks[5].1 = moment;
-        let said = answer(&checks, "The prompt says it.", "");
-        let asked = Note { event, ..NOTE };
-        run(stream(&said), &asked, Vec::new()).0.expect("a verdict").verdict
-    };
-    let refused = |why: &str| Verdict::Refused {
-        why: why.to_owned(),
-        text: None,
+        read(&answer(&checks, "", "")).0.expect("a verdict").verdict
     };
 
-    assert_eq!(read(false, true, false), refused("The prompt says it."));
-    let turned = refused("We have it already, and its event does not bring it when it is needed: w");
-    assert_eq!(read(true, false, false), turned);
-    assert_eq!(read(true, true, false), LIVE, "its event brings it");
-    assert_eq!(read(false, true, true), LIVE, "it says more");
+    let turned = Verdict::Refused {
+        why: "We have it already, and its event does not bring it when it is needed: w".to_owned(),
+        text: None,
+    };
+    assert_eq!(read(false), turned);
+    assert_eq!(read(true), LIVE, "its event brings it");
 }
 
 #[test]
@@ -353,7 +320,6 @@ fn a_half_right_note_goes_live_with_each_changed_part_shown() {
     let shown = to("30 s", "60 s", "fn run");
 
     let live = |text: &str| Verdict::Live {
-        turned: None,
         mended: Some(Mended {
             text: text.to_owned(),
             why: "It waits 60 s.".to_owned(),
