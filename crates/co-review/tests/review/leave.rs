@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use co_core::{Body, Left, PrLinked, PushRef, QuestionId, System, TaskId};
+use co_core::{Body, Left, PrLinked, PrRow, PushRef, QuestionId, System, TaskId};
 use co_fixtures::pr;
 use co_fixtures::store::git;
 use co_fixtures::tasks::pull;
@@ -161,6 +161,33 @@ fn a_question_taken_back_frees_the_row() -> Outcome {
     desk.questions
         .1
         .replace(vec![("Q-0012".parse::<QuestionId>()?, Answer::TakenBack)]);
+    let (_, row) = desk.co("dev-10").take(desk.id(), "A")?;
+    assert_eq!(row.owner, "dev-10 (took; was free (developer))");
+    Ok(())
+}
+
+/// A row let go with its request open is ready once its question is answered: the next member goes on in that request.
+/// Break: count the open request of a row let go and not taken since, and the row is in review with nobody on it.
+#[test]
+fn a_row_let_go_with_an_open_request_is_taken_once_answered() -> Outcome {
+    let desk = desk()?;
+    let url = pull(pr!(21));
+    let link = PrLinked {
+        url: url.clone(),
+        author: String::new(),
+    };
+    desk.write_to(&desk.task, "dev-9", link)?;
+    desk.write_to(&desk.task, "dev-9", PrRow { url, row: "A".into() })?;
+    desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
+    desk.questions
+        .0
+        .replace(Some(vec![question("Q-0012", Stands::Ended(LATER.parse()?))?]));
+    let words = Answer::Words("the new one".to_owned());
+    desk.questions.1.replace(vec![("Q-0012".parse::<QuestionId>()?, words)]);
+    let roster = Roster::of(desk.store())?;
+    let co = desk.co("dev-10");
+    let free = co.free_rows(co.standing(&roster)?, &BTreeSet::new())?.to_string();
+    assert!(free.contains(&format!("`co take {} A`", desk.task)), "{free}");
     let (_, row) = desk.co("dev-10").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-10 (took; was free (developer))");
     Ok(())

@@ -17,7 +17,7 @@ use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
     Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
-    Routing, Sha, ShortSha, Subject, System, TEAM_LEAD, TaskId, Verdict,
+    Routing, Sha, ShortSha, Subject, System, TEAM_LEAD, TaskId, Verdict, WATCHER,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::needs::Question;
@@ -26,6 +26,7 @@ use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Send
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{IdError, MergeLine};
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
+use co_messages::msg::taken::TakenRoute;
 use co_messages::question;
 use co_messages::question::Whom;
 use co_messages::queue::{
@@ -1518,17 +1519,19 @@ impl crate::Company<'_> {
     }
 }
 
-/// The asks of a PR's author for a review of it, which the reviewer's verdict there answers.
+/// The asks for a review of a PR which the reviewer's verdict there answers: its author's and the watcher's.
 struct Asked<'a> {
     task: &'a Task,
     pr: &'a PullRequestRef,
 }
 
 impl Asked<'_> {
-    /// Whether `ask` is one: about this PR, from the member that linked it.
-    fn holds(&self, ask: &ReviewAsk) -> bool {
+    /// Whether `ask`, one of `reviewer`'s, is one: about this PR, from the member that linked it, or from the watcher
+    /// to another member. What the watcher asks of the author is no review.
+    fn holds(&self, ask: &ReviewAsk, reviewer: &str) -> bool {
         let author = self.task.prs.get(self.pr);
-        ask.pr == *self.pr && author.is_some_and(|author| author == self.task.member_id(&ask.sender))
+        let wrote = |member: &str| author.is_some_and(|author| author == self.task.member_id(member));
+        ask.pr == *self.pr && (wrote(&ask.sender) || ask.sender == WATCHER && !wrote(reviewer))
     }
 }
 
@@ -1587,8 +1590,8 @@ impl Post<'_, '_> {
         })
     }
 
-    /// Answers each open ask `asked` holds with `verdict`, in a notice to its sender, and prints which it settled. An
-    /// approve of what `reviewer` had asked to change also asks for a note.
+    /// Answers each open ask `asked` holds with `verdict`, in a notice to its sender, and prints which it settled: the
+    /// watcher reads none, so its ask is marked taken. An approve of what `reviewer` had asked to change also asks for a note.
     fn answer(&mut self, asked: &Asked<'_>, reviewer: &str, verdict: &Verdict) -> Result<(), Refusal> {
         let mut text = format!("{}: {}", asked.task.id, Recorded(verdict));
         if asked.task.corrected(asked.pr, reviewer, &verdict.role) {
@@ -1604,18 +1607,22 @@ impl Post<'_, '_> {
             else {
                 continue;
             };
-            if !asked.holds(&review) {
+            if !asked.holds(&review, reviewer) {
                 continue;
             }
-            let answer = Resolve::Re {
-                item: id,
-                to: review.sender,
-                text: text.trim_end().to_owned(),
-                notice: true,
-                ask: false,
-                files: Vec::new(),
-            };
-            ask::<ResolveRoute>(self.place.daemon()?, &answer, ANSWER)?;
+            if review.sender == WATCHER {
+                ask::<TakenRoute>(self.place.daemon()?, &id, ANSWER)?;
+            } else {
+                let answer = Resolve::Re {
+                    item: id,
+                    to: review.sender,
+                    text: text.trim_end().to_owned(),
+                    notice: true,
+                    ask: false,
+                    files: Vec::new(),
+                };
+                ask::<ResolveRoute>(self.place.daemon()?, &answer, ANSWER)?;
+            }
             self.out.print(format_args!(
                 "settled: ask {id} from {from}; if it asks more than this review, answer that too\n",
             ))?;

@@ -415,7 +415,7 @@ fn the_store_stamps_its_events_by_the_company_s_clock() {
 }
 
 /// The settings folder at `from`, copied to `to`.
-fn copy(from: &Path, to: &Path) {
+pub(crate) fn copy(from: &Path, to: &Path) {
     fs::create_dir_all(to).expect("a folder");
     for entry in fs::read_dir(from).expect("the settings") {
         let entry = entry.expect("a setting");

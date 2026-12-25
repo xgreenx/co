@@ -7,6 +7,7 @@ mod git;
 mod journal;
 mod live;
 mod logs;
+mod plans;
 mod query;
 mod settle;
 mod snapshot;
@@ -44,6 +45,7 @@ use files::Blob;
 use files::OnDisk;
 use git::Git;
 use logs::Number;
+use plans::Plans;
 
 /// The folder of the message log, outside every task.
 pub const MESSAGES: &str = "messages";
@@ -303,6 +305,8 @@ pub struct ReadStore {
     writing: Mutex<HashMap<ThreadId, Option<File>>>,
     /// Every task, as the last ask for all of them found it.
     index: Mutex<Arc<Index>>,
+    /// Every plan, as the last ask for one found it.
+    plans: Mutex<Arc<Plans>>,
 }
 
 impl fmt::Debug for ReadStore {
@@ -330,6 +334,7 @@ impl ReadStore {
             clock: Arc::new(SystemClock),
             writing: Mutex::default(),
             index: Mutex::default(),
+            plans: Mutex::default(),
         }
     }
 

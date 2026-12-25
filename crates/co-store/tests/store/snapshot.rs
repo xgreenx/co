@@ -6,8 +6,9 @@ use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
-use co_core::{Build, Config, Routing};
+use co_core::{Build, Command, CommandRunner, Config, Done, Routing, RunError, System, Whole as _};
 use co_fixtures::Suite;
 use co_fixtures::store::{Clones, git};
 use co_store::roster::Session;
@@ -24,6 +25,19 @@ struct Branch {
     routing: Routing,
     manager: Session,
     _clones: Clones,
+}
+
+/// git, with the commits each search of the history covers written down.
+struct Searches(Arc<Mutex<Vec<String>>>);
+
+impl CommandRunner for Searches {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let args = command.argv();
+        if let Some(at) = args.iter().position(|arg| arg.starts_with("--grep=")) {
+            self.0.lock().whole().push(args[at + 1].clone());
+        }
+        System::default().run(command)
+    }
 }
 
 impl Branch {
@@ -155,6 +169,55 @@ fn the_plan_is_as_co_plan_last_committed_it() -> Outcome {
         "a snapshot is the commit it resolved"
     );
     assert_eq!(branch.store.snapshot()?.planned(&task)?, "| row | dev-10 |\n");
+    Ok(())
+}
+
+/// However many tasks there are, one search of the history finds every plan; the next snapshot's search covers only the
+/// commits since. Break: `Plans::at` starts from nothing each time.
+#[test]
+fn the_plans_of_all_tasks_take_one_search() -> Outcome {
+    let branch = Branch::open()?;
+    let tasks = [
+        branch.create("first")?,
+        branch.create("second")?,
+        branch.create("third")?,
+    ];
+    for task in &tasks {
+        branch.plan(task, "| row | free |\n", "plan.md")?;
+    }
+    let searched = Arc::new(Mutex::new(Vec::new()));
+    let store = Store::branch(&branch.root, Writers::Any, Searches(Arc::clone(&searched)));
+    let old = git(&branch.root, &["rev-parse", "HEAD"]).trim().to_owned();
+    for snapshot in [store.snapshot()?, store.snapshot()?] {
+        for task in &tasks {
+            assert_eq!(snapshot.planned(task)?, "| row | free |\n");
+        }
+    }
+    assert_eq!(*searched.lock().whole(), [old.as_str()]);
+    branch.plan(&tasks[1], "| row | dev-10 |\n", "plan.md")?;
+    let new = git(&branch.root, &["rev-parse", "HEAD"]).trim().to_owned();
+    let snapshot = store.snapshot()?;
+    let plans = tasks
+        .iter()
+        .map(|task| snapshot.planned(task))
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(plans, ["| row | free |\n", "| row | dev-10 |\n", "| row | free |\n"]);
+    assert_eq!(*searched.lock().whole(), [old.clone(), format!("{old}..{new}")]);
+    Ok(())
+}
+
+/// A branch set back to an older commit keeps no plan of the commits it lost. Break: `Plans::at` goes on from the last
+/// commit without asking whether this one follows it.
+#[test]
+fn a_branch_set_back_has_the_plans_of_its_own_history() -> Outcome {
+    let branch = Branch::open()?;
+    let task = branch.create("planned")?;
+    branch.plan(&task, "| row | free |\n", "plan.md")?;
+    let old = git(&branch.root, &["rev-parse", "HEAD"]).trim().to_owned();
+    branch.plan(&task, "| row | dev-10 |\n", "plan.md")?;
+    assert_eq!(branch.store.snapshot()?.planned(&task)?, "| row | dev-10 |\n");
+    git(&branch.root, &["reset", "-q", "--hard", &old]);
+    assert_eq!(branch.store.snapshot()?.planned(&task)?, "| row | free |\n");
     Ok(())
 }
 

@@ -12,7 +12,7 @@ use percent_encoding::percent_decode_str;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use super::{Plan, Row};
+use super::{Plan, Row, RowState};
 use crate::raised::{self, Answer, TaskQuestions};
 use crate::store::StoreError;
 use crate::task::Task;
@@ -428,6 +428,8 @@ pub struct Waits {
     outside: Outside,
     /// What each row of an open task waits for since its member let it go, by the task and the row's id.
     left: BTreeMap<String, BTreeMap<String, Vec<Need>>>,
+    /// The open requests linked to each row of an open task, by the task and the row's id.
+    linked: BTreeMap<String, BTreeMap<String, Vec<PullRequestRef>>>,
 }
 
 impl Waits {
@@ -461,13 +463,29 @@ impl Waits {
             .iter()
             .filter(|task| task.open())
             .map(|task| (task.id.clone(), Waits::left(task)));
+        let linked = tasks
+            .iter()
+            .filter(|task| task.open())
+            .map(|task| (task.id.clone(), Waits::linked(task)));
         Ok(Waits {
             open,
             closed,
             ended,
             outside,
             left: left.collect(),
+            linked: linked.collect(),
         })
+    }
+
+    /// The open requests linked to each row of `task`.
+    fn linked(task: &Task) -> BTreeMap<String, Vec<PullRequestRef>> {
+        let mut linked: BTreeMap<String, Vec<PullRequestRef>> = BTreeMap::new();
+        for (pr, _) in task.unsettled_links() {
+            if let Some(row) = task.pr_rows.get(pr) {
+                linked.entry(row.clone()).or_default().push(pr.clone());
+            }
+        }
+        linked
     }
 
     /// What each row of `task` waits for since its last let-go.
@@ -501,6 +519,12 @@ impl Waits {
     /// Why nobody can start `row` of the open task `task` now; none for a row to start.
     pub fn wait(&self, task: &str, row: &Row) -> Option<Wait> {
         row.held(self.needed(task, row))
+    }
+
+    /// How `row` of the open task `task` stands now.
+    pub fn state<'a>(&'a self, task: &str, row: &'a Row) -> RowState<'a> {
+        let linked = self.linked.get(task).and_then(|rows| rows.get(row.id()));
+        RowState::of(row, self.wait(task, row), linked.into_iter().flatten().collect())
     }
 
     /// What `row` of the open task `task` names to wait for, and how each stands.
