@@ -557,13 +557,7 @@ impl Company<'_, Store> {
         before: impl Fn(&MergeRequest, MergeMethod),
     ) -> Result<Merged, Refusal> {
         let request = mergeable.request;
-        let files = match by.files.map_or(Ok(Files::Pass(None)), |files| files.lets(request))? {
-            Files::Pass(told) => told,
-            Files::Faulty(why) => {
-                self.yes_over(request, &request.pr, &why)?;
-                Some(why)
-            }
-        };
+        let (files, over) = self.files_pass(by, request)?;
         let pinned = mergeable.pinned.clone();
         let merged = mergeable.merge(by, |method, yes| {
             // It may take seconds, in which a stop can come.
@@ -574,7 +568,24 @@ impl Company<'_, Store> {
             }
             Ok(yes)
         })?;
-        Ok(Merged { files, ..merged })
+        let yes = merged.yes.or(over);
+        Ok(Merged { files, yes, ..merged })
+    }
+
+    /// What the check of the files `request`'s merge makes tells, and the owner's yes its faults merge by; refused where
+    /// they are faulty and no yes holds.
+    pub(crate) fn files_pass<G, A>(
+        &self,
+        by: &Merging<'_, G, A>,
+        request: &MergeRequest,
+    ) -> Result<(Option<String>, Option<Yes>), Refusal> {
+        match by.files.map_or(Ok(Files::Pass(None)), |files| files.lets(request))? {
+            Files::Pass(told) => Ok((told, None)),
+            Files::Faulty(why) => {
+                let yes = self.yes_over(request, &request.pr, &why)?;
+                Ok((Some(why), Some(yes)))
+            }
+        }
     }
 
     /// Writes into the thread of `request`'s PR in `task_id`, as this session, the facts its pinned line moves on.

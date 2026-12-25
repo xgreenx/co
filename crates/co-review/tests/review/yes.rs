@@ -410,19 +410,22 @@ fn a_joint_request_merges_by_a_yes_that_holds_for_the_part_of_the_owners() -> Ou
 /// A check of a merge's files that finds them faulty.
 struct Faulty;
 
+/// What a merge tells of its files, and the decision it merged by.
+type FilesMerged = (Option<String>, Option<DecisionId>);
+
 impl HeadFiles for Faulty {
     fn lets(&self, _: &MergeRequest) -> Result<Files, Refusal> {
         Ok(Files::Faulty("a brief names a stale command.".to_owned()))
     }
 }
 
-/// Faulty files stop a merge but for the owner's recorded yes, and the merge then tells them. Break: ask no yes over
-/// them.
+/// Faulty files stop a merge but for the owner's recorded yes, and the merge then tells them and the yes. Breaks: ask
+/// no yes over them; or drop the yes they merged by.
 #[test]
 fn faulty_files_merge_by_the_owners_recorded_yes_alone() -> Outcome {
     let desk = Desk::open()?.approved(URL)?;
     let github = github();
-    let tried = |decision| -> Outcome<Result<Option<String>, String>> {
+    let tried = |decision| -> Outcome<Result<FilesMerged, String>> {
         let mut co = desk.co("manager");
         let by = Merging {
             files: Some(&Faulty),
@@ -430,12 +433,16 @@ fn faulty_files_merge_by_the_owners_recorded_yes_alone() -> Outcome {
         };
         let requests = [request(decision)?];
         let attempt = co.merge(by, &requests, |_, _| ()).next().ok_or("the attempt")?;
-        Ok(attempt.merged.map(|merged| merged.files).map_err(|why| why.to_string()))
+        let merged = attempt
+            .merged
+            .map(|merged| (merged.files, merged.yes.map(|yes| yes.decision)));
+        Ok(merged.map_err(|why| why.to_string()))
     };
     let refused = tried(None)?.unwrap_err();
     assert!(refused.starts_with("a brief names a stale command."), "{refused}");
     assert!(refused.contains("--decision P-…"), "{refused}");
     let yes = desk.say_yes()?;
-    assert_eq!(tried(Some(yes))?, Ok(Some("a brief names a stale command.".to_owned())));
+    let told = Some("a brief names a stale command.".to_owned());
+    assert_eq!(tried(Some(yes))?, Ok((told, Some(yes))));
     Ok(())
 }
