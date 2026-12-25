@@ -72,6 +72,29 @@ impl Stopped {
         Some(format!("{}{again}", self.hold))
     }
 
+    /// The stop itself.
+    pub(crate) fn hold(&self) -> &Hold {
+        &self.hold
+    }
+
+    /// Whether it holds `row` of `task`.
+    pub(crate) fn holds_row(&self, task: &str, row: &str) -> bool {
+        self.hold.holds(task, row)
+    }
+
+    /// Whether it holds a pull request of `task` linked for `rows` ([`Hold::holds_request`]).
+    pub(crate) fn holds_request(&self, task: &str, rows: &[String]) -> bool {
+        self.hold.holds_request(task, rows)
+    }
+
+    /// The member's open row, where it owns one alone, as its task and its id.
+    pub(crate) fn only_row(&self) -> Option<(&str, &str)> {
+        match self.owned.as_slice() {
+            [(task, row)] => Some((task, row)),
+            _ => None,
+        }
+    }
+
     /// Who takes a waiting run out at its turn, and why; none where it goes on.
     pub(crate) fn out(&self, what: &What, at: At) -> Option<Out> {
         let why = self.why(what.task.as_ref(), what.row.as_deref(), &what.command)?;

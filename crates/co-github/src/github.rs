@@ -110,6 +110,8 @@ pub trait GitHub: Sync {
     fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText>;
     /// The repo's default branch on GitHub.
     fn repo_default_branch(&self, repo: &Repo) -> Result<String>;
+    /// The open PR whose head is `branch` of `repo` itself; none where no such PR is open.
+    fn open_pr(&self, repo: &Repo, branch: &str) -> Result<Option<PullRequestRef>>;
     /// Every workflow run Actions made for a commit, each at its latest attempt.
     fn head_runs(&self, repo: &Repo, sha: &Sha) -> Result<Vec<ActionsRun>>;
     /// Whether a run waits for a person's approval, who approved or rejected it, and how it ended.
