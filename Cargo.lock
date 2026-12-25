@@ -933,6 +933,7 @@ dependencies = [
  "hex",
  "hmac",
  "httparse",
+ "indexmap",
  "jiff",
  "kqueue",
  "libc",

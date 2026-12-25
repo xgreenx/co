@@ -12,8 +12,9 @@ use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
 use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::task::{Take, Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row};
+use indexmap::IndexMap;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -62,7 +63,9 @@ pub enum LastMergeError {
 
 /// The merged requests of one task's rows that have no open one, by row, each with when its merge was recorded.
 struct Merged {
-    task: Task,
+    task: String,
+    /// The takes that wrote its owner cells, by row.
+    takes: IndexMap<String, Take>,
     rows: BTreeMap<String, Vec<(PullRequestRef, At)>>,
 }
 
@@ -87,7 +90,8 @@ impl Merged {
         }
         rows.retain(|row, _| !open.contains(row));
         (!rows.is_empty()).then(|| Merged {
-            task: task.clone(),
+            task: task.id.clone(),
+            takes: task.row_takes.clone(),
             rows,
         })
     }
@@ -104,13 +108,13 @@ impl Merged {
     /// The ask about `row`; none while nobody has it, a person holds it, or none of `merged` came since it was taken.
     fn ask(&self, row: &Row, merged: &[(PullRequestRef, At)]) -> Option<Ask> {
         let member = row.taker().filter(|_| row.on_hold().is_none())?;
-        let taken = self.task.take_of(row)?.at;
+        let taken = row.taken_in(&self.takes)?.at;
         let merged = merged.iter().filter(|(_, at)| *at >= taken);
         let merged: BTreeSet<PullRequestRef> = merged.map(|(pr, _)| pr.clone()).collect();
         if merged.is_empty() {
             return None;
         }
-        let (task, id) = (&self.task.id, row.id());
+        let (task, id) = (&self.task, row.id());
         let links: String = merged.iter().map(|pr| format!("- {pr}\n")).collect();
         Some(Ask {
             member: member.to_owned(),
@@ -145,7 +149,7 @@ impl Duty for LastMerge {
         let directory = self.staff.reach()?.directory;
         let mut wanted = BTreeMap::new();
         for merged in merged {
-            let id = merged.task.id.clone();
+            let id = merged.task.clone();
             let asks = match self.plan(&id) {
                 Ok(plan) => merged.asks(&plan),
                 Err(error) => {
