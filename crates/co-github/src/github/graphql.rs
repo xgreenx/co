@@ -23,6 +23,7 @@ mod merged_below;
 mod newest;
 mod release;
 mod settled;
+mod squash;
 mod state;
 
 pub(crate) use activity::{ActivityRaw, CommentRaw, GitActor, Post};
@@ -39,6 +40,7 @@ pub(crate) use merged_below::MergedBelowRaw;
 pub(crate) use newest::{NEWEST, NewestRaw};
 pub(crate) use release::{RELEASE, ReleaseAt};
 pub(crate) use settled::SettledRaw;
+pub(crate) use squash::{SQUASH, SquashAt};
 pub(crate) use state::StateRaw;
 
 /// A fragment on `PullRequest`, its text, and how many PRs one query asks it for: GitHub caps a query's cost.
