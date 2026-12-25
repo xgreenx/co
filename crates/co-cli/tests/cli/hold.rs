@@ -25,6 +25,7 @@ use co_messages::envelope::{HeldRoute, MessageId, Recipient, SentTo, Told};
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute};
 use co_messages::word::{NotSaid, Said, ShowRoute, Word};
+use co_review::holds::Untold;
 use co_staff::card::Card;
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, Directory, FOLDER, Roster};
@@ -190,6 +191,8 @@ impl Case {
             kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
+            allowance: 5,
+            questions: Box::new(Untold),
             work: PathBuf::new(),
         }
         .read()
