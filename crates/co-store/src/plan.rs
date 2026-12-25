@@ -192,13 +192,19 @@ impl Row {
     /// goes before or the one row it cannot run beside.
     fn beside_names(&self, other: &Row) -> bool {
         let cell = PARENS.replace_all(&self.beside, "");
-        whole(&NOT_FIRST.replace_all(&cell, ""), other.id(), name_char).is_some()
+        other.named_in(&NOT_FIRST.replace_all(&cell, ""))
     }
 
     /// Whether it says that it comes after `other`, another row of its plan.
     fn comes_after(&self, other: &Row) -> bool {
-        let named = |clause: &After| whole(&clause.names, other.id(), name_char).is_some();
-        self.id() != other.id() && self.after.iter().any(named)
+        self.id() != other.id() && self.after.iter().any(|clause| other.named_in(&clause.names))
+    }
+
+    /// Whether `prose` names it. An id in small letters alone is the first word of a label without a name, such as
+    /// `the`, and says nothing there.
+    fn named_in(&self, prose: &str) -> bool {
+        let plain = self.id().chars().all(char::is_lowercase);
+        !plain && whole(prose, self.id(), name_char).is_some()
     }
 
     /// Whether it waits for `other`, a row of its plan: it says so, or names that row beside it and is not named back,
