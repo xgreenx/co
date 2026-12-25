@@ -164,14 +164,14 @@ fn a_row_of_another_task_comes_first_where_a_clause_says_so() {
     let page = Page::open();
     page.log("T-0004", 0, "local_manager", created());
     let theirs = [
-        "Ink | dev-1 | done",
-        "Pen | dev-1 | open",
-        "Prices | dev-1 | open",
-        "Quill | dev-1 | open",
-        "Nib | dev-1 | open",
-        "Brush | dev-1 (took; was free (developer)) | open after Nib",
+        "Ink | dev-1 | any | done",
+        "Pen | dev-1 | any | open",
+        "Prices | dev-1 | any | open",
+        "Quill | dev-1 | any | open",
+        "Nib | dev-1 | any | open",
+        "Brush | dev-1 (took; was free (developer)) | after Nib | open",
     ];
-    page.write("T-0004", "plan.md", &plan(&theirs));
+    page.write("T-0004", "plan.md", &ordered(&theirs));
     let rows = [
         "Nib | dev-1 | any | done",
         "Shelf | dev-1 | after T-0004 Brush | open",
