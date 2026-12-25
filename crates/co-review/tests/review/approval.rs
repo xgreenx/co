@@ -571,7 +571,7 @@ fn no_check_failed_or_runs_where_he_approves() -> Outcome {
     for (says, change) in [("lint", failed), ("still running", runs)] {
         let mut shop = Shop::open()?;
         shop.github.ci.values_mut().for_each(change);
-        let why = shop.refused(&shop.desk()?)?;
+        let why = shop.refused(&shop.desk()?.later())?;
         assert!(why.contains(says), "{why}");
     }
     Ok(())
