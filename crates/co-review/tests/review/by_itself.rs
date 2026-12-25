@@ -5,7 +5,8 @@ use std::sync::atomic::Ordering;
 
 use co_core::company::OWNER_LOGIN;
 use co_core::{
-    Conclusion, Decision, MergesWithoutOwner, PrRow, PrState, PrTagged, PullRequestRef, Refusal, Verdict, Whole as _,
+    At, Conclusion, Decision, MergesWithoutOwner, PrRow, PrState, PrTagged, PullRequestRef, Refusal, Verdict,
+    Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, TRUNK, app};
 use co_fixtures::pr;
@@ -18,7 +19,7 @@ use co_messages::msg::self_merge::Standing;
 use co_review::by_itself::{Found, Leaves, MergeLines};
 use co_store::roster::Change;
 
-use crate::fixture::{Desk, Outcome, RUN, Told};
+use crate::fixture::{Desk, LATER, Outcome, RUN, Told};
 use crate::merge::github;
 
 /// When the head was made, and a moment on each side of it.
@@ -202,6 +203,24 @@ impl Complete {
 
 /// A change to a complete request.
 type Edit = fn(&mut Complete) -> Outcome;
+
+/// Breaks: leave the moment out, or tell the first verdict's.
+#[test]
+fn a_complete_request_tells_when_its_last_verdict_was_given() -> Outcome {
+    let mut request = Complete::open()?;
+    let judged =
+        |request: &Complete| -> Outcome<Option<At>> { Ok(request.found()?.merge.ok_or("it is not complete")?.judged) };
+    let later: At = LATER.parse()?;
+    assert!(judged(&request)?.is_some_and(|at| at < later));
+    request.desk = request.desk.later();
+    let again = Verdict {
+        sha: Some(commit_id(HEAD)),
+        ..verdict_of("team-lead", Decision::Approve)
+    };
+    request.desk.write_as("team-lead", again)?;
+    assert_eq!(judged(&request)?, Some(later));
+    Ok(())
+}
 
 /// Without a line each reason that is not of the line is told too, and nothing merges. Break: leave out any one reason,
 /// and its request merges by itself; or end `Company::tried` at the missing line.

@@ -55,7 +55,7 @@ pub struct Park {
     pub item: MessageId,
     /// What returns it: a message's id whose answer it waits for, a pull request's link, a moment such as
     /// 2026-12-17T18:00:00+00:00, a day (2026-12-31), a row with its task (`T-0001 Menu`), a question (`Q-0001`, or
-    /// `Q-0001 yes` for that answer) or a release (`release:owner/name@tag`).
+    /// `Q-0001 yes` for that answer), a release (`release:owner/name@tag`) or a run of the queue (`run 128`).
     #[arg(long)]
     pub until: Until,
     /// Why it waits. The one who asked hears it.
