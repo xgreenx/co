@@ -228,8 +228,6 @@ pub struct Finished {
 /// A member let go of a row it had taken, with how far it came, for the member who goes on with it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Left {
-    /// The member's session.
-    pub member: String,
     /// The member's session name.
     pub name: String,
     /// The row's id.

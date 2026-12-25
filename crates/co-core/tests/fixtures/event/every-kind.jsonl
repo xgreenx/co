@@ -50,5 +50,5 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"chatted","session":"local_s","message":{"chat":"slack","conversation":"T0EXAMPLE/C0TEAM","time":"1766000002.000100"},"thread":{"chat":"slack","conversation":"T0EXAMPLE/C0TEAM","time":"1766000001.000100"},"from":{"chat":"slack","person":"T0EXAMPLE/U0ADA"}}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"finished","session":"local_s","row":"A","results":["https://github.com/acme/site/pull/7"]}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"finished","session":"local_s","row":"B","results":[],"dropped":"no use for it"}
-{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"left","session":"local_s","member":"local_s","name":"dev-1","row":"A","waits":["Q-0012"],"branch":{"repo":"o/r","branch":"reader"},"done":"the reader, on branch reader","left":"the writer","tried":"one file a day","known":"the store locks","changes":"yes: one file; no: a file a task"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"left","session":"local_s","name":"dev-1","row":"A","waits":["Q-0012"],"branch":{"repo":"o/r","branch":"reader"},"done":"the reader, on branch reader","left":"the writer","tried":"one file a day","known":"the store locks","changes":"yes: one file; no: a file a task"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"piece-named","session":"local_s","member":"local_m","row":"A"}

@@ -172,7 +172,6 @@ impl Company<'_> {
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let name = self.name_in(&task)?;
-            let member = task.member_of(&self.session).unwrap_or(&self.session.id).to_owned();
             let last = LastPlanned::of(store, task_id.as_str())?;
             let file = TaskFile::Plan;
             let restore = |text: &str| {
@@ -192,7 +191,6 @@ impl Company<'_> {
             let row = Company::one_row(task_id, &Plan::from(after.as_str()), &words)?;
             let Leaving { summary, branch, waits } = leaving;
             let left = Left {
-                member,
                 name,
                 row: row.id().to_owned(),
                 waits,

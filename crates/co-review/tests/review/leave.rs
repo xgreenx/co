@@ -54,7 +54,6 @@ fn a_row_let_go_reads_free_again_and_keeps_its_summary() -> Outcome {
             .contains("| A. the gate | free (developer) | open |")
     );
     let left = Left {
-        member: "local_dev-9".to_owned(),
         name: "dev-9".to_owned(),
         row: "A".to_owned(),
         waits: vec!["Q-0012".to_owned()],
