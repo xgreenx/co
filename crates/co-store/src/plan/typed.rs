@@ -54,7 +54,7 @@ pub enum Untyped {
     },
     /// A take added, changed or taken away.
     Took,
-    /// A name in its `after` cell that is no row of any plan, nor a request, release, day or question.
+    /// A name in its `after` cell that is no row of any plan, nor a request, release, run, day or question.
     Unnamed(String),
     /// The owner in its `after` cell, with no question.
     Unasked,
@@ -117,7 +117,7 @@ impl fmt::Display for Untyped {
             Untyped::Unnamed(name) => write!(
                 f,
                 "`after` names `{name}`, which no plan has: a row of this plan by its first word, `T-0001 Row` of \
-                 another, a request's or a release's link, a day or a question, `Q-0001`."
+                 another, a request's or a release's link, a run, `run 128`, a day or a question, `Q-0001`."
             ),
             Untyped::Unasked => write!(
                 f,

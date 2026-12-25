@@ -1,6 +1,7 @@
 //! A task: its log of events, its turns and who moves next.
 
 mod ahead;
+mod clock;
 mod file;
 mod judge;
 mod judged;
@@ -31,11 +32,12 @@ use thiserror::Error;
 use crate::roster::{Roster, Session};
 
 pub use ahead::Ahead;
+pub use clock::{Clock, Ended};
 pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
-pub use judge::{Approvals, Judge, KeptFiles, MergedAlready, NoReviews, Pin, Proven, Said};
+pub use judge::{Approvals, FilesAt, Judge, KeptFiles, MergedAlready, NoReviews, Pin, Proven, Said};
 pub(crate) use judged::Judged;
-pub use missing::{MissingError, OwnChecks};
+pub use missing::{ChangedPaths, MissingError, OwnChecks};
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};
 pub use read::{Listing, LoadError, Tasks};
 pub use turn::{Cast, Entry, Round, Seat, Seated, SinceSize, Turn, Turns, Who};
@@ -295,6 +297,8 @@ pub struct Task {
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
     /// Each release its plan names that GitHub showed as published.
     pub published: BTreeSet<ReleaseRef>,
+    /// Each run of the machine's queue its plan names that is over, by its number.
+    pub runs_over: BTreeSet<u64>,
     /// Each linked PR's importances its team lead tagged it with, in order: their review groups join its paths'.
     pub tags: IndexMap<PullRequestRef, Vec<String>>,
     /// Each tagged PR's review groups by importance, as routing.toml gave them at the tag: the turn adds those of the
@@ -511,6 +515,9 @@ impl Task {
             }
             Body::Published(published) => {
                 self.published.insert(published.release.clone());
+            }
+            Body::RunOver(over) => {
+                self.runs_over.insert(over.run);
             }
             Body::PrTagged(tagged) => {
                 let tags = self.tags.entry(tagged.url.clone()).or_default();

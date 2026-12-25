@@ -23,6 +23,7 @@ pub mod reminders;
 mod signature;
 mod terms;
 mod text;
+pub mod times;
 
 pub use consents::{Consent, ConsentError};
 pub use day::{Day, DayError};

@@ -8,8 +8,17 @@ export GIT_ALLOW_PROTOCOL
 unset GIT_TRACE_REDACT
 
 # reads <git's words>: whether they are a read, of options that start no program and write no file in any command here.
+# Before the command stand only the folder it runs in, as a `cd` before it would say, and the word that leaves replaced
+# objects out.
 # Any other letters written together, such as `-nO`, may hold one that does.
 reads() {
+  while :; do
+    case "${1-}" in
+    -C) [ $# -gt 2 ] && shift 2 || return 1 ;;
+    --no-replace-objects) shift ;;
+    *) break ;;
+    esac
+  done
   case "${1-}" in
   blame | cat-file | diff | for-each-ref | grep | log | ls-files | ls-tree | merge-base | rev-list | rev-parse | show | status) ;;
   *) return 1 ;;
@@ -44,6 +53,12 @@ for folder in $PATH; do
   mark=
   if [ "${folder##*/}" = shims ] && [ -f "$folder/git" ]; then { read -r mark; read -r mark; } <"$folder/git"; fi
   case "$mark" in "# co shim"*) continue ;; esac
+  # The system's git on macOS is a stub, which looks up the one of the developer tools at each start.
+  if [ "$folder" = /usr/bin ]; then
+    tools=/var/db/xcode_select_link
+    [ -L "$tools" ] || tools=/Applications/Xcode.app/Contents/Developer
+    [ -f "$tools/usr/bin/git" ] && folder=$tools/usr/bin
+  fi
   if [ -f "$folder/git" ] && [ -x "$folder/git" ]; then exec "$folder/git" "$@"; fi
 done
 echo "co: no git on PATH besides its shim" >&2

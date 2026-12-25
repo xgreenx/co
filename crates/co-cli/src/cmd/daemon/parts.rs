@@ -5,7 +5,7 @@ use co_command::ghapp::AppConfig;
 use co_core::{Build, ConfigError};
 use co_docker::DockerRules;
 use co_github::MainRow;
-use co_reader::ReaderToml;
+use co_reader::{DayToml, ReaderToml};
 use co_watch::alertwatch::AlertSource;
 use co_watch::checks::Check;
 use co_watch::deploys::DeployRow;
@@ -34,6 +34,8 @@ pub struct Parts {
     pub mains: Vec<MainRow>,
     /// The issues `issues.toml` has somebody told of, and the model that sums one up.
     pub issues: Option<(Vec<IssueWatch>, ReaderToml)>,
+    /// The model that reads what the company said in a day, and how, where `reader.toml` has the days read.
+    pub days: Option<(String, DayToml)>,
     /// Where `alerts.toml` has the site's alerts read.
     pub alerts: Option<AlertSource>,
     /// The workflows whose runs `runs.toml` has watched.
@@ -72,6 +74,7 @@ impl Parts {
         Parts {
             mains: starts.part("no main branch is watched", MainRow::all(build)),
             issues: starts.part("no watched issue is told", issues()),
+            days: starts.part("no day is read", ReaderToml::days(build)),
             alerts: starts.part("the site alerts and the daily line do not run", AlertSource::of(build)),
             runs: starts.part("the run watch does not run", Watched::all(build)),
             checks: starts.part("the company's own checks do not run", Check::all(build)),
@@ -84,6 +87,20 @@ impl Parts {
             app: None,
             reviews: None,
             starts,
+        }
+    }
+
+    /// Those of a rehearsal in `build`: what a company watches with nothing but `gh` and its own files. The rest reads a
+    /// cluster or Docker, starts a model, or tells the outside.
+    pub fn rehearsed(build: &Build) -> Parts {
+        let Parts {
+            runs, budget, starts, ..
+        } = Parts::of(build);
+        Parts {
+            runs,
+            budget,
+            starts,
+            ..Parts::default()
         }
     }
 

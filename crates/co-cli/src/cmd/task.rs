@@ -20,7 +20,7 @@ use co_review::split::{Splits as _, UNREAD};
 use co_store::Plan;
 use co_store::board::{BoardRoute, Form};
 use co_store::origin::Origin;
-use co_store::page::Page;
+use co_store::page::{Page, RowStages};
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
 use co_store::raised::TellsQuestions as _;
@@ -31,6 +31,7 @@ use co_usage::stamp::UtcDay as _;
 use co_watch::kernel::Kernel;
 use co_watch::stillneeded::{Asking, Kept, Stops};
 use co_watch::watcher::{Input, Next, Watch};
+use jiff::Timestamp;
 
 use crate::cmd::order::{MoveArgs, OrderArgs};
 use crate::cmd::slack::handed::HandedFile;
@@ -227,7 +228,19 @@ impl ShowArgs {
             .map_err(|e| refused(&e))
             .and_then(|id| company.of(&[id]));
         let questions = questions.inspect_err(|error| tracing::warn!(%error, "co task show: the questions"));
-        let page = Page::of(store, &task, github, questions.as_ref().ok()).map_err(|e| refused(&e))?;
+        let stages = company.stages(Some(&self.id));
+        let stages = stages.inspect_err(|error| tracing::warn!(%error, "co task show: how far its rows are"));
+        let stages = stages.ok().map(|stages| RowStages {
+            sum: stages.counted(&self.id).to_string(),
+            old: stages.old(Timestamp::now()),
+            untold: stages.failed.clone(),
+            rows: stages
+                .rows
+                .iter()
+                .map(|(key, row)| (key.row.clone(), row.to_string()))
+                .collect(),
+        });
+        let page = Page::of(store, &task, github, questions.as_ref().ok(), stages.as_ref()).map_err(|e| refused(&e))?;
         let projects = Projects::of(company.build()).map_err(|e| refused(&e))?;
         let decided = store.whole_task(&task, &projects).map_err(|e| refused(&e))?;
         let split = match task.last_split() {
