@@ -917,7 +917,7 @@ fn a_kept_ledger_is_read_again_only_once_its_log_changed() -> Outcome {
     assert!(Arc::ptr_eq(&one, &kept.read()?.ledger));
 
     let second = disk.add(row("2026-11-26", "chat:2", "s", "w"))?;
-    assert_eq!(kept.read()?.ledger.newest(), [&second, &first]);
+    assert_eq!(kept.read()?.ledger.newest(), [&first, &second]);
     Ok(())
 }
 
