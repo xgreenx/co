@@ -95,7 +95,7 @@ fn a_hold_that_names_nothing_to_see_end_is_told_to_its_writer_once() -> Outcome 
     let hold = |state: &str| said(&row("two", "open"), &row("two", state));
 
     let nothing = "B is held for nothing that `co` can see end, so nobody hears when it may go on: name the request, \
-                   release, day or question, as in `held (until 2026-12-24)`";
+                   release, run, day or question, as in `held (until 2026-12-24)`";
     assert_eq!(hold("held (the trials end first)"), [nothing]);
     let owner = hold(&format!("held ({OWNER_WORD} looks at the page)"));
     let asks = format!("ask it with `co ask {}`", desk.task);

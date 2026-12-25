@@ -747,16 +747,19 @@ mod landed {
         assert!(!pair.kept());
     }
 
-    /// The PR's patch then holds the other's lines too. Break: `Carry::landed` true whatever the PR's lines.
+    /// The PR's patch then holds the other's lines too, which only a verdict given on the base read. Break:
+    /// `Carry::landed` true whatever the PR's lines.
     #[test]
-    fn a_head_without_what_landed_keeps_nothing() {
-        let mut pair = pair("a_head_without_what_landed_keeps_nothing");
+    fn a_head_without_what_landed_keeps_the_verdict_that_read_the_other_s_lines_alone() {
+        let mut pair = pair("a_head_without_what_landed_keeps_the_verdict_that_read_the_other_s_lines_alone");
         pair.case.main_moves("main moved");
         assert!(pair.case.merges(TRUNK));
         let b = pair.case.path().head();
         pair.lands(|_| {});
         pair.head(&b);
-        assert!(!pair.case.kept(&b, &verdict(&pair.a, Some(&pair.read_on))));
+        let below = pair.case.git(&["rev-parse", "below"]);
+        assert!(!pair.case.kept(&b, &verdict(&pair.a, Some(&below))));
+        assert!(pair.case.kept(&b, &verdict(&pair.a, Some(&pair.read_on))));
     }
 
     /// Break: take the first PR that fits.
@@ -878,6 +881,119 @@ mod placed {
         case.based(&b, &tip);
         assert_eq!(case.carried(&b), Vec::<String>::new());
         assert!(!case.kept(&b, &verdict(&a, Some(&trunk))));
+    }
+}
+
+/// The PR is approved at A, main changes the same file, and the author solves the conflict in a merge.
+mod solved {
+    use super::*;
+
+    const OWN: &str = "assert ok";
+
+    /// `lines` with `added` before line `at`, from 1.
+    fn with(mut lines: Vec<String>, at: usize, added: &[&str]) -> Vec<String> {
+        lines.splice(at - 1..at - 1, added.iter().map(|line| (*line).to_owned()));
+        lines
+    }
+
+    /// Whether an approve of `approved` counts once main holds `main` and the merge is solved as `solved`.
+    fn kept(name: &str, [approved, main, solved]: [Vec<String>; 3]) -> bool {
+        let mut case = Case::new(name);
+        case.write(GATE_PY, &approved);
+        let a = case.path().commit_all("the PR's change");
+        case.on(TRUNK);
+        case.write(GATE_PY, &main);
+        let tip = case.path().commit_all("main's change");
+        assert!(!case.merges(TRUNK), "a conflict");
+        let b = case.resolved(&solved);
+        case.based(&b, &tip);
+        case.kept(&b, &verdict(&a, Some(&case.fork)))
+    }
+
+    /// The PR replaces line 5 as main replaces line 6 and adds two lines at the top. Break: `Edits::moves` without what
+    /// main adds above, or without what it takes out.
+    #[test]
+    fn each_line_of_the_pr_at_its_place_keeps_the_approve() {
+        let edited = |edits: &[(usize, &str)]| {
+            let mut lines = ten();
+            for (at, line) in edits {
+                lines[at - 1] = (*line).to_owned();
+            }
+            lines
+        };
+        let top = |lines: Vec<String>| with(lines, 1, &["one", "two"]);
+        let name = "each_line_of_the_pr_at_its_place_keeps_the_approve";
+        let approved = edited(&[(5, OWN)]);
+        let main = top(edited(&[(6, "main")]));
+        let solved = top(edited(&[(5, OWN), (6, "main")]));
+        assert!(kept(name, [approved.clone(), main.clone(), solved]));
+        for (what, edits) in [
+            ("the PR's line in place of another", &[(4, OWN), (6, "main")][..]),
+            ("main's line gone", &[(5, OWN)]),
+            ("one more line of the PR", &[(5, OWN), (6, "main"), (9, "more")]),
+            ("the PR's line edited", &[(5, "assert true"), (6, "main")]),
+        ] {
+            let solved = top(edited(edits));
+            assert!(!kept(what, [approved.clone(), main.clone(), solved]), "{what}");
+        }
+        let elsewhere = with(main.clone(), 9, &[OWN]);
+        assert!(!kept("elsewhere", [approved, main, elsewhere]));
+    }
+
+    /// The file holds one line twice, the PR takes the first of the two out, and so does main. The author then takes out
+    /// the second as well.
+    #[test]
+    fn a_second_equal_line_taken_out_is_not_what_was_read() {
+        let mut case = Case::new("a_second_equal_line_taken_out_is_not_what_was_read");
+        let mut twice = ten();
+        twice[4] = "check".to_owned();
+        twice[6] = "check".to_owned();
+        let without = |out: &[usize]| -> Vec<String> {
+            let left = twice.iter().enumerate().filter(|(at, _)| !out.contains(at));
+            left.map(|(_, line)| line.clone()).collect()
+        };
+        case.on(TRUNK);
+        case.write(GATE_PY, &twice);
+        case.fork = case.path().commit_all("two checks");
+        case.on("feature");
+        case.git(&["merge", "-q", "--ff-only", TRUNK]);
+        case.write(GATE_PY, &without(&[4]));
+        let a = case.path().commit_all("the PR takes one check out");
+        case.on(TRUNK);
+        case.write(GATE_PY, &without(&[3, 4, 5]));
+        case.write("other", &["more".to_owned()]);
+        let tip = case.path().commit_all("main takes one check out");
+        let b = match case.merges(TRUNK) {
+            true => {
+                case.write(GATE_PY, &without(&[3, 4, 5, 6]));
+                case.path().commit_all("no check is left")
+            }
+            false => case.resolved(&without(&[3, 4, 5, 6])),
+        };
+        case.based(&b, &tip);
+        assert!(
+            !case.kept(&b, &verdict(&a, Some(&case.fork))),
+            "no check is left, and the approve stands"
+        );
+    }
+
+    /// Both add lines at one place. Those of the PR stand before main's or after them, never among them or around
+    /// them. Break: let a line stand anywhere between the two, or judge each line of the PR alone.
+    #[test]
+    fn lines_that_both_add_at_one_place_stand_together() {
+        let own = ["own 1", "own 2"];
+        let (approved, main) = (with(ten(), 5, &own), with(ten(), 5, &["main 1", "main 2"]));
+        for (order, keeps) in [
+            (["own 1", "own 2", "main 1", "main 2"], true),
+            (["main 1", "main 2", "own 1", "own 2"], true),
+            (["main 1", "own 1", "own 2", "main 2"], false),
+            (["own 1", "main 1", "main 2", "own 2"], false),
+            (["own 2", "own 1", "main 1", "main 2"], false),
+        ] {
+            let solved = with(ten(), 5, &order);
+            let name = order.join(", ");
+            assert_eq!(kept(&name, [approved.clone(), main.clone(), solved]), keeps, "{name}");
+        }
     }
 }
 
