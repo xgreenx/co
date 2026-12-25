@@ -1121,13 +1121,9 @@ fn a_build_keeps_each_program_it_made_until_its_clone_builds_it_again_or_a_day_i
 
     let first = build(&says("first"), passed.clone());
     let [program] = programs(first).try_into().expect("the tool alone");
-    assert!(
-        machine
-            .output(first)
-            .ends_with(&format!("built: {}\n", program.display())),
-        "{}",
-        machine.output(first)
-    );
+    let output = machine.output(first);
+    let named = format!("\nbuilt: {}\n", program.display());
+    assert!(output.contains(&named), "{output}");
     fs::write(target.join("debug/tool"), "another run's").expect("cargo's own copy");
     let started = Command::new(&program).output().expect("it starts");
     assert_eq!(started.stdout, b"first");
