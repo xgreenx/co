@@ -2,6 +2,7 @@
   "tasks": [
     {
       "id": "T-0001",
+      "number": 0,
       "title": "Garden shop",
       "goal": "Customers can order seeds for a day they choose.",
       "step": "execution",
@@ -117,6 +118,7 @@
     },
     {
       "id": "T-0002",
+      "number": 1,
       "title": "Bus times",
       "goal": "Each stop shows the next three buses.",
       "step": "execution",
@@ -266,6 +268,7 @@
     },
     {
       "id": "T-0003",
+      "number": 2,
       "title": "Recipe book",
       "goal": "Families keep their recipes in one place.",
       "step": "execution",
@@ -285,6 +288,7 @@
     },
     {
       "id": "T-0004",
+      "number": 3,
       "title": "Old maps",
       "goal": "The town's old maps can be seen online.",
       "step": "execution",
@@ -335,6 +339,7 @@
     },
     {
       "id": "T-0005",
+      "number": 4,
       "title": "Choir plan",
       "goal": null,
       "step": "discovery",

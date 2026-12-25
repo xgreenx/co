@@ -13,6 +13,7 @@ use co_ledger::Projects;
 use co_ledger::decisions::{Ledger, Moment};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
+use co_store::numbers::Numbers;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::store::ReadStore;
 use co_store::task::{Place, Step, Take, Task, TaskFile, Tasks as _};
@@ -58,6 +59,8 @@ pub struct Standing {
 pub struct OpenTask {
     /// Its id.
     pub id: TaskId,
+    /// Its number, which no other open task holds and which stays while it is open.
+    pub number: usize,
     /// Its title.
     pub title: Option<Line>,
     /// What it is for: the first sentence of its goal.
@@ -147,11 +150,12 @@ impl Serves for OpenTasks {
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.questions.of(&ids)?;
         let (heads, unread, places) = self.staff.read(|index, _| {
+            let numbers = Numbers::of(index.tasks());
             let mut open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
             open.sort_by(|a, b| a.by_orbit(b));
             let heads: Vec<Head> = open
                 .into_iter()
-                .filter_map(|task| Head::of(task, &questions, &reader))
+                .filter_map(|task| Head::of(task, &numbers, &questions, &reader))
                 .collect();
             (
                 heads,
@@ -203,6 +207,7 @@ impl OpenTasks {
         let written = self.written.lines(&self.store, &head.id);
         let (rows, filled) = reader.rows(&head, &Plan::from(plan.unwrap_or_default().as_str()), &written);
         let task = OpenTask {
+            number: head.number,
             title: reader.line(&head.title, &head.repos),
             goal: intake.as_deref().and_then(|intake| reader.goal(&head, intake)),
             step: head.step,
@@ -225,6 +230,7 @@ impl OpenTasks {
 /// What a task's log says of it, its pull requests and blockers as the page shows them.
 struct Head {
     id: TaskId,
+    number: usize,
     title: String,
     repos: Vec<Repo>,
     step: Step,
@@ -247,10 +253,11 @@ struct Numbered<'r> {
 }
 
 impl Head {
-    fn of(task: &Task, questions: &TaskQuestions, reader: &Reader) -> Option<Head> {
+    fn of(task: &Task, numbers: &Numbers, questions: &TaskQuestions, reader: &Reader) -> Option<Head> {
         let repos = task.repos();
         Some(Head {
             id: task.id.parse().ok()?,
+            number: numbers.number(&task.id)?,
             title: task.title.clone(),
             step: task.step(),
             place: task.place(),

@@ -187,6 +187,22 @@ fn the_open_tasks_come_by_orbit() {
     assert_eq!(last, [at(1), at(0)]);
 }
 
+/// Each open task keeps the number it took when it opened, a closed one's among those counted. Break: number the open
+/// tasks alone, and T-0003 takes the closed task's number.
+#[test]
+fn an_open_task_keeps_its_number_when_one_before_it_closes() {
+    let page = Page::open();
+    for task in ["T-0002", "T-0003"] {
+        page.log(task, 0, "local_manager", created());
+    }
+    page.log("T-0002", 1, "local_manager", step(Step::Done, "stopped: test"));
+
+    let tasks = page.standing();
+    let numbers: Vec<(&str, usize)> = tasks.iter().map(|task| (task.id.as_str(), task.number)).collect();
+
+    assert_eq!(numbers, [("T-0001", 0), ("T-0003", 2)]);
+}
+
 /// Break: count the pause from its second word, or answer a task nobody set as one whose merges need the owner.
 #[test]
 fn a_task_says_since_when_it_is_paused_and_whether_it_merges_without_the_owner() {
