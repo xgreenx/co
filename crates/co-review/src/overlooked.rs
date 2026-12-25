@@ -130,7 +130,7 @@ impl Company<'_> {
     /// sent again, and nothing is written.
     pub fn judge_reviews(&mut self, task_id: &TaskId, answers: &[MetAnswer]) -> Result<(), CompanyError> {
         let directory = Directory::load(self.store)?;
-        let own = directory.member(&self.session).unwrap_or(&self.session.id);
+        let own = directory.member(&self.session).unwrap_or(&self.session.id).to_owned();
         let tasks = self.store.tasks()?.tasks;
         let last = tasks.iter().filter_map(|task| {
             let mut given = task.verdicts().rev();
@@ -139,7 +139,7 @@ impl Company<'_> {
                 .map(|given| given.at)
         });
         let Some(last) = last.max() else { return Ok(()) };
-        let owed = self.owed(&tasks, own, last.into())?;
+        let owed = self.owed(&tasks, &own, last.into())?;
         if owed.is_empty() {
             return Ok(());
         }
@@ -155,7 +155,7 @@ impl Company<'_> {
         let store = self.store;
         store.write(|write| {
             let speaker = Speaker {
-                by: directory.label(own),
+                by: directory.label(&own),
                 row: None,
                 tasks: &tasks,
                 waits: "no verdict is recorded yet.",
