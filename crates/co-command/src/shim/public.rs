@@ -163,9 +163,27 @@ impl Shim<'_> {
         &self,
         public: &Public,
         call: GhCall<'_>,
-        mut input: Option<File>,
+        input: Option<File>,
         stdin: &mut impl Read,
     ) -> Result<Option<File>, ShimError> {
+        let (sent, input) = self.sent(call, input, stdin)?;
+        let search = [public.search.display().to_string(), "text".to_owned()];
+        let command = Command::new(search, TIMEOUT).env(self.env.clone().real()).input(sent);
+        let done = System::default().run(&command)?;
+        if done.succeeded() {
+            return Ok(input);
+        }
+        Err(ShimError::Public { said: done.said() })
+    }
+
+    /// What `call` sends, its words and files, and the standard input that gh then reads: `input`, already read, or
+    /// what `stdin` holds where the call takes it.
+    pub(crate) fn sent(
+        &self,
+        call: GhCall<'_>,
+        mut input: Option<File>,
+        stdin: &mut impl Read,
+    ) -> Result<(Vec<u8>, Option<File>), ShimError> {
         let Sent { mut words, files } = Sent::of(call);
         for upload in Upload::all(call, Path::new(self.cwd)) {
             let (name, text) = match upload.content(self) {
@@ -199,12 +217,6 @@ impl Shim<'_> {
                 }
             }
         }
-        let search = [public.search.display().to_string(), "text".to_owned()];
-        let command = Command::new(search, TIMEOUT).env(self.env.clone().real()).input(sent);
-        let done = System::default().run(&command)?;
-        if done.succeeded() {
-            return Ok(input);
-        }
-        Err(ShimError::Public { said: done.said() })
+        Ok((sent, input))
     }
 }

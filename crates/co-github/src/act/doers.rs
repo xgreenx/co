@@ -273,6 +273,16 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
                 return self.held_back(on, before, why);
             }
         }
+        // GitHub's own call lets an account pass that the rule doesn't bind.
+        match on.unpassed(self.github, before) {
+            Ok(None) => {}
+            Ok(Some(why)) => return not_done(why),
+            Err(e) => {
+                return not_done(format!(
+                    "GitHub did not say how its checks stand, so nothing was started: {e}"
+                ));
+            }
+        }
         let ended = self.run(start, on, lock.file().as_fd());
         let link = match &ended {
             Ended::Took { link } => link.clone(),
