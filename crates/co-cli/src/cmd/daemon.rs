@@ -994,7 +994,7 @@ impl Daemon {
         running.start(&duties, resolved).map_err(started)?;
         let rowfree = Rowfree {
             store: Arc::clone(self.store.reading()),
-            room: Arc::clone(room),
+            sends: duties.sends.clone(),
             attendance: Present(self.standings(room, self.limits()?)),
             gives: self.looks(room, &self.github()),
             runs: Queue::home(&self.home).map_err(|error| Refusal::new(format!("co daemon: {error}")))?,
