@@ -1,0 +1,3 @@
+- **A build that a script starts past the queue is refused too.** Where a line runs a shell's script, the hook reads the script, and those it starts, and names the build it found. `by_hand` in `lanes.toml` now also takes a script's file name, for one that a member may start all the same.
+- **`cargo run --example` past the queue is refused wherever the option stands** in the command.
+- **The line that the refusal offers** leaves out where the output went: `cargo test > log` was offered as `cargo test '>' log`.
