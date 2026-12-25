@@ -1,8 +1,6 @@
 //! The files that bring a request back to its reviewer: asked of each approve, offered by co, kept with the verdict.
 
 use co_core::{Globs, PathRule};
-use co_review::findings::Findings;
-use co_store::task::Tasks as _;
 use jiff::Timestamp;
 
 use super::*;
