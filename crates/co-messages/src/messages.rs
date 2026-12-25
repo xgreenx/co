@@ -319,7 +319,6 @@ impl Sent {
             answer: false,
             reply: None,
             asks_back: false,
-            files: Vec::new(),
             follows,
             ..self
         }
