@@ -1118,10 +1118,10 @@ impl Look<'_> {
         let home = self.home.to_string_lossy();
         // Its brackets would end the word.
         let line = &*ASKED.replace_all(line, NoExpand("$PWD"));
-        // Only a search that keeps to kinds of files asks whether a variable holds an option.
-        let listed = line
-            .contains("--include")
-            .then(|| kinds::with_listed(line, &home, |path| self.disk.filled(path)));
+        // Only a search that keeps to kinds of files asks whether a variable holds an option, and only a line of its
+        // own that writes nothing before it finds the disk as it is now.
+        let as_now = self.depth == 0 && line.contains("--include") && kinds::only_reads(line);
+        let listed = as_now.then(|| kinds::with_listed(line, &home, |path| self.disk.filled(path)));
         let line = listed.as_deref().unwrap_or(line);
         let filled = Ran::with_variables(line, &home);
         let filled = filled
@@ -1142,7 +1142,10 @@ impl Look<'_> {
         self.depth += 1;
         let around = self.tells_all;
         self.tells_all = around && line.contains("--include") && {
-            let line = kinds::without_folders_first(line, &home);
+            let line = match as_now {
+                true => kinds::without_folders_first(line, &home),
+                false => line,
+            };
             kinds::tells_all(line, &Ran::with_known_variables(line, &home))
         };
         let named = self.commands(line, &filled);

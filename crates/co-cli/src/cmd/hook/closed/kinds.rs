@@ -52,16 +52,33 @@ const OWN: &str = "\
     sched select set setopt shift shopt source suspend time trap ttyctl typeset ulimit unalias unfunction unhash \
     unlimit unset unsetopt vared zcompile zformat zle zmodload zparseopts zregexparse zstyle";
 
+/// Whether nothing in `line` can write before its last search that keeps to kinds of files, behind a start that names
+/// folders for programs: what the disk holds now is then what the line finds. Only `ls`, `head` and searches may stand
+/// there, with no output to a file.
+pub(crate) fn only_reads(line: &str) -> bool {
+    let line = FOLDERS_FIRST.replace(line, "");
+    let line = LISTED.replace_all(&line, "ls").replace("2>/dev/null", "");
+    let text = QUOTED.replace_all(&line, "Q");
+    let before = text.rfind("--include").map_or(&*text, |end| &text[..end]);
+    !before.contains(['>', '<', '`', '('])
+        && before.split([';', '|', '&', '\n']).all(|command| {
+            matches!(
+                command.split_whitespace().next(),
+                None | Some("egrep" | "grep" | "head" | "ls")
+            )
+        })
+}
+
 /// `line` with the names in place that `ls -d` prints into a variable, as `names` finds those of a full path on the disk.
-/// All of them stand there, also where the line takes the first ones alone. Left as it is where a name has a sign that
-/// the shell reads, such as the blank before what would be an option.
+/// All of them stand there, also where the line takes the first ones alone. Left as it is where a path has no name yet, or
+/// where a name has a sign that the shell reads, such as the blank before what would be an option.
 pub(crate) fn with_listed(line: &str, home: &str, names: impl Fn(&str) -> Option<Rc<[PathBuf]>>) -> String {
     let put = |found: &Captures<'_>| {
         let printed = || {
             let mut printed = Vec::new();
             for path in found["paths"].split_whitespace() {
                 let path = path.replacen('~', home, 1).replacen("$HOME", home, 1);
-                for name in names(&path)?.iter() {
+                for name in names(&path).filter(|names| !names.is_empty())?.iter() {
                     printed.push(name.to_str().filter(|name| name.chars().all(plain_in_path))?.to_owned());
                 }
             }

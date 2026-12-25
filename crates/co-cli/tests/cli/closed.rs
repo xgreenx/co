@@ -1721,7 +1721,8 @@ fn a_search_from_above_a_folder_closed_by_name_is_stopped_whatever_files_it_name
 
 /// What `ls -d` prints of a full path into a variable gives a search no option, as long as no name on the disk could.
 /// Breaks: judge the variable as unknown, and the first lines are refused; put a name with a blank in place, and what
-/// stands behind the blank is an option; or pass over a folder of the line's own that holds a searcher.
+/// stands behind the blank is an option; or pass over a folder of the line's own that holds a searcher;
+/// or read the disk for a line that writes first.
 fn listed_names_are_no_options(desk: &Desk, place: &Path) -> Outcome {
     let work = desk.home.path().join("work");
     for folder in ["zone-a", "zone-b", "tools"] {
@@ -1746,6 +1747,13 @@ fn listed_names_are_no_options(desk: &Desk, place: &Path) -> Outcome {
         format!("{first}; read D; {search}"),
         format!("for D in $(b); do {first}; done; {search}"),
         format!("D=$(b); c && {first}; {search}"),
+        "touch \"$HOME/work/zz --include=*.js\"; D=$(ls -d ~/work/zz*); grep -r --include='*.rs' key ${=D} ~/work"
+            .to_owned(),
+        format!("touch \"$HOME/work/a zone\"; {first}; {search}"),
+        format!("{first}; ls > ~/work/zone-c; {search}"),
+        format!("touch b; bash -c '{first}; grep -r --include=*.rs key $D ~/work'"),
+        format!("D=$(ls -d ~/work/zone-a ~/work/none*); {search}"),
+        format!("export PATH=\"$HOME/work/tools:$PATH\"; cp b ~/work/tools/grep; D=$(ls -d ~/work/zone-a); {search}"),
         format!("D=$(ls -d ~/work/zone-a {}); {search}", place.display())
             .replace("--include='*.rs'", "--include='*.js'"),
     ] {
