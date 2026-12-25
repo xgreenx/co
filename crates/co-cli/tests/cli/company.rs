@@ -804,13 +804,9 @@ fn a_finish_asks_about_the_whole_runs_of_its_row_that_ended_red() {
     red(1, "dev-9", "A", "cargo test", now - SignedDuration::from_hours(9));
     for id in 2..=5 {
         red(id, "dev-9", "A", "cargo test", now + SignedDuration::from_mins(1));
-        red(
-            id + 10,
-            "dev-9",
-            "A",
-            "cargo test bakes",
-            now + SignedDuration::from_mins(1),
-        );
+    }
+    for id in 10..=15 {
+        red(id, "dev-9", "A", "cargo test bakes", now + SignedDuration::from_mins(1));
     }
     red(20, "dev-8", "A", "cargo test", now + SignedDuration::from_mins(1));
     red(21, "dev-9", "B", "cargo test", now + SignedDuration::from_mins(1));
