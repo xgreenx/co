@@ -82,8 +82,8 @@ impl fmt::Display for NextPiece {
             )?,
         }
         f.write_str(
-            "\nGo on with it now. If it can't start, write what it waits for into its `after` cell or its state, and end \
-             the turn: it is not named again today.",
+            "\nGo on with it now. If it can't start, tell your team lead what it waits for and end the turn: it is not \
+             named again today.",
         )
     }
 }

@@ -647,7 +647,7 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
     let before = desk.file("plan.md");
     desk.co("developer").open_row(&task, "A")?;
     assert_eq!(
-        desk.co("peer").open_row(&task, "A").refused(),
+        desk.co("stranger").open_row(&task, "A").refused(),
         format!("you are not in {task}; take the row first: `co take {task} A`.")
     );
     assert_eq!(
