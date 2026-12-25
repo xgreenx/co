@@ -97,6 +97,18 @@ impl GhFolder {
         given: &[(&str, &str)],
         app: &impl Mint,
     ) -> Result<Env, ShimError> {
+        self.env_reading(acts, args, given, app, "")
+    }
+
+    /// The same, with `input` on the shim's standard input.
+    fn env_reading(
+        &self,
+        acts: &Result<Acts, ActsError>,
+        args: &[&str],
+        given: &[(&str, &str)],
+        app: &impl Mint,
+        input: &str,
+    ) -> Result<Env, ShimError> {
         let cwd = self.dir.path().display().to_string();
         let real = self.gh.display().to_string();
         let env = Env(given
@@ -111,7 +123,7 @@ impl GhFolder {
             public: None,
             acts,
         };
-        let gh = shim.gh(&args, None, &mut io::empty(), app)?;
+        let gh = shim.gh(&args, None, &mut input.as_bytes(), app)?;
         let given = gh
             .get_envs()
             .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())));
@@ -735,6 +747,89 @@ fn a_merge_a_program_does_is_refused() {
             why, "in acme/infra a program of the company's merges: `co pr merge` starts it",
             "{args:?}"
         );
+    }
+}
+
+/// Breaks, each in turn: refuse a merge in every repository; look at the repository the call writes to alone, not at one
+/// that it may name; leave out a merge by `gh api`, or by GraphQL from a file.
+#[test]
+fn a_merge_by_hand_is_refused_where_co_alone_merges() {
+    let folder = GhFolder::new(Some("acme/engine"));
+    let acts = acts("[act]\nonly_co_merges = ['acme/site']\n", true);
+    let engine = "https://github.com/acme/engine/pull/9";
+    let refused: [&[&str]; 9] = [
+        &["pr", "merge", "9", "-R", "acme/site", "--squash"],
+        &["pr", "merge", "https://github.com/Acme/Site/pull/9"],
+        &["pr", "merge", "https://github.com/acme/site/pull/9", "--auto"],
+        &["pr", "merge", "https://github.com:443/acme/site/pull/9", "--admin"],
+        &["pr", "merge", "9", "--body", "-Racme/site"],
+        &["api", "-X", "PUT", "repos/acme/site/pulls/9/merge"],
+        &[
+            "api",
+            "--method=put",
+            "https://api.github.com/repos/Acme/Site/pulls/9/merge",
+        ],
+        &["api", "-X", "PUT", "repos/{owner}/{repo}/pulls/9/merge"],
+        &["api", "-X", "PUT", "repos/:owner/:repo/pulls/9/merge", "-f", "sha=x"],
+    ];
+    for args in refused {
+        let why = folder.env_by(&acts, args, &[], &App::default()).expect_err("refused");
+        assert!(
+            matches!(&why, ShimError::OnlyCo(only) if only.as_str() == "acme/site"),
+            "{args:?}: {why}"
+        );
+        assert!(why.to_string().contains("`co pr merge <link> --at <head>`"), "{why}");
+    }
+    let go_on: [&[&str]; 6] = [
+        &["pr", "merge", engine, "--squash"],
+        &["pr", "merge", "9"],
+        &["api", "-X", "PUT", "repos/acme/engine/pulls/9/merge"],
+        &["api", "repos/acme/site/pulls/9/merge"],
+        &["pr", "comment", "9", "-R", "acme/site", "-b", "x"],
+        &["pr", "view", "9", "-R", "acme/site"],
+    ];
+    for args in go_on {
+        let env = folder.env_by(&acts, args, &[], &App::default());
+        assert!(env.is_ok(), "{args:?}: {:?}", env.err());
+    }
+}
+
+/// GraphQL names a pull request by an id that tells no repository: the App's token opens the folder's alone, the owner's
+/// login each. Breaks, each in turn: look at the words alone, not at a file or the standard input; or refuse every call
+/// of GraphQL.
+#[test]
+fn a_merge_by_graphql_is_refused_where_its_login_reaches_a_repository_of_co_alone() {
+    let text = "[act]\nonly_co_merges = ['acme/site']\n";
+    let sends =
+        |merge: &str| format!("mutation {{ {merge}(input: {{pullRequestId: \"PR_9\"}}) {{ clientMutationId }} }}");
+    for (folder, app, goes) in [
+        ("acme/site", true, false),
+        ("acme/engine", true, true),
+        ("acme/engine", false, false),
+    ] {
+        let (folder, acts) = (GhFolder::new(Some(folder)), acts(text, app));
+        for merge in ["mergePullRequest", "enablePullRequestAutoMerge", "enqueuePullRequest"] {
+            let query = sends(merge);
+            fs::write(folder.dir.path().join("query"), &query).expect("a file");
+            let field = format!("query={query}");
+            let calls: [&[&str]; 5] = [
+                &["api", "graphql", "-f", &field],
+                &["api", "https://api.github.com/graphql", "-f", &field],
+                &["api", "graphql", "-F", "query=@query"],
+                &["api", "graphql", "--input", "query"],
+                &["api", "graphql", "--input", "-"],
+            ];
+            for args in calls {
+                let env = folder.env_reading(&acts, args, &[], &App::default(), &query);
+                match goes {
+                    true => assert!(env.is_ok(), "{args:?}: {:?}", env.err()),
+                    false => assert!(matches!(env, Err(ShimError::OnlyCo(_))), "{args:?}: {env:?}"),
+                }
+            }
+        }
+        let field = format!("query={}", sends("addComment"));
+        let other = folder.env_by(&acts, &["api", "graphql", "-f", &field], &[], &App::default());
+        assert!(other.is_ok(), "{:?}", other.err());
     }
 }
 

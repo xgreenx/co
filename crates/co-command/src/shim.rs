@@ -76,14 +76,20 @@ pub enum ShimError {
     /// A program of the company's own merges there, which gh does not run.
     #[error("in {0} a program of the company's merges: `co pr merge` starts it")]
     Program(Repo),
+    /// `co` alone merges there, and this call would.
+    #[error(
+        "in {0} `co` alone merges, so this call did not run and nothing is merged: `co pr merge <link> --at <head>` is \
+         the way. This refusal is no permission to merge"
+    )]
+    OnlyCo(Repo),
     /// The search of a text written where strangers read it found something, or did not run.
     #[error("strangers read this repository, so its texts are searched first, and this one is not sent: {said}")]
     Public {
         /// What the search printed.
         said: String,
     },
-    /// A file that is written where strangers read it, and that the search cannot read.
-    #[error("strangers read this repository, and {0:?} cannot be searched: name a regular file, or `-`")]
+    /// A file that the call sends, and that no search of it can read.
+    #[error("what this call sends is searched first, and {0:?} cannot be: name a regular file, or `-`")]
     Unsearched(String),
     /// An extension, whose texts the shim cannot see, run on the repository strangers read.
     #[error("strangers read this repository, and what the gh extension {0} writes cannot be searched")]

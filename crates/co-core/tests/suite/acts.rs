@@ -53,6 +53,17 @@ fn without_the_file_each_act_goes_as_it_always_did() {
     assert_eq!(all(&merge_alone, &site)[1..], with_app[1..]);
 }
 
+/// Break: take the list for a doer's table, or keep a name's case.
+#[test]
+fn a_company_names_where_co_alone_merges() {
+    let none = read("", true).expect("an empty file");
+    assert_eq!(none.only_co_merges(), []);
+    let acts = read("[act]\nonly_co_merges = [\"Acme/Site\"]\n", true).expect("a list");
+    assert_eq!(acts.only_co_merges(), [repo("acme/site")]);
+    assert_eq!(all(&acts, &repo("acme/site")), all(&none, &repo("acme/site")));
+    assert!(read("[act]\nonly_co_merges = [\"site\"]\n", true).is_err());
+}
+
 /// Break: read the `*` row before the repository's own.
 #[test]
 fn a_repository_has_its_own_doer() {

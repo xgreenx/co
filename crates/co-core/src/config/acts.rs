@@ -234,6 +234,7 @@ struct Act {
     release: Named,
     comment: Named,
     push: Named,
+    only_co_merges: Vec<Repo>,
 }
 
 /// `[press]`.
@@ -327,6 +328,7 @@ pub struct Acts {
     press: Doers,
     comment: ByRepo<Account>,
     push: ByRepo<Account>,
+    only_co_merges: Vec<Repo>,
     others: Account,
 }
 
@@ -407,6 +409,7 @@ impl Acts {
             },
             comment: act.comment.doers("[act] comment", members, account)?,
             push: act.push.doers("[act] push", members, account)?,
+            only_co_merges: act.only_co_merges,
             others: members,
         })
     }
@@ -419,6 +422,11 @@ impl Acts {
     /// Who does an act of `kind` in `repo` that a button of the owner's page starts.
     pub fn of_press(&self, kind: Kind, repo: &Repo) -> &Doer {
         self.press.of(kind, repo)
+    }
+
+    /// The repositories where a member merges with `co pr merge` alone, and by no call of `gh`.
+    pub fn only_co_merges(&self) -> &[Repo] {
+        &self.only_co_merges
     }
 
     /// The account a member comments on in `repo`.
