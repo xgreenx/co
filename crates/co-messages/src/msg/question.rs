@@ -23,7 +23,6 @@ use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use crate::answer::{self, Answer};
-use crate::awaited::NotListed;
 use crate::members::Reach;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::questions::{Asked, Ended, How, Open, Passed, Question};
@@ -211,6 +210,29 @@ pub enum QuestionError {
     /// Who should get the answer is nobody.
     #[error("{0} is nobody now")]
     Reaches(Whom),
+    /// What waits for it would go on without an answer.
+    #[error(
+        "{waits} waits for {id}: ended now, it goes on before {OWNER} answered. Add {id} to the list with `--up` and \
+         `--unlike {item}`"
+    )]
+    Awaited {
+        /// The question.
+        id: QuestionId,
+        /// What waits for it.
+        waits: String,
+        /// The item that asks the same.
+        item: u32,
+    },
+    /// The item's task keeps its texts.
+    #[error("the answer to item {item} stays with the members of {task}, and {member} is none")]
+    Kept {
+        /// The item.
+        item: u32,
+        /// Its task.
+        task: TaskId,
+        /// Who would hear the answer.
+        member: String,
+    },
 }
 
 impl Refuses for QuestionError {}
@@ -1122,23 +1144,7 @@ impl Answer<AnswerRoute> for Questioning {
                     (false, false) => Err(QuestionError::NotToOwner(id, open.to).into()),
                 }
             }
-            Reply::Same { item } => {
-                let read = |mailroom: &Mailroom| Some(mailroom.awaited_item(item)?.what.clone());
-                let what = self.sending.room.read(read).ok_or(NotListed(item))?;
-                let words =
-                    format!("item {item} of {OWNER}'s list asks it already, and its answer goes to you too: {what}");
-                let given = Given {
-                    said: words.clone(),
-                    struck: &[],
-                    listed: None,
-                    joins: Some(item),
-                    how: How::Answered {
-                        words,
-                        struck: Vec::new(),
-                    },
-                };
-                self.settle(by.into(), &scene, &open, given)
-            }
+            Reply::Same { item } => self.same(by, &scene, &open, item),
             Reply::TakeBack => self.take_back(by, &scene, &open),
         }
     }

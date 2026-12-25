@@ -1431,6 +1431,65 @@ fn who_joins_an_item_without_a_question_hears_how_it_left() {
     }
 }
 
+/// Breaks, each in `Questioning::awaits()`: end a question that holds its task, or one that a plan's row waits for, and
+/// that work goes on before the owner answered.
+#[test]
+fn a_question_that_work_waits_for_ends_with_no_item() {
+    let office = Office::new();
+    let Kitchen { task, folder, .. } = &office.kitchen;
+    let (first, item) = office.with_the_owner();
+    let holds = Asking {
+        blocks: true,
+        ..office.kitchen.question()
+    };
+    let blocker = office.kitchen.ask(PEER, &holds).expect("a question").id;
+    let named = office
+        .kitchen
+        .ask(PEER, &office.kitchen.question())
+        .expect("a question")
+        .id;
+    let plan =
+        format!("| task | owner | state | after |\n|---|---|---|---|\n| Menu the menu | dev-1 | open | {named} |\n");
+    std::fs::write(folder.root().join(task.to_string()).join("plan.md"), plan).expect("a plan");
+    for (id, waits) in [
+        (blocker, format!("{task} waits")),
+        (named, format!("row Menu of {task} waits")),
+    ] {
+        let same = Reply::Same { item: item.n };
+        let refused = office.kitchen.act(LEAD, id, same).expect_err("work waits for it");
+        assert!(refused.contains(&waits) && refused.contains("--unlike 1"), "{refused}");
+    }
+    assert_eq!(office.kitchen.open(), [first, blocker, named]);
+}
+
+/// The compiled tables close T-0008. Break: let any member join any item, and who may not read the task's texts hears
+/// what the owner answered there.
+#[test]
+fn an_item_of_a_closed_task_is_joined_by_its_members_alone() {
+    let office = Office::new();
+    let manager = session(MANAGER);
+    let ids = (0..7).map(|_| office.kitchen.folder.create("Another menu", &manager).id);
+    let ids: Vec<String> = ids.collect();
+    let closed: TaskId = ids[6].parse().expect("a task's id");
+    assert_eq!(closed.as_str(), "T-0008");
+    let question = Asking {
+        about: closed.as_str().parse().expect("a task"),
+        owner: Some(Box::new(beside())),
+        ..office.kitchen.question()
+    };
+    office.kitchen.ask(MANAGER, &question).expect("a question");
+    let item = office.items().pop().expect("an item");
+    let refused = office
+        .joins(PEER, item.n, &[])
+        .expect_err("it is no member of the task");
+    assert!(refused.contains("stays with the members of T-0008"), "{refused}");
+    let refused = office
+        .joins(MANAGER, item.n, &["role:architect"])
+        .expect_err("nor is the architect");
+    assert!(refused.contains("dry-architect"), "{refused}");
+    office.joins(MANAGER, item.n, &[]).expect("a member of the task");
+}
+
 /// Breaks: leave the question open; let its asker hear nothing of the item's answer; let a member who doesn't answer it
 /// end it so.
 #[test]
