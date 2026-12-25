@@ -5,6 +5,9 @@ use co_core::Repo;
 use co_core::company::REPOSITORY;
 use thiserror::Error;
 
+/// git's settings that put another address in place of one a push or a fetch names, for `git config --get-regexp`.
+pub const REWRITES: &str = r"^url\..*\.(push)?insteadof$";
+
 /// The address a push or a fetch of the company's repository goes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
@@ -52,6 +55,13 @@ impl Origin {
         Origin {
             address: address.into(),
         }
+    }
+
+    /// The address, where `named`, `origin` as the checkout's settings write it, names the same repository and none of
+    /// `rewrites`, what `git config --get-regexp` lists for [`REWRITES`], sends it elsewhere.
+    pub fn reached(&self, named: &str, rewrites: &str) -> Result<&str, OriginError> {
+        self.checked(named)?;
+        self.unrewritten(rewrites)
     }
 
     /// The address, where `named`, the one the checkout's `origin` gives, names the same repository: on GitHub in any
