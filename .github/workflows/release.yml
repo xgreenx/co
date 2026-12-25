@@ -336,18 +336,39 @@ jobs:
           fi
           if [ "$VERSION" = yes ]; then
             # From what this job knows itself: people copy these lines.
+            page="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
             {
+              echo '**Download**'
+              echo
+              echo 'For a Mac with an Apple chip:'
+              echo
+              echo '```sh'
+              echo "curl -fLO $page/releases/download/$TAG/$PROGRAM"
+              echo "curl -fLO $page/releases/download/$TAG/$PROGRAM.sha256"
+              echo "shasum -a 256 -c $PROGRAM.sha256"
+              echo "gh attestation verify $PROGRAM --repo $GITHUB_REPOSITORY"
+              echo "chmod +x $PROGRAM"
+              echo "./$PROGRAM --version"
+              echo '```'
+              echo
+              echo "**Fetched with a browser,** macOS blocks it, since it is not signed with an Apple certificate. After the two checks, and before the first start: \`xattr -d com.apple.quarantine $PROGRAM\`."
+              echo
+              echo "It needs a company's settings beside it: [Set up a company]($page/blob/$TAG/README.md#set-up-a-company)."
+              echo
+              cat notes.md
+              echo
               echo '**The lines of your pin**'
               echo
               echo '```toml'
-              echo "co-cli = { git = \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY\", rev = \"$GITHUB_SHA\" }"
+              echo "co-cli = { git = \"$page\", rev = \"$GITHUB_SHA\" }"
               echo
               echo '[package.metadata.co]'
               echo "version = \"$TAG\""
               echo "commit = \"$GITHUB_SHA\""
               echo "sha256.${PROGRAM#co-} = \"$SHA256\""
               echo '```'
-            } >> notes.md
+            } > whole.md
+            mv whole.md notes.md
             kind=(--title "$TAG")
           else
             kind=(--prerelease --title "main, $(date -u '+%-d %B %H:%M'), ${GITHUB_SHA:0:8}")
