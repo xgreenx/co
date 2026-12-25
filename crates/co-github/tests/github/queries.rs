@@ -8,12 +8,13 @@ use std::slice;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
-use co_core::{At, Clock as _, MainRow, PrState, PullRequestRef, SystemClock};
+use co_core::{At, Clock as _, PrState, PullRequestRef, SystemClock};
 use co_fixtures::Program as _;
 use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
 use co_github::{
-    Asked, Association, Base, ByPr, CheckStands, Ci, Gh, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus,
-    Merged, Note, Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState, Tips,
+    Asked, Association, Base, ByPr, CheckStands, Ci, Gh, GitHub, GitHubError, GitHubReview, Head, Login, MainRow,
+    MergeStatus, Merged, Note, Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
+    Tips,
 };
 use tempfile::TempDir;
 
