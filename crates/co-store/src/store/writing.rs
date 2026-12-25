@@ -8,7 +8,7 @@ use std::fs::{self, File, OpenOptions};
 use std::ops::Deref;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -24,15 +24,24 @@ use super::{
 use crate::publish::Spawn;
 use crate::task::TaskFile;
 
-/// The files only co writes; everything else in the store is also edited by hand.
-const OWNED: [&str; 7] = [
-    "*/events.jsonl",
-    "*/answers.jsonl",
-    "messages/*.jsonl",
-    "*/status.md",
-    "*/.status-*",
-    "*/threads/*",
-    "*/meetings.md",
+/// How co changes a file only it writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kept {
+    /// Lines go on at its end, and none goes.
+    Appended,
+    /// It is written anew from what the logs hold.
+    Rewritten,
+}
+
+/// The files only co writes, and how; everything else in the store is also edited by hand.
+const OWNED: [(&str, Kept); 7] = [
+    ("*/events.jsonl", Kept::Appended),
+    ("*/answers.jsonl", Kept::Appended),
+    ("messages/*.jsonl", Kept::Appended),
+    ("*/status.md", Kept::Rewritten),
+    ("*/.status-*", Kept::Rewritten),
+    ("*/threads/*", Kept::Appended),
+    ("*/meetings.md", Kept::Rewritten),
 ];
 /// A write says what is unpublished once the oldest of it has waited this long.
 const UNPUBLISHED: Duration = Duration::from_secs(60);
@@ -186,6 +195,8 @@ impl Store {
                 clock: Arc::new(clock),
                 writing: Mutex::default(),
                 index: Mutex::default(),
+                guarded: OnceLock::new(),
+                identity: OnceLock::new(),
                 plans: Mutex::default(),
             }),
             ..self
@@ -211,11 +222,17 @@ impl Store {
 
     /// Whether only co writes `path`, in any spelling a disk that ignores case finds it by.
     pub fn owned(path: &str) -> bool {
+        Store::kept(path).is_some()
+    }
+
+    /// How co changes `path` where only co writes it.
+    pub(crate) fn kept(path: &str) -> Option<Kept> {
         let folded = path.fold();
         let parts = segments(&folded);
-        OWNED.iter().any(|pattern| {
+        OWNED.iter().find_map(|(pattern, kept)| {
             let pattern: Vec<&str> = pattern.split('/').collect();
-            pattern.len() == parts.len() && pattern.iter().zip(&parts).all(|(p, part)| matches(p, part))
+            let fits = pattern.len() == parts.len() && pattern.iter().zip(&parts).all(|(p, part)| matches(p, part));
+            fits.then_some(*kept)
         })
     }
 
@@ -228,6 +245,9 @@ impl Store {
         self.start()?;
         writing.hold(self.lock()?);
         if self.git {
+            self.own_tree()?;
+            self.guard();
+            self.follow()?;
             self.settle()?;
         }
         let mut write = Write::new(self);
@@ -295,8 +315,7 @@ impl Store {
                 })
                 .collect();
             if altered.is_empty() {
-                self.run(&["commit", "-q", "-m", message], None)?;
-                return Ok(());
+                return self.commit_staged(message);
             }
             for (path, before, after) in &altered {
                 if staged
