@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use co_core::{At, Body, DecisionId, Finished, MANAGER, PrState, PullRequestRef, Refusal, TEAM_LEAD, TaskId};
@@ -31,6 +31,16 @@ pub enum Proof {
     Link(String),
     /// A file on this computer.
     File(PathBuf),
+}
+
+impl Proof {
+    /// It, a file by its whole path from the folder `from`, so that it names the file from any folder.
+    pub fn from_folder(self, from: &Path) -> Proof {
+        match self {
+            Proof::File(file) => Proof::File(from.join(file)),
+            other => other,
+        }
+    }
 }
 
 impl FromStr for Proof {
@@ -225,9 +235,11 @@ impl<'t> Requests<'t> {
         open.map(|(pr, _)| pr.clone()).collect()
     }
 
-    /// Those merged that it linked since it took `row`, less those an earlier row left.
+    /// Those merged that it linked since it took `row` or that the row names, less those an earlier row left: a row
+    /// nobody took does not say which of its owner's are its own.
     fn merged(&self, row: &Row, states: &States) -> Vec<PullRequestRef> {
         let since = self.task.take_of(row).map(|take| take.at);
+        let named: BTreeSet<PullRequestRef> = PullRequestRef::linked(&row.line).collect();
         let left: BTreeSet<&str> = self
             .task
             .events
@@ -240,7 +252,8 @@ impl<'t> Requests<'t> {
             .collect();
         let mut found: Vec<PullRequestRef> = Vec::new();
         for (pr, at) in &self.linked {
-            let own = since.is_none_or(|since| *at >= since) && !left.contains(pr.to_string().as_str());
+            let theirs = since.is_some_and(|since| *at >= since) || named.contains(*pr);
+            let own = theirs && !left.contains(pr.to_string().as_str());
             if own && states.of(pr) == Some(PrState::Merged) && !found.contains(pr) {
                 found.push((*pr).clone());
             }
@@ -357,8 +370,8 @@ impl Ending<'_> {
         };
         if results.is_empty() {
             return Err(Refusal::new(format!(
-                "nothing shows what row {row} of {id} leaves: no pull request of its owner merged there since it was \
-                 taken. Name it: --result <link, file, M-id or P-id>."
+                "nothing shows what row {row} of {id} leaves: no merged pull request of its owner is named in it or \
+                 was linked since it was taken. Name it: --result <link, file, M-id or P-id>."
             )));
         }
         Ok(results)
@@ -376,7 +389,7 @@ impl Company<'_> {
     /// the task records what it leaves, in one write.
     ///
     /// A row is done once each pull request its owner linked in the task is merged or closed, and it leaves something:
-    /// a pull request merged since its take, or what [`How::Done`] names. An owner with another row there may have one
+    /// a merged one that its owner linked since the take or that the row names, or what [`How::Done`] names. An owner with another row there may have one
     /// open for that, so then a named result is enough. A row that is over is left as it is.
     pub fn finish(
         &mut self,
@@ -403,9 +416,10 @@ impl Company<'_> {
             _ => None,
         });
         let asked = linked.chain(PullRequestRef::linked(&row.line)).chain(given);
-        let states = match row.closed() {
-            true => States { settled: Vec::new() },
-            false => States::read(&**store, github, asked)?,
+        // A row given up is asked for no proof, so it ends while GitHub is silent too.
+        let states = match how {
+            How::Done(_) if !row.closed() => States::read(&**store, github, asked)?,
+            How::Done(_) | How::Dropped(_) => States { settled: Vec::new() },
         };
         store.write(|write| {
             let task = write.load(task_id.as_str())?;

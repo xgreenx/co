@@ -1,10 +1,12 @@
 //! `co finish`: what ends a row and what keeps it open, who ends it, and which rows that opens.
 
+use std::collections::BTreeSet;
 use std::fs;
+use std::path::Path;
 use std::slice;
 
 use co_core::{Body, Finished, PrLinked, PrSettled, PrState};
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::company::CompanyError;
@@ -168,7 +170,8 @@ fn a_request_of_the_owner_s_other_row_holds_no_named_result() -> Outcome {
     let one = [Proof::Request(pull(ONE))];
     assert_eq!(desk.ended("dev-row", "A", How::Done(&one))?.results, [ONE]);
     desk.settled("dev-row", TWO, PrState::Merged)?;
-    assert_eq!(desk.ended("dev-row", "B", How::Done(&[]))?.results, [TWO]);
+    let two = [Proof::Request(pull(TWO))];
+    assert_eq!(desk.ended("dev-row", "B", How::Done(&two))?.results, [TWO]);
     Ok(())
 }
 
@@ -206,7 +209,7 @@ fn only_a_row_that_waited_for_this_one_alone_starts() -> Outcome {
     );
     fs::write(desk.store().root().join(&other).join("plan.md"), plan)?;
     desk.settled("dev-row", ONE, PrState::Merged)?;
-    let closed = desk.ended("dev-row", "A", How::Done(&[]))?;
+    let closed = desk.ended("dev-row", "A", How::Done(&[Proof::Request(pull(ONE))]))?;
     assert_eq!(others(&closed), [format!("{other} E")]);
     Ok(())
 }
@@ -220,7 +223,48 @@ fn a_row_of_a_table_without_a_state_is_refused() -> Outcome {
         "| task | owner |\n|---|---|\n| A. one | dev-row |\n",
     )?;
     desk.settled("dev-row", ONE, PrState::Merged)?;
-    let refused = desk.ends("dev-row", "A", How::Done(&[])).refused();
+    let one = [Proof::Request(pull(ONE))];
+    let refused = desk.ends("dev-row", "A", How::Done(&one)).refused();
     assert!(refused.contains("has no `state` column"), "{refused}");
+    Ok(())
+}
+
+/// Break: take every merged request of the owner for what a row leaves, though nobody took the row.
+#[test]
+fn a_row_that_nobody_took_ends_by_the_merged_request_it_names() -> Outcome {
+    let named = format!("| B. two, {TWO} | dev-row | | open |");
+    let desk = desk(&["| A. one | dev-row | | open |", &named])?;
+    desk.settled("dev-row", ONE, PrState::Merged)?;
+    desk.settled("dev-row", TWO, PrState::Merged)?;
+    let refused = desk.ends("dev-row", "A", How::Done(&[])).refused();
+    assert!(refused.starts_with("nothing shows what row A of"), "{refused}");
+    assert_eq!(desk.ended("dev-row", "B", How::Done(&[]))?.results, [TWO]);
+    Ok(())
+}
+
+/// Break: read how its requests stand before a row is given up.
+#[test]
+fn a_row_is_given_up_while_github_is_silent() -> Outcome {
+    let desk = desk(&["| A. one | dev-row | | open |"])?;
+    desk.linked_by("dev-row", ONE)?;
+    let silent = FakeGitHub {
+        failing: BTreeSet::from([Batch::PrStates]),
+        ..FakeGitHub::default()
+    };
+    let mut lead = desk.co("team-lead");
+    assert!(lead.finish(desk.id(), "A", How::Done(&[]), Some(&silent)).is_err());
+    let given_up = lead.finish(desk.id(), "A", How::Dropped("no use"), Some(&silent))?;
+    assert!(matches!(given_up, Finish::Closed(_)));
+    Ok(())
+}
+
+/// Break: keep a file as typed, and the log names one that nobody finds from another folder.
+#[test]
+fn a_file_is_kept_by_its_whole_path() -> Outcome {
+    let from =
+        |text: &str| -> Outcome<String> { Ok(text.parse::<Proof>()?.from_folder(Path::new("/work/one")).to_string()) };
+    assert_eq!(from("docs/design.md")?, "/work/one/docs/design.md");
+    assert_eq!(from("/else/design.md")?, "/else/design.md");
+    assert_eq!(from(ONE)?, ONE);
     Ok(())
 }

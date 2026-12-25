@@ -118,7 +118,7 @@ pub enum ForwardArgs {
         #[arg(required = true)]
         row: Vec<String>,
         /// What the row leaves, once each: a merged pull request, another link, a file, a message or a decision. Without
-        /// one it is the pull requests its owner linked in the task and merged since taking the row.
+        /// one it is its owner's merged pull requests of the task: those linked since the take, or named in the row.
         #[arg(long = "result", value_name = "link|file|M-id|P-id")]
         results: Vec<Proof>,
         /// Give the row up (team lead or manager): the rows that wait for it wait on.
@@ -290,6 +290,8 @@ impl Command for ForwardArgs {
                 dropped: _,
                 because,
             } => {
+                let folder = std::env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
+                let results: Vec<Proof> = results.into_iter().map(|one| one.from_folder(&folder)).collect();
                 for result in &results {
                     if let Proof::Message(message) = result {
                         ask::<ShowRoute>(place.daemon()?, message, ANSWER)?;

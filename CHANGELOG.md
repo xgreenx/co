@@ -23,7 +23,7 @@ What `main` has and no version yet.
 
 **Changed**
 
-- **`co finish <task> <row>` ends a plan row.** Its owner calls it, or the task's lead or manager. It takes the owner's merged pull requests as the proof, or what `--result` names. The owners of the rows that waited hear what came, a free one is offered, and the task's lead hears it. `--drop --because` gives a row up: what waited for it waits on, and its lead is asked. After the update each lead gets one list of the rows whose wait is over.
+- **`co finish <task> <row>` ends a plan row.** Its owner calls it, or the task's lead or manager. It takes as the proof the owner's merged pull requests that were linked since the take or that the row names, or what `--result` names. The owners of the rows that waited hear what came, a free one is offered, and the task's lead hears it. `--drop --because` gives a row up: what waited for it waits on, and its lead is asked. After the update each lead gets one list of the rows whose wait is over.
 - `co plan` offers no free row that still waits for another. It is offered when that ends.
 - **A press on Merge asks GitHub past a rule of the branch,** such as a missing approval, from the owner's account and for that pull request alone. The rule stands as a note beside the button. A merge that nobody pressed still stops at it. A check that a rule asks of everybody still stops the press, with GitHub's answer on the card.
 - The page's server writes each refused press to its log, with the reason.

@@ -5,10 +5,10 @@ use std::slice;
 use std::sync::Arc;
 
 use co_core::{Finished, Paused, Refusal, Resumed};
-use co_fixtures::tasks::session;
+use co_fixtures::tasks::{session, step};
 use co_messages::messages::record::Wake;
 use co_store::Row;
-use co_store::task::Task;
+use co_store::task::{Step, Task};
 use co_watch::duty::{Passed, Tell};
 use co_watch::resolved::{Offering, Resolved};
 
@@ -19,6 +19,7 @@ const TASK: &str = "T-0001";
 const LEAD: &str = "local_team-lead";
 const DEVELOPER: &str = "local_developer";
 const PEER: &str = "local_peer";
+const MANAGER: &str = "local_manager";
 const NOW: &str = "2026-12-18T10:00:00Z";
 
 /// Offers each free row to these members.
@@ -52,14 +53,18 @@ impl Desk {
 
     /// The log says that the developer ended `row`, which left `result`.
     fn finished(&self, row: &str, result: &str) {
-        let finished = Finished {
-            row: row.to_owned(),
-            results: vec![result.to_owned()],
-            dropped: None,
-        };
-        self.tasks
-            .append(TASK, &session(DEVELOPER), finished.into(), None)
-            .unwrap();
+        self.log(
+            DEVELOPER,
+            Finished {
+                row: row.to_owned(),
+                results: vec![result.to_owned()],
+                dropped: None,
+            },
+        );
+    }
+
+    fn log(&self, by: &str, finished: Finished) {
+        self.tasks.append(TASK, &session(by), finished.into(), None).unwrap();
     }
 
     fn pass(&self, to: &'static [&'static str]) -> Passed {
@@ -296,4 +301,40 @@ fn a_pass_that_fails_tells_its_news_at_the_next_with_what_came_in_between() {
     assert!(hears("local_next", "row `Mark` is done"), "{heard:?}");
     assert!(hears(PEER, "row `Two` waits for nothing now"), "{heard:?}");
     assert_eq!(desk.messages(), 3, "each is told once");
+}
+
+/// Break: tell the lead of a row that was given up as of one that is done.
+#[test]
+fn a_row_that_somebody_gave_up_reaches_the_lead_with_the_reason() {
+    let desk = Desk::waits(&["| Mark | dry-developer | | open |"]);
+    assert_eq!(desk.heard(), []);
+    desk.log(
+        DEVELOPER,
+        Finished {
+            row: "Mark".to_owned(),
+            results: Vec::new(),
+            dropped: Some("no use".to_owned()),
+        },
+    );
+    desk.after(&["| Mark | dry-developer | | dropped |"]);
+    let text = "T-0001 row `Mark` was given up by dry-developer: no use";
+    assert_eq!(desk.heard(), [told(LEAD, text)]);
+}
+
+/// Break: let a row left open in a closed task count as one that may still end, and its followers wait for good unheard.
+#[test]
+fn a_row_left_open_in_a_closed_task_is_asked_of_the_lead_once() {
+    let last = "| Last | dry-peer | T-0002 Mark | waiting |";
+    let desk = Desk::waits(&[last]);
+    let other = desk.tasks.create("Another", &session(MANAGER)).id;
+    assert_eq!(other, "T-0002");
+    let plan = "| task | owner | after | state |\n|---|---|---|---|\n| Mark | dry-developer | | open |\n";
+    fs::write(desk.store.root().join(&other).join("plan.md"), plan).unwrap();
+    assert_eq!(desk.heard(), []);
+    let closed = step(Step::Done, "finished: the last pull request merged");
+    desk.tasks.append(&other, &session(MANAGER), closed, None).unwrap();
+    let text = "T-0001: `T-0002 Mark` stands open in a closed task, and `Last` waits for it still. Name what comes in \
+                its place, take the name out, or give the row up as well.";
+    assert_eq!(desk.heard(), [(LEAD.to_owned(), true, text.to_owned())]);
+    assert_eq!(desk.heard(), []);
 }

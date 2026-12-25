@@ -60,8 +60,8 @@ struct Never {
     task: String,
     /// The name, as the row gives it.
     name: String,
-    /// Whether that row was given up; else no plan has it.
-    dropped: bool,
+    /// Why it never comes.
+    stands: Stands,
     row: String,
 }
 
@@ -125,11 +125,11 @@ impl Look {
         for task in self.open() {
             for row in self.rows(task) {
                 for one in self.waits.needed(&task.id, row) {
-                    if matches!(one.stands, Stands::Dropped | Stands::Unknown) {
+                    if one.stands.never() {
                         found.insert(Never {
                             task: task.id.clone(),
                             name: one.need.text,
-                            dropped: one.stands == Stands::Dropped,
+                            stands: one.stands,
                             row: row.id().to_owned(),
                         });
                     }
@@ -216,16 +216,17 @@ impl Look {
 
     /// The question to a lead for each name of `never` that no row waited for in vain before.
     fn in_vain(&self, never: &BTreeSet<Never>) -> Vec<Tell> {
-        let mut grouped: BTreeMap<(&str, &str, bool), Vec<&str>> = BTreeMap::new();
+        let mut grouped: BTreeMap<(&str, &str, Stands), Vec<&str>> = BTreeMap::new();
         for one in never {
-            let key = (one.task.as_str(), one.name.as_str(), one.dropped);
+            let key = (one.task.as_str(), one.name.as_str(), one.stands);
             grouped.entry(key).or_default().push(&one.row);
         }
-        let ask = |((id, name, dropped), rows): ((&str, &str, bool), Vec<&str>)| {
+        let ask = |((id, name, stands), rows): ((&str, &str, Stands), Vec<&str>)| {
             let task = self.open().find(|task| task.id == id)?;
-            let why = match dropped {
-                false => "is a row of no plan".to_owned(),
-                true => match self.end(task, &Need::of(name)).and_then(|end| end.dropped.as_deref()) {
+            let why = match stands {
+                Stands::Left => "stands open in a closed task".to_owned(),
+                Stands::Open | Stands::Done | Stands::Unknown => "is a row of no plan".to_owned(),
+                Stands::Dropped => match self.end(task, &Need::of(name)).and_then(|end| end.dropped.as_deref()) {
                     Some(why) => format!("was given up ({why})"),
                     None => "was given up".to_owned(),
                 },
@@ -249,8 +250,13 @@ impl Look {
             let from = heard.get(&task.id).copied().unwrap_or_default();
             for (end, by) in Look::ends(task).skip(from).filter(|(_, by)| *by != lead) {
                 let by = task.name_of(by, &self.roster);
-                let left: String = end.results.iter().map(|result| format!("\n- {result}")).collect();
-                let text = format!("{} row `{}` is done, says {by}. It leaves:{left}", task.id, end.row);
+                let text = match &end.dropped {
+                    Some(why) => format!("{} row `{}` was given up by {by}: {why}", task.id, end.row),
+                    None => {
+                        let left: String = end.results.iter().map(|result| format!("\n- {result}")).collect();
+                        format!("{} row `{}` is done, says {by}. It leaves:{left}", task.id, end.row)
+                    }
+                };
                 tells.push(Tell::notice(lead, text, Wake::Ride));
             }
         }
@@ -265,11 +271,11 @@ impl Look {
             for row in self.rows(task) {
                 let needed = self.waits.needed(&task.id, row);
                 let named: Vec<String> = needed.iter().map(ToString::to_string).collect();
-                let still = match needed.iter().any(|one| one.stands == Stands::Open) {
-                    true => continue,
+                let still = match needed.iter().any(|one| one.stands.never()) {
+                    true => "never comes",
                     false if needed.is_empty() => continue,
-                    false if needed.iter().all(|one| one.stands == Stands::Done) => "has come",
-                    false => "never comes",
+                    false if needed.iter().any(|one| one.stands == Stands::Open) => continue,
+                    false => "has come",
                 };
                 *lists.entry(self.lead(task)).or_default() += &format!(
                     "- {} `{}`, {}: {} {still}\n",

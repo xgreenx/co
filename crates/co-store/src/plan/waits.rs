@@ -6,6 +6,7 @@ use std::sync::{Arc, LazyLock};
 
 use co_core::{Body, Finished, TaskId, pattern};
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 
 use super::{Plan, Row};
 use crate::store::StoreError;
@@ -63,7 +64,8 @@ impl Need {
 }
 
 /// How what a row waits for stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Stands {
     /// It has work left.
     Open,
@@ -71,8 +73,17 @@ pub enum Stands {
     Done,
     /// It was given up, so what the row waits for never came.
     Dropped,
+    /// Its task closed while it had work left.
+    Left,
     /// No plan read here has a row of this name, and no log its end.
     Unknown,
+}
+
+impl Stands {
+    /// Whether it never comes as things stand.
+    pub fn never(self) -> bool {
+        matches!(self, Stands::Dropped | Stands::Left | Stands::Unknown)
+    }
 }
 
 impl From<&Finished> for Stands {
@@ -117,6 +128,7 @@ impl fmt::Display for Needed {
         match self.stands {
             Stands::Open | Stands::Done => Ok(()),
             Stands::Dropped => f.write_str(" (dropped)"),
+            Stands::Left => f.write_str(" (open in a closed task)"),
             Stands::Unknown => f.write_str(" (no such row)"),
         }
     }
@@ -250,10 +262,16 @@ impl Waits {
     /// What `row` of the open task `task` names to wait for, and how each stands.
     pub fn needed(&self, task: &str, row: &Row) -> Vec<Needed> {
         let mut needed = row.needed(self.rows(task), |other| self.named(other));
-        for one in needed.iter_mut().filter(|one| one.stands == Stands::Unknown) {
+        for one in &mut needed {
             let of = one.need.task.as_ref().map_or(task, TaskId::as_str);
-            let ended = self.ended.get(of).and_then(|rows| rows.get(&one.need.row));
-            one.stands = ended.copied().unwrap_or(Stands::Unknown);
+            match one.stands {
+                Stands::Open if self.closed.contains_key(of) => one.stands = Stands::Left,
+                Stands::Unknown => {
+                    let ended = self.ended.get(of).and_then(|rows| rows.get(&one.need.row));
+                    one.stands = ended.copied().unwrap_or(Stands::Unknown);
+                }
+                _ => {}
+            }
         }
         needed
     }
