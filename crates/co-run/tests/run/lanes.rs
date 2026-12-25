@@ -272,6 +272,7 @@ fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
         ("cargo check", false),
         ("cargo tree", false),
         ("cargo test --help", false),
+        ("cargo test --list", false),
         ("git status", false),
     ] {
         assert_eq!(some.queued_only(&words(line)), queued, "{line}");

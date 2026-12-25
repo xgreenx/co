@@ -369,11 +369,12 @@ impl Lanes {
     }
 
     /// Whether a member starts `command` through the queue alone: it is one the queue starts, or the script that starts
-    /// one, and the settings leave neither to be started by hand. One that asks for its help or version is free.
+    /// one, and the settings leave neither to be started by hand. One that asks for its help, its version or a list
+    /// of its tests is free.
     pub fn queued_only(&self, command: &[String]) -> bool {
         let Some(free) = &self.by_hand else { return false };
         let starts = |programs: &[Program]| programs.iter().any(|program| program.starts(command));
-        let asks = |word: &String| ["--help", "-h", "--version", "-V"].contains(&word.as_str());
+        let asks = |word: &String| ["--help", "-h", "--version", "-V", "--list"].contains(&word.as_str());
         let own = command.iter().take_while(|word| *word != "--");
         (starts(&self.programs) || self.is_script(command)) && !starts(free) && !own.into_iter().any(asks)
     }

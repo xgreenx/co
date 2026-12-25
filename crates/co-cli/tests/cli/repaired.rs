@@ -309,12 +309,14 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
             "cargo test -p engine 'a turn'",
         ),
         ("bash -c \"cargo test\"", "cargo test"),
-        ("CI=1 cargo test | tail -5", "cargo test"),
+        ("cargo test | tail -5", "cargo test"),
         (
             "/usr/local/bin/cargo +nightly --locked t engine",
             "cargo test --locked engine",
         ),
-        ("timeout 90 cargo test", "cargo test"),
+        ("timeout -k 5 90 cargo test", "cargo test"),
+        ("ls crates | xargs -n 1 cargo test -p", "cargo test -p"),
+        ("rustup run nightly cargo test", "cargo test"),
         ("zsh -lc 'cd engine && cargo test'", "cargo test"),
         ("bash build/run.sh engine 'cargo test'", "<command>"),
     ] {
@@ -329,11 +331,21 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
     for line in [
         "cargo fmt",
         "co run add --task T-1 -- cargo test",
+        "timeout 90 co run add --task T-1 -- cargo test",
+        "ls | xargs -0 grep cargo test",
+        "cargo test --list",
         "echo 'cargo test'",
         "git commit -m 'cargo test'",
     ] {
         assert_eq!(desk.answer(line)?, None, "{line}");
     }
+    let set = desk.answer("CI=1 SIZE='a b' cargo test")?.ok_or("a refusal")?;
+    let why = set.permission_decision_reason.ok_or("a reason")?;
+    assert!(
+        why.contains("`CI=1 SIZE='a b' co run add --task <task> -- cargo test`"),
+        "{why}"
+    );
+    assert!(why.contains("a run on this machine alone"), "{why}");
     desk.session = "local_nobody";
     assert_eq!(desk.answer("cargo test")?, None, "no member's session");
     desk.session = "local_developer";
