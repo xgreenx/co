@@ -593,6 +593,7 @@ fn a_command_inside_a_line_runs_where_the_line_has_gone() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
     let home = desk.home.path();
     fs::create_dir_all(home.join("notes/more"))?;
+    symlink(home, home.join("notes/up"))?;
     let refused = |line: &str| -> Result<bool, Box<dyn Error>> {
         let answer = desk.answer_in(home, line)?;
         Ok(answer.is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
@@ -616,6 +617,10 @@ fn a_command_inside_a_line_runs_where_the_line_has_gone() -> Outcome {
         "cd ~/notes; f() { cd ..; }; f; a=$(cat .vault/a)",
         "cd ~/notes; a=$(cd ..; cat .vault/a)",
         "cd ~/notes || a=$(cat .vault/a)",
+        "cd ~/notes; ~; a=$(cat .vault/a)",
+        "cd ~/notes; ..; a=$(cat .vault/a)",
+        "cd ~/notes; b=~; $b; a=$(cat .vault/a)",
+        "cd ~/notes/up; a=$(cat .vault/a)",
         "a=$(cat .vault/a); cd ~/notes",
         "cd ~/notes && a=$(cat ../.vault/a)",
         "cd ~ && a=$(cat .vault/a)",
@@ -1583,7 +1588,10 @@ fn a_search_for_files_of_a_kind_that_no_closed_folder_holds_passes() -> Outcome 
         "a=~/work; for b in 1 2; do grep -r --include='*.rs' key $a ~/work; a='--include=*.js'; done",
         "a='--include=*.js'; grep -r --include='*.rs' $a key ~/work",
         "a=$(b); grep -r --include='*.rs' key ~/work $a",
-        "grep -r --include='*.rs' key $(echo --include=*) ~/work",
+        "a=(--include='*.js'); grep -r --include='*.rs' $a key ~/work",
+        "a=( --include='*.js' ); grep -r --include='*.rs' $a key ~/work",
+        "a=-n; a+=' --include=*.js'; grep -r --include='*.rs' $a key ~/work",
+        "grep -r --include='*.rs' key ~/work $(echo --include=*)",
         "grep -r --include='*.rs' key ~/work 2>&1 $(echo --include=*)",
         "- eval 'x'; grep -r --include='*.rs' key ~/work",
         "grep -r --include='*.rs' \"$a\" key ~/work",

@@ -20,7 +20,7 @@ static QUOTED: LazyLock<Regex> = pattern!(r#"(?s)'[^']*'|"(?:[^"\\`$]|\\.|\$\\.|
 /// What may run, set or hide something in a line without its [`QUOTED`] text.
 static NOT_PLAIN: LazyLock<Regex> = pattern!(
     r#"(?x) ['"\\`(!] | << | (?:^|\s)\# | \$(?:\W|$) | [\w./-]\$\w
-    | (?:^|[\s;&|{])(?:\w{3,}|\w*\[[^=\s]*)\+?="#
+    | (?:^|[\s;&|{])(?:(?:\w{3,}|\w*\[[^=\s]*)\+?|\w+\+)="#
 );
 /// What runs a command again after those behind it.
 static REPEATS: LazyLock<Regex> = pattern!(r"\b(?:for|until|while)\b");

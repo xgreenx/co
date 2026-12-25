@@ -1132,7 +1132,10 @@ impl Look<'_> {
         let named = named.or_else(|| {
             // Its text stands in no word of the line.
             let asks = self.asks.take();
-            let named = script.heredocs.iter().find_map(|heredoc| self.heredoc(heredoc));
+            let named = script
+                .heredocs
+                .iter()
+                .find_map(|heredoc| self.heredoc(heredoc, &started));
             self.asks = asks;
             named
         });
@@ -1174,11 +1177,10 @@ impl Look<'_> {
         named
     }
 
-    /// The closed path in what a heredoc hands a shell or an interpreter.
-    fn heredoc(&mut self, heredoc: &Heredoc) -> Option<Named> {
+    /// The closed path in what a heredoc, of a line that began in the folder `started`, hands a shell or an interpreter.
+    fn heredoc(&mut self, heredoc: &Heredoc, started: &Path) -> Option<Named> {
         if heredoc.runs_inner() {
-            let folder = self.folder.clone();
-            let named = self.inner(&Text::Heredoc.inner(&heredoc.body), &folder);
+            let named = self.inner(&Text::Heredoc.inner(&heredoc.body), started);
             if named.is_some() {
                 return named;
             }
@@ -1254,7 +1256,9 @@ impl Look<'_> {
         if named.is_some() {
             return named;
         }
-        if MOVERS.contains(&ran.program.as_str()) {
+        // A shell may go into a folder whose name stands alone.
+        let goes = || ran.args.is_empty() && at(self.home, &self.folder, start(&ran.spelled)).is_dir();
+        if MOVERS.contains(&ran.program.as_str()) || (!ran.spelled.is_empty() && goes()) {
             self.moves += 1;
             self.settled = false;
         }
@@ -1271,7 +1275,7 @@ impl Look<'_> {
                 }
                 let started = self.asks.as_ref().is_some_and(|asks| asks.starts);
                 self.settled =
-                    started && self.moves == 1 && !to.is_some_and(|to| to.contains("..")) && self.folder.is_dir();
+                    started && self.moves == 1 && !to.is_some_and(|to| to.contains("..")) && self.stands_there();
             }
         }
         // Its program stands behind an option, as in `-e CODE`, or in the same word, as in `--eval=CODE`.
@@ -1279,6 +1283,12 @@ impl Look<'_> {
             return None;
         }
         ran.args.iter().find_map(|arg| self.code(arg))
+    }
+
+    /// Whether the folder the line has gone to is one, with no link on the way there.
+    fn stands_there(&self) -> bool {
+        let mut way = self.folder.ancestors().take_while(|folder| *folder != self.home);
+        self.folder.is_dir() && !way.any(Path::is_symlink)
     }
 
     /// The closed path among the arguments of `ran`.

@@ -251,14 +251,17 @@ impl Ran {
 
     /// `line` with each `$NAME` and `${NAME}` it sets itself, and `home` for `$HOME`, in place; a name set twice reads
     /// as its last value from there on. It holds no heredoc's text and no heredoc's operator, so what is read from it
-    /// again opens none. A name past [`FILLED`] stays as it is spelled.
+    /// again opens none. A name past [`FILLED`] or of a list stays as it is
+    /// spelled.
     pub fn with_variables(line: &str, home: &str) -> String {
-        Ran::with(line, home, |_| true)
+        Ran::with(line, home, |value| !value.starts_with('('))
     }
 
     /// The same, where a variable that holds what a command prints stays as it stands.
     pub fn with_known_variables(line: &str, home: &str) -> String {
-        Ran::with(line, home, |value| !value.contains("$(") && !value.contains('`'))
+        Ran::with(line, home, |value| {
+            !value.starts_with('(') && !value.contains("$(") && !value.contains('`')
+        })
     }
 
     /// `line` with the variables in place whose value is `known`.
