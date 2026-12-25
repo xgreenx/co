@@ -157,7 +157,7 @@ impl<'r> Board<'r> {
         })
     }
 
-    /// The rows of [`FreeRow::among`] that wait for nothing.
+    /// The rows of [`FreeRow::among`] that wait for nothing, those of each task as [`Task::by_row_orbit`] has them.
     pub(crate) fn free(&self, member: &Member, limits: &StaffLimits, staff: Option<&Roster>) -> Vec<FreeRow> {
         let of = |open: &OpenTask<'_>| {
             let rows = FreeRow::among(member, &open.rows, &open.task, limits, staff);
@@ -167,18 +167,21 @@ impl<'r> Board<'r> {
                     task: open.task.id.clone(),
                     row: row.clone(),
                 });
-            free.collect::<Vec<_>>()
+            let mut free: Vec<FreeRow> = free.collect();
+            free.sort_by(|one, other| open.task.by_row_orbit(&one.row, &other.row));
+            free
         };
         self.tasks.iter().flat_map(of).collect()
     }
 
     /// The rows of its own that `member` can work on now, none of a paused task. Where some of its open pull requests
     /// name no row, those of a task with more ready rows than such requests are all here: nothing tells which of them
-    /// the requests are for.
+    /// the requests are for. Those of each task go as [`Task::by_row_orbit`] has them.
     pub(crate) fn to_start(&self, member: &Member) -> Vec<FreeRow> {
         let of = |open: &OpenTask<'_>| {
             let share = open.share(member, self);
-            let ready = if share.to_start() > 0 { share.ready } else { Vec::new() };
+            let mut ready = if share.to_start() > 0 { share.ready } else { Vec::new() };
+            ready.sort_by(|one, other| open.task.by_row_orbit(one, other));
             let rows = ready.into_iter().map(|row| FreeRow {
                 task: open.task.id.clone(),
                 row: row.clone(),

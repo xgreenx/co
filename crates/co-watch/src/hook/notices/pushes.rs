@@ -6,28 +6,23 @@ use crate::hook::notices::Teller;
 use crate::hook::notices::told::Told;
 use crate::hook::pushed::Pushed;
 use co_core::{PrState, PullRequestRef, Sha};
-use co_github::{Activity, GitHub};
+use co_github::{Activity, GitHub, GitHubError};
 use co_ledger::{Consent, ConsentError};
 use co_messages::messages::record::Wake;
 use co_store::task::Task;
+use jiff::SignedDuration;
 use std::collections::BTreeSet;
+use std::slice;
+
+/// How long after a push its head has a check at the latest, where its repository runs any.
+const FIRST_CHECK: SignedDuration = SignedDuration::from_mins(1);
 
 impl<G: GitHub> Teller<G> {
-    /// Tells what a push of `pr` leaves to tell: the reviewers it left behind, and the member `linked` names of a
-    /// person's commit. GitHub's state and head of it are read only where somebody judged it before, since a delivery
-    /// that comes late names a head that is gone.
+    /// Tells what a push of `pr` leaves to tell: the member `linked` names of a person's commit. The reviewers it left
+    /// behind hear once the CI of its head passed; where somebody judged it before, whether it runs any is looked at
+    /// after [`FIRST_CHECK`].
     pub(crate) fn pushed_to(&mut self, pr: &PullRequestRef, linked: Option<&Linked>) -> Result<(), Untold> {
-        let linking = self.linking(pr);
-        if self.judged(pr, &linking)? {
-            let read = self.settlement(pr).map_err(|e| {
-                tracing::warn!(url = %pr, error = %e, "co watch.github: a pushed PR was not read");
-                Untold
-            })?;
-            match read {
-                Some(now) if now.state == PrState::Open => self.pushed(pr, &now.head, &linking)?,
-                _ => return Ok(()),
-            }
-        }
+        self.await_check(pr, &self.linking(pr), None)?;
         match linked {
             Some(linked) => {
                 self.committed(pr, linked)?;
@@ -57,12 +52,34 @@ impl<G: GitHub> Teller<G> {
             .try_for_each(|question| self.log.once(&linked.to, question, Wake::Now))
     }
 
-    /// Whether a reviewer who would hear of a push gave a verdict on `pr` in a task of `linking`, at any head.
-    fn judged(&self, pr: &PullRequestRef, linking: &[Task]) -> Result<bool, Untold> {
+    /// Has the open PR `pr` looked at after [`FIRST_CHECK`] where a reviewer judged it in a task of `linking`, and none of
+    /// its verdicts is at `head`, where that is known.
+    pub(crate) fn await_check(
+        &mut self,
+        pr: &PullRequestRef,
+        linking: &[Task],
+        head: Option<&Sha>,
+    ) -> Result<(), Untold> {
+        if self.judged(pr, linking, head)? {
+            let due = self.reads.clock.now() + FIRST_CHECK;
+            self.unchecked.insert(pr.clone(), due.into());
+        }
+        Ok(())
+    }
+
+    /// Has the CI of `pr`, a draft no more, looked at after [`FIRST_CHECK`]: a head that runs no new check has no other
+    /// event.
+    pub(crate) fn made_ready(&mut self, pr: &PullRequestRef) {
+        let due = self.reads.clock.now() + FIRST_CHECK;
+        self.fresh.insert(pr.clone(), due.into());
+    }
+
+    /// Whether a reviewer who would hear of a push gave a verdict on `pr` in a task of `linking`, and none at `head`.
+    fn judged(&self, pr: &PullRequestRef, linking: &[Task], head: Option<&Sha>) -> Result<bool, Untold> {
         let gone = self.gone()?;
         Ok(linking
             .iter()
-            .any(|task| !Pushed::reviewers_of(task, pr, None, &gone).is_empty()))
+            .any(|task| !Pushed::reviewers_of(task, pr, head, &gone).is_empty()))
     }
 
     /// Tells the member `linked` names of the newest commit a person of the repo made on `pr`, open and the company's.
@@ -81,13 +98,30 @@ impl<G: GitHub> Teller<G> {
         self.say(linked, &pr.to_string(), &told)
     }
 
-    /// Tells each reviewer of `pr`, open at `head`, whose verdicts in a task of `linking` were all at other heads and do
-    /// not count at this one, how to read what changed since.
-    pub(crate) fn pushed(&mut self, pr: &PullRequestRef, head: &Sha, linking: &[Task]) -> Result<(), Untold> {
+    /// Tells each reviewer of `pr`, open at a head that runs no check, whose verdicts in a task were all at other heads
+    /// and do not count at this one, how to read what changed since. GitHub is read, since the push that brought the news
+    /// may be an older one.
+    pub(crate) fn unchecked(&mut self, pr: &PullRequestRef) -> Result<(), Untold> {
+        let unread = |e: GitHubError| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: a pushed PR was not read");
+            Untold
+        };
+        let checks = self.reads.checks.read(slice::from_ref(pr), self.reads.clock.now());
+        if checks.map_err(unread)?.values().any(|ci| ci.state.is_some()) {
+            return Ok(());
+        }
+        let head = match self.settlement(pr).map_err(unread)? {
+            Some(now) if now.state == PrState::Open => now.head,
+            _ => return Ok(()),
+        };
         let gone = self.gone()?;
-        for task in linking {
-            let pushed = Pushed { task, url: pr, head };
-            let text = pushed.text(&self.co);
+        for task in &self.linking(pr) {
+            let pushed = Pushed {
+                task,
+                url: pr,
+                head: &head,
+            };
+            let text = pushed.unchecked(&self.co);
             for member in self.behind(&pushed, &gone, &text)? {
                 self.log.once(member, &text, Wake::Ride)?;
             }
@@ -104,7 +138,7 @@ impl<G: GitHub> Teller<G> {
             if pushed.over() {
                 continue;
             }
-            let text = pushed.passed();
+            let text = pushed.passed(&self.co);
             for member in self.behind(&pushed, &gone, &text)? {
                 let wake = match self.settles.asked(member, pr) {
                     true => Wake::Now,

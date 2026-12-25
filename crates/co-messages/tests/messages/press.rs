@@ -2,6 +2,9 @@
 //! told of its end.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -266,12 +269,26 @@ impl Page {
             acting: world.clone(),
             secrets: Arc::new(Password),
             busy: Busy::default(),
-            waiting: Waiting::default(),
+            waiting: Waiting::open(folder.path().join(Waiting::FILE)),
         };
         Page {
             world,
             pressing,
             folder,
+        }
+    }
+
+    /// The file of the presses that wait.
+    fn file(&self) -> PathBuf {
+        self.folder.path().join(Waiting::FILE)
+    }
+
+    /// The daemon started anew on the same log.
+    fn restarted(&self) -> Pressing {
+        Pressing {
+            busy: Busy::default(),
+            waiting: Waiting::open(self.file()),
+            ..self.pressing.clone()
         }
     }
 
@@ -727,26 +744,87 @@ fn a_rule_is_tried_again_once_its_checks_have_passed_and_only_once() {
     assert!(page.waits_for().is_some());
 }
 
-/// A record starts no merge. Break: start again what the log says waits.
+/// Breaks, each in turn: keep the press in memory alone, and it ends with the daemon; leave its entry as it starts, and the
+/// file holds a press that is over.
 #[test]
-fn a_press_that_waited_ends_with_the_daemon() {
-    for (read, merged) in [(not_done("It is open."), false), (done(), true)] {
+fn a_press_that_waits_goes_on_after_a_restart() {
+    let page = Page::with(merge(false), vec![waits(WaitsOn::Conflict)]);
+    page.press();
+    let mode = fs::metadata(page.file()).expect("the file").permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    page.shows(Some(held_back(WaitsOn::Conflict, None)), vec![done()], Vec::new());
+    page.restarted().read_again(signed_in);
+    assert_eq!(page.started().len(), 1, "it still conflicts");
+    page.shows(None, vec![done()], vec![not_done("It is open.")]);
+    let daemon = page.restarted();
+    daemon.read_again(signed_in);
+    // The start holds the item, and this look waits for it.
+    daemon.read_again(signed_in);
+    assert_eq!(page.started(), [(merge(false), true), (merge(false), true)]);
+    assert_eq!(page.item(), None);
+    let left = fs::read_to_string(page.file()).expect("the file");
+    assert!(!left.contains(PR), "{left}");
+}
+
+/// The log's line starts no merge, and the file none that the log doesn't hold. Breaks, each in turn: go on by the log
+/// alone; or by the item's number alone.
+#[test]
+fn a_press_ends_with_the_daemon_where_file_and_log_tell_two_things() {
+    type Change = fn(String) -> Option<String>;
+    let changes: [(&str, Change); 6] = [
+        ("no file", |_| None),
+        ("a file that does not read", |file| Some(file.replace('}', ""))),
+        ("a later version", |file| Some(file.replace("\"v\":1", "\"v\":2"))),
+        ("another commit", |file| Some(file.replace(HEAD, LATER))),
+        ("another step", |file| Some(file.replace("\"step\":0", "\"step\":1"))),
+        ("another moment", |file| Some(file.replace("T12:", "T11:"))),
+    ];
+    for (why, change) in changes {
         let page = Page::with(merge(false), vec![waits(WaitsOn::Conflict)]);
         page.press();
-        page.shows(None, Vec::new(), vec![read]);
-        let restarted = Pressing {
-            waiting: Waiting::default(),
-            ..page.pressing.clone()
-        };
-        restarted.read_again(signed_in);
-        assert_eq!(page.started().len(), 1);
-        match merged {
-            true => assert_eq!(page.item(), None),
-            false => {
-                assert!(matches!(page.stand(), Stand::Failed { why, next: Some(_), .. } if why.contains("restarted")))
-            }
+        let file = fs::read_to_string(page.file()).expect("the file");
+        let changed = change(file.clone());
+        assert_ne!(changed.as_deref(), Some(&*file), "{why}");
+        match changed {
+            Some(changed) => fs::write(page.file(), changed).expect("a file"),
+            None => fs::remove_file(page.file()).expect("it goes"),
         }
+        page.shows(None, Vec::new(), vec![not_done("It is open.")]);
+        page.restarted().read_again(signed_in);
+        assert_eq!(page.started().len(), 1, "{why}");
+        let stand = page.stand();
+        let restarted = matches!(&stand, Stand::Failed { why, next: Some(_), .. } if why.contains("restarted"));
+        assert!(restarted, "{why}: {stand:?}");
     }
+}
+
+/// Break: say that the press failed without a look at GitHub, and a merge that somebody else did stands as failed.
+#[test]
+fn a_press_that_ends_with_the_daemon_is_done_where_it_merged() {
+    let page = Page::with(merge(false), vec![waits(WaitsOn::Conflict)]);
+    page.press();
+    fs::remove_file(page.file()).expect("it goes");
+    page.shows(None, Vec::new(), vec![done()]);
+    page.restarted().read_again(signed_in);
+    assert_eq!((page.started().len(), page.item()), (1, None));
+}
+
+/// The daemon stopped before the file was written. Break: go on by the file alone, and it merges.
+#[test]
+fn an_end_in_the_log_ends_a_press_that_the_file_still_holds() {
+    let page = Page::with(merge(false), vec![waits(WaitsOn::Conflict)]);
+    page.press();
+    let file = fs::read(page.file()).expect("the file");
+    page.pressing.take_back(1).expect("it waits");
+    fs::write(page.file(), file).expect("a file");
+    page.shows(None, vec![done()], Vec::new());
+    let daemon = page.restarted();
+    daemon.read_again(signed_in);
+    daemon.read_again(signed_in);
+    assert_eq!(page.started().len(), 1);
+    let left = fs::read_to_string(page.file()).expect("the file");
+    assert!(!left.contains(PR), "{left}");
 }
 
 /// A clock that shows seven days after [`Noon`].
@@ -759,14 +837,15 @@ impl Clock for NextWeek {
 }
 
 /// Breaks: leave out one of the three, and a merge that the owner forgot or stopped goes through, or one of a browser they
-/// signed out; or ask only for the stop that stands, and one that was lifted before the look ends nothing.
+/// signed out, a restart of the daemon between or not; or ask only for the stop that stands, and one that was lifted before
+/// the look ends nothing.
 #[test]
 fn a_press_that_waits_ends_after_seven_days_by_a_stop_of_all_work_and_with_its_sign_in() {
     let page = Page::with(merge(false), vec![waits(WaitsOn::Conflict)]);
     page.press();
     let later = Pressing {
         clock: Arc::new(NextWeek),
-        ..page.pressing.clone()
+        ..page.restarted()
     };
     later.read_again(signed_in);
     assert!(matches!(page.stand(), Stand::Failed { why, .. } if why.contains("seven days")));
@@ -775,7 +854,7 @@ fn a_press_that_waits_ends_after_seven_days_by_a_stop_of_all_work_and_with_its_s
         let page = Page::with(merge(false), vec![waits(WaitsOn::Conflict)]);
         page.press();
         page.hears(words);
-        page.pressing.read_again(signed_in);
+        page.restarted().read_again(signed_in);
         assert!(matches!(page.stand(), Stand::Failed { why, .. } if why.contains("All work was stopped")));
         assert_eq!(page.started().len(), 1);
     }
@@ -785,7 +864,7 @@ fn a_press_that_waits_ends_after_seven_days_by_a_stop_of_all_work_and_with_its_s
     page.pressing
         .read_again(|_| Err(Refusal::new("the sign-ins do not read")));
     assert!(page.waits_for().is_some());
-    page.pressing.read_again(|browser| Ok(*browser != laptop()));
+    page.restarted().read_again(|browser| Ok(*browser != laptop()));
     assert!(matches!(page.stand(), Stand::Failed { why, .. } if why.contains("signed out")));
     assert_eq!(page.started().len(), 1);
 }

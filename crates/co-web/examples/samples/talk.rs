@@ -20,7 +20,7 @@ use co_messages::messages::record::{Awaited, Ending, MessageId, Read, Record, Ru
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::send::{Sending, Settlements};
-use co_messages::word::{Came, Company as WordCompany, Form, PauseNotices, RowNow, Word, WordMail, Worded, Words};
+use co_messages::word::{Came, Company as WordCompany, Form, RowNow, Word, WordMail, Worded, Words, WorkNotices};
 use co_page::mail::{Mail as Signs, Unread};
 use co_page::seen::Seen;
 use co_page::talk::{Ask, Talk, TaskTalk};
@@ -140,7 +140,7 @@ impl Desk {
             room: Arc::clone(&room),
             staff: company.staff(),
             limits,
-            pause: PauseNotices {
+            notices: WorkNotices {
                 room,
                 staff: company.staff(),
                 clock: clock.clone(),

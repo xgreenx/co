@@ -25,7 +25,7 @@ pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use mail::WordMail;
 pub use said::{Answered, Came, Company, FileRooms, LONGEST, NotSaid, RowNow, Speakers, Words};
-pub use tell::PauseNotices;
+pub use tell::WorkNotices;
 
 /// What the owner says with a form of the page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +99,15 @@ pub enum Word {
         /// Its new orbit.
         to: Orbit,
     },
+    /// Says how soon a row of a task's plan is wanted.
+    RowOrbit {
+        /// The task.
+        task: TaskId,
+        /// The row.
+        row: RowName,
+        /// Its new orbit.
+        to: Orbit,
+    },
     /// Stops all work.
     Stop,
     /// Lets all work go on after a stop.
@@ -154,6 +163,7 @@ impl Word {
             | Word::Assign { .. }
             | Word::Free { .. }
             | Word::Orbit { .. }
+            | Word::RowOrbit { .. }
             | Word::Stop
             | Word::GoOn
             | Word::Later { .. }
@@ -171,6 +181,7 @@ impl Word {
             | Word::Assign { task, .. }
             | Word::Free { task, .. }
             | Word::Orbit { task, .. }
+            | Word::RowOrbit { task, .. }
             | Word::Pause { task, .. } => Some(task),
             Word::Answer { .. }
             | Word::AskBack { .. }
@@ -188,9 +199,12 @@ impl Word {
     /// Whether the owner can take it back: it changed a record alone, which held something else before.
     pub fn undoable(&self) -> bool {
         match self {
-            Word::Free { .. } | Word::Orbit { .. } | Word::Later { .. } | Word::Pause { .. } | Word::Quiet { .. } => {
-                true
-            }
+            Word::Free { .. }
+            | Word::Orbit { .. }
+            | Word::RowOrbit { .. }
+            | Word::Later { .. }
+            | Word::Pause { .. }
+            | Word::Quiet { .. } => true,
             Word::Answer { .. }
             | Word::AskBack { .. }
             | Word::Task { .. }
@@ -228,6 +242,7 @@ impl Word {
             Word::Free { task, on: true } => format!("In {task}, ask me only about critical pull requests."),
             Word::Free { task, on: false } => format!("In {task}, ask me before every merge."),
             Word::Orbit { task, to } => format!("Move {task} to {}.", Place(*to)),
+            Word::RowOrbit { task, row, to } => format!("Move {row} of {task} to {}.", Place(*to)),
             Word::Stop => "Stop all work.".to_owned(),
             Word::GoOn => "Let all work go on.".to_owned(),
             Word::Later { item, until } => {

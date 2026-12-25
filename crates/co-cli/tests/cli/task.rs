@@ -2,6 +2,7 @@
 //! writes and prints, and who may run it.
 
 use std::ffi::OsStr;
+use std::fs;
 use std::process::Command;
 
 use co_core::Orbit;
@@ -114,6 +115,26 @@ fn the_manager_places_a_task() {
         assert_eq!(moved.out, format!("{name:<5}  {}\n", case.staffed));
         assert_eq!(case.orbit(), Some(orbit));
     }
+}
+
+/// Break: move the whole task where a row is named.
+#[test]
+fn the_manager_places_a_row_of_a_task() {
+    let case = Case::new();
+    let plan = "| task | owner | state |\n|---|---|---|\n| Menu. draw | free (developer) | open |\n";
+    fs::write(case.folder.root().join(&case.staffed).join("plan.md"), plan).expect("a plan");
+    let before = case.orbit();
+    let row = format!("{}/Menu", case.staffed);
+    let moved = case.co("manager", &["task", "move", &row], &["later"]);
+    assert_eq!(
+        (moved.code, moved.out),
+        (Some(0), format!("later  {row}\n")),
+        "{}",
+        moved.err
+    );
+    let task = case.folder.store().load(&case.staffed).expect("the task");
+    assert_eq!(task.row_places.get("Menu").map(|place| place.orbit), Some(Orbit::Later));
+    assert_eq!(case.orbit(), before);
 }
 
 /// Break: drop the manager check, and the developer's move is written.

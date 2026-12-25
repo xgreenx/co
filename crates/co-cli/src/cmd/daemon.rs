@@ -1,5 +1,6 @@
 //! `daemon`: the server that answers co's requests on the company store's socket, one handler per route.
 
+pub mod closedplaces;
 pub mod deciding;
 mod givesback;
 pub mod hearing;
@@ -111,6 +112,7 @@ use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
 use super::slack::released::ReleasedTasks;
 use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
+use closedplaces::ClosedPlaces;
 use hearing::StoreHearing;
 use now::Now;
 use parts::Parts;
@@ -975,6 +977,13 @@ impl Daemon {
         };
         running.start(&duties, approved).map_err(started)?;
         running.start(&duties, DrillWatch::of(&self.home)).map_err(started)?;
+        let closed = ClosedPlaces {
+            main: self.main.clone(),
+            home: self.home.clone(),
+            state: self.home.state_dir(&self.id),
+            walk: None,
+        };
+        running.start(&duties, closed).map_err(started)?;
         if !deploys.is_empty() {
             let deploys = Deploys {
                 rows: deploys,
@@ -1003,6 +1012,11 @@ impl Daemon {
                 };
                 running.start(&duties, unmerged).map_err(started)?;
             }
+        }
+        match self.left_approvals() {
+            Ok(Some(left)) => running.start(&duties, left).map_err(started)?,
+            Ok(None) => {}
+            Err(error) => tracing::error!(%error, "co daemon: no approval that a dead run left is taken back"),
         }
         let judge = self.looks(room, &self.github());
         let offers = Offers::of(Arc::clone(&kept), sending, self.github(), judge, offers);

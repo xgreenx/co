@@ -19,6 +19,7 @@ mod roles;
 mod row_talk;
 mod rows;
 mod runs;
+mod stands;
 mod steps;
 mod stumble;
 mod switches;

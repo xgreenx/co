@@ -15,7 +15,7 @@ use co_messages::files::{Attached, Files, Picked, Sum};
 use co_messages::messages::record::Sent;
 use co_messages::msg::answer_files::{NoteFiles, NoteFilesRoute};
 use co_messages::queue::{Resolve, Resolved};
-use co_messages::word::{Came, Company, Form, PauseNotices, RowNow, Said, Word, WordMail, Words};
+use co_messages::word::{Came, Company, Form, RowNow, Said, Word, WordMail, Words, WorkNotices};
 use co_store::called::called;
 use co_store::task::{Task, Tasks as _};
 use tempfile::TempDir;
@@ -103,7 +103,7 @@ impl Post {
             room: Arc::clone(&desk.room),
             staff: Arc::clone(&desk.sending.staff),
             limits: Arc::clone(&desk.sending.limits),
-            pause: PauseNotices {
+            notices: WorkNotices {
                 room: Arc::clone(&desk.room),
                 staff: Arc::clone(&desk.sending.staff),
                 clock: clock.clone(),
@@ -144,7 +144,7 @@ impl Post {
             room: Arc::clone(&self.mail.room),
             staff: Arc::clone(&self.mail.staff),
             limits: Arc::clone(&self.mail.limits),
-            pause: PauseNotices {
+            notices: WorkNotices {
                 room: Arc::clone(&self.mail.room),
                 staff: Arc::clone(&self.mail.staff),
                 clock: self.mail.clock.clone(),

@@ -19,7 +19,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::question::{Answered, Asking, Reply};
 use co_messages::send::Sending;
-use co_messages::word::{Company, Form, PauseNotices, RowNow, Said, Word, WordMail, Worded, Words};
+use co_messages::word::{Company, Form, RowNow, Said, Word, WordMail, Worded, Words, WorkNotices};
 use co_store::task::{Step, Tasks as _};
 use jiff::SignedDuration;
 
@@ -129,7 +129,7 @@ impl Office {
             room: Arc::clone(&sending.room),
             staff: Arc::clone(&sending.staff),
             limits: Arc::clone(&sending.limits),
-            pause: PauseNotices {
+            notices: WorkNotices {
                 room: Arc::clone(&sending.room),
                 staff: Arc::clone(&sending.staff),
                 clock: sending.clock.clone(),

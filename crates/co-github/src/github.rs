@@ -21,6 +21,7 @@ mod pause;
 mod process;
 pub mod pull_request;
 pub mod reader;
+pub mod record;
 pub(crate) mod rest;
 mod stamp;
 pub mod state;
@@ -37,6 +38,7 @@ use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
     PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
+use crate::github::record::HeadRecord;
 use crate::github::touched::Touched;
 
 /// A result of a GitHub or git read.
@@ -56,6 +58,8 @@ pub trait GitHub: Sync {
     fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>>;
     /// Everybody who touched `pr`. An error where GitHub lists only some of them.
     fn touched(&self, pr: &PullRequestRef) -> Result<Touched>;
+    /// What GitHub itself records of `pr`'s head: whose pushes made its branch, and which app's checks ran there.
+    fn head_record(&self, pr: &PullRequestRef) -> Result<HeadRecord>;
     /// How CI stands on each PR's head; a PR with no commit is left out.
     fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>>;
     /// Each PR's merge state.

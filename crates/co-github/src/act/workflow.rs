@@ -270,7 +270,7 @@ impl OnGitHub for OnRun<'_> {
         }
     }
 
-    fn send(&self, github: &Gh, again: AskAgain, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {
+    fn send(&self, github: &Gh, again: AskAgain, sign: Sign<'_>, _: &Before) -> Result<Option<String>, GitHubError> {
         match *self {
             OnRun::Start {
                 repo,

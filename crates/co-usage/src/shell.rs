@@ -1,7 +1,7 @@
 //! The commands a Bash line runs, each a program and its arguments. It reads words, not a whole shell: quotes, escapes,
 //! comments and heredoc bodies are honoured, and a command inside a quoted substitution is not seen.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::iter;
 use std::mem;
@@ -17,8 +17,9 @@ const BETWEEN: &str = ";|&()\n";
 /// The signs that open a file for a command.
 const OPENERS: [char; 2] = ['<', '>'];
 /// Stand for these signs in quotes, or behind a backslash, while a line is read: there they are text, and neither open
-/// a file nor end a command.
-const QUOTED: [(char, char); 4] = [
+/// a file nor end a command, as the one that ends a `find -exec`.
+const QUOTED: [(char, char); 5] = [
+    (';', '\u{F8FB}'),
     ('>', '\u{F8FF}'),
     ('<', '\u{F8FE}'),
     ('(', '\u{F8FD}'),
@@ -40,8 +41,9 @@ static WHOLE: LazyLock<Regex> = pattern!(r"&>|>&|>\|");
 /// A variable set before a program, as in `CI=1 cargo test`.
 static SET: LazyLock<Regex> = pattern!(r"^\w+=");
 /// A variable set on a line, and its value, with what a `$(…)` in it runs.
-static ASSIGNED: LazyLock<Regex> =
-    pattern!(r#"(?m)(?:^|[\s;&|(])(\w+)=("[^"\n]*"|'[^'\n]*'|(?:\$\([^()\n]*\)|[^\s;&|)])*)"#);
+static ASSIGNED: LazyLock<Regex> = pattern!(
+    r#"(?m)(?:^|[\s;&|(])(\w+)=("[^"\n]*"|'[^'\n]*'|\((?:\$\([^()\n]*\)|[^()])*\)|(?:\$\([^()\n]*\)|[^\s;&|)])*)"#
+);
 /// A variable read, as `$NAME` or `${NAME}`.
 static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 
@@ -250,26 +252,126 @@ impl Ran {
 
     /// `line` with each `$NAME` and `${NAME}` it sets itself, and `home` for `$HOME`, in place; a name set twice reads
     /// as its last value from there on. It holds no heredoc's text and no heredoc's operator, so what is read from it
-    /// again opens none. A name past [`FILLED`] stays as it is spelled.
+    /// again opens none. A list reads as its words. A name past [`FILLED`] stays as it is spelled.
     pub fn with_variables(line: &str, home: &str) -> String {
+        Ran::with(line, home, Ran::value)
+    }
+
+    /// The same, where a variable that holds a list or what a command prints stays as it stands.
+    pub fn with_known_variables(line: &str, home: &str) -> String {
+        Ran::with(line, home, |value| {
+            let known = !value.starts_with('(') && !value.contains("$(") && !value.contains('`');
+            known.then(|| Ran::bare(value))
+        })
+    }
+
+    /// A variable's value without the quotes round it.
+    fn bare(value: &str) -> String {
+        value.trim_matches(['"', '\'']).to_owned()
+    }
+
+    /// `line` without its heredocs, and with none of their operators, which would open one when it is read again.
+    fn unfed(line: &str) -> String {
         let script = Ran::without_heredocs(line);
-        let script = HEREDOC.replace_all(&script, |found: &Captures<'_>| found[0].replacen("<<", " ", 1));
+        HEREDOC
+            .replace_all(&script, |found: &Captures<'_>| found[0].replacen("<<", " ", 1))
+            .into_owned()
+    }
+
+    /// `line` with each variable in place that `read` finds a value for in what it is set to.
+    fn with(line: &str, home: &str, read: impl Fn(&str) -> Option<String>) -> String {
+        let script = Ran::unfed(line);
         let mut values = HashMap::from([("HOME".to_owned(), home.to_owned())]);
         let mut whole = String::new();
         let mut left = FILLED;
         let mut from = 0;
-        for set in ASSIGNED.captures_iter(&script) {
-            let (name, value) = (&set[1], set.get(2).map_or("", |value| value.as_str()));
-            let end = set.get_match().end();
+        while let Some((name, value, end)) = Ran::set_after(&script, from) {
             whole.push_str(&Ran::filled(&script[from..end], &values, &mut left));
-            values.insert(
-                name.to_owned(),
-                Ran::filled(value.trim_matches(['"', '\'']), &values, &mut left),
-            );
+            match read(value) {
+                Some(value) => values.insert(name.to_owned(), Ran::filled(&value, &values, &mut left)),
+                None => values.remove(name),
+            };
             from = end;
         }
         whole.push_str(&Ran::filled(&script[from..], &values, &mut left));
         whole
+    }
+
+    /// The first variable that `script` sets behind `from`, its value, and where the next one may be set.
+    fn set_after(script: &str, from: usize) -> Option<(&str, &str, usize)> {
+        let set = ASSIGNED.captures_at(script, from)?;
+        let (name, value) = (set.get(1)?.as_str(), set.get(2)?);
+        // What looks like a list may be quoted text, and its `)` stand far behind: what is set in between counts.
+        let end = match value.as_str().starts_with('(') {
+            true => value.start() + 1,
+            false => value.end(),
+        };
+        Some((name, value.as_str(), end))
+    }
+
+    /// `line`, without its heredocs, once for each value of a name that it sets to more than one and reads: the name
+    /// reads as that value from where it is set to it, and before that as the one set last. None where that is more text
+    /// than [`FILLED`]. What seems to set a name may be quoted text or a word of a list, so the shell may read an earlier
+    /// value than the last.
+    pub fn with_each_value(line: &str) -> Option<Vec<String>> {
+        let script = Ran::unfed(line);
+        let read: HashSet<&str> = VARIABLE
+            .captures_iter(&script)
+            .filter_map(|name| Some(name.get(1)?.as_str()))
+            .collect();
+        let mut sets = Vec::new();
+        let mut values: HashMap<&str, Vec<String>> = HashMap::new();
+        let mut from = 0;
+        while let Some((name, value, end)) = Ran::set_after(&script, from) {
+            if read.contains(name)
+                && let Some(value) = Ran::value(value)
+            {
+                let held = values.entry(name).or_default();
+                if !held.contains(&value) {
+                    held.push(value.clone());
+                }
+                if held.len() > 1 && held.len() * script.len() > FILLED {
+                    return None;
+                }
+                sets.push((name, value, end));
+            }
+            from = end;
+        }
+        let most = values.values().map(Vec::len).max().unwrap_or_default();
+        let mut left = FILLED;
+        (0..most)
+            .filter(|_| most > 1)
+            .map(|at| {
+                let mut now: HashMap<String, String> = HashMap::new();
+                let mut whole = String::new();
+                let mut from = 0;
+                for (name, value, end) in &sets {
+                    whole.push_str(&Ran::filled_whole(&script[from..*end], &now, &mut left)?);
+                    if now.get(*name).is_none_or(|held| values[name].get(at) != Some(held)) {
+                        now.insert((*name).to_owned(), value.clone());
+                    }
+                    from = *end;
+                }
+                whole.push_str(&Ran::filled_whole(&script[from..], &now, &mut left)?);
+                Some(whole)
+            })
+            .collect()
+    }
+
+    /// What a variable set to `value` reads as.
+    fn value(value: &str) -> Option<String> {
+        match value.strip_prefix('(') {
+            // On one line and without its brackets, which would end the command it stands in.
+            Some(list) => list.strip_suffix(')').map(|words| words.trim().replace('\n', " ")),
+            None => Some(Ran::bare(value)),
+        }
+    }
+
+    /// `text` with each variable `values` holds in place; none where that is longer than `left`, which it takes from.
+    fn filled_whole(text: &str, values: &HashMap<String, String>, left: &mut usize) -> Option<String> {
+        let held = VARIABLE.captures_iter(text).filter_map(|name| values.get(&name[1]));
+        *left = left.checked_sub(text.len() + held.map(String::len).sum::<usize>())?;
+        Some(Ran::filled(text, values, &mut FILLED.clone()))
     }
 
     /// `text` with each variable `values` holds in place, as long as `left` has room for its value.
