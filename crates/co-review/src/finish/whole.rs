@@ -1,10 +1,11 @@
-//! The sentences of a row's text, each of which is done or has another row when the row ends.
+//! The sentences of a row's text and those that ended rows gave it, each of which is done or has another row when the
+//! row ends.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
-use co_core::{PartEnd, Refusal, Refuses, TaskId};
+use co_core::{Body, Finished, PartEnd, Refusal, Refuses, TaskId};
 use thiserror::Error;
 
 use super::{Done, Ending};
@@ -92,9 +93,12 @@ pub(crate) struct Whole {
 }
 
 impl Whole {
-    /// What the refused command lacks: a flag that answers for the open sentences.
+    /// What the refused command lacks: a flag for the open sentences, whose answer is still to be put in.
     pub(crate) fn lacks(&self) -> String {
-        format!(" --part {}={DONE}", Numbers(&self.open))
+        format!(
+            " --part \"{}=<{DONE}, or the row that has it now>\"",
+            Numbers(&self.open)
+        )
     }
 }
 
@@ -109,11 +113,16 @@ impl fmt::Display for Whole {
 }
 
 impl Ending<'_> {
-    /// How each sentence of its row's text stands by the parts of `done`. Refused where one names a sentence that is not
+    /// How each sentence of its row's text, and each that another row gave it, stands by the parts of `done`. Refused where one names a sentence that is not
     /// there, answers twice for one, or names a row that is not open or is this one.
     pub(crate) fn whole(&self, done: Done<'_>) -> Result<Whole, Refusal> {
         let (task, id) = (&self.task.id, self.row.id());
-        let sentences = self.row.sentences();
+        let mut sentences = self.row.sentences();
+        for given in self.given() {
+            if !sentences.contains(given) {
+                sentences.push(given.clone());
+            }
+        }
         let mut told: BTreeMap<usize, Option<&str>> = BTreeMap::new();
         for part in done.parts {
             if let Some(row) = &part.row {
@@ -122,7 +131,7 @@ impl Ending<'_> {
             for &number in &part.numbers {
                 if number > sentences.len() {
                     return Err(Refusal::new(format!(
-                        "row {id} of {task} has no sentence {number}: its text has {}.",
+                        "row {id} of {task} has no sentence {number}: there are {}.",
                         sentences.len()
                     )));
                 }
@@ -144,10 +153,31 @@ impl Ending<'_> {
         })
     }
 
+    /// The sentences that rows gave its row as they last ended.
+    fn given(&self) -> impl Iterator<Item = &String> {
+        self.tasks.iter().flat_map(|task| {
+            let mut ends: BTreeMap<&str, &Finished> = BTreeMap::new();
+            for event in &task.events {
+                if let Body::Finished(end) = &event.body {
+                    ends.insert(&end.row, end);
+                }
+            }
+            let parts = ends.into_values().flat_map(|end| &end.parts);
+            let own = parts.filter(|part| part.row.as_ref().is_some_and(|row| self.is_named(row, &task.id)));
+            own.map(|part| &part.says)
+        })
+    }
+
+    /// Whether `named`, as a row of the task `of` names one, is its row.
+    fn is_named(&self, named: &str, of: &str) -> bool {
+        let (task, row) = named.split_once('/').unwrap_or((of, named));
+        task == self.task.id && row == self.row.id()
+    }
+
     /// Refuses `named` where it is no open row, or the one that ends.
     fn has_it_now(&self, named: &str) -> Result<(), Refusal> {
         let (task, row) = named.split_once('/').unwrap_or((&self.task.id, named));
-        let own = task == self.task.id && row == self.row.id();
+        let own = self.is_named(named, &self.task.id);
         let open = task.parse::<TaskId>().is_ok()
             && self
                 .plans

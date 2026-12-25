@@ -422,12 +422,12 @@ fn a_row_ends_once_each_of_its_sentences_is_done_or_has_a_row() -> Outcome {
     let open = "for these:\n2. It shows a. B and a link.\n3. A test holds each\nWhat is not done";
     assert!(refused.contains(open), "{refused}");
     let again = format!(
-        "co finish {task} A --result {} --part 1=done --seen '{LOOK}' --part 2-3=done",
+        "co finish {task} A --result {} --part 1=done --seen '{LOOK}' --part \"2-3=<done, or the row that has it now>\"",
         page[0]
     );
     assert!(refused.ends_with(&again), "{refused}");
     for (parts, why) in [
-        (["1-4=done", "2=B"], "has no sentence 4: its text has 3."),
+        (["1-4=done", "2=B"], "has no sentence 4: there are 3."),
         (["1-3=done", "2=B"], "answers twice for sentence 2."),
         (["1-2=done", "3=A"], "A is no other open row"),
         (["1-2=done", "3=C"], "C is no other open row"),
@@ -451,6 +451,27 @@ fn a_row_ends_once_each_of_its_sentences_is_done_or_has_a_row() -> Outcome {
     Ok(())
 }
 
+/// Break: count the sentences of a row's own text alone, and one that was given to it is lost as it ends.
+#[test]
+fn a_row_answers_for_the_sentence_that_another_gave_it() -> Outcome {
+    let desk = desk(&["| A. One. Two | dev-row | | open |", "| B. three | dev-two | | open |"])?;
+    let page = [Proof::Link("https://example.org/run/7".into())];
+    let seen = LOOK.parse()?;
+    let end = |key: &str, row: &str, parts: &[Part]| {
+        let done = Done {
+            results: &page,
+            seen: Some(&seen),
+            parts,
+        };
+        desk.ends(key, row, How::Done(done))
+    };
+    end("dev-row", "A", &["1=done".parse()?, "2=B".parse()?])?;
+    let refused = end("dev-two", "B", &["1=done".parse()?]).refused();
+    assert!(refused.contains("for these:\n2. Two\n"), "{refused}");
+    end("dev-two", "B", &["1-2=done".parse()?])?;
+    Ok(())
+}
+
 /// Breaks: read a part without a number or without how it stands; count a range from its end.
 #[test]
 fn a_part_names_sentences_and_how_they_stand() {
@@ -463,6 +484,7 @@ fn a_part_names_sentences_and_how_they_stand() {
         "one=done",
         "1=two words",
         "1,=done",
+        "2-3=<done, or the row that has it now>",
     ] {
         assert!(text.parse::<Part>().is_err(), "{text}");
     }

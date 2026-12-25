@@ -58,7 +58,7 @@ impl Ending<'_> {
     }
 
     /// Refuses the end that `done` tells of, by which its row leaves `results`, while a word of what was seen or of a
-    /// sentence of `whole` is missing, with the command that goes through: the one typed, and what it lacks.
+    /// sentence of `whole` is missing, with the command to send: the one typed, and what it lacks.
     pub(crate) fn told(&self, done: Done<'_>, results: &[String], whole: &Whole) -> Result<(), Refusal> {
         let unseen = done.seen.is_none() && self.changes_a_program(results);
         if !unseen && whole.open.is_empty() {
@@ -78,7 +78,7 @@ impl Ending<'_> {
         }
         if !whole.open.is_empty() {
             why += &format!(
-                "Each sentence of its text is done or has a row of its own. Nobody answered for these:{whole}\nWhat is \
+                "Each sentence of its text, and each that another row gave it, is done or has a row of its own. Nobody answered for these:{whole}\nWhat is \
                  not done goes to an open row: `--part <number>=<row>`.\n"
             );
             typed += &whole.lacks();

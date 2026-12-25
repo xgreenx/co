@@ -5,6 +5,7 @@ use std::convert::Infallible;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use co_core::{At, Body, DecisionId, Finished, MANAGER, PartEnd, PrState, PullRequestRef, Refusal, TEAM_LEAD, TaskId};
 use co_github::GitHub;
@@ -350,6 +351,8 @@ struct Ending<'a> {
     owner: Option<Owner<'a>>,
     states: &'a States,
     plans: &'a Waits,
+    /// The tasks whose plans those are.
+    tasks: &'a [Arc<Task>],
 }
 
 impl Ending<'_> {
@@ -460,7 +463,7 @@ impl Company<'_> {
     /// then a named result is enough. A row that is over is left as it is.
     ///
     /// A row that changes a program says what was seen of it live, and each sentence of the row's text is done or has
-    /// another open row; else the end is refused, with the command that goes through.
+    /// another open row; else the end is refused, with the command to send.
     pub fn finish(
         &mut self,
         task_id: &TaskId,
@@ -495,12 +498,8 @@ impl Company<'_> {
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let staff = self.staff()?;
-            let before = Waits::of(
-                &write.tasks()?.tasks,
-                |id| write.text(id, TaskFile::Plan),
-                write.now(),
-                &told,
-            )?;
+            let tasks = write.tasks()?.tasks;
+            let before = Waits::of(&tasks, |id| write.text(id, TaskFile::Plan), write.now(), &told)?;
             let row = Company::one_row(
                 task_id,
                 &Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str()),
@@ -537,6 +536,7 @@ impl Company<'_> {
                         owner,
                         states: &states,
                         plans: &before,
+                        tasks: &tasks,
                     };
                     let results = ending.results(done.results)?;
                     let whole = ending.whole(done)?;
