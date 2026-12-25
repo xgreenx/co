@@ -331,7 +331,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
 impl Company<'_> {
     /// Writes a task's hand file whole, for the task's own manager or team lead; the text it replaced and the one
-    /// written. A row that names a member anew is refused while the task is paused. A file that moved since the
+    /// written. A row that names a member anew is refused while the task is paused, and one that says what only `co`
+    /// may, [`Plan::typed`], always. A file that moved since the
     /// rewrite's base (another lead's write, a member's take) is refused under the store lock, naming the lines that
     /// moved, so no write reverts them.
     pub fn plan(&self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
@@ -346,7 +347,14 @@ impl Company<'_> {
             let roster = task.paused.map(|_| Roster::of(self.store.as_ref())).transpose()?;
             let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_ref()?);
             let names = self.build.role_names()?;
-            let over = |held: &str| match given(held) {
+            let others = |id: &str| {
+                self.store
+                    .as_ref()
+                    .text(id, TaskFile::Plan)
+                    .ok()
+                    .map(|text| Plan::from(text.as_str()))
+            };
+            let over = |held: &str| match given(held).or_else(|| rewrite.typed(held, others)) {
                 Some(refusal) => Err(refusal),
                 None => rewrite.over(held).map(|text| rewrite.keyed(text, &names)),
             };

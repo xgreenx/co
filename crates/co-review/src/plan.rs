@@ -259,6 +259,17 @@ impl Rewrite<'_> {
         (!given.is_empty()).then(|| Refusal::new(format!("{} The plan gives {}.", refusal.reason(), given.join(", "))))
     }
 
+    /// Why the plan is not written over `held`: a row it adds or changes says what only `co` may, each told with the line
+    /// as it should read. `plans` reads the plan of another task.
+    pub(crate) fn typed(&self, held: &str, plans: impl Fn(&str) -> Option<Plan>) -> Option<Refusal> {
+        if self.file != HandFile::Plan {
+            return None;
+        }
+        let typed = Plan::from(self.text).typed(&Plan::from(held), self.task_id.as_str(), plans);
+        let told: Vec<String> = typed.iter().map(ToString::to_string).collect();
+        (!told.is_empty()).then(|| Refusal::new(format!("a row says what only `co` may.\n{}", told.join("\n"))))
+    }
+
     /// `text`, a plan's with each cell `free (<role>)` holding the role's key, whatever `names` calls it.
     pub(crate) fn keyed(&self, text: String, names: &RoleNames) -> String {
         if self.file != HandFile::Plan {

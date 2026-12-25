@@ -1,0 +1,249 @@
+//! What a hand write of a plan may not say of a row, since `co` alone knows it: a state other than `open` or
+//! `held (<why>)`, a take, a wait for what nothing names, a circle of waits, an owner cell nobody can be offered, and a
+//! second open row of the same first word.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::sync::LazyLock;
+
+use co_core::company::{OWNER, OWNER_NAME_WORD, OWNER_WORD};
+use co_core::pattern;
+use regex::Regex;
+
+use super::{NEEDS, OwnerCell, Plan, Row, RowState, What};
+
+/// The state of a row a person holds, with why.
+static HELD: LazyLock<Regex> = pattern!(r"(?i)^held \(.+\)$");
+/// The states `co` works out from a linked request.
+static REVIEW: LazyLock<Regex> = pattern!(r"(?i)^(?:in )?review\b");
+/// The state of a row that waits, which its `after` cell says.
+static WAITING: LazyLock<Regex> = pattern!(r"(?i)^waiting\b");
+/// The state of a row anybody it names may begin.
+const OPEN: &str = "open";
+/// The cell of an `after` column that names nothing.
+const NOTHING: &str = "any";
+
+/// A row of a hand write that says what only `co` may, and the line as it should read where one can be told.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Typed {
+    /// The row's id.
+    pub id: String,
+    /// What it says.
+    pub why: Untyped,
+    /// The line as it should read.
+    pub line: Option<String>,
+}
+
+/// What a row says that only `co` may.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Untyped {
+    /// A state that is neither `open` nor `held (<why>)`, nor the one it had.
+    State(String),
+    /// A take added, changed or taken away.
+    Took,
+    /// A name in its `after` cell that is no row of any plan, nor a request, release, day or question.
+    Unnamed(String),
+    /// The owner in its `after` cell, with no question.
+    Unasked,
+    /// Waits that come back to it, through these rows.
+    Circle(Vec<String>),
+    /// An owner cell of none of the forms by which a row is offered.
+    Owner,
+    /// Another open row of its plan begins with the same word.
+    Twice,
+}
+
+impl fmt::Display for Typed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.id, self.why)?;
+        match &self.line {
+            Some(line) => write!(f, " As it should read:\n  {line}"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl fmt::Display for Untyped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Untyped::State(state) if WAITING.is_match(state) => write!(
+                f,
+                "`{state}` is `co`'s to say: name what the row waits for in `after`, and its state is `open`."
+            ),
+            Untyped::State(state) if REVIEW.is_match(state) => write!(
+                f,
+                "`{state}` is `co`'s to say once `co pr link` links the row's request; its state is `open`."
+            ),
+            Untyped::State(state) => write!(
+                f,
+                "the state `{state}` is none of `open`, `held (<why>)` or the one `co` wrote; a row a person holds \
+                 back is `held (<why>)`."
+            ),
+            Untyped::Took => f.write_str(
+                "`(took …)` is written by `co take` alone, and ended by `co leave` or `co unassign`: keep the cell as \
+                 it was.",
+            ),
+            Untyped::Unnamed(name) => write!(
+                f,
+                "`after` names `{name}`, which no plan has: a row of this plan by its first word, `T-0001 Row` of \
+                 another, a request's or a release's link, a day or a question, `Q-0001`."
+            ),
+            Untyped::Unasked => write!(
+                f,
+                "`after` names {OWNER} without a question: ask it with `co ask`, and name the question, `Q-0001`."
+            ),
+            Untyped::Circle(rows) => write!(f, "it waits for itself: {}.", rows.join(" → ")),
+            Untyped::Owner => f.write_str(
+                "its owner cell is none of `free (<role>)`, a name, `only <names>` or `co`'s take, so nobody is \
+                 offered it.",
+            ),
+            Untyped::Twice => f.write_str("another open row of this plan begins with the same word: give it its own."),
+        }
+    }
+}
+
+/// The take a row's owner cell holds: who took it, and the cell before.
+fn take(row: &Row) -> Option<(&str, &str)> {
+    match row.cell()? {
+        OwnerCell::Took { by, was } => Some((by, was)),
+        OwnerCell::Free(_) | OwnerCell::Wish(_) | OwnerCell::Only(_) => None,
+    }
+}
+
+impl Plan {
+    /// What each row this text adds or changes over `before`, the plan of task `task`, says that only `co` may; `plans`
+    /// reads the plan of another task, none where it has none.
+    pub fn typed(&self, before: &Plan, task: &str, plans: impl Fn(&str) -> Option<Plan>) -> Vec<Typed> {
+        let rows = self.rows();
+        let lines: BTreeSet<&str> = rows.iter().map(|row| row.line.as_str()).collect();
+        let was = before.rows();
+        let kept: BTreeSet<&str> = was.iter().map(|row| row.line.as_str()).collect();
+        let mut read = BTreeMap::from([(task.to_owned(), rows.clone())]);
+        let mut found = Vec::new();
+        for row in rows.iter().filter(|row| !kept.contains(row.line.as_str())) {
+            let same = was.iter().filter(|old| old.id() == row.id());
+            let old = same
+                .clone()
+                .find(|old| !lines.contains(old.line.as_str()))
+                .or(same.clone().next());
+            let mut tell = |why: Untyped, line: Option<String>| {
+                found.push(Typed {
+                    id: row.id().to_owned(),
+                    why,
+                    line,
+                })
+            };
+            if take(row) != old.and_then(take) {
+                let cell = old.map_or_else(|| take(row).map_or("", |(_, was)| was), |old| old.owner.as_str());
+                tell(Untyped::Took, self.line_with(row, "owner", cell));
+            }
+            if RowState::ended(row).is_some() {
+                continue;
+            }
+            if row.cell().is_none() {
+                tell(Untyped::Owner, None);
+            }
+            if let Some(state) = row.state.as_deref().map(str::trim)
+                && !state.eq_ignore_ascii_case(OPEN)
+                && !HELD.is_match(state)
+                && old.and_then(|old| old.state.as_deref()).map(str::trim) != Some(state)
+            {
+                let held = format!("held ({state})");
+                let should = match WAITING.is_match(state) || REVIEW.is_match(state) || state.is_empty() {
+                    true => OPEN,
+                    false => held.as_str(),
+                };
+                tell(Untyped::State(state.to_owned()), self.line_with(row, "state", should));
+            }
+            for need in &row.needs {
+                let What::Row { task: other, id } = &need.what else {
+                    continue;
+                };
+                let named = other.as_ref().map_or(task, |other| other.as_str());
+                let plan = read
+                    .entry(named.to_owned())
+                    .or_insert_with(|| plans(named).map(|plan| plan.rows()).unwrap_or_default());
+                if plan.iter().any(|one| one.id() == id) {
+                    continue;
+                }
+                let left: Vec<&str> = row
+                    .needs
+                    .iter()
+                    .filter(|one| *one != need)
+                    .map(|one| one.text.as_str())
+                    .collect();
+                let cell = if left.is_empty() {
+                    NOTHING.to_owned()
+                } else {
+                    left.join(", ")
+                };
+                let owner = [OWNER_WORD, &*OWNER_NAME_WORD]
+                    .iter()
+                    .any(|word| id.eq_ignore_ascii_case(word));
+                let why = match owner {
+                    true => Untyped::Unasked,
+                    false => Untyped::Unnamed(need.text.clone()),
+                };
+                tell(why, self.line_with(row, NEEDS, &cell));
+            }
+            if let Some(circle) = Plan::circle(task, row, &mut read, &plans) {
+                tell(Untyped::Circle(circle), None);
+            }
+            let open = rows
+                .iter()
+                .filter(|one| one.id() == row.id() && RowState::ended(one).is_none());
+            if open.count() > 1 {
+                tell(Untyped::Twice, None);
+            }
+        }
+        found
+    }
+
+    /// The rows through which the waits of `row`, of task `task`, come back to it, it first and last; none where they
+    /// do not. `read` holds the rows of each plan read so far, and `plans` reads another.
+    fn circle(
+        task: &str,
+        row: &Row,
+        read: &mut BTreeMap<String, Vec<Row>>,
+        plans: &impl Fn(&str) -> Option<Plan>,
+    ) -> Option<Vec<String>> {
+        let start = (task.to_owned(), row.id().to_owned());
+        let named = |(of, id): &(String, String)| match of == task {
+            true => id.clone(),
+            false => format!("{of} {id}"),
+        };
+        let mut seen = BTreeSet::new();
+        let mut walks = vec![(start.clone(), vec![named(&start)])];
+        while let Some(((of, id), path)) = walks.pop() {
+            let rows = read
+                .entry(of.clone())
+                .or_insert_with(|| plans(&of).map(|plan| plan.rows()).unwrap_or_default());
+            let open = rows.iter().find(|one| one.id() == id && RowState::ended(one).is_none());
+            let Some(at) = open else {
+                continue;
+            };
+            for (next, next_id) in at.needs.iter().filter_map(|need| need.row(&of)) {
+                let next = (next.to_owned(), next_id.to_owned());
+                let mut path = path.clone();
+                path.push(named(&next));
+                if next == start {
+                    return Some(path);
+                }
+                if seen.insert(next.clone()) {
+                    walks.push((next, path));
+                }
+            }
+        }
+        None
+    }
+
+    /// The line of `row`, one of its rows, with its cell under `heading` reading `cell`; none where its table has no
+    /// such column.
+    fn line_with(&self, row: &Row, heading: &str, cell: &str) -> Option<String> {
+        self.tables.iter().find_map(|table| {
+            let column = table.header.iter().position(|name| name == heading)?;
+            let (_, line) = table.body.iter().find(|(_, line)| line.trim() == row.line)?;
+            super::spliced(line.trim(), column, cell)
+        })
+    }
+}

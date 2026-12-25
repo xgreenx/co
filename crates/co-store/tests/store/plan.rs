@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use co_store::{Label, OwnerCell, Plan};
+use co_store::{Label, OwnerCell, Plan, Untyped};
 use jiff::civil::date;
 
 /// The one row of a plan whose label is `label` and state `state`.
@@ -338,5 +338,150 @@ fn an_owner_cell_says_whose_the_row_is() {
     assert_eq!(
         (taken.taker(), taken.took("dev-1")),
         (Some("dev-1"), Some("dev-1; dev-2 the test"))
+    );
+}
+
+/// A plan of the rows `rows`, each `label | owner | after | state`.
+fn planned(rows: &[&str]) -> Plan {
+    let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
+    Plan::from(format!("| task | owner | after | state |\n|---|---|---|---|\n{rows}").as_str())
+}
+
+/// What `after`, written over `before` as the plan of T-0001, says that only `co` may, by row id, with the line as it
+/// should read; `T-0002` has the rows `others`.
+fn typed(before: &[&str], after: &[&str], others: &[&str]) -> Vec<(String, Untyped, Option<String>)> {
+    let other = planned(others);
+    let plans = |task: &str| (task == "T-0002").then(|| other.clone());
+    let typed = planned(after).typed(&planned(before), "T-0001", plans);
+    typed.into_iter().map(|one| (one.id, one.why, one.line)).collect()
+}
+
+/// Breaks: let a row of a new state through, or refuse `held (<why>)`, a closed row or a state as it stood; let a take
+/// be written, changed or taken away by hand; let an owner cell no offer reaches through.
+#[test]
+fn a_hand_write_types_no_state_and_no_take_of_co_s() {
+    let took = "dev-1 (took; was free (developer))";
+    let before = [
+        "Cart | dev-1 | any | open".to_owned(),
+        "Till | dev-1 | any | open".to_owned(),
+        "Sign | dev-1 | any | open".to_owned(),
+        "Lamp | dev-1 | any | open".to_owned(),
+        "Door the old | dev-1 | any | in progress".to_owned(),
+        "Gate | free (developer) | any | open".to_owned(),
+        format!("Shelf | {took} | any | open"),
+        "Porch | dev-1 | any | open".to_owned(),
+        "Roof | dev-1 | any | open".to_owned(),
+    ];
+    let after = [
+        "Cart | dev-1 | any | waiting".to_owned(),
+        "Till | dev-1 | any | in review".to_owned(),
+        "Sign | dev-1 | any | parked till Monday".to_owned(),
+        "Lamp | dev-1 | any | held (the owner thinks it over)".to_owned(),
+        "Door the new | dev-1 | any | in progress".to_owned(),
+        format!("Gate | {took} | any | open"),
+        "Shelf | dev-1 | any | open".to_owned(),
+        "Porch | whoever comes first | any | open".to_owned(),
+        "Roof | dev-1 | any | done".to_owned(),
+    ];
+    let [before, after] = [&before, &after].map(|rows| rows.iter().map(String::as_str).collect::<Vec<_>>());
+    let line = |text: &str| Some(format!("| {text} |"));
+
+    assert_eq!(
+        typed(&before, &after, &[]),
+        [
+            (
+                "Cart".to_owned(),
+                Untyped::State("waiting".to_owned()),
+                line("Cart | dev-1 | any | open")
+            ),
+            (
+                "Till".to_owned(),
+                Untyped::State("in review".to_owned()),
+                line("Till | dev-1 | any | open")
+            ),
+            (
+                "Sign".to_owned(),
+                Untyped::State("parked till Monday".to_owned()),
+                line("Sign | dev-1 | any | held (parked till Monday)")
+            ),
+            (
+                "Gate".to_owned(),
+                Untyped::Took,
+                line("Gate | free (developer) | any | open")
+            ),
+            (
+                "Shelf".to_owned(),
+                Untyped::Took,
+                line(&format!("Shelf | {took} | any | open"))
+            ),
+            ("Porch".to_owned(), Untyped::Owner, None),
+        ]
+    );
+    assert_eq!(typed(&after, &after, &[]), []);
+}
+
+/// Breaks: let a name no plan has through, or the owner with no question; refuse a row of another plan, a question, a
+/// request or a day.
+#[test]
+fn an_after_cell_names_only_what_co_can_watch() {
+    let before = ["Core | dev-1 | any | open"];
+    let after = [
+        "Core | dev-1 | any | open",
+        "Cart | dev-1 | Core, T-0002 Ink, Q-0012, 2026-12-31, https://github.com/acme/shop/pull/7 | open",
+        "Till | dev-1 | Core, the paint dries | open",
+        "Sign | dev-1 | owner | open",
+        "Lamp | dev-1 | T-0002 Quill | open",
+    ];
+    let cell = |text: &str| Some(format!("| {text} |"));
+
+    assert_eq!(
+        typed(&before, &after, &["Ink | dev-1 | any | open"]),
+        [
+            (
+                "Till".to_owned(),
+                Untyped::Unnamed("the paint dries".to_owned()),
+                cell("Till | dev-1 | Core | open")
+            ),
+            ("Sign".to_owned(), Untyped::Unasked, cell("Sign | dev-1 | any | open")),
+            (
+                "Lamp".to_owned(),
+                Untyped::Unnamed("T-0002 Quill".to_owned()),
+                cell("Lamp | dev-1 | any | open")
+            ),
+        ]
+    );
+}
+
+/// Breaks: look for a circle in the row's own plan alone, or follow a done row's waits; refuse a second open row of one
+/// word that the write did not touch.
+#[test]
+fn a_circle_of_waits_and_a_second_row_of_one_word_are_refused() {
+    let before = [
+        "Cart | dev-1 | any | open",
+        "Till | dev-1 | any | open",
+        "Till | dev-2 | any | open",
+    ];
+    let after = [
+        "Cart | dev-1 | T-0002 Ink | open",
+        "Till | dev-1 | any | open",
+        "Till | dev-2 | any | open",
+        "Sign | dev-1 | Till, Roof | open",
+        "Roof | dev-1 | Sign | done",
+        "Lamp | dev-1 | any | open",
+        "Lamp | dev-2 | any | open",
+    ];
+    let others = ["Ink | dev-1 | T-0001 Cart | open"];
+
+    assert_eq!(
+        typed(&before, &after, &others),
+        [
+            (
+                "Cart".to_owned(),
+                Untyped::Circle(vec!["Cart".to_owned(), "T-0002 Ink".to_owned(), "Cart".to_owned()]),
+                None
+            ),
+            ("Lamp".to_owned(), Untyped::Twice, None),
+            ("Lamp".to_owned(), Untyped::Twice, None),
+        ]
     );
 }
