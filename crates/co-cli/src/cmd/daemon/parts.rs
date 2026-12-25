@@ -38,7 +38,7 @@ pub struct Parts {
     pub alerts: Option<AlertSource>,
     /// The workflows whose runs `runs.toml` has watched.
     pub runs: Vec<Watched>,
-    /// The programs `checks.toml` has run.
+    /// The checks of `checks.toml`.
     pub checks: Vec<Check>,
     /// Where `budget.toml` has the accounts' use read.
     pub budget: Budget,

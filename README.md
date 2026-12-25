@@ -164,7 +164,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 | `projects.toml` | the repositories of each project |
 | `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of; the main branches whose red checks are told to who broke them |
 | `deploys.toml` | the workflows whose runs deploy something: how each run ended stands in its task's log |
-| `checks.toml`, `checks` | your own programs that the daemon runs on a timer, one that needs Docker not before it answers, and who hears what they print |
+| `checks.toml`, `checks` | what the daemon checks on a timer and who hears of it: your own programs, what Docker keeps on its disk, the containers that tests of closed tasks left, and what the daemon itself costs |
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |
 | `shell.toml` | the members whose Bash commands are put right where zsh would misread them, or without a list every standing member and the manager, and whether a command that names a path `.claude/settings.json` closes is refused, and with `refuse_crashed = true` one whose check crashes; without the file, none of it happens |
