@@ -389,8 +389,10 @@ impl<'w, 'a> Walk<'w, 'a> {
             }
             test if DEPTH.contains(&test) => {
                 self.deep = true;
-                self.acts |= test == "-delete";
-                Ends::held(from)
+                let deletes = test == "-delete";
+                self.acts |= deletes;
+                // What it deletes it has found, though it prints nothing.
+                Ends::held(if deletes { from.show() } else { from })
             }
             "-mindepth" => {
                 // No test is asked above that depth, a `-prune` neither; at 1 that is the searched folder alone.

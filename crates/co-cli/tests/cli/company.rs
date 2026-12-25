@@ -45,6 +45,7 @@ use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_messages::word::AnswerRoomRoute;
 use co_review::at_rest::{GivenRest, RestRoute};
+use co_review::news::{GivenNews, NewsRoute};
 use co_review::next_piece::{GivenPiece, PieceAsk, PieceRoute};
 use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
@@ -110,6 +111,8 @@ struct Queue {
     roomy: bool,
     /// What the caller left with nobody.
     rest: Option<GivenRest>,
+    /// The news of the tasks the caller runs.
+    news: Option<GivenNews>,
 }
 
 /// The line of a next piece.
@@ -304,6 +307,7 @@ impl Case {
                 }
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (RestRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").rest),
+                (NewsRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").news),
                 (AskRoute::NAME, Some(Written::Question(question)), _) if question.what == "Which docs?" => {
                     Answer::of(&Placed {
                         id: "Q-0001".parse().expect("a question"),
@@ -778,6 +782,27 @@ fn a_turn_s_end_names_the_next_piece_behind_a_question_and_not_behind_a_row() {
     assert!(both.contains(&format!("What you left\\n\\n{PIECE}")), "{both}");
     let row = ends(BTreeSet::from([(case.task.clone(), "A".to_owned())]));
     assert!(row.contains("What you left") && !row.contains(PIECE), "{row}");
+}
+
+/// Break: leave the news out of the turn's end, and the lead ends it without telling the owner.
+#[test]
+fn a_turn_s_end_names_the_news_of_the_tasks_its_member_runs() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("team-lead", "team-lead");
+    post.1.lock().expect("the queue").news = Some(GivenNews {
+        member: "local_team-lead".to_owned(),
+        tasks: vec![case.task.clone()],
+        line: "News of the tasks you run".to_owned(),
+    });
+    let input = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
+    let ran = case.co("team-lead", &["hook", "stop"], input);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert!(
+        ran.out.contains(&format!("{PIECE}\\n\\nNews of the tasks you run")),
+        "{}",
+        ran.out
+    );
 }
 
 /// Breaks: print nothing on a take, and the taker reads neither its row nor who agrees the route; write no name in the

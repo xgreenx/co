@@ -55,6 +55,7 @@ use co_store::task::{Carries, CarryError, Step, Task, Tasks, Who};
 use co_store::{Became, Given, Row};
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{ApprovedRoute, GitHubEvent, GitHubRoute};
+use co_watch::leftapprovals::LeftApprovals;
 use jiff::tz::TimeZone;
 use thiserror::Error;
 
@@ -493,6 +494,8 @@ impl Command for ForwardArgs {
                     let roster = Roster::of(&**store)?;
                     let undone = planned.undone(&task, &roster);
                     out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
+                    let astray = planned.astray(&task, &store.tasks()?.tasks);
+                    out.print(astray.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                     let mut post = Post { place, out };
                     post.brief_changed(&co, &id, &planned)?;
                     if co.config.routing.ask_waits {
@@ -1181,6 +1184,27 @@ impl MergeArgs {
             acts: Acts::installed(co.build)?,
             again: AskAgain::default(),
         };
+        // Ahead of every look: a merge may not go by an approval that an earlier run left.
+        let left = LeftApprovals {
+            acting: &doers,
+            repos: by.acts.approves_as_owner(),
+        };
+        let tasks = co.store.as_ref().tasks()?.tasks;
+        let mut unknown = Vec::new();
+        for looked in left.take_back(&tasks) {
+            out.print(&looked)?;
+            if looked.taken.is_err() {
+                unknown.push(looked.pr);
+            }
+        }
+        let (unread, requests): (Vec<_>, Vec<_>) =
+            requests.into_iter().partition(|request| unknown.contains(&&request.pr));
+        refused.extend(unread.iter().map(|request| {
+            Refusal::new(format!(
+                "{} is not merged while GitHub doesn't tell what approval stands there.",
+                request.pr
+            ))
+        }));
         let out = RefCell::new(out);
         // What it says stops no merge, nor does a line that can't be written.
         let before = |request: &MergeRequest, how| {
@@ -1210,11 +1234,15 @@ impl MergeArgs {
                     by,
                     unnamed,
                     yes,
+                    approved,
                 }) => {
                     for line in unnamed {
                         out.print(format_args!("{line}\n"))?;
                     }
                     let login = by.map(|login| format!(", as {login}")).unwrap_or_default();
+                    if approved {
+                        out.print(format_args!("approved {pr} at {sha} from {OWNER}'s account\n"))?;
+                    }
                     out.print(format_args!("merged {pr} at {sha} by {method}{login}\n"))?;
                     if let Some(yes) = yes {
                         out.print(format_args!("{yes}\n"))?;

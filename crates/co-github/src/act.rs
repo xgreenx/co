@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use co_core::company::OWNER_LOGIN;
 use co_core::{At, Doer, Kind, Lenient, PullRequestRef, Repo, RunRef, Sha};
+use co_sys::FileLock;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::act::form::WorkflowRef;
@@ -254,6 +255,11 @@ pub struct Before {
 }
 
 impl Before {
+    /// Whether it is done from the owner's account, and they pressed nothing for it.
+    fn by_agent(&self) -> bool {
+        !self.pressed && self.by.as_deref() == Some(&*OWNER_LOGIN)
+    }
+
     /// Whether a rule of the branch is GitHub's to judge: the owner decided the merge, and it runs on their account.
     /// Any other merge stops at the rule here, since GitHub's call lets an account pass that the rule doesn't bind.
     fn passes_rules(&self) -> bool {
@@ -374,9 +380,9 @@ pub(crate) trait OnGitHub {
     fn before(&self, github: &Gh, again: AskAgain, before: Before) -> Result<Before, ActError>;
 
     /// Brings what the act is done on from what stood there `before` to where GitHub takes it, on the account of `sign`,
-    /// right before [`OnGitHub::send`]; gives why the act still can't be done.
-    fn prepare(&self, _: &Gh, _: AskAgain, _: Sign<'_>, _: &Before) -> Result<Option<String>, GitHubError> {
-        Ok(None)
+    /// right before [`OnGitHub::send`].
+    fn prepare(&self, _: &Gh, _: AskAgain, _: Sign<'_>, _: &Before) -> Result<Prepared, GitHubError> {
+        Ok(Prepared::Goes { text: None })
     }
 
     /// What GitHub shows of the act since `before`. `link` is the run that its start gave.
@@ -405,7 +411,32 @@ pub(crate) trait OnGitHub {
 
     /// Asks GitHub to do it, on the account of `sign`, and gives the run it started, where it starts one.
     /// A run it has just made is asked for `again`.
-    fn send(&self, github: &Gh, again: AskAgain, sign: Sign<'_>) -> Result<Option<String>, GitHubError>;
+    fn send(
+        &self,
+        github: &Gh,
+        again: AskAgain,
+        sign: Sign<'_>,
+        ready: Ready<'_>,
+    ) -> Result<Option<String>, GitHubError>;
+}
+
+/// What an act is sent with.
+pub(crate) struct Ready<'a> {
+    /// The look ahead of its start.
+    before: &'a Before,
+    /// What [`OnGitHub::prepare`] gave for it.
+    text: Option<String>,
+}
+
+/// Whether an act can be sent.
+pub(crate) enum Prepared {
+    /// It can.
+    Goes {
+        /// What a merge writes below the title of its commit; none where GitHub's own text stands.
+        text: Option<String>,
+    },
+    /// It can't, and why.
+    Stopped(String),
 }
 
 /// What GitHub shows of an act on what was there before.
@@ -513,4 +544,27 @@ pub trait Acting {
     /// What holds back `act`, which the owner pressed, for a time only; none where nothing does, and where it can't be
     /// done any more.
     fn waits(&self, act: &Act, before: &Before) -> Option<HeldBack>;
+
+    /// Keeps `pr` from being approved from the owner's account by another run until this is dropped; refused while one
+    /// does.
+    fn reserve(&self, pr: &PullRequestRef) -> Result<FileLock, ActError> {
+        Err(ActError::Stands(format!(
+            "nobody here approves {pr} from the owner's account"
+        )))
+    }
+
+    /// Takes back the approval that a start of `act` gave of its commit, where GitHub still shows one. One that the
+    /// owner gave himself stays.
+    fn withdraw(&self, act: &Act) -> Result<(), ActError> {
+        Err(ActError::Stands(format!(
+            "no approval of {} can be taken back here",
+            act.page()
+        )))
+    }
+
+    /// Takes back each approval of the company's from the owner's account that still stands on the open `pr` while no run
+    /// approves it, as after a run that died, and answers their commits.
+    fn take_back_left(&self, _: &PullRequestRef) -> Result<Vec<Sha>, ActError> {
+        Ok(Vec::new())
+    }
 }

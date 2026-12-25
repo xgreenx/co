@@ -9,7 +9,7 @@ use std::process::{Command, ExitCode};
 
 use co_cli::cmd::hook::write::WriteHook;
 use co_cli::{Company, Context};
-use co_core::{Build, Env, SystemClock};
+use co_core::{Build, Clock, Env, SystemClock};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 
@@ -40,6 +40,11 @@ impl Member<'_> {
 
     /// What `co hook write` prints on its call `input`, with the settings of the folder `build`.
     pub(crate) fn hook(&self, build: &Path, input: &str) -> Vec<u8> {
+        self.hook_by(build, input, SystemClock)
+    }
+
+    /// The same, its time told by `clock`.
+    pub(crate) fn hook_by(&self, build: &Path, input: &str, clock: impl Clock + Send + Sync + 'static) -> Vec<u8> {
         let env = Env(BTreeMap::from(
             [
                 ("HOME", self.home.as_os_str()),
@@ -50,7 +55,7 @@ impl Member<'_> {
         ));
         let mut out = Vec::new();
         let mut ctx = Context {
-            company: Company::new(&env, Build::at(build), SystemClock),
+            company: Company::new(&env, Build::at(build), clock),
             out: &mut out,
         };
         assert_eq!(WriteHook {}.answer(&mut ctx, input), Ok(ExitCode::SUCCESS));

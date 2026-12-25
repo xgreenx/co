@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{Approvals, Build, MANAGER, Refusal, TaskId, Whole as _};
-use co_ledger::decisions::Ledger;
+use co_ledger::decisions::KeptLedger;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
@@ -31,6 +31,7 @@ pub struct StoreScreens {
     approvals: Approvals,
     staff: Arc<KeptStaff>,
     store: Arc<ReadStore>,
+    ledger: KeptLedger,
     /// Told of each judge that takes the place of one over the same list.
     room: Arc<Room>,
     kept: Mutex<Option<Kept>>,
@@ -57,6 +58,7 @@ impl StoreScreens {
             build,
             approvals,
             staff,
+            ledger: KeptLedger::of(Arc::clone(&store)),
             store,
             room,
             kept: Mutex::default(),
@@ -101,7 +103,7 @@ impl StoreScreens {
         if decisions.is_empty() {
             return Ok(stored);
         }
-        let ledger = Ledger::of(self.store.as_ref()).map_err(StoreScreens::unread)?;
+        let ledger = self.ledger.read().map_err(StoreScreens::unread)?.ledger;
         for (task, id) in decisions {
             let stands = ledger.recorded(id).is_some_and(|decision| {
                 [decision.task.as_deref(), decision.reaches_only()].contains(&Some(task.as_str()))

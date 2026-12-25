@@ -1,0 +1,1 @@
+- **A row says how much work it is:** in a table with the column `points`, `co plan` refuses a new row without a number of 0, 1, 2, 3, 5, 8, 13, 21, 34; `co task show` prints it, and the page is told it.

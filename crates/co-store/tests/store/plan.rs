@@ -596,7 +596,7 @@ fn a_table_without_after_keeps_its_states_and_keeps_after_once_it_has_it() {
         Plan::from("## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Cart | dev-1 | any | open |\n");
     let Ok(typed) = old.typed(&with, "T-0001", none);
     let told: Vec<(String, Vec<Untyped>)> = typed.into_iter().map(|one| (one.id, one.why)).collect();
-    assert_eq!(told, [("Rows".to_owned(), vec![Untyped::Unwaited])]);
+    assert_eq!(told, [("Rows".to_owned(), vec![Untyped::Lost("after")])]);
 
     let two = |state: &str| {
         Plan::from(
@@ -794,6 +794,63 @@ fn a_given_row_whose_word_two_open_rows_share_is_refused() {
             row: "Lost".to_owned()
         })
     );
+}
+
+/// A row a hand write adds says how much work it is, in a number of the scale; one from before the column was there
+/// stays without it, and none gives its number up, nor a table its column. Breaks: ask an old row for its points, or let
+/// a new one go without; take a number off the scale; let a table lose `points`; read a finished row's points for those
+/// of a new row of its word.
+#[test]
+fn a_new_row_says_how_much_work_it_is() {
+    let table = |rows: &[&str]| {
+        let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
+        Plan::from(
+            format!("## Rows\n\n| task | owner | after | points | state |\n|---|---|---|---|---|\n{rows}").as_str(),
+        )
+    };
+    let told = |after: &Plan, before: &Plan| -> Vec<(String, Vec<String>)> {
+        let Ok(typed) = after.typed(before, "T-0001", |_| Ok::<_, Infallible>(Plan::from("")));
+        let texts = |why: Vec<Untyped>| why.iter().map(ToString::to_string).collect();
+        typed.into_iter().map(|one| (one.id, texts(one.why))).collect()
+    };
+    let before = table(&[
+        "Core | dev-1 | any |  | open",
+        "Mark | dev-1 | any | 3 | open",
+        "Lamp | dev-1 | any | 3 | open",
+        "Kiln | dev-1 | any |  | done",
+    ]);
+    let after = table(&[
+        "Core | dev-1 | Mark |  | open",
+        "Mark | dev-1 | any |  | open",
+        "Lamp | dev-1 | any | 34 | open",
+        "Kiln | dev-1 | any |  | open",
+        "Sign | dev-1 | any |  | open",
+        "Roof | dev-1 | any | 4 | open",
+        "Gate | dev-1 | any | 0 | open",
+        "Vane | dev-1 | any |  | done",
+    ]);
+    let scale = "0, 1, 2, 3, 5, 8, 13, 21, 34";
+    let missing = || vec![format!("its cell `points` says not how much work it is: {scale}.")];
+    assert_eq!(
+        told(&after, &before),
+        [
+            ("Mark".to_owned(), missing()),
+            ("Kiln".to_owned(), missing()),
+            ("Sign".to_owned(), missing()),
+            (
+                "Roof".to_owned(),
+                vec![format!("its cell `points`: `4` is none of {scale}.")]
+            ),
+        ]
+    );
+    let points: Vec<Option<u8>> = after.rows().iter().map(|row| row.points.map(u8::from)).collect();
+    assert_eq!(points, [None, None, Some(34), None, None, None, Some(0), None]);
+
+    let without =
+        Plan::from("## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Core | dev-1 | any | open |\n");
+    let lost = "the table loses its column `points`.".to_owned();
+    assert_eq!(told(&without, &before), [("Rows".to_owned(), vec![lost])]);
+    assert_eq!(told(&without, &Plan::from("")), []);
 }
 
 /// A state that holds the row keeps its hold whatever it names, and gives `after` nothing. Break: open a row by what

@@ -40,7 +40,7 @@ impl Ask {
         match &self.parked {
             None => true,
             Some(Until::Time(at)) => *at <= now,
-            Some(Until::Answer(_) | Until::Settled(_)) => false,
+            Some(Until::Answer(_) | Until::Settled(_) | Until::Need(_)) => false,
         }
     }
 }

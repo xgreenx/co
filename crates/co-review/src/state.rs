@@ -7,8 +7,8 @@ use std::time::Instant;
 use std::{fmt, slice, thread};
 
 use co_core::{
-    At, Beginning as _, Critical, Decision, Group, HeldBy, MANAGER, PrState, PullRequestRef, Refusal, RoleKey, Ruling,
-    ScopedAnswer as _, Sha, ShortSha, Verdict,
+    At, Beginning as _, Critical, Decision, Group, HeldBy, MANAGER, MergeTable, PrState, PullRequestRef, Refusal,
+    RoleKey, Ruling, ScopedAnswer as _, Sha, ShortSha, Verdict,
 };
 use co_github::{
     Activity, Ci, FileDiff, GitHub, GitHubError, Look, MergeState, MergeStatus, Note, RequiredChecks, RollupState, Tips,
@@ -16,7 +16,7 @@ use co_github::{
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
 use co_store::called::called;
-use co_store::task::{OwnChecks, Said, Task, Tasks, Turn};
+use co_store::task::{Judge, OwnChecks, Pin, Said, Task, Tasks, Turn};
 use indexmap::{IndexMap, IndexSet};
 
 use crate::company::{Company, CompanyError};
@@ -78,6 +78,8 @@ pub struct State {
     waits: Result<Option<Critical>, Refusal>,
     /// The files it changes, once somebody asked for them.
     files: OnceLock<Option<Vec<FileDiff>>>,
+    /// What GitHub says of the facts on which it moves a pinned line, once somebody asked.
+    pin: OnceLock<Pin>,
 }
 
 impl State {
@@ -91,6 +93,23 @@ impl State {
             }
         };
         Ok(files.as_deref())
+    }
+
+    /// What `github` says of the facts on which the PR moves a pinned line of `table`, read once for this state; not a
+    /// move of one where GitHub may have cut its list of files short.
+    pub(crate) fn pin(&self, github: &impl GitHub, table: &MergeTable) -> Result<&Pin, GitHubError> {
+        if let Some(pin) = self.pin.get() {
+            return Ok(pin);
+        }
+        let repo = &self.standing.pr.repo;
+        let pin = match table.pins.iter().any(|pin| pin.repo == *repo) {
+            true => match self.files(github)? {
+                Some(files) => Judge { table, github }.pin(repo, files)?,
+                None => Pin::Not,
+            },
+            false => Pin::Not,
+        };
+        Ok(self.pin.get_or_init(|| pin))
     }
 }
 
@@ -281,6 +300,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             standing,
             waits: Ok(None),
             files: OnceLock::new(),
+            pin: OnceLock::new(),
         })
     }
 

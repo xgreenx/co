@@ -200,7 +200,8 @@ pub struct PinnedLine {
     pub key: String,
     /// The repository whose commit the line names.
     pub of: Repo,
-    /// The roles of which one must approve a move of the line, in place of every other review.
+    /// The roles of which one must approve a move of the line, in place of every other review; `[]` asks for none, and
+    /// the key is never left out.
     pub requires: Group,
 }
 

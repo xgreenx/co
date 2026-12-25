@@ -100,10 +100,24 @@ pub(crate) struct Pulled {
     /// What GitHub says of its merge.
     pub(crate) mergeable_state: MergeableState,
     pub(crate) draft: bool,
+    /// Who opened it; none for a deleted account.
+    pub(crate) user: Option<Author>,
     /// Its id for GraphQL.
     pub(crate) node_id: String,
     pub(crate) head: PulledHead,
     pub(crate) base: BaseName,
+}
+
+impl Pulled {
+    /// The line that signs its squash off for the App, whom GitHub makes the author where it opened the PR; none where
+    /// anybody else did, whose own word it is.
+    pub(crate) fn app_sign_off(&self) -> Option<String> {
+        let Author { login, id, .. } = self.user.as_ref()?;
+        let id = id.filter(|_| login.is_app())?;
+        Some(format!(
+            "Signed-off-by: {login} <{id}+{login}@users.noreply.github.com>"
+        ))
+    }
 }
 
 /// What the REST API says of a PR's merge.

@@ -22,7 +22,7 @@ use crate::github::api::Api;
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
     ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
-    NEWEST, NewestRaw, RELEASE, ReleaseAt, SettledRaw, StateRaw,
+    NEWEST, NewestRaw, RELEASE, ReleaseAt, SQUASH, SettledRaw, SquashAt, StateRaw,
 };
 use crate::github::listed::ViewedPr;
 use crate::github::pause::{Pauses, Quota};
@@ -32,6 +32,7 @@ use crate::github::pull_request::{
     PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
+use crate::github::record::HeadRecord;
 use crate::github::rest::{
     self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Pulled, Repository, Review,
     Runs, Side, Standing, Written,
@@ -152,6 +153,12 @@ impl Gh {
             .rest(&format!("repos/{}/pulls/{}", pr.repo, pr.number))
     }
 
+    /// What GitHub would write below the title of the squash of `pull`.
+    pub(crate) fn squash_text(&self, pull: &Pulled) -> Result<String> {
+        let found: SquashAt = self.api.holder().graphql(SQUASH, &[("id", &pull.node_id)])?;
+        Ok(found.node.body)
+    }
+
     /// What GitHub answers to `method` at `route` with `body`, a write on the account of `sign`.
     pub(crate) fn write(&self, method: &str, route: &str, body: &impl Serialize, sign: Sign<'_>) -> Result<String> {
         let body = serde_json::to_vec(body).map_err(|error| GitHubError::Shape {
@@ -242,6 +249,10 @@ impl GitHub for Gh {
             answer: "no such pull request".to_owned(),
         };
         read.ok_or_else(unshown)?.whole(pr)
+    }
+
+    fn head_record(&self, pr: &PullRequestRef) -> Result<HeadRecord> {
+        self.api.of(&pr.repo).head_record(pr)
     }
 
     fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {

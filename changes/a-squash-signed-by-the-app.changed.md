@@ -1,0 +1,1 @@
+- `co pr merge` and the page's merge button: the squash of a pull request that the App opened carries the App's `Signed-off-by`, below the text GitHub writes. GitHub makes the App its author, so a check that wants each author's sign-off turned the main branch red.

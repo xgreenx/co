@@ -155,7 +155,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 |---|---|
 | `company.toml` | the owner, the company's repository, its GitHub App and its folders; `program` is the repository of `co`'s own code, for `co update`; `public` lists your own repositories that strangers read: what a member writes there or in `program` with `gh` first passes `build/names.sh text`, a program of yours that ends with 1 where it finds a word you don't want read. Without it nothing is sent there |
 | `roles.toml`, `templates`, `briefs`, `docs/org.md` | the roles, and the texts their prompts are made from; a role's `effort` (`medium` where unset), `user_servers = true` for a role whose sessions load your own MCP servers, `records = true` for one that may write a knowledge record |
-| `routing.toml` | the triage questions, which reviews a change needs, and in `next_piece` which members hear of their next piece of work as a turn ends; from the moment in `named_rows_free` a row that names a member who has not begun it is open to the others of its role |
+| `routing.toml` | the triage questions, which reviews a change needs, in `next_piece` which members hear of their next piece of work as a turn ends, and in `news` which hear, as a turn ends, what the tasks they run did that the owner has not been told; from the moment in `named_rows_free` a row that names a member who has not begun it is open to the others of its role |
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |
 | `app.toml` | the GitHub App's id, key file and installations |
 | `reviews.toml`, `limits.toml` | the roles that review, and what a member never takes |
@@ -167,7 +167,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 | `checks.toml`, `checks` | your own programs that the daemon runs on a timer, one that needs Docker not before it answers, and who hears what they print |
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |
-| `shell.toml` | the members whose Bash commands are put right where zsh would misread them, or without a list every standing member and the manager, and whether a command that names a path `.claude/settings.json` closes is refused; without the file, neither happens |
+| `shell.toml` | the members whose Bash commands are put right where zsh would misread them, or without a list every standing member and the manager, and whether a command that names a path `.claude/settings.json` closes is refused, and with `refuse_crashed = true` one whose check crashes; without the file, none of it happens |
 | `slack.toml` | who may ask and who may give tasks through the company's application in Slack, what an answer may draw on and what it may cost; without the file, the company has none |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
 | `outside.toml` | the questions about calls to other services: which lines of which languages are such a call, and what each kind of call is asked. `co pr link` prints them for the author, who answers with `--answers`, and one reviewer judges the answers in the findings of `co verdict`; `mode` is `off`, `told`, which refuses nothing, or `held`, where an approve and the merge wait for them; without the file, nobody is asked |

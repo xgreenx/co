@@ -1,6 +1,6 @@
 //! What a hand write of a plan may not say of a row, since `co` alone knows it: a state other than `open`, `dropped` or
 //! `held (<why>)`, that a row is done, a take, a wait for what nothing names, a circle of waits, an owner cell nobody can
-//! be offered, and a second open row of the same first word.
+//! be offered, a second open row of the same first word, and a new row without its points.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,7 +11,8 @@ use co_core::company::{OWNER, OWNER_NAME_WORD, OWNER_WORD};
 use co_core::pattern;
 use regex::Regex;
 
-use super::{DROPPED, NEEDS, OwnerCell, Plan, Row, RowState, Table, What};
+use super::points::scale;
+use super::{DROPPED, NEEDS, OffScale, OwnerCell, POINTS, Plan, Points, Row, RowState, Table, What};
 
 /// The state of a row a person holds, with why.
 static HELD: LazyLock<Regex> = pattern!(r"(?i)^held \(.+\)$");
@@ -61,8 +62,12 @@ pub enum Untyped {
     Twice,
     /// A row taken and not ended that the write leaves out.
     Left,
-    /// A table that had the column `after` and has it no more.
-    Unwaited,
+    /// A row that says not how much work it is: a new one, or one that said it.
+    Unpointed,
+    /// How much work it is in another number, or in words.
+    Points(OffScale),
+    /// A table that had this column of its rows and has it no more.
+    Lost(&'static str),
 }
 
 impl fmt::Display for Typed {
@@ -118,10 +123,9 @@ impl fmt::Display for Untyped {
                  offered it.",
             ),
             Untyped::Twice => f.write_str("another open row of this plan begins with the same word: give it its own."),
-            Untyped::Unwaited => write!(
-                f,
-                "the table loses its column `{NEEDS}`, which holds what its rows wait for."
-            ),
+            Untyped::Unpointed => write!(f, "its cell `{POINTS}` says not how much work it is: {}.", scale()),
+            Untyped::Points(number) => write!(f, "its cell `{POINTS}`: {number}."),
+            Untyped::Lost(heading) => write!(f, "the table loses its column `{heading}`."),
             Untyped::Left => f.write_str(
                 "it is taken, and a taken row leaves the plan by `dropped` in its state, which ends the take, never \
                  by its line taken out.",
@@ -155,7 +159,12 @@ pub(crate) fn retyped(state: &str) -> Option<String> {
 
 /// Whether `table` has the column that holds what its rows wait for.
 pub(crate) fn waits(table: Option<&Table>) -> bool {
-    table.is_some_and(|table| table.header.iter().any(|name| name == NEEDS))
+    has(table, NEEDS)
+}
+
+/// Whether `table` has a column of that heading.
+fn has(table: Option<&Table>, heading: &str) -> bool {
+    table.is_some_and(|table| table.header.iter().any(|name| name == heading))
 }
 
 impl Plan {
@@ -173,7 +182,7 @@ impl Plan {
         let kept: BTreeSet<&str> = was.iter().map(|row| row.line.as_str()).collect();
         let mut read = BTreeMap::from([(task.to_owned(), rows.clone())]);
         let mut found = Vec::new();
-        let mut unwaited = BTreeSet::new();
+        let mut lost = BTreeSet::new();
         for row in rows.iter().filter(|row| !kept.contains(row.line.as_str())) {
             let same = was.iter().filter(|old| old.id() == row.id());
             let old = same
@@ -188,8 +197,13 @@ impl Plan {
             let table = self.table_of(row);
             // A finished row may go to a table of finished rows, which needs no order.
             let open = RowState::ended(row).is_none();
-            if open && old.is_some_and(|old| waits(before.table_of(old))) && !waits(table) {
-                unwaited.insert(table.and_then(|table| table.under.as_deref()).unwrap_or_default());
+            for heading in [NEEDS, POINTS] {
+                if open && old.is_some_and(|old| has(before.table_of(old), heading)) && !has(table, heading) {
+                    lost.insert((
+                        table.and_then(|table| table.under.as_deref()).unwrap_or_default(),
+                        heading,
+                    ));
+                }
             }
             let done = |rows: &[Row]| {
                 rows.iter()
@@ -233,6 +247,21 @@ impl Plan {
                 {
                     why.push(Untyped::State(state.to_owned()));
                     line = mend(line, "state", &should);
+                }
+                // A row from before the column was there stays without its points until its lead gives them.
+                let had = old
+                    .filter(|_| ended.is_none())
+                    .map(|old| before.cell(old, POINTS).unwrap_or_default());
+                let points = match self.cell(row, POINTS) {
+                    Some(cell) if cell.is_empty() && had.as_deref() != Some("") => Some(Untyped::Unpointed),
+                    Some(cell) if !cell.is_empty() && had.as_ref() != Some(&cell) => {
+                        cell.parse::<Points>().err().map(Untyped::Points)
+                    }
+                    Some(_) | None => None,
+                };
+                if let Some(points) = points {
+                    why.push(points);
+                    line = None;
                 }
                 let mut left = Vec::new();
                 for need in &row.needs {
@@ -295,10 +324,10 @@ impl Plan {
                 });
             }
         }
-        for under in unwaited {
+        for (under, heading) in lost {
             found.push(Typed {
                 id: under.trim_start_matches('#').trim().to_owned(),
-                why: vec![Untyped::Unwaited],
+                why: vec![Untyped::Lost(heading)],
                 line: None,
             });
         }
@@ -322,6 +351,13 @@ impl Plan {
         self.tables
             .iter()
             .find(|table| table.body.iter().any(|(_, at)| at.trim() == row.line))
+    }
+
+    /// The cell of `row`, one of its rows, under `heading`; none where its table has no such column.
+    fn cell(&self, row: &Row, heading: &str) -> Option<String> {
+        let table = self.table_of(row)?;
+        let column = table.header.iter().position(|name| name == heading)?;
+        Some(super::cells(&row.line).into_iter().nth(column).unwrap_or_default())
     }
 
     /// The rows through which the waits of `row`, of task `task`, come back to it, it first and last; none where they
