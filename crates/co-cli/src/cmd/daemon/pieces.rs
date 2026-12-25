@@ -75,7 +75,7 @@ impl Handler for Pieces {
 
     fn reached(&self, _: &str, answer: &RawValue) {
         let recorded = serde_json::from_str::<Option<GivenPiece>>(answer.get())
-            .map_err(|error| Refusal::new(error.to_string()))
+            .map_err(|error| Refusal::new(format!("the named piece does not read: {error}")))
             .and_then(|piece| match piece {
                 Some(piece) => Ok(self.looks.company().piece_reached(piece)?),
                 None => Ok(()),
