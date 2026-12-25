@@ -14,8 +14,8 @@ use std::time::SystemTime;
 use clap::Args;
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
-    Build, Clock, CompanySession, Config, Home, IfThere as _, MANAGER, Pid, Refusal, SessionRecord, SessionRecords,
-    Sessions, SessionsError, StaffLimits, System, SystemClock, Wakes,
+    Build, Clock, CompanySession, Config, Home, IfThere as _, MANAGER, Pid, Presence, Refusal, SessionRecord,
+    SessionRecords, Sessions, SessionsError, StaffLimits, System, SystemClock, Wakes,
 };
 use co_messages::members::{KeptStaff, Members};
 use co_session::conversation::Reads;
@@ -260,6 +260,12 @@ impl Machine {
             reads: Reads::default(),
             clock,
         }
+    }
+
+    /// What `member` does, by the records of `sessions` and its last wake here.
+    pub fn presence(&self, member: &str, sessions: &Sessions) -> Presence {
+        let woke = Wakes::of(&self.home).woken_at(member);
+        sessions.presence(member, SessionRecord::alive, woke.is_some())
     }
 
     /// The transcript files of `conversation`, one per project folder it is in.

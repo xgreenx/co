@@ -6,7 +6,7 @@
 
 use std::{fmt, iter};
 
-use co_core::At;
+use co_core::{At, TaskId};
 use co_docker::Wish;
 pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
 use serde::{Deserialize, Serialize};
@@ -337,6 +337,13 @@ pub enum Sent {
         /// Which of the two.
         switch: SelfMergeSwitch,
     },
+    /// The talk of a task was shown up to an entry.
+    Seen {
+        /// The task.
+        task: TaskId,
+        /// The place of the newest entry shown, as `page.talk` names it.
+        place: String,
+    },
     /// Start no more of a list. What runs now runs to its end.
     End {
         /// The list's number.
@@ -363,6 +370,7 @@ impl Sent {
             | Sent::SelfMerge {
                 switch: SelfMergeSwitch::Off,
             }
+            | Sent::Seen { .. }
             | Sent::End { .. } => Ok(None),
         }
     }
@@ -378,6 +386,7 @@ impl Sent {
             | Sent::FreeDisk { .. }
             | Sent::Docker { .. }
             | Sent::SelfMerge { .. }
+            | Sent::Seen { .. }
             | Sent::End { .. } => Vec::new(),
         }
     }

@@ -42,6 +42,7 @@ pub enum RowState {
 }
 
 /// The plan of each task a record names; none where it cannot be read.
+#[derive(Default)]
 pub(crate) struct Plans(BTreeMap<TaskId, Option<Planned>>);
 
 /// The rows of a task's plan.
@@ -132,8 +133,8 @@ impl Reader {
         Some(Label::from(row.label.as_str()))
     }
 
-    /// How far `row` is, `open` the open rows of its plan.
-    pub(crate) fn row_state(&self, row: &Row, open: &[Row]) -> RowState {
+    /// How far `row` is, `own` the rows of its plan and `plans` those of the tasks it may name.
+    pub(crate) fn row_state(&self, row: &Row, own: &[Row], plans: &Plans) -> RowState {
         // Behind `done` the plan often writes how it went, which leaves nothing to do.
         if row.done() || row.half_done() {
             return RowState::Done;
@@ -141,8 +142,8 @@ impl Reader {
         if row.closed() || row.half_closed() {
             return RowState::Dropped;
         }
-        let waits = row.on_hold().is_some() || !row.first_of(open).is_empty();
-        match waits || self.owners(row).is_empty() {
+        let waits = row.wait(own, |task| Some(plans.get(task)?.rows.as_slice()));
+        match waits.is_some() || self.owners(row).is_empty() {
             true => RowState::Waiting,
             false => RowState::Held,
         }
