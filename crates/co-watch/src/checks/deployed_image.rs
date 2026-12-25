@@ -1,6 +1,7 @@
 //! Whether the pods of a deployment run the newest image, and an image that keeps up with its base: Dependabot moves the
 //! base, a workflow builds the image and prints the version of the program that the base brings.
 
+use std::cmp::Reverse;
 use std::fmt;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -304,7 +305,7 @@ impl Look<'_> {
         let which = ["--repository-name", repository, "--filter", "tagStatus=TAGGED"];
         let words = [&words[..], &which, &["--output", "json"]].concat();
         let Pushed { mut image_details } = self.answer("aws", &words)?;
-        image_details.sort_by_key(|image| std::cmp::Reverse(image.image_pushed_at));
+        image_details.sort_by_key(|image| Reverse(image.image_pushed_at));
         Ok(image_details)
     }
 
@@ -314,7 +315,7 @@ impl Look<'_> {
         let Build { repo, base, .. } = &self.of.build;
         let mut opened = self.github.opened_by(repo, "app/dependabot")?;
         opened.retain(|pr| pr.paths.contains(base));
-        opened.sort_by_key(|pr| std::cmp::Reverse(pr.opened));
+        opened.sort_by_key(|pr| Reverse(pr.opened));
         Ok(opened)
     }
 
