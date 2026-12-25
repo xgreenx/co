@@ -12,7 +12,7 @@ use std::{fs, thread};
 
 use crate::traffic::Screened;
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::details::{Details, Draft};
+use co_core::details::{Belongs, Details, Draft};
 use co_core::{At, Build, Clock, LONGEST_TEXT, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::nothing_before;
@@ -196,7 +196,7 @@ pub(crate) struct Desk {
 fn whole() -> Draft {
     let choices = ["yes: it goes live", "no: it waits"].map(|choice| choice.parse().expect("a choice"));
     Draft {
-        task: Some("T-0001".parse().expect("a task")),
+        task: Some(Belongs::Task("T-0001".parse().expect("a task"))),
         step: Some("Drawn.".to_owned()),
         why: Some("The printer waits.".to_owned()),
         act: Some(vec!["Open it.".to_owned(), "Press it.".to_owned()]),
@@ -441,6 +441,7 @@ fn a_manager_writes_an_item_anew_and_it_keeps_its_number_and_its_moment() {
             what: None,
             recommend: None,
             details,
+            row: None,
             button: None,
             no_button: false,
         };
@@ -519,6 +520,7 @@ fn an_item_keeps_its_button_over_an_edit_and_a_restart_until_a_manager_names_ano
             what: what.map(str::to_owned),
             recommend: None,
             details: Draft::default(),
+            row: None,
             button,
             no_button,
         };
@@ -566,6 +568,7 @@ fn a_button_about_something_else_than_its_item_is_refused() {
             what: None,
             recommend: None,
             details: Draft::default(),
+            row: None,
             button: Some(merge(16, 'a')),
             no_button: false,
         };

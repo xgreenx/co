@@ -8,10 +8,25 @@ use co_store::{Plan, What};
 
 use super::{QuestionError, Questioning};
 use crate::answer::{self, Answer};
-use crate::awaited::{Add, AddRoute, Item, Join, JoinRoute, NotListed, Others};
+use crate::awaited::{Add, AddRoute, Edit, EditRoute, Item, Join, JoinRoute, NotListed, Others};
 use crate::messages::questions::Open;
 use crate::messages::record::{AwaitedJoined, Record};
 use crate::question::{About, AskRoute, Asking, Placed, Whom};
+
+impl About {
+    /// Its row among `holds`, what an item holds up, first where it was not there.
+    fn held_in(&self, holds: &mut Vec<Hold>) {
+        if let Some(row) = &self.row {
+            let own = Hold::Row {
+                task: self.task.clone(),
+                row: row.to_string(),
+            };
+            if !holds.contains(&own) {
+                holds.insert(0, own);
+            }
+        }
+    }
+}
 
 impl Add {
     /// The task it belongs to, and its row; none for an item of no task.
@@ -27,15 +42,8 @@ impl Add {
 
     /// It with the row it belongs to among what it holds up.
     fn holding(mut self, about: &About) -> Add {
-        if let Some(row) = &about.row {
-            let own = Hold::Row {
-                task: about.task.clone(),
-                row: row.to_string(),
-            };
-            let holds = self.details.holds.get_or_insert_default();
-            if !holds.contains(&own) {
-                holds.insert(0, own);
-            }
+        if about.row.is_some() {
+            about.held_in(self.details.holds.get_or_insert_default());
         }
         self
     }
@@ -94,6 +102,34 @@ impl Answer<AddRoute> for Questioning {
             .room
             .read(|mailroom| Some(mailroom.item(mailroom.awaited_item(item?)?)));
         listed.ok_or_else(|| Refusal::new(format!("{id} is asked, and the owner's list does not show it yet")))
+    }
+}
+
+impl Answer<EditRoute> for Questioning {
+    /// Writes the item anew for a manager. One that goes to another task belongs to a row there, as a new one does.
+    fn answer(&self, by: &answer::Asking, mut edit: Edit) -> Result<Item, Refusal> {
+        self.sending.managers_alone(by)?;
+        let item = self
+            .sending
+            .room
+            .read(|mailroom| mailroom.awaited_item(edit.n).cloned());
+        let stood = item.ok_or(NotListed(edit.n))?.details;
+        let stays = edit.row.is_none()
+            && edit.details.task == stood.as_ref().and_then(|stood| stood.task.clone()).map(Belongs::Task);
+        if let Some(Belongs::Task(task)) = edit.details.task.clone().filter(|_| !stays) {
+            let about = About {
+                task,
+                row: edit.row.clone(),
+            };
+            if self.store.load(about.task.as_str()).is_ok_and(|task| task.open()) {
+                self.scene(&about.task)?.one_subtask(&about)?;
+                if about.row.is_some() {
+                    let held = || stood.map(|stood| stood.holds).unwrap_or_default();
+                    about.held_in(edit.details.holds.get_or_insert_with(held));
+                }
+            }
+        }
+        Answer::<EditRoute>::answer(&self.sending, by, edit)
     }
 }
 

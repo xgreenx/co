@@ -190,6 +190,7 @@ impl Answer<EditRoute> for Sending {
                 let stray = match (&edit.button, &edit.details.task) {
                     (Some(_), _) => Some("a press of its button"),
                     (None, Some(task)) if *task != own => Some("another task"),
+                    (None, _) if edit.row.is_some() && edit.row != open.question.about.row => Some("another subtask"),
                     (None, _) => None,
                 };
                 if let Some(stray) = stray {

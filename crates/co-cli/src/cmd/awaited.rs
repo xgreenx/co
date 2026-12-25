@@ -107,9 +107,9 @@ pub struct WaitEdit {
     /// The answer you recommend, one of the choices.
     #[arg(long)]
     pub recommend: Option<Say>,
-    /// The task it belongs to as a whole, or `none`; a subtask is named where the item is added.
-    #[arg(long)]
-    pub task: Option<Belongs>,
+    /// The subtask it belongs to, `T-0001/Menu`, or `none`. A task alone is taken while it has no open subtask.
+    #[arg(long, value_name = "TASK/ROW")]
+    pub task: Option<Under>,
     /// What the owner needs to decide on it.
     #[command(flatten)]
     pub details: DetailsArgs,
@@ -363,7 +363,8 @@ impl WaitEdit {
             }
             None => None,
         };
-        let mut details = self.details.draft(self.task);
+        let (task, row) = self.task.map(Under::parts).unzip();
+        let mut details = self.details.draft(task);
         if self.holds_nothing {
             details.holds = Some(Vec::new());
         }
@@ -372,6 +373,7 @@ impl WaitEdit {
             what: self.what,
             recommend: self.recommend,
             details,
+            row: row.flatten(),
             button,
             no_button: self.no_button,
         })
