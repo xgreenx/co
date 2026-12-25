@@ -171,7 +171,7 @@ fn an_order_with_a_wrong_key_writes_nothing_and_names_each() {
     let till = format!("{}/Till", case.second);
     // A row of no plan, a finished one, another task's and a whole task; on the board a row and a task of none.
     let rows = [case.one("Menu"), case.one("Docs"), till.clone(), case.second.clone()];
-    let tasks = [till, "T-0999".to_owned()];
+    let tasks = [till, "T-0009".to_owned()];
     for (of, right, wrong) in [(of, case.one("Fee"), &rows[..]), (None, case.first.clone(), &tasks[..])] {
         let list: Vec<String> = [right].into_iter().chain(wrong.iter().cloned()).collect();
         let why = case.refused("manager", &case.sets(of, &list, "none"));
