@@ -183,7 +183,7 @@ impl Company {
 const OF_CLOSED: &str = r#""test-of":"T-0001""#;
 
 /// Breaks: remove a container's volumes with it; take the label's presence for enough, or a task nobody knows for a
-/// closed one; or leave out the other label or the state.
+/// closed one; leave out the other label; or keep a container for one state alone, `running`.
 #[test]
 fn a_stopped_container_of_a_closed_task_goes_and_all_else_stays() {
     let company = Company::new();
@@ -197,6 +197,10 @@ fn a_stopped_container_of_a_closed_task_goes_and_all_else_stays() {
     company.container(6, "unknown", "exited", r#""test-of":"T-0099""#);
     company.container(7, "no task", "exited", r#""test-of":"../T-0001""#);
     company.container(8, "unlabelled", "exited", "");
+    company.container(9, "empty", "exited", r#""test-of":"""#);
+    for (number, state) in (10..).zip(["paused", "restarting", "removing"]) {
+        company.container(number, "busy", state, OF_CLOSED);
+    }
 
     let (told, failed) = company.looks(24, true);
 
