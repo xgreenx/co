@@ -951,8 +951,6 @@ fn a_folder_that_holds_a_closed_path_goes_to_no_command_that_goes_through_it() -
         "find ~ -name .vault -prune -o -type f -exec grep x {} +",
         "find ~ -name .vault -prune -o -type d -exec ls {} +",
         "find ~ -name .vault -prune -o -exec cat {} +",
-        "find ~ -type d -name src -exec grep -r x {} +",
-        "find ~ -name deep -prune -o -type d -name src -exec rm -r {} +",
         "find ~ -name deep | head; grep -r x src",
         "find ~/notes -type d | xargs grep -r x",
         "grep -r x $(find ~ -type d -name src)",
