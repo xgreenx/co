@@ -157,8 +157,8 @@ fn a_record_names_a_listed_pull_request_by_repository_and_number() {
     }
     let (shop, site): (Repo, Repo) = (id("acme/shop"), id("acme/site"));
     for text in ["#70", "PR70", "PRs 69 and 70", "pull requests 69, 70", "70"] {
-        assert!(screen.names([text], std::slice::from_ref(&shop)), "{text}");
-        assert!(!screen.names([text], std::slice::from_ref(&site)), "{text}");
+        assert!(screen.names([text], slice::from_ref(&shop)), "{text}");
+        assert!(!screen.names([text], slice::from_ref(&site)), "{text}");
     }
 }
 
@@ -208,8 +208,8 @@ fn a_text_names_a_linked_pull_request_in_each_spelling() {
         "PRs 40 and 41",
         "pull requests 40, 41",
     ] {
-        assert!(screen.names([text], std::slice::from_ref(&site)), "{text}");
-        assert!(!screen.names([text], std::slice::from_ref(&shop)), "{text}");
+        assert!(screen.names([text], slice::from_ref(&site)), "{text}");
+        assert!(!screen.names([text], slice::from_ref(&shop)), "{text}");
     }
 }
 
