@@ -190,7 +190,7 @@ impl<'a> Named<'a> {
                     None => (long, false),
                 };
                 let Some(arg) = command.get_arguments().find(|arg| arg.longs().any(|one| one == name)) else {
-                    return Some(format!("{} has no option --{name}", path.join(" ")));
+                    return (!command.passes_on()).then(|| format!("{} has no option --{name}", path.join(" ")));
                 };
                 if arg.get_action().takes_values() && !valued {
                     words.next();
@@ -210,8 +210,11 @@ impl<'a> Named<'a> {
                     {
                         return Some(format!("{} has no command {word}", path.join(" ")));
                     }
+                    None if command.passes_on() => return None,
                     None => positional = true,
                 }
+            } else if command.passes_on() {
+                return None;
             } else {
                 positional = true;
             }
@@ -222,6 +225,20 @@ impl<'a> Named<'a> {
     /// A word that stands for a value the reader fills in: `<task>`, `…`, `$TASK`, `"text"`.
     fn placeholder(word: &str) -> bool {
         word.starts_with(['<', '[', '{', '$', '"', '\'']) || word.contains('…') || word.contains("...")
+    }
+}
+
+/// What a command takes of the words behind it.
+trait Takes {
+    /// Whether it hands the words from its first argument on to another program, as `co claude` does: they are no
+    /// options of co.
+    fn passes_on(&self) -> bool;
+}
+
+impl Takes for Command {
+    fn passes_on(&self) -> bool {
+        self.get_positionals()
+            .any(|arg| arg.is_trailing_var_arg_set() || arg.is_last_set())
     }
 }
 

@@ -322,7 +322,7 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
 #[test]
 fn a_command_that_a_text_names_is_one_of_this_program_s() -> Outcome {
     let brief = "Read `co msg sned <id>`, then `co take <task> <row> --fast`.\n\
-                 Known: `co msg send <name> --re <id> --body-file -`, `cd co && co order --all`, `git -C co status`, `co msg <what> again`, `co version`.\n";
+                 Known: `co msg send <name> --re <id> --body-file -`, `cd co && co order --all`, `git -C co status`, `co msg <what> again`, `co version`, `co claude -p --model haiku`.\n";
     let checkout = Checkout::open()?
         .turned("build/templates/brief/developer.md", "", brief)?
         .turned("build/templates/card/stop.md", "", "Then `$co order --al`.\n")?;
