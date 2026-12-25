@@ -132,7 +132,7 @@ impl Update<'_> {
         }
         let folder = bin.join(&name);
         let read = |folder: &Path| {
-            self.reads(binary, folder)
+            self.reads_page(binary, folder)
                 .map_err(|e| unfit(format!("{} {e} with the page {page}", tree.binary())))
         };
         // A folder of this name is whole: another program's update proved, fetched and renamed it.
@@ -171,7 +171,7 @@ impl Update<'_> {
     }
 
     /// Whether `binary` reads the page in `folder`.
-    fn reads(&self, binary: &Path, folder: &Path) -> Result<(), Unfit> {
+    fn reads_page(&self, binary: &Path, folder: &Path) -> Result<(), Unfit> {
         let argv = CHECK.map(str::to_owned).into_iter();
         self.asked(binary, argv.chain([folder.display().to_string()]).collect())
             .map(drop)
@@ -212,7 +212,7 @@ impl Update<'_> {
         let said = format!("the page's server did not answer with {commit}: {said}");
         let stands = match before {
             Some(before) => {
-                if let Err(e) = self.reads(binary, &bin.join(before)) {
+                if let Err(e) = self.reads_page(binary, &bin.join(before)) {
                     let why = format!("{said}; {} {e} with {}", tree.binary(), before.display());
                     return Err(Stop::new(Some(tree), Step::Unanswered, why));
                 }
