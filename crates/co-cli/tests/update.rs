@@ -1048,22 +1048,26 @@ fn a_release_of_another_commit_is_not_the_pin_s() {
 /// name, and the program of another state comes in under this commit.
 #[test]
 fn a_state_of_main_is_pinned_by_the_name_that_has_its_commit() {
-    let checkout = Checkout::open();
-    let named = |state: &str| release_of(RELEASED).replace("0.2.0", &format!("main-{state}"));
-    let rev = checkout.root.head();
-    checkout.release(&named(&rev[..8]));
-    let server = Releases::open(vec![Releases::holds(RELEASED)]);
-    assert_eq!(checkout.fetch(&rev, &server, 0).result, Ok(()));
-    let asked = format!("/releases/download/main-{}/co-", &rev[..8]);
-    assert!(server.asked()[0].contains(&asked), "{:?}", server.asked());
+    let fetched = |state: Option<&str>| {
+        let checkout = Checkout::open();
+        let rev = checkout.root.head();
+        let name = format!("main-{}", state.unwrap_or(&rev[..8]));
+        checkout.release(&release_of(RELEASED).replace("0.2.0", &name));
+        let server = Releases::open(vec![Releases::holds(RELEASED)]);
+        let ran = checkout.fetch(&rev, &server, 0);
+        (name, ran, server.asked())
+    };
+    let (name, ran, asked) = fetched(None);
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert!(
+        asked[0].contains(&format!("/releases/download/{name}/co-")),
+        "{asked:?}"
+    );
 
-    let checkout = Checkout::open();
-    let rev = checkout.release(&named("00000000"));
-    let server = Releases::open(vec![Releases::holds(RELEASED)]);
-    let ran = checkout.fetch(&rev, &server, 0);
+    let (name, ran, asked) = fetched(Some("00000000"));
     assert_eq!(ran.stopped(), Some(Step::Fetch), "{}", ran.err);
-    assert_eq!(server.asked(), Vec::<String>::new());
-    assert!(ran.err.contains("main-00000000 is no release of"), "{}", ran.err);
+    assert_eq!(asked, Vec::<String>::new());
+    assert!(ran.err.contains(&format!("{name} is no release of")), "{}", ran.err);
 }
 
 /// Break: read `[package.metadata.co]` as an `Option` that is none where it does not read.
@@ -3841,8 +3845,8 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     assert_eq!(versions.tried.lock().whole().len(), 1);
 }
 
-/// A state of `main` goes live by its name as a numbered version does. Break: take the commit at which its tag stands for
-/// the one its name has.
+/// A state of `main` goes live by its name as a numbered version does. Break: fetch a state that no
+/// pin names yet without a look at its name.
 #[test]
 fn a_state_of_main_goes_live_by_its_name() {
     let mut versions = Versions::open("");

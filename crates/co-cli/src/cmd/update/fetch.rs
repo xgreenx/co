@@ -70,7 +70,7 @@ impl Version {
     }
 
     /// Refuses `commit` where this is a state of `main` whose name has another one. A number says nothing of a commit.
-    pub(super) fn names(&self, commit: &Sha) -> Result<(), FetchError> {
+    fn names(&self, commit: &Sha) -> Result<(), FetchError> {
         let named = self.0.strip_prefix(Version::STATE);
         match named.is_none_or(|named| commit.as_str().starts_with(named)) {
             true => Ok(()),

@@ -734,7 +734,6 @@ impl Next {
                 let rev = told.lines().last().and_then(|line| line.split_whitespace().next());
                 let rev = rev.ok_or_else(|| Refusal::new(format!("{} has no version {version}", commit.repo)))?;
                 commit.rev = rev.parse().map_err(|e| Refusal::new(format!("{tag}: {e}")))?;
-                version.names(&commit.rev).map_err(Refusal::of)?;
                 Ok(Next {
                     on: head.clone(),
                     named: named.clone(),
