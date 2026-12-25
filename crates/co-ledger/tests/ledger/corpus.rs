@@ -186,7 +186,7 @@ fn reminder(before: &str, line: &str) -> Result<String, Box<dyn Error>> {
     let (_, written) = match serde_json::from_str(line)? {
         Change::Added { at, due, text, link } => reminders.add(due, &text, Some(link.as_str()), at)?,
         Change::Moved { at, id, due } => reminders.postpone(id, due, at)?,
-        Change::Done { at, id } => reminders.close(id, at)?,
+        Change::Done { at, id } => reminders.close(id, None, at)?,
     };
     Ok(written.line()?)
 }

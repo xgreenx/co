@@ -19,6 +19,7 @@ use lru::LruCache;
 use thiserror::Error;
 
 mod announced;
+mod edits;
 
 use announced::Announced;
 pub use announced::{News, STANDS};
@@ -748,22 +749,40 @@ impl<'a> Carry<'a> {
     }
 
     /// Whether the PR's patch from base tip `tip` to `head` is the one from the base tip the verdict recorded to the
-    /// commit it was given at, every line and hunk header alike: what its reviewer read, in the same place, whatever
-    /// base or commits lie between. Where the base moved between the two tips, no PR file may be one it changed: there
-    /// a line's place is no longer comparable. No for a verdict with no recorded base tip.
+    /// commit it was given at: what its reviewer read, in the same place, whatever base or commits lie between. Either
+    /// every line and hunk header is alike and the base changed no file of the PR between the two tips, or each line it
+    /// adds or takes out stands where the base's own change moved it ([`Carry::placed`]). No for a verdict with no
+    /// recorded base tip.
     pub fn same(&mut self, repo: &Repo, tip: &Sha, head: &Sha, verdict: &Verdict) -> Result<bool> {
         let (Some(given), Some(base)) = (&verdict.sha, &verdict.base_sha) else {
             return Ok(false);
         };
-        if !self.alike(repo, [(tip, head), (base, given)], true)? {
+        if self.alike(repo, [(tip, head), (base, given)], true)? {
+            if base == tip {
+                return Ok(true);
+            }
+            let now = self.lines(repo, tip, head, true)?;
+            let moved = self.compare(repo, base, tip)?;
+            if moved.paths().is_disjoint(&now.paths()) {
+                return Ok(true);
+            }
+        }
+        self.placed(repo, (base, given), (tip, head))
+    }
+
+    /// Whether the PR makes the same edits in both compares, each of a base tip and a head, where the later one starts
+    /// from a commit that holds the start of the earlier one: a merge of the base whose conflicts were solved with no
+    /// line of the PR changed.
+    fn placed(&mut self, repo: &Repo, then: (&Sha, &Sha), now: (&Sha, &Sha)) -> Result<bool> {
+        let (then, now) = (self.compare(repo, then.0, then.1)?, self.compare(repo, now.0, now.1)?);
+        let (Ok(from), Ok(to)) = (then.merge_base.parse::<Sha>(), now.merge_base.parse::<Sha>()) else {
             return Ok(false);
+        };
+        if from == to {
+            return Ok(then.makes_the_edits_of(&now, None));
         }
-        if base == tip {
-            return Ok(true);
-        }
-        let now = self.lines(repo, tip, head, true)?;
-        let moved = self.compare(repo, base, tip)?;
-        Ok(moved.paths().is_disjoint(&now.paths()))
+        let between = self.compare(repo, &from, &to)?;
+        Ok(between.merge_base == from.as_str() && then.makes_the_edits_of(&now, Some(&between)))
     }
 
     /// Whether the PR stood on another at the commit the verdict was given at, that one has merged since, and the PR's

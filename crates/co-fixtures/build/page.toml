@@ -34,6 +34,13 @@ asked = "Host"
 login = "X-Page-Owner"
 outside = "X-Page-Outside"
 
+# The headers that the proxy itself writes, by its own documents. `co page door` asks with them, so a name spelt wrongly
+# under [site] shows.
+[proxy]
+asked = "Host"
+login = "X-Page-Owner"
+outside = "X-Page-Outside"
+
 # How many proofs the owner shows. With no provider named, a passkey alone opens the page.
 [site.sign_in]
 new = 1
