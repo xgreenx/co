@@ -41,7 +41,7 @@ use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
-use co_review::pr_row::RowLine;
+use co_review::pr_row::{OpenRow, RowLine};
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
 use co_store::Row;
@@ -1061,11 +1061,12 @@ impl PrArgs {
                     .transpose()
                     .map_err(|e| Refusal::new(format!("--answers {e}")))?;
                 let co = &mut acting()?;
+                let row = row.map(|row| co.open_row(&id, &row)).transpose()?;
                 let linking = co.may_link(id.as_str(), &url)?;
                 if linking == Linking::Again {
                     post.out
                         .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
-                    post.row_of(co, &id, &url, row.as_deref())?;
+                    post.row_of(co, &id, &url, row)?;
                     if answers.is_some() || co.asks_authors()? {
                         let sha = github.pull_request(Some(&url.to_string()), None, cwd)?.head_sha;
                         let at = AskedAt {
@@ -1111,7 +1112,7 @@ impl PrArgs {
                     let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
                     post.routed(task, &url, linker)?;
                 }
-                post.row_of(co, &id, &url, row.as_deref())?;
+                post.row_of(co, &id, &url, row)?;
                 let author = co.session.id.clone();
                 post.last_row(co, &id, &author, &[]);
                 if let Linking::Corrects(before) = linking {
@@ -1511,7 +1512,7 @@ impl Post<'_, '_> {
         co: &mut Company<'_>,
         task: &TaskId,
         pr: &PullRequestRef,
-        named: Option<&str>,
+        named: Option<OpenRow>,
     ) -> Result<(), Refusal> {
         let row = &co.row_of(task, pr, named)?;
         self.out.print(format_args!("{}", RowLine { task, pr, row }))

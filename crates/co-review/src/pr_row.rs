@@ -19,6 +19,10 @@ pub enum RowOfPr {
     NoRow,
 }
 
+/// An open row of a task's plan, which [`Company::open_row`] found there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenRow(String);
+
 /// What the member reads after the link.
 #[derive(Clone, Debug)]
 pub struct RowLine<'l> {
@@ -46,14 +50,25 @@ impl fmt::Display for RowLine<'_> {
 }
 
 impl Company<'_> {
+    /// The open row `named` of `task_id`'s plan. Refused where the plan has none, before anything is written.
+    pub fn open_row(&self, task_id: &TaskId, named: &str) -> Result<OpenRow, CompanyError> {
+        let rows = Plan::from(self.store.text(task_id.as_str(), TaskFile::Plan)?.as_str()).unfinished();
+        if rows.iter().any(|row| row.id() == named) {
+            return Ok(OpenRow(named.to_owned()));
+        }
+        let ids: Vec<&str> = rows.iter().map(|row| row.id()).collect();
+        let ids = ids.join(", ");
+        Err(Refusal::new(format!("{task_id} has no open row {named}; its open rows: {ids}.")).into())
+    }
+
     /// Records which row of `task_id`'s plan `pr`, linked by this session's member, is for: `named`, or else the one
     /// recorded before, or the member's only open row there. A row recorded already is written no second time. Refused
-    /// where the member's link does not stand or `named` is no open row of the plan.
+    /// where the member's link does not stand.
     pub fn row_of(
         &mut self,
         task_id: &TaskId,
         pr: &PullRequestRef,
-        named: Option<&str>,
+        named: Option<OpenRow>,
     ) -> Result<RowOfPr, CompanyError> {
         let store = self.store;
         store.write(|write| {
@@ -62,24 +77,17 @@ impl Company<'_> {
             if task.prs.get(pr).is_none_or(|by| by != member) {
                 return Err(Refusal::new(format!("{task_id} links no {pr} of yours.")).into());
             }
-            let rows = Plan::from(write.text(task_id.as_str(), TaskFile::Plan)?.as_str()).unfinished();
             let held = task.pr_rows.get(pr);
             let row = match named {
-                Some(named) if rows.iter().any(|row| row.id() == named) => named.to_owned(),
-                Some(named) => {
-                    let ids: Vec<&str> = rows.iter().map(|row| row.id()).collect();
-                    return Err(Refusal::new(format!(
-                        "{task_id} has no open row {named}; its open rows: {}.",
-                        ids.join(", ")
-                    ))
-                    .into());
-                }
+                Some(OpenRow(named)) => named,
                 None => {
                     if let Some(held) = held {
                         return Ok(RowOfPr::Named(held.clone()));
                     }
                     let name = task.names.get(member).map_or("", String::as_str);
-                    let own: Vec<String> = rows
+                    let plan = write.text(task_id.as_str(), TaskFile::Plan)?;
+                    let own: Vec<String> = Plan::from(plan.as_str())
+                        .unfinished()
                         .iter()
                         .filter(|row| row.owned_by(name))
                         .map(|row| row.id().to_owned())

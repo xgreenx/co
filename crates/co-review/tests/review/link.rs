@@ -13,6 +13,7 @@ use co_fixtures::github::opened;
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, step, subject, verdict_of};
 use co_github::Login;
+use co_review::company::CompanyError;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::pr_row::RowOfPr;
 use co_store::task::{NoCarry, Step, Task, Tasks};
@@ -600,7 +601,8 @@ impl Desk {
     }
 }
 
-/// Breaks: take the first of several rows, write a row twice, or take a row the plan has not.
+/// Breaks: take the first of several rows, write a row twice, take a row the plan has not, or keep the row of a link that
+/// moved to another member.
 #[test]
 fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome {
     let desk = Desk::open()?;
@@ -618,7 +620,11 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         author: String::new(),
     };
     desk.write_as("developer", link)?;
-    let row = |named: Option<&str>| desk.co("developer").row_of(&task, &pull(OTHER), named);
+    let row = |named: Option<&str>| -> Result<RowOfPr, CompanyError> {
+        let mut co = desk.co("developer");
+        let named = named.map(|named| co.open_row(&task, named)).transpose()?;
+        co.row_of(&task, &pull(OTHER), named)
+    };
     plan(&[("A", "done")])?;
     assert_eq!(row(None)?, RowOfPr::NoRow);
     plan(&[("A", "open"), ("B", "open")])?;
@@ -637,5 +643,15 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
     assert_eq!(desk.store().load(&desk.task)?.pr_rows[&pull(OTHER)], "B");
     let other = desk.co("security-auditor").row_of(&task, &pull(OTHER), None);
     assert_eq!(other.refused(), format!("{task} links no {} of yours.", pull(OTHER)));
+    let moved = PrLinked {
+        url: pull(OTHER),
+        author: String::new(),
+    };
+    desk.write_as("security-auditor", moved)?;
+    assert_eq!(
+        desk.store().load(&desk.task)?.pr_rows.get(&pull(OTHER)),
+        None,
+        "its new author's row is another"
+    );
     Ok(())
 }

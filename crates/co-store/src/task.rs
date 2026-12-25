@@ -440,7 +440,10 @@ impl Task {
                 self.learned.entry(member).or_default().extend(learned.note);
             }
             Body::PrLinked(linked) => {
-                self.prs.insert(linked.url.clone(), self.member_id(&session).to_owned());
+                let author = self.member_id(&session).to_owned();
+                if self.prs.insert(linked.url.clone(), author.clone()) != Some(author) {
+                    self.pr_rows.shift_remove(&linked.url);
+                }
                 if !linked.author.is_empty() {
                     self.outside.insert(linked.url.clone(), linked.author.clone());
                 }
