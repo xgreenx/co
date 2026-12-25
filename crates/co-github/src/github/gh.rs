@@ -17,6 +17,7 @@ use tempfile::TempDir;
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
 use crate::github::api::Api;
+use crate::github::commit::{Commit, MAIN};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
     ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
@@ -610,6 +611,28 @@ impl GitHub for Gh {
     fn published(&self, release: &ReleaseRef) -> Result<bool> {
         let found: ReleaseAt = self.api.repository(&release.repo, RELEASE, &[("tag", &release.tag)])?;
         Ok(found.release.is_some_and(|release| !release.is_draft))
+    }
+
+    /// The signer is named whole: `--signer-workflow` also takes a file whose name begins as `workflow` does.
+    fn built(&self, file: &Path, commit: &Commit, workflow: &str) -> Result<()> {
+        let branch = format!("refs/heads/{MAIN}");
+        let signer = format!("{}/{workflow}@{branch}", commit.url());
+        let file = file.to_string_lossy();
+        self.api.of(&commit.repo).run(&[
+            "attestation",
+            "verify",
+            &file,
+            "--repo",
+            commit.repo.as_str(),
+            "--cert-identity",
+            &signer,
+            "--source-ref",
+            &branch,
+            "--source-digest",
+            commit.rev.as_str(),
+            "--deny-self-hosted-runners",
+        ])?;
+        Ok(())
     }
 
     /// A pull request with the label is left out.
