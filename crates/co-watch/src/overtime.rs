@@ -13,7 +13,7 @@ use co_messages::messages::record::Wake;
 use co_messages::messages::room::Room;
 use co_run::Runs;
 use co_store::order::Subtask;
-use co_store::raised::{Stands, TellsQuestions as _};
+use co_store::raised::{Stands, TaskQuestions, TellsQuestions as _};
 use co_store::roster::Roster;
 use co_store::store::ReadStore;
 use co_store::task::{Beside, Clock, Task, TaskFile, Tasks as _};
@@ -94,10 +94,17 @@ impl fmt::Display for Used<'_> {
     }
 }
 
-impl Overtime {
+/// What a pass reads once for all rows.
+struct Look {
+    roster: Roster,
+    waits: Waits,
+    questions: TaskQuestions,
+}
+
+impl Look {
     /// Whether `row` of `task` is in its member's hands: no hold of the owner's, no wait, no question of its member that
     /// nobody has answered, and no merged request that waits to be seen live.
-    fn runs(task: &Task, row: &Row, roster: &Roster, waits: &Waits, asked: &[&Stands]) -> bool {
+    fn in_hands(&self, task: &Task, row: &Row) -> bool {
         let taker = match row.cell() {
             Some(OwnerCell::Took { by, .. }) => task.names.iter().find(|(_, name)| *name == by),
             _ => None,
@@ -105,12 +112,12 @@ impl Overtime {
         let Some((session, _)) = taker else {
             return false;
         };
-        let held = roster.hold.as_ref().is_some_and(|hold| hold.holds(&task.id, row.id()));
-        let waits = waits.wait(&task.id, row).is_some();
-        let asks = asked
-            .iter()
-            .any(|stands| matches!(stands, Stands::Open { asker, .. } if asker == session));
-        let merged = task.merged_rows(None).contains_key(row.id()) && !Overtime::open_request(task, row);
+        let hold = self.roster.hold.as_ref();
+        let held = hold.is_some_and(|hold| hold.holds(&task.id, row.id()));
+        let waits = self.waits.wait(&task.id, row).is_some();
+        let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if asker == session);
+        let asks = self.questions.asked(&task.id).any(|raised| asks(&raised.stands));
+        let merged = task.merged_rows(None).contains_key(row.id()) && !Look::open_request(task, row);
         row.unfinished() && task.paused.is_none() && !(held || waits || asks || merged)
     }
 
@@ -139,7 +146,11 @@ impl Duty for Overtime {
         let ids: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
         let questions = self.room.of(&ids)?;
         let waits = Waits::of(&all, |id| self.store.text(id, TaskFile::Plan), now, &questions)?;
-        let roster = Roster::of(&*self.store)?;
+        let look = Look {
+            roster: Roster::of(&*self.store)?,
+            waits,
+            questions,
+        };
 
         let mut asked = BTreeMap::new();
         let mut tells = Vec::new();
@@ -147,8 +158,7 @@ impl Duty for Overtime {
             let Ok(id) = task.id.parse::<TaskId>() else {
                 continue;
             };
-            let stands: Vec<&Stands> = questions.asked(&task.id).map(|raised| &raised.stands).collect();
-            let rows = waits.rows(&task.id);
+            let rows = look.waits.rows(&task.id);
             for row in rows {
                 let Some(take) = task.take_of(row) else {
                     continue;
@@ -160,7 +170,7 @@ impl Duty for Overtime {
                 let key = name.to_string();
                 let last = told.asked.as_ref().and_then(|asked| asked.get(&key)).copied();
                 asked.extend(last.map(|gone| (key.clone(), gone)));
-                if !Overtime::runs(task, row, &roster, &waits, &stands) {
+                if !look.in_hands(task, row) {
                     continue;
                 }
                 let together = task.taken_with(row.id());
@@ -169,7 +179,7 @@ impl Duty for Overtime {
                     .minutes;
                 let mut beside = Beside {
                     turns: Vec::new(),
-                    held: roster.held_times(&task.id, row.id()),
+                    held: look.roster.held_times(&task.id, row.id()),
                 };
                 let Some(clock) = task.clock(row.id(), now, &beside).filter(|_| given.0 > 0) else {
                     continue;
@@ -178,7 +188,7 @@ impl Duty for Overtime {
                 let used = clock.used();
                 let gone = if used >= whole {
                     Gone::All
-                } else if used + used >= whole && !Overtime::open_request(task, row) {
+                } else if used + used >= whole && !Look::open_request(task, row) {
                     Gone::Half
                 } else {
                     continue;

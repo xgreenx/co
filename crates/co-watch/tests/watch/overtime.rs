@@ -2,6 +2,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::Build;
@@ -28,7 +29,7 @@ impl Desk {
         desk
     }
 
-    fn task_file(&self, name: &str) -> std::path::PathBuf {
+    fn task_file(&self, name: &str) -> PathBuf {
         self.tasks.root().join(TASK).join(name)
     }
 
