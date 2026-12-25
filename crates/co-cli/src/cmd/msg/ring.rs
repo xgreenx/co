@@ -313,7 +313,7 @@ impl Machine {
     pub fn staff(home: &Home, directory: &Directory, roster: &Roster) -> Result<cuts::Staff, Refusal> {
         let state = RingState::read(&RingState::file(home))?;
         let records = SessionRecords(home.claude_sessions()).all()?;
-        let mut counted: BTreeSet<String> = directory.staff.clone();
+        let mut counted: BTreeSet<String> = directory.staff.keys().cloned().collect();
         counted.extend(directory.roles.get(MANAGER).into_iter().flatten().cloned());
         let sessions = counted
             .iter()
