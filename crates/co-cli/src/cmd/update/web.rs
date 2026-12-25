@@ -9,12 +9,12 @@ use std::path::Path;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner as _, Done, IfThere as _, Repo, Sha, System};
+use co_github::Commit;
 use co_web::WebPage;
 use serde::Deserialize;
 
 use super::beside::{Folder, Listed};
-use super::pin::Source;
-use super::{CURRENT, Job, Sources, Step, Stop, Tree, Update};
+use super::{CURRENT, Commits, Job, Step, Stop, Tree, Update};
 
 /// The settings that name the page.
 pub(crate) const WEB: &str = "build/web.toml";
@@ -39,7 +39,7 @@ struct Web {
 
 impl Update<'_> {
     /// The page that the settings of `commit` name; none without [`WEB`].
-    pub(crate) fn page(&self, commit: &Sha) -> Result<Option<Source>, Stop> {
+    pub(crate) fn page(&self, commit: &Sha) -> Result<Option<Commit>, Stop> {
         if self.printed(&["ls-tree", commit.as_str(), "--", WEB])?.is_empty() {
             return Ok(None);
         }
@@ -51,7 +51,7 @@ impl Update<'_> {
                 format!("{WEB} does not read: {e}; {CURRENT} still serves"),
             )
         })?;
-        Ok(Some(Source {
+        Ok(Some(Commit {
             repo: web.repository,
             rev: web.commit,
         }))
@@ -59,7 +59,7 @@ impl Update<'_> {
 
     /// Lays the page of `sources` beside its `binary` once `binary` read it, or takes away the one that no settings
     /// name any more; the page's server restarts for either. A program that has no command for a page gets none.
-    pub(crate) fn lay(&self, sources: &Sources, binary: &Path) -> Result<(), Stop> {
+    pub(crate) fn lay(&self, sources: &Commits, binary: &Path) -> Result<(), Stop> {
         let tree = &sources.tree;
         let link = WebPage::beside(binary);
         let unwritten = |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{}: {e}", link.display()));
@@ -109,7 +109,7 @@ impl Update<'_> {
 
     /// The files of `page`, out of its repository. They come from the commit's own objects and never from a checkout,
     /// so no filter and no hook of that repository runs.
-    fn fetch_page(&self, page: &Source, tree: &Tree) -> Result<Folder, Stop> {
+    fn fetch_page(&self, page: &Commit, tree: &Tree) -> Result<Folder, Stop> {
         let stopped = |why: String| {
             let why = format!("the page {page} was not fetched: {why}; {CURRENT} still serves");
             Stop::new(Some(tree), Step::Page, why)

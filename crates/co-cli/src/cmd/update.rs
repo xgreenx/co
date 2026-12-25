@@ -38,7 +38,7 @@ use thiserror::Error;
 use crate::{Checked, Cli, Command as CliCommand, Context};
 use beside::{ACTS, APP, Folder, Listed, NoFile};
 use fetch::{FetchError, Program};
-use pin::{FOLDER, PIN, Pin, PinError, Source};
+use pin::{FOLDER, PIN, Pin, PinError};
 use web::WEB;
 
 mod beside;
@@ -515,7 +515,7 @@ pub(crate) struct Sources {
     /// What stands beside its binary for the acts on GitHub.
     acts: Listed,
     /// The page that its binary serves; without one it serves none.
-    page: Option<Source>,
+    page: Option<Commit>,
 }
 
 /// The program an update installs.
