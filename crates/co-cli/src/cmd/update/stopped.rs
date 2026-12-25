@@ -24,8 +24,12 @@ pub enum Step {
     Uncommitted,
     /// The pin names no commit, or one GitHub did not say is on its repository's main with its checks passed.
     Unproven,
+    /// The release the pin names gave no program: it is of another commit or platform, or its file did not come.
+    Fetch,
     /// The program GitHub built has another checksum than the pin holds, fetched twice.
     Checksum,
+    /// GitHub showed no signed record of what built the program.
+    Record,
     /// The disk has under the free space a build needs.
     Disk,
     /// cargo built no `co`.
@@ -76,6 +80,16 @@ impl fmt::Display for Failed {
                 f,
                 "co update: {PIN} pins no commit that GitHub says is on main with its checks passed, so {tree} was \
                  not built"
+            ),
+            Step::Fetch => write!(
+                f,
+                "co update: the program that {PIN} names for {tree} was not fetched, and nothing is built in its place; \
+                 the next update tries again. {PIN} without its release has it built here"
+            ),
+            Step::Record => write!(
+                f,
+                "co update: GitHub shows no signed record of what built the program fetched for {tree}, so it was not \
+                 installed and never ran"
             ),
             Step::Checksum => write!(
                 f,

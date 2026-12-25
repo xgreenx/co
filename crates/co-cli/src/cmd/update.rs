@@ -1,5 +1,5 @@
 //! `update`: fetches the program GitHub built of the commit of co's own repository that the main checkout pins, or
-//! builds that commit where the pin holds no checksum of one, or the committed `build/rust` where it pins none, into
+//! builds that commit where the pin names no release of it, or the committed `build/rust` where it pins none, into
 //! `bin/co-<tree>`, turns the symlink `bin/co-current` to it once it answers the `--help` of every command it lists,
 //! puts the company's acts and the page its settings name beside it, and restarts the launchd jobs that run it, as it
 //! does when the settings they read at their start changed and still read; `commands`, that list; and the ask by which
@@ -303,17 +303,17 @@ impl Update<'_> {
                     writeln!(err, "co update: {said}").ok();
                 }
             }
-            let made = self.make(&sources, out, err)?;
+            let staged = bin.join(tree.staged());
+            self.make(&sources, &staged, out, err)?;
+            let unwritten = Stop::file(Some(&tree), &staged);
             sources = self.sources()?;
             if sources.tree != tree {
+                fs::remove_file(&staged).map_err(unwritten)?;
                 tree = sources.tree.clone();
                 binary = bin.join(tree.binary());
                 fresh = !binary.exists();
                 continue;
             }
-            let staged = bin.join(tree.staged());
-            let unwritten = Stop::file(Some(&tree), &binary);
-            made.write(&staged).map_err(unwritten)?;
             fs::rename(&staged, &binary).map_err(unwritten)?;
         }
         self.settle(&sources, &binary)?;

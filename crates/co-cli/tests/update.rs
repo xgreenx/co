@@ -41,7 +41,7 @@ use co_fixtures::staff::hired;
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
 use co_fixtures::{Prepared, Program};
-use co_github::{ActionsRun, Conclusion, JobAttempt, Landed, RunEvent, RunStatus};
+use co_github::{ActionsRun, Commit, Conclusion, JobAttempt, Landed, RunEvent, RunStatus};
 use co_messages::doubles::{OpenPrs, Planted, Unasked};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
@@ -146,6 +146,14 @@ exec git "$@"
 const RELEASED: &str = r#"#!/bin/sh
 case "$1" in --help) ;; commands) printf "msg\nmsg send\nsettings\n" ;; settings) printf "limits.toml\n" ;; msg) ;; *) echo "built by GitHub" ;; esac
 "#;
+
+/// A program like [`RELEASED`], of another version.
+const WRONG: &str = r#"#!/bin/sh
+case "$1" in --help) ;; commands) printf "msg\nmsg send\nsettings\n" ;; settings) printf "limits.toml\n" ;; msg) ;; *) echo "built of another version" ;; esac
+"#;
+
+/// The workflow file that builds the program of each release.
+const RELEASES: &str = ".github/workflows/release.yml";
 
 /// What the names of the files beside a binary end with.
 const ITS: [&str; 3] = [".toml", ".acts", ".web"];
@@ -415,8 +423,21 @@ impl Checkout {
         ));
     }
 
-    /// An update to the pinned `rev`, whose release `server` holds, on a disk with under `min_free` bytes free.
+    /// An update to the pinned `rev`, whose release `server` holds with the record of each program that `co`'s own
+    /// workflow built of it, on a disk with under `min_free` bytes free.
     fn fetch(&self, rev: &str, server: &Releases, min_free: u64) -> Ran {
+        let records = [RELEASED, WRONG].map(|program| (program, (own(rev), RELEASES.to_owned())));
+        self.fetch_with(rev, server, min_free, records)
+    }
+
+    /// An update to the pinned `rev`, whose release `server` holds, with these signed `records` of what built a program.
+    fn fetch_with<'a>(
+        &self,
+        rev: &str,
+        server: &Releases,
+        min_free: u64,
+        records: impl IntoIterator<Item = (&'a str, (Commit, String))>,
+    ) -> Ran {
         let mut env = self.env.clone();
         env.0
             .insert(OsString::from("RELEASES"), OsString::from(&server.address));
@@ -425,7 +446,10 @@ impl Checkout {
             deaf: false,
             failures: Mutex::new(Vec::new()),
         };
-        self.update_by(&env, &heard, min_free, &self.github(rev, vec![checked(rev)]))
+        let mut github = self.github(rev, vec![checked(rev)]);
+        let records = records.into_iter();
+        github.built_of = records.map(|(program, of)| (program.into(), of)).collect();
+        self.update_by(&env, &heard, min_free, &github)
     }
 
     /// The name of the binary of `rev` with HEAD's settings.
@@ -694,6 +718,14 @@ impl Fails for Tree {
     }
 }
 
+/// The commit `rev` of `co`'s own repository.
+fn own(rev: &str) -> Commit {
+    Commit {
+        repo: PROGRAM_REPOSITORY.parse().expect("a repository"),
+        rev: sha(rev),
+    }
+}
+
 /// The commit `text` names.
 fn sha(text: &str) -> Sha {
     text.parse().expect("a sha")
@@ -876,9 +908,8 @@ fn a_program_of_another_checksum_is_fetched_twice_and_stops_the_update() {
 #[test]
 fn a_corrected_checksum_brings_its_own_program() {
     let checkout = Checkout::open();
-    let wrong = RELEASED.replace("by GitHub", "of another version");
-    let rev = checkout.release(&release_of(&wrong));
-    let server = Releases::open(vec![Releases::holds(&wrong)]);
+    let rev = checkout.release(&release_of(WRONG));
+    let server = Releases::open(vec![Releases::holds(WRONG)]);
     assert_eq!(checkout.fetch(&rev, &server, 0).result, Ok(()));
     checkout.release_at(&rev, &release_of(RELEASED));
     let server = Releases::open(vec![Releases::holds(RELEASED)]);
@@ -886,9 +917,45 @@ fn a_corrected_checksum_brings_its_own_program() {
     assert_eq!(checkout.serves(), "built by GitHub");
 }
 
-/// Break: end the update where no program was fetched, or say nothing of it.
+/// Breaks: ask for no record; leave its commit or its workflow file out of what is asked; run the program before the
+/// answer; or leave it in `bin`.
 #[test]
-fn a_program_that_is_not_there_is_built_here() {
+fn a_program_without_the_record_of_its_release_never_runs() {
+    let program = format!("{RELEASED}\ntouch \"$BUILDS.ran\"\n").replace("case", "touch \"$BUILDS.ran\"; case");
+    let checkout = Checkout::open();
+    assert_eq!(checkout.update(&[]).result, Ok(()));
+    let serves = checkout.serves();
+    let rev = checkout.release(&release_of(&program));
+    let other = own(&"a".repeat(40));
+    let cases = [
+        (None, "no record"),
+        (Some((other, RELEASES)), "aaaa"),
+        (Some((own(&rev), ".github/workflows/ci.yml")), "ci.yml"),
+        (
+            Some((own(&rev), ".github/workflows/release.yml-old")),
+            "release.yml-old",
+        ),
+    ];
+    for (record, said) in cases {
+        let server = Releases::open(vec![Releases::holds(&program)]);
+        let record = record.map(|(of, by)| (program.as_str(), (of, by.to_owned())));
+        let ran = checkout.fetch_with(&rev, &server, 0, record);
+
+        let failed = checkout.fetched(&rev, &program).failed(Step::Record);
+        assert_eq!(ran.told(), [failed], "{}", ran.err);
+        assert!(ran.err.contains(said), "{}", ran.err);
+        assert_eq!(checkout.serves(), serves);
+        assert_eq!(checkout.binaries().len(), 1);
+        let staged = checkout.names(".co-");
+        assert!(!staged.iter().any(|name| name.len() > 60), "{staged:?}");
+        assert_eq!(checkout.builds(), 1);
+    }
+    assert!(!checkout.builds.with_extension("ran").exists());
+}
+
+/// Break: build here what was not fetched, or say nothing of it.
+#[test]
+fn a_program_that_is_not_there_stops_the_update() {
     let gone = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     let cut = Releases::holds(RELEASED);
     let cut = &cut[..cut.len() - 9];
@@ -904,18 +971,14 @@ fn a_program_that_is_not_there_is_built_here() {
         let checkout = Checkout::open();
         let rev = checkout.release(&release);
         let ran = checkout.fetch(&rev, &Releases::open(answers), 0);
-        assert_eq!(ran.result, Ok(()), "{}", ran.err);
-        let tree = match release == release_of(RELEASED) {
-            true => checkout.fetched(&rev, RELEASED),
-            false => checkout.pinned(&rev),
-        };
-        assert_eq!(checkout.serves(), format!("built {tree}"));
-        assert!(ran.err.contains(said) && ran.err.contains("built here"), "{}", ran.err);
+        assert_eq!(ran.stopped(), Some(Step::Fetch), "{}", ran.err);
+        assert_eq!(checkout.builds(), 0);
+        assert!(ran.err.contains(said), "{}", ran.err);
     }
 }
 
-/// The lines of a release that stay in the manifest as the pin moves on fetch nothing: the new commit is built here,
-/// and the log says why. Break: fetch without a look at the release's commit.
+/// The lines of a release that stay in the manifest as the pin moves on fetch nothing, and the log says why. Break:
+/// fetch without a look at the release's commit.
 #[test]
 fn a_release_of_another_commit_is_not_the_pin_s() {
     let checkout = Checkout::open();
@@ -925,9 +988,9 @@ fn a_release_of_another_commit_is_not_the_pin_s() {
     checkout.release_built(&rev, &old, &release_of(RELEASED));
     let server = Releases::open(vec![Releases::holds(RELEASED)]);
     let ran = checkout.fetch(&rev, &server, 0);
-    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert_eq!(ran.stopped(), Some(Step::Fetch), "{}", ran.err);
     assert_eq!(server.asked(), Vec::<String>::new());
-    assert_eq!(checkout.builds(), 1);
+    assert_eq!(checkout.builds(), 0);
     assert!(ran.err.contains(&format!("was built of {old}")), "{}", ran.err);
 }
 
