@@ -3,7 +3,8 @@
 
 use std::fs;
 
-use co_store::{Cell, Given, Ungiven};
+use co_review::order::Left;
+use co_store::{Cell, Given, Ungiven, Untyped};
 
 use crate::fixture::{Desk, Outcome, Refused};
 
@@ -67,10 +68,35 @@ fn a_given_row_the_plan_lacks_leaves_the_plan_and_is_named() -> Outcome {
     assert_eq!(
         orders.left,
         [
-            named(desk.id().as_str(), "Gone"),
-            named("a task no longer open", "Mark")
+            Left::from(named(desk.id().as_str(), "Gone")),
+            Left::from(named("a task no longer open", "Mark"))
         ]
     );
+    assert_eq!(desk.file("plan.md"), BEFORE);
+    Ok(())
+}
+
+/// A given `after` that names no row leaves the plan as it is and is named, as a hand write of it is refused. Break:
+/// write a plan that `typed` refuses.
+#[test]
+fn a_given_after_naming_no_row_leaves_the_plan_and_is_named() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("manager", "manager", "claude")?;
+    fs::write(desk.path("plan.md"), BEFORE)?;
+    let given = [Given {
+        task: desk.id().to_string(),
+        row: "Mark".to_owned(),
+        after: Some(cell("Gone")),
+        state: None,
+    }];
+    let orders = desk.co("manager").order(&given, true)?;
+    assert!(orders.ordered.is_empty());
+    let [Left::Typed { task, typed }] = &orders.left[..] else {
+        panic!("one plan left for its rows: {:?}", orders.left);
+    };
+    assert_eq!(task, desk.id().as_str());
+    let why: Vec<(&str, &[Untyped])> = typed.iter().map(|row| (row.id.as_str(), &row.why[..])).collect();
+    assert_eq!(why, [("Mark", &[Untyped::Unnamed("Gone".to_owned())][..])]);
     assert_eq!(desk.file("plan.md"), BEFORE);
     Ok(())
 }

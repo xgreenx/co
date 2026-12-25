@@ -532,7 +532,7 @@ impl Command for ForwardArgs {
                     }
                 }
                 for left in &orders.left {
-                    out.print(format_args!("{left}: its plan is left as it is\n"))?;
+                    out.print(format_args!("{left}\n"))?;
                 }
                 let done = match write {
                     true => "written",
