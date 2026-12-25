@@ -17,7 +17,6 @@ fn desk(served: ForWhom) -> Outcome<Desk> {
     for key in ["dev-row", "dev-two"] {
         desk.hire(key, "developer", "claude")?;
     }
-    desk.plan(&[("A", "dev-row", "any", "open"), ("B", "dev-two", "any", "open")])?;
     Ok(desk)
 }
 
@@ -32,8 +31,8 @@ impl Desk {
         }))
     }
 
-    /// `key` ends `row`, given up for `dropped` where that says why.
-    fn ends(&self, key: &str, row: &str, dropped: Option<&str>) -> Outcome {
+    /// The log says that `key` ended `row`, given up for `dropped` where that says why.
+    fn logs_end(&self, key: &str, row: &str, dropped: Option<&str>) -> Outcome {
         let finished = Finished {
             row: row.to_owned(),
             results: Vec::new(),
@@ -59,8 +58,8 @@ fn a_member_that_ended_a_row_waits_for_its_empty_conversation() -> Outcome {
     desk.begins("dev-two", "c-2", HEARD, false)?;
     assert_eq!(desk.awaiting()?, []);
     let desk = desk.later();
-    desk.ends("dev-row", "A", None)?;
-    desk.ends("dev-two", "B", Some("no use"))?;
+    desk.logs_end("dev-row", "A", None)?;
+    desk.logs_end("dev-two", "B", Some("no use"))?;
     let ended = EndedRow {
         task: desk.task.clone(),
         row: "A".to_owned(),
@@ -88,7 +87,7 @@ fn nobody_waits_who_is_not_told_to_begin_anew() -> Outcome {
             desk.begins("dev-row", "c-1", HEARD, false)?;
         }
         let desk = desk.later();
-        desk.ends("dev-row", "A", None)?;
+        desk.logs_end("dev-row", "A", None)?;
         assert_eq!(desk.awaiting()?, [], "{role}, known: {known}");
     }
     Ok(())
