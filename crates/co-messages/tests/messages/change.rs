@@ -799,6 +799,9 @@ fn a_plan_edited_by_hand_takes_the_member_once_the_edit_is_gone() {
     ] {
         git(root, args);
     }
+    // The store reads its branch from the checkout it lies in, which shares its git folder.
+    let shared = format!("gitdir: {}\n", root.join(".git").display());
+    fs::write(root.with_file_name(".git"), shared).expect("the checkout");
     let store = Store::branch(root, Writers::Any, System::default());
     let word = desk.assign("dry-developer", "Menu");
     let said = desk.words.press("this Mac, Safari", 1, word).expect("a word");
