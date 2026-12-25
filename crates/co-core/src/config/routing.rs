@@ -70,6 +70,25 @@ impl fmt::Display for PathRule {
     }
 }
 
+/// Who reads a request again after a push that changes it.
+#[derive(Clone, Debug)]
+pub struct SecondLook {
+    /// Whether every reviewer does, whatever the files that their approves name.
+    pub enforce_reviews: bool,
+    /// The files whose change every reviewer reads all the same.
+    pub all_read: Globs,
+}
+
+/// Every reviewer reads it again.
+impl Default for SecondLook {
+    fn default() -> SecondLook {
+        SecondLook {
+            enforce_reviews: true,
+            all_read: Globs::default(),
+        }
+    }
+}
+
 /// routing.toml: triage, reviews by path and importance, and escalation.
 #[derive(Clone, Debug)]
 pub struct Routing {
@@ -81,6 +100,8 @@ pub struct Routing {
     pub importance: IndexMap<String, Vec<Group>>,
     /// The path rules.
     pub paths: Vec<PathRule>,
+    /// Who reads a request again after a push.
+    pub second_look: SecondLook,
     /// The review rounds before escalation.
     pub rounds: u32,
     /// Whom each role escalates to.
@@ -273,6 +294,12 @@ struct Review {
     importance: IndexMap<String, Vec<Group>>,
     #[serde(default)]
     path: Vec<PathRow>,
+    /// On where the file does not hold it.
+    #[serde(default = "yes")]
+    enforce_reviews: bool,
+    /// None where the file does not hold it.
+    #[serde(default)]
+    all_read: Globs,
 }
 
 #[derive(Deserialize)]
@@ -289,6 +316,11 @@ struct Escalation {
     rounds: u32,
     next: IndexMap<String, String>,
     topic: IndexMap<String, String>,
+}
+
+/// What a setting is that only an owner turns off.
+fn yes() -> bool {
+    true
 }
 
 /// What a member may hold where the file does not say.
@@ -321,6 +353,10 @@ impl TryFrom<RoutingFile> for Routing {
             always: raw.review.always,
             importance: raw.review.importance,
             paths,
+            second_look: SecondLook {
+                enforce_reviews: raw.review.enforce_reviews,
+                all_read: raw.review.all_read,
+            },
             rounds: raw.escalation.rounds,
             next: raw.escalation.next,
             topic: raw.escalation.topic,

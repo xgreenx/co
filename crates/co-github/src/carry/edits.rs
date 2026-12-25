@@ -1,7 +1,7 @@
 //! Where the lines that a compare changes stand: whether two compares make the same edits, each at its place, though the
 //! base between them changed the same files.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::github::pull_request::{Compare, FileDiff};
 
@@ -89,36 +89,93 @@ impl<'p> Edits<'p> {
     }
 }
 
+/// What a pull request changes otherwise at a later head than where a verdict was given.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Step {
+    /// The files it changes otherwise, or no more, or now beside those it changed.
+    pub changed: BTreeSet<String>,
+    /// The files it did not bring before.
+    pub new: BTreeSet<String>,
+    /// The first of them that every reviewer reads.
+    pub all_read: Option<String>,
+}
+
+impl Step {
+    /// Every file of it.
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        self.changed.iter().chain(&self.new).map(String::as_str)
+    }
+}
+
+/// The files that the base changed between the starts of two compares, by each of their paths.
+struct Between<'c>(HashMap<&'c str, &'c FileDiff>);
+
+impl<'c> Between<'c> {
+    fn of(between: Option<&'c Compare>) -> Between<'c> {
+        let files = between.into_iter().flat_map(|between| &between.files);
+        Between(files.flat_map(|file| file.paths().map(move |path| (path, file))).collect())
+    }
+
+    /// Whether `now` makes the edits of `file`, each at its place: as it was, or moved by what the base changed above
+    /// it. No where a patch does not hold all it changes, or where the base added, took out or renamed the file.
+    fn alike(&self, file: &FileDiff, now: &FileDiff) -> bool {
+        let named = (&file.filename, &file.status, &file.previous_filename)
+            == (&now.filename, &now.status, &now.previous_filename);
+        let mut base = file.paths().filter_map(|path| self.0.get(path)).peekable();
+        if base.peek().is_none() && file.patch.is_none() {
+            return named && file.blob.is_some() && file.blob == now.blob;
+        }
+        let base = match (base.next(), base.next()) {
+            (None, _) => None,
+            (Some(base), None) if base.status == "modified" => match Edits::of(base) {
+                Some(edits) => Some(edits),
+                None => return false,
+            },
+            _ => return false,
+        };
+        let (Some(edits), Some(later)) = (Edits::of(file), Edits::of(now)) else {
+            return false;
+        };
+        named && edits.stand(&later, base.as_ref())
+    }
+}
+
 impl Compare {
     /// Whether `later` makes the same edits to the same files, each at its place: as it was, or moved by what `between`,
-    /// the compare of the two starts, changed above it. No for a file whose patch does not hold all it changes, or that
-    /// `between` added, took out or renamed.
+    /// the compare of the two starts, changed above it.
     pub(crate) fn makes_the_edits_of(&self, later: &Compare, between: Option<&Compare>) -> bool {
-        let moved: HashMap<&str, &FileDiff> = between
-            .into_iter()
-            .flat_map(|between| &between.files)
-            .flat_map(|file| file.paths().map(move |path| (path, file)))
-            .collect();
+        let between = Between::of(between);
         self.files.len() == later.files.len()
-            && self.files.iter().zip(&later.files).all(|(file, now)| {
-                let named = (&file.filename, &file.status, &file.previous_filename)
-                    == (&now.filename, &now.status, &now.previous_filename);
-                let mut base = file.paths().filter_map(|path| moved.get(path)).peekable();
-                if base.peek().is_none() && file.patch.is_none() {
-                    return named && file.blob.is_some() && file.blob == now.blob;
-                }
-                let base = match (base.next(), base.next()) {
-                    (None, _) => None,
-                    (Some(base), None) if base.status == "modified" => match Edits::of(base) {
-                        Some(edits) => Some(edits),
-                        None => return false,
-                    },
-                    _ => return false,
-                };
-                let (Some(edits), Some(later)) = (Edits::of(file), Edits::of(now)) else {
-                    return false;
-                };
-                named && edits.stand(&later, base.as_ref())
-            })
+            && self
+                .files
+                .iter()
+                .zip(&later.files)
+                .all(|(file, now)| between.alike(file, now))
+    }
+
+    /// The files that `later` changes otherwise than this compare does, as [`Compare::makes_the_edits_of`] tells two
+    /// alike; every one of a rename's paths.
+    pub(crate) fn step_to(&self, later: &Compare, between: Option<&Compare>) -> Step {
+        let between = Between::of(between);
+        let now: HashMap<&str, &FileDiff> = later.files.iter().map(|file| (file.filename.as_str(), file)).collect();
+        let before: BTreeSet<&str> = self.files.iter().map(|file| file.filename.as_str()).collect();
+        let mut step = Step::default();
+        for file in &self.files {
+            let later = now.get(file.filename.as_str());
+            if later.is_some_and(|now| between.alike(file, now)) {
+                continue;
+            }
+            let paths = file.paths().chain(later.into_iter().flat_map(|now| now.paths()));
+            step.changed.extend(paths.map(str::to_owned));
+        }
+        for file in later.files.iter().filter(|file| !before.contains(file.filename.as_str())) {
+            let files = match file.status.as_str() {
+                "modified" | "removed" | "changed" => &mut step.changed,
+                _ => &mut step.new,
+            };
+            files.insert(file.filename.clone());
+            step.changed.extend(file.previous_filename.clone());
+        }
+        step
     }
 }
