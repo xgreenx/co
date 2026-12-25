@@ -1,6 +1,7 @@
 //! Keys that a settings file has ready for a later version of co: an older one leaves them out and tells of each.
 
 use std::fmt::{self, Display, Formatter};
+use std::sync::OnceLock;
 
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
@@ -9,10 +10,12 @@ use toml::de::Error as TomlError;
 use toml::{Table, Value};
 
 use super::ConfigError;
-use crate::provenance;
 
 /// The table that says from which version on a key is known: its path, and the time of the commit that brings it.
 const NEWER: &str = "newer";
+
+/// This program's version, which it names at its start.
+static HERE: OnceLock<SettingsReader> = OnceLock::new();
 
 /// What an older version may leave out of a file.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -91,11 +94,14 @@ pub struct SettingsReader {
 }
 
 impl SettingsReader {
-    /// This program.
+    /// This program: the newest, unless [`SettingsReader::serve`] named it.
     pub fn here() -> SettingsReader {
-        SettingsReader {
-            built_from: provenance::committed(),
-        }
+        HERE.get().copied().unwrap_or(SettingsReader { built_from: None })
+    }
+
+    /// Names this as the version of the program that runs; one named before stays.
+    pub fn serve(self) {
+        HERE.get_or_init(|| self);
     }
 
     /// `text`, the build file `name`, as a `T`, and its keys for a later version.

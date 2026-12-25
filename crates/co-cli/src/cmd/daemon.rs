@@ -38,8 +38,8 @@ use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Provenance, PullRequestRef, Refusal,
-    SessionRecords, SettingsReader, StaffLimits, System, SystemClock, WATCHER, Wakes,
+    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
+    SettingsReader, StaffLimits, System, SystemClock, WATCHER, Wakes,
 };
 use co_github::{Carry, Gh, KeptCarry, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
@@ -139,6 +139,7 @@ use crate::cmd::msg::Print;
 use crate::cmd::reading::AppReads;
 use crate::cmd::settings::Setting;
 use crate::cmd::update::Job;
+use crate::provenance::Provenance;
 use crate::unwound::Unwound;
 use crate::{Checked, Command as CliCommand, Context};
 
