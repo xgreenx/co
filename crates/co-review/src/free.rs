@@ -7,7 +7,7 @@ use std::fmt;
 use co_core::{DecisionId, StaffLimits};
 use co_store::roster::{Member, Roster, Session};
 use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks as _};
+use co_store::task::Task;
 use co_store::{Label, OwnerCell, Row};
 use jiff::Timestamp;
 

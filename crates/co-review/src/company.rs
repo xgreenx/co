@@ -19,7 +19,7 @@ use co_messages::button::fixed::FixedError;
 use co_store::called::called;
 use co_store::order::OrderError;
 use co_store::raised::{TaskQuestions, TellsQuestions};
-use co_store::roster::{Directory, DirectoryError, Member, Roster, RosterError, Session};
+use co_store::roster::{DirectoryError, Member, Roster, RosterError, Session};
 use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
 use co_store::{Need, Plan, Row, RowState, Stands, Waits, What};
@@ -31,7 +31,7 @@ use crate::allowance::InWork;
 use crate::beside::Group;
 use crate::free::FreeRow;
 use crate::holds::Holds;
-use crate::last_row::Board;
+use crate::last_row::{Board, Open};
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
 use crate::sets::QuestionsError;
 use crate::take::{Taker, Takes, Taking};
@@ -604,7 +604,7 @@ impl Company<'_> {
         store.write(|write| {
             let board = Board::of(
                 self.crew(&roster),
-                write.tasks()?,
+                Open::of(write)?,
                 |id| write.text(id, TaskFile::Plan),
                 write.now(),
                 &told,

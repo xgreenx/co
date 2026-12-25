@@ -14,12 +14,7 @@ use crate::fixture::{Desk, Outcome, Refused};
 
 /// The keys of an order, each with ` new` where no list names it.
 fn keys(order: &Sequence) -> Vec<String> {
-    let mark = |new: bool| if new { " new" } else { "" };
-    order
-        .lines
-        .iter()
-        .map(|(key, new, _)| format!("{key}{}", mark(*new)))
-        .collect()
+    order.lines.iter().map(|(key, by, _)| format!("{key}{by}")).collect()
 }
 
 /// Breaks: put a task at the other end; or name a new task when another goes first.

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{DecisionId, Every, ForWhom, Moved, Orbit, Paused, TaskId};
+use co_core::{DecisionId, Every, ForWhom, Moved, Orbit, Paused, RowMoved, TaskId};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::next_piece::{Looking, NextPiece, PieceAsk};
@@ -204,7 +204,8 @@ fn an_own_row_comes_first_and_a_recent_ask_before_the_others() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name a member's own rows in the plan's order; or put the orbit before the owner's recent ask.
+/// Before the first order. Breaks: name a member's own rows in the plan's order; or put the orbit before the owner's recent
+/// ask.
 #[test]
 fn the_own_row_on_the_soonest_orbit_comes_first_after_a_recent_ask() -> Outcome {
     let desk = desk()?;
@@ -214,7 +215,12 @@ fn the_own_row_on_the_soonest_orbit_comes_first_after_a_recent_ask() -> Outcome 
         ("C", "dev-row", "any", "open"),
     ])?;
     for (row, to) in [("A", Orbit::Later), ("C", Orbit::Now)] {
-        desk.co("manager").place_row(&desk.task, row, to)?;
+        let moved = RowMoved {
+            row: row.to_owned(),
+            to: Some(to),
+            word: None,
+        };
+        desk.write_as("manager", moved)?;
     }
     let asked = Beside {
         asked: BTreeSet::from(["P-0009".parse()?]),

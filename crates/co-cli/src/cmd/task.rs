@@ -57,7 +57,7 @@ pub enum TaskArgs {
 /// `co task`: the task store.
 #[derive(Debug, Subcommand)]
 pub enum TaskCommand {
-    /// every task with its step, open ones by orbit: now, next, later, then those without a place
+    /// every task with its step, open ones in the manager's order; before the first one, by orbit
     List(ListArgs),
     /// one task on one screen: its step, members, open PRs, blockers and open rows
     Show(ShowArgs),

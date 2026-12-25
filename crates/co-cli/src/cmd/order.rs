@@ -131,7 +131,7 @@ where
     let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     let (mut keys, mut wrong) = (Vec::new(), Vec::new());
     for line in lines {
-        match line.parse() {
+        match line.parse::<K>() {
             Ok(key) => keys.push(key),
             Err(error) => wrong.push(error.to_string()),
         }
