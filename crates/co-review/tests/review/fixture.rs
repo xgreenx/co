@@ -99,10 +99,12 @@ impl Holds for &Told {
     }
 }
 
-/// The questions a test sets, none and nobody tells them, and how the ended ones were answered.
+/// The questions a test sets, none and nobody tells them, how the ended ones were answered, and the task each one of
+/// them was asked in where that is one task alone; the others are told of every task asked about.
 pub(crate) struct AskedOf(
     pub(crate) RefCell<Option<Vec<Raised>>>,
     pub(crate) RefCell<Vec<(QuestionId, Answer)>>,
+    pub(crate) RefCell<BTreeMap<QuestionId, TaskId>>,
 );
 
 /// The question `id` to the manager, which blocks nothing and `stands` so.
@@ -131,6 +133,12 @@ impl TellsQuestions for AskedOf {
         let told = told.ok_or_else(|| Refusal::new("nobody tells the open questions"))?;
         let each = |task: &TaskId| {
             told.iter()
+                .filter(|raised| {
+                    let RaisedId::Question(id) = &raised.id else {
+                        return true;
+                    };
+                    self.2.borrow().get(id).is_none_or(|asked_in| asked_in == task)
+                })
                 .map(|raised| (task.clone(), raised.clone()))
                 .collect::<Vec<_>>()
         };
@@ -203,7 +211,11 @@ impl Desk {
             build,
             config,
             holds: Told(RefCell::new(Some(Vec::new()))),
-            questions: AskedOf(RefCell::new(Some(Vec::new())), RefCell::new(Vec::new())),
+            questions: AskedOf(
+                RefCell::new(Some(Vec::new())),
+                RefCell::new(Vec::new()),
+                RefCell::new(BTreeMap::new()),
+            ),
             later: None,
             task,
             id: OnceCell::new(),

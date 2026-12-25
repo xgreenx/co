@@ -1,11 +1,11 @@
 //! `co leave`: a member lets go of a row it took, with how far it came and the question the row waits for; the row
 //! reads free again, and nobody takes it before the answer.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use co_core::{Body, Left, PrLinked, PushRef, QuestionId, System};
+use co_core::{Body, Left, PrLinked, PushRef, QuestionId, System, TaskId};
 use co_fixtures::pr;
 use co_fixtures::store::git;
 use co_fixtures::tasks::pull;
@@ -321,5 +321,26 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
             nowhere.path().display()
         ))
     );
+    Ok(())
+}
+
+/// A row that names a question of another open task is taken once that question is answered. Break: ask only for the
+/// tasks that name a question, and the row reads `Q-0099` as asked in no open task.
+#[test]
+fn a_row_waits_for_a_question_of_another_task() -> Outcome {
+    let desk = Desk::open()?;
+    let another: TaskId = desk.open_task("Another")?.parse()?;
+    desk.questions
+        .2
+        .replace(BTreeMap::from([("Q-0099".parse::<QuestionId>()?, another)]));
+    let plan =
+        "| row | owner | after | state |\n|---|---|---|---|\n| A. the gate | free (developer) | Q-0099 | open |\n";
+    fs::write(desk.path("plan.md"), plan)?;
+    desk.hire("dev-9", "developer", "claude")?;
+    let ended = Stands::Ended(LATER.parse()?);
+    desk.questions.0.replace(Some(vec![question("Q-0099", ended)?]));
+    let words = Answer::Words("yes".to_owned());
+    desk.questions.1.replace(vec![("Q-0099".parse::<QuestionId>()?, words)]);
+    desk.co("dev-9").take(desk.id(), "A")?;
     Ok(())
 }

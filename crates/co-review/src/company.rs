@@ -187,24 +187,25 @@ pub struct Company<'a, S = Store> {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// How the questions stand that the open ones of `tasks` wait for, which every wait of a row reads. Asked before a
-    /// write, which holds the store while it lasts, and only where a let-go or a plan's row names a question.
+    /// write, which holds the store while it lasts, and only where one of them has a row that names a question.
     pub fn questions_of(&self, tasks: &[Arc<Task>]) -> Result<TaskQuestions, CompanyError> {
         let store = self.store.as_ref();
-        let names_one = |task: &Arc<Task>| -> Result<bool, StoreError> {
+        let open: Vec<&Arc<Task>> = tasks.iter().filter(|task| task.open()).collect();
+        let mut named = false;
+        for task in &open {
             let question = |need: &Need| matches!(need.what, What::Question { .. });
             let rows = Plan::from(store.text(&task.id, TaskFile::Plan)?.as_str()).rows();
-            Ok(!task.row_lefts.is_empty() || rows.iter().flat_map(|row| &row.needs).any(question))
-        };
-        let mut asking = Vec::new();
-        for task in tasks.iter().filter(|task| task.open()) {
-            if names_one(task)? {
-                asking.extend(task.id.parse::<TaskId>().ok());
+            named = !task.row_lefts.is_empty() || rows.iter().flat_map(|row| &row.needs).any(question);
+            if named {
+                break;
             }
         }
-        match asking.is_empty() {
-            true => Ok(TaskQuestions::default()),
-            false => Ok(self.questions.of(&asking)?),
+        if !named {
+            return Ok(TaskQuestions::default());
         }
+        // A question's id does not say which task it was asked in.
+        let open: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
+        Ok(self.questions.of(&open)?)
     }
 
     /// The member of `roster` this session is, refused to one that is none.
