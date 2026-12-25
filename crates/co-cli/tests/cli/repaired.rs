@@ -19,6 +19,8 @@ type Outcome = Result<(), Box<dyn Error>>;
 
 /// The settings that name the one member.
 const ON: &str = "on = true\nmembers = [\"dry-developer\"]\n";
+/// The Claude conversation whose calls the hook hears.
+const CONVERSATION: &str = "5f1c-a7";
 
 /// A home, a build folder and a store of one developer.
 struct Desk {
@@ -59,9 +61,14 @@ impl Desk {
 
     /// What the hook answers to the call of `tool` with the command `line`.
     fn answer_to(&self, tool: &str, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
+        self.answer_in(CONVERSATION, tool, line)
+    }
+
+    /// What the hook answers to the call of `tool` with the command `line`, in the Claude conversation `conversation`.
+    fn answer_in(&self, conversation: &str, tool: &str, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
         let line = serde_json::to_string(line)?;
         let input = format!(
-            r#"{{"session_id":"5f1c-a7","hook_event_name":"PreToolUse","tool_use_id":"toolu_1","cwd":"/work","tool_name":"{tool}","tool_input":{{"command":{line},"timeout":30000,"description":"a look","run_in_background":true}}}}"#
+            r#"{{"session_id":"{conversation}","hook_event_name":"PreToolUse","tool_use_id":"toolu_1","cwd":"/work","tool_name":"{tool}","tool_input":{{"command":{line},"timeout":30000,"description":"a look","run_in_background":true}}}}"#
         );
         let out = self.member().hook(self.build.path(), &input);
         if out.is_empty() {
@@ -163,7 +170,7 @@ fn both_forms_are_written_down_for_the_owner_alone() -> Outcome {
         (one.member.as_str(), one.written.as_str(), one.ran.as_str()),
         ("dry-developer", "cat $H:src/a", "cat ${H}:src/a")
     );
-    assert_eq!(one.conversation.as_deref(), Some("5f1c-a7"));
+    assert_eq!(one.conversation.as_deref(), Some(CONVERSATION));
     assert_eq!(one.call.as_ref().map(|call| call.0.as_str()), Some("toolu_1"));
     let mode = fs::metadata(Repaired::log(&Home::at(desk.home.path())))?
         .permissions()
@@ -313,6 +320,37 @@ fn equals_and_plain_word_list_loops_are_put_right_and_told() -> Outcome {
         desk.answer("LIST=\"~/a *.rs\"; for x in $LIST; do echo \"$x\"; done")?,
         None
     );
+    Ok(())
+}
+
+/// Breaks: tell a kind again in the same conversation, run the line as written once its kind was told, leave it out of
+/// the log, keep a new kind quiet beside one told, or keep a kind quiet in another conversation.
+#[test]
+fn each_kind_is_told_once_a_conversation_and_put_right_each_time() -> Outcome {
+    let desk = Desk::open(ON)?;
+    desk.answer("echo ====")?.ok_or("nothing said for the first")?;
+    let again = desk.answer("echo =====")?.ok_or("not put right the second time")?;
+    assert_eq!(
+        again.updated_input.map(|given| given.command).as_deref(),
+        Some("echo \\=====")
+    );
+    assert_eq!(again.additional_context, None, "told twice");
+    let both = desk.answer("echo ==== $H:src")?.ok_or("nothing said for a new kind")?;
+    assert_eq!(
+        both.additional_context.as_deref(),
+        Some(
+            "zsh would have misread this command, so it ran with `${H}:src` for `$H:src`. The rest ran as you wrote it."
+        )
+    );
+    let other = desk
+        .answer_in("6a2d-b8", "Bash", "echo ====")?
+        .ok_or("nothing said in another conversation")?;
+    assert_eq!(
+        other.additional_context.as_deref(),
+        Some("zsh would have misread this command, so it ran with `\\====` for `====`. The rest ran as you wrote it.")
+    );
+    let written: Vec<String> = desk.log()?.into_iter().map(|line| line.written).collect();
+    assert_eq!(written, ["echo ====", "echo =====", "echo ==== $H:src", "echo ===="]);
     Ok(())
 }
 

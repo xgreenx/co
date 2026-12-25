@@ -68,11 +68,35 @@ const DECLARERS: [&str; 5] = ["declare", "export", "local", "readonly", "typeset
 /// Builtins whose identifier arguments clear or overwrite shell variables with unknown values.
 const MUTATORS: [&str; 2] = ["read", "unset"];
 
+/// What zsh would have done to a place, one of the three kinds the module names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Form {
+    /// The letter after `$NAME:` taken for a modifier.
+    Modifier,
+    /// A leading `=` taken for a command's path.
+    Equals,
+    /// A list in a variable not split into its words.
+    Split,
+}
+
+impl Form {
+    /// The mark of a conversation told of this kind: no rule's name, which holds no dot.
+    pub fn mark(self) -> &'static str {
+        match self {
+            Form::Modifier => "misread.modifier",
+            Form::Equals => "misread.equals",
+            Form::Split => "misread.split",
+        }
+    }
+}
+
 /// One place put right.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repair {
     /// Where it stands in the line.
     at: Range<usize>,
+    /// What zsh would have done to it.
+    pub form: Form,
     /// As the line spells it.
     pub written: String,
     /// As it runs.
@@ -540,6 +564,7 @@ impl<'l> Reader<'l> {
                         {
                             self.repairs.push(Repair {
                                 at: from..to,
+                                form: Form::Split,
                                 written: word.to_owned(),
                                 ran: format!("${{={name}}}"),
                             });
@@ -610,6 +635,7 @@ impl<'l> Reader<'l> {
             before,
             Repair {
                 at: eq_from..end,
+                form: Form::Equals,
                 written,
                 ran,
             },
@@ -792,6 +818,7 @@ impl<'l> Reader<'l> {
                         let to = self.at + 1 + letters.len();
                         self.repairs.push(Repair {
                             at: from..to,
+                            form: Form::Modifier,
                             written: self.line[from..to].to_owned(),
                             ran: format!("${{{name}}}:{letters}"),
                         });

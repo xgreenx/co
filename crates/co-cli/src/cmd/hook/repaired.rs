@@ -2,7 +2,7 @@
 //! before it runs, and one that starts a container without a label, given the task's: for the members `build/shell.toml`
 //! serves, with each change written down.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use co_command::lock::Lock;
@@ -13,8 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::Company;
 use crate::cmd::hook::labelled::{Taker, Unlabelled};
-use crate::cmd::hook::misread::{Misread, Repair};
-use crate::cmd::hook::post::Kept;
+use crate::cmd::hook::lines::Lines;
+use crate::cmd::hook::misread::{Form, Misread, Repair};
+use crate::cmd::hook::post::{Conversation, Kept};
 use crate::cmd::hook::starred::Starred;
 
 /// The table in the build folder.
@@ -100,10 +101,11 @@ impl Repaired {
         home.state().join("lines-repaired.jsonl")
     }
 
-    /// `call`'s line put right and written down, with what the member reads of it; none when zsh and `git grep` read it
+    /// `call`'s line put right and written down, with what the member reads of it: each kind of misreading once a
+    /// conversation, so a line whose every kind was told runs put right in silence. None when zsh and `git grep` read it
     /// as it is meant and each container it starts has a label or its caller no open row, or the settings leave the caller
     /// out.
-    pub(crate) fn of(company: &Company<'_>, call: &Call<'_>) -> Result<Option<(Repaired, String)>, Refusal> {
+    pub(crate) fn of(company: &Company<'_>, call: &Call<'_>) -> Result<Option<(Repaired, Option<String>)>, Refusal> {
         let settings = ShellToml::of(company.build())?;
         if !settings.on {
             return Ok(None);
@@ -127,9 +129,6 @@ impl Repaired {
             return Ok(None);
         };
         let mut told = Vec::new();
-        if !misread.repairs().is_empty() {
-            told.push(Repaired::told(misread.repairs()));
-        }
         if !starred.is_empty() {
             told.push(starred.told());
         }
@@ -140,7 +139,7 @@ impl Repaired {
             ran = bare.labelled(&right, &task);
             told.push(bare.told(&task));
         }
-        if told.is_empty() {
+        if ran == call.line {
             return Ok(None);
         }
         let repaired = Repaired {
@@ -155,13 +154,37 @@ impl Repaired {
         Kept(&path)
             .append(&repaired)
             .map_err(|e| Refusal::new(format!("{}: {e}", path.display())))?;
-        Ok(Some((repaired, told.join(" "))))
+        let untold = Repaired::untold(company.home()?, call.conversation, misread.repairs());
+        if !untold.is_empty() {
+            told.insert(0, Repaired::told(&untold));
+        }
+        Ok(Some((repaired, (!told.is_empty()).then(|| told.join(" ")))))
+    }
+
+    /// The places of `repairs` whose kind `conversation` was not told yet, each kind marked as told from now on. A
+    /// conversation without a usable id, or whose mark does not write, is told every kind.
+    fn untold<'r>(home: &Home, conversation: Option<&str>, repairs: &'r [Repair]) -> Vec<&'r Repair> {
+        let Some(conversation) = conversation.and_then(|id| id.parse::<Conversation>().ok()) else {
+            return repairs.iter().collect();
+        };
+        let lines = Lines::of(home);
+        let forms: BTreeSet<Form> = repairs.iter().map(|repair| repair.form).collect();
+        let new: BTreeSet<Form> = forms
+            .into_iter()
+            .filter(|form| {
+                lines.mark(&conversation, form.mark()).unwrap_or_else(|error| {
+                    tracing::warn!(%error, "co hook: the mark of a misreading told did not write");
+                    true
+                })
+            })
+            .collect();
+        repairs.iter().filter(|repair| new.contains(&repair.form)).collect()
     }
 
     /// What the member reads of `repairs`: each place once, as it ran and as the line spells it.
-    fn told(repairs: &[Repair]) -> String {
+    fn told(repairs: &[&Repair]) -> String {
         let mut places: Vec<String> = Vec::new();
-        for Repair { written, ran, .. } in repairs {
+        for Repair { written, ran, .. } in repairs.iter().copied() {
             let place = format!("`{ran}` for `{written}`");
             if !places.contains(&place) {
                 places.push(place);

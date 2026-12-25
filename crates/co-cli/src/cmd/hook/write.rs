@@ -96,7 +96,8 @@ enum Decision {
         hook_event_name: Event,
         /// The whole input, as it takes the place of the old one.
         updated_input: BTreeMap<String, Box<RawValue>>,
-        additional_context: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        additional_context: Option<String>,
     },
     /// The call runs as it is, and the member reads something about it.
     Told {
@@ -143,7 +144,10 @@ impl PreInput {
                     }) => Decision::Changed {
                         hook_event_name,
                         updated_input,
-                        additional_context: format!("{additional_context} {told}"),
+                        additional_context: Some(match additional_context {
+                            Some(said) => format!("{said} {told}"),
+                            None => told,
+                        }),
                     },
                     _ => Decision::Told {
                         hook_event_name: Event::PreToolUse,
