@@ -440,17 +440,4 @@ impl Stopped {
             }
         }
     }
-
-    /// What whoever sends the member a message reads.
-    pub fn deaf(&self) -> String {
-        match self {
-            Self::Unread { why, .. } => {
-                format!("not told apart from stopped ({why}): it hears nothing before {OWNER}'s word")
-            }
-            Self::By { at, .. } => format!(
-                "stopped by a person at {}: it hears nothing before {OWNER}'s word",
-                Cuts::time(*at),
-            ),
-        }
-    }
 }

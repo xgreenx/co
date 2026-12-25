@@ -939,6 +939,7 @@ dependencies = [
  "co-store",
  "co-sys",
  "co-usage",
+ "co-watch",
  "hex",
  "hmac",
  "httparse",
