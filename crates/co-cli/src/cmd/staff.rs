@@ -800,7 +800,9 @@ pub enum Start {
 
 impl StartInput {
     /// The conversation that `session` began at `at` with this input; none where nothing changed for it, where the
-    /// company does not name its member for a fresh start, and where `co` knows no conversation of it yet.
+    /// company does not name its member for a fresh start, and where the staff log names no conversation of it yet. The
+    /// session's plugin writes the first one with its question whether to begin anew: until then nothing shows that the
+    /// session can clear, and a member counted as one that will would wait for new rows for good.
     pub fn began(&self, fresh: &FreshStart<'_>, session: &str, at: At) -> Option<Began> {
         let (conversation, empty) = (self.session_id.as_ref()?, self.source.empty()?);
         let member = fresh.roster.by_session(session)?;
