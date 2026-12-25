@@ -1,1 +1,0 @@
-- **`co plans-after --write` leaves plans whose rows can be taken and ended.** It records each plan as `co plan` does; before, each take and finish in them was refused. A plan that was edited by hand since `co` last wrote it is left as it is and named.
