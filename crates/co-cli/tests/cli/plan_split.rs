@@ -164,7 +164,7 @@ fn an_answer_with_a_credential_is_refused_and_kept_nowhere() {
     assert_eq!((split.0.plan(), split.0.shown()), before);
 }
 
-/// Breaks: ask what a waiting row needs of none but those who left the answer out, or of them not at all.
+/// Breaks: leave out what a waiting row needs, or ask it a second time once the answer is there.
 #[test]
 fn a_new_row_that_waits_for_an_open_one_is_asked_what_it_needs_from_it() {
     let split = Split::new();
@@ -175,5 +175,5 @@ fn a_new_row_that_waits_for_an_open_one_is_asked_what_it_needs_from_it() {
     assert_eq!(why.matches("What does it need from it").count(), 1, "{why}");
     assert!(why.contains(asks), "{why}");
     let printed = split.runs(&more, Some(ANSWER)).expect("a saved plan");
-    assert!(printed.contains(asks), "{printed}");
+    assert!(!printed.contains("What does it need from it"), "{printed}");
 }

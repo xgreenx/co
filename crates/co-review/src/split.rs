@@ -273,11 +273,11 @@ pub enum SplitAnswer<'a> {
 
 /// What each row that a plan opens needs from the open rows it waits for, a question a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Needs(Vec<(String, String)>);
+pub(crate) struct Needs(Vec<(String, String)>);
 
 impl Needs {
     /// Those of the rows that `after` opens over `before`.
-    pub fn of(before: &str, after: &str) -> Needs {
+    fn of(before: &str, after: &str) -> Needs {
         let waiting = Plan::from(after).waiting_since(&Plan::from(before));
         let named = |(row, first): (Row, BTreeSet<String>)| {
             let first: Vec<String> = first.into_iter().collect();
