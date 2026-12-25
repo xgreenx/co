@@ -299,7 +299,7 @@ impl ReportReader {
     /// The fields of `told`, each listed one from `lists`.
     pub fn read(&self, told: &Told, lists: &[FieldList]) -> Result<Summary, ReportError> {
         let command = Command::new(self.argv(lists)?, DEADLINE)
-            .env(bare(&self.env))
+            .env(bare(&self.env).signed_in())
             .cwd(&self.folder)
             .input(input(&told.given())?);
         let answer = self.runner.run(&command)?.answer("read a report");

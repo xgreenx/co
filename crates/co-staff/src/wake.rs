@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use co_core::{Build, CLAUDE_CHILD, Exited, HOST_SESSION, Home};
+use co_core::{Build, CLAUDE_CHILD, Env, Exited, HOST_SESSION, Home};
 use co_messages::envelope::COMPACT_WINDOW;
 use co_session::summon::Summon;
 use co_store::roster::{Roster, RosterError};
@@ -49,14 +49,14 @@ pub struct WakeEnv {
 }
 
 impl WakeEnv {
-    /// The environment of `member`'s wake, keeping [`KEPT`] of `parent`, the watcher's own: its member id,
+    /// The environment of `member`'s wake, keeping [`KEPT`] of `parent`, the watcher's own: what a claude that signs in starts with, its member id,
     /// `CO_WATCHER_WAKE`, which keeps a mod that delivers from listening in a run whose prompt already
     /// names the messages, and the context it compacts itself at.
     pub fn of(member: &str, parent: impl IntoIterator<Item = (OsString, OsString)>) -> WakeEnv {
-        let mut vars: Vec<(OsString, OsString)> = parent
+        let kept = parent
             .into_iter()
-            .filter(|(name, _)| KEPT.iter().any(|kept| OsStr::new(kept) == name))
-            .collect();
+            .filter(|(name, _)| KEPT.iter().any(|kept| OsStr::new(kept) == name));
+        let mut vars: Vec<(OsString, OsString)> = Env(kept.collect()).signed_in().0.into_iter().collect();
         vars.extend([
             (HOST_SESSION.into(), member.into()),
             (WAKE.into(), "1".into()),

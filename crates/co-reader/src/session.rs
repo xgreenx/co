@@ -469,7 +469,7 @@ impl Reader<'_> {
     }
 
     fn session(&self) -> Env {
-        bare(&self.env)
+        bare(&self.env).signed_in()
     }
 }
 

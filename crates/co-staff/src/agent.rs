@@ -267,7 +267,7 @@ answer the job, say what is missing.";
 
     fn command(&self, home: &Home, parent: &Env) -> Command<'static> {
         let command = Command::new(self.argv(home), Job::WITHIN)
-            .env(Headless::env(parent, &KEPT))
+            .env(Headless::env(parent, &KEPT).signed_in())
             .input(self.text.clone());
         match self.folders.0.first() {
             Some(dir) => command.cwd(dir),

@@ -2,6 +2,7 @@
 //! file it serves the company it was built with; the sample only where cargo built it. No flag, variable or current folder
 //! names other settings.
 
+use std::collections::BTreeMap;
 use std::fmt::{self, Debug, Display, Formatter};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -170,6 +171,11 @@ pub(crate) fn build() -> Option<&'static str> {
     Here::get().build.as_deref()
 }
 
+/// The variables that a claude which signs in as the user starts with, as the settings write them.
+pub(crate) fn claude_env() -> &'static BTreeMap<String, String> {
+    &Here::get().settings.claude_env
+}
+
 /// The settings, each in the form co uses.
 #[derive(Debug)]
 pub struct Settings {
@@ -187,6 +193,7 @@ pub struct Settings {
     checkout: String,
     work: String,
     claude_program: String,
+    claude_env: BTreeMap<String, String>,
     launchd_prefix: String,
     blocking_label: String,
     daily_alert: String,
@@ -250,6 +257,7 @@ impl From<Document> for Settings {
             checkout: file.folders.checkout.0,
             work: file.folders.work.0,
             claude_program: file.claude.program.0,
+            claude_env: file.claude.env,
             launchd_prefix: file.launchd.prefix.0,
             blocking_label: file.board.blocking.0,
             daily_alert: file.alerts.daily.0,
@@ -407,6 +415,8 @@ struct Folders {
 #[serde(deny_unknown_fields)]
 struct Claude {
     program: Text,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]

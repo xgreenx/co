@@ -28,6 +28,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::company::claude_env;
 use crate::lenient::Lenient;
 use crate::pattern;
 
@@ -345,6 +346,21 @@ impl Env {
     /// This environment for a claude that attaches no files.
     pub fn attaching_nothing(mut self) -> Env {
         self.0.insert("CLAUDE_CODE_DISABLE_ATTACHMENTS".into(), "1".into());
+        self
+    }
+
+    /// This environment for a claude that signs in as the user: with the variables of `[claude.env]` in the company's
+    /// settings, such as a proxy's. A `~/` at a value's start is this environment's HOME. A claude that an API key pays
+    /// for goes without them.
+    pub fn signed_in(mut self) -> Env {
+        let home = self.0.get(OsStr::new("HOME")).cloned();
+        for (name, value) in claude_env() {
+            let value = match value.strip_prefix("~/").zip(home.as_ref()) {
+                Some((rest, home)) => Path::new(home).join(rest).into(),
+                None => value.into(),
+            };
+            self.0.insert(name.into(), value);
+        }
         self
     }
 

@@ -55,7 +55,7 @@ impl Judged<'_> {
             tools: "",
         };
         let command = Command::new(session.argv(&["--output-format", "json"]), Judged::WITHIN)
-            .env(Headless::env(parent, &KEPT))
+            .env(Headless::env(parent, &KEPT).signed_in())
             .cwd(room)
             .input(self.input());
         let Answer { text, spent } = Model::Opus.answer(runner, &command)?;
