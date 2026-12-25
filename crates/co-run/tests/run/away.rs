@@ -11,7 +11,7 @@ use co_core::{At, Build, CommandRunner, Done, RunError, Sha, System};
 use co_run::{Away, Goes, Job, Lane, Lanes, Search, Stays, What};
 use tempfile::TempDir;
 
-type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 const SETTINGS: &str = r#"
 programs = ["cargo test"]
@@ -24,14 +24,14 @@ front = ["next", "pin"]
 threads = 4
 pins = ["pnpm-lock.yaml"]
 "#;
-const TEST: [&str; 6] = ["cargo", "test", "--workspace", "--test", "cli", "layers"];
+pub(crate) const TEST: [&str; 6] = ["cargo", "test", "--workspace", "--test", "cli", "layers"];
 /// A line over code that macOS alone compiles.
 const MAC: &str = "#[cfg(target_os = \"macos\")]\n";
 const LONG_AGO: &str = "2000-01-01T00:00:00+00:00";
 const LATER: &str = "2100-01-01T00:00:00+00:00";
 
 /// A search that finds one word.
-struct Finds;
+pub(crate) struct Finds;
 
 impl Search for Finds {
     fn finds(&self, clone: &Path, base: &Sha, commit: &Sha) -> Result<Option<String>, String> {
@@ -74,14 +74,14 @@ impl CommandRunner for Says {
 }
 
 /// A clone, and the GitHub that shows its first commit.
-struct Bench {
+pub(crate) struct Bench {
     folder: TempDir,
     clone: PathBuf,
     lanes: Lanes,
 }
 
 impl Bench {
-    fn open() -> Outcome<Bench> {
+    pub(crate) fn open() -> Outcome<Bench> {
         Bench::with(SETTINGS)
     }
 
@@ -110,6 +110,10 @@ impl Bench {
         let github = bench.shown().display().to_string();
         bench.git(&["clone", "-q", "--bare", ".", &github])?;
         Ok(bench)
+    }
+
+    pub(crate) fn folder(&self) -> &Path {
+        self.folder.path()
     }
 
     fn shown(&self) -> PathBuf {
@@ -161,7 +165,7 @@ impl Bench {
     }
 
     /// The tree of the clone's files with this one, as the queue writes it, and git knows the file.
-    fn edited(&self, file: &str, text: impl AsRef<[u8]>) -> Outcome<Sha> {
+    pub(crate) fn edited(&self, file: &str, text: impl AsRef<[u8]>) -> Outcome<Sha> {
         self.put(file, text)?;
         self.git(&["add", file])?;
         Ok(self.git(&["write-tree"])?.parse()?)
@@ -176,7 +180,7 @@ impl Bench {
     }
 
     /// A run of `command` on the clone's commit.
-    fn run(&self, command: &[&str]) -> Outcome<What> {
+    pub(crate) fn run(&self, command: &[&str]) -> Outcome<What> {
         Ok(What {
             owner: "dev-1".to_owned(),
             task: None,
@@ -197,7 +201,7 @@ impl Bench {
     }
 
     /// A run of tests on the files `tree`.
-    fn of(&self, tree: Sha) -> Outcome<What> {
+    pub(crate) fn of(&self, tree: Sha) -> Outcome<What> {
         Ok(What {
             tree: Some(tree),
             ..self.run(&TEST)?

@@ -1,0 +1,1 @@
+- **`co run` sends a run to another machine itself and reads its end,** for each repository that `repositories` in `[leaves]` of `lanes.toml` names. `machine` there names the folder with the machine's address, its host key and the key that hands in jobs. A repository's `away` script goes on for those that the list leaves out. `crates/co-fixtures/build/lanes.toml` shows both keys.

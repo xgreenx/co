@@ -413,6 +413,26 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
     );
 }
 
+/// Break: say nothing of a machine that is not there, and its adder waits for one.
+#[test]
+fn a_run_without_another_machine_says_that_it_runs_here() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let of = "[repo.\"ada/engine\"]";
+    for (machine, why) in [
+        ("", "`machine` of `[leaves]` names no other machine"),
+        ("machine = \"work/other\"\n", "there is no other machine"),
+    ] {
+        let leaves = "repositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n";
+        let named = settings.replacen(of, &format!("[leaves]\n{machine}{leaves}\n{of}"), 1);
+        fs::write(&lanes, named).expect("the settings");
+        let said = case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
+        assert!(said.contains(&format!("it runs on this machine: {why}\n")), "{said}");
+    }
+    case.ended(2);
+}
+
 /// Break: say that the run waits before the line on GitHub, and who reads the last line alone takes it for refused.
 #[test]
 fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {

@@ -2,11 +2,11 @@
 
 use std::error::Error;
 use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use co_fixtures::Program as _;
 use co_run::{Job, Machine, Stays};
 use tempfile::TempDir;
 
@@ -47,8 +47,7 @@ impl Bench {
     /// The machine whose call is this shell script.
     fn machine(&self, script: &str) -> Outcome<Machine> {
         let path = self.folder.path().join("call");
-        fs::write(&path, format!("#!/bin/sh\n{script}"))?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        path.script(&format!("#!/bin/sh\n{script}"))?;
         Ok(Machine {
             call: vec![path.display().to_string()],
             opens: Duration::from_secs(20),

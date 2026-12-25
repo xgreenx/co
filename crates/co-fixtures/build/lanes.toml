@@ -16,9 +16,14 @@ part = "20m"
 [mac]
 reasons = ["macos"]
 
-# What may leave this machine, for a repository with an `away` script: the files of a commit that GitHub shows to a stranger,
+# What may leave this machine, for a repository that `repositories` names or with an `away` script: the files of a commit that GitHub shows to a stranger,
 # with changes that the search before a push passes. Without this table that script alone says no, at the run's turn.
 # [leaves]
+#   The other machine, as a folder below the home folder: its IP address in `address`, its host key in `known_hosts`, and in
+#   `job-key` the key that may hand in a job and do nothing else.
+# machine = "work/other-machine"
+#   The repositories whose runs `co` sends there itself.
+# repositories = ["ada/engine"]
 #   The commands whose text is all that is asked for.
 # programs = ["cargo test", "cargo check"]
 #   The repositories whose changes may go before they are pushed.

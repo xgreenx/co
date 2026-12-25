@@ -15,8 +15,8 @@ use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::{At, Clock, MANAGER, Refusal, Repo, Sha, ShortSha as _, System, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
 use co_run::{
-    Away, End, Entry, Files, Follow, GITHUB, GRACE, Goes, Lane, Lanes, Out, Parts, Place, Places, Quiet, Runs,
-    RunsError, Search, Seen, Starts, State, Stop, Turn, What,
+    Away, End, Entry, Files, Follow, GITHUB, GRACE, Goes, Lane, Lanes, Machine, Out, Parts, Place, Places, Quiet, Runs,
+    RunsError, Search, Seen, Sends, Starts, State, Stays, Stop, Turn, What,
 };
 use co_shown::PageFile;
 use co_store::Plan;
@@ -361,8 +361,20 @@ impl<'c, 'e> Queue<'c, 'e> {
     }
 
     /// Where the runs of `repo` start in `lane`.
-    fn starts(&self, repo: Option<&Repo>, lane: Lane) -> Result<Starts, Refusal> {
+    fn starts(&self, repo: Option<&Repo>, lane: Lane) -> Result<Starts<'_>, Refusal> {
         let lanes = Lanes::of(self.company.build())?;
+        if let Some((leaves, folder)) = repo.filter(|_| lane == Lane::Away).and_then(|repo| lanes.sends(repo)) {
+            let machine = match folder {
+                Some(folder) => Machine::of(&self.company.home()?.path().join(folder)),
+                None => Err(Stays::Here("`machine` of `[leaves]` names no other machine".to_owned())),
+            };
+            return Ok(Starts::There(Box::new(Sends {
+                leaves: leaves.clone(),
+                github: GITHUB,
+                search: self,
+                machine,
+            })));
+        }
         if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
             return Ok(Starts::Copy(Box::new(copies)));
         }
@@ -467,9 +479,9 @@ impl AddArgs {
         // A repository's own script says where its runs start: at the top of the tree.
         let starts = match first {
             Starts::Script(_) => what.clone.clone(),
-            Starts::Folder | Starts::Copy(_) => what.clone.join(&what.folder),
+            Starts::Folder | Starts::Copy(_) | Starts::There(_) => what.clone.join(&what.folder),
         };
-        let copied = ![&first, &back].contains(&&Starts::Folder);
+        let copied = ![&first, &back].iter().any(|starts| matches!(starts, Starts::Folder));
         let keep = if copied {
             "on the files as they are now; keep the folder until it ends"
         } else {
@@ -494,7 +506,11 @@ impl AddArgs {
                 Told(said).to_string()
             }
         };
-        let here = match queue.goes(&what, &lanes) {
+        let goes = match &first {
+            Starts::There(sends) => sends.goes(&what, SystemClock.now().into()),
+            _ => queue.goes(&what, &lanes),
+        };
+        let here = match goes {
             Goes::There => String::new(),
             Goes::Here(why) if what.server.is_some() => format!("it waits for the other machine: {why}\n"),
             Goes::Here(why) => format!("it runs on this machine: {why}\n"),

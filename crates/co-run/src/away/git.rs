@@ -95,6 +95,15 @@ impl Git<'_> {
         Git::id(&self.read(&["rev-parse", "--verify", name])?)
     }
 
+    /// The files of `commit` as a tar.
+    pub(crate) fn archive(&self, commit: &Sha) -> Result<Vec<u8>, Stays> {
+        let done = self
+            .run(&["archive", "--format=tar", commit.as_str()], "", None)?
+            .checked();
+        let done = done.map_err(|error| Stays::Here(format!("git does not write the commit's files: {error}")))?;
+        Ok(done.stdout)
+    }
+
     /// The tree of `commit`.
     pub(crate) fn tree_of(&self, commit: &Sha) -> Result<Sha, Stays> {
         self.sha(&format!("{commit}^{{tree}}"))

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use co_core::{At, CommandRunner, Repo, Sha};
 use serde::Deserialize;
@@ -16,11 +16,13 @@ mod git;
 mod machine;
 mod macos;
 mod seen;
+mod sends;
 
 use git::{Change, Git};
 pub use machine::Machine;
 use macos::MacCode;
 use seen::{GitHub, Shown};
+pub use sends::Sends;
 
 /// Where GitHub shows its repositories.
 pub const GITHUB: &str = "https://github.com";
@@ -40,6 +42,11 @@ const NO_FILE: &str = "000000";
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Leaves {
+    /// The folder of the other machine below the home folder: its `address`, its host key and the key that hands in jobs.
+    pub(crate) machine: Option<PathBuf>,
+    /// The repositories whose runs go there by themselves. For any other its `away` script sends them.
+    #[serde(default)]
+    pub(crate) repositories: BTreeSet<Repo>,
     /// The commands that text answers.
     pub(crate) programs: Vec<Program>,
     /// The repositories whose changes may go before they are pushed; of any other its pushed commits go alone.
@@ -74,6 +81,19 @@ pub enum Goes {
     Here(String),
     /// On neither before whoever adds it mended this.
     Not(String),
+}
+
+impl Goes {
+    /// Where `what` runs, by its `job`. A run for another machine alone never stays here: what keeps it there for good is
+    /// its adder's to mend.
+    fn of(what: &What, job: &Result<Job, Stays>) -> Goes {
+        match job {
+            Ok(_) => Goes::There,
+            Err(Stays::Amiss(why)) => Goes::Not(why.clone()),
+            Err(Stays::Here(why)) if what.server.is_some() => Goes::Not(why.clone()),
+            Err(Stays::Here(why) | Stays::Shut(why)) => Goes::Here(why.clone()),
+        }
+    }
 }
 
 /// Why a run stays.
@@ -139,15 +159,9 @@ pub struct Away<'a> {
 }
 
 impl Away<'_> {
-    /// Where `what`, added at `since`, runs. A run for another machine alone never stays here: what keeps it there for good
-    /// is its adder's to mend.
+    /// Where `what`, added at `since`, runs.
     pub fn goes(&self, what: &What, since: At) -> Goes {
-        match self.job(what, since) {
-            Ok(_) => Goes::There,
-            Err(Stays::Amiss(why)) => Goes::Not(why),
-            Err(Stays::Here(why)) if what.server.is_some() => Goes::Not(why),
-            Err(Stays::Here(why) | Stays::Shut(why)) => Goes::Here(why),
-        }
+        Goes::of(what, &self.job(what, since))
     }
 
     /// The job of `what`, added at `since`; the reason where it stays.
