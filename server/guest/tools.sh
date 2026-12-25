@@ -33,3 +33,9 @@ foundry() { # foundry <version> <sha256>
   mkdir -p "$HOME/.cargo/bin"
   tar -xzf /tmp/foundry.tar.gz -C "$HOME/.cargo/bin" forge cast anvil
 }
+
+browser_packages() { # browser_packages <the words that start playwright>: lists what the browsers need of Ubuntu
+  # It ends with 1 where something is missing, as in each new image.
+  { "$@" install-deps --dry-run chromium firefox webkit || true; } | sed -n 's/^  //p' > "$HOME/packages"
+  [ -s "$HOME/packages" ]
+}

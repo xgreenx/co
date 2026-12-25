@@ -23,7 +23,7 @@ The queue calls `ssh job@<server>` and sends one line of JSON, then the commit's
 ```
 
 - **Back come** `started <number> <word>`, the log, and `ended <word> <exit code> <seconds>`. `waits <n>` before them, at once and each minute, while every place is taken: `n` calls came earlier. Neither: the server takes no job, or is away. No last line with the first line's word: the result is unknown, since the log can say anything, or the machine ran out of memory.
-- **Limits:** 30 minutes from `started` (then the exit code is 124), 4 threads, 12 GB, 200 MB of files, a log of 50 MB.
+- **Limits:** 30 minutes from `started` (then the exit code is 124), 4 threads, 12 GB, 200 MB of files, a log of 50 MB, 40 GB written to its disk.
 - **All machines together** get 110 GB (`units/build.slice`), so the server keeps the rest for itself. Past that the kernel ends the largest machine; its call ends as one that broke off.
 - **What a job took:** the journal of `build-job@*` holds its memory at most, for the unit and for the machine alone.
 - **No network.** What `main` needs lies in the image.
@@ -42,4 +42,4 @@ Copy this folder to the server with two more things beside it: the queue's publi
 
 ## Repositories
 
-Each repository it builds is `guest/repositories/<owner>/<name>.sh`, which runs as `dev` in a fresh checkout of `main`, and `<name>.env` beside it with the variables of its builds. `<name>.root.sh`, where the repository needs one, runs after it as root: Ubuntu's packages, or `postgres.sh`. `<name>.job.sh` makes anew what the repository builds outside git, in each job, from the job's own files: without it the tests would read what `main` made. Where it fails, the job ends with its code, and the command does not run. It ends with 75 where the image lacks what the files need, such as a package: such a job has no end line.
+Each repository it builds is `guest/repositories/<owner>/<name>.sh`, which runs as `dev` in a fresh checkout of `main`, and `<name>.env` beside it with the variables of its builds. It writes the names of the Ubuntu packages that it lacks into `~/packages`, and root installs them (`browser_packages` in `tools.sh` does so for Playwright's browsers). `<name>.root.sh`, where the repository needs one, runs then as root, such as `postgres.sh`. `<name>.job.sh` makes anew what the repository builds outside git, in each job, from the job's own files: without it the tests would read what `main` made. Where it fails, the job ends with its code, and the command does not run. It ends with 75 where the image lacks what the files need, such as a package: such a job has no end line.

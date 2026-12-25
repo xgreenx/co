@@ -1,7 +1,8 @@
 #!/bin/bash
 # Makes a fresh Ubuntu into the machine of one repository: the tools, a checkout of its main at /home/dev/checkout, built.
 # Runs once, as root. $1: <owner>/<name>. repositories/<owner>/<name>.sh runs as `dev` with the functions of tools.sh; the variables in the .env beside it
-# hold for it and for each job; <name>.root.sh, where there is one, runs after it as root; <name>.job.sh as `dev` in each
+# hold for it and for each job; root installs the packages of Ubuntu that it writes into ~/packages; <name>.root.sh, where
+# there is one, runs then as root; <name>.job.sh as `dev` in each
 # job, after its files came in, with the job's command as its words.
 set -euo pipefail
 cd /root/build
@@ -38,6 +39,9 @@ as_dev git config --global user.email build@localhost
 as_dev git clone -q --recurse-submodules "https://github.com/$1" checkout
 cd checkout
 as_dev bash -euo pipefail -c '. ../tools.sh; . ../prepare.sh'
+# Names alone, each from Ubuntu's own archive: no option, no path, and none that ends in the sign for "remove".
+[ ! -e ../packages ] || grep -xE '[a-z0-9]([a-z0-9+.-]*[a-z0-9+])?' ../packages |
+  xargs apt-get install -yq --no-install-recommends --no-remove
 [ ! -e "/root/build/$own.root.sh" ] || bash -euo pipefail "/root/build/$own.root.sh"
 [ ! -e "/root/build/$own.job.sh" ] || install -m 0644 "/root/build/$own.job.sh" /usr/local/lib/build-job.sh
 # A job has no network.

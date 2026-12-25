@@ -40,5 +40,6 @@ SystemCallFilter=@system-service seccomp
 MemoryMax=13G
 MemorySwapMax=0
 TasksMax=256
-LimitFSIZE=100G
+# A job writes 3 GB at most today; ten of these fit on the disk beside the images.
+LimitFSIZE=40G
 LimitCORE=0
