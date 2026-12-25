@@ -181,7 +181,7 @@ impl Closed {
             };
             for file in files {
                 let Ok(file) = file else {
-                    unread.push(folder.clone());
+                    unread.push(folder);
                     break;
                 };
                 let (path, name) = (file.path(), file.file_name());
