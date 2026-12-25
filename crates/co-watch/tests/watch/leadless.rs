@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use co_fixtures::tasks::{session, step};
 use co_store::task::Step;
-use co_watch::duty::{Duty as _, Passed};
+use co_watch::duty::Passed;
 use co_watch::leadless::Leadless;
 
 use crate::duties::Desk;
@@ -66,6 +66,8 @@ fn a_task_with_every_row_closed_is_told_to_the_managers_once_until_it_changes() 
 fn a_task_whose_lead_and_manager_left_is_told_with_the_assign_that_mends_it() {
     let desk = Desk::executing("open");
     assert_eq!(desk.lacking(), []);
+    // Another manager stays on the staff, to hear of it.
+    desk.hire("local_manager-2", "dry-manager-2", "manager");
     desk.fire("dry-team-lead");
     desk.fire("dry-manager");
     let told = desk.lacking();
@@ -81,8 +83,8 @@ fn a_task_whose_lead_and_manager_left_is_told_with_the_assign_that_mends_it() {
 
 /// Break: drop the step from the look, and a task at its triage, which the managers lead, is told.
 #[test]
-fn a_task_at_its_triage_or_on_pause_is_no_news() {
-    let desk = Desk::planned(&[("A. Check the alert", "dry-developer", "done")]);
-    desk.fire("dry-team-lead");
+fn a_task_at_its_triage_is_no_news() {
+    let desk = Desk::executing("done");
+    desk.stepped(Step::Triage);
     assert_eq!(desk.lacking(), []);
 }
