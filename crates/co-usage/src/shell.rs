@@ -282,9 +282,13 @@ impl Ran {
         let mut whole = String::new();
         let mut left = FILLED;
         let mut from = 0;
-        for set in ASSIGNED.captures_iter(&script) {
-            let (name, value) = (&set[1], set.get(2).map_or("", |value| value.as_str()));
-            let end = set.get_match().end();
+        while let Some(set) = ASSIGNED.captures_at(&script, from) {
+            let (name, value) = (&set[1], &set[2]);
+            // What looks like a list may be quoted text, and its `)` stand far behind: what is set in between counts.
+            let end = match value.starts_with('(') {
+                true => set.get_match().end() - value.len() + 1,
+                false => set.get_match().end(),
+            };
             whole.push_str(&Ran::filled(&script[from..end], &values, &mut left));
             match read(value) {
                 Some(value) => values.insert(name.to_owned(), Ran::filled(&value, &values, &mut left)),

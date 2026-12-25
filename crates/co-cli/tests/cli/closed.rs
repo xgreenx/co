@@ -151,6 +151,9 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "a=(~); cat $a/.vault/a",
         "a=( x ~ ); cat $a/.vault/a",
         "a=(\n  x\n  ~\n)\ncat $a/.vault/a",
+        "a=(x \"y;z\" ~); cat $a/.vault/a",
+        "echo 'x=('; D=~; cat $D/.vault/a; echo ')'",
+        "echo 'x=('\nD=~\ncat $D/.vault/a\ncase $1 in\na) echo;;\nesac",
         "ls ~/.vault",
         "echo ${HOME}; cat ~/.vault/a",
         "H=a; echo $H:b; cat ~/.vault/a",
@@ -1431,8 +1434,10 @@ fn a_folder_moved_in_is_new_to_the_list() -> Outcome {
         fs::write(tree.join("many").join(name.to_string()), "")?;
     }
     fs::create_dir_all(tree.join("1/2/3/.box"))?;
-    // Linux stamps a file with a clock that lags a few milliseconds behind.
-    desk.listed(Timestamp::now() - SignedDuration::from_millis(20))?;
+    // The moment by the clock that stamps the files: Linux's lags behind the one a program reads.
+    let clock = home.join("clock");
+    fs::write(&clock, "")?;
+    desk.listed(fs::metadata(&clock)?.modified()?.try_into()?)?;
     fs::rename(&tree, home.join("work/kept"))?;
     fs::write(home.join("work/old/a"), "")?;
     for line in ["grep -r key ~/work/kept", "cp -R ~/work/kept/1 ~/work/kept /tmp/there"] {
