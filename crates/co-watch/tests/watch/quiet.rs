@@ -194,7 +194,7 @@ fn slow_builds_by_hand_outlast_the_load() {
     let spike = [[90.0; 3].as_slice(), &[1.0; 12]].concat();
     let by_file = Mac::new();
     by_file.written("", 0);
-    assert!(by_file.stands(spike.clone(), &mut None, 1).iter().all(|stands| *stands));
+    assert!(by_file.stands(spike, &mut None, 1).iter().all(|stands| *stands));
 
     let touched = Mac::new();
     let spell = &mut None;
