@@ -188,7 +188,7 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
         Ok(Standing::Waits)
     }
 
-    /// When the wait of `complete` after its line ends; none where it is over at `now`, or there is none.
+    /// When the wait of `complete` after its line and the last verdict on it ends; none where it is over at `now`, or there is none.
     fn waits(&self, complete: &Complete, now: Timestamp) -> Result<Option<Timestamp>, Refusal> {
         if complete.wait <= SignedDuration::ZERO {
             return Ok(None);
@@ -196,7 +196,9 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
         let id = complete.line.id;
         let logged = self.sending.room.read(|mailroom| mailroom.line(id));
         let logged = logged.ok_or_else(|| Refusal::new(format!("the log does not hold {id}")))?;
-        let until = Timestamp::from(logged.message().map_err(Refusal::of)?.at) + complete.wait;
+        let asked = Timestamp::from(logged.message().map_err(Refusal::of)?.at);
+        let last = complete.judged.map_or(asked, |judged| asked.max(judged.into()));
+        let until = last + complete.wait;
         Ok((until > now).then_some(until))
     }
 

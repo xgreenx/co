@@ -152,7 +152,7 @@ impl fmt::Display for Tried {
             return match wait.filter(|wait| wait.is_positive()) {
                 Some(wait) => writeln!(
                     f,
-                    "it would merge by itself, {wait:#} after its merge line at the earliest. Nothing was merged."
+                    "it would merge by itself, {wait:#} after its merge line and the last verdict at the earliest. Nothing was merged."
                 ),
                 None => writeln!(f, "it would merge by itself. Nothing was merged."),
             };

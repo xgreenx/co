@@ -172,6 +172,7 @@ fn complete(line: MergeLine) -> Complete {
             approves: false,
         },
         approved: vec!["developer dry-peer".to_owned()],
+        judged: None,
         wait: SignedDuration::ZERO,
         line,
     }
@@ -460,11 +461,11 @@ fn complete_lines_merge_one_after_the_other_each_written_down_first() {
     );
 }
 
-/// Breaks: start it before the wait after its line is over, or not once it is; count the wait from the first judgement;
-/// start one that a member held meanwhile; or start one whose line the log does not hold.
+/// Breaks: start it before the wait after its line is over, or not once it is; count the wait from the first judgement, or
+/// from the line alone where a verdict came after it; start one that a member held meanwhile; or start one whose line the log does not hold.
 #[test]
 fn a_complete_line_waits_the_time_its_company_gives_a_hold() {
-    let waiting = |sent: bool| {
+    let waiting = |sent: bool, judged: Option<&str>| {
         let desk = Desk::open();
         let line = line("M-900001", URL, HEAD, true);
         if sent {
@@ -490,13 +491,14 @@ fn a_complete_line_waits_the_time_its_company_gives_a_hold() {
             }));
         }
         let complete = Complete {
+            judged: judged.map(|at| at.parse().expect("a moment")),
             wait: SignedDuration::from_mins(5),
             ..complete(line)
         };
         desk.says(URL, Ok(Standing::Merges(Box::new(complete))));
         desk
     };
-    let mut desk = waiting(true);
+    let mut desk = waiting(true, None);
     assert_eq!(desk.passes(3), Vec::<String>::new());
     assert_eq!(desk.passes(1), Vec::<String>::new());
     assert_eq!(desk.started(), Vec::<String>::new());
@@ -505,13 +507,19 @@ fn a_complete_line_waits_the_time_its_company_gives_a_hold() {
     desk.passes(1);
     assert_eq!(desk.started(), [URL]);
 
-    let mut held = waiting(true);
+    let mut approved = waiting(true, Some("2026-12-20T10:03:00+00:00"));
+    approved.passes(7);
+    assert_eq!(approved.started(), Vec::<String>::new());
+    approved.passes(1);
+    assert_eq!(approved.started(), [URL]);
+
+    let mut held = waiting(true, None);
     held.passes(1);
     held.says(URL, left("a member holds it"));
     held.passes(5);
     assert_eq!(held.started(), Vec::<String>::new());
 
-    let mut unlogged = waiting(false);
+    let mut unlogged = waiting(false, None);
     for minutes in [6, 6] {
         assert_eq!(unlogged.passes(minutes), Vec::<String>::new());
     }

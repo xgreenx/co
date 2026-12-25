@@ -19,7 +19,7 @@ pub(crate) struct SelfMerges {
     by_hand: Vec<String>,
     /// The paths that a person merges whatever their importance.
     by_hand_paths: Globs,
-    /// How long after its line a request merges at the earliest, such as `5m`: until then a member can still hold it.
+    /// How long a request rests before it merges, such as `5m`: until then a member can still hold it.
     #[serde(default)]
     wait: SignedDuration,
     /// The jobs whose failure on the default branch keeps only some requests.
@@ -136,7 +136,7 @@ impl MergeTable {
         self.by_itself.as_ref().map_or(&[], |table| &table.repos)
     }
 
-    /// How long after its line a request merges by itself at the earliest.
+    /// How long after its line, and after the last verdict on it, a request merges by itself at the earliest.
     pub fn wait_by_itself(&self) -> SignedDuration {
         self.by_itself.as_ref().map_or(SignedDuration::ZERO, |table| table.wait)
     }

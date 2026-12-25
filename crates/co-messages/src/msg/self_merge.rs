@@ -35,7 +35,9 @@ pub struct Complete {
     pub act: Act,
     /// Whose approves count there.
     pub approved: Vec<String>,
-    /// How long after the line it merges at the earliest.
+    /// When the last verdict on it was given; none where it has none.
+    pub judged: Option<At>,
+    /// How long after the line and that verdict it merges at the earliest.
     pub wait: SignedDuration,
 }
 
