@@ -1,35 +1,35 @@
 //! `stages.read`: how far each open row of the plans is, and what comes next for it. It is worked out at each ask, from
-//! the store, from the checks that the daemon keeps of GitHub, and from the commit this program was built at.
+//! the store, from what the daemon last heard of GitHub, and from the commit this program was built at. No ask waits for
+//! GitHub.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::io;
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Serves};
-use co_core::{
-    At, Clock, Config, PrState, PullRequestRef, Refusal, ScopedAnswer, Sha, StaffLimits, TaskId, Whole as _,
-};
-use co_github::{ByPr, Carry, Checks, Ci, GitHub, GitHubError, KeptCarry};
+use co_core::{At, Clock, Config, PrState, PullRequestRef, Refusal, StaffLimits, TaskId, Whole as _};
+use co_github::{Checks, GitHub, GitHubError};
 use co_messages::members::KeptStaff;
+use co_messages::messages::mailroom::Mailroom;
+use co_messages::messages::room::{Part, Room};
 use co_store::order::Subtask;
-use co_store::raised::TellsQuestions;
+use co_store::raised::TellsQuestions as _;
 use co_store::steps::{RowSteps, Steps};
 use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::task::{ChangedPaths, MissingError, Task, TaskFile, Tasks as _};
 use co_store::{Lacks, Next, Requested, Row, RowRequest, Stage, Stood, Waits};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::event::GitHubEvent;
-use crate::headchecks::{HeadChecks, PERIOD};
-use crate::hook::Kind;
-use crate::hook::left::{Left, Reviewed, Said};
-use crate::prs::Hears;
+use crate::hook::left::{Left, Reviewed};
+use crate::standings::{Standings, Told as Kept, Untold};
 
-/// How many requests GitHub is asked about side by side.
-const AT_ONCE: usize = 8;
+/// How long a merge that GitHub did not tell of waits to be asked for again.
+const PERIOD: Duration = Duration::from_secs(5 * 60);
 
 /// `stages.read`: how far the open rows are.
 pub struct StagesRoute;
@@ -49,12 +49,14 @@ pub struct Ask {
 }
 
 /// How far each open row is.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stages {
     /// Each row; one whose requests nobody told of is left out.
     pub rows: BTreeMap<Subtask, Standing>,
     /// Why some are left out.
     pub failed: Option<String>,
+    /// When GitHub was last looked at for them.
+    pub at: At,
 }
 
 /// Where a row stands.
@@ -135,6 +137,12 @@ impl fmt::Display for Standing {
 pub struct Counted(BTreeMap<Stage, usize>);
 
 impl Stages {
+    /// How old they are at `now`, in words; none up to a minute.
+    pub fn old(&self, now: Timestamp) -> Option<String> {
+        let minutes = now.duration_since(self.at.into()).as_mins();
+        (minutes >= 1).then(|| format!("as GitHub stood {minutes} min ago"))
+    }
+
     /// The rows of `task` by their stage.
     pub fn counted(&self, task: &TaskId) -> Counted {
         let mut counted = BTreeMap::new();
@@ -158,60 +166,42 @@ impl fmt::Display for Counted {
     }
 }
 
-/// The `stages.read` route's handler.
+/// The `stages.read` route's handler. An ask reads memory and the store alone; [`StageReads::follow`] asks GitHub.
 pub struct StageReads<G> {
     /// The tasks and the roster.
     pub staff: Arc<KeptStaff>,
     /// The plans.
     pub store: Arc<ReadStore>,
-    /// The checks of the open requests, and the GitHub all is read from.
-    pub checks: Arc<HeadChecks<G>>,
-    /// The verdicts that count at a later head.
-    pub carry: Arc<KeptCarry>,
+    /// What GitHub last told of the open requests.
+    pub standings: Arc<Standings>,
+    /// Where it is read whether a program holds a merge.
+    pub github: Arc<G>,
     /// Which approves a request needs.
     pub config: Config,
     /// Who is off the staff.
     pub limits: Arc<StaffLimits>,
-    /// The questions that rows wait for.
-    pub questions: Arc<dyn TellsQuestions + Send + Sync>,
+    /// What tells of a change of the tasks, and holds the questions that rows wait for.
+    pub room: Arc<Room>,
     /// The commit this program was built at; none for a development build, which passes for the newest.
     pub built: Option<String>,
     /// Whether this program holds the merge of each request asked about, which never changes while it runs.
     pub held: Mutex<HashMap<PullRequestRef, bool>>,
-    /// What the approves of each open request lack, as last worked out.
-    pub lacks: Mutex<HashMap<PullRequestRef, KeptLacks>>,
-    /// Held over a read of GitHub, so that asks at once read it once.
-    pub reading: Mutex<()>,
     /// The clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
-/// What a request's approves lack, and what that was worked out from: it stands until one of these changes, an event names
-/// the request or moves a branch of its repository, or it is [`PERIOD`] old.
-pub struct KeptLacks {
-    head: Sha,
-    said: Said,
-    at: Timestamp,
-    lacks: Lacks,
-}
-
-impl KeptLacks {
-    fn stands(&self, head: &Sha, said: &Said, now: Timestamp) -> bool {
-        self.head == *head && self.said == *said && now.duration_since(self.at).unsigned_abs() < PERIOD
+impl From<Untold> for MissingError {
+    fn from(_: Untold) -> MissingError {
+        MissingError::Untold
     }
 }
 
-impl<G: Send + Sync> Hears for StageReads<G> {
-    fn hear(&self, event: &GitHubEvent) {
-        let mut kept = self.lacks.lock().whole();
-        kept.retain(|pr, _| {
-            let moved = match event.kind {
-                Kind::Push => true,
-                Kind::PullRequest => event.number.is_none_or(|number| number == pr.number),
-                _ => false,
-            };
-            pr.repo != event.repo || !moved
-        });
+/// The files of a request as its standing keeps them.
+struct KeptPaths<'a>(&'a Option<Vec<String>>);
+
+impl ChangedPaths for KeptPaths<'_> {
+    fn paths(&self, _: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
+        Ok(self.0.clone())
     }
 }
 
@@ -228,9 +218,6 @@ impl Told {
         self.failed.get_or_insert_with(|| error.to_string());
     }
 }
-
-/// Whether the program holds the merge of a request, as GitHub answers it.
-type Held = (PullRequestRef, Result<bool, GitHubError>);
 
 /// The requests of `task` that are for its `row` and neither closed nor linked elsewhere since.
 fn requests<'t>(task: &'t Task, row: &str) -> impl Iterator<Item = &'t PullRequestRef> {
@@ -256,67 +243,27 @@ fn moved(task: &Task, row: &Row, requests: &[&PullRequestRef]) -> Option<At> {
     of_requests.flatten().chain(taken).max()
 }
 
-/// What `ask` answers for each of `items`, [`AT_ONCE`] of them side by side, in their order.
-fn at_once<T: Send, A: Send>(items: Vec<T>, ask: impl Fn(T) -> A + Sync) -> Vec<A> {
-    let mut answers = Vec::with_capacity(items.len());
-    let mut items = items.into_iter();
-    loop {
-        let some: Vec<T> = items.by_ref().take(AT_ONCE).collect();
-        if some.is_empty() {
-            return answers;
-        }
-        thread::scope(|scope| {
-            let asked: Vec<_> = some.into_iter().map(|item| scope.spawn(|| ask(item))).collect();
-            answers.extend(asked.into_iter().map(ScopedAnswer::joined));
+impl<G> StageReads<G> {
+    /// How each open one of `prs` stands, by its checks and its approves as `kept` holds them.
+    fn open(&self, prs: &BTreeSet<PullRequestRef>, kept: &Kept, told: &mut Told) -> Result<(), Refusal> {
+        let known = prs.iter().filter_map(|pr| {
+            let standing = kept.of(pr)?;
+            Some((pr, standing, standing.ci.as_ref()?))
         });
-    }
-}
-
-impl<G: GitHub + Send + Sync> StageReads<G> {
-    /// How each open one of `prs` stands, by its checks and its approves.
-    fn open(&self, prs: &[PullRequestRef], told: &mut Told) -> Result<(), Refusal> {
-        if prs.is_empty() {
-            return Ok(());
-        }
-        let checks: ByPr<Ci> = match self.checks.read(prs, self.clock.now()) {
-            Ok(checks) => checks,
-            Err(error) => {
-                told.fails(&error);
-                return Ok(());
-            }
-        };
-        let reviewed: Vec<(&PullRequestRef, &Ci, Option<Reviewed>)> = self.staff.read(|index, roster| {
+        let known: Vec<_> = known.collect();
+        let reviewed: Vec<Option<Reviewed>> = self.staff.read(|index, roster| {
             let gone = roster.gone(&self.limits);
-            let of = |(pr, ci)| {
-                let reviewed = Reviewed::of(pr, "", (index, roster), gone.clone(), &self.config);
-                (pr, ci, reviewed)
-            };
-            checks.iter().map(of).collect()
+            let of =
+                |(pr, ..): &(&PullRequestRef, _, _)| Reviewed::of(pr, "", (index, roster), gone.clone(), &self.config);
+            known.iter().map(of).collect()
         })?;
-        let github = self.checks.github();
-        let now = self.clock.now();
-        let mut open = Vec::new();
-        let kept = self.lacks.lock().whole();
-        for (pr, ci, reviewed) in reviewed {
-            match reviewed {
-                _ if ci.draft => drop(told.stands.insert(pr.clone(), Requested::Draft)),
-                Some(reviewed) => {
-                    let (checks, said) = (Checks::from(ci), reviewed.said());
-                    let kept = kept.get(pr).filter(|kept| kept.stands(&ci.head, &said, now));
-                    match kept.map(|kept| kept.lacks.clone()) {
-                        Some(lacks) => drop(told.stands.insert(pr.clone(), Requested::Open { checks, lacks })),
-                        None => open.push((pr, ci, reviewed, said)),
-                    }
-                }
-                None => {}
+        for ((pr, standing, ci), reviewed) in known.into_iter().zip(reviewed) {
+            if ci.draft {
+                told.stands.insert(pr.clone(), Requested::Draft);
+                continue;
             }
-        }
-        drop(kept);
-        let lefts = at_once(open, |(pr, ci, reviewed, said)| {
-            let ask = |carry: &mut Carry<'_>| reviewed.left(&ci.head, &self.config, &*github, carry);
-            (pr, ci, said, self.carry.lend(ask))
-        });
-        for (pr, ci, said, left) in lefts {
+            let Some(reviewed) = reviewed else { continue };
+            let left = reviewed.left(&ci.head, &self.config, &KeptPaths(&standing.files), &mut kept.carried());
             let lacks = match left {
                 Ok(Left::Changes(_)) => Lacks::Changes,
                 Ok(Left::Reviews(groups)) => Lacks::Approves(groups.unwrap_or_default()),
@@ -326,13 +273,6 @@ impl<G: GitHub + Send + Sync> StageReads<G> {
                     continue;
                 }
             };
-            let kept = KeptLacks {
-                head: ci.head.clone(),
-                said,
-                at: now,
-                lacks: lacks.clone(),
-            };
-            self.lacks.lock().whole().insert(pr.clone(), kept);
             let checks = Checks::from(ci);
             told.stands.insert(pr.clone(), Requested::Open { checks, lacks });
         }
@@ -340,62 +280,79 @@ impl<G: GitHub + Send + Sync> StageReads<G> {
     }
 
     /// Whether this program holds each merged one of `prs`: yes for one of another repository, which nothing builds in.
-    fn merged(&self, prs: &[PullRequestRef], told: &mut Told) {
-        let of_program = |pr: &&PullRequestRef| pr.repo.as_str() == PROGRAM_REPOSITORY;
-        let (program, others): (Vec<_>, Vec<_>) = prs.iter().partition(|pr| of_program(pr));
-        let serves = |pr: &PullRequestRef, serves| (pr.clone(), Requested::Merged { serves });
-        told.stands.extend(others.into_iter().map(|pr| serves(pr, true)));
-        let Some(built) = &self.built else {
-            told.stands.extend(program.into_iter().map(|pr| serves(pr, true)));
-            return;
-        };
-        let held = self.held.lock().whole().clone();
-        let new: Vec<PullRequestRef> = program
-            .iter()
-            .filter(|pr| !held.contains_key(**pr))
-            .map(|pr| (*pr).clone())
-            .collect();
-        let asked = self.holds(&new, built).unwrap_or_else(|error| {
-            told.fails(&error);
-            Vec::new()
-        });
-        let mut held = self.held.lock().whole();
-        for (pr, holds) in asked {
-            match holds {
-                Ok(holds) => drop(held.insert(pr, holds)),
-                Err(error) => told.fails(&error),
-            }
-        }
-        for pr in program {
-            if let Some(holds) = held.get(pr) {
-                told.stands.extend([serves(pr, *holds)]);
-            }
-        }
+    /// One that nobody read yet is left out.
+    fn merged(&self, prs: &BTreeSet<PullRequestRef>, told: &mut Told) {
+        let held = self.held.lock().whole();
+        told.stands.extend(prs.iter().filter_map(|pr| {
+            let serves = if self.is_built_in(pr) { *held.get(pr)? } else { true };
+            Some((pr.clone(), Requested::Merged { serves }))
+        }));
     }
 
-    /// Whether the commit `built` holds the merge of each of `prs`, asked of GitHub [`AT_ONCE`].
-    fn holds(&self, prs: &[PullRequestRef], built: &str) -> Result<Vec<Held>, GitHubError> {
-        if prs.is_empty() {
-            return Ok(Vec::new());
-        }
-        let github = self.checks.github();
-        let merges = github.settlements(prs)?;
-        let merges: Vec<(PullRequestRef, Sha)> = merges
-            .into_iter()
-            .filter_map(|(pr, settlement)| Some((pr, settlement.commit?)))
-            .collect();
-        Ok(at_once(merges, |(pr, commit)| {
-            let holds = github.contains(&pr.repo, &commit, built);
-            (pr, holds)
-        }))
+    /// Whether a build of this program may lack the merge of `pr`.
+    fn is_built_in(&self, pr: &PullRequestRef) -> bool {
+        self.built.is_some() && pr.repo.as_str() == PROGRAM_REPOSITORY
     }
 }
 
-impl<G: GitHub + Send + Sync> Serves for StageReads<G> {
+impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
+    /// Learns from now on, on a thread of its own, which merges this program holds: at once, after each change of the
+    /// tasks, and after [`PERIOD`] for one that GitHub did not tell.
+    pub fn follow(self: Arc<Self>) -> io::Result<()> {
+        let learning = move || {
+            loop {
+                let seen = self.room.moves(Part::Store);
+                if let Err(error) = self.learn() {
+                    tracing::warn!(%error, "co_watch::stages: whether this program holds a merge was not told");
+                }
+                let moved = |_: &Mailroom| (self.room.moves(Part::Store) != seen).then_some(());
+                self.room.wait(Instant::now() + PERIOD, moved);
+            }
+        };
+        thread::Builder::new()
+            .name("co stages".to_owned())
+            .spawn(learning)
+            .map(drop)
+    }
+
+    /// Reads and keeps whether this program holds each merge that an open row stands on and nobody read yet.
+    pub fn learn(&self) -> Result<(), Refusal> {
+        let Some(built) = &self.built else { return Ok(()) };
+        let merges: BTreeSet<PullRequestRef> = self.staff.read(|index, _| {
+            let open = index.tasks().filter(|task| task.open());
+            let linked = open.flat_map(|task| task.pr_rows.keys().filter(|pr| task.merged(pr)));
+            linked.filter(|pr| self.is_built_in(pr)).cloned().collect()
+        })?;
+        let new: Vec<PullRequestRef> = {
+            let held = self.held.lock().whole();
+            merges.into_iter().filter(|pr| !held.contains_key(pr)).collect()
+        };
+        if new.is_empty() {
+            return Ok(());
+        }
+        let refused = |error: GitHubError| Refusal::new(error.to_string());
+        let mut last = Ok(());
+        for (pr, settlement) in self.github.settlements(&new).map_err(refused)? {
+            let Some(commit) = settlement.commit else { continue };
+            match self.github.contains(&pr.repo, &commit, built) {
+                Ok(holds) => drop(self.held.lock().whole().insert(pr, holds)),
+                Err(error) => last = Err(refused(error)),
+            }
+        }
+        last
+    }
+}
+
+// Not over `G: GitHub`: so an ask that reads GitHub does not compile.
+impl<G: Send + Sync> Serves for StageReads<G> {
     type Route = StagesRoute;
     type Error = Refusal;
 
     fn serve(&self, ask: Ask) -> Result<Stages, Refusal> {
+        let kept = self.standings.told();
+        let Some(at) = kept.at() else {
+            return Err(Refusal::new("GitHub is still being read"));
+        };
         let (tasks, hold) = self.staff.read(|index, roster| (index.shared(), roster.hold.clone()))?;
         let asked = tasks
             .iter()
@@ -406,7 +363,7 @@ impl<G: GitHub + Send + Sync> Serves for StageReads<G> {
             .filter(|task| task.open())
             .filter_map(|task| task.id.parse().ok())
             .collect();
-        let questions = self.questions.of(&ids)?;
+        let questions = self.room.of(&ids)?;
         let unread = |error: StoreError| Refusal::new(format!("stages.read: {error}"));
         let waits = Waits::of(
             &tasks,
@@ -433,19 +390,17 @@ impl<G: GitHub + Send + Sync> Serves for StageReads<G> {
                 rows.push((task, row, requests));
             }
         }
-        let reading = self.reading.lock().whole();
-        self.open(&Vec::from_iter(open), &mut told)?;
-        self.merged(&Vec::from_iter(merged), &mut told);
-        drop(reading);
+        self.open(&open, &kept, &mut told)?;
+        self.merged(&merged, &mut told);
 
-        let mut stages = Stages::default();
+        let mut rows_told = BTreeMap::new();
         for (task, row, prs) in rows {
             let known = |pr: &&PullRequestRef| match told.stands.get(*pr) {
                 Some(stands) => Ok(RowRequest {
                     pr: (*pr).clone(),
                     stands: stands.clone(),
                 }),
-                None => Err(format!("nobody told of {pr}")),
+                None => Err(format!("{pr} is not read yet")),
             };
             let requests = match prs.iter().map(known).collect::<Result<Vec<_>, String>>() {
                 Ok(requests) => requests,
@@ -464,10 +419,13 @@ impl<G: GitHub + Send + Sync> Serves for StageReads<G> {
                     task: id,
                     row: row.id().to_owned(),
                 };
-                stages.rows.insert(key, Standing::of(&stood, &requests, steps));
+                rows_told.insert(key, Standing::of(&stood, &requests, steps));
             }
         }
-        stages.failed = told.failed;
-        Ok(stages)
+        Ok(Stages {
+            rows: rows_told,
+            failed: told.failed,
+            at: at.into(),
+        })
     }
 }

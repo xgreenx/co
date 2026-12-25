@@ -85,6 +85,8 @@ impl fmt::Display for Work {
 pub struct RowStages {
     /// How many rows are at each stage.
     pub sum: String,
+    /// How old this is, in words, where it is older than a minute.
+    pub old: Option<String>,
     /// Why some rows are missing.
     pub untold: Option<String>,
     /// Each row that somebody told of, by its id: its stage, what comes next and its requests.
@@ -155,13 +157,12 @@ impl Page {
         }
         page += &format!("{}\n", Work::of(&plan));
         page += &match stages {
-            Some(RowStages {
-                untold: Some(why), sum, ..
-            }) => {
-                format!("how far they are: {sum}; of some it is not known: {why}\n")
+            Some(RowStages { sum, untold: None, .. }) if sum.is_empty() => String::new(),
+            Some(RowStages { sum, old, untold, .. }) => {
+                let old = old.as_ref().map(|old| format!(", {old}")).unwrap_or_default();
+                let untold = untold.as_ref().map(|why| format!("; of some it is not known: {why}"));
+                format!("how far they are{old}: {sum}{}\n", untold.unwrap_or_default())
             }
-            Some(RowStages { sum, .. }) if sum.is_empty() => String::new(),
-            Some(RowStages { sum, .. }) => format!("how far they are: {sum}\n"),
             None => "how far they are is not told yet: ask again in a minute\n".to_owned(),
         };
         let mut rows = plan.open_rows();

@@ -467,6 +467,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
 
     let stages = RowStages {
         sum: "1 working; 1 not started".to_owned(),
+        old: None,
         untold: None,
         rows: [("A".to_owned(), "working: its member opens a request".to_owned())].into(),
     };
@@ -481,6 +482,15 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     };
     let untold = page(None)?.to_string();
     assert!(untold.contains("how far they are is not told yet"), "{untold}");
+    let late = RowStages {
+        old: Some("as GitHub stood 3 min ago".to_owned()),
+        ..stages.clone()
+    };
+    let late = page(Some(&late))?.to_string();
+    assert!(
+        late.contains("how far they are, as GitHub stood 3 min ago: 1 working; 1 not started\n"),
+        "{late}"
+    );
     let page = page(Some(&stages))?;
 
     assert_eq!(

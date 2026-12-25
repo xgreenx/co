@@ -6,10 +6,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use co_core::{Config, Decision, Group, MANAGER, PullRequestRef, Sha};
-use co_github::{Carry, GitHub};
 use co_store::index::Index;
 use co_store::roster::Roster;
-use co_store::task::{MissingError, OwnChecks, Task, Turn};
+use co_store::task::{Carries, ChangedPaths, MissingError, OwnChecks, Task, Turn};
 
 /// What a pull request waits for once its checks passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,13 +41,6 @@ impl Left {
             ),
         }
     }
-}
-
-/// How much was said of a pull request in its task.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Said {
-    entries: usize,
-    tags: Vec<String>,
 }
 
 /// An open pull request in the task that holds its reviews.
@@ -88,26 +80,20 @@ impl Reviewed {
         })
     }
 
-    /// What was said of it so far: how many entries its thread has, and its tags. What it waits for at a head stands until
-    /// one of them changes, or GitHub's side of it.
-    pub(crate) fn said(&self) -> Said {
-        Said {
-            entries: self.task.thread(&(&self.pr).into()).len(),
-            tags: self.task.tags.get(&self.pr).cloned().unwrap_or_default(),
-        }
-    }
-
     /// What it waits for at `head`.
-    pub(crate) fn left<G: GitHub>(
+    pub(crate) fn left<F: ChangedPaths, C: Carries + ?Sized>(
         self,
         head: &Sha,
         config: &Config,
-        github: &G,
-        carry: &mut Carry<'_>,
-    ) -> Result<Left, MissingError> {
+        files: &F,
+        carry: &mut C,
+    ) -> Result<Left, MissingError>
+    where
+        MissingError: From<C::Error>,
+    {
         let own = OwnChecks {
             config,
-            github,
+            files,
             allowed: self.own,
         };
         let mut turns = self.task.turns(carry);

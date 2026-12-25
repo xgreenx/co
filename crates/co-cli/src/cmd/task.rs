@@ -31,6 +31,7 @@ use co_usage::stamp::UtcDay as _;
 use co_watch::kernel::Kernel;
 use co_watch::stillneeded::{Asking, Kept, Stops};
 use co_watch::watcher::{Input, Next, Watch};
+use jiff::Timestamp;
 
 use crate::cmd::order::{MoveArgs, OrderArgs};
 use crate::cmd::slack::handed::HandedFile;
@@ -231,6 +232,7 @@ impl ShowArgs {
         let stages = stages.inspect_err(|error| tracing::warn!(%error, "co task show: how far its rows are"));
         let stages = stages.ok().map(|stages| RowStages {
             sum: stages.counted(&self.id).to_string(),
+            old: stages.old(Timestamp::now()),
             untold: stages.failed.clone(),
             rows: stages
                 .rows

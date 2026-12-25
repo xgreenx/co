@@ -1677,9 +1677,9 @@ impl fmt::Display for Tagged<'_> {
     }
 }
 
-/// How long a command waits for the stages, which it prints beside its own lines. The daemon's first answer asks GitHub
-/// about each request and takes longer: it reads on, and the next ask has it.
-const STAGES: Duration = Duration::from_secs(3);
+/// How long a command waits for the stages, which it prints beside its own lines: the daemon has them at once, unless it
+/// hangs.
+const STAGES: Duration = Duration::from_secs(1);
 
 /// The holds as the daemon tells them.
 struct Told<'c, 'a>(&'c crate::Company<'a>);
@@ -1711,7 +1711,7 @@ impl crate::Company<'_> {
         let asked = ask::<StagesRoute>(self.daemon()?, &stages::Ask { task: task.cloned() }, STAGES);
         asked.map_err(|e| {
             Refusal::new(format!(
-                "how far the subtasks are is not told yet, so ask again in a minute: {e}"
+                "how far the subtasks are is not known yet, so ask again in a minute: {e}"
             ))
         })
     }

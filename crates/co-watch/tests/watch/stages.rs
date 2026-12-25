@@ -1,23 +1,22 @@
 //! `stages.read`: how far each open row is, on a store whose requests a GitHub in memory tells.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves as _;
 use co_core::{Build, Config, Decision, PrRow, PrSettled, PrState, StaffLimits};
 use co_fixtures::clock::Hands;
-use co_fixtures::github::{Asked, Batch, FakeGitHub, ci_at};
-use co_fixtures::tasks::{AT, HEAD, REPO, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
-use co_github::{Carry, KeptCarry, Known, RollupState, Settlement, Title};
+use co_fixtures::github::{Asked, FakeGitHub, ci_at};
+use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
+use co_github::{Carry, GitHub as _, KeptCarry, Known, RollupState, Settlement, Title};
 use co_messages::members::KeptStaff;
 use co_store::Stage;
 use co_store::steps::StepRow;
-use co_store::task::TaskFile;
-use co_watch::event::GitHubEvent;
-use co_watch::headchecks::HeadChecks;
-use co_watch::hook::Kind;
-use co_watch::prs::Hears as _;
+use co_store::task::{KeptFiles, TaskFile};
 use co_watch::stages::{Ask, StageReads, Stages};
+use co_watch::standings::{Looks, Standings};
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 use crate::moves::room;
@@ -89,27 +88,47 @@ impl Epic {
             .expect("a settle");
     }
 
-    /// The route, with `github` in GitHub's place.
-    fn reads(&self, github: FakeGitHub) -> StageReads<FakeGitHub> {
-        let (github, room) = (Arc::new(github), room(self._kept.path()));
+    /// The route before anything of `github`, in GitHub's place, was read.
+    fn unread(&self, github: FakeGitHub) -> StageReads<FakeGitHub> {
+        let room = room(self._kept.path());
+        let store = Arc::clone(self.folder.shared().reading());
         StageReads {
-            staff: Arc::new(KeptStaff::of(Arc::clone(self.folder.shared().reading()))),
-            store: Arc::clone(self.folder.shared().reading()),
-            checks: Arc::new(HeadChecks::of(Arc::clone(&github), Arc::clone(&room))),
+            staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
+            store,
+            standings: Arc::new(Standings::of(Arc::clone(&room))),
+            github: Arc::new(github),
+            config: Config::load(&Build::compiled()).expect("the build's tables"),
+            limits: Arc::new(StaffLimits::default()),
+            room,
+            built: Some(BUILT.to_owned()),
+            held: Mutex::default(),
+            clock: Arc::new(Hands::at(AT.parse().expect("a moment"))),
+        }
+    }
+
+    /// The route once the daemon's threads read `github`.
+    fn reads(&self, github: FakeGitHub) -> StageReads<FakeGitHub> {
+        let reads = self.unread(github);
+        self.look(&reads);
+        reads.learn().expect("the merges");
+        reads
+    }
+
+    /// A look of the daemon's at the GitHub of `reads`.
+    fn look(&self, reads: &StageReads<FakeGitHub>) {
+        let github = Arc::clone(&reads.github);
+        let looks = Looks {
+            store: Arc::clone(&reads.store),
+            merge: reads.config.approvals.merge.clone(),
+            github: github.clone(),
             carry: Arc::new(KeptCarry::new(
-                github,
+                github.clone(),
                 Known::new(self._kept.path()),
                 Carry::monotonic(),
             )),
-            config: Config::load(&Build::compiled()).expect("the build's tables"),
-            limits: Arc::new(StaffLimits::default()),
-            questions: room,
-            built: Some(BUILT.to_owned()),
-            held: Mutex::default(),
-            lacks: Mutex::default(),
-            reading: Mutex::default(),
-            clock: Arc::new(Hands::at(AT.parse().expect("a moment"))),
-        }
+            checks: Box::new(move |prs| github.checks(prs)),
+        };
+        reads.standings.look(&looks, &KeptFiles::default()).expect("a look");
     }
 }
 
@@ -184,41 +203,35 @@ fn a_merge_of_the_program_waits_for_its_version() {
             let stages = reads.serve(Ask::default()).expect("the store reads");
             assert_eq!(stage(&stages, "Oven"), Some(expected), "{stages:#?}");
         }
-        let github = reads.checks.github();
-        assert_eq!(github.count(&Asked::Contains(of.0, of.1, of.2)), 1);
+        reads.learn().expect("the merges");
+        assert_eq!(reads.github.count(&Asked::Contains(of.0, of.1, of.2)), 1);
     }
 }
 
-/// Where GitHub does not answer, or names no request at that link, a row with it is left out and the answer says why; the
-/// others stand. Breaks: call such a row's stage by what the store knows; leave it out without a word.
+/// Before the first look at GitHub the answer says so. A request that no look told of leaves its row out, and the answer
+/// says why; the others stand. Breaks: answer before a look; leave such a row out without a word.
 #[test]
 fn a_row_nobody_told_of_is_left_out() {
-    let mut silent = github();
-    silent.failing.insert(Batch::Checks);
-    for github in [silent, FakeGitHub::default()] {
-        let epic = Epic::open();
-        let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
-        assert_eq!(stage(&stages, "Oven"), None);
-        assert_eq!(stage(&stages, "Door"), Some(Stage::NotStarted));
-        assert!(stages.failed.is_some());
-    }
+    let epic = Epic::open();
+    let refused = epic.unread(github()).serve(Ask::default()).expect_err("no look yet");
+    assert!(refused.to_string().contains("still being read"), "{refused}");
+
+    let stages = epic.reads(FakeGitHub::default()).serve(Ask::default());
+    let stages = stages.expect("the store reads");
+    assert_eq!(stage(&stages, "Oven"), None);
+    assert_eq!(stage(&stages, "Door"), Some(Stage::NotStarted));
+    assert!(stages.failed.is_some());
 }
 
-/// What a request lacks is kept until something moves it: a verdict in its thread, or an event of its repository. Breaks:
-/// leave what was said out of `KeptLacks::stands`; hear no push; forget it at another repository's push.
+/// An ask reads nothing of GitHub: the stage follows a verdict once a look read it, and the counts of what GitHub was
+/// asked stand still over the asks. Break: learn the merges in the ask.
 #[test]
-fn what_a_request_lacks_stands_until_it_moves() {
+fn an_ask_reads_nothing_of_github() {
     let epic = Epic::open();
-    let reads = epic.reads(github());
-    let next = || {
-        let stages = reads.serve(Ask::default()).expect("the store reads");
-        let oven = stages.rows.values().find(|row| row.requests == [pull(URL)]);
-        oven.unwrap_or_else(|| panic!("{stages:#?}")).next.clone()
-    };
-    let kept = || reads.lacks.lock().expect("an unpoisoned lock").len();
-    assert!(next().contains("approves"), "{}", next());
-    assert_eq!(kept(), 1);
-
+    let program = format!("https://github.com/{PROGRAM_REPOSITORY}/pull/7");
+    epic.links(&program);
+    epic.merges(&program);
+    let reads = epic.unread(github());
     let changes = verdict_of("team-lead", Decision::Changes);
     epic.folder
         .append(
@@ -228,23 +241,24 @@ fn what_a_request_lacks_stands_until_it_moves() {
             Some("Mend it."),
         )
         .expect("a verdict");
-    assert_eq!(next(), "its member answers the changes asked for");
+    epic.look(&reads);
 
-    let push = |repo: &str| GitHubEvent {
-        delivery: None,
-        kind: Kind::Push,
-        repo: repo.parse().expect("a repo"),
-        number: None,
-        head: None,
-        outside: None,
-        going: false,
-        change: None,
-        branch: Some("main".to_owned()),
-        workflow: None,
-        base: None,
-    };
-    reads.hear(&push("ada/elsewhere"));
-    assert_eq!(kept(), 1);
-    reads.hear(&push(REPO));
-    assert_eq!(kept(), 0);
+    let asked = || (reads.github.reads(), reads.github.pulls());
+    let before = asked();
+    for _ in 0..2 {
+        let stages = reads.serve(Ask::default()).expect("the store reads");
+        assert!(stages.failed.is_some(), "nobody told of the merge: {stages:#?}");
+    }
+    assert_eq!(asked(), before);
+}
+
+/// An answer says how old it is from a minute on. Break: say it at once, or never.
+#[test]
+fn an_answer_says_how_old_it_is() {
+    let stages = Epic::open().reads(github()).serve(Ask::default());
+    let stages = stages.expect("the store reads");
+    let read: Timestamp = stages.at.clone().into();
+    assert_eq!(stages.old(read + Duration::from_secs(59)), None);
+    let old = stages.old(read + Duration::from_secs(180)).expect("its age");
+    assert_eq!(old, "as GitHub stood 3 min ago");
 }

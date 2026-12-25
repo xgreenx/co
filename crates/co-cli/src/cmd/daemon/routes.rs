@@ -758,18 +758,19 @@ impl<'d> Routes<'d> {
         let stages = StageReads {
             staff: staff.clone(),
             store: Arc::clone(store.reading()),
-            checks: checks.clone(),
-            carry: self.carry.clone(),
+            standings: self.standings.clone(),
+            github: self.github.clone(),
             config: self.daemon.config.clone(),
             limits: self.limits.clone(),
-            questions: self.room.clone(),
+            room: self.room.clone(),
             built: Provenance::here().commit().map(str::to_owned),
             held: Mutex::default(),
-            lacks: Mutex::default(),
-            reading: Mutex::default(),
             clock: self.clock.clone(),
         };
         let stages = Arc::new(stages);
+        let followed = Arc::clone(&stages).follow();
+        followed
+            .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
             .ok();
@@ -792,7 +793,6 @@ impl<'d> Routes<'d> {
         let mut hears: Vec<Arc<dyn Hears>> = vec![
             self.carry.clone(),
             prs.clone(),
-            stages.clone(),
             presses,
             self.followed.runs.clone(),
             self.followed.conflicts.clone(),

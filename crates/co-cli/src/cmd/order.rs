@@ -10,6 +10,7 @@ use co_messages::queue::QueueCheck;
 use co_review::order::{By, Sequence, Set};
 use co_store::order::{Base, End, Subtask};
 use co_store::store::Store;
+use jiff::Timestamp;
 
 use crate::cmd::msg::BodyFile;
 use crate::{Checked, Company};
@@ -102,7 +103,14 @@ impl OrderArgs {
                     Ok(stages) => stages
                         .failed
                         .as_ref()
-                        .map(|why| format!("how far some rows are is not known: {why}")),
+                        .map(|why| format!("how far some rows are is not known: {why}"))
+                        .into_iter()
+                        .chain(
+                            stages
+                                .old(Timestamp::now())
+                                .map(|old| format!("how far the rows are, {old}")),
+                        )
+                        .reduce(|one, other| format!("{one}; {other}")),
                 };
                 if let Some(why) = untold {
                     writeln!(io::stderr(), "co order: {why}").ok();
