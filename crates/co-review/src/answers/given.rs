@@ -10,6 +10,13 @@
 //! ```
 //!
 //! An entry with several places speaks of each. `mended` names the commit an answer led to.
+//!
+//! A reviewer's own answers to the questions of its role stand beside them, with the number of the finding one led to:
+//!
+//! ```json
+//! {"own": [{"question": "gap", "shown": "crates/x/src/net.rs:88", "finding": 1},
+//!          {"question": "blank", "cannot": "the change reads no guard"}]}
+//! ```
 
 use std::fmt;
 use std::str::FromStr;
@@ -87,6 +94,43 @@ pub enum GivenGrounds {
     },
     /// Why the question can't arise.
     Cannot(Line),
+}
+
+/// A reviewer's answer to a question of its role.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "OwnFields")]
+pub struct Own {
+    pub(crate) question: QuestionName,
+    pub(crate) grounds: GivenGrounds,
+    /// The number of the review's finding it led to.
+    pub(crate) finding: Option<usize>,
+}
+
+/// Its fields as JSON holds them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnFields {
+    question: QuestionName,
+    shown: Option<Line>,
+    cannot: Option<Line>,
+    finding: Option<usize>,
+}
+
+impl TryFrom<OwnFields> for Own {
+    type Error = String;
+
+    fn try_from(fields: OwnFields) -> Result<Own, String> {
+        let grounds = match (fields.shown, fields.cannot) {
+            (Some(shown), None) => shown.to_string().parse()?,
+            (None, Some(why)) => GivenGrounds::Cannot(why),
+            _ => return Err("an own answer holds one of shown and cannot".to_owned()),
+        };
+        Ok(Own {
+            question: fields.question,
+            grounds,
+            finding: fields.finding,
+        })
+    }
 }
 
 /// An entry's fields as JSON holds them.
