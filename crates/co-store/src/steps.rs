@@ -14,7 +14,7 @@ use crate::log::TaskRow;
 use crate::store::StoreError;
 use crate::task::{TaskFile, Tasks};
 
-/// How many characters a step has at most: one line of a list.
+/// How many characters a step has at most where it is written: one line of a list. A stored one reads at any length.
 const LONGEST: usize = 200;
 
 /// What one step does, in a line.
@@ -24,15 +24,12 @@ pub struct StepText(String);
 
 /// A text that is no step.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("a step is one line of 1 to {LONGEST} characters: {0:?}")]
+#[error("a step is one line of text: {0:?}")]
 pub struct NoStep(String);
 
 checked_text!(
     StepText,
-    |text| !text.is_empty()
-        && text.trim() == text
-        && !text.contains(char::is_control)
-        && text.chars().count() <= LONGEST,
+    |text| !text.is_empty() && text.trim() == text && !text.contains(char::is_control),
     NoStep,
     NoStep
 );
@@ -48,6 +45,9 @@ pub enum NoSteps {
     /// A line is no step.
     #[error(transparent)]
     Step(#[from] NoStep),
+    /// A line is too long.
+    #[error("a step has at most {LONGEST} characters: {0}")]
+    Long(StepText),
     /// Two lines say the same.
     #[error("two steps say the same: {0}")]
     Twice(StepText),
@@ -63,6 +63,9 @@ impl TryFrom<Vec<StepText>> for StepList {
     type Error = NoSteps;
 
     fn try_from(steps: Vec<StepText>) -> Result<StepList, NoSteps> {
+        if let Some(long) = steps.iter().find(|step| step.0.chars().count() > LONGEST) {
+            return Err(NoSteps::Long(long.clone()));
+        }
         let again = |(at, step): &(usize, &StepText)| steps[..*at].contains(step);
         match steps.iter().enumerate().find(again) {
             Some((_, step)) => Err(NoSteps::Twice(step.clone())),
