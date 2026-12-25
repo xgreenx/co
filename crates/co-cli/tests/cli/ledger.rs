@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use co_cli::cmd::ledger::decision::{
     Added, DecisionAdd, DecisionEnd, DecisionFix, DecisionList, DecisionShow, DecisionSort, DecisionWork, ReachFlags,
-    Recorded, Replaces,
+    Recorded, Replaces, Worked,
 };
 use co_cli::cmd::ledger::{NeedsArgs, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove};
 use co_cli::cmd::msg::BodyFile;
@@ -463,6 +463,52 @@ fn a_decision_on_a_feature_no_row_builds_says_so() -> Outcome {
     let worked = desk.by("manager", |pen| work.run(pen, || MAIN.parse()))?;
     let line = line.replace(&id.to_string(), &built.decision.id.to_string());
     assert_eq!(worked.to_string(), format!("{}: recorded\n{line}", built.decision.id));
+    Ok(())
+}
+
+/// Breaks: let any member say it, write the answer before the features are judged, or give the row no decision.
+#[test]
+fn a_tasks_lead_says_later_what_a_decision_builds() -> Outcome {
+    let desk = Desk::open();
+    let decided = DecisionAdd {
+        task: Some(desk.task.parse()?),
+        reach: reach("task", Some("all"), "task"),
+        ..decision("Show me the pictures")
+    };
+    let id = desk.recorded("manager", decided)?.decision.id;
+    let before = (desk.log("decisions")?, desk.folder.store().folders()?);
+    let work = |key: &str, task: &str, row: &str| -> Result<Result<Worked, Refusal>, Box<dyn Error>> {
+        let work = DecisionWork {
+            id,
+            feature: None,
+            features: desk.asks_for(task, row)?.features,
+        };
+        Ok(desk.by(key, |pen| work.run(pen, || MAIN.parse())))
+    };
+    let own = format!("{:?}", desk.task);
+    for (key, row, why) in [
+        ("developer", FILEVIEW, "belongs to its task's lead and to the manager"),
+        ("team-lead", "\"Fileview\"", "the plan has no open row `Fileview`"),
+    ] {
+        let refused = work(key, &own, row)?.expect_err(why).to_string();
+        assert!(refused.contains(why), "{refused}");
+        assert_eq!((desk.log("decisions")?, desk.folder.store().folders()?), before);
+    }
+
+    work("team-lead", &own, FILEVIEW)??;
+
+    let plan = desk.folder.store().text(&desk.task, TaskFile::Plan)?;
+    assert!(
+        plan.contains(&format!("| **Fileview: pictures open** ({id}). |")),
+        "{plan}"
+    );
+    let files = format!("{}/Files", desk.task).as_str().into();
+    assert_eq!(desk.wanted()?, Some(Wanted::Features(vec![files])));
+
+    let pictures = "{ title = \"Pictures\", repos = [\"acme/shop\"] }";
+    let (task, _) = work("manager", pictures, FILEVIEW)??.planned.expect("the new task");
+    let files = format!("{task}/Files").as_str().into();
+    assert_eq!(desk.wanted()?, Some(Wanted::Features(vec![files])));
     Ok(())
 }
 
