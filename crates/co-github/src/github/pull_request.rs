@@ -333,6 +333,11 @@ pub enum PinState {
     Unknown,
 }
 
+/// How the text of an approval by the company begins, ahead of the commit.
+const BY_COMPANY: &str = "Approved at ";
+/// How it ends.
+const COMPANY_SIGNS: &str = " by the company agent.";
+
 /// One GitHub review of a PR.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubReview {
@@ -358,6 +363,26 @@ impl GitHubReview {
     /// Whether the owner approved with it: his own word, neither an agent's under his login nor one he dismissed.
     pub fn owner_approves(&self) -> bool {
         self.author == OWNER_LOGIN && self.state == ReviewState::Approved && !self.from_agent()
+    }
+
+    /// Whether it is an approval from the owner's account at `head` that nobody dismissed, whoever gave it there.
+    pub fn owners_at(&self, head: &Sha) -> bool {
+        self.author == OWNER_LOGIN && self.state == ReviewState::Approved && self.commit.as_ref() == Some(head)
+    }
+
+    /// The text of an approval that the company gives at `head` from the owner's account.
+    pub(crate) fn text_by_company(head: &Sha) -> String {
+        format!("{BY_COMPANY}{head}{COMPANY_SIGNS}")
+    }
+
+    /// The commit that the company approved with it from the owner's account; none for any other review, and none once
+    /// it is dismissed. An approval that the owner pressed has no text.
+    pub(crate) fn by_company(&self) -> Option<Sha> {
+        if self.author != OWNER_LOGIN || self.state != ReviewState::Approved {
+            return None;
+        }
+        let named = self.body.strip_prefix(BY_COMPANY)?.strip_suffix(COMPANY_SIGNS)?;
+        named.parse().ok()
     }
 
     /// A review the App posted, or one an agent posted under the owner's login, signed in its first line.

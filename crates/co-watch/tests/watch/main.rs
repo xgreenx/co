@@ -22,6 +22,7 @@ mod judge;
 mod kernel;
 mod leadlast;
 mod leadless;
+mod leftapprovals;
 mod moves;
 mod next;
 mod notesources;
