@@ -12,9 +12,16 @@ const DEV: &str = "local_dev";
 const LEAD: &str = "local_lead";
 const PR: &str = "https://github.com/acme/shop/pull/12";
 
-/// What `member` left open.
-fn left(room: &Room, member: &str) -> LeftOpen {
-    room.read(|mailroom| mailroom.left_open(member))
+/// A room, asked for what a member left open.
+trait Asked {
+    /// What `member` left open in it.
+    fn left(&self, member: &str) -> LeftOpen;
+}
+
+impl Asked for Room {
+    fn left(&self, member: &str) -> LeftOpen {
+        self.read(|mailroom| mailroom.left_open(member))
+    }
 }
 
 /// Breaks: name an ask that was answered, or one that the member owes; or somebody else's hold.
@@ -22,7 +29,7 @@ fn left(room: &Room, member: &str) -> LeftOpen {
 fn a_member_hears_of_its_own_asks_and_holds() {
     let log = Log::started();
     let room = log.opened();
-    let before = left(&room, LEAD).asks;
+    let before = room.left(LEAD).asks;
     let Record::Sent(mut answer) = sent(6, DEV, LEAD) else {
         unreachable!("a message")
     };
@@ -38,12 +45,12 @@ fn a_member_hears_of_its_own_asks_and_holds() {
         reason: "see my message".to_owned(),
     };
     room.add(vec![Record::PrHeld(hold)]).expect("an append");
-    let open = left(&room, LEAD);
+    let open = room.left(LEAD);
     assert_eq!(open.asks, [before, vec![id(7)]].concat());
     let said = open.to_string();
     let tells = format!(" You keep {PR} from merging until your `co pr unhold {PR}`: see my message");
     assert!(said.contains(&id(7).to_string()) && said.ends_with(&tells), "{said}");
-    assert_eq!(left(&room, DEV).holds, []);
+    assert_eq!(room.left(DEV).holds, []);
 }
 
 /// Breaks: count a call that the member has not read; or any ask that links a request, from whomever.
@@ -60,9 +67,9 @@ fn a_call_that_was_read_is_a_review_under_way() {
         Record::Sent(call)
     };
     room.add(vec![call(5, LEAD), read(5, DEV)]).expect("an append");
-    assert!(!left(&room, DEV).reviews, "a member's own words");
+    assert!(!room.left(DEV).reviews, "a member's own words");
     room.add(vec![call(6, WATCHER)]).expect("an append");
-    assert!(!left(&room, DEV).reviews, "unread");
+    assert!(!room.left(DEV).reviews, "unread");
     room.add(vec![read(6, DEV)]).expect("an append");
-    assert!(left(&room, DEV).reviews);
+    assert!(room.left(DEV).reviews);
 }
