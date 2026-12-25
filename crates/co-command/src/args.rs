@@ -94,17 +94,12 @@ impl ApiArgs<'_> {
 
     /// The repository of the pull request the call merges, in lower case; None for every other call.
     pub(crate) fn merges_in(self) -> Option<String> {
-        if !self.puts() {
+        if self.method().as_deref() != Some("PUT") {
             return None;
         }
         MERGE_ROUTE
             .captures(&self.route()?)
             .map(|found| found[1].to_lowercase())
-    }
-
-    /// Whether the call sends PUT.
-    pub(crate) fn puts(self) -> bool {
-        self.method().as_deref() == Some("PUT")
     }
 
     /// Whether the call writes: gh sends POST when fields or input are given without a method, and a route sent

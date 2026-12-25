@@ -750,7 +750,7 @@ fn a_merge_by_hand_is_refused_where_co_alone_merges() {
     let folder = GhFolder::new(Some("acme/engine"));
     let acts = acts("[act]\nonly_co_merges = ['acme/site']\n", true);
     let engine = "https://github.com/acme/engine/pull/9";
-    let refused: [&[&str]; 9] = [
+    let refused: [&[&str]; 13] = [
         &["pr", "merge", "9", "-R", "acme/site", "--squash"],
         &["pr", "merge", "https://github.com/Acme/Site/pull/9"],
         &["pr", "merge", "https://github.com/acme/site/pull/9", "--auto"],
@@ -764,6 +764,17 @@ fn a_merge_by_hand_is_refused_where_co_alone_merges() {
         ],
         &["api", "-X", "PUT", "repos/{owner}/{repo}/pulls/9/merge"],
         &["api", "-X", "PUT", "repos/:owner/:repo/pulls/9/merge", "-f", "sha=x"],
+        &["api", "-X", "PUT", "repositories/7/pulls/9/merge"],
+        &["api", "repos/acme/site/merges", "-f", "base=main", "-f", "head=side"],
+        &[
+            "api",
+            "repos/{owner}/{repo}/merges",
+            "-f",
+            "base=main",
+            "-f",
+            "head=side",
+        ],
+        &["api", "repositories/7/merges", "--input", "body.json"],
     ];
     for args in refused {
         let why = folder.env_by(&acts, args, &[], &App::default()).expect_err("refused");
@@ -773,11 +784,21 @@ fn a_merge_by_hand_is_refused_where_co_alone_merges() {
         );
         assert!(why.to_string().contains("`co pr merge <link> --at <head>`"), "{why}");
     }
-    let go_on: [&[&str]; 6] = [
+    let site = GhFolder::new(Some("acme/site"));
+    for (folder, args, given) in [
+        (&site, &["pr", "merge"][..], &[][..]),
+        (&folder, &["pr", "merge", "9"], &[("GH_REPO", "acme/site")]),
+    ] {
+        let env = folder.env_by(&acts, args, given, &App::default());
+        assert!(matches!(env, Err(ShimError::OnlyCo(_))), "{args:?}: {env:?}");
+    }
+    let go_on: [&[&str]; 8] = [
         &["pr", "merge", engine, "--squash"],
         &["pr", "merge", "9"],
         &["api", "-X", "PUT", "repos/acme/engine/pulls/9/merge"],
         &["api", "repos/acme/site/pulls/9/merge"],
+        &["api", "repos/acme/engine/merges", "-f", "base=main", "-f", "head=side"],
+        &["api", "-X", "PUT", "repos/acme/site/pulls/9/update-branch"],
         &["pr", "comment", "9", "-R", "acme/site", "-b", "x"],
         &["pr", "view", "9", "-R", "acme/site"],
     ];
@@ -801,7 +822,12 @@ fn a_merge_by_graphql_is_refused_where_its_login_reaches_a_repository_of_co_alon
         ("acme/engine", false, false),
     ] {
         let (mut folder, acts) = (GhFolder::new(Some(folder)), acts(text, app));
-        for merge in ["mergePullRequest", "enablePullRequestAutoMerge", "enqueuePullRequest"] {
+        for merge in [
+            "mergePullRequest",
+            "enablePullRequestAutoMerge",
+            "enqueuePullRequest",
+            "mergeBranch",
+        ] {
             let query = sends(merge);
             fs::write(folder.dir.path().join("query"), &query).expect("a file");
             let field = format!("query={query}");

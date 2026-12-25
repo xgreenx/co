@@ -13,8 +13,13 @@ use super::gh::Doing;
 use super::{Expanded, GhCall, MOST_NESTED, Shim, ShimEnv, ShimError};
 use crate::ghapp::{Age, Mint};
 
-/// What GraphQL calls the merge of a pull request, now or once it can.
-const MERGES: [&str; 3] = ["mergePullRequest", "enablePullRequestAutoMerge", "enqueuePullRequest"];
+/// What GraphQL calls the merge of a pull request, now or once it can, and of a branch without one.
+const MERGES: [&str; 4] = [
+    "mergePullRequest",
+    "enablePullRequestAutoMerge",
+    "enqueuePullRequest",
+    "mergeBranch",
+];
 
 /// Whose login a gh call runs on.
 enum Login {
@@ -131,7 +136,7 @@ impl Shim<'_> {
             return Ok(());
         }
         let acts = self.acts.as_ref().map_err(|why| ShimError::Acts(why.to_string()))?;
-        // One that gh fills in may be any of them.
+        // One that gh fills in, or that is a number, may be any of them.
         let untold = route.is_some_and(|route| route.parse::<Repo>().is_err());
         let named = call.may_name();
         let mut only = acts.only_co_merges().iter();

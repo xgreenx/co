@@ -67,8 +67,9 @@ static REPO_ROUTE: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"repos/([\w.
 /// The host and API prefix of a full `gh api` URL.
 static API_PREFIX: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"^https?://[^/]+/(?:api/v3/)?").plain(false));
 
-/// The route that merges a pull request, whatever names its repository.
-static MERGE_ROUTE: LazyLock<Regex> = pattern!(r"^repos/([^/]+/[^/]+)/pulls/[^/]+/merge/?(?:\?.*)?$");
+/// The routes that merge a pull request, or a branch without one, whatever names the repository.
+static MERGE_ROUTE: LazyLock<Regex> =
+    pattern!(r"^(?:repos/([^/]+/[^/]+)|repositories/[^/]+)/(?:pulls/[^/]+/merge|merges)/?(?:\?.*)?$");
 
 /// The flags of `gh pr merge` that take no value; `-d`, `-m`, `-r` and `-s` are the short ones.
 const MERGE_BARE: [&str; 7] = [
@@ -438,11 +439,12 @@ impl<'a> GhCall<'a> {
         Some(API_PREFIX.replace(&route, "").trim_matches('/').to_owned())
     }
 
-    /// The repository in the route of a `gh api` call that merges, as it is written there: gh fills in `{owner}/{repo}`.
+    /// The repository in the route of a `gh api` call that merges, as it is written there: gh fills in `{owner}/{repo}`,
+    /// and a route that gives the repository's number names none.
     pub(crate) fn merge_route(self) -> Option<String> {
-        let route = self.api_route().filter(|_| ApiArgs(self.after_command()).puts())?;
+        let route = self.api_route().filter(|_| ApiArgs(self.after_command()).writes())?;
         let found = MERGE_ROUTE.captures(&route)?;
-        Some(found[1].to_owned())
+        Some(found.get(1).map_or("", |name| name.as_str()).to_owned())
     }
 
     /// Whether the call is a `gh api graphql`, which names no repository.
