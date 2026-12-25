@@ -304,7 +304,8 @@ impl Ran {
         Some((name, value.as_str(), end))
     }
 
-    /// `line` once for each value of a name that it sets to more than one, with that value in the name's place. What seems to set a name may be quoted text or a word of a list, so the shell may read an earlier value.
+    /// `line` once for each value of a name that it sets to more than one, with that value in the name's place. What
+    /// seems to set a name may be quoted text or a word of a list, so the shell may read an earlier value.
     pub fn with_each_value(line: &str) -> Vec<String> {
         let mut values: HashMap<&str, Vec<String>> = HashMap::new();
         let mut from = 0;
