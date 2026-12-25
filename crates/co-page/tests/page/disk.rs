@@ -130,8 +130,7 @@ impl Page {
         fs::create_dir_all(company.join("build")).expect("a build folder");
         fs::write(company.join("build/disk.toml"), main).expect("the settings");
         company.init("main");
-        company.run(&["add", "build/disk.toml"]);
-        company.run(&["commit", "--quiet", "-m", "the settings"]);
+        company.commit_paths(&["build/disk.toml"], "the settings");
         company.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
         fs::write(company.join("build/disk.toml"), tree).expect("the settings");
 

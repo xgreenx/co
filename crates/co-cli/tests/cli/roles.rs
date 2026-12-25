@@ -61,14 +61,13 @@ impl World {
                 write(&remote.join(path), text)?;
             }
             remote.init("main");
-            remote.run(&["add", "."]);
-            remote.run(&["commit", "-qm", "cards"]);
+            remote.commit_paths(&["."], "cards");
             Ok(())
         });
         let dir = TempDir::new()?;
         let remote = dir.path().join("personality");
         PERSONALITY.copy(&remote)?;
-        let personality = remote.run(&["rev-parse", "HEAD"]);
+        let personality = remote.head();
         let root = dir.path().join("company");
         write(&root.join("docs/org.md"), ORG)?;
         let roles = format!("{ROLES}\n{REVIEWER}").replace(FIXTURE_PIN, &personality);
@@ -96,10 +95,9 @@ impl World {
             catalog: &catalog,
         }
         .write(&personality)?;
-        root.run(&["add", "build", "docs", ".claude"]);
-        root.run(&["commit", "-qm", "cards"]);
+        root.commit_paths(&["build", "docs", ".claude"], "cards");
         root.run(&["fetch", "-q", "origin"]);
-        let pin = root.run(&["rev-parse", "HEAD"]);
+        let pin = root.head();
         let log = dir.path().join("git.log");
         for tool in LOGGED {
             let Some(real) = Env::current().real().which_real(tool, dir.path()) else {
@@ -195,10 +193,9 @@ impl World {
     /// A new commit on main, fetched as origin's: a newer pin.
     fn commit_again(&self) -> Outcome<String> {
         write(&self.root.join("docs/next.md"), "# Next\n")?;
-        self.root.run(&["add", "docs"]);
-        self.root.run(&["commit", "-qm", "next"]);
+        self.root.commit_paths(&["docs"], "next");
         self.root.run(&["fetch", "-q", "origin"]);
-        Ok(self.root.run(&["rev-parse", "HEAD"]))
+        Ok(self.root.head())
     }
 
     /// The folder holding the prompts of `pin`.
@@ -334,7 +331,7 @@ fn a_pin_without_role_prompts_is_named_and_never_as_served() -> Outcome {
     world.root.run(&["rm", "-rq", "--cached", ".claude/agents"]);
     world.root.run(&["commit", "-qm", "no prompts"]);
     world.root.run(&["fetch", "-q", "origin"]);
-    let bare = world.root.run(&["rev-parse", "HEAD"]);
+    let bare = world.root.head();
     let synced = world.sync_as(&bare, &world.task)?;
     assert_eq!(synced.code, Some(1), "{synced}");
     let lacks = format!(".claude/agents is missing at {}: `co roles gen` writes it", &bare[..7]);
@@ -508,8 +505,7 @@ fn a_file_of_main_is_read_from_its_newest_commit() -> Outcome {
     let absent = head.file(&head.newest()?, path).map_err(|refused| refused.to_string());
     assert!(absent.as_ref().is_err_and(|why| why.contains(path)), "{absent:?}");
     write(&root.join(path), "one\n")?;
-    root.run(&["add", path]);
-    root.run(&["commit", "-qm", "approvals"]);
+    root.commit_paths(&[path], "approvals");
     root.run(&["switch", "-qc", "topic"]);
     write(&root.join(path), "two\n")?;
     root.run(&["commit", "-qam", "another"]);
@@ -538,8 +534,7 @@ fn a_merge_is_decided_by_the_gate_main_holds() -> Outcome {
     };
     write(&root.join(path), &method("merge"))?;
     write(&root.join(paths), &routing.replace(row, gate))?;
-    root.run(&["add", path, paths]);
-    root.run(&["commit", "-qm", "the tables"]);
+    root.commit_paths(&[path, paths], "the tables");
     write(&root.join(path), &method("rebase"))?;
     write(&root.join(paths), &routing)?;
     let gated = MainHead::of(&env, root).gated(&loaded)?;

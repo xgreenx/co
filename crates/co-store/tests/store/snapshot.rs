@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use co_core::{Build, Command, CommandRunner, Config, Done, Routing, RunError, System, Whole as _};
 use co_fixtures::Suite;
+use co_fixtures::github::Repo as _;
 use co_fixtures::store::{Clones, git};
 use co_store::roster::Session;
 use co_store::store::{Store, StoreError, Writer, Writers};
@@ -128,8 +129,9 @@ fn a_link_or_a_folder_without_a_log_on_the_branch_is_no_task() -> Outcome {
     )?;
     fs::create_dir(branch.root.join("T-0098"))?;
     fs::write(branch.root.join("T-0098/notes.md"), "a note\n")?;
-    git(&branch.root, &["add", "T-0099/events.jsonl", "T-0098/notes.md"]);
-    git(&branch.root, &["commit", "-q", "-m", "a link"]);
+    branch
+        .root
+        .commit_paths(&["T-0099/events.jsonl", "T-0098/notes.md"], "a link");
     let snapshot = branch.store.snapshot()?;
     assert_eq!(snapshot.folders()?.into_iter().collect::<Vec<_>>(), [first]);
     assert!(!snapshot.listed("T-0099/events.jsonl")?);

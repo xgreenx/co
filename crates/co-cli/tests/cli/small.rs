@@ -109,10 +109,9 @@ impl Small {
     /// `paths` committed on `main`, as `origin` has it then: the commit.
     fn push(&self, paths: &[&str], subject: &str) -> String {
         let root = self.root();
-        root.run(&[&["add"], paths].concat());
-        root.run(&["commit", "-q", "-m", subject]);
+        root.commit_paths(paths, subject);
         root.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-        root.run(&["rev-parse", "HEAD"])
+        root.head()
     }
 
     /// Has its program read folders of acts, as `co update` does: nothing goes to a folder without a table, and a doer
