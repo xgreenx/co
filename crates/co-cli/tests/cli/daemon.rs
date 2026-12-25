@@ -1946,6 +1946,7 @@ impl Lab {
             row: "Cart".to_owned(),
             results: Vec::new(),
             dropped: None,
+            seen: None,
         };
         store.append(&task, |_| Ok::<_, LoadError>(finished.into()), ends, None)?;
         Ok(task)
