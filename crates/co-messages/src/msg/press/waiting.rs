@@ -119,7 +119,8 @@ impl Pressing {
             }
             return;
         }
-        if let Some(done) = is_done() {
+        // An approval that is there already is no end: the merge comes after it.
+        if let Some(done) = is_done().filter(|_| !press.goes_on()) {
             return self.tell(n, done);
         }
         let next = match self.looks.mended(&waiting.step.act) {

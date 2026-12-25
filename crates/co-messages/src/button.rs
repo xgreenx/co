@@ -442,16 +442,6 @@ pub enum Stand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         failed: Option<LastFailure>,
     },
-    /// What it merges conflicts with its base: it can be pressed once the conflict is mended.
-    Conflict {
-        /// The member who mends it, by name.
-        by: String,
-        /// What else is known to keep it from being pressed, one reason each.
-        why: Vec<String>,
-        /// How its last press failed; none where none did.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        failed: Option<LastFailure>,
-    },
     /// It was pressed in a list and waits for its turn there.
     Listed {
         /// The list's number.
@@ -495,6 +485,24 @@ pub enum Stand {
 }
 
 impl Stand {
+    /// It with `line` read before all else that is good to know, or that keeps it from being pressed.
+    pub(crate) fn told(mut self, line: String) -> Stand {
+        match &mut self {
+            Stand::Ready(Ready { shown, .. })
+            | Stand::Failed {
+                next: Some(Ready { shown, .. }),
+                ..
+            } => shown.notes.insert(0, line),
+            Stand::Stopped { why } | Stand::Held { why, .. } => why.insert(0, line),
+            Stand::Listed { .. }
+            | Stand::Pressed { .. }
+            | Stand::Done { .. }
+            | Stand::Failed { next: None, .. }
+            | Stand::Unanswered { .. } => {}
+        }
+        self
+    }
+
     /// Each text of it, the links among them.
     pub fn texts(&self) -> Vec<&str> {
         match self {
@@ -504,10 +512,6 @@ impl Stand {
                 let holds = by.iter().flat_map(|hold| [&hold.by, &hold.reason]);
                 let failed = failed.iter().flat_map(LastFailure::texts);
                 holds.chain(why).map(String::as_str).chain(failed).collect()
-            }
-            Stand::Conflict { by, why, failed } => {
-                let failed = failed.iter().flat_map(LastFailure::texts);
-                iter::once(by).chain(why).map(String::as_str).chain(failed).collect()
             }
             Stand::Listed { .. } => Vec::new(),
             Stand::Pressed { link, waits, .. } => link.iter().chain(waits).map(String::as_str).collect(),
