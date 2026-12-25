@@ -45,6 +45,13 @@ pub(crate) enum PartStop {
         /// The task.
         task: String,
     },
+    /// The owner's stop holds a row it is for, or no row is named for it.
+    Stopped {
+        /// The request.
+        part: PullRequestRef,
+        /// The stop, in words.
+        hold: String,
+    },
 }
 
 impl PartStop {
@@ -52,6 +59,7 @@ impl PartStop {
     fn of_joint(&self, pr: &PullRequestRef) -> Stop {
         match self {
             PartStop::Held(_) => Stop::new(StopKind::Held, format!("{pr} joins a held request: {self}")),
+            PartStop::Stopped { .. } => Stop::new(StopKind::Held, format!("{pr} joins a stopped request: {self}.")),
             PartStop::AsksOwner { part, .. } => Stop::new(
                 StopKind::Owners(part.clone()),
                 format!("{pr} joins a request of {OWNER}'s: {self}."),
@@ -67,6 +75,7 @@ impl fmt::Display for PartStop {
             PartStop::AsksOwner { part, task } => {
                 write!(f, "{OWNER} merges {part}: {}", Critical::Task(task.clone()))
             }
+            PartStop::Stopped { part, hold } => write!(f, "{part} is not merged, all work is {hold}"),
         }
     }
 }
@@ -652,7 +661,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         for stop in holds.chain(self.stopped_parts(github, request)?) {
             let why = format!("Held while the merges ran: {stop}");
             match &stop {
-                PartStop::Held(_) => return Err(Refusal::new(why).into()),
+                PartStop::Held(_) | PartStop::Stopped { .. } => return Err(Refusal::new(why).into()),
                 PartStop::AsksOwner { part, .. } => {
                     yes = Some(self.yes_over(request, part, &format!("{why}."))?);
                 }
@@ -691,11 +700,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let linked: BTreeSet<PullRequestRef> = PullRequestRef::linked(&text)
             .filter(|part| part.repo == pr.repo && part != pr)
             .collect();
-        let tasks = self.store.as_ref().tasks()?.tasks;
+        let listing = self.store.as_ref().tasks()?;
+        let staff = self.staff()?;
         let mut parts = Vec::new();
         for part in linked {
             let mut stops: Vec<PartStop> = self.holds.on(&part)?.into_iter().map(PartStop::Held).collect();
-            let asking = tasks.iter().find(|task| task.asks_owner(&part));
+            let hold = match listing.task_of(&(&part).into()) {
+                Some(task) => staff.hold_of_merge(task, &part),
+                None => staff.hold.as_ref(),
+            };
+            stops.extend(hold.map(|hold| PartStop::Stopped {
+                part: part.clone(),
+                hold: hold.to_string(),
+            }));
+            let asking = listing.tasks.iter().find(|task| task.asks_owner(&part));
             stops.extend(asking.map(|task| PartStop::AsksOwner {
                 part: part.clone(),
                 task: task.id.clone(),

@@ -163,7 +163,8 @@ impl Company<'_> {
     /// Records which row of `task_id`'s plan `pr`, linked by this session's member, is for: `named`, with those
     /// beside it that are recorded already and in place of any other; or else the ones recorded before, or the member's
     /// only open row there. A standing member takes the row with it where nobody has begun it. What is recorded already is
-    /// written no second time. Refused where the member's link does not stand.
+    /// written no second time. Refused where the member's link does not stand, and where the owner's stop holds a row that
+    /// the request would be for no more.
     pub fn row_of(
         &mut self,
         task_id: &TaskId,
@@ -197,6 +198,8 @@ impl Company<'_> {
                     }
                 }
             };
+            let dropped = held.iter().filter(|one| **one != row.id() && !beside.contains(one));
+            roster.keeps_rows(&task, pr, dropped)?;
             let begins = match row.cell() {
                 Some(OwnerCell::Free(_) | OwnerCell::Wish(_)) => true,
                 Some(OwnerCell::Only(names)) => names.len() == 1,

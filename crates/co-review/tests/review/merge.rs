@@ -1764,6 +1764,56 @@ fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
     Ok(())
 }
 
+/// The request's own row goes on, and a part's does not. Breaks: ask the stop about the request alone; or take a part that
+/// no task links for one that goes on.
+#[test]
+fn a_joint_request_stands_still_while_the_stop_holds_a_row_of_a_part() -> Outcome {
+    let part = pr!(10);
+    for (row, merges) in [(Some("Page"), true), (Some("Docs"), false), (None, false)] {
+        let desk = Desk::open()?.approved(URL)?;
+        let named = |url: &str, row: &str| -> Outcome<PrRow> {
+            Ok(PrRow {
+                url: url.parse()?,
+                row: row.to_owned(),
+                beside: Vec::new(),
+            })
+        };
+        desk.write_as("developer", named(URL, "Fee")?)?;
+        if let Some(row) = row {
+            let link = PrLinked {
+                url: part.parse()?,
+                author: String::new(),
+            };
+            desk.write_as("developer", link)?;
+            desk.write_as("developer", named(part, row)?)?;
+        }
+        desk.staff(Change::Held {
+            at: BETWEEN.parse()?,
+            entry: "p1".to_owned(),
+            words: "stop all but two".to_owned(),
+            except: ["Fee", "Page"].map(|row| format!("{}/{row}", desk.id())).into(),
+        })?;
+        let request = MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint: true,
+            unnamed: None,
+            read: None,
+            decision: None,
+            reverts: None,
+        };
+        let github = joining(&[part])?;
+        let mut co = desk.co("team-lead");
+        let mut attempts = co.merge(github.merging(), slice::from_ref(&request), |_, _| ());
+        let merged = attempts.next().ok_or("the attempt")?.merged;
+        let refused = merged.err().map(|why| why.to_string());
+        assert_eq!(refused.is_none(), merges, "{row:?}: {refused:?}");
+        let says = format!("{URL} joins a stopped request: {part} is not merged, all work is held by");
+        assert!(refused.is_none_or(|why| why.starts_with(&says)), "{row:?}");
+    }
+    Ok(())
+}
+
 /// Break: ask for the parts' holds only as the requests are read, and one set while the first of several merges is
 /// missed.
 #[test]
