@@ -310,7 +310,7 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         ("bash -c \"cargo test\"", "cargo test"),
         ("CI=1 cargo test | tail -5", "cargo test"),
     ] {
-        let decision = desk.answer(line)?.ok_or("a refusal")?;
+        let decision = desk.answer(line)?.ok_or_else(|| format!("{line}: a refusal"))?;
         assert_eq!(decision.permission_decision.as_deref(), Some("deny"), "{line}");
         let why = decision.permission_decision_reason.ok_or("a reason")?;
         assert!(
