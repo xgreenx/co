@@ -67,7 +67,16 @@ impl<S: Send + Sync> Serves for Unread<S> {
         let words = self.talk.words.all()?;
         let upto = self.seen.upto()?;
         let mut tasks = Vec::new();
-        for (task, Logged { title, merges, notes }) in open {
+        for (
+            task,
+            Logged {
+                title,
+                merges,
+                notes,
+                finished,
+            },
+        ) in open
+        {
             let repos = places.of_task(task.as_str()).unwrap_or_default();
             if reader.may_show(MailRoute::NAME, &task, Some(&title), repos).is_err() {
                 continue;
@@ -78,12 +87,15 @@ impl<S: Send + Sync> Serves for Unread<S> {
                 places: &places,
                 repos,
                 task: Some(&task),
+                // Each day of finished pieces counts, named or not.
+                plan: None,
             };
             let of_task = self.talk.of_task(Some(&task), &words);
             let mut all: BTreeMap<_, _> = of_task.into_iter().map(Piece::said).collect();
             self.talk.add_answers(&mut all)?;
             all.extend(self.talk.questions(&task));
             all.extend(notes);
+            all.extend(finished);
             all.extend(Piece::by_day(reader.shown_merges(merges, repos)));
             let read = upto.of(&task);
             let counts = |(place, piece): &(&Place, &Piece<'_>)| *place > read && judge.mail(piece).is_some();

@@ -3,7 +3,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 
-use co_core::{At, PullRequestRef, TaskId, Told, WordId};
+use co_core::{At, Body, PullRequestRef, TaskId, Told, WordId};
 use co_ledger::decisions::{Decision, Said as Moment, Saying};
 use co_messages::messages::record::{Awaited, Sent};
 use co_messages::word::Said;
@@ -40,6 +40,8 @@ pub(crate) enum Piece<'p> {
     Question(Box<Awaited>),
     /// The pull requests of the task that merged on one day, those the page may name.
     Merged(Vec<PullRequestRef>),
+    /// The rows of the task's plan that were done on one day, by their ids.
+    Finished(Vec<String>),
 }
 
 impl<'p> Piece<'p> {
@@ -52,7 +54,8 @@ impl<'p> Piece<'p> {
             | Piece::Answer { .. }
             | Piece::Note { .. }
             | Piece::Question(_)
-            | Piece::Merged(_) => None,
+            | Piece::Merged(_)
+            | Piece::Finished(_) => None,
         }
     }
 
@@ -61,7 +64,9 @@ impl<'p> Piece<'p> {
             Piece::Word { recorded, .. } | Piece::Saying { recorded, .. } | Piece::Decided { recorded, .. } => {
                 Some(recorded)
             }
-            Piece::Answer { .. } | Piece::Note { .. } | Piece::Question(_) | Piece::Merged(_) => None,
+            Piece::Answer { .. } | Piece::Note { .. } | Piece::Question(_) | Piece::Merged(_) | Piece::Finished(_) => {
+                None
+            }
         }
     }
 
@@ -71,15 +76,22 @@ impl<'p> Piece<'p> {
             let place = Place::logged(at, Number::PullRequest(pr.clone()));
             (place, pr)
         });
-        let mut days: Vec<(Place, Vec<PullRequestRef>)> = Vec::new();
-        for (place, pr) in placed.collect::<BTreeMap<_, _>>() {
+        let days = Piece::days(placed.collect::<BTreeMap<_, _>>());
+        days.into_iter()
+            .map(|(first, prs)| (first, Piece::Merged(prs)))
+            .collect()
+    }
+
+    /// `placed` by the day, in their order, each day at its first.
+    fn days<T>(placed: impl IntoIterator<Item = (Place, T)>) -> Vec<(Place, Vec<T>)> {
+        let mut days: Vec<(Place, Vec<T>)> = Vec::new();
+        for (place, one) in placed {
             match days.last_mut() {
-                Some((first, prs)) if first.day() == place.day() => prs.push(pr),
-                _ => days.push((place, vec![pr])),
+                Some((first, all)) if first.day() == place.day() => all.push(one),
+                _ => days.push((place, vec![one])),
             }
         }
-        let days = days.into_iter().map(|(first, prs)| (first, Piece::Merged(prs)));
-        days.collect()
+        days
     }
 
     /// The word `said`, without the decisions that rest on it.
@@ -97,6 +109,8 @@ pub(crate) struct Logged<'p> {
     pub(crate) merges: Vec<(PullRequestRef, At)>,
     /// The members' notes to the owner.
     pub(crate) notes: Vec<(Place, Piece<'p>)>,
+    /// The rows done on each day, at the first of them; a row given up is none.
+    pub(crate) finished: Vec<(Place, Piece<'p>)>,
 }
 
 impl Logged<'_> {
@@ -104,14 +118,28 @@ impl Logged<'_> {
         let notes = task.notes().map(|note| {
             let (by, told) = (note.by.to_owned(), note.told.clone());
             (
-                Place::logged(note.at, Number::Note(note.line)),
+                Place::logged(note.at, Number::Event(note.line)),
                 Piece::Note { by, told },
             )
         });
+        let done = task
+            .events
+            .iter()
+            .enumerate()
+            .filter_map(|(line, event)| match &event.body {
+                Body::Finished(end) if end.dropped.is_none() => {
+                    Some((Place::logged(event.at, Number::Event(line)), end.row.clone()))
+                }
+                _ => None,
+            });
+        let finished = Piece::days(done)
+            .into_iter()
+            .map(|(first, rows)| (first, Piece::Finished(rows)));
         Logged {
             title: task.title.clone(),
             merges: task.merges(),
             notes: notes.collect(),
+            finished: finished.collect(),
         }
     }
 }
