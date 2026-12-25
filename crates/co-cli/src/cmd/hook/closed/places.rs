@@ -354,14 +354,22 @@ impl Closed {
         let Some(files) = fs::read_dir(folder).if_there()? else {
             return Ok(None);
         };
-        let mut names = Vec::new();
+        let (mut names, mut whole) = (Vec::new(), true);
         for file in files {
             let Ok(file) = file else {
-                return Ok(Some((names, false)));
+                whole = false;
+                break;
             };
-            let is_folder = file.file_type().is_ok_and(|kind| kind.is_dir());
-            names.push((file.file_name(), is_folder));
+            match file.file_type().if_there() {
+                Ok(Some(kind)) => names.push((file.file_name(), kind.is_dir())),
+                // It went meanwhile.
+                Ok(None) => {}
+                Err(_) => {
+                    whole = false;
+                    names.push((file.file_name(), false));
+                }
+            }
         }
-        Ok(Some((names, true)))
+        Ok(Some((names, whole)))
     }
 }

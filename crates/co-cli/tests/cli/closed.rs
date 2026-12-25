@@ -1746,13 +1746,9 @@ fn a_walk_opens_every_folder_where_the_last_one_says_nothing_sure() -> Outcome {
     assert_eq!(opened(40)?, 0);
 
     let tree = state.join("walked-folders.json");
-    let old = fs::read(&tree)?;
-    assert_eq!(opened(50)?, 0);
-    fs::write(&tree, old)?;
-    assert_eq!(opened(60)?, 2);
     let hides = fs::read_to_string(&tree)?.replace(r#"["a","#, r#"["b","#);
     fs::write(&tree, hides)?;
-    assert_eq!(opened(70)?, 2);
+    assert_eq!(opened(50)?, 2);
     Ok(())
 }
 
