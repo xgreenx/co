@@ -19,11 +19,11 @@ static HELD: LazyLock<Regex> = pattern!(r"(?i)^held \(.+\)$");
 /// The states `co` works out from a linked request.
 static REVIEW: LazyLock<Regex> = pattern!(r"(?i)^(?:in )?review\b");
 /// The state of a row that waits, which its `after` cell says.
-pub(crate) static WAITING: LazyLock<Regex> = pattern!(r"(?i)^waiting\b");
+static WAITING: LazyLock<Regex> = pattern!(r"(?i)^waiting\b");
 /// The state of a row anybody it names may begin.
-pub(crate) const OPEN: &str = "open";
+const OPEN: &str = "open";
 /// The cell of an `after` column that names nothing.
-pub(crate) const NOTHING: &str = "any";
+const NOTHING: &str = "any";
 
 /// A row of a hand write that says what only `co` may, and the line that mends all of it where one can be told.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,23 +142,8 @@ fn take(row: &Row) -> Option<(&str, &str)> {
     }
 }
 
-/// What `state`, written by hand on a row that has not ended, reads as: none where `co` reads it as written (`open`,
-/// `held (<why>)`); `open` where `co` works it out (waiting, in review, nothing); else `held (<it>)`.
-pub(crate) fn retyped(state: &str) -> Option<String> {
-    let state = state.trim();
-    if state.eq_ignore_ascii_case(OPEN) || HELD.is_match(state) {
-        return None;
-    }
-    Some(
-        match WAITING.is_match(state) || REVIEW.is_match(state) || state.is_empty() {
-            true => OPEN.to_owned(),
-            false => format!("held ({state})"),
-        },
-    )
-}
-
 /// Whether `table` has the column that holds what its rows wait for.
-pub(crate) fn waits(table: Option<&Table>) -> bool {
+pub(super) fn waits(table: Option<&Table>) -> bool {
     has(table, NEEDS)
 }
 
@@ -242,11 +227,17 @@ impl Plan {
                 // A table without `after` has no place for a wait, so its states stay as its lead writes them.
                 if let Some(state) = row.state.as_deref().map(str::trim)
                     && waits(table)
+                    && !state.eq_ignore_ascii_case(OPEN)
+                    && !HELD.is_match(state)
                     && old.and_then(|old| old.state.as_deref()).map(str::trim) != Some(state)
-                    && let Some(should) = retyped(state)
                 {
+                    let held = format!("held ({state})");
+                    let should = match WAITING.is_match(state) || REVIEW.is_match(state) || state.is_empty() {
+                        true => OPEN,
+                        false => held.as_str(),
+                    };
                     why.push(Untyped::State(state.to_owned()));
-                    line = mend(line, "state", &should);
+                    line = mend(line, "state", should);
                 }
                 // A row from before the column was there stays without its points until its lead gives them.
                 let had = old
@@ -347,7 +338,7 @@ impl Plan {
     }
 
     /// The table that holds `row`, one of its rows.
-    fn table_of(&self, row: &Row) -> Option<&Table> {
+    pub(super) fn table_of(&self, row: &Row) -> Option<&Table> {
         self.tables
             .iter()
             .find(|table| table.body.iter().any(|(_, at)| at.trim() == row.line))
