@@ -1,6 +1,6 @@
-//! What a hand write of a plan may not say of a row, since `co` alone knows it: a state other than `open` or
-//! `held (<why>)`, a take, a wait for what nothing names, a circle of waits, an owner cell nobody can be offered, and a
-//! second open row of the same first word.
+//! What a hand write of a plan may not say of a row, since `co` alone knows it: a state other than `open`, `dropped` or
+//! `held (<why>)`, that a row is done, a take, a wait for what nothing names, a circle of waits, an owner cell nobody can
+//! be offered, and a second open row of the same first word.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,6 +40,8 @@ pub struct Typed {
 pub enum Untyped {
     /// A state that is neither `open` nor `held (<why>)`, nor the one it had.
     State(String),
+    /// That it is done, which `co finish` alone writes.
+    Done { task: String, row: String },
     /// A take added, changed or taken away.
     Took,
     /// A name in its `after` cell that is no row of any plan, nor a request, release, day or question.
@@ -86,6 +88,11 @@ impl fmt::Display for Untyped {
                 f,
                 "the state `{state}` is none of `open`, `held (<why>)` or the one `co` wrote; a row a person holds \
                  back is `held (<why>)`."
+            ),
+            Untyped::Done { task, row } => write!(
+                f,
+                "`done` is `co finish {task} {row}`'s to write, with what the row leaves: it tells whoever waited for \
+                 it. `--result` names what is no merged request."
             ),
             Untyped::Took => f.write_str(
                 "`(took …)` is written by `co take` alone, and ended by `co leave` or `co unassign`: keep the cell as \
@@ -178,6 +185,20 @@ impl Plan {
             let open = RowState::ended(row).is_none();
             if open && old.is_some_and(|old| waits(before.table_of(old))) && !waits(table) {
                 unwaited.insert(table.and_then(|table| table.under.as_deref()).unwrap_or_default());
+            }
+            let done = |rows: &[Row]| {
+                rows.iter()
+                    .filter(|one| one.id() == row.id() && RowState::ended(one) == Some(RowState::Done))
+                    .count()
+            };
+            if RowState::ended(row) == Some(RowState::Done) && done(&rows) > done(&was) {
+                why.push(Untyped::Done {
+                    task: task.to_owned(),
+                    row: row.id().to_owned(),
+                });
+                let state = old.filter(|old| RowState::ended(old).is_none());
+                let state = state.and_then(|old| old.state.as_deref()).unwrap_or(OPEN);
+                line = mend(line, "state", state);
             }
             // An ended row's take is over: its word may open a new row, free again. Where the ended row still stands,
             // this is a new row, and the take it copies is nobody's.
