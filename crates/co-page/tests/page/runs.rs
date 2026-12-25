@@ -74,6 +74,7 @@ fn run(id: u64, task: &str, state: State, started: Option<At>, ended: Option<At>
     let what = What {
         owner: "dev-1".into(),
         task: Some(task.parse().expect("a task")),
+        row: None,
         repo: Some("acme/shop".parse().expect("a repository")),
         clone: "/work/shop".into(),
         folder: "".into(),
