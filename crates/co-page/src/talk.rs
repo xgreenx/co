@@ -265,7 +265,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
         if let Some(task) = &task {
             all.extend(self.questions(task));
         }
-        all.extend(Piece::by_day(merges.unwrap_or_default()));
+        all.extend(Piece::by_day(reader.named(merges.unwrap_or_default(), repos)));
 
         let list = self.at_work.serve(()).map_err(Refusal::of)?;
         let judge = Judge {
@@ -458,7 +458,7 @@ impl Judge<'_> {
         match piece {
             Piece::Answer { to, message } => self.answer(to, message),
             Piece::Question(item) => self.question(item),
-            Piece::Merged(prs) => self.merged(prs),
+            Piece::Merged(prs) => Some(What::Merged { prs: prs.clone() }),
             Piece::Word { .. } | Piece::Saying { .. } | Piece::Decided { .. } => None,
         }
     }
@@ -471,13 +471,6 @@ impl Judge<'_> {
             by: self.reader.member(&item.by),
             text: self.reader.line(&item.what, &repos),
         })
-    }
-
-    /// Those of `prs` that the page may name; none without any.
-    fn merged(&self, prs: &[PullRequestRef]) -> Option<What> {
-        let named = |pr: &&PullRequestRef| self.reader.screen.names([pr.to_string().as_str()], self.repos);
-        let prs: Vec<PullRequestRef> = prs.iter().filter(|pr| !named(pr)).cloned().collect();
-        (!prs.is_empty()).then_some(What::Merged { prs })
     }
 
     fn answer(&self, to: &Said, message: &Sent) -> Option<What> {

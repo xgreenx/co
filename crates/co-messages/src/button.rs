@@ -6,7 +6,7 @@
 
 use std::{fmt, iter};
 
-use co_core::At;
+use co_core::{At, TaskId};
 use co_docker::Wish;
 pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
 use serde::{Deserialize, Serialize};

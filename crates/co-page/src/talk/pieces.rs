@@ -34,7 +34,7 @@ pub(crate) enum Piece<'p> {
     Answer { to: &'p Said, message: Sent },
     /// A question of the task that waits on the owner, as the item of their list.
     Question(Box<Awaited>),
-    /// The pull requests of the task that merged on one day.
+    /// The pull requests of the task that merged on one day, those the page may name.
     Merged(Vec<PullRequestRef>),
 }
 

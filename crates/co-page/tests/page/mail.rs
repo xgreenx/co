@@ -128,7 +128,7 @@ fn a_question_waits_until_it_ends_read_or_not() {
     assert_eq!(desk.mail(), unread(0, true));
 }
 
-/// Breaks: count each merge of a day, or one that the page never names.
+/// Breaks: count each merge of a day, or let one that the page never names count or give the day its place.
 #[test]
 fn what_merged_on_one_day_is_one_line() {
     let desk = Desk::open("2026-01-01T00:00:00Z");
@@ -144,6 +144,7 @@ fn what_merged_on_one_day_is_one_line() {
     };
     let named: Vec<String> = prs.iter().map(ToString::to_string).collect();
     assert_eq!(named, [pull(1), pull(2)]);
+    assert!(!entry.place.to_string().contains(HIDDEN), "{}", entry.place);
     desk.reads(&entry);
     desk.said.page.merges("T-0001", 240, &pull(3));
     assert_eq!(desk.mail(), [], "a day is unread once");
