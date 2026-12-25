@@ -5,6 +5,7 @@ pub mod deciding;
 pub mod fresh;
 mod givesback;
 pub mod hearing;
+pub mod locked;
 pub mod managers;
 pub mod moving;
 mod needing;
@@ -55,7 +56,7 @@ use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::underway::Underway;
 use co_messages::word::Words;
-use co_reader::ReportReader;
+use co_reader::{DayReader, ReportReader};
 use co_review::company::Company;
 use co_review::holds::Untold;
 use co_review::step::Seen;
@@ -78,6 +79,7 @@ use co_watch::authorless::Authorless;
 use co_watch::calls::{self, CallBoard, CallNews, Calls};
 use co_watch::checks::{Checks, OwnChecks, OwnCosts, TestsOf};
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
+use co_watch::dayreader::ReadDays;
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
 use co_watch::diskspace::{DiskOf, DiskSpace};
 use co_watch::dockerkeep::{self, DockerHeard, DockerKeep, Keeping};
@@ -128,6 +130,7 @@ use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
 use closedplaces::ClosedPlaces;
 use hearing::StoreHearing;
+use locked::LockedSessions;
 use needing::Needing;
 use now::Now;
 use parts::Parts;
@@ -1123,6 +1126,12 @@ impl Daemon {
             walk: None,
         };
         running.start(&duties, closed).map_err(started)?;
+        let locked = LockedSessions {
+            build: self.main.join(BUILD),
+            home: self.home.clone(),
+            staff: Arc::clone(&kept),
+        };
+        running.start(&duties, locked).map_err(started)?;
         if !deploys.is_empty() {
             let deploys = Deploys {
                 rows: deploys,
@@ -1220,6 +1229,24 @@ impl Daemon {
             build: self.build.clone(),
         };
         running.start(&duties, gripes).map_err(started)?;
+        if let Some((model, day)) = self.parts.days.clone() {
+            let days = ReadDays {
+                staff: StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(store.reading())),
+                store: Arc::clone(store.reading()),
+                room: Arc::clone(room),
+                build: self.build.clone(),
+                home: self.home.clone(),
+                model,
+                day,
+                reader: DayReader {
+                    runner: Arc::new(System::default()),
+                    program: self.home.claude(),
+                    env: Env::current(),
+                    folder: PathBuf::from("/"),
+                },
+            };
+            running.start(&duties, days).map_err(started)?;
+        }
         running
             .start(
                 &duties,

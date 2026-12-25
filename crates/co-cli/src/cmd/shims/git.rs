@@ -31,7 +31,7 @@ impl GitArgs {
         let mut env = company.env().clone();
         // `bin/co` set the variable for this call alone: a co that git's hooks run from another checkout serves its own.
         env.0.remove(&OsString::from(CHECKOUT));
-        let Some(real) = env.which_real("git", &cwd) else {
+        let Some(real) = env.clone().real().which_real("git", &cwd) else {
             // Standard error may be closed; the exit code still says that git did not run.
             writeln!(io::stderr(), "co: no git on PATH besides its shim").ok();
             return Ok(ExitCode::from(NOT_FOUND));

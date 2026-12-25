@@ -35,7 +35,7 @@ pub use ahead::Ahead;
 pub use clock::{Clock, Ended};
 pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
-pub use judge::{Approvals, Judge, KeptFiles, MergedAlready, NoReviews, Pin, Proven, Said};
+pub use judge::{Approvals, FilesAt, Judge, KeptFiles, MergedAlready, NoReviews, Pin, Proven, Said};
 pub(crate) use judged::Judged;
 pub use missing::{MissingError, OwnChecks};
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};

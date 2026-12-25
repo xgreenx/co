@@ -6,6 +6,7 @@ mod gh_text;
 mod ghapp;
 mod git;
 mod laid;
+mod lock;
 mod names;
 mod public;
 mod push;

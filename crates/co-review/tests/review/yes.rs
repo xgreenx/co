@@ -212,6 +212,27 @@ fn the_architect_and_the_security_auditor_both_name_the_decision_at_the_commit()
     Ok(())
 }
 
+/// Break: count each approve in the position, and an architect's word on their own request stands for another's.
+#[test]
+fn the_author_names_the_decision_in_nobody_s_place() -> Outcome {
+    let desk = Desk::asking()?;
+    let yes = desk.say_yes()?;
+    let linked = PrLinked {
+        url: pull(URL),
+        author: String::new(),
+    };
+    desk.write_as("architect", linked)?;
+    desk.both_name(URL, yes)?;
+    let refused = desk
+        .merge_with("manager", &github(), &request(Some(yes))?)?
+        .unwrap_err();
+    assert!(
+        refused.ends_with(": architect: dry-architect is its author."),
+        "{refused}"
+    );
+    Ok(())
+}
+
 /// Break: judge the names only as the request is read, and one taken back while the first of several merges still merges
 /// the next.
 #[test]

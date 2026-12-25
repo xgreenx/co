@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 
 use clap::CommandFactory as _;
 use co_command::laid::{Installed, InstalledUnlike, Laid, Places, Unlike};
+use co_command::lock::LockFolder;
 use co_core::company::Settings;
 use co_core::{Build, Config, Env, Home, IfThere as _, Refusal, pattern};
 use co_ledger::Guide;
@@ -22,7 +23,8 @@ use super::expected::{Expected, FILE};
 use super::{SecretValue, Setting};
 use crate::Cli;
 use crate::cmd::hook::closed::SETTINGS;
-use crate::cmd::hook::settings::{Standing, Standings};
+use crate::cmd::hook::repaired::ShellToml;
+use crate::cmd::hook::settings::{Printed, Standings};
 use crate::cmd::update::beside::Folder;
 use crate::cmd::update::web::{WEB, Web};
 
@@ -59,7 +61,7 @@ pub struct Found {
 }
 
 impl Found {
-    /// What is wrong in the checkout `root` and in the skills of `home`; the page it names is fetched with `env`.
+    /// What is wrong in the checkout `root` and in the skills and the lock of `home`; the page it names is fetched with `env`.
     pub fn at(root: &Path, home: &Home, env: &Env) -> Result<Found, Refusal> {
         let root = root
             .canonicalize()
@@ -80,6 +82,7 @@ impl Found {
         found.company(&root, &build, env);
         found.texts(&root, &build);
         found.page(&root, env);
+        found.lock(&build, home);
         found.commands(&root, expected.as_ref(), &home.claude_skills());
         match Checkout::of(&root, home, env) {
             Ok(checkout) => {
@@ -169,19 +172,25 @@ impl Found {
             self.wrong
                 .push(format!("{SETTINGS}: `disableAllHooks` turns each hook off"));
         }
-        let (printed, stand) = (Standing::printed(&company.checkout), hooks.all());
-        let missing = printed.iter().filter(|hook| !stand.contains(hook));
+        let (printed, stand) = (Printed::of(&company.checkout), hooks.all());
+        let missing = printed.iter().filter(|own| !stand.iter().any(|hook| own.is(hook)));
         self.wrong
-            .extend(missing.map(|hook| format!("{SETTINGS}: no hook as `co hook settings` prints it: {hook}")));
-        let own = stand.iter().filter(|hook| !printed.contains(hook));
+            .extend(missing.map(|own| format!("{SETTINGS}: no hook as `co hook settings` prints it: {}", own.hook)));
+        let own = stand.iter().filter(|hook| !printed.iter().any(|own| own.is(hook)));
         self.told
             .extend(own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")));
     }
 
-    /// The files co lays stand as it lays them in the checkout `root`, and the hooks git runs in its repository are
-    /// co's. An older text of co's in a hook is told: the program that serves laid it, and `co update` lays the new one.
+    /// The files co lays stand as it lays them in the checkout `root`, but for one whose setting is missing, which is
+    /// told; and the hooks git runs in its repository are co's. An older text of co's in a hook is told: the program
+    /// that serves laid it, and `co update` lays the new one.
     fn laid(&mut self, root: &Path, places: &Places, env: &Env) {
         for laid in Laid::ALL {
+            // What co can't write without a setting is told, so a company without it keeps working.
+            if let Some(wanting) = laid.wants(places) {
+                self.told.push(format!("{laid}: {wanting}"));
+                continue;
+            }
             match laid.unlike(root, places) {
                 Ok(None) => {}
                 Ok(Some(unlike)) => self.wrong.push(format!("{laid}: {unlike}; `co settings lay` lays it")),
@@ -216,6 +225,37 @@ impl Found {
                 )),
                 Err(e) => self.wrong.push(format!("{}: {e}", path.display())),
             }
+        }
+    }
+
+    /// The lock of macOS stands in `home` as `[lock]` of the checkout's `shell.toml` has it. What differs is told: a
+    /// change of the table is laid after it merged. What it closes and can still be read is wrong. A table that does not read is told with the others.
+    fn lock(&mut self, build: &Build, home: &Home) {
+        let Ok(Some(lock)) = ShellToml::of(build).map(|shell| shell.lock) else {
+            return;
+        };
+        let compared = LockFolder::of(home).and_then(|parts| {
+            let (lock, said) = lock.standing(parts.home())?;
+            Ok((parts.unlike(&lock)?, said, parts.idle(&lock)?))
+        });
+        match compared {
+            Ok((unlike, said, idle)) => {
+                self.told.extend(idle.map(|idle| idle.to_string()));
+                self.told.extend(unlike.iter().map(|part| {
+                    format!(
+                        "{}: it is not as co lays it; `co settings lay --lock` does",
+                        part.display()
+                    )
+                }));
+                for remark in said {
+                    let line = format!("the lock: {remark}");
+                    match remark.open() {
+                        true => self.wrong.push(line),
+                        false => self.told.push(line),
+                    }
+                }
+            }
+            Err(e) => self.told.push(format!("the lock is not checked: {e}")),
         }
     }
 
