@@ -1,8 +1,8 @@
 //! The address the task store and the main branch travel by: the company's repository, as its settings name it. The
 //! checkout's `origin` has to name the same repository, so a push goes nowhere a changed `origin` points.
 
-use co_core::Repo;
 use co_core::company::REPOSITORY;
+use co_core::{Refuses, Repo};
 use thiserror::Error;
 
 /// git's settings that put another address in place of one a push or a fetch names: a rewrite of its start, or a
@@ -107,3 +107,5 @@ impl Origin {
         Repo::of_remote(address).ok_or(address.trim())
     }
 }
+
+impl Refuses for OriginError {}
