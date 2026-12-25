@@ -1,0 +1,102 @@
+//! The programs that a `cargo build` of the queue makes. The next run may build over them, so each is kept beside the
+//! run's output.
+
+use std::fs;
+use std::io::{self, BufReader, Read, Write as _};
+use std::path::{Path, PathBuf};
+
+use cargo_metadata::Message;
+use co_core::{At, IfThere as _};
+use jiff::{SignedDuration, Timestamp};
+
+use crate::entry::Entry;
+use crate::runs::{Runs, RunsError};
+
+/// Has cargo name each program it made on its standard output, with the compiler's words on the other one.
+pub(crate) const NAMED: &str = "--message-format=json-render-diagnostics";
+/// The ending of the folder that holds a run's programs.
+const KIND: &str = "programs";
+/// How long a run's programs stay after it ended.
+const STAY: SignedDuration = SignedDuration::from_hours(24);
+
+impl Runs {
+    /// The programs that run `id` built and that are still there.
+    pub fn programs(&self, id: u64) -> Result<Vec<PathBuf>, RunsError> {
+        let folder = self.file(id, KIND);
+        let found = fs::read_dir(&folder).if_there().map_err(RunsError::io(&folder))?;
+        let mut programs = Vec::new();
+        for program in found.into_iter().flatten() {
+            programs.push(program.map_err(RunsError::io(&folder))?.path());
+        }
+        programs.sort();
+        Ok(programs)
+    }
+
+    /// Reads what cargo says while it builds for `entry`, keeps each program as soon as it is made, and hands on every
+    /// other line.
+    pub(crate) fn keep_programs(&self, entry: &Entry, said: impl Read, now: At) {
+        for message in Message::parse_stream(BufReader::new(said)) {
+            let told = match message {
+                Ok(Message::CompilerArtifact(made)) if !made.profile.test => made
+                    .executable
+                    .map_or(Ok(()), |program| self.keep(entry, program.as_std_path(), now)),
+                Ok(Message::TextLine(line)) => {
+                    writeln!(io::stdout(), "{line}").map_err(RunsError::io(&self.log(entry.id)))
+                }
+                Ok(_) => Ok(()),
+                Err(source) => return tracing::warn!(id = entry.id, %source, "co run: cargo's words do not read"),
+            };
+            if let Err(error) = told {
+                tracing::warn!(id = entry.id, %error, "co run: a program that was built is not kept");
+            }
+        }
+    }
+
+    /// Keeps `program` for the run, in the place of the one that its clone built before.
+    fn keep(&self, entry: &Entry, program: &Path, now: At) -> Result<(), RunsError> {
+        let Some(name) = program.file_name() else {
+            return Ok(());
+        };
+        self.make_room(entry, Path::new(name), now)?;
+        let folder = self.file(entry.id, KIND);
+        fs::create_dir_all(&folder).map_err(RunsError::io(&folder))?;
+        let kept = folder.join(name);
+        // Where the disk can, this shares the bytes with cargo's own copy until cargo builds over that one.
+        fs::copy(program, &kept).map_err(RunsError::io(&kept))?;
+        Ok(())
+    }
+
+    /// Removes the programs whose time is over, and what the clone of `entry` built before under `name`.
+    fn make_room(&self, entry: &Entry, name: &Path, now: At) -> Result<(), RunsError> {
+        let folder = self.folder();
+        for found in fs::read_dir(folder).map_err(RunsError::io(folder))? {
+            let path = found.map_err(RunsError::io(folder))?.path();
+            let id = path.file_stem().and_then(|id| id.to_str()?.parse().ok());
+            let Some(id) = id.filter(|id| *id != entry.id && path.extension().is_some_and(|kind| kind == KIND)) else {
+                continue;
+            };
+            let other = match self.one(id) {
+                Ok(seen) => seen.entry,
+                Err(error) => {
+                    tracing::warn!(id, %error, "co run: the programs of a run stay");
+                    continue;
+                }
+            };
+            let since = |at: At| Timestamp::from(now).duration_since(Timestamp::from(at));
+            if other.ended.is_some_and(|ended| since(ended) >= STAY) {
+                self.drop_programs(id)?;
+            } else if other.what.clone == entry.what.clone {
+                let before = path.join(name);
+                fs::remove_file(&before).if_there().map_err(RunsError::io(&before))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes the programs of run `id`.
+    pub(crate) fn drop_programs(&self, id: u64) -> Result<(), RunsError> {
+        let folder = self.file(id, KIND);
+        fs::remove_dir_all(&folder).if_there().map_err(RunsError::io(&folder))?;
+        Ok(())
+    }
+}

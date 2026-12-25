@@ -299,7 +299,7 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
     let mut desk = Desk::open("")?;
     let lanes = desk.build.path().join("lanes.toml");
     let settings = "programs = [\"cargo test\", \"cargo fmt\", \"pnpm test\", \"pnpm -C ts test\", \
-                    \"cargo run --example\"]\n";
+                    \"cargo run --example\", \"cargo build\"]\n";
     fs::write(&lanes, settings)?;
     assert_eq!(desk.answer("cargo test")?, None, "no list, no refusal");
     fs::write(&lanes, format!("{settings}by_hand = [\"cargo fmt\"]\n"))?;
@@ -344,6 +344,13 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
             "cargo run -p engine --example=turns",
             "cargo run --example turns -p engine",
         ),
+        ("cargo run", "cargo build"),
+        ("cargo run -p engine -- --example turns", "cargo build -p engine"),
+        (
+            "cd engine && cargo +nightly run --release -p engine -- serve 'a shop'",
+            "cargo build --release -p engine",
+        ),
+        ("cargo r --bin engine serve --port 1 > log", "cargo build --bin engine"),
     ] {
         let decision = desk.answer(line)?.ok_or_else(|| format!("{line}: a refusal"))?;
         assert_eq!(decision.permission_decision.as_deref(), Some("deny"), "{line}");
@@ -365,7 +372,6 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         "bash -o pipefail build/run.sh cargo test",
         "echo '$(cargo test)'",
         "which cargo",
-        "cargo run -p engine -- --example turns",
         "git commit -m \"$(cat <<'END'\nran:\ncargo test\nEND\n)\"",
         "grep \"\\$(\" notes; cat > case.txt <<'END'\n(cd engine; cargo test)\nEND",
     ] {

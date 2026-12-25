@@ -287,6 +287,33 @@ impl<'c> Cargo<'c> {
     }
 }
 
+/// A `cargo run` of a program: a build, and the start of what it made. One of an example is a run of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramRun {
+    /// The build in it.
+    pub build: Vec<String>,
+}
+
+impl ProgramRun {
+    /// The one that `command` is.
+    pub fn of(command: &[String]) -> Option<ProgramRun> {
+        let words = command.strip_prefix(&["cargo".to_owned(), "run".to_owned()])?;
+        let mut build = vec!["cargo".to_owned(), "build".to_owned()];
+        let mut words = words.iter();
+        // The first word that is none of cargo's own begins the program's.
+        while let Some(word) = words.next().filter(|word| word.starts_with('-') && *word != "--") {
+            if word.split('=').next() == Some("--example") {
+                return None;
+            }
+            build.push(word.clone());
+            if VALUED.contains(&word.as_str()) {
+                build.extend(words.next().cloned());
+            }
+        }
+        Some(ProgramRun { build })
+    }
+}
+
 /// The tests that a command picks by their crate, their suite or a part of their names. A crate, a suite or a name that is mistyped,
 /// or whose tests only one system has, picks nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -350,16 +377,24 @@ impl Lanes {
     }
 
     /// Whether `what` asks another machine first: its repository has a script for that, and nothing binds it to this
-    /// machine. The script says no for files that may not go there.
+    /// machine. A program is built where it is started: on this one, unless the code may run on another alone. The script
+    /// says no for files that may not go there.
     pub fn leaves(&self, what: &What) -> bool {
         let script = what.repo.as_ref().and_then(|repo| self.script(repo, Lane::Away));
-        script.is_some() && !what.alone && what.mac.is_none()
+        script.is_some() && !what.alone && what.mac.is_none() && (what.server.is_some() || !what.builds())
     }
 
     /// Refuses a command the settings do not list, by its program and first word.
     pub fn admits(&self, command: &[String]) -> Result<(), Refusal> {
-        if self.programs.iter().any(|program| program.starts(command)) {
+        if self.starts(command) {
             return Ok(());
+        }
+        if let Some(run) = ProgramRun::of(command).filter(|run| self.starts(&run.build)) {
+            return Err(Refusal::new(format!(
+                "the queue builds a program and you start it: queue `{}`, and the message of its end names the program's \
+                 path",
+                run.build.join(" ")
+            )));
         }
         let known: Vec<String> = self.programs.iter().map(Program::to_string).collect();
         let asked = command.iter().take(2).map(String::as_str).collect::<Vec<_>>().join(" ");
@@ -369,12 +404,18 @@ impl Lanes {
         )))
     }
 
-    /// Whether a member starts `command` through the queue alone: the queue starts it, and the settings don't leave it to
-    /// be started by hand. One that asks for its help, its version or a list of its tests is free.
+    /// Whether the settings list `command`.
+    fn starts(&self, command: &[String]) -> bool {
+        self.programs.iter().any(|program| program.starts(command))
+    }
+
+    /// Whether a member starts `command` through the queue alone: the queue starts it, or the build in it, and the
+    /// settings don't leave it to be started by hand. One that asks for its help, its version or a list of its tests is free.
     pub fn queued_only(&self, command: &[String]) -> bool {
         let asks = |word: &String| ["--help", "-h", "--version", "-V", "--list"].contains(&word.as_str());
         let own = command.iter().take_while(|word| *word != "--");
-        let queued = self.by_hand.is_some() && self.programs.iter().any(|program| program.starts(command));
+        let builds = |run: ProgramRun| self.starts(&run.build);
+        let queued = self.by_hand.is_some() && (self.starts(command) || ProgramRun::of(command).is_some_and(builds));
         queued && !self.free(command) && !own.into_iter().any(asks)
     }
 

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::io;
+use std::io::{self, Write as _};
 use std::mem;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,7 @@ use signal_hook::iterator::Signals;
 
 use crate::entry::{End, Entry, Out};
 use crate::lanes::{Lane, Places};
+use crate::programs::NAMED;
 use crate::runs::{GRACE, Over, Runs, RunsError, Standing};
 use crate::tree::Files;
 
@@ -289,10 +290,32 @@ impl Turn {
         matches!(gone.recv_timeout(GRACE), Ok(Ok(())))
     }
 
+    /// Ends the output with the path of each program that a build which passed made; of any other none stays.
+    fn name_programs(&self, passed: bool) {
+        let id = self.entry.id;
+        let named = match passed {
+            true => self.runs.programs(id).map(|programs| {
+                for program in programs {
+                    let _ = writeln!(io::stdout(), "built: {}", program.display());
+                }
+            }),
+            false => self.runs.drop_programs(id),
+        };
+        if let Err(error) = named {
+            tracing::warn!(id, %error, "co run: the programs that were built are not named");
+        }
+    }
+
     fn command(&mut self, script: Option<PathBuf>) -> End {
         let what = &self.entry.what;
         let scripted = script.is_some();
         let away = what.lane == Lane::Away;
+        let mut words = what.command.clone();
+        // One that asks for cargo's messages itself reads them itself.
+        let builds = what.builds() && !away && !words.iter().any(|word| word.starts_with("--message-format"));
+        if builds {
+            words.insert(2, NAMED.to_owned());
+        }
         let mut command = match (script, &what.tree) {
             (Some(script), Some(tree)) => {
                 let mut command = Command::new(script);
@@ -301,7 +324,7 @@ impl Turn {
                     .arg(tree.as_str())
                     .arg(&what.clone)
                     .arg("--")
-                    .args(&what.command)
+                    .args(&words)
                     .env(PLACE, self.entry.place.unwrap_or(1).to_string())
                     .env(WAITS, self.runs.waits(self.entry.id));
                 command
@@ -312,8 +335,8 @@ impl Turn {
                     Ok(_) => return End::Moved,
                     Err(error) => return End::Unstarted(error.to_string()),
                 }
-                let mut command = Command::new(&what.command[0]);
-                command.args(&what.command[1..]);
+                let mut command = Command::new(&words[0]);
+                command.args(&words[1..]);
                 command
             }
         };
@@ -325,6 +348,9 @@ impl Turn {
         } else {
             what.clone.join(&what.folder)
         };
+        if builds {
+            command.stdout(Stdio::piped());
+        }
         let started = command.current_dir(folder).stdin(build).spawn();
         // It holds the build lock as its standard input.
         drop(command);
@@ -332,6 +358,12 @@ impl Turn {
             Ok(child) => child,
             Err(error) => return End::Unstarted(error.to_string()),
         };
+        let said = child.stdout.take().map(|said| {
+            let (runs, entry) = (self.runs.clone(), self.entry.clone());
+            let now = entry.started.unwrap_or(entry.added);
+            // Read while it builds: cargo waits once nobody takes its words.
+            thread::spawn(move || runs.keep_programs(&entry, said, now))
+        });
         if let (Some(part), Some(longest)) = (what.part, self.part()) {
             let waits = self.runs.waits(self.entry.id);
             let mut exit = Exited::watch(&child);
@@ -343,7 +375,13 @@ impl Turn {
                 exit = goes;
             }
         }
-        match child.wait() {
+        let ended = child.wait();
+        if let Some(said) = said {
+            let read = said.join().is_ok();
+            let passed = read && ended.as_ref().is_ok_and(|status| status.success());
+            self.name_programs(passed);
+        }
+        match ended {
             Ok(status) if status.success() => End::Passed,
             Ok(status) if scripted && status.code() == Some(NOT_NOW) => End::Refused,
             Ok(status) if away && status.code() == Some(NEVER) => {
