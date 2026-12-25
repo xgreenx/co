@@ -291,27 +291,29 @@ fn a_hold_names_the_rows_it_leaves_out_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name a free row to a member with three of its own to work on; or count one that is held, and a member with
-/// two hears of none.
+/// Breaks: name a free row to a member whose own rows have all the points it may hold; or count one that is held, and a
+/// member with less hears of none.
 #[test]
-fn a_member_with_three_rows_to_work_on_hears_of_no_free_one() -> Outcome {
+fn a_member_with_all_its_points_in_work_hears_of_no_free_row() -> Outcome {
     let desk = desk()?;
     let own = |last: &str| -> Outcome {
         desk.plan(&[
             ("A", "dev-row", "any", "open"),
             ("B", "dev-row", "any", "open"),
-            ("C", "dev-row", "any", last),
+            ("C", "dev-row", "any", "open"),
+            ("D", "dev-row", "any", "open"),
+            ("E", "dev-row", "any", last),
             ("F", "free (developer)", "any", "open"),
         ])
     };
     own("open")?;
     let named = || {
-        (0..4)
+        (0..6)
             .map(|_| desk.piece("dev-row", Ended))
             .collect::<Outcome<Vec<_>>>()
     };
-    let [a, b, c, f] = ["A", "B", "C", "F"].map(|id| Some(id.to_owned()));
-    assert_eq!(named()?, [a, b, c, None]);
+    let [a, b, c, d, e, f] = ["A", "B", "C", "D", "E", "F"].map(|id| Some(id.to_owned()));
+    assert_eq!(named()?, [a, b, c, d, e, None]);
     own("held (until 2099-01-01)")?;
     assert_eq!(desk.piece("dev-row", Ended)?, f);
     Ok(())

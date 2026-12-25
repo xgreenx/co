@@ -31,9 +31,10 @@ impl Desk {
     /// The plan of `rows`, each its id, owner cell, the rows beside it and state.
     pub(crate) fn plan(&self, rows: &[(&str, &str, &str, &str)]) -> Outcome {
         let mut text =
-            "| task | owner | files it owns | runs in parallel with | state |\n|---|---|---|---|---|\n".to_owned();
+            "| task | owner | files it owns | runs in parallel with | state | points |\n|---|---|---|---|---|---|\n"
+                .to_owned();
         for (id, owner, beside, state) in rows {
-            text += &format!("| {id}. work | {owner} | docs/flow.md | {beside} | {state} |\n");
+            text += &format!("| {id}. work | {owner} | docs/flow.md | {beside} | {state} | 1 |\n");
         }
         Ok(fs::write(self.path("plan.md"), text)?)
     }
@@ -129,8 +130,8 @@ fn a_wait_under_an_after_column_or_in_the_owner_cell_is_named_too() -> Outcome {
     for (owner, after) in [("dev-row", "A"), ("dev-row, after A", "")] {
         let desk = desk()?;
         let text = format!(
-            "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n| A. work | dev-row | a.rs | | \
-             open |\n| B. work | {owner} | b.rs | {after} | open |\n"
+            "| task | owner | files it owns | after | state | points |\n|---|---|---|---|---|---|\n| A. work | dev-row | a.rs | | \
+             open |\n| B. work | {owner} | b.rs | {after} | open | 1 |\n"
         );
         fs::write(desk.path("plan.md"), text)?;
         desk.linked(ONE)?;

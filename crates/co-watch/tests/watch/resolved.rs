@@ -54,7 +54,7 @@ impl Offering for AtWork {
 
 impl Desk {
     /// The desk with the staffed task's developer, peer and team lead on the staff, its plan the rows `lines`, each a
-    /// label, an owner, an `after` cell and a state.
+    /// label, an owner, an `after` cell and a state; each has one point.
     fn waits(lines: &[&str]) -> Desk {
         let desk = Desk::planned(&[]);
         desk.hire(PEER, "dry-peer", "developer");
@@ -64,9 +64,10 @@ impl Desk {
 
     /// Writes the plan's rows anew.
     fn after(&self, lines: &[&str]) {
+        let rows = lines.join("\n") + "\n";
         let text = format!(
-            "| task | owner | after | state |\n|---|---|---|---|\n{}\n",
-            lines.join("\n")
+            "| task | owner | after | state | points |\n|---|---|---|---|---|\n{}",
+            rows.replace(" |\n", " | 1 |\n")
         );
         fs::write(self.store.root().join(TASK).join("plan.md"), text).unwrap();
     }

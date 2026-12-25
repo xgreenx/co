@@ -12,14 +12,14 @@ use co_store::roster::Roster;
 use crate::fixture::{Desk, Outcome, Refused as _};
 
 /// The head of a plan's table.
-const HEAD: &str = "| row | owner | files | runs in parallel with | state |\n|---|---|---|---|---|\n";
+const HEAD: &str = "| row | owner | files | runs in parallel with | state | points |\n|---|---|---|---|---|---|\n";
 
 impl Desk {
     /// Writes the plan of `task`: each of `rows` its label, role, the rows beside it and state.
     fn frees(&self, task: &str, rows: &[(&str, &str, &str, &str)]) -> Outcome {
         let mut text = HEAD.to_owned();
         for (label, role, beside, state) in rows {
-            text += &format!("| {label} | free ({role}) | docs/flow.md | {beside} | {state} |\n");
+            text += &format!("| {label} | free ({role}) | docs/flow.md | {beside} | {state} | 1 |\n");
         }
         Ok(fs::write(self.store().root().join(task).join("plan.md"), text)?)
     }
@@ -117,7 +117,8 @@ fn a_row_that_names_another_is_listed_last_with_that_member() -> Outcome {
     let desk = desk()?.sharing();
     desk.hire("dev-b", "developer", "claude")?;
     let task = &desk.task;
-    let plan = format!("{HEAD}| A. one | dev-b | a.rs | | open |\n| B. two | free (developer) | b.rs | | open |\n");
+    let plan =
+        format!("{HEAD}| A. one | dev-b | a.rs | | open | 1 |\n| B. two | free (developer) | b.rs | | open | 1 |\n");
     fs::write(desk.store().root().join(task).join("plan.md"), plan)?;
     let first = "Free for you, the one to take first at the top:";
     let free = format!("- `co take {task} B`: Two");
