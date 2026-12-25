@@ -7,7 +7,7 @@ use co_core::company::APP_LOGIN;
 use co_core::{Body, Decision, Group, PrSettled, PrState, Sha, Verdict};
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, URL, blocker, commit_id, linked, pull, resolved, session, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, assigned, blocker, commit_id, linked, pull, resolved, session, verdict_of};
 use co_github::{Head, Known, Login};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{PrHold, Record, Wake};
@@ -69,6 +69,14 @@ impl Asks {
             self.write(by, verdict);
         }
         self.duty.github = Arc::new(both());
+    }
+
+    /// PR 9 moves to [`NEXT`], with its author's and the peer's approve there.
+    fn moves_on(&mut self) {
+        self.github(NEXT, PrState::Open);
+        for by in ["developer", "peer"] {
+            self.verdict_at(by, "developer", Decision::Approve, commit_id(NEXT));
+        }
     }
 
     /// Whom this turn asked about which request.
@@ -216,6 +224,39 @@ fn the_lead_is_asked_again_at_the_next_commit() {
     let told = asks.told();
     assert!(told.len() == 1 && told[0].1.contains("at `ccccccc`"), "{told:?}");
     assert_eq!(asks.open(LEAD).0, 1);
+}
+
+/// Break: count the ask about the commit before as one that the lead has open, and this turn asks nobody.
+#[test]
+fn a_commit_approved_between_two_passes_is_asked_about_at_once() {
+    let mut asks = Asks::waiting();
+    assert_eq!(asks.told().len(), 1);
+    asks.moves_on();
+    let told = asks.told();
+    assert!(told.len() == 1 && told[0].1.contains("at `ccccccc`"), "{told:?}");
+    assert_eq!(asks.open(LEAD), (1, 1), "the ask about the commit before is taken back");
+}
+
+/// Break: once the older ask is taken back, look no more whether somebody else's stands, and the lead gets a second.
+#[test]
+fn an_authors_ask_beside_the_older_one_is_enough_at_the_next_commit() {
+    let mut asks = Asks::waiting();
+    assert_eq!(asks.told().len(), 1);
+    let text = format!("{URL} has a new commit for you to read.");
+    asks.desk.duties.sends.ask(LEAD, &text, Wake::Now).unwrap();
+    asks.moves_on();
+    assert_eq!(asks.told(), []);
+    assert_eq!(asks.open(LEAD), (1, 1), "the author's ask stands alone");
+}
+
+/// Break: compare the commit alone, and the ask stays with a member that leads the task no more.
+#[test]
+fn the_ask_moves_to_whoever_leads_the_task_now() {
+    let mut asks = Asks::waiting();
+    assert_eq!(asks.asked(), [(LEAD.to_owned(), URL.to_owned())]);
+    asks.write("manager", assigned("developer", LEAD, "dry-team-lead"));
+    assert_eq!(asks.asked(), [(MANAGER.to_owned(), URL.to_owned())]);
+    assert_eq!(asks.open(LEAD), (0, 0));
 }
 
 /// Break: name the lead's missing verdict where a call on another's `changes` is what the request waits for.
