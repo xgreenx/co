@@ -64,6 +64,8 @@ pub struct Resolved<O> {
     pub offers: O,
     /// Whether the last pass left a free row whose takers are all at work: the news follows the sessions then.
     pub owes: Arc<AtomicBool>,
+    /// The least time between two passes that a change of the sessions brings: they change every few seconds.
+    pub rest: Duration,
 }
 
 /// What the duty keeps between passes.
@@ -513,6 +515,8 @@ impl<O: Offering> Duty for Resolved<O> {
             store: Arc::clone(&self.store),
             room: Arc::clone(&self.room),
             owes: Arc::clone(&self.owes),
+            rest: self.rest,
+            due: None,
             moves: None,
             seen: None,
         })))
@@ -562,12 +566,15 @@ struct Followed {
 }
 
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
-/// request linked, settled or opened again, a release published, or a question ended. While a free row waits for a member at rest, a
-/// change of the sessions too.
+/// request linked, settled or opened again, a release published, or a question ended. While a free row waits for a
+/// member at rest, a change of the sessions too, once in `rest`.
 struct PlanNews {
     store: Arc<ReadStore>,
     room: Arc<Room>,
     owes: Arc<AtomicBool>,
+    rest: Duration,
+    /// When a change of the sessions may bring the next pass; none before one did.
+    due: Option<Instant>,
     /// How many changes the last look followed.
     moves: Option<Followed>,
     /// None before the first look, and after one that failed, which the pass tells of.
@@ -600,12 +607,18 @@ impl PlanNews {
 impl News for PlanNews {
     fn wait(&mut self) -> io::Result<()> {
         loop {
-            let seen = self.moves;
-            let moves = self.room.wait(Instant::now() + IDLE, |mailroom| {
-                let owes = self.owes.load(Ordering::SeqCst);
+            let (seen, now) = (self.moves, Instant::now());
+            let owes = self.owes.load(Ordering::SeqCst);
+            let resting = self.due.filter(|due| owes && *due > now);
+            let moves = self.room.wait(resting.unwrap_or(now + IDLE), |mailroom| {
+                let followed = seen.and_then(|seen| seen.sessions);
                 let moves = Followed {
                     store: self.room.moves(Part::Store),
-                    sessions: owes.then(|| self.room.moves(Part::Staff)),
+                    // A change that comes while they rest stays unseen, so it is news once they are due.
+                    sessions: match resting {
+                        Some(_) => followed,
+                        None => owes.then(|| self.room.moves(Part::Staff)),
+                    },
                     questions: mailroom.questions().ends(),
                 };
                 (seen != Some(moves)).then_some(moves)
@@ -615,6 +628,9 @@ impl News for PlanNews {
             };
             self.moves = Some(moves);
             let rests = moves.sessions.is_some() && moves.sessions != seen.and_then(|seen| seen.sessions);
+            if rests {
+                self.due = Some(Instant::now() + self.rest);
+            }
             let ended = seen.is_some_and(|seen| seen.questions != moves.questions);
             let look = self.look().ok();
             if rests || ended || look.is_none() || look != self.seen {

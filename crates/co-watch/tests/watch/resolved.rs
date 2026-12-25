@@ -3,7 +3,7 @@
 use std::fs;
 use std::slice;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use co_core::{Finished, Paused, PrLinked, PrSettled, PrState, Refusal, Resumed};
 use co_fixtures::pr;
@@ -102,6 +102,7 @@ impl Desk {
             room: Arc::clone(&self.room),
             offers,
             owes: Arc::default(),
+            rest: Duration::ZERO,
         }
     }
 
@@ -315,6 +316,35 @@ fn a_free_row_is_offered_once_a_member_comes_to_rest() {
     news.wait().unwrap();
     assert_eq!(desk.heard(), [told(PEER, "T-0001 Last is free")]);
     assert_eq!(desk.heard(), []);
+}
+
+/// Breaks: bring a pass at each change of the sessions, forget one that came while they rested, or let a change of the
+/// plan wait with them.
+#[test]
+fn the_sessions_bring_a_pass_once_in_their_rest_and_the_plan_at_once() {
+    let free = "| Last | free (developer) | | open |";
+    let desk = Desk::waits(&[]);
+    assert_eq!(desk.heard(), []);
+    desk.after(&[free]);
+    let mut busy = desk.duty(AtWork);
+    busy.rest = Duration::from_millis(300);
+    let mut news = busy.news().unwrap().unwrap();
+    assert_eq!(desk.duties.turn(&mut busy), Passed::Told(Vec::new()));
+    let first = Instant::now();
+    news.wait().unwrap();
+    desk.room.moved(Part::Staff);
+    news.wait().unwrap();
+    assert!(first.elapsed() >= busy.rest, "{:?}", first.elapsed());
+
+    busy.rest = Duration::from_secs(60 * 60);
+    let mut news = busy.news().unwrap().unwrap();
+    news.wait().unwrap();
+    desk.room.moved(Part::Staff);
+    desk.after(&[free, "| More | free (developer) | | open |"]);
+    desk.room.moved(Part::Store);
+    let changed = Instant::now();
+    news.wait().unwrap();
+    assert!(changed.elapsed() < busy.rest);
 }
 
 /// Break: tell the owner of a row that a person holds, or of an edit that took the name out as of an end.

@@ -839,6 +839,7 @@ impl Daemon {
                 co: self.home.co(),
             },
             owes: Arc::default(),
+            rest: Duration::from_secs(60),
         }
     }
 
