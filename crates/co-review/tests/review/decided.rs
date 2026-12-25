@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
+use std::path::Path;
 
 use co_core::company::OWNER;
 use co_core::{PrSettled, PrState};
@@ -25,11 +26,16 @@ const PLAN: &str = "| task | owner | state |\n|---|---|---|\n| A. the lock | dry
 | B. the door | dry-peer | open |\n";
 const ROW_A: &str = "| A. the lock | dry-developer | open |";
 
-impl Desk {
-    /// Records a decision per `(id, settles, reach)`, no reach for one nobody sorted; the
-    /// owner's words of each are `words of <id>`.
-    fn decided(&self, decisions: &[(&str, &str, Option<Reach>)]) -> Outcome {
-        let folder = self.store().root().join("decisions");
+/// A store's folder, for the owner's decisions in it.
+pub(crate) trait Decided {
+    /// Records a decision of `task` per `(id, settles, reach)`, no reach for one nobody sorted; the owner's words of each
+    /// are `words of <id>`.
+    fn decide(&self, task: &str, decisions: &[(&str, &str, Option<Reach>)]) -> Outcome;
+}
+
+impl Decided for Path {
+    fn decide(&self, task: &str, decisions: &[(&str, &str, Option<Reach>)]) -> Outcome {
+        let folder = self.join("decisions");
         fs::create_dir_all(&folder)?;
         let mut lines = String::new();
         for (id, settles, reach) in decisions {
@@ -39,8 +45,8 @@ impl Desk {
                 said: "2026-12-01".parse()?,
                 words: format!("words of {id}"),
                 settles: (*settles).to_owned(),
-                task: Some(self.task.clone()),
-                source: format!(".tasks/{}/intake.md:1", self.task).parse()?,
+                task: Some(task.to_owned()),
+                source: format!(".tasks/{task}/intake.md:1").parse()?,
                 supersedes: None,
                 reach: reach.clone(),
                 keeps: None,
@@ -53,6 +59,13 @@ impl Desk {
         }
         fs::write(folder.join("events.jsonl"), lines)?;
         Ok(())
+    }
+}
+
+impl Desk {
+    /// Records decisions of its task, as [`Decided::decide`] takes them.
+    fn decided(&self, decisions: &[(&str, &str, Option<Reach>)]) -> Outcome {
+        self.store().root().decide(&self.task, decisions)
     }
 
     /// The reach of a decision for `rows` of the task, or all of it for none, until `ends`.

@@ -39,6 +39,7 @@ use co_review::decided::WholeTask;
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::finish::{Done, Finish, How, LiveLook, MetAnswer, Part, Proof};
+use co_review::handed::Others;
 use co_review::holds::Holds;
 use co_review::leave::{HowFar, Leaving};
 use co_review::link::{Link, LinkedFrom, Linking};
@@ -1042,7 +1043,9 @@ impl VerdictArgs {
         let Some(pr) = pr else {
             return Ok(());
         };
-        let times = task.verdict_times(pr, task.member_id(recorded.session), &recorded.body.role);
+        let member = task.member_id(recorded.session);
+        out.print(Others::on(&task, pr, member, &recorded.body.role))?;
+        let times = task.verdict_times(pr, member, &recorded.body.role);
         if let [.., found, _] = times.as_slice() {
             for word in &words {
                 out.print(format_args!(
@@ -1666,6 +1669,12 @@ impl DiffArgs {
             on_behalf: on_behalf.as_deref(),
         };
         let change = co.diff(&asked)?;
+        // The change is read all the same where what it is for does not read.
+        let change = match co.handed(&asked) {
+            Ok(Some(handed)) => handed + &change,
+            Ok(None) => change,
+            Err(why) => format!("what this change is for did not read: {why}\n{change}"),
+        };
         let put = acting().and_then(|co| Ok(co.ask_reader(github, &pull, on_behalf.as_deref())?));
         Ok(match put {
             Ok(None) => change,
