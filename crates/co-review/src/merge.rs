@@ -570,7 +570,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let changes = self.reviews(pr)?.into_iter().flat_map(|(_, verdicts)| verdicts);
         let mut stops = changes.filter(|verdict| {
             let read = look.is_some_and(|look| verdict.at < look);
-            verdict.holds(sha) || (verdict.decision == Decision::Changes && !read)
+            verdict.holds(sha) || (verdict.decision == Decision::Changes && !verdict.beside && !read)
         });
         match stops.next() {
             Some(LastVerdict { role, by, .. }) => Err(Refusal::new(format!(

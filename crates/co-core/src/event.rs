@@ -510,6 +510,10 @@ pub struct Verdict {
     /// Whether the company had no team lead when it was given, so that the manager has the lead's part in the review.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub unled: bool,
+    /// The limit that kept its writer from a review seat as it was given, in words: it fills no place and holds no
+    /// merge. None for a verdict that counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<String>,
 }
 
 impl Verdict {
@@ -542,6 +546,14 @@ impl Verdict {
             .map(|id| id.parse::<DecisionId>().ok());
         let one = named.next()??;
         (self.decision == Decision::Approve && named.all(|id| id == Some(one))).then_some(one)
+    }
+
+    /// What stands behind its decision wherever that is shown: nothing for a verdict that counts.
+    pub fn place(&self) -> &'static str {
+        match self.beside {
+            Some(_) => ", beside the seats",
+            None => "",
+        }
     }
 
     /// Whether it read only the change since an earlier commit of its reviewer's: a typed since-read, or a since-run a
