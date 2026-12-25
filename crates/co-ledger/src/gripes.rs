@@ -151,6 +151,17 @@ pub struct Gripe {
     pub named: Vec<Naming>,
     /// Its last end.
     pub end: Option<Ended>,
+    /// Since when it is open: first named then, or named again after it was over.
+    pub opened: At,
+}
+
+/// A gripe as a list prints it, two lines.
+#[derive(Clone, Copy, Debug)]
+pub struct Shown<'g> {
+    /// The gripe.
+    pub gripe: &'g Gripe,
+    /// Where it stands.
+    pub standing: Standing<'g>,
 }
 
 /// The end of a gripe.
@@ -179,6 +190,12 @@ impl Gripe {
         Minutes(said.fold(0, |sum, Minutes(minutes)| sum.saturating_add(minutes)))
     }
 
+    /// Whether it was named in no task but those that `shows` lets through.
+    pub fn shows(&self, shows: impl Fn(&str) -> bool) -> bool {
+        let mut rows = self.named.iter().filter_map(|naming| naming.row.as_ref());
+        rows.all(|row| shows(row.task.as_str()))
+    }
+
     /// Where it stands, `mend` telling how the plan holds a subtask.
     pub fn standing(
         &self,
@@ -199,16 +216,54 @@ impl Gripe {
 
     /// Named once more; `opens` where it was over by then.
     fn again(&mut self, naming: Naming, opens: bool) {
-        self.named.push(naming);
-        if let Some(end) = &mut self.end {
-            end.opened |= opens;
+        if let Some(end) = self.end.as_mut().filter(|_| opens) {
+            end.opened = true;
+            self.opened = naming.at;
         }
+        self.named.push(naming);
     }
 
     /// Its words, in all the ways it was named.
     fn terms(&self) -> Terms {
         let texts: Vec<&str> = self.named.iter().map(|naming| naming.text.as_str()).collect();
         Terms::of(&texts.join(" "))
+    }
+}
+
+impl From<(GripeId, Naming)> for Gripe {
+    /// The gripe that a first naming makes.
+    fn from((id, naming): (GripeId, Naming)) -> Gripe {
+        Gripe {
+            id,
+            opened: naming.at,
+            named: vec![naming],
+            end: None,
+        }
+    }
+}
+
+impl fmt::Display for Shown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Shown { gripe, standing } = self;
+        let members: Vec<&str> = gripe.members().into_iter().collect();
+        write!(f, "{}: {}\n  named ", gripe.id, gripe.text())?;
+        match gripe.named.len() {
+            1 => write!(f, "once")?,
+            times => write!(f, "{times} times")?,
+        }
+        write!(f, " by {}; ", members.join(", "))?;
+        match gripe.minutes() {
+            Minutes(0) => write!(f, "nobody said how long it took")?,
+            lost => write!(f, "{lost} lost")?,
+        }
+        match standing {
+            Standing::Open => match &gripe.end {
+                Some(ended) => writeln!(f, "; open again after {}", ended.end),
+                None => writeln!(f),
+            },
+            Standing::InMend(subtask) => writeln!(f, "; in mend: {subtask}"),
+            Standing::Ended(end) => writeln!(f, "; ended by {end}"),
+        }
     }
 }
 
@@ -229,7 +284,7 @@ pub enum Named<'g> {
     /// It is recorded by the line.
     Recorded {
         /// The gripe with this naming.
-        gripe: Gripe,
+        gripe: Box<Gripe>,
         /// The line.
         line: Line,
     },
@@ -327,11 +382,7 @@ impl FromStr for Gripes {
             match row {
                 Row::Added { id, naming } => {
                     gripes.added += 1;
-                    let gripe = Gripe {
-                        id,
-                        named: vec![naming],
-                        end: None,
-                    };
+                    let gripe = Gripe::from((id, naming));
                     if gripes.held.insert(id, gripe).is_some() {
                         return Err(LogError::Repeated {
                             folder: Line::LOG,
@@ -363,10 +414,7 @@ impl Gripes {
 
     /// Those named in no task but the ones that `shows` lets through. The others keep their ids.
     pub fn shown(mut self, shows: impl Fn(&str) -> bool) -> Gripes {
-        self.held.retain(|_, gripe| {
-            let mut rows = gripe.named.iter().filter_map(|naming| naming.row.as_ref());
-            rows.all(|row| shows(row.task.as_str()))
-        });
+        self.held.retain(|_, gripe| gripe.shows(&shows));
         self
     }
 
@@ -375,6 +423,17 @@ impl Gripes {
         let mut all: Vec<&Gripe> = self.held.values().collect();
         all.sort_by_key(|gripe| (Reverse(gripe.minutes()), Reverse(gripe.named.len()), gripe.id));
         all
+    }
+
+    /// Those that nobody has answered, or that are open again, in the same order.
+    pub fn open(&self, tasks: &(impl Tasks + ?Sized)) -> Result<Vec<&Gripe>, StoreError> {
+        let mut open = Vec::new();
+        for gripe in self.by_cost() {
+            if gripe.standing(|subtask| Mend::of(tasks, subtask))? == Standing::Open {
+                open.push(gripe);
+            }
+        }
+        Ok(open)
     }
 
     /// The gripes that share two words with `text`, or its only one, best first; the ended ones too.
@@ -404,7 +463,10 @@ impl Gripes {
             let opens = gripe.end.is_some() && !matches!(gripe.standing(mend)?, Standing::InMend(_));
             gripe.again(naming.clone(), opens);
             let line = Row::Again { id, opens, naming }.into();
-            return Ok(Named::Recorded { gripe, line });
+            return Ok(Named::Recorded {
+                gripe: Box::new(gripe),
+                line,
+            });
         }
         if which == Which::Unsaid {
             let near = self.near(&naming.text);
@@ -413,13 +475,12 @@ impl Gripes {
             }
         }
         let id = GripeId::after(self.added);
-        let gripe = Gripe {
-            id,
-            named: vec![naming.clone()],
-            end: None,
-        };
+        let gripe = Gripe::from((id, naming.clone()));
         let line = Row::Added { id, naming }.into();
-        Ok(Named::Recorded { gripe, line })
+        Ok(Named::Recorded {
+            gripe: Box::new(gripe),
+            line,
+        })
     }
 
     /// The gripe `id` ended by `end`, and the line that records it; an earlier end is replaced.

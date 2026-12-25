@@ -7,7 +7,7 @@ use co_core::daemon::ask;
 use co_core::{DecisionId, Refusal};
 use co_ledger::Signature;
 use co_ledger::decisions::Ledger;
-use co_ledger::gripes::{End, Gripe, GripeId, Gripes, Mend, Minutes, Named, Naming, Standing, Which};
+use co_ledger::gripes::{End, Gripe, GripeId, Gripes, Mend, Minutes, Named, Naming, Shown, Standing, Which};
 use co_messages::envelope::{Kind, Outgoing, SendRoute};
 use co_store::order::Subtask;
 
@@ -70,37 +70,6 @@ pub struct GripesEnd {
     /// Why nothing is done about it; each member who named it is told.
     #[arg(long, group = "by", value_name = "reason")]
     pub no: Option<String>,
-}
-
-/// A gripe as a list prints it.
-struct Shown<'g> {
-    gripe: &'g Gripe,
-    standing: Standing<'g>,
-}
-
-impl fmt::Display for Shown<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Shown { gripe, standing } = self;
-        let members: Vec<&str> = gripe.members().into_iter().collect();
-        write!(f, "{}: {}\n  named ", gripe.id, gripe.text())?;
-        match gripe.named.len() {
-            1 => write!(f, "once")?,
-            times => write!(f, "{times} times")?,
-        }
-        write!(f, " by {}; ", members.join(", "))?;
-        match gripe.minutes() {
-            Minutes(0) => write!(f, "nobody said how long it took")?,
-            lost => write!(f, "{lost} lost")?,
-        }
-        match standing {
-            Standing::Open => match &gripe.end {
-                Some(ended) => writeln!(f, "; open again after {}", ended.end),
-                None => writeln!(f),
-            },
-            Standing::InMend(subtask) => writeln!(f, "; in mend: {subtask}"),
-            Standing::Ended(end) => writeln!(f, "; ended by {end}"),
-        }
-    }
 }
 
 impl GripeArgs {
