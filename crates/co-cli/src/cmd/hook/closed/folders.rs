@@ -11,7 +11,7 @@ use co_core::{Refusal, Replace as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use super::places::{Deep, Places};
+use super::places::{Deep, Names, Places};
 
 /// The tree, in the daemon's own folder.
 const FILE: &str = "walked-folders.json";
@@ -124,7 +124,7 @@ pub(crate) struct Last {
 /// What the last walk knows of a folder.
 pub(crate) struct Known<'l> {
     /// The names in it that its walk went into or that are closed; none where it changed since.
-    pub(crate) names: Option<Vec<(OsString, bool)>>,
+    pub(crate) names: Option<Names>,
     /// Where each folder in it lies in the last tree.
     pub(crate) below: HashMap<&'l str, u32>,
 }

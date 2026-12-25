@@ -232,6 +232,9 @@ impl Places {
     }
 }
 
+/// The names in a folder that decide how a walk goes on, each with whether it is a folder.
+pub(crate) type Names = Vec<(OsString, bool)>;
+
 impl Closed {
     /// Where these rules close a path at any depth, by a walk that begins `now`. It asks each folder when it changed,
     /// and opens those alone that did since the last walk, which left its list and its tree in the daemon's folder.
@@ -347,7 +350,7 @@ impl Closed {
     }
 
     /// The names in `folder`, and whether they are all; none where there is no such folder.
-    fn names(folder: &Path) -> io::Result<Option<(Vec<(OsString, bool)>, bool)>> {
+    fn names(folder: &Path) -> io::Result<Option<(Names, bool)>> {
         let Some(files) = fs::read_dir(folder).if_there()? else {
             return Ok(None);
         };
