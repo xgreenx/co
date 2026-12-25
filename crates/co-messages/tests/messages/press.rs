@@ -757,7 +757,10 @@ fn a_press_that_waits_goes_on_after_a_restart() {
     page.restarted().read_again(signed_in);
     assert_eq!(page.started().len(), 1, "it still conflicts");
     page.shows(None, vec![done()], vec![not_done("It is open.")]);
-    page.restarted().read_again(signed_in);
+    let daemon = page.restarted();
+    daemon.read_again(signed_in);
+    // The start holds the item, and this look waits for it.
+    daemon.read_again(signed_in);
     assert_eq!(page.started(), [(merge(false), true), (merge(false), true)]);
     assert_eq!(page.item(), None);
     let left = fs::read_to_string(page.file()).expect("the file");
@@ -816,7 +819,9 @@ fn an_end_in_the_log_ends_a_press_that_the_file_still_holds() {
     page.pressing.take_back(1).expect("it waits");
     fs::write(page.file(), file).expect("a file");
     page.shows(None, vec![done()], Vec::new());
-    page.restarted().read_again(signed_in);
+    let daemon = page.restarted();
+    daemon.read_again(signed_in);
+    daemon.read_again(signed_in);
     assert_eq!(page.started().len(), 1);
     let left = fs::read_to_string(page.file()).expect("the file");
     assert!(!left.contains(PR), "{left}");
