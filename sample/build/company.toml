@@ -7,7 +7,7 @@ sample = true
 repository = "your-login/your-company"
 # The repository that holds co's own code.
 program = "xgreenx/co"
-# Your own repositories that strangers read. What is sent there with `gh`, and to `program`, passes `build/names.sh` first.
+# Your own repositories that strangers read. What is sent there with `gh`, and to `program`, passes `co names` first.
 public = []
 
 [owner]

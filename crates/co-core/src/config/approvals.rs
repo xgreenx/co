@@ -12,7 +12,7 @@ use crate::named;
 use crate::seen::AsSeen;
 
 use super::merge::{MergeRow, MergeTable};
-use super::{Build, ConfigError, Group};
+use super::{APPROVALS, Build, ConfigError, Group};
 
 /// A gate of approvals.toml.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -199,6 +199,37 @@ impl Approvals {
     /// The gate `name`; every gate is present once loaded.
     pub fn gate(&self, name: GateName) -> Option<&Gate> {
         self.gates.get(&name)
+    }
+}
+
+/// The part of approvals.toml that lists the shapes of a credential.
+#[derive(Deserialize)]
+struct CredentialsFile {
+    threads: Refused,
+    notes: Refused,
+}
+
+/// Every shape of a credential in approvals.toml, a message's and a note's.
+#[derive(Clone, Debug)]
+pub struct Credentials(Vec<Arc<[Regex]>>);
+
+impl Credentials {
+    /// Those of `build`.
+    pub fn of(build: &Build) -> Result<Credentials, ConfigError> {
+        let CredentialsFile { threads, notes } = build.read(APPROVALS)?;
+        Ok(Credentials(vec![
+            threads.patterns("threads")?,
+            notes.patterns("notes")?,
+        ]))
+    }
+
+    /// Where each credential starts in `text`.
+    pub fn places(&self, text: &str) -> impl Iterator<Item = usize> {
+        let found = self.0.iter().flat_map(|kinds| kinds.iter());
+        found.flat_map(|kind| {
+            let all = kind.captures_iter(text).filter(Approvals::counts);
+            all.filter_map(|found| Some(found.get(0)?.start()))
+        })
     }
 }
 

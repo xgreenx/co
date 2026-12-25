@@ -1,5 +1,5 @@
-//! What a gh call writes in a repository strangers read: the search `build/names.sh` runs on
-//! its words and files before gh does, and any name, id or credential it finds stops the call. A search that cannot
+//! What a gh call writes in a repository strangers read: `co names text` searches
+//! its words and files before gh sends them, and any name, id or credential it finds stops the call. A search that cannot
 //! run stops it too.
 
 use std::fs::File;
@@ -19,9 +19,9 @@ use crate::args::{API_VALUED, Flag};
 pub struct Public {
     /// The repositories.
     repos: Vec<Repo>,
-    /// The program that searches: `<search> text` reads a text on standard input, exits 0 when it finds nothing and
-    /// prints what it finds.
-    search: PathBuf,
+    /// The `co` that searches: its `names text` reads a text on standard input, exits 0 when it finds nothing and prints
+    /// what it finds.
+    co: PathBuf,
 }
 
 /// The long flags of a gh command that name a file it sends the text of.
@@ -106,21 +106,18 @@ impl Sent {
 }
 
 impl Public {
-    /// `repos`, whose texts `search` reads.
-    pub fn new(repos: Vec<Repo>, search: impl Into<PathBuf>) -> Public {
-        Public {
-            repos,
-            search: search.into(),
-        }
+    /// `repos`, whose texts the program `co` searches.
+    pub fn new(repos: Vec<Repo>, co: impl Into<PathBuf>) -> Public {
+        Public { repos, co: co.into() }
     }
 
-    /// Those of the company's settings, searched by the program in `build`; none where the settings list none.
+    /// Those of the company's settings, searched by the `co` of the checkout; none where the settings list none.
     pub fn of(build: &Build) -> Result<Option<Public>, RepoError> {
         let repos: Vec<Repo> = PUBLIC_REPOSITORIES
             .iter()
             .map(|repo| repo.parse())
             .collect::<Result<_, _>>()?;
-        Ok((!repos.is_empty()).then(|| Public::new(repos, build.path().join("names.sh"))))
+        Ok((!repos.is_empty()).then(|| Public::new(repos, build.checkout().join("bin/co"))))
     }
 
     /// Whether `repo` is one of them.
@@ -170,7 +167,7 @@ impl Shim<'_> {
         stdin: &mut impl Read,
     ) -> Result<Option<File>, ShimError> {
         let (sent, input) = self.sent(call, input, stdin)?;
-        let search = [public.search.display().to_string(), "text".to_owned()];
+        let search = [&public.co.display().to_string(), "names", "text"].map(str::to_owned);
         let command = Command::new(search, TIMEOUT).env(self.env.clone().real()).input(sent);
         let done = System::default().run(&command)?;
         if done.succeeded() {

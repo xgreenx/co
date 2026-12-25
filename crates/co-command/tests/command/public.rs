@@ -33,7 +33,7 @@ impl Folder {
              ;;\n*) cat ;;\nesac\n"
         );
         dir.path().join("gh").script(&gh).expect("the fake gh");
-        let search = "#!/bin/sh\n[ \"$*\" = text ] || exit 2\ncat > \"${0%/*}/searched\"\n\
+        let search = "#!/bin/sh\n[ \"$*\" = 'names text' ] || exit 2\ncat > \"${0%/*}/searched\"\n\
                       if grep -q hidden \"${0%/*}/searched\"; then echo 'text:1: hidden' >&2; exit 1; fi\n";
         dir.path().join("search").script(search).expect("the search");
         Folder { dir }

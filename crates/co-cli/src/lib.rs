@@ -27,6 +27,7 @@ pub mod cmd {
     pub mod listening;
     pub mod memory;
     pub mod msg;
+    pub mod names;
     pub mod note;
     pub mod offer;
     pub mod order;
@@ -74,10 +75,10 @@ use cmd::msg::outbox::Outbox;
 use cmd::{
     agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs,
     docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs,
-    memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs,
-    roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs,
-    slack::SlackArgs, staff::StaffArgs, task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs,
-    update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
+    memory::MemoryArgs, msg::MsgArgs, names::NamesArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs,
+    question::AskArgs, roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand, settings::SettingsArgs,
+    shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs, task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs,
+    update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -813,6 +814,9 @@ pub enum Area {
     /// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
     #[command(flatten)]
     Shims(ShimsArgs),
+    /// The search for the company in what strangers may read: a push, a text or a folder of code.
+    #[command(subcommand)]
+    Names(NamesArgs),
     /// Runs a command and stops it, with every process of its group, once it ran too long: exit 124 then, the
     /// command's own code otherwise. `bin/shims/timeout` hands its arguments over.
     Timeout(TimeoutArgs),
@@ -897,6 +901,7 @@ impl Command for Area {
             Area::Ledger(args) => args.queue(),
             Area::Limits(args) => args.queue(),
             Area::Shims(args) => args.queue(),
+            Area::Names(args) => args.queue(),
             Area::Timeout(args) => args.queue(),
             Area::Hook(args) => args.queue(),
             Area::Msg(args) => args.queue(),
@@ -940,6 +945,7 @@ impl Command for Area {
             Area::Ledger(args) => checked.hand(ctx, args),
             Area::Limits(args) => checked.hand(ctx, args),
             Area::Shims(args) => checked.hand(ctx, args),
+            Area::Names(args) => checked.hand(ctx, args),
             Area::Timeout(args) => checked.hand(ctx, args),
             Area::Hook(args) => checked.hand(ctx, args),
             Area::Msg(args) => checked.hand(ctx, args),

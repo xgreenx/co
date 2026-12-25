@@ -1,0 +1,471 @@
+//! What the search for the company finds in a push, a text and a folder, on made-up names.
+
+use std::error::Error;
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use co_command::names::{Finds, Names, NamesError};
+use co_core::company::PROGRAM_REPOSITORY;
+use co_core::{Build, Env, Home};
+use tempfile::TempDir;
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+/// The owner of the made-up company.
+const OWNER: &str = "Grace";
+/// The owner's own address, as git's settings hold it.
+const ADDRESS: &str = "grace@example.org";
+/// The commit git names where a ref is not there.
+const NONE: &str = "0000000000000000000000000000000000000000";
+
+/// The login that holds the public repository of the sample company.
+fn login() -> &'static str {
+    PROGRAM_REPOSITORY.split_once('/').map_or("", |(login, _)| login)
+}
+
+/// A credential, in two parts, so that no search takes this file for a leak.
+fn token() -> String {
+    format!("ghp_{}", "a1B2c3D4e5F6".repeat(3))
+}
+
+/// The company's home with its settings, a bare repository, and a clone of it.
+struct Company {
+    home: TempDir,
+}
+
+impl Company {
+    fn new() -> Outcome<Company> {
+        let company = Company {
+            home: tempfile::tempdir()?,
+        };
+        for folder in ["build", "clone", ".claude/skills/tidy-prose"] {
+            fs::create_dir_all(company.home.path().join(folder))?;
+        }
+        company.setting("company.words", &format!("{OWNER}\\w*\n(?i:{})\\w*\n", login()))?;
+        company.setting(
+            "approvals.toml",
+            "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}']\n[notes]\nrefuse = ['(?i)token=(?P<mixed>\\w{8,})']\n",
+        )?;
+        fs::write(company.home.path().join(".claude/skills/tidy-prose/SKILL.md"), "")?;
+        fs::write(
+            company.home.path().join(".gitconfig"),
+            format!("[user]\n\tname = {OWNER}\n\temail = {ADDRESS}\n"),
+        )?;
+        let remote = company.home.path().join("remote.git").display().to_string();
+        company.git(&["init", "-q", "--bare", &remote])?;
+        company.git(&["init", "-q", "-b", "main"])?;
+        company.git(&["remote", "add", "origin", &remote])?;
+        company.commit("README.md", "What co does.", "co: say what it does")?;
+        Ok(company)
+    }
+
+    fn setting(&self, name: &str, text: &str) -> Outcome {
+        Ok(fs::write(self.home.path().join("build").join(name), text)?)
+    }
+
+    fn clone(&self) -> PathBuf {
+        self.home.path().join("clone")
+    }
+
+    fn env(&self) -> Env {
+        let vars = [
+            ("PATH", OsString::from("/usr/bin:/bin")),
+            ("HOME", self.home.path().into()),
+            ("GIT_CONFIG_NOSYSTEM", "1".into()),
+        ];
+        Env(vars.into_iter().map(|(name, value)| (name.into(), value)).collect())
+    }
+
+    fn names(&self) -> Result<Names, NamesError> {
+        let build = Build::at(self.home.path().join("build"));
+        Names::of(&build, &Home::at(self.home.path()), self.env())
+    }
+
+    fn git(&self, args: &[&str]) -> Outcome<String> {
+        let mut git = Command::new("git");
+        let done = git
+            .args(args)
+            .current_dir(self.clone())
+            .env_clear()
+            .envs(&self.env().0)
+            .output()?;
+        match done.status.success() {
+            true => Ok(String::from_utf8(done.stdout)?.trim().to_owned()),
+            false => Err(String::from_utf8(done.stderr)?.into()),
+        }
+    }
+
+    fn commit(&self, path: &str, text: &str, message: &str) -> Outcome {
+        let file = self.clone().join(path);
+        fs::create_dir_all(file.parent().ok_or("a file has a folder")?)?;
+        fs::write(file, format!("{text}\n"))?;
+        self.git(&["add", path])?;
+        self.git(&["commit", "-q", "-m", message])?;
+        Ok(())
+    }
+
+    /// What a push of `HEAD` to `branch` would send, found as git's hook asks.
+    fn finds(&self, branch: &str) -> Outcome<Finds> {
+        let (there, new) = (format!("refs/heads/{branch}"), self.git(&["rev-parse", "HEAD"])?);
+        let told = self.git(&["ls-remote", "origin", &there])?;
+        let old = told.split_whitespace().next().unwrap_or(NONE);
+        let line = format!("HEAD {new} {there} {old}\n");
+        Ok(self.names()?.push(&self.clone(), "origin", &line)?)
+    }
+
+    /// Fails unless a push to `branch` is refused with a line that holds `found`.
+    fn refused(&self, branch: &str, found: &str) -> Outcome {
+        let said = self.finds(branch)?.to_string();
+        assert!(said.contains(found), "{found:?} is not in {said:?}");
+        Ok(())
+    }
+
+    /// Fails unless a push to `branch` holds nothing, and sends it.
+    fn sent(&self, branch: &str) -> Outcome {
+        let finds = self.finds(branch)?;
+        assert!(finds.is_empty(), "{finds}");
+        self.git(&["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")])?;
+        Ok(())
+    }
+}
+
+/// Break: leave any one of the places out of the search, or print a credential.
+#[test]
+fn a_name_an_id_or_a_credential_is_found_wherever_it_is_sent() -> Outcome {
+    let (id, token) = (format!("P-{}", 1234), token());
+    let company = Company::new()?;
+    company.sent("main")?;
+    company.refused(
+        &format!("{OWNER}-words"),
+        &format!("refs/heads/{OWNER}-words:1: {OWNER}"),
+    )?;
+    for (path, text, message, found) in [
+        ("a.md", OWNER, "co: a file", format!("a.md:1: {OWNER}")),
+        ("b.md", id.as_str(), "co: a file", format!("b.md:1: {id}")),
+        ("c.md", token.as_str(), "co: a file", "c.md:1: a credential".to_owned()),
+        ("d.md", "x", OWNER, format!("its text:1: {OWNER}")),
+        (
+            "e.md",
+            "x",
+            &format!("co: a file\n\nAs {id} says."),
+            format!("its text:3: {id}"),
+        ),
+        (
+            &format!("{OWNER}.md"),
+            "x",
+            "co: a file",
+            format!("{OWNER}.md: {OWNER}, in its name"),
+        ),
+        ("tests/f.rs", OWNER, "co: a test", format!("tests/f.rs:1: {OWNER}")),
+    ] {
+        let company = Company::new()?;
+        company.commit(path, text, message)?;
+        company.refused("main", &found)?;
+        assert!(!company.finds("main")?.to_string().contains(&token));
+    }
+    company.commit("tests/g.rs", &format!("{id} and P-0001"), "co: a test\n\nLike P-0001.")?;
+    company.sent("main")?;
+    company.git(&["tag", "-a", "v1", "-m", OWNER])?;
+    let tag = company.git(&["rev-parse", "v1"])?;
+    let line = format!("refs/tags/v1 {tag} refs/tags/v1 {NONE}\n");
+    let said = company.names()?.push(&company.clone(), "origin", &line)?.to_string();
+    assert!(said.contains(&format!("its text:1: {OWNER}")), "{said}");
+    Ok(())
+}
+
+/// Break: search for the strict form in a title, or for the loose one in every line.
+#[test]
+fn a_loose_id_counts_in_a_title_and_a_branch_alone() -> Outcome {
+    let (short, long) = (format!("t{}", 315), format!("task {}", 315));
+    let company = Company::new()?;
+    company.refused(&format!("{short}-methods"), &format!(":1: {short}"))?;
+    company.refused(&format!("{short}_methods"), &format!(":1: {short}"))?;
+    company.commit("a.md", &long, &format!("co: P-256 and p384\n\nA {long} apart."))?;
+    company.sent("main")?;
+    company.commit("a.md", "x", &format!("co: {long}"))?;
+    company.refused("next", &format!("its text:1: {long}"))
+}
+
+/// Break: leave any one of the shapes out, search `tests/` for the last two, or pass over all of `answers/`.
+#[test]
+fn a_home_counts_everywhere_and_a_skill_and_a_session_outside_the_tests() -> Outcome {
+    let home = format!("/Users/{}", "bo");
+    let session = format!("local_{}", "80a5cd001");
+    let skill = "tidy-prose";
+    for (path, text, found) in [
+        ("tests/a.rs", home.as_str(), Some(home.as_str())),
+        ("tests/a.rs", "/Users/someone/clone or /Users/...", None),
+        ("a.md", &session, Some(&session)),
+        ("a.md", "local_deadbeef and local_variable", None),
+        ("tests/a.rs", &session, None),
+        ("page/answers/page.a.json", &session, None),
+        ("page/answers/a.md", &session, Some(&session)),
+        ("answers/deep/a.json", &session, Some(&session)),
+        ("a.md", "Read tidy-prose first.", Some(skill)),
+        ("a.md", "A tidy-prose-like text.", None),
+        ("tests/a.rs", skill, None),
+    ] {
+        let company = Company::new()?;
+        company.commit(path, text, "co: a file")?;
+        match found {
+            Some(found) => company.refused("main", &format!("{path}:1: {found}"))?,
+            None => company.sent("main")?,
+        }
+    }
+    Ok(())
+}
+
+/// Break: search the text of a commit alone, pass over the lines that sign it, or let the owner's name out beside any
+/// address.
+#[test]
+fn a_commit_is_made_and_signed_under_nobody_s_own_address() -> Outcome {
+    let private = "1+lin@users.noreply.github.com";
+    let other = "lin@example.net";
+    for (name, address, found) in [
+        ("Lin", other, Some("a mail address")),
+        ("Lin", "lin-noreply@github.com", Some("a mail address")),
+        ("Lin", private, None),
+        ("GitHub", "noreply@github.com", None),
+        (OWNER, private, None),
+        ("Grace H.", ADDRESS, None),
+        ("Grace H.", private, Some(OWNER)),
+        ("dev-1", ADDRESS, Some("dev-1")),
+    ] {
+        for signs in [false, true] {
+            let company = Company::new()?;
+            let who = format!("{name} <{address}>");
+            let signed = format!("co: a change\n\nReviewed-by: {who}");
+            let place = match signs {
+                true => {
+                    company.git(&["commit", "-q", "--allow-empty", "-m", &signed])?;
+                    "its text:3"
+                }
+                false => {
+                    company.git(&["commit", "-q", "--allow-empty", "-m", "co: a change", "--author", &who])?;
+                    "its author"
+                }
+            };
+            match found {
+                Some(found) => company.refused("main", &format!("{place}: {found}"))?,
+                None => company.sent("main")?,
+            }
+            assert!(!company.finds("other")?.to_string().contains(other));
+        }
+    }
+    Ok(())
+}
+
+/// Break: search the last commit's files alone, or the whole history at each push.
+#[test]
+fn a_push_is_searched_from_what_the_remote_holds_to_its_last_commit() -> Outcome {
+    let company = Company::new()?;
+    company.commit("a.md", OWNER, "co: a file")?;
+    company.git(&["push", "-q", "origin", "HEAD:refs/heads/main"])?;
+    company.commit("a.md", "the owner", "co: a better word")?;
+    company.sent("main")?;
+    company.commit("b.md", OWNER, "co: a file")?;
+    company.commit("b.md", "the owner", "co: a better word")?;
+    company.refused("main", &format!("b.md:1: {OWNER}"))
+}
+
+/// Break: search a merge's title whole, or pass over the whole of it.
+#[test]
+fn a_merge_s_title_may_name_the_owner_of_the_repository() -> Outcome {
+    let login = login();
+    let opening = format!("Merge pull request #12 from {login}/");
+    for (message, found) in [
+        (format!("{opening}lighter-start\n\nThe page starts lighter."), None),
+        (format!("{opening}{OWNER}-words"), Some(format!("its text:1: {OWNER}"))),
+        (
+            format!("{opening}a-b\n\n{opening}a-b"),
+            Some(format!("its text:3: {login}")),
+        ),
+        (
+            format!("Merge branch 'a' of {login}/b"),
+            Some(format!("its text:1: {login}")),
+        ),
+    ] {
+        let company = Company::new()?;
+        company.git(&["commit", "-q", "--allow-empty", "-m", &message])?;
+        match found {
+            Some(found) => company.refused("main", &found)?,
+            None => company.sent("main")?,
+        }
+    }
+    Ok(())
+}
+
+/// Break: search a line only as it stands.
+#[test]
+fn what_follows_an_escape_is_found() -> Outcome {
+    let (id, token) = (format!("P-{}", 1234), token());
+    let names = Company::new()?.names()?;
+    for (escape, word, found) in [
+        (r"\n", OWNER, OWNER),
+        (r"\t", &id, &id),
+        (r"\u000a", &token, "a credential"),
+    ] {
+        let said = names.text(&format!(r#"{{"body":"Fixed.{escape}{word}"}}"#)).to_string();
+        assert_eq!(said, format!("text:1: {found}\n"));
+    }
+    Ok(())
+}
+
+/// Break: ask git for the new objects alone, keep one path for each content, or ask for no merge's files.
+#[test]
+fn a_content_the_remote_holds_is_searched_at_each_new_place() -> Outcome {
+    let id = format!("P-{}", 1234);
+    for (to, found) in [
+        (format!("tests/{OWNER}.md"), "in its name".to_owned()),
+        ("n.md".to_owned(), format!("n.md:1: {id}")),
+    ] {
+        let company = Company::new()?;
+        company.commit("tests/n.md", &id, "co: a test")?;
+        company.sent("main")?;
+        company.git(&["mv", "tests/n.md", &to])?;
+        company.git(&["commit", "-q", "-m", "co: a move"])?;
+        company.refused("moved", &found)?;
+    }
+    let company = Company::new()?;
+    for path in ["tests/n.md", "z.md"] {
+        company.commit(path, &id, "co: one content twice")?;
+    }
+    company.refused("main", &format!("z.md:1: {id}"))?;
+
+    let company = Company::new()?;
+    company.commit("tests/n.md", &id, "co: a test")?;
+    company.sent("main")?;
+    company.git(&["checkout", "-q", "-b", "side"])?;
+    company.commit("s.md", "x", "co: a side")?;
+    company.git(&["checkout", "-q", "main"])?;
+    company.commit("m.md", "x", "co: the main line")?;
+    company.git(&["merge", "-q", "--no-commit", "--no-ff", "side"])?;
+    company.git(&["mv", "tests/n.md", "n.md"])?;
+    company.git(&["commit", "-q", "-m", "co: a merge"])?;
+    company.refused("main", &format!("n.md:1: {id}"))
+}
+
+/// Break: compare the path alone, the content alone, or leave the whole file out of the search.
+#[test]
+fn a_file_of_others_keeps_its_own_words_and_nothing_else() -> Outcome {
+    let id = format!("P-{}", 1234);
+    let (theirs, with_id) = (format!("a {OWNER}n hue"), format!("a {OWNER}n hue, {id}"));
+    for (path, text, found) in [
+        ("web/three.js", &theirs, None),
+        ("web/three.js", &with_id, Some(format!("web/three.js:1: {id}"))),
+        ("web/other.js", &theirs, Some(format!("web/other.js:1: {OWNER}n"))),
+        (
+            "web/three.js",
+            &format!("{theirs}s"),
+            Some(format!("web/three.js:1: {OWNER}n")),
+        ),
+    ] {
+        let company = Company::new()?;
+        let mut listed = String::new();
+        for theirs in [&theirs, &with_id] {
+            let file = company.home.path().join("theirs");
+            fs::write(&file, format!("{theirs}\n"))?;
+            let blob = company.git(&["hash-object", "--no-filters", &file.display().to_string()])?;
+            listed.push_str(&format!("[[outside]]\npath = \"web/three.js\"\nblob = \"{blob}\"\n"));
+        }
+        company.setting("names.toml", &listed)?;
+        company.commit(path, text, "co: a file of others")?;
+        let tree = company.names()?.tree(&company.clone())?.to_string();
+        match found {
+            Some(found) => {
+                assert!(tree.contains(&found), "{tree}");
+                company.refused("main", &found)?;
+            }
+            None => {
+                assert_eq!(tree, "");
+                company.sent("main")?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A worktree's `.git` is a file with the path of its clone. Break: skip `.git` only where it is a folder, read what a
+/// build left in `target`, or count a skill in a folder.
+#[test]
+fn a_folder_is_searched_without_what_git_never_sends() -> Outcome {
+    let company = Company::new()?;
+    let folder = company.home.path().join("worktree");
+    fs::create_dir_all(folder.join("target"))?;
+    fs::create_dir_all(folder.join("src/deep"))?;
+    let home = format!("/Users/{}", "bo");
+    fs::write(folder.join(".git"), format!("gitdir: {home}/clone/.git/worktrees/a"))?;
+    fs::write(folder.join("target/out"), OWNER)?;
+    fs::write(folder.join("src/deep/a.md"), "Read tidy-prose first.")?;
+    let names = company.names()?;
+    assert_eq!(names.tree(&folder)?.to_string(), "");
+    fs::write(folder.join("src/deep/a.md"), format!("In {home}."))?;
+    std::os::unix::fs::symlink(&home, folder.join("link"))?;
+    let said = names.tree(&folder)?.to_string();
+    let mut lines: Vec<&str> = said.lines().collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [format!("link:1: {home}"), format!("src/deep/a.md:1: {home}.")]);
+    assert!(matches!(
+        names.tree(Path::new("/no/such/folder")),
+        Err(NamesError::Read { .. })
+    ));
+    Ok(())
+}
+
+/// Break: take one of these for a clean text.
+#[test]
+fn a_search_that_cannot_run_finds_no_text_clean() -> Outcome {
+    let company = Company::new()?;
+    for words in ["", "\n", &format!("{OWNER}\n\n"), "x*\n", "(\n"] {
+        company.setting("company.words", words)?;
+        assert!(company.names().is_err(), "{words:?}");
+    }
+    fs::remove_file(company.home.path().join("build/company.words"))?;
+    assert!(matches!(company.names(), Err(NamesError::Settings(_))));
+    let company = Company::new()?;
+    let names = company.names()?;
+    let gone = "1".repeat(40);
+    for lines in [
+        format!("HEAD {gone} refs/heads/main {NONE}\n"),
+        "HEAD main\n".to_owned(),
+    ] {
+        assert!(names.push(&company.clone(), "origin", &lines).is_err(), "{lines}");
+    }
+    let deleted = format!("(delete) {NONE} refs/heads/{OWNER} {gone}\n");
+    assert!(names.push(&company.clone(), "origin", &deleted)?.is_empty());
+    Ok(())
+}
+
+/// Break: name the word for a text that doesn't hold it, or none for one that does.
+#[test]
+fn a_word_with_another_in_its_place_is_told() -> Outcome {
+    let company = Company::new()?;
+    company.setting("names.toml", &format!("[instead]\n{OWNER} = \"`the owner`\"\n"))?;
+    let names = company.names()?;
+    let told = |text: &str| {
+        names
+            .instead(&names.text(text))
+            .map(|(_, instead)| instead.to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(told(&format!("What {OWNER} said.")), ["`the owner`"]);
+    assert!(told("What nobody said.").is_empty());
+    Ok(())
+}
+
+/// Its own name stands in each link to a public repository. Break: let it out where more follows, or any case but one.
+#[test]
+fn a_public_repository_s_own_name_is_no_name() -> Outcome {
+    let names = Company::new()?.names()?;
+    let link = |repo: &str| names.text(&format!("https://github.com/{repo}/pull/9")).to_string();
+    assert_eq!(link(&PROGRAM_REPOSITORY), "");
+    assert_eq!(link(&PROGRAM_REPOSITORY.to_uppercase()), "");
+    assert_eq!(
+        link(&format!("{}-private", &*PROGRAM_REPOSITORY)),
+        format!("text:1: {}\n", login())
+    );
+    assert_eq!(link(&format!("{}/other", login())), format!("text:1: {}\n", login()));
+    Ok(())
+}

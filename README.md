@@ -153,7 +153,9 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 
 | File | What it decides |
 |---|---|
-| `company.toml` | the owner, the company's repository, its GitHub App and its folders; `program` is the repository of `co`'s own code, for `co update`; `public` lists your own repositories that strangers read: what a member writes there or in `program` with `gh` first passes `build/names.sh text`, a program of yours that ends with 1 where it finds a word you don't want read. Without it nothing is sent there |
+| `company.toml` | the owner, the company's repository, its GitHub App and its folders; `program` is the repository of `co`'s own code, for `co update`; `public` lists your own repositories that strangers read: what a member writes there or in `program` with `gh` first passes `co names text` |
+| `company.words` | the words that name you, one a line, each a regular expression: `co names` finds them, your ids, credentials and paths under `/Users/` in a text, a folder or a push. Without it nothing is sent to a public repository |
+| `names.toml` | may be missing. `[[outside]]` gives the `path` and the `blob` of a file of others, whose own words are no names; `[instead]` says what to write in place of a word |
 | `roles.toml`, `templates`, `briefs`, `docs/org.md` | the roles, and the texts their prompts are made from; a role's `effort` (`medium` where unset), `user_servers = true` for a role whose sessions load your own MCP servers, `records = true` for one that may write a knowledge record |
 | `routing.toml` | the triage questions, which reviews a change needs, in `next_piece` which members hear of their next piece of work as a turn ends, and in `news` which hear, as a turn ends, what the tasks they run did that the owner has not been told; from the moment in `named_rows_free` a row that names a member who has not begun it is open to the others of its role; for a pull request linked from the moment in `reviewers_called` on, `co` calls each reviewer it needs once it is no draft |
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |
