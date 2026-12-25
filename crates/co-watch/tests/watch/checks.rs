@@ -506,6 +506,7 @@ fn a_row_names_one_check_with_all_its_figures() {
             "mcp_server = { entry = \"m\", url = \"menu/mcp\", helper = \"h\", answers = 401, mend = \"m\" }",
             "no address",
         ),
+        ("deployed_image = { called = \"the oven\" }", "pods"),
     ] {
         let refused = row(work).expect_err(work);
         assert!(refused.contains(says), "{work}: {refused}");

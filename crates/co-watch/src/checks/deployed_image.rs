@@ -247,7 +247,7 @@ impl Look<'_> {
 
     /// The JSON that `program` prints.
     fn answer<T: DeserializeOwned>(&self, program: &'static str, words: &[&str]) -> Result<T, Unread> {
-        let argv = [program].iter().chain(words).map(|word| (*word).to_owned());
+        let argv = [program].into_iter().chain(words.iter().copied()).map(str::to_owned);
         let command = Command::new(argv, self.left()?).env(self.env.clone());
         let done = self.runner.run(&command)?.checked()?;
         serde_json::from_slice(&done.stdout).map_err(|error| Unread::Shape {

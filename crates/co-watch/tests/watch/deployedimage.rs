@@ -161,15 +161,16 @@ impl CommandRunner for Testnet {
 impl Testnet {
     /// The newest image is served, and it holds the version of the base merged two days ago.
     fn sound() -> Testnet {
-        let version = format!("Google Chrome {CHROME}\n");
         Testnet {
             pods: vec![NEW, NEW],
             images: Some(vec![
-                Pushed::new(OLD, OLDER, ago(days(9))),
-                Pushed::new(NEW, SERVED, ago(days(2))),
+                Pushed::new(OLD, OLDER, ago(days(30))),
+                Pushed::new(NEW, SERVED, ago(days(5))),
             ]),
-            prs: Some(vec![merged(open(1, BASE, days(3)), days(2))]),
-            builds: BTreeMap::from([(SERVED, version.clone()), (BASE, version)]),
+            prs: Some(vec![merged(open(1, BASE, days(4)), days(2))]),
+            builds: [SERVED, OLDER, BASE, NEXT_BASE]
+                .map(|commit| (commit, format!("check\tGoogle Chrome {CHROME} \n")))
+                .into(),
         }
     }
 

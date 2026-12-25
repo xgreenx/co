@@ -7,7 +7,7 @@ use co_core::company::OWNER_LOGIN;
 use co_core::{At, Changed, Conclusion, PrState, RunError};
 use co_fixtures::github::{Answer, ScriptedGh, opened};
 use co_fixtures::tasks::commit_id;
-use co_github::{Commit, Compare, FileDiff, GitHub, GitHubError, PullRequest, PushKind, SearchKind};
+use co_github::{Commit, Compare, FileDiff, GitHub, GitHubError, Opened, PullRequest, PushKind, SearchKind};
 
 use crate::{repo, sha};
 
@@ -167,7 +167,13 @@ mod reads {
             paths: vec!["a".to_owned(), "b/c".to_owned()],
         };
         assert_eq!(opened, [wanted]);
-        assert!(script.calls()[0].contains("--state all --author app/dependabot"), "{:?}", script.calls());
+        assert!(
+            script.calls()[0]
+                .join(" ")
+                .contains("--state all --author app/dependabot"),
+            "{:?}",
+            script.calls()
+        );
     }
 
     #[test]
