@@ -24,6 +24,7 @@ use co_review::live::Live;
 use co_review::merge::{MergeRequest, Merging};
 use co_review::verdict::Judgment;
 use co_store::log::LogRow as _;
+use co_store::origin::NAMED;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
@@ -73,12 +74,7 @@ impl Small {
         fs::hard_link(env!("CARGO_BIN_EXE_co"), root.join("bin/co"))?;
         symlink("../build/company.toml", root.join("bin/co.toml"))?;
         root.init("main");
-        root.run(&["remote", "add", "origin", &format!("https://github.com/{REPO}.git")]);
-        let here = format!(
-            "[url \"{}\"]\ninsteadOf = https://github.com/{REPO}.git\n",
-            root.display()
-        );
-        fs::write(small.home.path().join(".gitconfig"), here)?;
+        root.run(&["remote", "add", "origin", &root.display().to_string()]);
         Ok(small)
     }
 
@@ -158,6 +154,7 @@ impl Small {
             ("PATH", path),
             ("HOME", self.home.path().into()),
             ("CO_STORE", self.tasks().into()),
+            (NAMED, self.root().into()),
             ("CLAUDE_CODE_HOST_SESSION_ID", "local_manager".into()),
             ("CLAUDE_CODE_SESSION_ID", "claude-manager".into()),
         ]);

@@ -46,6 +46,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
 use co_messages::send::{Secrets, Sending};
+use co_store::origin::NAMED;
 use co_store::store::Store;
 use co_web::Served;
 use rustix::process::getuid;
@@ -2937,10 +2938,7 @@ impl Origin {
         let main = &paged.checkout;
         let folder = paged.pages.join(Origin::REPO);
         main.root.copy_to(&folder);
-        let address = format!("https://github.com/{}", Origin::REPO);
-        main.git(&["remote", "add", "origin", &address]);
-        let instead = format!("url.{}.insteadOf", folder.display());
-        main.git(&["config", &instead, &address]);
+        main.git(&["remote", "add", "origin", &folder.display().to_string()]);
         Origin {
             paged,
             folder,
@@ -2964,11 +2962,13 @@ impl Origin {
             let head = self.folder.run(&["rev-parse", branch]);
             github.prs.insert(branch.clone(), opened(Origin::link(at + 1), head));
         }
+        let folder = self.folder.display().to_string();
         let env = self.paged.env(&[
             ("GIT_AUTHOR_NAME", "t"),
             ("GIT_AUTHOR_EMAIL", "t@t"),
             ("GIT_COMMITTER_NAME", "t"),
             ("GIT_COMMITTER_EMAIL", "t@t"),
+            (NAMED, &folder),
         ]);
         let live = Live {
             main: self.paged.checkout.root.clone(),

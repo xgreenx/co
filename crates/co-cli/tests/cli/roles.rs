@@ -21,6 +21,7 @@ use co_fixtures::tasks::{TaskFolder, commit_id, session};
 use co_fixtures::{Prepared, Program};
 use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, PROMPTS, Personality};
 use co_store::log::LogRow as _;
+use co_store::origin::NAMED;
 use co_store::roster::{Change, FOLDER};
 use tempfile::TempDir;
 
@@ -155,6 +156,7 @@ impl World {
             .env("HOME", self.dir.path().join("home"))
             .env("CO_CHECKOUT", &self.root)
             .env("CO_STORE", self.tasks.root())
+            .env(NAMED, &self.root)
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_dev")
             .current_dir(folder)
             .output()?;
@@ -229,6 +231,7 @@ impl World {
             .env("PATH", self.path())
             .env("HOME", self.dir.path().join("home"))
             .env("CLAUDE_PROJECT_DIR", &self.root)
+            .env(NAMED, &self.root)
             .current_dir(&self.root);
         hook
     }
