@@ -185,7 +185,7 @@ pub struct Words {
 
 impl Words {
     /// The words in `folder`, a folder of this Mac's own state, never of the store: who can push to the store could
-    /// write a line there. The files that waited too long for a word go.
+    /// write a line there.
     pub fn open(
         folder: &Path,
         company: Arc<dyn Company>,
@@ -196,19 +196,13 @@ impl Words {
             tracing::warn!(%error, "the log of the owner's words does not read: none is taken or shown");
             error.to_string()
         });
-        let words = Words {
+        Words {
             log,
             files: Files::beside(folder),
             company,
             approvals,
             clock,
-        };
-        if words.log.is_ok()
-            && let Err(error) = words.room()
-        {
-            tracing::warn!(%error, "the files that waited too long stay");
         }
-        words
     }
 
     /// The word with this number.

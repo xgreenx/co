@@ -228,6 +228,11 @@ impl<'d> Routes<'d> {
         })
     }
 
+    /// The owner's words.
+    pub fn words(&self) -> Arc<Words> {
+        Arc::clone(&self.words)
+    }
+
     /// The judgements of members' stops the handlers ask.
     pub fn hearing(&self) -> Arc<StoreHearing> {
         Arc::clone(&self.hearing)
