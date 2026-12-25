@@ -190,17 +190,6 @@ impl ReadStore {
 }
 
 impl Store {
-    /// Opens a task: its hand-written files from the build's templates, and its creation as the first event.
-    pub fn create(
-        &self,
-        title: &str,
-        repos: &[String],
-        writer: Writer<'_, impl Carries + ?Sized>,
-        build: &Build,
-    ) -> Result<Task, LoadError> {
-        self.write(|write| write.create(title, repos, writer, build))
-    }
-
     /// Writes the event `decide` takes from the task's state under the store lock; a refusal from it writes nothing. A
     /// message or a PR verdict also appends `text` to the PR's thread, in the same commit.
     pub fn append<E: From<LoadError> + From<StoreError>>(

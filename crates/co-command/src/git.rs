@@ -1,5 +1,9 @@
 //! The git settings every company session runs with, which `.claude/settings.json` gives Claude Code as variables:
-//! GitHub's credentials come from the App's helper alone, and an ssh remote of GitHub turns into https.
+//! GitHub's credentials come from the App's helper alone, and an ssh remote of GitHub turns into https. Beside them, the
+//! shim that stands before git.
+
+mod call;
+mod shim;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -7,6 +11,9 @@ use std::fmt;
 
 use co_core::Env;
 use co_core::company::{CHECKOUT, PUBLIC_REPOSITORIES};
+
+pub use call::GitCall;
+pub use shim::{GitShim, GitShimError};
 
 /// The variable that stops git asking at a terminal.
 const TERMINAL_PROMPT: (&str, &str) = ("GIT_TERMINAL_PROMPT", "0");

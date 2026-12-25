@@ -70,6 +70,8 @@ impl Company<'_, Store> {
         if self.approval_stands(by.github, request)? {
             return Err(request.unapproved(format!("one stands at {sha}, and GitHub still asks for another")));
         }
+        // Checked ahead of the approval, so faulty files are never approved; `land` looks again, as main may move.
+        self.files_pass(by, request)?;
         let act = Act::Approve {
             pr: pr.clone(),
             head: sha.clone(),

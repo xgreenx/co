@@ -362,11 +362,8 @@ fn conversations_that_cannot_be_read_stand_as_a_stop_and_a_session_with_none_has
         fs::write(&path, &broken).expect("a transcript");
         let stop = company.stopped("dev-1").expect("a stop");
         assert_eq!(
-            (stop.line(str::to_owned), stop.deaf()),
-            (
-                format!("cannot tell whether a stop of yours stands: {why}; wait for {OWNER}"),
-                format!("not told apart from stopped ({why}): it hears nothing before {OWNER}'s word"),
-            ),
+            stop.line(str::to_owned),
+            format!("cannot tell whether a stop of yours stands: {why}; wait for {OWNER}"),
         );
     }
     fs::remove_file(&path).expect("a removed transcript");
@@ -1135,7 +1132,6 @@ fn what_is_said_of_a_line_that_does_not_parse_holds_none_of_its_bytes() {
         why.to_string(),
         format!("{why:?}"),
         stop.line(str::to_owned),
-        stop.deaf(),
         company.judged("dev-1").1,
     ];
     let line = format!("{payload}\"Request interrupted");

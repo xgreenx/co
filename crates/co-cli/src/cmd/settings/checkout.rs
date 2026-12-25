@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
+use co_command::names::Names;
 use co_core::company::{CHECKOUT, OWNER, WORK};
-use co_core::{Build, Config, Realpath as _, Refusal, StaffLimits};
+use co_core::{Build, Config, Env, Home, Realpath as _, Refusal, StaffLimits};
 use co_roles::roles::{Catalog, Compose, Member, Part, Reviewer, Role, Templates};
 
 use super::expected::FILE;
@@ -30,11 +31,17 @@ pub(crate) trait Within {
 
 impl Within for Path {
     fn read_within(&self, file: &str) -> io::Result<String> {
+        let outside = || io::Error::other("it lies outside the checkout");
         let path = self.join(file).realpath();
         if !path.starts_with(self.realpath()) {
-            return Err(io::Error::other("it lies outside the checkout"));
+            return Err(outside());
         }
-        fs::read_to_string(path)
+        // `realpath` leaves a link past its last hop as written: what the system resolves is what is read.
+        let resolved = path.canonicalize()?;
+        if !resolved.starts_with(self.canonicalize()?) {
+            return Err(outside());
+        }
+        fs::read_to_string(resolved)
     }
 }
 
@@ -47,11 +54,12 @@ pub(crate) struct Checkout {
     pub(crate) limits: StaffLimits,
     pub(crate) closed: Closed,
     pub(crate) table: Table,
+    pub(crate) names: Names,
 }
 
 impl Checkout {
-    /// The settings of the checkout `root`.
-    pub(crate) fn of(root: &Path) -> Result<Checkout, Refusal> {
+    /// The settings of the checkout `root`, whose search for names knows the skills of `home` and runs git with `env`.
+    pub(crate) fn of(root: &Path, home: &Home, env: &Env) -> Result<Checkout, Refusal> {
         let build = Build::at(root.join("build"));
         let refused =
             |what: &str, why: &dyn fmt::Display| Refusal::new(format!("build/{FILE} is not asked: {what}: {why}"));
@@ -60,6 +68,7 @@ impl Checkout {
             config: Config::load(&build).map_err(|e| refused("the settings", &e))?,
             limits: build.limits().map_err(|e| refused("limits.toml", &e))?,
             table: Table::of(&build).map_err(|e| refused("triggers.toml", &e))?,
+            names: Names::of(&build, home, env.clone()).map_err(|e| refused("the names", &e))?,
             closed: Closed::of(root, Path::new(HOME))?,
             root: root.to_owned(),
             build,

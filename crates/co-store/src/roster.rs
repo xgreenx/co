@@ -9,8 +9,8 @@ use std::time::SystemTime;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Build, CompanyRoles, ConfigError, MANAGER, Minute, Refusal, Refuses, StaffLimits, StoreJson, TEAM_LEAD, WordId,
-    json_lines,
+    At, Build, CompanyRoles, ConfigError, MANAGER, Minute, Proc, Refusal, Refuses, SessionRecords, StaffLimits,
+    StoreJson, TEAM_LEAD, WordId, json_lines,
 };
 use co_session::prompt::Prompted;
 use jiff::Timestamp;
@@ -411,6 +411,14 @@ impl Roster {
     /// The roster the store's log records.
     pub fn of(tasks: &(impl Tasks + ?Sized)) -> Result<Roster, RosterError> {
         Change::log_text(tasks)?.parse()
+    }
+
+    /// The Claude conversation that the session above `chain`'s command runs, by `records` and by what this log says the
+    /// session began last ([`SessionRecords::conversation`]).
+    pub fn conversation(&self, records: &SessionRecords, chain: &[Proc]) -> Option<String> {
+        let (session, _) = records.claude_session(chain)?;
+        let began = self.running.get(&session).map(|running| running.conversation.as_str());
+        records.conversation(chain, began)
     }
 
     fn apply(&mut self, change: Change) {

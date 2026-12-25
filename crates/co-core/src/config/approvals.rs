@@ -106,14 +106,15 @@ struct Gates {
     push: GateRow,
 }
 
+/// The shapes of a credential that a table of approvals.toml refuses.
 #[derive(Deserialize)]
-struct Refused {
+pub struct CredentialShapes {
     refuse: Vec<String>,
 }
 
-impl Refused {
+impl CredentialShapes {
     /// Its patterns, `table` named in an error; an empty list would let every credential pass.
-    fn patterns(&self, table: &str) -> Result<Arc<[Regex]>, ConfigError> {
+    pub fn patterns(&self, table: &str) -> Result<Arc<[Regex]>, ConfigError> {
         if self.refuse.is_empty() {
             return Err(ConfigError::Empty {
                 place: format!("[{table}] refuse"),
@@ -140,8 +141,8 @@ pub(crate) struct ApprovalsFile {
     roles: Vec<String>,
     #[serde(default)]
     store: Store,
-    threads: Refused,
-    notes: Refused,
+    threads: CredentialShapes,
+    notes: CredentialShapes,
     gate: Gates,
 }
 
@@ -181,15 +182,13 @@ impl Approvals {
     }
 
     fn found(kinds: &[Regex], text: &str) -> Option<String> {
-        let found = kinds.iter().find_map(|kind| {
-            let mut all = kind.captures_iter(text).filter(Approvals::counts);
-            all.next()?.get(0)
-        })?;
+        let first = |kind: &Regex| kind.captures_iter(text).find(Approvals::counts)?.get(0);
+        let found = kinds.iter().find_map(first)?;
         Some(format!("{}…", found.as_str().chars().take(6).collect::<String>()))
     }
 
     /// Whether what a pattern's `mixed` group names, when it has one, holds a digit and a letter: a word alone is none.
-    fn counts(found: &Captures<'_>) -> bool {
+    pub fn counts(found: &Captures<'_>) -> bool {
         found.name("mixed").is_none_or(|value| {
             let has = |kind: fn(&char) -> bool| value.as_str().chars().any(|c| kind(&c));
             has(char::is_ascii_digit) && has(char::is_ascii_alphabetic)

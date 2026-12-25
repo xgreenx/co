@@ -8,8 +8,8 @@ use std::time::Instant;
 use std::{fmt, slice, thread};
 
 use co_core::{
-    At, Beginning as _, Config, Critical, Decision, Group, HeldBy, MANAGER, MergeTable, PrState, PullRequestRef,
-    Refusal, RoleKey, Ruling, ScopedAnswer as _, Sha, ShortSha, Verdict,
+    At, Beginning as _, Config, Critical, Decision, DecisionId, Group, HeldBy, MANAGER, MergeTable, PrState,
+    PullRequestRef, Refusal, RoleKey, Ruling, ScopedAnswer as _, Sha, ShortSha, Verdict,
 };
 use co_github::{
     Activity, Carries, CarryError, Ci, FileDiff, GitHub, GitHubError, Look, MergeState, MergeStatus, Note,
@@ -60,6 +60,29 @@ impl LastVerdict {
     /// Whether it holds the merge of its pull request at `head`: the manager's `changes`, given there.
     pub(crate) fn holds(&self, head: &Sha) -> bool {
         !self.beside && self.role == MANAGER && self.decision == Decision::Changes && self.sha.as_ref() == Some(head)
+    }
+
+    /// What keeps it from being an approve of `head` that names the decision `id`, in words; none where it is one.
+    pub(crate) fn lacks_name(&self, head: &Sha, id: DecisionId) -> Option<String> {
+        let by = &self.by;
+        if self.decision != Decision::Approve {
+            return Some(format!("{by} asks for changes"));
+        }
+        if self.sha.as_ref() != Some(head) {
+            return Some(format!("{by} approves another commit"));
+        }
+        if Verdict::covers(&self.checks) == Some(id) {
+            return None;
+        }
+        let named = self
+            .checks
+            .iter()
+            .filter_map(|check| check.strip_prefix(Verdict::COVERS));
+        let named: Vec<&str> = named.collect();
+        Some(match named.is_empty() {
+            true => format!("{by} names no decision"),
+            false => format!("{by} names {}", named.join(", ")),
+        })
     }
 }
 
@@ -295,6 +318,17 @@ impl LastVerdict {
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Where `pr` stands: as `github` has it, with the verdicts of the task that links it.
     pub fn state(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
+        self.gathered(github, pr, || None)
+    }
+
+    /// [`Company::state`] with the pull request's `files` where they were asked for meanwhile; none where that read
+    /// failed, so that whoever needs them asks again.
+    fn gathered(
+        &mut self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        files: impl FnOnce() -> Option<Option<Vec<FileDiff>>>,
+    ) -> Result<State, CompanyError> {
         let at = At::from(self.store.as_ref().now());
         let asked = Instant::now();
         let (standing, tips) = Standing::read(github, pr)?;
@@ -306,7 +340,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             holds: self.holds.on(pr),
             standing,
             waits: Ok(None),
-            files: OnceLock::new(),
+            files: files().map_or_else(OnceLock::new, OnceLock::from),
             pin: OnceLock::new(),
         };
         // The pin is judged here, where the store's reviews are at hand; a later read without them finds it kept.
@@ -321,9 +355,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// Where `pr` stands, as [`Company::state`] has it, with the path of an open one whose merge waits for a check that
-    /// no approve at its head says.
+    /// no approve at its head says. Its files are asked for beside the head, so a push meanwhile may leave them those of
+    /// the head before: this is to read, and no merge goes by it.
     pub fn stands(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
-        let mut state = self.state(github, pr)?;
+        let mut state = thread::scope(|scope| {
+            let files = scope.spawn(|| github.whole_files(pr));
+            self.gathered(github, pr, || files.joined().ok())
+        })?;
         if state.standing.merge.state != PrState::Open || state.reviews.is_none() {
             return Ok(state);
         }

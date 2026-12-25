@@ -252,7 +252,7 @@ impl StopHook {
         if input.session_id.is_some() {
             let walked = crate::Company::user_records()
                 .ok()
-                .and_then(|records| records.conversation(&Pid::own().ancestors()));
+                .and_then(|records| records.conversation(&Pid::own().ancestors(), None));
             input.matches(walked.as_deref())?;
         }
         let desk = Desk::of(ctx.company.env(), ctx.company.build())?;

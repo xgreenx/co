@@ -4,6 +4,7 @@
 
 mod lanes;
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
@@ -22,8 +23,8 @@ use co_fixtures::Program as _;
 use co_fixtures::github::Repo as _;
 use co_fixtures::logs::Warnings;
 use co_run::{
-    End, Entry, Files, Follow, GRACE, Lane, Out, Over, Place, Places, Runs, RunsError, Standing, State, Stop, Turn,
-    What,
+    End, Entry, Files, Follow, GRACE, Lane, Out, Over, Place, Places, Runs, RunsError, Standing, Starts, State, Stop,
+    Turn, What,
 };
 use jiff::{SignedDuration, Timestamp};
 use nix::sys::signal::{Signal, kill};
@@ -103,8 +104,8 @@ fn a_run() {
             std::process::exit(0);
         }
         let script = if turn.lane() == Lane::Away { AWAY } else { SCRIPT };
-        let script = std::env::var_os(script).map(PathBuf::from);
-        let Some(back) = turn.run(script, &SystemClock).expect("an end") else {
+        let starts = std::env::var_os(script).map_or(Starts::Folder, |script| Starts::Script(script.into()));
+        let Some(back) = turn.run(starts, &SystemClock).expect("an end") else {
             break;
         };
         turn = back;
@@ -227,6 +228,13 @@ impl Machine {
     /// Lets the run's command end.
     fn go(&self, name: &str) {
         fs::write(self.path(&format!("{name}.go")), "go\n").expect("a word");
+    }
+
+    /// Lets a place go. A program that another test starts at that moment holds its lock too, until it is its own.
+    fn leaves(&self, place: Place) {
+        let id = place.id();
+        drop(place);
+        self.ended(id);
     }
 
     /// Waits until the run's process is gone, and says how it stands.
@@ -470,7 +478,7 @@ fn an_end_wakes_the_runs_it_may_let_go_and_no_other() {
         }
         // The next in line alone.
         assert_eq!(woken, 1);
-        drop(waiting.pop_front());
+        waiting.pop_front().into_iter().for_each(|place| machine.leaves(place));
     }
 }
 
@@ -515,7 +523,7 @@ fn a_further_part_hears_that_the_part_before_it_was_taken_out() {
     };
     let behind = [longest.id(), first.id()].map(|id| (id, Lane::Main));
     assert_eq!(look(), Standing::Behind(behind.to_vec()));
-    drop(first);
+    machine.leaves(first);
     assert_eq!(look(), Standing::First(1));
 }
 
@@ -625,6 +633,47 @@ fn a_run_alone_waits_for_both_lanes_and_holds_both() {
         order[4..],
         ["alone starts", "alone ends", "behind starts", "behind ends"]
     );
+}
+
+/// Breaks: let a quiet run go beside one of the other lane, wait for one that has not started, or wait for one on another
+/// machine.
+#[test]
+fn a_quiet_run_goes_once_nothing_else_runs_here() {
+    let machine = Machine::new();
+    let main = machine.add(machine.talking("main"));
+    machine.started("main");
+    let (waits, away) = (machine.what(&["true"]), machine.what(&["true"]));
+    let now = SystemClock.now().into();
+    // It waits behind the one that runs.
+    let _waits = machine.runs.add(waits, now).expect("a place");
+    let away = What {
+        lane: Lane::Away,
+        ..away
+    };
+    let away = machine.runs.add(away, now).expect("a place");
+    let mut there = away.entry().clone();
+    there.started = Some(now);
+    let file = machine.path(&format!("runs/{}.json", there.id));
+    fs::write(file, serde_json::to_string(&there).expect("a document")).expect("its file");
+
+    let short = What {
+        lane: Lane::Short,
+        ..machine.apart("short")
+    };
+    let short = machine.runs.add(short, now).expect("a place");
+    let standing = |quiet| {
+        let entry = Entry {
+            quiet,
+            ..short.entry().clone()
+        };
+        let stands = machine.runs.standing(&entry, NonZeroUsize::MIN, &mut Over::default());
+        stands.expect("a look")
+    };
+    assert_eq!(standing(false), Standing::First(1));
+    assert_eq!(standing(true), Standing::Behind(vec![(main, Lane::Main)]));
+    machine.go("main");
+    machine.ended(main);
+    assert_eq!(standing(true), Standing::First(1));
 }
 
 /// Breaks: count a run on another machine among those here; have a measurement here wait for it.
@@ -800,6 +849,23 @@ fn a_run_for_another_machine_alone_waits_until_that_one_may_answer() {
     machine.go("waits");
     assert_eq!(machine.ended(new), State::Ended(End::Passed));
     assert_eq!(machine.ended(waits), State::Ended(End::Passed));
+}
+
+/// Break: read the folder from its first run on, and a member's end reads every run the machine ever had.
+#[test]
+fn the_runs_since_a_moment_are_read_from_the_newest_back() {
+    let machine = Machine::new();
+    let moment = |hours| At::from(Timestamp::UNIX_EPOCH + SignedDuration::from_hours(hours));
+    let ids = [1, 2, 3].map(|hours| {
+        let place = machine.runs.add(machine.what(&["true"]), moment(hours));
+        place.expect("a place").id()
+    });
+    let since = |hours| {
+        let found = machine.runs.added_since(moment(hours)).expect("the runs");
+        found.iter().map(|entry| entry.id).collect::<Vec<_>>()
+    };
+    assert_eq!(since(3), [ids[2]]);
+    assert_eq!(since(2), [ids[2], ids[1]]);
 }
 
 /// Break: hear of runs that are added alone.
@@ -1151,20 +1217,41 @@ fn a_build_keeps_each_program_it_made_until_its_clone_builds_it_again_or_a_day_i
     assert!(programs(second).is_empty());
 }
 
-/// Breaks: let the programs stay on a full disk; remove them on one with room.
+/// The oldest programs go first, one run's after another until the disk has room again, and those that a member had no time
+/// to start yet stay. Breaks: let the programs stay on a full disk; remove them on one with room; remove all at once, or
+/// the newest first; remove those of a run that has just ended.
 #[test]
-fn programs_of_ended_runs_go_once_the_disk_has_too_little_room() {
+fn the_oldest_programs_go_until_the_disk_has_room() {
     let machine = Machine::new();
-    let run = machine.add(machine.what(&["true"]));
-    assert_eq!(machine.ended(run), State::Ended(End::Passed));
-    let folder = machine.path(&format!("runs/{run}.programs"));
-    fs::create_dir(&folder).expect("a folder");
-    fs::write(folder.join("tool"), "built").expect("a program");
+    let runs = [0; 4].map(|_| {
+        let run = machine.add(machine.what(&["true"]));
+        assert_eq!(machine.ended(run), State::Ended(End::Passed));
+        let folder = machine.path(&format!("runs/{run}.programs"));
+        fs::create_dir(&folder).expect("a folder");
+        fs::write(folder.join("tool"), "built").expect("a program");
+        run
+    });
+    let now = SystemClock.now();
+    for (run, hours) in runs.into_iter().zip([3, 9, 6, 1]) {
+        let mut entry = machine.runs.one(run).expect("the run").entry;
+        entry.ended = Some((now - SignedDuration::from_hours(hours)).into());
+        let file = machine.path(&format!("runs/{run}.json"));
+        fs::write(file, serde_json::to_string(&entry).expect("a document")).expect("its file");
+    }
+    let stay = || runs.map(|run| machine.runs.programs(run).expect("a folder").len());
 
-    machine.runs.spare_programs(0).expect("the disk");
-    assert_eq!(machine.runs.programs(run).expect("a folder").len(), 1);
-    machine.runs.spare_programs(u64::MAX).expect("the disk");
-    assert!(machine.runs.programs(run).expect("a folder").is_empty());
+    machine.runs.spare_programs(now.into(), || Ok(false)).expect("the disk");
+    assert_eq!(stay(), [1, 1, 1, 1]);
+    let looks = Cell::new(0);
+    let short_twice = || Ok(looks.replace(looks.get() + 1) < 2);
+    machine.runs.spare_programs(now.into(), short_twice).expect("the disk");
+    assert_eq!(stay(), [1, 0, 0, 1]);
+    machine
+        .runs
+        .spare_programs(now.into(), || machine.runs.short_of(u64::MAX))
+        .expect("the disk");
+    assert_eq!(stay(), [0, 0, 0, 1]);
+    assert!(!machine.runs.short_of(0).expect("the disk"));
 }
 
 /// Breaks: take any clone without a repository for a small package; look past a path, a git or a workspace dependency.

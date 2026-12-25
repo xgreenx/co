@@ -451,7 +451,16 @@ impl Company<'_> {
             }
             _ => None,
         };
+        let steps = match rewrite.steps.is_empty() {
+            true => Vec::new(),
+            false => {
+                let held = write.text(id, file)?;
+                self.step_rows(write, rewrite, &over(&held)?)?
+            }
+        };
         let (before, after) = write.replace(id, file, over, file.name())?;
+        let lost = Company::steps_lost(write, rewrite.task_id, &steps)?;
+        write.add_task_rows(id, &steps, "steps")?;
         let mut owes = Vec::new();
         if let Some(split) = split {
             if split.answer.is_none() {
@@ -470,6 +479,7 @@ impl Company<'_> {
             before,
             after,
             owes,
+            lost,
         })
     }
 }

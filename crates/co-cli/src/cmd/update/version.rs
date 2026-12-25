@@ -10,16 +10,17 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use clap::Args;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::{
-    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, Refusal, Replace as _, Sha, ShortSha as _,
-    System, SystemClock,
+    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, ORIGIN_MAIN, PullRequestRef, Refusal,
+    Replace as _, Sha, ShortSha as _, System, SystemClock,
 };
 use co_github::Commit;
 use co_messages::queue::QueueCheck;
+use co_store::order::Subtask;
 use co_store::store::Store;
 use co_sys::FileLock;
 use jiff::{SignedDuration, Timestamp};
@@ -29,9 +30,10 @@ use serde::{Deserialize, Serialize};
 use super::beside::ACTS;
 use super::faults::Faults;
 use super::fetch::{Release, Version};
-use super::live::{CompanyRequests, Requests};
+use super::live::{CompanyRequests, Offer, Offered, Requests};
 use super::main_git::MainGit;
 use super::pin::{FOLDER, PIN, Pin};
+use super::trial::{Trial, Tries};
 use super::{BUILDS, BUILT, CURRENT, CompanyDaemon, MIN_FREE, SETTINGS, Tree, Update};
 use crate::cmd::msg::Print as _;
 use crate::{Checked, Command as CliCommand, Context};
@@ -46,6 +48,9 @@ const TRIAL: &str = "tried.json";
 const FAULTS: &str = "faults.json";
 /// How long one command of a trial or a look may take.
 const TRIED: Duration = Duration::from_secs(60 * 60);
+/// How long the services of a new program may take to answer a look, and the wait between two tries.
+const UP_WITHIN: Duration = Duration::from_secs(60);
+const TRY_AGAIN: Duration = Duration::from_secs(1);
 /// The variable that names a trial's command the program under trial.
 const PROGRAM: &str = "CO_TRIED";
 /// The variable that names the number of the version that passed to a command.
@@ -60,6 +65,10 @@ pub struct VersionArgs {
     /// the look goes on.
     #[arg(long, value_name = "WHY")]
     pub seen: Option<String>,
+    /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
+    /// its caller as the author, and prints the questions on it.
+    #[arg(long)]
+    pub row: Option<Subtask>,
 }
 
 /// Where a version goes.
@@ -189,8 +198,12 @@ pub struct Way<'a> {
     pub update: Update<'a>,
     /// Where the request is opened and merged.
     pub requests: &'a dyn Requests,
+    /// Who tries its program.
+    pub trial: &'a dyn Tries,
     /// The members' work folder, which holds the log.
     pub work: &'a Path,
+    /// How long the restarted services may take to pass a look.
+    pub up_within: Duration,
 }
 
 impl CliCommand for VersionArgs {
@@ -209,7 +222,9 @@ impl CliCommand for VersionArgs {
         };
         let github = ctx.company.github()?;
         let env = ctx.company.env();
-        let work = ctx.company.home()?.work();
+        let home = ctx.company.home()?.clone();
+        let work = home.work();
+        let trial = Trial(home);
         let way = Way {
             update: Update {
                 checkout: main.clone(),
@@ -221,7 +236,9 @@ impl CliCommand for VersionArgs {
                 min_free: MIN_FREE,
             },
             requests: &CompanyRequests { main: &main, env },
+            trial: &trial,
             work: &work,
+            up_within: UP_WITHIN,
         };
         way.go(&self, ctx.out)?;
         Ok(ExitCode::SUCCESS)
@@ -259,7 +276,7 @@ impl Way<'_> {
                 if args.seen.is_some() {
                     return Err(format!("--seen is for the faults of {named}, which main names")).at(Stage::Checks);
                 }
-                return self.requested(&next, to, out);
+                return self.requested(&next, args, out);
             }
         }
         if let Some(why) = &args.seen {
@@ -273,7 +290,8 @@ impl Way<'_> {
     }
 
     /// Opens the request of `next`, or merges the open one and installs what it names.
-    fn requested(&self, next: &Next, to: &To, out: &mut dyn Write) -> Result<(), Refusal> {
+    fn requested(&self, next: &Next, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
+        let to = &args.to;
         let main = self.main();
         let ours = main.repository()?;
         if let Some(request) = self.update.github.open_pr(&ours, &next.branch).at(Stage::Request)? {
@@ -294,11 +312,17 @@ impl Way<'_> {
             return self.install(&head, &next.commit, to, out);
         }
         next.commit.prove(self.update.github).at(Stage::Checks)?;
-        let link = self.offered(next, out)?;
+        let (link, head) = self.offered(next, out)?;
+        out.print(format_args!("{link} names {}\n", next.commit))?;
+        let offered = Offered {
+            pr: &link,
+            branch: &next.branch,
+            head: &head,
+        };
+        offered.asks(self.requests, args.row.as_ref(), out).at(Stage::Request)?;
         out.print(format_args!(
-            "{link} names {}\nonce the approvals that `co pr state {link}` asks for are in, run `co version {to}` again: \
-             it merges the request and installs the version\n",
-            next.commit
+            "once the approvals that `co pr state {link}` asks for are in, run `co version {to}` again: \
+             it merges the request and installs the version\n"
         ))
     }
 
@@ -374,7 +398,7 @@ impl Way<'_> {
     }
 
     /// Makes the pin of `next` on `head` in a checkout of its own, tries it there and opens its request.
-    fn offered(&self, next: &Next, out: &mut dyn Write) -> Result<String, Refusal> {
+    fn offered(&self, next: &Next, out: &mut dyn Write) -> Result<(PullRequestRef, Sha), Refusal> {
         let own = self.own(&next.commit);
         let main = self.main();
         let checkout = own.join("checkout");
@@ -395,6 +419,10 @@ impl Way<'_> {
             .at(Stage::Pin)?;
         there
             .git(&["checkout", "--quiet", "--detach", next.on.as_str()])
+            .at(Stage::Pin)?;
+        // The clone took the main checkout's own branch for origin's main, and that one may be behind.
+        there
+            .git(&["update-ref", ORIGIN_MAIN, next.on.as_str()])
             .at(Stage::Pin)?;
         fs::create_dir_all(&bin).at(Stage::Pin)?;
         let laid = bin.join(CURRENT);
@@ -468,12 +496,19 @@ impl Way<'_> {
             );
         }
         let trials = Trials::of(&Build::at(checkout.join(BUILT))).at(Stage::Trial)?;
-        commands.extend(trials.trial.iter().cloned());
-        for command in &commands {
-            self.ran(command, &checkout, &[(PROGRAM, program.as_os_str().to_owned())])
-                .at(Stage::Trial)?;
-            out.print(format_args!("passed: {}\n", command.join(" ")))?;
-        }
+        self.passes(&commands, &program, &checkout, out)?;
+        // The version before has served; a fault of the one that serves must not wait for a trial of it.
+        let took = match next.made {
+            Made::Release(_) => {
+                let began = Instant::now();
+                self.trial.run(&program).at(Stage::Trial)?;
+                let took = began.elapsed();
+                out.print(format_args!("served a store of its own in {} s\n", took.as_secs()))?;
+                Some(took)
+            }
+            Made::Merge(_) => None,
+        };
+        self.passes(&trials.trial, &program, &checkout, out)?;
         let record = Tried {
             head: tried.clone(),
             back: matches!(next.made, Made::Merge(_)),
@@ -484,11 +519,30 @@ impl Way<'_> {
         let to = format!("+{tried}:refs/heads/{}", next.branch);
         main.git(&["push", "--quiet", &main.address()?, &to])
             .at(Stage::Request)?;
-        let body = next.body(&trials);
-        let link = self
-            .requests
-            .open(&main.repository()?, &next.branch, &next.title(), &body);
-        Ok(link.at(Stage::Request)?.to_string())
+        let body = next.body(&trials, took);
+        let offer = Offer {
+            repo: &main.repository()?,
+            branch: &next.branch,
+            title: &next.title(),
+            body: &body,
+        };
+        Ok((self.requests.open(&offer).at(Stage::Request)?, tried))
+    }
+
+    /// Runs `commands` in `checkout`, each told of the `program` under trial.
+    fn passes(
+        &self,
+        commands: &[Vec<String>],
+        program: &Path,
+        checkout: &Path,
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
+        for command in commands {
+            self.ran(command, checkout, &[(PROGRAM, program.as_os_str().to_owned())])
+                .at(Stage::Trial)?;
+            out.print(format_args!("passed: {}\n", command.join(" ")))?;
+        }
+        Ok(())
     }
 
     /// Takes away the checkout of a trial.
@@ -525,16 +579,18 @@ impl Way<'_> {
         let program = checkout.join("bin").join(CURRENT);
         let trials = Trials::of(&Build::at(checkout.join(BUILT))).at(Stage::Look)?;
         let reads = [program.display().to_string(), "settings".to_owned()];
-        for command in [&reads[..]].into_iter().chain(trials.look.iter().map(Vec::as_slice)) {
-            self.ran(command, checkout, &[(PROGRAM, program.as_os_str().to_owned())])
-                .at(Stage::Look)?;
+        let named = [(PROGRAM, program.as_os_str().to_owned())];
+        self.ran(&reads, checkout, &named).at(Stage::Look)?;
+        for command in &trials.look {
+            self.passes_once_up(command, checkout, &named).at(Stage::Look)?;
         }
         if let Some(log) = &trials.log {
             let began = self.serves_since().at(Stage::Look)?;
             // Nothing tells that a fault stays away: the time has to pass.
             let left = (began + log.after).duration_since(Timestamp::now());
             if left.is_positive() {
-                out.print(format_args!("serves; its log is read in {left:#}\n"))?;
+                let shown = SignedDuration::from_secs(left.as_secs());
+                out.print(format_args!("serves; its log is read in {shown:#}\n"))?;
                 SystemClock.sleep(left.unsigned_abs());
             }
             let mut named: Named = self.kept(version, FAULTS).at(Stage::Look)?.unwrap_or_default();
@@ -576,6 +632,19 @@ impl Way<'_> {
         Timestamp::try_from(laid.map_err(|e| unread(e.to_string()))?).map_err(|e| unread(e.to_string()))
     }
 
+    /// Runs `command` as [`Way::ran`] does, again and again while it fails, for as long as the services may take. They
+    /// start anew with the program, and none of them tells when it answers.
+    fn passes_once_up(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
+        let began = Instant::now();
+        loop {
+            let ran = self.ran(command, folder, vars);
+            if ran.is_ok() || began.elapsed() + TRY_AGAIN > self.up_within {
+                return ran;
+            }
+            SystemClock.sleep(TRY_AGAIN);
+        }
+    }
+
     /// Runs `command` in `folder` with `vars`; its words where it fails.
     fn ran(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
         let mut env = self.update.env.clone().real();
@@ -583,7 +652,34 @@ impl Way<'_> {
             env.0.insert(name.into(), value.clone());
         }
         let run = Command::new(command.iter().cloned(), TRIED).cwd(folder).env(env);
-        Ok(System::default().run(&run).and_then(Done::checked)?)
+        let done = System::default().run(&run)?;
+        if done.succeeded() {
+            return Ok(done);
+        }
+        // A script says why it fails on either output.
+        let said = format!("{}\n{}", String::from_utf8_lossy(&done.stdout), done.said());
+        let ended = done
+            .code
+            .map_or("ended by a signal".to_owned(), |code| format!("exited {code}"));
+        Err(Refusal::new(format!(
+            "`{}` {ended}: {}",
+            command.join(" "),
+            Tail(&said)
+        )))
+    }
+}
+
+/// The last lines of what a command said.
+pub(crate) struct Tail<'a>(pub(crate) &'a str);
+
+impl Tail<'_> {
+    const LINES: usize = 20;
+}
+
+impl fmt::Display for Tail<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let lines: Vec<&str> = self.0.lines().filter(|line| !line.trim().is_empty()).collect();
+        f.write_str(&lines[lines.len().saturating_sub(Self::LINES)..].join("\n"))
     }
 }
 
@@ -678,7 +774,8 @@ impl Next {
         }
     }
 
-    fn body(&self, trials: &Trials) -> String {
+    /// The text of its request; `took` is how long the program's own trial ran.
+    fn body(&self, trials: &Trials, took: Option<Duration>) -> String {
         let (why, changes) = match &self.made {
             Made::Release(version) => (
                 format!("The company's `co` moves to version {version}."),
@@ -689,6 +786,10 @@ impl Next {
                 format!("All else that {merge} changed is undone with it."),
             ),
         };
+        let served = took.map_or_else(String::new, |took| {
+            let took = took.as_secs();
+            format!("- The program served a manager and two members on a store of its own, in {took} s.\n")
+        });
         let passed: String = trials
             .trial
             .iter()
@@ -697,7 +798,7 @@ impl Next {
         format!(
             "{why}\n\n**Changes**\n- `{PIN}` names {}/commit/{} in place of `{}`. {changes}\n\n\
              **Verified**\n- The commit is on `main` of its repository, and its checks passed there.\n- The program reads \
-             the settings of this request.\n{passed}\n**Not verified**\n- The program on the live store: `co version` \
+             the settings of this request.\n{served}{passed}\n**Not verified**\n- The program on the live store: `co version` \
              looks at it once it serves.\n",
             self.commit.url(),
             self.commit.rev,

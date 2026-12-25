@@ -38,11 +38,6 @@ impl Login {
         Self("ghost".into())
     }
 
-    /// The App's login.
-    pub fn app() -> Self {
-        Self(APP_LOGIN.to_owned())
-    }
-
     /// Its spelling as an app's, for an answer that names an app `acme` and says beside it that it is one.
     pub(crate) fn of_app(self) -> Self {
         match Self::account(&self.0) {

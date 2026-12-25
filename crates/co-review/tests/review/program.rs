@@ -236,6 +236,7 @@ fn a_live_note_gets_its_row_and_the_row_closed_as_done_ends_it() -> Outcome {
         results: &results,
         seen: Some(&seen),
         parts: &parts,
+        ..Done::default()
     };
     close(planned, How::Dropped("no program does it"))?;
     assert_eq!(state(planned)?, State::Live);

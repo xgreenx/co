@@ -1,44 +1,26 @@
-//! `push-stop`: whether the owner's stop holds a push, asked by the git shim before git runs one. A push is refused
+//! Whether the owner's stop holds a push, asked by `co git` before git runs one. A push is refused
 //! where the open pull request of a branch it sends is for rows the stop holds, or, where no linked request has that
 //! branch, where its pusher owns one open row and the stop holds that row. A commit, a fetch and every other command go
 //! on. A push it cannot place is told and goes, and so does every push while the store or GitHub does not answer.
 
+use std::env;
+use std::ffi::OsStr;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 
-use clap::Args;
+use co_command::git::GitCall;
 use co_core::{GitDir, PullRequestRef, Refusal, Repo};
 use co_github::{GitHub as _, GitReads as _};
 use co_store::task::Tasks as _;
 
+use crate::Company;
 use crate::cmd::run::stopped::Stopped;
-use crate::{Company, NO};
-
-/// git's own options that take the next word as their value.
-const VALUED_OWN: [&str; 7] = [
-    "-c",
-    "--git-dir",
-    "--work-tree",
-    "--namespace",
-    "--config-env",
-    "--attr-source",
-    "--exec-path",
-];
 
 /// The options of `git push` that take the next word as their value.
 const VALUED_PUSH: [&str; 4] = ["-o", "--push-option", "--receive-pack", "--exec"];
 
 /// The options of `git push` that send branches no word names.
 const EVERY_BRANCH: [&str; 3] = ["--all", "--branches", "--mirror"];
-
-/// `push-stop`: asked by the git shim with git's words; refused where the owner's stop holds the push.
-#[derive(Debug, Args)]
-pub struct PushStopArgs {
-    /// git's words, as the shim got them.
-    #[arg(last = true)]
-    words: Vec<String>,
-}
 
 /// A push as git's words say it: the folder it runs in, the remote it names, and the branches it sends, each by its
 /// name, or none for the folder's own branch.
@@ -61,27 +43,18 @@ enum Words {
 }
 
 impl Words {
-    /// git's `words`, run in `cwd`.
-    fn of(words: &[String], cwd: &Path) -> Words {
-        let mut folder = cwd.to_owned();
-        let mut words = words.iter();
-        let command = loop {
-            match words.next().map(String::as_str) {
-                None => return Words::Other,
-                Some("-C") => match words.next() {
-                    Some(to) => folder = folder.join(to),
-                    None => return Words::Other,
-                },
-                Some(own) if VALUED_OWN.contains(&own) => {
-                    words.next();
-                }
-                Some(own) if own.starts_with('-') => {}
-                Some(command) => break command,
-            }
-        };
-        if command != "push" {
+    /// What `call` is, run in `cwd`.
+    fn of(call: &GitCall, cwd: &Path) -> Words {
+        if call.command() != Some(OsStr::new("push")) {
             return Words::Other;
         }
+        let folder = call.folder(cwd);
+        let words: Vec<String> = call
+            .rest()
+            .iter()
+            .map(|word| word.to_string_lossy().into_owned())
+            .collect();
+        let mut words = words.iter();
         let (mut named, mut all_named) = (Vec::new(), false);
         let mut remote = None;
         while let Some(word) = words.next() {
@@ -137,43 +110,42 @@ impl Words {
     }
 }
 
-impl PushStopArgs {
-    /// Ends with [`NO`] where the stop holds the push; any other end lets git run it.
-    pub(crate) fn run(self, company: &Company<'_>) -> Result<ExitCode, Refusal> {
-        let cwd = std::env::current_dir().map_err(|error| Refusal::new(format!("this process's folder: {error}")))?;
-        let push = match Words::of(&self.words, &cwd) {
-            Words::Other => return Ok(ExitCode::SUCCESS),
-            Words::Unplaced(why) => return Ok(PushStopArgs::told(why)),
-            Words::Push(push) => push,
-        };
-        match PushStopArgs::held(company, &push) {
-            Ok(None) => Ok(ExitCode::SUCCESS),
-            Ok(Some(Held::Refused(why))) => {
-                // Standard error may be closed; the answer is the exit code.
-                writeln!(
-                    io::stderr(),
-                    "co: nothing was sent: {why}. Your commits stay in the clone: `git push` again once the stop is lifted."
-                )
-                .ok();
-                Ok(ExitCode::from(NO))
-            }
-            Ok(Some(Held::Unplaced(why))) => Ok(PushStopArgs::told(&why)),
-            Err(error) => {
-                tracing::warn!(%error, "co push-stop: the stop is not asked, so the push goes");
-                Ok(ExitCode::SUCCESS)
-            }
-        }
-    }
+/// Why the stop holds a push.
+pub(crate) enum Held {
+    /// It is refused.
+    Refused(String),
+    /// It goes, since the stop cannot place it.
+    Unplaced(String),
+}
 
-    /// Says on standard error that the stop could not place the push, which goes.
-    fn told(why: &str) -> ExitCode {
-        // Standard error may be closed; the push goes all the same.
-        writeln!(io::stderr(), "co: the stop could not place this push ({why}); it goes").ok();
-        ExitCode::SUCCESS
+impl Held {
+    /// Why `call` is refused; none where it is no push, or one the stop lets go. One it cannot place goes, and standard
+    /// error says so.
+    pub(crate) fn by_the_stop(company: &Company<'_>, call: &GitCall) -> Result<Option<Refusal>, Refusal> {
+        let cwd = env::current_dir().map_err(|error| Refusal::new(format!("this process's folder: {error}")))?;
+        let held = match Words::of(call, &cwd) {
+            Words::Other => None,
+            Words::Unplaced(why) => Some(Held::Unplaced(why.to_owned())),
+            Words::Push(push) => Held::of(company, &push).unwrap_or_else(|error| {
+                tracing::warn!(%error, "the stop is not asked, so the push goes");
+                None
+            }),
+        };
+        Ok(match held {
+            None => None,
+            Some(Held::Refused(why)) => Some(Refusal::new(format!(
+                "nothing was sent: {why}. Your commits stay in the clone: `git push` again once the stop is lifted."
+            ))),
+            Some(Held::Unplaced(why)) => {
+                // Standard error may be closed; the push goes all the same.
+                writeln!(io::stderr(), "co: the stop could not place this push ({why}); it goes").ok();
+                None
+            }
+        })
     }
 
     /// How the stop stands to `push`: none where it goes on.
-    fn held(company: &Company<'_>, push: &Push) -> Result<Option<Held>, Refusal> {
+    fn of(company: &Company<'_>, push: &Push) -> Result<Option<Held>, Refusal> {
         let store = company.reader()?;
         let Some(stopped) = Stopped::standing(store, &company.caller(store)?)? else {
             return Ok(None);
@@ -228,17 +200,7 @@ impl PushStopArgs {
         }
         Ok(unplaced)
     }
-}
 
-/// Why the stop holds a push.
-enum Held {
-    /// It is refused.
-    Refused(String),
-    /// It goes, since the stop cannot place it.
-    Unplaced(String),
-}
-
-impl Held {
     /// Refused for `pr`, the pull request of `task` for `rows`.
     fn request(pr: &PullRequestRef, task: &str, rows: &[String], stopped: &Stopped) -> Held {
         let (rows, way_out) = match (rows.is_empty(), stopped.going(task).next()) {

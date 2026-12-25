@@ -7,7 +7,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use co_core::company::OWNER;
 use co_core::{IfThere as _, json_lines, pattern};
 use globset::{GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
@@ -70,9 +69,6 @@ pub enum OutsideError {
         /// Why the line is none.
         source: serde_json::Error,
     },
-    /// A rule glob naming no file, so a check would pass without the owner's rules.
-    #[error("--rules {0} matches no file: the check would pass without {owner}'s rules", owner = OWNER)]
-    NoRules(String),
 }
 
 /// A sentence of text outside the records.
