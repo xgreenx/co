@@ -458,13 +458,13 @@ fn a_changed_plan_brings_a_pass() {
 fn a_held_row_is_the_lead_s_and_an_edit_says_that_the_plan_names_nothing_more() {
     let desk = Desk::waits(&[
         "| Mark | dry-developer | | open |",
-        "| Held | dry-peer | Mark | parked (a yes) |",
+        "| Held | dry-peer | Mark | held (until run 128) |",
         "| Last | dry-peer | Mark | open |",
     ]);
     assert_eq!(desk.heard(), []);
     desk.after(&[
         "| Mark | dry-developer | | open |",
-        "| Held | dry-peer | Mark | parked (a yes) |",
+        "| Held | dry-peer | Mark | held (until run 128) |",
         "| Last | dry-peer | | open |",
     ]);
     let text =
@@ -472,9 +472,9 @@ fn a_held_row_is_the_lead_s_and_an_edit_says_that_the_plan_names_nothing_more() 
     assert_eq!(desk.heard(), [told(PEER, text)]);
     desk.after(&[
         "| Mark | dry-developer | | done |",
-        "| Held | dry-peer | Mark | parked (a yes) |",
+        "| Held | dry-peer | Mark | held (until run 128) |",
     ]);
-    let text = "What T-0001 row `Held` names has come, and its state still holds it: `parked (a yes)`. Open it, or leave \
+    let text = "What T-0001 row `Held` names has come, and its state still holds it: `held (until run 128)`. Open it, or leave \
                 it held.\n- `Mark` is done.\n";
     assert_eq!(desk.heard(), [told(LEAD, text)]);
 }
@@ -511,7 +511,7 @@ fn a_row_of_a_paused_task_is_told_when_the_task_goes_on() {
 fn a_member_named_on_a_row_of_another_task_hears_that_it_goes_on() {
     let rows = [
         "| Theirs | dry-other | | open |",
-        "| Parked | dry-other | | parked (a yes) |",
+        "| Parked | dry-other | | held (until run 128) |",
         "| Ours | dry-developer | | open |",
     ];
     let desk = Desk::waits(&rows);
