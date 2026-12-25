@@ -81,3 +81,19 @@ fn a_rewrite_that_leads_elsewhere_is_refused_naming_where() {
         assert_eq!((said.as_str(), led.as_str()), (key, to));
     }
 }
+
+/// Of two rewrites equally long, git takes the first, so each of them has to lead to the same repository.
+/// Break: judge the longest by the last of them, and in one order the push goes to the other repository.
+#[test]
+fn of_rewrites_equally_long_one_that_leads_elsewhere_is_refused() {
+    let company = Origin::at("https://github.com/owner/company.git");
+    let elsewhere = "url.https://github.com/other/.insteadof\nhttps://github.com/owner/\0";
+    let home = "url.git@github.com:owner/.insteadof\nhttps://github.com/owner/\0";
+    for settings in [format!("{elsewhere}{home}"), format!("{home}{elsewhere}")] {
+        let refused = company.unrewritten(&settings);
+        let Err(OriginError::Rewritten { key, .. }) = &refused else {
+            panic!("{settings}: {refused:?}")
+        };
+        assert_eq!(key, "url.https://github.com/other/.insteadof");
+    }
+}
