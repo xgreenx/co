@@ -247,7 +247,19 @@ impl Held {
                 format!("; a request for a row that goes on is linked for it: `co pr link {task} {pr} --row {row}`"),
             ),
             (true, None) => ("no row".to_owned(), String::new()),
-            (false, _) => (format!("rows {}", rows.join(", ")), String::new()),
+            (false, _) => {
+                let going: String = rows
+                    .iter()
+                    .filter(|row| !stopped.holds_row(task, row))
+                    .map(|row| format!(" --row {row}"))
+                    .collect();
+                let way_out = if going.is_empty() {
+                    String::new()
+                } else {
+                    format!("; linked for the rows that go on alone, it goes: `co pr link {task} {pr}{going}`")
+                };
+                (format!("rows {}", rows.join(", ")), way_out)
+            }
         };
         Held::Refused(format!(
             "{pr} is for {rows} of {task}, and all work is {}{way_out}",

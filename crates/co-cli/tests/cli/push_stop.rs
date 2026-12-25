@@ -202,6 +202,24 @@ fn a_push_of_a_request_linked_for_no_row_names_the_link_for_a_row_that_goes_on()
     assert!(refused.contains(&way_out), "{refused}");
 }
 
+/// Break: leave the way out off the refusal of a request with a row that goes on.
+#[test]
+fn a_push_of_a_request_for_a_held_row_and_one_that_goes_on_names_the_link_for_that_one() {
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    let rows = PrRow {
+        url: pull(REQUEST),
+        row: "Lights".to_owned(),
+        beside: vec!["Brakes".to_owned()],
+    };
+    case.folder
+        .append(&case.task, &session("local_manager"), rows.into(), None)
+        .expect("its rows");
+    let refused = case.refused("grace", &["push", "origin", "lights"]);
+    let way_out = format!("`co pr link {} {REQUEST} --row Brakes`", case.task);
+    assert!(refused.contains(&way_out), "{refused}");
+}
+
 #[test]
 fn a_push_of_a_request_whose_rows_go_on_goes() {
     let case = Case::new();
