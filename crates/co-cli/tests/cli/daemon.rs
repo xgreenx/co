@@ -1684,7 +1684,7 @@ fn a_cleared_session_s_start_is_in_the_staff_log() -> Result<(), Box<dyn Error>>
         })
     };
     let known = [heard("local_peer").line()?, heard("local_dev").line()?];
-    fs::write(&log, format!("{}{}\n", &*STAFF, known.join("\n")))?;
+    fs::write(&log, format!("{}{}\n", *STAFF, known.join("\n")))?;
     lab.store.git(&["commit", "-q", "-a", "-m", "conversations"]);
     let serving = lab.serving_by_home();
     let start = |session: &str, args: &[&str]| -> Result<Vec<Began>, Box<dyn Error>> {
