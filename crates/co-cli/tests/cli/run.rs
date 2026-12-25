@@ -1,5 +1,5 @@
 //! `co run` on the command line: what it refuses to start, who may take a run out or hold the queue, and the owner's
-//! hold of all work, which holds the queue too.
+//! hold of all work, which holds the queue too, and of all work but some rows, which holds the runs of the others.
 
 use std::fs::{self, File};
 use std::io::{BufRead as _, BufReader};
@@ -7,6 +7,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use co_core::company::OWNER;
 use co_core::{At, Home};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
@@ -14,7 +15,8 @@ use co_fixtures::renamed::Renamed;
 use co_fixtures::tasks::{TaskFolder, session};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
-use co_store::store::StoreError;
+use co_store::store::{StoreError, Write};
+use co_store::task::TaskFile;
 use nix::sys::stat::Mode;
 use nix::unistd::mkfifo;
 use tempfile::TempDir;
@@ -27,14 +29,19 @@ struct Case {
     folder: TaskFolder,
     home: TempDir,
     program: PathBuf,
+    /// The task the company works on.
+    task: String,
 }
 
 impl Case {
     fn new() -> Case {
+        let folder = TaskFolder::open();
+        let task = folder.create("Engine", &session("local_manager")).id;
         let case = Case {
-            folder: TaskFolder::open(),
+            folder,
             home: tempfile::tempdir().expect("a home"),
             program: env!("CARGO_BIN_EXE_co").into(),
+            task,
         };
         for (name, role) in [("lead", "team-lead"), ("ada", "developer"), ("grace", "developer")] {
             case.staff(Change::Hired {
@@ -45,7 +52,6 @@ impl Case {
                 harness: "claude".to_owned(),
             });
         }
-        case.folder.create("Engine", &session("local_manager"));
         for folder in ["bin", "clone"] {
             fs::create_dir(case.path(folder)).expect("a folder");
         }
@@ -66,6 +72,34 @@ impl Case {
             .store()
             .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
             .expect("a write");
+    }
+
+    /// The task's plan: ada works on `Brakes` and `Wheels`, grace on `Lights`.
+    fn plans(&self) {
+        let plan = "| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n\
+                    | Brakes: its part | ada (took; was free (developer)) |  | 1 |  | open |\n\
+                    | Wheels: its part | ada |  | 1 |  | open |\n\
+                    | Lights: its part | grace |  | 1 |  | open |\n";
+        let store = self.folder.store();
+        let write = |write: &mut Write<'_>| {
+            write.replace(
+                &self.task,
+                TaskFile::Plan,
+                |_| Ok::<_, StoreError>(plan.to_owned()),
+                "plan",
+            )
+        };
+        store.write(write).expect("a plan");
+    }
+
+    /// The owner stops all work but the rows `except` of the task.
+    fn holds_but(&self, except: &[&str]) {
+        self.staff(Change::Held {
+            at: at(),
+            entry: "0a1b2c3d-0000-4000-8000-000000000003".to_owned(),
+            words: "stop all work but these".to_owned(),
+            except: except.iter().map(|row| format!("{}/{row}", self.task)).collect(),
+        });
     }
 
     /// `co run <args>` by the member `name`, in the clone.
@@ -438,4 +472,95 @@ fn the_owner_s_hold_set_after_a_run_was_added_holds_it_until_the_lift() {
     said.for_each(drop);
     case.ended(2);
     assert_eq!(case.journal(), "lifted\ncargo test\n");
+}
+
+#[test]
+fn a_run_of_a_stopped_row_is_refused_with_the_rows_that_go_on_and_the_command_that_runs() {
+    let case = Case::new();
+    case.plans();
+    case.holds_but(&["Brakes"]);
+    let task = case.task.as_str();
+    for args in [
+        &["add", "--task", task, "--", "cargo", "test"][..],
+        &["add", "--", "cargo", "test"],
+    ] {
+        let refused = case.refused("grace", args);
+        assert!(refused.contains(&format!("but for {task}/Brakes")), "{refused}");
+        let again = format!("`co run add --task {task} --row Brakes -- cargo test`");
+        assert!(refused.contains(&again), "{refused}");
+    }
+    let refused = case.refused(
+        "ada",
+        &["add", "--task", task, "--row", "Wheels", "--", "cargo", "test"],
+    );
+    assert!(refused.contains("not queued: held by"), "{refused}");
+    assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");
+}
+
+#[test]
+fn a_run_of_a_member_with_a_row_that_goes_on_runs() {
+    let case = Case::new();
+    case.plans();
+    case.holds_but(&["Brakes"]);
+    let task = case.task.as_str();
+    case.passes("ada", &["add", "--", "cargo", "test"]);
+    case.ended(1);
+    case.passes("ada", &["add", "--task", task, "--", "cargo", "check"]);
+    case.ended(2);
+    case.passes(
+        "grace",
+        &[
+            "add", "--task", task, "--row", "Brakes", "--", "cargo", "test", "brakes",
+        ],
+    );
+    case.ended(3);
+    assert_eq!(case.journal(), "cargo test\ncargo check\ncargo test brakes\n");
+}
+
+#[test]
+fn a_reviewer_s_run_goes_for_a_task_with_a_row_that_goes_on_and_no_other() {
+    let case = Case::new();
+    case.plans();
+    case.holds_but(&["Brakes"]);
+    case.passes("lead", &["add", "--task", &case.task, "--", "cargo", "test"]);
+    case.ended(1);
+    let other = case.folder.create("Gearbox", &session("local_manager")).id;
+    let refused = case.refused("lead", &["add", "--task", &other, "--", "cargo", "test"]);
+    assert!(refused.contains("not queued: held by"), "{refused}");
+    assert!(
+        refused.contains(&format!("--task {} --row Brakes", case.task)),
+        "{refused}"
+    );
+    assert_eq!(case.journal(), "cargo test\n");
+}
+
+#[test]
+fn a_row_that_the_task_s_plan_does_not_have_is_refused() {
+    let case = Case::new();
+    case.plans();
+    let refused = case.refused(
+        "ada",
+        &["add", "--task", &case.task, "--row", "Doors", "--", "cargo", "test"],
+    );
+    assert!(
+        refused.contains(&format!("{} has no row Doors", case.task)),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_waiting_run_of_a_stopped_row_is_taken_out_at_its_turn() {
+    let case = Case::new();
+    case.plans();
+    case.passes("lead", &["hold", "--front", "measurement", "--because", "quiet"]);
+    case.passes("grace", &["add", "--", "cargo", "test"]);
+    case.holds_but(&["Brakes"]);
+    case.passes("lead", &["out", "1", "--because", "over"]);
+    case.ended(2);
+    let listed = case.passes("grace", &["list", "--all"]);
+    assert!(
+        listed.contains(&format!("taken out by {OWNER}'s stop: held by")),
+        "{listed}"
+    );
+    assert_eq!(case.journal(), "");
 }

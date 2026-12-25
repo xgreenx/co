@@ -40,6 +40,12 @@ impl Hold {
         rows.is_empty() || rows.iter().any(|row| self.holds(task, row))
     }
 
+    /// The rows of `task` it lets go on.
+    pub fn going<'h>(&'h self, task: &'h str) -> impl Iterator<Item = &'h str> {
+        let rows = self.except.iter();
+        rows.filter_map(move |named| named.strip_prefix(task)?.strip_prefix('/'))
+    }
+
     /// Whether it stops every turn: a hold that excepts no row.
     pub fn of_every_turn(&self) -> bool {
         self.except.is_empty()
