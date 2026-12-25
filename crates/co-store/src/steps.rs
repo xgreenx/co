@@ -332,8 +332,8 @@ impl Steps {
     }
 
     /// Marks what `co` sees of `row` in `task`: the first step that waits for a merge with the row's first merge, the
-    /// second with its second, and likewise the others. The steps stand in the order they are done, so each one before
-    /// such a step is done as well.
+    /// second with its second, and likewise the others. The steps stand in the order they are done, so a member's own
+    /// before such a step is done as well, and with the row's live end each one is.
     fn see(&mut self, task: &Task, row: &str) {
         for sight in Sight::ALL {
             let waiting: Vec<usize> = (0..self.0.len())
@@ -343,7 +343,9 @@ impl Steps {
                 continue;
             }
             for (at, mark) in waiting.into_iter().zip(sight.seen(task, row)) {
-                for step in &mut self.0[..=at] {
+                self.0[at].mark = Some(mark.clone());
+                let before = self.0[..at].iter_mut();
+                for step in before.filter(|step| sight == Sight::Live || step.text.sight().is_none()) {
                     step.mark.get_or_insert_with(|| mark.clone());
                 }
             }

@@ -77,21 +77,20 @@ impl Seen {
         Seen { folder, task }
     }
 
-    /// How many steps are done once `body` is written, each of them before the first open one.
+    /// The steps once `body` is written: `x` for a done one, `.` for an open one.
     #[track_caller]
-    fn after(&self, body: impl Into<Body>) -> usize {
+    fn after(&self, body: impl Into<Body>) -> String {
         let written = self.folder.append(&self.task, &session("local_a"), body.into(), None);
         written.expect("an event");
         let rows = RowSteps::of(self.folder.store().reading().as_ref(), &self.task).expect("they read");
         let menu = rows.of_row("Menu").expect("its steps");
-        let first: Vec<bool> = menu.iter().map(|step| step.mark.is_some()).collect();
-        assert!(first.is_sorted_by(|one, next| one >= next), "{first:?}");
-        menu.done()
+        let mark = |done| if done { 'x' } else { '.' };
+        menu.iter().map(|step| mark(step.mark.is_some())).collect()
     }
 
     /// The same once the request `url` is linked for `row`.
     #[track_caller]
-    fn links(&self, url: &str, row: &str) -> usize {
+    fn links(&self, url: &str, row: &str) -> String {
         self.after(linked(url));
         self.after(PrRow {
             url: pull(url),
@@ -101,12 +100,12 @@ impl Seen {
     }
 
     #[track_caller]
-    fn settles(&self, url: &str, state: PrState) -> usize {
+    fn settles(&self, url: &str, state: PrState) -> String {
         self.after(PrSettled { url: pull(url), state })
     }
 
     #[track_caller]
-    fn ends(&self, seen: Option<&str>) -> usize {
+    fn ends(&self, seen: Option<&str>) -> String {
         self.after(Finished {
             row: "Menu".to_owned(),
             results: vec![pr!(9).to_owned()],
@@ -117,19 +116,19 @@ impl Seen {
     }
 }
 
-/// Breaks: count the request of another row, or a closed one; mark every such step with the first merge; leave the steps
-/// before it open; or take an end that nobody saw live.
+/// Breaks: count the request of another row, or a closed one; mark every such step with the first merge, or a merge that
+/// has not come with a later request; leave a member's step before it open; or take an end that nobody saw live.
 #[test]
-fn co_marks_the_steps_it_sees_and_those_before_them() {
+fn co_marks_the_steps_it_sees_and_a_member_s_before_them() {
     let seen = Seen::new();
-    assert_eq!(seen.links(pr!(8), "Fee"), 0);
-    assert_eq!(seen.settles(pr!(8), PrState::Merged), 0);
-    assert_eq!(seen.links(pr!(9), "Menu"), 2);
-    assert_eq!(seen.settles(pr!(9), PrState::Merged), 3);
-    assert_eq!(seen.links(pr!(10), "Menu"), 4);
-    assert_eq!(seen.settles(pr!(10), PrState::Closed), 3);
-    assert_eq!(seen.links(pr!(11), "Menu"), 4);
-    assert_eq!(seen.settles(pr!(11), PrState::Merged), 5);
-    assert_eq!(seen.ends(None), 5);
-    assert_eq!(seen.ends(Some("the page: it opens")), 7);
+    assert_eq!(seen.links(pr!(8), "Fee"), ".......");
+    assert_eq!(seen.settles(pr!(8), PrState::Merged), ".......");
+    assert_eq!(seen.links(pr!(9), "Menu"), "xx.....");
+    assert_eq!(seen.links(pr!(10), "Menu"), "xx.x...");
+    assert_eq!(seen.settles(pr!(10), PrState::Closed), "xx.....");
+    assert_eq!(seen.settles(pr!(9), PrState::Merged), "xxx....");
+    assert_eq!(seen.links(pr!(11), "Menu"), "xxxx...");
+    assert_eq!(seen.settles(pr!(11), PrState::Merged), "xxxxx..");
+    assert_eq!(seen.ends(None), "xxxxx..");
+    assert_eq!(seen.ends(Some("the page: it opens")), "xxxxxxx");
 }
