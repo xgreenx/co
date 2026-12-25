@@ -3,10 +3,9 @@
 use std::path::Path;
 use std::time::Duration;
 
-use co_core::{
-    ChatMessage, SlackGrant, SlackLevel, SlackLink, SlackPerson, SlackPlace, SlackRevision, SlackRight, SlackSettings,
-    SlackSource, SlackStanding,
-};
+use co_core::{ChatMessage, SlackConversation, SlackPerson};
+use co_reader::{SlackLevel, SlackRevision, SlackSource};
+use co_slack::{SlackChannel, SlackGrant, SlackLink, SlackPlace, SlackRight, SlackSettings, SlackStanding};
 
 const SETTINGS: &str = r#"
 [default]
@@ -309,7 +308,7 @@ fn a_link_names_a_message_in_whichever_workspace() {
         format!("{link}?thread_ts=1766000000.000100&cid=C0TEAM"),
     ] {
         let read: SlackLink = text.parse().expect("a link");
-        assert_eq!(read.in_workspace(&workspace), message);
+        assert_eq!(read.in_workspace(&workspace).as_ref(), Ok(&message));
         assert_eq!(read.to_string().parse(), Ok(read));
     }
     for text in [
@@ -319,5 +318,20 @@ fn a_link_names_a_message_in_whichever_workspace() {
         "https://acme.slack.com/archives/C0TEAM",
     ] {
         assert!(text.parse::<SlackLink>().is_err(), "{text} read");
+    }
+}
+
+/// Break: take every conversation for a channel.
+#[test]
+fn a_direct_message_is_no_channel() {
+    for (id, channel) in [("C0TEAM", true), ("G0LEADS", true), ("D0ADA", false)] {
+        let id = format!("T0EXAMPLE/{id}");
+        let conversation: SlackConversation = id.parse().expect("a conversation");
+        let read = id.parse::<SlackChannel>().ok();
+        assert_eq!(read.as_ref().map(ToString::to_string), channel.then_some(id));
+        assert_eq!(
+            SlackPlace::from(conversation),
+            read.map_or(SlackPlace::Direct, SlackPlace::Channel)
+        );
     }
 }

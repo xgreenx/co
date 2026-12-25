@@ -55,7 +55,7 @@ mod whole;
 mod written;
 
 pub use at::{At, AtError, Minute};
-pub use chat::{ChatMessage, ChatPerson};
+pub use chat::{ChatMessage, ChatPerson, SlackConversation, SlackIdError, SlackPerson, SlackTime, SlackWorkspace};
 pub use clock::{Clock, SystemClock};
 pub use conclusion::{Conclusion, Unconcluded};
 pub use config::*;
