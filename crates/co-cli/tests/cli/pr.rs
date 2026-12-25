@@ -517,6 +517,30 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
 }
 
+/// Breaks: hand a reviewer the change alone; or refuse the change where the plan does not read.
+#[test]
+fn a_reviewer_s_diff_starts_with_what_it_is_for_and_prints_without_it_too() {
+    let case = Case::new();
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    case.linked(NEW);
+    let clone = checkout.path().display().to_string();
+    let read = || {
+        let ran = case.co("peer", &["pr", "diff", NEW, "--clone", &clone], case.home.path());
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+        assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
+        ran.out
+    };
+    let handed = read();
+    let size = "you read the whole of it as developer; files: 1, lines added: 1, removed: 1\n";
+    assert!(handed.contains(size), "{handed}");
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), [0xff]).expect("a plan that does not read");
+    let bare = read();
+    assert!(bare.contains("what this change is for did not read: "), "{bare}");
+}
+
 /// `check` is another name of `state`: the same answer from the same calls, in any order: two go out at once. Break: drop
 /// the alias, and it asks GitHub nothing.
 #[test]

@@ -45,7 +45,7 @@ impl Size {
 
 impl fmt::Display for Size {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} lines added, {} removed", self.added, self.removed)
+        write!(f, "lines added: {}, removed: {}", self.added, self.removed)
     }
 }
 
@@ -124,7 +124,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let size = Size::of(&clone.tree_diff(&start, head).map_err(Refusal::from)?);
         let seat = self.seat(&pr.reference, &role, &files);
         let purpose = self.purpose(&task, &pr.reference, &files)?;
-        Ok(Some(format!("{seat}: {} files, {size}\n{purpose}", files.len())))
+        Ok(Some(format!("{seat}; files: {}, {size}\n{purpose}", files.len())))
     }
 
     /// As what a reader in `role` reads a change of `files`, and for which of them where not for each.

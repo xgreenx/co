@@ -1640,9 +1640,11 @@ impl DiffArgs {
             on_behalf: on_behalf.as_deref(),
         };
         let change = co.diff(&asked)?;
-        let change = match co.handed(&asked)? {
-            Some(handed) => handed + &change,
-            None => change,
+        // The change is read all the same where what it is for does not read.
+        let change = match co.handed(&asked) {
+            Ok(Some(handed)) => handed + &change,
+            Ok(None) => change,
+            Err(why) => format!("what this change is for did not read: {why}\n{change}"),
         };
         let put = acting().and_then(|co| Ok(co.ask_reader(github, &pull, on_behalf.as_deref())?));
         Ok(match put {

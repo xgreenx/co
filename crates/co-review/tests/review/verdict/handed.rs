@@ -114,7 +114,7 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
     let clone = Clone::open(100)?.for_a_row()?;
     let before = clone.handed("peer")?.ok_or("nothing handed")?;
     for part in [
-        "you read the whole of it as developer: 6 files, 300 lines added, 100 removed\n",
+        "you read the whole of it as developer; files: 6, lines added: 300, removed: 100\n",
         "Nobody enters the shop at night.",
         "row Lock: the lock holds one key. Two keys never fit Files: company: a.txt, b1.txt, shop/door, shop/*.md.",
         "the lock is brass",
