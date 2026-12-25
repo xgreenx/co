@@ -8,15 +8,15 @@ use std::sync::LazyLock;
 
 use co_command::git::PublicClones;
 use co_core::company::Settings;
-use co_core::{Build, Env, IfThere as _, Refusal, pattern};
+use co_core::{Build, Config, Env, IfThere as _, Refusal, pattern};
 use co_ledger::Guide;
 use co_roles::roles::Templates;
 use co_web::{WebPage, sample};
 use regex::Regex;
 
-use super::Setting;
 use super::checkout::{Checkout, Within as _};
 use super::expected::{Expected, FILE};
+use super::{SecretValue, Setting};
 use crate::cmd::hook::closed::SETTINGS;
 use crate::cmd::hook::settings::{Standing, Standings};
 use crate::cmd::update::beside::Folder;
@@ -130,6 +130,10 @@ impl Found {
         let Some(company) = text.and_then(|text| self.hold(&what, Settings::read(&file, &text))) else {
             return;
         };
+        // Settings that do not load are told where the lines are asked.
+        if let Ok(config) = Config::load(build) {
+            self.hold(&what, SecretValue::none_in(&company.claude_env, &config.approvals));
+        }
         let clones = PublicClones::of(&company.checkout, &company.public_repositories);
         match fs::read_to_string(build.path().join(CLONES)).if_there() {
             Ok(None) if company.public_repositories.is_empty() => {}

@@ -1,6 +1,7 @@
 //! The containers a Bash line starts without a label: each gets the task's, and any other command stays as it is.
 
-use co_cli::cmd::hook::labelled::{Labels, Unlabelled};
+use co_cli::cmd::hook::labelled::Unlabelled;
+use co_docker::Labels;
 
 /// `line` as it runs for a member at work on T-0001.
 fn ran(line: &str) -> String {

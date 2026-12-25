@@ -299,6 +299,21 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
     Ok(())
 }
 
+/// A value of `env` that looks like a credential is a fault before the file is merged, told by the variable's name alone.
+/// Break: leave the question out of `Found::company`.
+#[test]
+fn a_credential_in_the_company_s_env_is_a_fault() -> Outcome {
+    let value = format!("ghp_{}", "a1B2c3".repeat(6));
+    let env = format!("program = \"claude\"\nenv = {{ NODE_EXTRA_CA_CERTS = \"/tls/{value}\" }}");
+    let faults = Checkout::open()?
+        .turned("build/company.toml", "program = \"claude\"", &env)?
+        .faults()?;
+    let told =
+        "- build/company.toml: the value of NODE_EXTRA_CA_CERTS in `env` under `[claude]` looks like a credential";
+    assert_eq!(faults, [told]);
+    Ok(())
+}
+
 /// A hook of the company's own beside the printed ones is no fault. Break: hold each hook against the printed ones.
 #[test]
 fn a_hook_of_the_company_s_own_is_told_and_no_fault() -> Outcome {
@@ -605,6 +620,66 @@ fn a_line_that_asks_nothing_is_refused() -> Outcome {
     ] {
         let faults = Checkout::open()?.turned("build/expected.toml", from, to)?.faults()?;
         assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+    }
+    Ok(())
+}
+
+/// A company sets a proxy's variables alone for the claude that `co` starts, each in its own form. The refusal names the
+/// variable and never its value. Breaks: take any name; take any value; let the file's reader refuse, which shows the line.
+#[test]
+fn a_claude_starts_with_a_proxy_s_variables_alone() -> Outcome {
+    let ran = |name: &str, value: &str| {
+        let env = format!("program = \"claude\"\nenv = {{ {name} = \"{value}\" }}");
+        Installed::with(&settings("office").replace("program = \"claude\"", &env))
+    };
+    for (name, value) in [
+        ("HTTPS_PROXY", "http://127.0.0.1:8080"),
+        ("HTTP_PROXY", "https://proxy.office.example/"),
+        ("HTTPS_PROXY", "http://[::1]:8080"),
+        ("NO_PROXY", "127.0.0.1,localhost,*.office.example"),
+        ("NODE_EXTRA_CA_CERTS", "~/.proxy/tls/ca.pem"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "placeholder"),
+    ] {
+        let done = ran(name, value)?.hooks()?;
+        assert!(
+            done.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+    }
+    for name in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_BASE_URL",
+        "BASH_ENV",
+        "CLAUDE_CONFIG_DIR",
+        "DYLD_INSERT_LIBRARIES",
+        "HOME",
+        "NODE_OPTIONS",
+        "PATH",
+        "https_proxy",
+    ] {
+        let said = ran(name, "a-value-to-hide")?.refusal()?;
+        assert!(
+            said.contains(&format!("a proxy's variables alone, and {name} is none")),
+            "{said}"
+        );
+        assert!(!said.contains("a-value-to-hide"), "{said}");
+    }
+    for (name, value) in [
+        ("HTTPS_PROXY", "http://lin:{}@proxy.example:8080"),
+        ("HTTP_PROXY", "http://{}@proxy.example"),
+        ("HTTPS_PROXY", "http://proxy.example/?token={}"),
+        ("HTTPS_PROXY", "socks5://{}.example"),
+        ("NO_PROXY", "localhost,lin:{}@proxy.example"),
+        ("NODE_EXTRA_CA_CERTS", "{}/ca.pem"),
+        ("NODE_EXTRA_CA_CERTS", "/tls/ca.pem\\n--require={}"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "{}-token"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "placeholder-{}"),
+        ("HTTPS_PROXY", ""),
+    ] {
+        let said = ran(name, &value.replace("{}", "hidden"))?.refusal()?;
+        assert!(said.contains(&format!("the value of {name} in `env` is not")), "{said}");
+        assert!(!said.contains("hidden"), "{said}");
     }
     Ok(())
 }

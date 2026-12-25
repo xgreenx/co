@@ -4,22 +4,12 @@
 use std::path::Path;
 
 use co_core::Refusal;
+use co_docker::Labels;
 use co_store::Plan;
 use co_store::store::ReadStore;
 use co_store::task::{TaskFile, Tasks as _};
-use serde::Deserialize;
 
 use crate::cmd::hook::misread::Simple;
-
-/// The labels of a member's containers, `[container]` of `shell.toml`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Labels {
-    /// The one that names the task whose test a container is.
-    pub test_of: String,
-    /// The one of a container that stays, with why.
-    pub keep: String,
-}
 
 /// The words that may stand before a command's program.
 const BEFORE: [&str; 16] = [
