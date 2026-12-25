@@ -18,8 +18,8 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// The hooks that a clone of a repository strangers read runs before a push.
 #[derive(Clone, Debug)]
 pub struct PushSearch {
-    /// Those repositories; none where the company has none.
-    public: Option<Public>,
+    /// Those repositories.
+    public: Vec<Repo>,
     /// The folder of the hooks.
     hooks: PathBuf,
 }
@@ -56,7 +56,7 @@ impl Refuses for Unsearched {}
 
 impl PushSearch {
     /// `public`, whose clones run the hooks in `hooks`.
-    pub fn new(public: Option<Public>, hooks: impl Into<PathBuf>) -> PushSearch {
+    pub fn new(public: Vec<Repo>, hooks: impl Into<PathBuf>) -> PushSearch {
         PushSearch {
             public,
             hooks: hooks.into(),
@@ -66,7 +66,7 @@ impl PushSearch {
     /// The company's, with the hooks in `build`.
     pub fn of(build: &Build) -> Result<PushSearch, RepoError> {
         Ok(PushSearch::new(
-            Public::of(build)?,
+            Public::repos()?,
             build.path().join("git-hooks/program"),
         ))
     }
@@ -78,7 +78,7 @@ impl PushSearch {
             return Ok(());
         };
         let repo: Repo = name.parse().map_err(|_| AppError::NoPath)?;
-        if !self.public.as_ref().is_some_and(|public| public.holds(&repo)) {
+        if !self.public.contains(&repo) {
             return Ok(());
         }
         let asks = ["git", "config", "--type=path", "--get", "core.hooksPath"].map(str::to_owned);

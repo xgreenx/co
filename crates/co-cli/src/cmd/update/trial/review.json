@@ -1,0 +1,6 @@
+{
+  "decision": "approve",
+  "read": "whole",
+  "findings": [],
+  "components": [{ "name": "trial.md", "held": true, "why": "the line it adds is read by no code" }]
+}

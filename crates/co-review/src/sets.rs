@@ -57,7 +57,7 @@ struct AtOnce {
 }
 
 /// Half of the pull requests, drawn by the names of their branches, are asked one question where the others are asked the
-/// sets that fit.
+/// sets that fit. A set with `both_halves` is asked of each.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ByLot {
@@ -82,6 +82,9 @@ struct QuestionSet {
     /// Or of any change.
     #[serde(default)]
     any: bool,
+    /// The author is asked it in both halves of the lot.
+    #[serde(default)]
+    both_halves: bool,
     /// Its questions.
     question: Vec<SetQuestion>,
 }
@@ -308,7 +311,8 @@ impl Questions {
     }
 
     /// What the author of the change of `files`, which `touched` puts in its scopes, is asked in `half` of the lot:
-    /// about each call first, then the sets that fit it, or the lot's one question in their place.
+    /// about each call first, then the sets that fit it, or those for both halves and the lot's one question in place of
+    /// the others.
     pub(crate) fn points(&self, files: &[ChangedFile<'_>], touched: &[Touched], half: Option<Half>) -> Vec<AskedPoint> {
         let calls = self.calls.iter().flat_map(|settings| {
             let calls = files.iter().flat_map(|file| settings.calls(file));
@@ -321,15 +325,21 @@ impl Questions {
         let mut points: Vec<AskedPoint> = calls.collect();
         let sets = self.sets.iter().flat_map(|sets| &sets.set);
         let sets = sets.filter(|set| set.role.is_none());
-        let mut fitting = sets.filter_map(|set| {
-            Some(AskedPoint {
-                set: set.name.clone(),
-                questions: set.question.iter().map(|question| question.name.clone()).collect(),
-                place: set.fits(touched)?,
-            })
-        });
-        match half {
-            Some(Half::OnceMore) => points.extend(fitting.next().map(|_| AskedPoint {
+        let once_more = half == Some(Half::OnceMore);
+        let mut fits = false;
+        for set in sets {
+            let Some(place) = set.fits(touched) else { continue };
+            fits = true;
+            if !once_more || set.both_halves {
+                points.push(AskedPoint {
+                    set: set.name.clone(),
+                    questions: set.question.iter().map(|question| question.name.clone()).collect(),
+                    place,
+                });
+            }
+        }
+        if once_more && fits {
+            points.push(AskedPoint {
                 set: SetName::once_more(),
                 questions: vec![QuestionName::once_more()],
                 place: AskedPlace::Change {
@@ -337,8 +347,7 @@ impl Questions {
                     touched: Vec::new(),
                     lines: 0,
                 },
-            })),
-            Some(Half::Questions) | None => points.extend(fitting),
+            });
         }
         points
     }

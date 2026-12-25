@@ -16,6 +16,7 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
+use co_command::names::NamesFile;
 use co_core::company::claude_env;
 use co_core::{Acts, Approvals, Build, Config, Refusal, SettingsReader};
 use co_disk::DiskRules;
@@ -95,8 +96,8 @@ impl Command for SettingsArgs {
         if let Some(Alone::Check { folder }) = self.alone {
             let found = Found::at(
                 &folder.map_or_else(|| ctx.company.main_checkout(), Ok)?,
+                ctx.company.home()?,
                 ctx.company.env(),
-                &ctx.company.home()?.claude_skills(),
             )?;
             ctx.out.print(&found)?;
             return Ok(match found.wrong().is_empty() {
@@ -218,6 +219,8 @@ pub enum Setting {
     Limits,
     /// Whether a note goes through `co memory propose` alone.
     Memory,
+    /// The files whose own words are no names of the company, and what to write in place of a word.
+    Names,
     /// Where the notes' small tasks go, and the tasks whose texts stay with their members.
     Notes,
     /// The questions about calls to other services.
@@ -256,7 +259,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 34] = [
+    pub const ALL: [Setting; 35] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -274,6 +277,7 @@ impl Setting {
         Setting::Lanes,
         Setting::Limits,
         Setting::Memory,
+        Setting::Names,
         Setting::Notes,
         Setting::Outside,
         Setting::Page,
@@ -313,6 +317,7 @@ impl Setting {
             Setting::Lanes => "lanes.toml",
             Setting::Limits => "limits.toml",
             Setting::Memory => "memory.toml",
+            Setting::Names => "names.toml",
             Setting::Notes => "notes.toml",
             Setting::Outside => "outside.toml",
             Setting::Page => "page.toml",
@@ -345,6 +350,7 @@ impl Setting {
                 | Setting::Harness
                 | Setting::Lanes
                 | Setting::Memory
+                | Setting::Names
                 | Setting::Notes
                 | Setting::Outside
                 | Setting::Projects
@@ -417,6 +423,7 @@ impl Setting {
             Setting::Lanes => drop(Lanes::of(build)?),
             Setting::Limits => drop(build.limits()?),
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
+            Setting::Names => drop(NamesFile::of(build)?),
             Setting::Notes => drop(build.closed_tasks()?),
             Setting::Outside => drop(OutsideCalls::of(build)?),
             Setting::Scopes => drop(Scopes::of(build)?),
