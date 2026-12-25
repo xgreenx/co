@@ -3,9 +3,11 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::iter;
 
 use co_core::{Build, MANAGER};
 use co_memory::search::Bm25;
+use co_roles::roles::Role;
 
 use super::NEAREST;
 use crate::cmd::hook::triggers::Table;
@@ -26,6 +28,24 @@ pub struct ToldLine {
     pub roles: Vec<String>,
 }
 
+/// A role, as its members' texts go by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reads<'r> {
+    /// Its key.
+    pub role: &'r str,
+    /// Whether `roles.toml` names a brief of its own, which its card holds whole.
+    pub briefed: bool,
+}
+
+impl<'r> From<&'r Role> for Reads<'r> {
+    fn from(role: &'r Role) -> Reads<'r> {
+        Reads {
+            role: &role.key,
+            briefed: !role.brief.is_empty(),
+        }
+    }
+}
+
 /// Every line members read without any note.
 #[derive(Clone, Debug, Default)]
 pub struct ToldLines(Vec<ToldLine>);
@@ -42,13 +62,11 @@ impl FromIterator<ToldLine> for ToldLines {
 
 impl ToldLines {
     /// What `build` tells a member of each of `roles`. A text that does not read is logged and tells nothing.
-    pub fn of(build: &Build, roles: &[String]) -> ToldLines {
-        let own = roles.iter().flat_map(|role| {
-            [
-                format!("../.claude/agents/{role}.md"),
-                format!("templates/brief/{role}.md"),
-            ]
-            .map(|name| (name, vec![role.clone()]))
+    pub fn of<'r>(build: &Build, roles: impl IntoIterator<Item = Reads<'r>>) -> ToldLines {
+        let own = roles.into_iter().flat_map(|Reads { role, briefed }| {
+            let brief = (!briefed).then(|| format!("templates/brief/{role}.md"));
+            let texts = iter::once(format!("../.claude/agents/{role}.md")).chain(brief);
+            texts.map(|name| (name, vec![role.to_owned()]))
         });
         let shared = FOR_ALL.iter().map(|name| ((*name).to_owned(), Vec::new()));
         let manager = [(FOR_THE_MANAGER.to_owned(), vec![MANAGER.to_owned()])];

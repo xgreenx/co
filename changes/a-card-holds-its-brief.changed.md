@@ -1,0 +1,1 @@
+- **`co memory read` and `co memory propose` no longer warn of missing brief texts.** A role with a brief of its own in `roles.toml` has it whole in its card, so no template is looked for.
