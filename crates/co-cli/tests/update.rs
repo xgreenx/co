@@ -1044,6 +1044,28 @@ fn a_release_of_another_commit_is_not_the_pin_s() {
     assert!(ran.err.contains(&format!("was built of {old}")), "{}", ran.err);
 }
 
+/// A state of `main` is a release like a numbered one, and its name has its commit. Break: fetch without a look at the
+/// name, and the program of another state comes in under this commit.
+#[test]
+fn a_state_of_main_is_pinned_by_the_name_that_has_its_commit() {
+    let checkout = Checkout::open();
+    let named = |state: &str| release_of(RELEASED).replace("0.2.0", &format!("main-{state}"));
+    let rev = checkout.root.head();
+    checkout.release(&named(&rev[..8]));
+    let server = Releases::open(vec![Releases::holds(RELEASED)]);
+    assert_eq!(checkout.fetch(&rev, &server, 0).result, Ok(()));
+    let asked = format!("/releases/download/main-{}/co-", &rev[..8]);
+    assert!(server.asked()[0].contains(&asked), "{:?}", server.asked());
+
+    let checkout = Checkout::open();
+    let rev = checkout.release(&named("00000000"));
+    let server = Releases::open(vec![Releases::holds(RELEASED)]);
+    let ran = checkout.fetch(&rev, &server, 0);
+    assert_eq!(ran.stopped(), Some(Step::Fetch), "{}", ran.err);
+    assert_eq!(server.asked(), Vec::<String>::new());
+    assert!(ran.err.contains("main-00000000 is no release of"), "{}", ran.err);
+}
+
 /// Break: read `[package.metadata.co]` as an `Option` that is none where it does not read.
 #[test]
 fn a_release_named_by_half_stops_the_update() {
@@ -1066,7 +1088,9 @@ fn a_release_named_by_half_stops_the_update() {
             "sha265",
         ),
         ("version = \"0.2.0/../../else\"".to_owned(), "no version"),
-        ("version = \"main-0123abcd\"".to_owned(), "no version"),
+        ("version = \"main-0123abc\"".to_owned(), "no version"),
+        ("version = \"main-0123ABCD\"".to_owned(), "no version"),
+        ("version = \"main-0123abcd/../0.2.0\"".to_owned(), "no version"),
     ];
     for (release, said) in cases {
         let checkout = Checkout::open();
@@ -3815,6 +3839,28 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     }
     // The version before is not tried again: it has served.
     assert_eq!(versions.tried.lock().whole().len(), 1);
+}
+
+/// A state of `main` goes live by its name as a numbered version does. Break: take the commit at which its tag stands for
+/// the one its name has.
+#[test]
+fn a_state_of_main_goes_live_by_its_name() {
+    let mut versions = Versions::open("");
+    let program = versions.checkout._folder.path().join("program");
+    let state = format!("main-{}", &versions.commits[1][..8]);
+    program.run(&["tag", &state, &versions.commits[1]]);
+    program.run(&["tag", "main-00000000", &versions.commits[1]]);
+    let refused = versions.go("main-00000000").expect_err("another commit").to_string();
+    assert!(refused.contains("its name has another commit"), "{refused}");
+    assert_eq!(versions.branches(), "");
+
+    versions.go(&state).expect("a request");
+    versions.approved = true;
+    let live = versions.go(&state).expect("live");
+    assert!(
+        live.ends_with(&format!("live: {}\n", own(&versions.commits[1]))),
+        "{live}"
+    );
 }
 
 /// A version's request says how to link it, or is linked to the row that the call names; either way it says what its author
