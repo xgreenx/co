@@ -283,7 +283,15 @@ impl LockFolder {
     /// Writes down the sessions whose commands are locked, by their ids.
     pub fn sessions<'s>(&self, ids: impl IntoIterator<Item = &'s str>) -> io::Result<()> {
         let lines: String = ids.into_iter().map(|id| format!("{id}\n")).collect();
-        self.folder.join("sessions").replace_with(lines.as_bytes())
+        let path = self.folder.join("sessions");
+        if fs::read(&path)
+            .if_there()?
+            .is_some_and(|stands| stands == lines.as_bytes())
+        {
+            return Ok(());
+        }
+        fs::create_dir_all(&self.folder)?;
+        path.replace_with(lines.as_bytes())
     }
 
     /// Takes the lock off for every command from now on, or puts it back.

@@ -5,6 +5,7 @@ pub mod deciding;
 pub mod fresh;
 mod givesback;
 pub mod hearing;
+pub mod locked;
 pub mod managers;
 pub mod moving;
 mod needing;
@@ -126,6 +127,7 @@ use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
 use closedplaces::ClosedPlaces;
 use hearing::StoreHearing;
+use locked::LockedSessions;
 use needing::Needing;
 use now::Now;
 use parts::Parts;
@@ -1098,6 +1100,12 @@ impl Daemon {
             walk: None,
         };
         running.start(&duties, closed).map_err(started)?;
+        let locked = LockedSessions {
+            build: self.main.join(BUILD),
+            home: self.home.clone(),
+            staff: Arc::clone(&kept),
+        };
+        running.start(&duties, locked).map_err(started)?;
         if !deploys.is_empty() {
             let deploys = Deploys {
                 rows: deploys,
