@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use co_core::{At, Build, Config, MemberName, Orbit, Refusal, TaskId, Way, WordId};
 use co_fixtures::clock::Hands;
-use co_messages::awaited::Item;
+use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
 use co_messages::files::{FileKind, Files, MOST, Picked};
 use co_messages::word::{Came, Company, Form, FormId, NotSaid, Said, Word, Words};
@@ -114,6 +114,23 @@ impl Press for Words {
     }
 }
 
+/// Files that arrive for a word.
+pub(crate) trait Arrive {
+    /// A file of `bytes` that arrived, by the name `name`.
+    fn picked(&self, name: &str, bytes: &[u8]) -> Picked;
+}
+
+impl Arrive for Files {
+    fn picked(&self, name: &str, bytes: &[u8]) -> Picked {
+        let mut incoming = self.receive().expect("a new file");
+        incoming.write_all(bytes).expect("its bytes");
+        Picked {
+            sum: incoming.keep().expect("it is kept").sum,
+            name: name.to_owned().into(),
+        }
+    }
+}
+
 /// `word` with the form `n`, read as `mark` says.
 pub(crate) fn sent(n: u8, mark: Mark, word: Word) -> Form {
     Form {
@@ -194,6 +211,35 @@ fn next() -> Word {
     Word::Orbit {
         task: task("T-0001"),
         to: Orbit::Next,
+    }
+}
+
+/// Break: write the item's text alone, and no reader of the answer knows which pull request it is about.
+#[test]
+fn an_answer_names_the_pull_request_of_its_item_once() {
+    let link = "https://github.com/acme/shop/pull/7";
+    for (what, said) in [
+        (
+            "Parcels arrive on Sundays.",
+            "Item 5, “Parcels arrive on Sundays. https://github.com/acme/shop/pull/7”: yes",
+        ),
+        (
+            "Merge https://github.com/acme/shop/pull/7 now?",
+            "Item 5, “Merge https://github.com/acme/shop/pull/7 now?”: yes",
+        ),
+    ] {
+        let desk = Desk::open();
+        let item = Item {
+            link: Some(Link::PullRequest(link.parse().expect("a pull request"))),
+            ..question(what)
+        };
+        let word = Word::Answer {
+            item: 5,
+            mark: item.mark().expect("a mark"),
+            text: "yes".to_owned(),
+        };
+        *desk.studio.item.lock().expect("the item") = Some(item);
+        assert_eq!(desk.sentence(1, word), said);
     }
 }
 
@@ -589,13 +635,7 @@ impl Desk {
 
     /// A file of `bytes` that arrived, by the name `name`.
     fn picked(&self, name: &str, bytes: &[u8]) -> Picked {
-        let files = self.files();
-        let mut incoming = files.receive().expect("a new file");
-        incoming.write_all(bytes).expect("its bytes");
-        Picked {
-            sum: incoming.keep().expect("it is kept").sum,
-            name: name.to_owned().into(),
-        }
+        self.files().picked(name, bytes)
     }
 }
 
@@ -638,7 +678,7 @@ fn files_without_a_text_are_a_word_that_quotes_nothing() {
     let Some(Word::Answer { item, .. }) = answer.word else {
         panic!("{answer:?}")
     };
-    assert_eq!(desk.words.answers().expect("the answers")[&item].text, "a file");
+    assert_eq!(desk.words.answers().expect("the answers")[&item][0].text, "a file");
 }
 
 /// Break: write the word down first, and it names a file nobody can open.

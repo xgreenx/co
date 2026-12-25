@@ -11,20 +11,20 @@ use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, step};
 use co_ledger::decisions::{self, Ends, Ledger, Level, Reach, RowName};
 use co_messages::awaited::{Add, AddRoute, DoneRoute, Edit, EditRoute, Item, Link};
 use co_messages::button::Act;
+use co_messages::files::Files;
 use co_messages::messages::questions::{Asked, Question};
 use co_messages::messages::record::{Awaited, Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::question::{Answered, Asking, Reply};
 use co_messages::send::Sending;
-use co_messages::word::{Company, PauseNotices, Said, Word, WordMail, Worded, Words};
+use co_messages::word::{Company, Form, PauseNotices, Said, Word, WordMail, Worded, Words};
 use co_store::task::{Step, Tasks as _};
 use jiff::SignedDuration;
-use tempfile::TempDir;
 
 use crate::question::{ARCHITECT, DEVELOPER, Kitchen, LEAD, MANAGER, PEER, answer, up, whom};
 use crate::resolve::Desk;
-use crate::word::{Press as _, inside, sent};
+use crate::word::{Arrive as _, Press as _, inside, sent};
 
 const SAFARI: &str = "this Mac, Safari";
 /// Another question than the developer's.
@@ -52,18 +52,23 @@ impl Decides for Book {
 }
 
 /// The answers on the questions of `folder`'s tasks, whose decisions `decides` makes.
-pub(crate) fn questioning(sending: Sending, folder: &TaskFolder, decides: Arc<dyn Decides>) -> Questioning {
+pub(crate) fn questioning(
+    sending: Sending,
+    folder: &TaskFolder,
+    decides: Arc<dyn Decides>,
+    words: Arc<Words>,
+) -> Questioning {
     Questioning {
         sending,
         store: Arc::clone(folder.shared().reading()),
         routing: folder.routing().clone(),
-        deciding: Arc::new(Deciding::by(decides)),
+        deciding: Arc::new(Deciding::by(decides, words)),
         build: Build::compiled(),
     }
 }
 
 /// A company whose list is the room's.
-struct Listed(Arc<Room>);
+pub(crate) struct Listed(pub(crate) Arc<Room>);
 
 impl Company for Listed {
     fn item(&self, n: u32) -> Option<Item> {
@@ -96,8 +101,6 @@ struct Office {
     kitchen: Kitchen,
     book: Arc<Book>,
     mail: WordMail,
-    /// Removed with the office.
-    _words: TempDir,
 }
 
 impl Office {
@@ -105,13 +108,15 @@ impl Office {
         let mut kitchen = Kitchen::new();
         let book = Arc::<Book>::default();
         let sending = kitchen.questioning.sending.clone();
-        kitchen.questioning = questioning(sending.clone(), &kitchen.folder, book.clone());
-        let words = tempfile::tempdir().expect("a folder");
-        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
-        let company = Arc::new(Listed(Arc::clone(&sending.room)));
+        kitchen.questioning = questioning(
+            sending.clone(),
+            &kitchen.folder,
+            book.clone(),
+            Arc::clone(&kitchen.words),
+        );
         let mail = WordMail {
             store: Arc::clone(kitchen.folder.shared()),
-            words: Arc::new(Words::open(words.path(), company, approvals, sending.clock.clone())),
+            words: Arc::clone(&kitchen.words),
             room: Arc::clone(&sending.room),
             staff: Arc::clone(&sending.staff),
             limits: Arc::clone(&sending.limits),
@@ -126,12 +131,7 @@ impl Office {
             routing: kitchen.folder.routing().clone(),
             clock: sending.clock,
         };
-        Office {
-            kitchen,
-            book,
-            mail,
-            _words: words,
-        }
+        Office { kitchen, book, mail }
     }
 
     /// The developer's question, with the manager.
@@ -175,6 +175,24 @@ impl Office {
                 text,
             },
         )
+    }
+
+    /// Answers `item` with a file and no text.
+    fn sends_a_file(&self, form: u8, item: &Item) -> Said {
+        let files = vec![Files::beside(self.kitchen.said.path()).picked("menu.txt", b"Drinks")];
+        let word = Word::Answer {
+            item: item.n,
+            mark: item.mark().expect("a mark"),
+            text: String::new(),
+        };
+        let mark = self.mail.words.ask(word.clone(), &files).expect("a sentence").mark;
+        let sent = Form {
+            files,
+            ..sent(form, mark, word)
+        };
+        let said = self.mail.words.say(inside(SAFARI), sent).expect("the word is written");
+        self.mail.deliver().expect("it goes");
+        said
     }
 
     /// The item `n` with its question turned round, as a manager writes it anew.
@@ -713,25 +731,6 @@ fn a_manager_takes_a_question_off_the_owners_list_and_its_asker_hears_so() {
     assert!(refused.contains("only its asker"), "{refused}");
 }
 
-/// Break: settle the owner's own words by the recommended choice, or cut them in the message.
-#[test]
-fn the_owners_own_words_reach_the_asker_whole() {
-    let office = Office::new();
-    let (_, item) = office.with_the_owner();
-    let words = "Only the drinks.\nThe rest waits for the printer.";
-    let said = office.answers(1, &item, words);
-    assert!(office.last(DEVELOPER).text.contains(words));
-    let kept = office.kept();
-    let [(word, settles, None)] = kept.as_slice() else {
-        panic!("one decision for the task: {kept:?}");
-    };
-    assert_eq!(*word, said.id);
-    assert!(
-        settles.starts_with("Does the menu go live?") && settles.ends_with("Only the drinks."),
-        "{settles}"
-    );
-}
-
 /// Breaks: let a manager answer for the owner; take the item off and leave the question; keep the item when the question
 /// is taken back, or tell the managers nothing of it.
 #[test]
@@ -780,6 +779,61 @@ fn a_question_back_goes_to_the_asker_and_the_item_stays() {
         "{told:?}"
     );
     assert!(office.last(MANAGER).notice);
+    assert_eq!(office.items(), [item]);
+    assert_eq!(office.kitchen.open(), [id]);
+    assert_eq!(office.kept(), []);
+}
+
+/// Breaks: let any member end it; take a word to another item; end an older decision with it; put it on record as
+/// anything but the owner's own words; refuse files that came alone.
+#[test]
+fn its_asker_ends_a_question_with_what_the_owner_wrote_to_it() {
+    let office = Office::new();
+    let other = office.with_the_owner();
+    let strange = office.answers(1, &other.1, "Which printer?");
+    let (id, item) = office.with_the_owner();
+    let words = "Only the drinks.\nThe rest waits for the printer.";
+    let said = office.answers(2, &item, words);
+    let ends = |who, word| office.kitchen.act(who, id, Reply::Word { word });
+    for (who, word, why) in [
+        (PEER, said.id, "only the asker"),
+        (DEVELOPER, strange.id, "nothing that the owner wrote"),
+        (DEVELOPER, said.id.next(), "no word"),
+    ] {
+        let refused = ends(who, word).expect_err("it does not end it");
+        assert!(refused.contains(why), "{refused}");
+    }
+    assert_eq!(office.kitchen.open(), [other.0, id]);
+
+    ends(DEVELOPER, said.id).expect("the owner decided");
+    assert_eq!(office.kitchen.open(), [other.0]);
+    assert!(office.last(DEVELOPER).text.contains(words));
+    let settles = format!("{} {OWNER}: Only the drinks.", item.what);
+    assert_eq!(office.kept(), [(said.id, settles, None)]);
+
+    let files = office.sends_a_file(3, &other.1);
+    office
+        .kitchen
+        .act(DEVELOPER, other.0, Reply::Word { word: files.id })
+        .expect("files came alone");
+    assert_eq!(office.kitchen.open(), []);
+    assert_eq!(office.kept().len(), 1, "a file without words decides nothing");
+}
+
+/// Breaks: end the question, or put the owner's words on record as its answer; send them to the managers alone; say
+/// nothing of how the item ends where the words decide it.
+#[test]
+fn words_that_are_none_of_the_answers_go_to_the_asker_and_the_item_stays() {
+    let office = Office::new();
+    let (id, item) = office.with_the_owner();
+    let said = office.answers(1, &item, "Is the printer here?");
+    let (told, copy) = (office.last(DEVELOPER), office.last(MANAGER));
+    assert_eq!((told.notice, copy.notice), (false, true));
+    for sent in [told, copy] {
+        for part in [said.sentence.clone(), format!("`co answer {id} --word {}`", said.id)] {
+            assert!(sent.text.contains(&part), "{part}: {}", sent.text);
+        }
+    }
     assert_eq!(office.items(), [item]);
     assert_eq!(office.kitchen.open(), [id]);
     assert_eq!(office.kept(), []);
@@ -860,10 +914,9 @@ fn an_answer_stands_under_the_question_that_the_owner_read() {
     let office = Office::new();
     let (_, item) = office.with_the_owner();
     let turned = office.turned(item.n);
-    let said = office.answers(1, &turned, "Yes, for this week.");
+    let said = office.answers(1, &turned, "yes");
 
-    let settles = format!("{TURNED} {OWNER}: Yes, for this week.");
-    assert_eq!(office.kept(), [(said.id, settles, None)]);
+    assert_eq!(office.kept(), [(said.id, "The menu goes live.".to_owned(), None)]);
     for member in [DEVELOPER, LEAD] {
         let told = office.last(member).text;
         let read = told.find(TURNED).expect("what the owner read");

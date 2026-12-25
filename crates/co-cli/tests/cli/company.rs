@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
@@ -15,7 +15,8 @@ use co_cli::{Command as _, Context};
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{
-    At, Blocker, Body, Build, Env, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock, TaskId,
+    At, Blocker, Body, Build, Env, PrLinked, PrSettled, PrState, Presence, Refusal, SessionRecord, StaffList,
+    StaffRoute, StaffRow, SystemClock, TaskId,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
@@ -40,6 +41,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
 
+use crate::member::Member;
 use crate::ran::{Ran, short_home};
 use crate::stand_in::{Answer, StandIn};
 
@@ -83,6 +85,8 @@ struct Queue {
     resolved: Vec<Resolve>,
     /// Whether the caller asked for the owner's decisions new to it.
     decided: bool,
+    /// The members the staff list names, each with what it does.
+    staff: Vec<StaffRow>,
 }
 
 /// What a route is asked: a message, a resolution of an ask, the id of a message to show, or a task.
@@ -112,6 +116,21 @@ impl Post {
         });
         self.1.lock().expect("the queue").resolved.push(resolve);
         Resolved::Sent(sent)
+    }
+
+    /// The staff list names `local_<key>` as `state` from now on.
+    fn stands(&self, key: &str, state: Presence) {
+        self.1.lock().expect("the queue").staff.push(StaffRow {
+            session: format!("local_{key}"),
+            name: key.to_owned(),
+            role: "developer".to_owned(),
+            hired: "2026-12-17T10:00:00+00:00".to_owned(),
+            state,
+            since: None,
+            unread: 0,
+            woke: None,
+            limits: Vec::new(),
+        });
     }
 
     /// Takes `outgoing`, numbered from `M-0001`, as sent to the member its address names, `dry-` and its key.
@@ -231,6 +250,10 @@ impl Case {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
                 }
+                (StaffRoute::NAME, _, _) => Answer::of(&StaffList {
+                    v: StaffList::VERSION,
+                    staff: taken.1.lock().expect("the queue").staff.clone(),
+                }),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
                 (ReadRoute::NAME, Some(Written::Read(ids)), _) => {
                     let read = |item: &Item| matches!(item, Item::Unread { id, .. } if ids.contains(id));
@@ -245,17 +268,12 @@ impl Case {
 
     /// `co <args>` run by the member `local_<key>` on this case's store, `input` on its standard input.
     fn co(&self, key: &str, args: &[&str], input: &str) -> Ran {
-        Ran::given(
-            Command::new(env!("CARGO_BIN_EXE_co"))
-                .args(args)
-                .env_clear()
-                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-                .env("HOME", self.home.path())
-                .env("CO_STORE", self.folder.root())
-                .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
-                .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}")),
-            input,
-        )
+        Member {
+            home: self.home.path(),
+            store: self.folder.root(),
+            session: &format!("local_{key}"),
+        }
+        .co(&format!("claude-{key}"), args, input)
     }
 
     /// `key` hired onto the staff as `role`, under the session `local_<key>` and the name `key`.
@@ -847,15 +865,18 @@ fn an_offer_skips_a_member_a_person_stopped() {
     assert_eq!(post.inbox("dev-c"), [case.offer("", "C", row)]);
 }
 
-/// A freed row reaches every developer but the one with a row to work on; one whose request waits for its reviews hears
-/// it. Breaks: offer every developer, and dev-row hears row D; count an open request as work, and dev-pr hears nothing.
+/// A freed row reaches every developer but the one at work with a row to work on; one whose request waits for its
+/// reviews hears it, and so does one at rest, whatever it has open. Breaks: offer every developer, and dev-row hears row
+/// D; count an open request as work, and dev-pr hears nothing; ask nobody who is at rest, and dev-rest hears nothing.
 #[test]
 fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     let case = Case::new();
     let post = case.daemon();
-    for key in ["dev-pr", "dev-row", "dev-idle"] {
+    for key in ["dev-pr", "dev-row", "dev-idle", "dev-rest"] {
         case.hire(key, "developer");
     }
+    post.stands("dev-row", Presence::Working);
+    post.stands("dev-rest", Presence::Idle);
     let linked = PrLinked {
         url: pull(URL),
         author: String::new(),
@@ -863,13 +884,14 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     case.folder
         .append(&case.task, &session("local_dev-pr"), Body::PrLinked(linked), None)
         .expect("dev-pr's open PR");
-    let free = ["C. ring", "E. bell"].map(|label| format!("| {label} | free (developer) | `build/co/cli.py` |\n"));
+    let free =
+        ["C. ring", "E. bell", "F. gate"].map(|label| format!("| {label} | free (developer) | `build/co/cli.py` |\n"));
     case.plan(&format!("{OWNED}{}", free.concat()));
-    for (key, row) in [("dev-row", "C"), ("dev-pr", "E")] {
+    for (key, row) in [("dev-row", "C"), ("dev-pr", "E"), ("dev-rest", "F")] {
         let ran = case.co(key, &["take", &case.task, row], "");
         assert_eq!(ran.code, Some(0), "{}", ran.err);
     }
-    for key in ["dev-pr", "dev-row", "dev-idle", "developer", "team-lead"] {
+    for key in ["dev-pr", "dev-row", "dev-idle", "dev-rest", "developer", "team-lead"] {
         post.mail(key);
     }
     let held = case.file("plan.md");
@@ -881,6 +903,7 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
         [case.offer("", "D", row)],
         "its request is in review"
     );
+    assert_eq!(post.inbox("dev-rest"), [case.offer("", "D", row)], "it is at rest");
     assert_eq!(post.inbox("dev-row"), Vec::<String>::new(), "its taken row C is open");
 }
 

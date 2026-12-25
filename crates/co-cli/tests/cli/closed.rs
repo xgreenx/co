@@ -1,22 +1,16 @@
 //! `co hook write` over a Bash line that names a path the settings close: which lines are refused, which run, and what
 //! the member reads.
 
-use std::collections::BTreeMap;
 use std::error::Error;
-use std::ffi::OsString;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::Path;
-use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use co_cli::cmd::hook::write::WriteHook;
-use co_cli::{Company, Context};
-use co_core::{Build, Env, SystemClock};
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER};
 use serde::Deserialize;
 use tempfile::TempDir;
+
+use crate::member::Member;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -45,17 +39,16 @@ impl Desk {
         fs::write(desk.main.path().join(".claude/settings.json"), settings)?;
         fs::write(desk.main.path().join("build/memory.toml"), "only_way = true\n")?;
         desk.switch("closed = true\n")?;
-        let hired = Change::Hired {
-            at: "2026-12-22T08:00:00+00:00".parse()?,
-            session: "local_developer".to_owned(),
-            name: "dry-developer".to_owned(),
-            role: "developer".to_owned(),
-            harness: "claude".to_owned(),
-        };
-        let folder = desk.tasks.path().join(FOLDER);
-        fs::create_dir_all(&folder)?;
-        fs::write(folder.join("events.jsonl"), format!("{}\n", hired.line()?))?;
+        desk.member().hired("dry-developer");
         Ok(desk)
+    }
+
+    fn member(&self) -> Member<'_> {
+        Member {
+            home: self.home.path(),
+            store: self.tasks.path(),
+            session: "local_developer",
+        }
     }
 
     fn switch(&self, shell: &str) -> Outcome {
@@ -78,23 +71,10 @@ impl Desk {
 
     /// What the hook answers to a call of `tool` with `input` in a session that stands in `cwd`.
     fn answer_to(&self, tool: &str, cwd: &Path, input: &str) -> Result<Option<Decision>, Box<dyn Error>> {
-        let env = Env(BTreeMap::from(
-            [
-                ("HOME", self.home.path().as_os_str()),
-                ("CO_STORE", self.tasks.path().as_os_str()),
-                ("CLAUDE_CODE_HOST_SESSION_ID", "local_developer".as_ref()),
-            ]
-            .map(|(name, value)| (OsString::from(name), value.to_owned())),
-        ));
-        let mut out = Vec::new();
-        let mut ctx = Context {
-            company: Company::new(&env, Build::at(self.main.path().join("build")), SystemClock),
-            out: &mut out,
-        };
         let cwd = serde_json::to_string(cwd)?;
         let input =
             format!(r#"{{"hook_event_name":"PreToolUse","cwd":{cwd},"tool_name":"{tool}","tool_input":{input}}}"#);
-        assert_eq!(WriteHook {}.answer(&mut ctx, &input), Ok(ExitCode::SUCCESS));
+        let out = self.member().hook(&self.main.path().join("build"), &input);
         if out.is_empty() {
             return Ok(None);
         }
@@ -276,6 +256,10 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "ls /open/* | xargs cat",
         "ls /open/* | while read a; do cat $a; done",
         "cat /**/a",
+        "grep -r key /**",
+        "cat /**/*/*/*/*",
+        "cat /*/*/*/*/*",
+        "python3 -c \"import glob; glob.glob('/**/*', recursive=True)\"",
         "grep -r --include='*.md' key /open",
         "grep -r --include='.key*' key ~",
         "grep -r key /op*",
@@ -541,6 +525,8 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "cat ~/.n*/a",
         "ls ~/notes/**/a",
         "tool 'see ~/.vault/a'",
+        "for end in '' '/**' .git; do printf '%s%s\\n' ada/menu \"$end\"; done",
+        "python3 - <<'E'\ntext = text.replace('/**', '/*')\nE",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }

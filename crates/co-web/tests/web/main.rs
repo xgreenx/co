@@ -46,12 +46,13 @@ use co_shown::{PageLook, SignIn, Site};
 use co_watch::versions::{Document, Failed, VersionsRoute};
 use co_web::{AtDoor, CONNECTIONS, PAGES, Server, WebPage};
 use flate2::read::GzDecoder;
-use regex::Regex;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 mod sample;
 mod web_page;
+
+use web_page::Laid;
 
 /// The door of a daemon where one browser is signed in, and that keeps each look of it.
 #[derive(Clone, Default)]
@@ -303,11 +304,11 @@ impl Page {
 
     /// The page of a company at the door of `way`.
     fn by(way: Way, company: impl Daemon + Send + Sync + 'static) -> Page {
-        Page::laid(way, WebPage::built_in().expect("the page compiled in"), company)
+        Page::laid(way, Some(Laid::small().read().expect("a page")), company)
     }
 
-    /// The files of `laid` as the page of a company.
-    fn laid(way: Way, laid: WebPage, company: impl Daemon + Send + Sync + 'static) -> Page {
+    /// The page of a company with the files of `laid`, or with none.
+    fn laid(way: Way, laid: Option<WebPage>, company: impl Daemon + Send + Sync + 'static) -> Page {
         let folder = tempfile::tempdir().expect("a folder");
         let socket = folder.path().join("page.sock");
         let listener = UnixListener::bind(&socket).expect("the socket binds");
@@ -365,89 +366,19 @@ impl Page {
     }
 }
 
-/// The path `named` stands for in the file at `from`: a browser resolves both kinds, `/look.css` and `../dom.js`.
-fn resolved(from: &str, named: &str) -> String {
-    let mut folders: Vec<&str> = match named.starts_with('/') {
-        true => Vec::new(),
-        false => from.split('/').collect(),
-    };
-    folders.pop();
-    for part in named.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                folders.pop();
-            }
-            part => folders.push(part),
-        }
-    }
-    let path = folders.into_iter().filter(|part| !part.is_empty());
-    path.fold(String::new(), |path, part| path + "/" + part)
-}
-
-/// Break: name the folder `map` in `APART` of `build.rs`, and a browser gets 404 for its files.
-#[test]
-fn every_file_the_page_loads_is_served_as_what_it_is() {
-    let page = Page::open();
-    let names = Regex::new(
-        r#"(?m)<(?:link|script)[^>]*\s(?:href|src)="([^"]+)"|^(?:import|export|\})[^'"\n]*'(\.[^']+)'|import\('([^']+)'\)"#,
-    )
-    .expect("a pattern");
-    let mut left = vec!["/".to_owned(), "/door.html".to_owned()];
-    let mut seen = BTreeSet::new();
-    while let Some(path) = left.pop() {
-        if !seen.insert(path.clone()) {
-            continue;
-        }
-        let file = page.get(&path);
-        assert_eq!(file.status, "HTTP/1.1 200 OK", "{path}");
-        let kind = match path.rsplit_once('.') {
-            None | Some((_, "html")) => "text/html; charset=utf-8",
-            Some((_, "css")) => "text/css; charset=utf-8",
-            Some((_, "js")) => "text/javascript; charset=utf-8",
-            Some(_) => panic!("{path} is of a kind this test does not know"),
-        };
-        assert_eq!(file.headers["Content-Type"], kind, "{path}");
-        assert_eq!(file.headers["Content-Length"], file.body.len().to_string(), "{path}");
-        for name in names.captures_iter(&file.body) {
-            let name = name.iter().skip(1).flatten().next().expect("one of the names");
-            left.push(resolved(&path, name.as_str()));
-        }
-    }
-    // The page names its scripts and its styles, and a script names one in a folder.
-    for path in ["/look.css", "/door.js", "/main.js", "/dom.js", "/map/map.js"] {
-        assert!(seen.contains(path), "{path} was not reached: {seen:?}");
-    }
-}
-
-/// Break: hand a picture out as text, and no browser draws it.
-#[test]
-fn a_picture_is_served_whole_and_as_what_it_is() {
-    let page = Page::open();
-    let answer = page.bytes(&format!("GET /planets/ocean.webp HTTP/1.1\r\n{OWNER}{}\r\n", cookie()));
-    let end = answer.windows(4).position(|four| four == b"\r\n\r\n").expect("a head") + 4;
-    let (head, body) = answer.split_at(end);
-    let head = String::from_utf8(head.to_vec()).expect("a head is text");
-    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
-    assert!(head.contains("Content-Type: image/webp\r\n"), "{head}");
-    assert!(head.contains(&format!("Content-Length: {}\r\n", body.len())), "{head}");
-    assert_eq!((&body[..4], &body[8..12]), (&b"RIFF"[..], &b"WEBP"[..]));
-}
-
 /// Break: look a path up on the disk, or decode it, and the repository's other files are read through the page.
 #[test]
 fn nothing_else_is_served() {
     let page = Page::open();
     for path in [
-        "/index.html",
-        "/package.json",
-        "/answers.d.ts",
-        "/tests/open.ts",
-        "/../Cargo.toml",
-        "/shapes/../look.css",
-        "/%6cook.css",
-        "//look.css",
-        "/look.css/",
+        "/start.html",
+        "/page.json",
+        "/look.css",
+        "/../page.json",
+        "/deep/../hello.js",
+        "/%68ello.js",
+        "//hello.js",
+        "/hello.js/",
         "/answers/",
         "/answers/page.tasks/",
         "/answers/page.none",
@@ -472,7 +403,7 @@ fn nothing_else_is_served() {
             "{path}"
         );
     }
-    assert_eq!(page.get("/look.css?v=2").status, "HTTP/1.1 200 OK");
+    assert_eq!(page.get("/hello.js?v=2").status, "HTTP/1.1 200 OK");
 }
 
 /// Break: leave the bytes past a head unread, and what a proxy takes for one request holds two.
@@ -555,7 +486,7 @@ fn a_request_that_the_proxy_does_not_bring_from_the_owner_gets_nothing() {
         "Proxy-Login: stranger@page.test\r\n",
         "Proxy-Login: owner@page.test\r\nProxy-Outside: ?1\r\n",
     ] {
-        for start in ["GET / HTTP/1.1", "GET /look.css HTTP/1.1", "POST /door/start HTTP/1.1"] {
+        for start in ["GET / HTTP/1.1", "GET /hello.js HTTP/1.1", "POST /door/start HTTP/1.1"] {
             let answer = page.send(&format!(
                 "{start}\r\nHost: localhost\r\nProxy-Host: page.test\r\n{headers}{}\r\n",
                 cookie()
@@ -590,7 +521,7 @@ fn a_browser_that_is_not_signed_in_sees_the_door_alone() {
     };
     let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
     let page = Page::of(company.clone());
-    let door = page.get("/door.html").body;
+    let door = page.get("/hello.html").body;
     assert_ne!(page.get("/").body, door);
     let strange = format!("__Host-look={}", "b".repeat(64));
     for cookie in ["", "look=1", "__Host-look=", "__Host-look=x", &strange] {
@@ -598,15 +529,13 @@ fn a_browser_that_is_not_signed_in_sees_the_door_alone() {
         for path in ["/", "/door/new", "/door/back/mail?state=x&code=y"] {
             assert_eq!(get(path).body, door, "{path} {cookie}");
         }
-        for path in ["/main.js", "/map/map.js", "/none"] {
+        for path in ["/main.js", "/deep/er/look.css", "/none"] {
             assert_eq!(get(path).body, door, "{path} {cookie}");
         }
         for path in ["/answers/page.tasks", "/answers/page.none"] {
             assert_eq!(get(path).status, "HTTP/1.1 403 Forbidden", "{path} {cookie}");
         }
-        for path in ["/door.js", "/passkey.js", "/door.css", "/look.css", "/dom.js"] {
-            assert_eq!(get(path).body, page.get(path).body, "{path} {cookie}");
-        }
+        assert_eq!(get("/hello.js").body, "open", "{cookie}");
     }
     assert!(company.asked::<TasksRoute>().is_empty());
 
@@ -625,7 +554,7 @@ fn a_load_of_the_page_is_a_use_and_a_question_is_none() {
     let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
     let page = Page::of(company.clone());
     page.get("/");
-    page.get("/look.css");
+    page.get("/hello.js");
     page.get("/answers/page.tasks");
     assert_eq!(company.door.uses(), [true, false]);
     page.get("/main.js");
@@ -1059,13 +988,9 @@ fn a_press_carries_what_the_passkey_signed() {
 #[test]
 fn every_answer_says_that_it_stands_in_no_frame_and_stays_in_no_cache() {
     let page = Page::open();
-    let (start, door) = (page.get("/"), page.get("/door.html"));
-    let meta = Regex::new(r#"http-equiv="Content-Security-Policy" content="([^"]+)""#).expect("a pattern");
-    let own = meta.captures(&start.body).and_then(|found| found.get(1));
-    let policy = format!(
-        "{}; frame-ancestors 'none'",
-        own.expect("the page's own policy").as_str()
-    );
+    let (start, door) = (page.get("/"), page.get("/hello.html"));
+    let policy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src blob:; \
+                  base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
     for answer in [start, door, page.get("/none"), page.send("no request\r\n\r\n")] {
         assert_eq!(answer.headers["Content-Security-Policy"], policy);
         assert_eq!(answer.headers["Cache-Control"], "no-store");
@@ -1400,7 +1325,7 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
         let full = answers.recv().expect("an answer");
         assert_eq!(full.status, "HTTP/1.1 503 Service Unavailable");
         assert_eq!(full.body, "too many pages wait");
-        assert_eq!(page.get("/look.css").status, "HTTP/1.1 200 OK");
+        assert_eq!(page.get("/hello.js").status, "HTTP/1.1 200 OK");
 
         reply.send(Reply::Refused("secret".to_owned())).expect("a reply");
         for answer in answers.iter().take(PAGES) {
@@ -1550,8 +1475,8 @@ impl Page {
     }
 }
 
-/// Breaks: give a file the page's own policy, and one that holds a program runs as the page; or name its type by
-/// anything but its bytes.
+/// Breaks: give a file the page's own policy, and one that holds a program runs as the page; name its type by anything
+/// but its bytes; or have a PDF saved, which a browser shows.
 #[test]
 fn a_file_comes_back_as_what_it_is_and_may_do_nothing() {
     let (page, _) = Page::with_room(FileRoom::Free);
@@ -1562,7 +1487,7 @@ fn a_file_comes_back_as_what_it_is_and_may_do_nothing() {
     let other = page.store("\u{1}");
     for (stored, kind, saved, body) in [
         (&text, "text/plain; charset=utf-8", None, html),
-        (&pdf, "application/pdf", Some("attachment"), "%PDF-1.7"),
+        (&pdf, "application/pdf", None, "%PDF-1.7"),
         (&other, "application/octet-stream", Some("attachment"), "\u{1}"),
     ] {
         let answer = page.file(&stored.sum.to_string(), "same-origin");
@@ -1693,7 +1618,7 @@ fn whoever_comes_over_the_internet_is_a_stranger_until_signed_in() {
     let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
     let page = Page::by(Way::Internet, company.clone());
     let get = |path: &str, more: &str| page.send(&format!("GET {path} HTTP/1.1\r\n{STRANGER}{more}\r\n"));
-    let door = get("/door.html", "").body;
+    let door = get("/hello.html", "").body;
     let inner = cookie();
     for more in [
         "",
@@ -1701,7 +1626,7 @@ fn whoever_comes_over_the_internet_is_a_stranger_until_signed_in() {
         "Proxy-Login: owner@page.test\r\nProxy-Outside: ?1\r\n",
         inner.as_str(),
     ] {
-        for path in ["/", "/main.js", "/none", "/door/new", "/index.html"] {
+        for path in ["/", "/main.js", "/none", "/door/new", "/start.html"] {
             let answer = get(path, more);
             assert_eq!(
                 (answer.status.as_str(), &answer.body),
@@ -1734,7 +1659,7 @@ fn a_closed_page_gives_the_internet_nothing() {
     let asks = [
         start.clone(),
         format!("GET / HTTP/1.1\r\n{STRANGER}\r\n"),
-        format!("GET /door.js HTTP/1.1\r\n{STRANGER}\r\n"),
+        format!("GET /hello.js HTTP/1.1\r\n{STRANGER}\r\n"),
         format!("GET /answers/page.tasks HTTP/1.1\r\n{STRANGER}{away}\r\n"),
     ];
     assert_eq!(page.send(&start).status, "HTTP/1.1 200 OK");
@@ -1800,8 +1725,8 @@ fn the_owner_s_own_network_is_served_while_the_internet_s_connections_are_held()
     };
     let ((inner, inside), (outer, internet)) = (at("page.sock"), at("page-internet.sock"));
     let files = Files::beside(folder.path());
-    let built_in = WebPage::built_in().expect("the page compiled in");
-    let server = Arc::new(Server::new(Page::site(), built_in, Company::default(), files));
+    let laid = Laid::small().read().expect("a page");
+    let server = Arc::new(Server::new(Page::site(), Some(laid), Company::default(), files));
     for (way, listener) in [(Way::Inside, inside), (Way::Internet, internet)] {
         let server = Arc::clone(&server);
         thread::spawn(move || server.serve(way, &listener));

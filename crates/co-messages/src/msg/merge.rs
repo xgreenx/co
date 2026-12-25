@@ -3,14 +3,14 @@
 
 use co_core::company::OWNER;
 use co_core::details::{Details, His, Say};
-use co_core::{At, MANAGER, PullRequestRef, Refusal, Sha, WATCHER};
+use co_core::{At, LONGEST_TEXT, MANAGER, PullRequestRef, Refusal, Sha, ShortSha as _, WATCHER};
 
 use crate::awaited::{Item, Link};
 use crate::button::Act;
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
 use crate::messages::presses::PressedAct;
-use crate::messages::record::{Awaited, AwaitedDone, Ending, MergeLine, Record, Wake};
+use crate::messages::record::{Awaited, AwaitedDone, Ending, MergeLine, Record, Wake, What};
 use crate::messages::room::Unappended;
 use crate::send::Sending;
 
@@ -19,7 +19,7 @@ use crate::send::Sending;
 pub struct Offer {
     /// What the press does: the merge, or the approval that GitHub merges on by itself.
     pub act: Act,
-    /// What the owner is to do, in one line.
+    /// What gets better with it and for whom, in its author's words.
     pub what: String,
     /// The answer that lets it merge.
     pub recommend: Say,
@@ -36,6 +36,8 @@ pub enum Whose {
     NotYet,
     /// Not yet, and no event tells when that ends: GitHub works out whether it merges, or the owner stops all work.
     Untold,
+    /// The owner's, whose list it can't join: its author does not say what gets better and for whom.
+    Unsaid,
     /// The owner's, and nothing else is missing.
     Owner(Box<Offer>),
 }
@@ -107,6 +109,36 @@ impl Sending {
             self.ended_meanwhile(&Link::PullRequest(pr.clone()));
         }
         Ok(added)
+    }
+
+    /// Tells the author of `line`, once, that the merge is not on the owner's list until a line says what gets better and
+    /// for whom; nothing where an item of the list waits on it already.
+    pub fn return_merge(&self, line: &MergeLine) -> Result<(), Refusal> {
+        let unread = |e: MailroomError| Refusal::new(format!("the daemon cannot read its log: {e}"));
+        let waiting = |mailroom: &Mailroom| {
+            let listed = mailroom.items_on(&line.pr).next().is_some();
+            mailroom.line(line.id).filter(|_| !listed)
+        };
+        let Some(sent) = self.room.read(waiting) else {
+            return Ok(());
+        };
+        let sent = sent.message().map_err(unread)?;
+        let MergeLine { id, by, pr, sha, .. } = line;
+        let text = format!(
+            "{pr} at {} waits for {OWNER}'s yes and is not on {OWNER}'s list: {id} does not say what gets better and for \
+             whom. Send the line again, the same `co msg send {} --merge {pr} --sha {sha} --body-file -`, with one plain \
+             sentence of at most {LONGEST_TEXT} characters that holds no link:\n{}",
+            sha.short_sha(),
+            sent.address,
+            What::EXAMPLE
+        );
+        let told = self.room.read(|mailroom| mailroom.watcher_lines(sent.at));
+        if told.heard().map_err(unread)?.contains_key(&text) {
+            return Ok(());
+        }
+        let notice = WatcherNotice::to_member(by, text, self.clock.now().into(), Wake::Now);
+        notice.post(&self.room, &self.staff.reach()?.directory)?;
+        Ok(())
     }
 
     /// Takes off the owner's list each merge that [`Sending::offer_merge`] put there for another head of `pr` than

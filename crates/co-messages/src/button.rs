@@ -195,7 +195,16 @@ impl fmt::Display for Mark {
     }
 }
 
+/// The fact that tells what follows a press.
+const DOES: &str = "What it does";
+
 impl Shown {
+    /// What follows a press, in plain words.
+    pub fn does(&self) -> Option<&str> {
+        let does = self.facts.iter().rfind(|fact| fact.name == DOES);
+        does.map(|fact| &*fact.text)
+    }
+
     /// `act` in words, with what else GitHub says of it in `more`, and what it does as `meaning` tells, where somebody wrote
     /// that down. An act that nobody wrote down takes the passkey.
     pub fn of(act: Act, more: Vec<ShownPart>, meaning: Option<Meaning>, notes: Vec<String>) -> Shown {
@@ -205,7 +214,7 @@ impl Shown {
             says: "Nobody wrote down what this does.".to_owned(),
             passkey: true,
         });
-        facts.push(ShownPart::new("What it does", says));
+        facts.push(ShownPart::new(DOES, says));
         Shown {
             words: act.words().to_owned(),
             act,

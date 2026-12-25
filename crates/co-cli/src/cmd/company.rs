@@ -16,8 +16,8 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
-    Acts, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, RoleKey, Routing, Sha,
-    ShortSha, Subject, TEAM_LEAD, TaskId, Verdict,
+    Acts, Body, CompanySession, Config, Decision, DecisionId, MANAGER, Presence, PullRequestRef, Refusal, RoleKey,
+    Routing, Sha, ShortSha, StaffRoute, Subject, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::decisions::Ledger;
@@ -696,6 +696,9 @@ pub enum PrArgs {
         /// https://github.com/<owner>/<repo>/pull/<n>
         url: PullRequestRef,
     },
+    /// How many pull requests stand in each half of the lot of build/questions.toml, and how many of each a review
+    /// asked for changes, once both halves are full.
+    Halves,
     /// Merge PRs of a task (an owner of the merge gate): those the merge lines you name ask for, each on its own, or
     /// one at the head you name. Each merges by its repo's method in build/approvals.toml as origin/main has it now, a
     /// joint request by a merge commit, and its merge answers its line. It stops on what the repo's people wrote since
@@ -974,10 +977,10 @@ impl MergeArgs {
 }
 
 impl Command for PrArgs {
-    /// `diff` and `state` read; merging, linking, tagging a PR and letting it go step forward; holding it is a stop.
+    /// `diff`, `state` and `halves` read; merging, linking, tagging a PR and letting it go step forward; holding it is a stop.
     fn queue(&self) -> QueueCheck {
         match self {
-            PrArgs::Diff(_) | PrArgs::State { .. } => QueueCheck::Read,
+            PrArgs::Diff(_) | PrArgs::State { .. } | PrArgs::Halves => QueueCheck::Read,
             PrArgs::Merge(_) | PrArgs::Link { .. } | PrArgs::Tag { .. } | PrArgs::Unhold { .. } => QueueCheck::Forward,
             PrArgs::Hold { .. } => QueueCheck::Stop(Stop::Hold),
         }
@@ -1037,6 +1040,7 @@ impl PrArgs {
                 let mut co = post.place.reviewing(github.as_ref())?;
                 post.out.print(co.state(github.as_ref(), &url)?)?;
             }
+            PrArgs::Halves => post.out.print(post.place.looking()?.halves()?)?,
             PrArgs::Merge(merge) => merge.act(&mut acting()?, post, github)?,
             PrArgs::Link {
                 id,
@@ -1578,7 +1582,7 @@ impl Post<'_, '_> {
     }
 
     /// Offers each row the write turned `free (<role>)` to every standing member whose `co take` accepts it, but the
-    /// writer, `gone` an unassign removed, a member with a row to work on now ([`Company::busy`]), and a member a
+    /// writer, `gone` an unassign removed, a member at work with a row to work on now ([`Company::busy`]), and a member a
     /// person stopped, naming the row and its take line; a row citing a decision the owner
     /// took in the last [`ASKED`] goes first, its offer opening with [`RECENT_ASK`] and the ids. A row that reaches
     /// nobody is said in a line. Every idle taker hears each row it may take. The plan has landed, so a failure is only
@@ -1596,7 +1600,11 @@ impl Post<'_, '_> {
         if freed.is_empty() {
             return Ok(());
         }
-        let busy = co.busy(&roster)?;
+        let mut busy = co.busy(&roster)?;
+        if !busy.is_empty() {
+            let at_rest = self.at_rest();
+            busy.retain(|session| !at_rest.contains(session));
+        }
         let home = self.place.home()?;
         // The staff only reads, so it takes the read-only store whatever the command writes through `co`.
         let kept = Arc::new(KeptStaff::of(Arc::clone(self.place.reader()?)));
@@ -1647,6 +1655,24 @@ impl Post<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// The sessions of the members between two turns: what such a member has open waits for somebody else. None where the
+    /// daemon does not say.
+    fn at_rest(&self) -> BTreeSet<String> {
+        let staff = self
+            .place
+            .daemon()
+            .and_then(|daemon| ask::<StaffRoute>(daemon, &(), ANSWER).map_err(Refusal::from));
+        let rows = staff.map(|list| list.staff).unwrap_or_else(|error| {
+            tracing::warn!(%error, "the offers count each member with an open row as at work");
+            Vec::new()
+        });
+        let resting = |state: Presence| matches!(state, Presence::Idle | Presence::Headless);
+        rows.into_iter()
+            .filter(|row| resting(row.state))
+            .map(|row| row.session)
+            .collect()
     }
 
     /// The ids of the decisions the owner took in the last [`ASKED`], with those they replaced. A ledger that does not

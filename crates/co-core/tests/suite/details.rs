@@ -204,3 +204,15 @@ fn whole_details_keep_their_names_on_the_wire() {
     assert_eq!(serde_json::to_string(&details).expect("JSON"), wire);
     assert_eq!(serde_json::from_str::<Details>(wire).expect("details"), details);
 }
+
+/// Breaks: compare the words as they stand; take any words that begin with the answer.
+#[test]
+fn typed_words_give_an_answer_despite_a_capital_and_a_full_stop() {
+    let yes = say("yes");
+    for typed in ["yes", " Yes. ", "YES"] {
+        assert!(yes.is_given_by(typed), "{typed}");
+    }
+    for typed in ["", "yes?", "yes, but when?", "yesterday"] {
+        assert!(!yes.is_given_by(typed), "{typed}");
+    }
+}

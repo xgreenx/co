@@ -4,10 +4,9 @@
     licences.py <target triple>
 
 The crates are those cargo links into the program for that target, by Cargo.lock. For each it takes every licence file
-of its package and every comment in its sources that holds a copyright line, then the licence of each script of the page
-that has one in front, and the notices of Rust's own library from the toolchain. crates.toml holds the licences a crate
-may name and the crates without a licence file. Exits 1 when a crate names another licence, a text is missing or a line
-of crates.toml fits no crate.
+of its package and every comment in its sources that holds a copyright line, and the notices of Rust's own library from
+the toolchain. crates.toml holds the licences a crate may name and the crates without a licence file. Exits 1 when a
+crate names another licence, a text is missing or a line of crates.toml fits no crate.
 """
 
 import collections
@@ -21,7 +20,6 @@ import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PAGE = HERE.parent / "web"
 LICENCE = re.compile(r"licen[cs]e|copying|copyright|notice", re.I)
 # Words of the grants themselves: a notice, a list or a licence's bare name holds none of them.
 GRANT = re.compile(
@@ -177,19 +175,6 @@ def texts(found: list[Crate]) -> dict[Crate, list[str]]:
     return result
 
 
-def scripts() -> dict[str, str]:
-    """The licence in front of each script of the page that is others' code; `web/three/pack.ts` writes it there."""
-    found: dict[str, str] = {}
-    for file in sorted(PAGE.rglob("*.js")):
-        name = file.relative_to(PAGE)
-        front = re.match(r"/\*\n(.*?)\n\*/", file.read_text(), re.S)
-        if "node_modules" not in name.parts and front and GRANT.search(re.sub(r"\s+", " ", front[1])):
-            found[str(name)] = front[1]
-    if not found:
-        raise Missing(f"no script in {PAGE} has a licence in front, three.js had one")
-    return found
-
-
 def section(title: str, text: str) -> str:
     return f"{RULE}\n{title}\n{RULE}\n\n{text}\n"
 
@@ -211,7 +196,6 @@ def page(target: str) -> str:
         section("Crates", "\n".join(f"{c}  {c.license}  {c.repository}".rstrip() for c in found)),
         *(section("Licence of " + ", ".join(map(str, by)), text) for text, by in users.items()),
         *(section(f"Notices in the sources of {c}", "\n\n".join(n)) for c in found if (n := c.notices())),
-        *(section(f"Licence of the page's {name}", text) for name, text in scripts().items()),
         section("The MIT License, for notices above that name it without its text", mit),
         section("Rust's standard library", Text.of(library.read_text())),
     ]

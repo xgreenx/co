@@ -56,7 +56,8 @@ pub(crate) const OWN: [&str; 4] = [ANSWERS, STEPS, FILES, PRESS];
 /// The server of the owner's page.
 pub struct Server<D> {
     site: Site,
-    page: WebPage,
+    /// What it shows; without one it answers its routes and the steps of the sign-in alone.
+    page: Option<WebPage>,
     daemon: D,
     shared: Shared,
     files: Files,
@@ -87,7 +88,7 @@ struct Doorway<'s, D> {
 
 impl<D: Daemon + Sync> Server<D> {
     /// The server of `page` at `site`, which asks `daemon` and keeps what the owner sends in `files`.
-    pub fn new(site: Site, page: WebPage, daemon: D, files: Files) -> Server<D> {
+    pub fn new(site: Site, page: Option<WebPage>, daemon: D, files: Files) -> Server<D> {
         Server {
             site,
             page,
@@ -256,7 +257,9 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         let door = self.door(head);
         let (path, query) = head.path().split_once('?').unwrap_or((head.path(), ""));
         let Some(name) = path.strip_prefix(ANSWERS) else {
-            let page = &self.server.page;
+            let Some(page) = &self.server.page else {
+                return Ok(Answer::NotFound);
+            };
             let file = if path.starts_with(STEPS) {
                 Some(page.stranger())
             } else if let Some(open) = page.open(path) {
