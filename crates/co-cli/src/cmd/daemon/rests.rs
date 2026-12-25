@@ -67,7 +67,7 @@ impl Rests {
         let Some(line) = last else {
             return Ok(None);
         };
-        let sent = line.message().map_err(|error| Refusal::new(error.to_string()))?;
+        let sent = line.message()?;
         if sent.asks_answer() || sent.meeting.is_some() || !asks(&sent.text) {
             return Ok(None);
         }
