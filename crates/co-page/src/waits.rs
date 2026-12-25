@@ -40,16 +40,16 @@ impl Route for WaitsRoute {
     const WRITES: bool = false;
 }
 
-/// What waits on the owner. An item or a blocker with a text the page may not show is in `hidden` alone, and nowhere once
-/// the owner answered it.
+/// What waits on the owner. An item or a blocker with a text the page may not show is in `hidden` alone, and nowhere
+/// once the owner answered it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnOwner {
     /// The items of the owner's list, in the order added. One that is answered waits on the owner no more.
     pub items: Vec<WaitingItem>,
     /// The open blockers to the owner, task by task.
     pub blockers: Vec<WaitingBlocker>,
-    /// The lists of buttons that were pressed, in their order: each until it ended and another one is pressed, or one of
-    /// its items alone.
+    /// The lists of buttons that were pressed, in their order: each until it ended and another one is pressed, or one
+    /// of its items alone.
     pub lists: Vec<WaitingList>,
     /// How many more items, blockers and lists there are.
     pub hidden: usize,
@@ -87,15 +87,19 @@ pub struct WaitingItem {
     /// Whether GitHub has yet to tell of the button, which then stands without what GitHub adds.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub unread: bool,
-    /// What the owner answered to it; none while it is open, as it is again once a manager writes it anew.
+    /// Which of its answers the owner gave; none while it is open, as it is again once a manager writes it anew.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered: Option<WaitingAnswer>,
+    /// The last thing the owner wrote to it that is none of its answers, such as a question back: it leaves the item
+    /// open. None once an answer follows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrote: Option<WaitingAnswer>,
     /// Whether it asks a question of a task, which the owner's first answer ends: nothing is left to change then.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub question: bool,
 }
 
-/// What the owner answered to an item.
+/// What the owner said to an item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitingAnswer {
     /// When.
@@ -315,7 +319,10 @@ impl Serves for OwnerWaits {
         // Words that do not read answer nothing, so each item stands as open.
         let mut answers = self.words.answers().unwrap_or_default();
         let (awaited, mut off, pressed) = self.room.read(|mailroom| {
-            answers.retain(|n, answer| mailroom.asked_at(*n).is_some_and(|asked| asked <= answer.at));
+            for (n, answers) in &mut answers {
+                let asked = mailroom.asked_at(*n);
+                answers.retain(|answer| asked.is_some_and(|asked| asked <= answer.at));
+            }
             let awaited: Vec<(Awaited, Item)> = mailroom
                 .awaited_items()
                 .map(|awaited| (awaited.clone(), mailroom.item(awaited)))
@@ -409,6 +416,8 @@ struct Marked {
     stand: Option<Standing>,
     /// The owner's answer to the item as it is now.
     answered: Option<Answered>,
+    /// What the owner wrote to it since that is no answer.
+    wrote: Option<Answered>,
 }
 
 impl Marked {
@@ -417,12 +426,24 @@ impl Marked {
         awaited: Awaited,
         item: &Item,
         buttons: Option<&KeptButtons>,
-        answers: &mut HashMap<u32, Answered>,
+        answers: &mut HashMap<u32, Vec<Answered>>,
     ) -> Result<Marked, serde_json::Error> {
         let mark = item.mark()?;
+        let (mut answered, mut wrote) = (None, None);
+        let said = answers.remove(&awaited.n).unwrap_or_default();
+        for said in said.into_iter().filter(|said| said.mark == mark) {
+            if said.asks_back {
+                wrote = Some(said);
+            } else if item.offers(&said.text) {
+                (answered, wrote) = (Some(said), None);
+            } else {
+                (answered, wrote) = (None, Some(said));
+            }
+        }
         Ok(Marked {
             question: item.question.is_some(),
-            answered: answers.remove(&awaited.n).filter(|answer| answer.mark == mark),
+            answered,
+            wrote,
             mark,
             stand: buttons.and_then(|buttons| buttons.stand(item)),
             awaited,
@@ -457,8 +478,8 @@ impl Reader {
         }
     }
 
-    /// Held where `item`, or one of the texts `more` beside it, names what the page never shows. What it links and what its
-    /// button is about join `repos`.
+    /// Held where `item`, or one of the texts `more` beside it, names what the page never shows. What it links and what
+    /// its button is about join `repos`.
     pub(crate) fn item(&self, item: &Awaited, more: &[&str], repos: &mut Vec<Repo>) -> Result<(), Held> {
         let by = self.member(&item.by);
         let link = item.ends();
@@ -477,8 +498,8 @@ impl Reader {
         self.nameless(texts, repos)
     }
 
-    /// `marked` as the page shows it. A bare `#7` is a pull request of one of `repos`, of what the item links or of what
-    /// its button is about.
+    /// `marked` as the page shows it. A bare `#7` is a pull request of one of `repos`, of what the item links or of
+    /// what its button is about.
     fn awaited(&self, marked: &Marked, mut repos: Vec<Repo>, ended: &Named) -> Result<WaitingItem, Held> {
         let Marked {
             awaited: item,
@@ -486,7 +507,12 @@ impl Reader {
             mark,
             stand,
             answered,
+            wrote,
         } = marked;
+        let said = |said: &Answered, repos: &[Repo]| WaitingAnswer {
+            at: said.at,
+            words: self.words(&said.text, repos),
+        };
         let by = self.member(&item.by);
         let link = item.ends();
         let stands: Vec<&str> = stand.iter().flat_map(|now| now.stand.texts()).collect();
@@ -509,10 +535,8 @@ impl Reader {
                 .map(|(now, act)| self.stand(&now.stand, act, &repos))
                 .transpose()?,
             unread: button.is_some_and(|(now, _)| !now.told),
-            answered: answered.as_ref().map(|answer| WaitingAnswer {
-                at: answer.at,
-                words: self.words(&answer.text, &repos),
-            }),
+            answered: answered.as_ref().map(|answer| said(answer, &repos)),
+            wrote: wrote.as_ref().map(|wrote| said(wrote, &repos)),
             question: *question,
         })
     }

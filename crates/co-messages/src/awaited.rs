@@ -118,12 +118,20 @@ impl fmt::Display for Link {
 }
 
 impl Item {
-    /// Its mark: another one as soon as any part of it is written anew. One that comes back unchanged has the mark it had.
+    /// Its mark: another one as soon as any part of it is written anew. One that comes back unchanged has the mark it
+    /// had.
     pub fn mark(&self) -> Result<Mark, serde_json::Error> {
         Mark::of(&Item {
             until: None,
             ..self.clone()
         })
+    }
+
+    /// Whether `text` gives an answer that it offers: a choice or what is recommended. Whatever else the owner types
+    /// may be a question back, so it leaves the item open.
+    pub fn offers(&self, text: &str) -> bool {
+        let mut choices = self.details.iter().flat_map(|details| &details.choices);
+        self.recommend.is_given_by(text) || choices.any(|choice| choice.say.is_given_by(text))
     }
 
     /// Whether it waits on the owner at `now`: one that was put off does once its time has come.

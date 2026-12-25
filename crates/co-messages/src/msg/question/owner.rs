@@ -2,17 +2,20 @@
 //! that the word becomes.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::details::{Belongs, Choice, Details, Draft, His, Hold, Say};
-use co_core::{At, DecisionId, MANAGER, OneLine as _, QuestionId, Refusal, Whole as _};
+use co_core::{At, DecisionId, MANAGER, OneLine as _, QuestionId, Refusal, Whole as _, WordId};
 use co_ledger::decisions::{self, Ledger, Level, Moment, Over, Reach, RowName};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use super::{By, Given, QuestionError, Questioning, Scene, Settled};
 use crate::answer;
+use crate::awaited::Item;
+use crate::button::Mark;
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::questions::{Asked, Decided, How, Open, PutToOwner, Question, Undecided};
@@ -42,19 +45,44 @@ pub struct OwnersAnswer<'a> {
     pub said: &'a Said,
 }
 
-/// What puts the owner's answers on record, and which of them had no decision for so long that the managers heard of
-/// it.
+/// What puts the owner's answers on record, the words they are among, and which of them had no decision for so long
+/// that the managers heard of it.
 pub struct Deciding {
     decides: Arc<dyn Decides>,
+    words: Arc<Words>,
     told: Mutex<BTreeSet<QuestionId>>,
 }
 
 impl Deciding {
-    /// The decisions that `decides` makes.
-    pub fn by(decides: Arc<dyn Decides>) -> Deciding {
+    /// The decisions that `decides` makes of `words`.
+    pub fn by(decides: Arc<dyn Decides>, words: Arc<Words>) -> Deciding {
         Deciding {
             decides,
+            words,
             told: Mutex::default(),
+        }
+    }
+}
+
+/// An item that stays on the owner's list after a word to it.
+pub(crate) struct StaysOpen {
+    n: u32,
+    question: Option<QuestionId>,
+    word: WordId,
+}
+
+impl fmt::Display for StaysOpen {
+    /// The line its readers get below the word.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let StaysOpen { n, question, word } = self;
+        write!(
+            f,
+            "\nFrom co: this is none of the answers of item {n}, so the item stays open. \
+             Where the words decide it all the same, "
+        )?;
+        match question {
+            Some(id) => write!(f, "`co answer {id} --word {word}` ends it with them."),
+            None => write!(f, "`co wait done {n}` takes it off the list."),
         }
     }
 }
@@ -297,9 +325,9 @@ impl Questioning {
         })
     }
 
-    /// Ends the question whose item `said` answers, with the messages that `told` makes of a text; false for a word
-    /// that answers none.
-    pub(crate) fn answered(&self, said: &Said, told: impl FnOnce(&str) -> String) -> Result<bool, Refusal> {
+    /// Ends the question whose item `said` answers; false for a word that answers none, and for one that is none of the
+    /// item's answers.
+    pub(crate) fn answered(&self, said: &Said) -> Result<bool, Refusal> {
         let Some(Word::Answer { item: n, mark, text }) = &said.word else {
             return Ok(false);
         };
@@ -307,10 +335,45 @@ impl Questioning {
             let open = mailroom.questions().on_item(*n)?.clone();
             Some((open, mailroom.item(mailroom.awaited_item(*n)?)))
         });
-        let Some((open, item)) = asked else {
+        let Some((open, item)) = asked.filter(|(_, item)| item.offers(text)) else {
             return Ok(false);
         };
         let scene = self.scene(&open.question.about.task)?;
+        self.ends(&scene, &open, item, (said, mark, text)).map(|_| true)
+    }
+
+    /// Ends `open` with what the owner wrote to its item as `word`.
+    fn word(&self, scene: &Scene, open: &Open, word: WordId) -> Result<Answered, Refusal> {
+        let said = self.deciding.words.get(word)?;
+        let item = self
+            .sending
+            .room
+            .read(|mailroom| Some(mailroom.item(mailroom.awaited_item(open.item?)?)));
+        let other = || QuestionError::OtherWord {
+            word,
+            id: open.question.id,
+        };
+        let (Some(Word::Answer { item: n, mark, text } | Word::AskBack { item: n, mark, text }), Some(item)) =
+            (&said.word, item)
+        else {
+            return Err(other().into());
+        };
+        if *n != item.n || said.typed().is_none() {
+            return Err(other().into());
+        }
+        let ended = self.ends(scene, open, item, (&said, mark, text))?;
+        self.decide();
+        Ok(ended)
+    }
+
+    /// Ends `open`, which `item` asks, with the text of `said`, written to the item as it had `mark`.
+    fn ends(
+        &self,
+        scene: &Scene,
+        open: &Open,
+        item: Item,
+        (said, mark, text): (&Said, &Mark, &str),
+    ) -> Result<Answered, Refusal> {
         // Written anew since the owner answered, the item no longer says what they read; their sentence does.
         let read = item.mark().is_ok_and(|stands| stands == *mark);
         let choices = item.details.map(|details| details.choices).unwrap_or_default();
@@ -330,7 +393,7 @@ impl Questioning {
             name: OWNER_WORD,
         };
         let given = Given {
-            said: told(&text),
+            said: self.deciding.words.told(said, &text),
             struck: &[],
             listed: read.then_some(item.what),
             how: How::Owner {
@@ -339,7 +402,23 @@ impl Questioning {
                 replaces: settled.replaces.filter(|_| read && said.typed().is_some()),
             },
         };
-        self.settle(by, &scene, &open, given).map(|_| true)
+        self.settle(by, scene, open, given)
+    }
+
+    /// The item that `said` leaves open though it was sent as its answer: it gives none of those the item offers.
+    pub(crate) fn left_open(&self, said: &Said) -> Option<StaysOpen> {
+        let Some(Word::Answer { item: n, text, .. }) = &said.word else {
+            return None;
+        };
+        let item = self
+            .sending
+            .room
+            .read(|mailroom| Some(mailroom.item(mailroom.awaited_item(*n)?)))?;
+        (!item.offers(text)).then_some(StaysOpen {
+            n: *n,
+            question: item.question,
+            word: said.id,
+        })
     }
 
     /// The session of who asked the open question that item `n` asks.
@@ -403,15 +482,15 @@ impl Questioning {
         self.settle(by.into(), scene, open, given)
     }
 
-    /// Puts each answer of the owner's among `words` that is no decision yet on record as one. One that fails is tried
-    /// again with the next call, and the managers hear of one that fails for too long.
-    pub(crate) fn decide(&self, words: &Words) {
+    /// Puts each answer of the owner's that is no decision yet on record as one. One that fails is tried again
+    /// with the next call, and the managers hear of one that fails for too long.
+    pub(crate) fn decide(&self) {
         let undecided: Vec<Undecided> = self
             .sending
             .room
             .read(|mailroom| mailroom.questions().undecided().cloned().collect());
         for one in undecided {
-            let Err(error) = self.decide_one(&one, words) else {
+            let Err(error) = self.decide_one(&one) else {
                 continue;
             };
             tracing::error!(question = %one.id, word = %one.word, %error, "an answer of the owner's is no decision yet");
@@ -424,8 +503,8 @@ impl Questioning {
         }
     }
 
-    fn decide_one(&self, one: &Undecided, words: &Words) -> Result<(), Refusal> {
-        let said = words.get(one.word)?;
+    fn decide_one(&self, one: &Undecided) -> Result<(), Refusal> {
+        let said = self.deciding.words.get(one.word)?;
         let decision = self.deciding.decides.decide(&OwnersAnswer {
             about: &one.about,
             settles: &one.settles,

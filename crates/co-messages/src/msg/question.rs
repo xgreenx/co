@@ -10,7 +10,7 @@ use co_core::company::{OWNER, OWNER_WORD};
 use co_core::details::{Choice, Draft, Say};
 use co_core::{
     At, Build, DecisionId, EveryLine as _, MANAGER, MemberName, OneLine as _, QuestionId, Refusal, Refuses, Routing,
-    TEAM_LEAD, TaskId, TooLong,
+    TEAM_LEAD, TaskId, TooLong, WordId,
 };
 use co_ledger::decisions::Settles as _;
 use co_store::Plan;
@@ -39,6 +39,7 @@ mod straight;
 
 pub(crate) use heard::Heard;
 use heard::Unheard;
+pub(crate) use owner::StaysOpen;
 use owner::ToOwner;
 pub use owner::{Decides, Deciding, OwnersAnswer};
 use straight::Answerer;
@@ -126,6 +127,17 @@ pub enum QuestionError {
         "item {0} asks {1}, which {2} would leave open: take it back with `co answer {1} --take-back`, and add it anew with `co wait add`"
     )]
     Strays(u32, QuestionId, &'static str),
+    /// The owner's words went to somebody else.
+    #[error("only the asker of {0} or a {manager} ends it with the owner's words", manager = called(MANAGER))]
+    NotToYou(QuestionId),
+    /// The word was not written to the question's item.
+    #[error("{word} is nothing that the owner wrote to {id}")]
+    OtherWord {
+        /// The word.
+        word: WordId,
+        /// The question.
+        id: QuestionId,
+    },
     /// Somebody else than a manager names the owner's decision.
     #[error("only a {} ends a question with a decision of the owner's", called(MANAGER))]
     ManagersDecide,
@@ -426,7 +438,7 @@ struct Settled<'q> {
 
 impl<'q> Settled<'q> {
     fn of(choices: &'q [Choice], words: &'q str) -> Settled<'q> {
-        let chosen = choices.iter().find(|choice| choice.say.as_str() == words);
+        let chosen = choices.iter().find(|choice| choice.say.is_given_by(words));
         Settled {
             words,
             then: chosen.map(|choice| choice.then.as_str()),
@@ -670,9 +682,9 @@ impl Questioning {
         needing
     }
 
-    /// Ends `open` with an answer: its asker and who needs it are woken with the whole text, and the task's lead, who is
-    /// told and the managers a question came to the owner by read one line at their next turn, with who needs it and is
-    /// off.
+    /// Ends `open` with an answer: its asker and who needs it are woken with the whole text, and the task's lead, who
+    /// is told and the managers a question came to the owner by read one line at their next turn, with who needs it and
+    /// is off.
     fn settle(&self, by: By<'_>, scene: &Scene, open: &Open, given: Given<'_>) -> Result<Answered, Refusal> {
         let Given {
             said,
@@ -803,8 +815,8 @@ impl Questioning {
         Ok(heard)
     }
 
-    /// Takes `open` back: who had it reads so at its next turn. Where a manager does it, its asker and who needs it hear
-    /// at once that it has no answer.
+    /// Takes `open` back: who had it reads so at its next turn. Where a manager does it, its asker and who needs it
+    /// hear at once that it has no answer.
     fn take_back(&self, by: &answer::Asking, scene: &Scene, open: &Open) -> Result<Answered, Refusal> {
         let Question { id, about, what, .. } = &open.question;
         let at = self.now();
@@ -1020,6 +1032,8 @@ impl Answer<AnswerRoute> for Questioning {
         match act {
             Reply::Decision { decision } if manages => self.decision(by, &scene, &open, decision),
             Reply::Decision { .. } => Err(QuestionError::ManagersDecide.into()),
+            Reply::Word { word } if manages || scene.asked(&open, me) => self.word(&scene, &open, word),
+            Reply::Word { .. } => Err(QuestionError::NotToYou(id).into()),
             Reply::Answer { .. } | Reply::Up { .. } if open.item.is_some() => Err(QuestionError::Owners(id).into()),
             Reply::TakeBack if !scene.asked(&open, me) && !(manages && open.item.is_some()) => {
                 Err(QuestionError::NotYours(id).into())
@@ -1075,8 +1089,8 @@ impl Answer<AnswerRoute> for Questioning {
 }
 
 impl Answer<RaisedRoute> for Questioning {
-    /// The questions of `tasks`; of one whose texts stay with its members, any other caller learns that it was asked, to
-    /// whom, by whom and since when.
+    /// The questions of `tasks`; of one whose texts stay with its members, any other caller learns that it was asked,
+    /// to whom, by whom and since when.
     fn answer(&self, by: &answer::Asking, tasks: Vec<TaskId>) -> Result<TaskQuestions, Refusal> {
         let told = self.sending.room.read(|mailroom| mailroom.questions().of(&tasks));
         let closed = self.build.closed_tasks()?;

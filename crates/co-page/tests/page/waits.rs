@@ -14,7 +14,7 @@ use co_messages::messages::record::{Awaited, AwaitedEdited, AwaitedLater, Record
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::word::{Came, Form, Word, Words};
-use co_page::waits::{Ended, OnOwner, Owned, OwnerWaits, WaitingHold, WaitingItem};
+use co_page::waits::{Ended, OnOwner, Owned, OwnerWaits, WaitingAnswer, WaitingHold, WaitingItem};
 use co_shown::Line;
 use co_store::store::ReadStore;
 use co_store::task::Step;
@@ -179,15 +179,21 @@ impl Page {
 
     /// Has the owner answer `text` to `item` at [`NOW`].
     fn answer(&self, item: &Awaited, text: &str) {
-        let room = self.room_in(&format!("answered-{}", item.n), vec![item.clone().into()]);
+        self.says_to(item.n, item, false, text);
+    }
+
+    /// The same with the form `form`, or as a question `back`.
+    fn says_to(&self, form: u32, item: &Awaited, back: bool, text: &str) {
+        let room = self.room_in(&format!("answered-{form}"), vec![item.clone().into()]);
         let words = self.words(&room);
-        let word = Word::Answer {
-            item: item.n,
-            mark: room.read(|mailroom| mailroom.item(item)).mark().expect("a mark"),
-            text: text.to_owned(),
+        let mark = room.read(|mailroom| mailroom.item(item)).mark().expect("a mark");
+        let (item, text) = (item.n, text.to_owned());
+        let word = match back {
+            true => Word::AskBack { item, mark, text },
+            false => Word::Answer { item, mark, text },
         };
         let form = Form {
-            form: format!("{:032x}", item.n).parse().expect("a form's number"),
+            form: format!("{form:032x}").parse().expect("a form's number"),
             mark: words.ask(word.clone(), &[]).expect("a sentence").mark,
             files: Vec::new(),
             word,
@@ -434,15 +440,46 @@ fn what_a_decision_for_a_repository_keeps_is_read_by_that_repositorys_requests()
 fn an_answered_item_says_so_with_the_owners_words() {
     let page = Page::open();
     let (named, open) = (item(1, "Pick a name"), item(2, "Pick a colour"));
-    page.answer(&named, "The short one");
+    page.answer(&named, "Yes.");
     let waits = page.waits(vec![named, open]);
     let [named, open] = waits.items.as_slice() else {
         panic!("two items: {:?}", waits.items);
     };
     let answered = named.answered.as_ref().expect("an answer");
     assert_eq!(answered.at, at(NOW));
-    assert_eq!(answered.words.as_ref().map(Line::as_str), Some("The short one"));
-    assert_eq!(open.answered, None);
+    assert_eq!(answered.words.as_ref().map(Line::as_str), Some("Yes."));
+    assert_eq!((&named.wrote, &open.answered, &open.wrote), (&None, &None, &None));
+}
+
+/// Breaks: count whatever the owner types as an answer; leave those words out; keep an answer that the owner's next
+/// words take the place of; show the words from before an answer beside it, or let a question back undo that.
+#[test]
+fn words_that_are_none_of_its_answers_leave_an_item_open() {
+    let asked = Awaited {
+        details: Some(details("Close it again.")),
+        ..item(1, "Pick a menu")
+    };
+    let why = "Did we print the second one?";
+    let (answer, back) = (false, true);
+    for (said, answered, wrote) in [
+        (&[(answer, why)][..], None, Some(why)),
+        (&[(back, why)], None, Some(why)),
+        (&[(answer, "yes"), (answer, why)], None, Some(why)),
+        (&[(answer, why), (answer, "no")], Some("no"), None),
+        (&[(answer, "yes"), (back, why)], Some("yes"), Some(why)),
+    ] {
+        let page = Page::open();
+        for (form, (back, text)) in (1..).zip(said) {
+            page.says_to(form, &asked, *back, text);
+        }
+        let item = page.waits(vec![asked.clone()]).items.remove(0);
+        let words = |said: Option<WaitingAnswer>| said.and_then(|said| said.words).map(|words| words.to_string());
+        assert_eq!(
+            (words(item.answered).as_deref(), words(item.wrote).as_deref()),
+            (answered, wrote),
+            "{said:?}"
+        );
+    }
 }
 
 /// Break: go by the mark alone, or by the moment alone.
@@ -454,7 +491,7 @@ fn an_item_asked_again_is_open_again() {
     };
     let open = |second, what| {
         let page = Page::open();
-        page.answer(&asked, "The short one");
+        page.answer(&asked, "yes");
         let records = vec![asked.clone().into(), anew(&asked, second, what)];
         let waits = page.waits_with(records, Some(Told::Nothing));
         waits.items[0].answered.is_none()
@@ -475,13 +512,13 @@ fn an_item_asked_again_is_open_again() {
 fn an_answer_shows_no_more_than_the_page_may() {
     let page = Page::open();
     let (hidden, plain) = (item(1, "Open T-0008"), item(2, "Pick a colour"));
-    page.answer(&hidden, "Yes");
+    page.answer(&hidden, "yes");
     page.answer(&plain, "As in T-0008");
     let waits = page.waits(vec![hidden, plain]);
     let [plain] = waits.items.as_slice() else {
         panic!("one item: {:?}", waits.items);
     };
-    assert_eq!(plain.answered.as_ref().map(|answer| &answer.words), Some(&None));
+    assert_eq!(plain.wrote.as_ref().map(|wrote| &wrote.words), Some(&None));
     assert_eq!(waits.hidden, 0);
 }
 

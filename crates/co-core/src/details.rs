@@ -35,8 +35,8 @@ pub struct Details {
     /// What stands still until the owner answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holds: Vec<Hold>,
-    /// What makes it the owner's to decide; none where a manager put it to the owner, or where a later co wrote what this
-    /// one does not know.
+    /// What makes it the owner's to decide; none where a manager put it to the owner, or where a later co wrote what
+    /// this one does not know.
     #[serde(default, deserialize_with = "His::known", skip_serializing_if = "Option::is_none")]
     pub his: Option<His>,
 }
@@ -141,6 +141,12 @@ impl Say {
     /// The answer's words.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Whether `text`, as somebody typed it, gives this answer: a phone's capital and a full stop make no other one.
+    pub fn is_given_by(&self, text: &str) -> bool {
+        let text = text.trim();
+        self.0 == text || self.0.to_lowercase() == text.trim_end_matches('.').to_lowercase()
     }
 
     /// Whether it is a plain `yes` or `no`.

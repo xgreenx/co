@@ -72,10 +72,15 @@ impl Post {
         let clock = desk.sending.clock.clone();
         let tasks = TaskFolder::open();
         tasks.staffed();
-        let words = Words::open(folder.path(), Arc::new(Everybody), approvals, clock.clone());
+        let words = Arc::new(Words::open(
+            folder.path(),
+            Arc::new(Everybody),
+            approvals,
+            clock.clone(),
+        ));
         let mail = WordMail {
             store: Arc::clone(tasks.shared()),
-            words: Arc::new(words),
+            words: Arc::clone(&words),
             room: Arc::clone(&desk.room),
             staff: Arc::clone(&desk.sending.staff),
             limits: Arc::clone(&desk.sending.limits),
@@ -86,7 +91,7 @@ impl Post {
                 clock: clock.clone(),
                 turn: Mutex::default(),
             },
-            questions: questioning(desk.sending.clone(), &tasks, Arc::<Book>::default()),
+            questions: questioning(desk.sending.clone(), &tasks, Arc::<Book>::default(), words),
             routing: tasks.routing().clone(),
             clock,
         };
