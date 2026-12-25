@@ -28,6 +28,7 @@ mod globs;
 mod heard;
 mod home;
 mod hook_room;
+pub mod hooks;
 mod ids;
 mod json;
 mod launchd;

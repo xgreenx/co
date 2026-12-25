@@ -4,15 +4,15 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use co_core::hooks::{HookFolder, Laying, Outside};
 use co_core::{IfThere as _, RunError};
 use thiserror::Error;
 
 use super::{BRANCH, ReadStore, StoreError};
 
-/// The first line after the shebang of each text of the hook that co lays; another text is someone else's.
+/// The hook's second line, which begins with [`co_core::hooks::MARK`].
 const OURS: &str = "# Laid by co: the task store's branch takes co's own commits alone.";
 /// The hook's file in the repository's hooks.
 const HOOK: &str = "reference-transaction";
@@ -26,10 +26,9 @@ enum Unlaid {
     /// The hook's file did not read or write.
     #[error(transparent)]
     Io(#[from] io::Error),
-    /// The settings send git for hooks outside the repository's own folder: into a work tree, whose files a write
-    /// would commit, or to a folder that other repositories share, whose branches of the store's name it would refuse.
-    #[error("git looks for hooks in {0}, outside the repository's own folder; the mark alone guards the branch")]
-    Outside(PathBuf),
+    /// The settings send git for hooks outside the repository's own folder; the mark alone guards the branch.
+    #[error("{0}; the mark alone guards the branch")]
+    Outside(#[from] Outside),
 }
 
 impl ReadStore {
@@ -72,51 +71,19 @@ impl ReadStore {
         })
     }
 
-    /// Where git looks for the repository's hooks: `core.hooksPath` as the repository's or the user's settings give
-    /// it, read against the store's work tree, else the `hooks` of the folder its work trees share. A path outside that
-    /// folder is refused. co's own git sets the path to nothing on its command line, which is no setting of theirs.
-    fn hooks(&self) -> Result<PathBuf, Unlaid> {
-        let common = self
-            .root
-            .join(self.run(&["rev-parse", "--git-common-dir"], None)?.trim());
+    /// Where git looks for the repository's hooks. co's own git sets the path to nothing on its command line, which is
+    /// no setting of theirs.
+    fn hooks(&self) -> Result<HookFolder, Unlaid> {
+        let common = self.run(&["rev-parse", "--git-common-dir"], None)?;
         let set = self.run(&["config", "--show-origin", "--get-all", "core.hooksPath"], None)?;
-        let named = set
-            .lines()
-            .filter(|line| !line.starts_with("command line:"))
-            .filter_map(|line| line.split_once('\t'))
-            .next_back();
-        let Some((_, path)) = named else {
-            return Ok(common.join("hooks"));
-        };
-        let hooks = self.root.join(path.trim());
-        let within = |folder: &Path| fs::canonicalize(folder).ok();
-        let found = within(&hooks).or_else(|| {
-            let name = hooks.file_name()?;
-            Some(within(hooks.parent()?)?.join(name))
-        });
-        match (found, within(&common)) {
-            (Some(found), Some(common)) if found.starts_with(&common) => Ok(found),
-            _ => Err(Unlaid::Outside(hooks)),
-        }
+        Ok(HookFolder::of(&self.root, &common, &set)?)
     }
 
-    fn lay(hooks: &Path) -> io::Result<()> {
-        let path = hooks.join(HOOK);
-        let text = hook();
-        let standing = fs::read_to_string(&path).if_there()?;
-        match standing {
-            Some(standing) if standing == text => return Ok(()),
-            Some(standing) if !standing.lines().nth(1).is_some_and(|line| line == OURS) => {
-                tracing::warn!(path = %path.display(), "co-store: another reference-transaction hook stands, so the store's branch is not guarded");
-                return Ok(());
-            }
-            _ => {}
+    fn lay(hooks: &HookFolder) -> io::Result<()> {
+        if let Laying::Someone(path) = hooks.lay(HOOK, &hook())? {
+            tracing::warn!(path = %path.display(), "co-store: another reference-transaction hook stands, so the store's branch is not guarded");
         }
-        fs::create_dir_all(hooks)?;
-        let laying = hooks.join(format!(".{HOOK}.co"));
-        fs::write(&laying, text)?;
-        fs::set_permissions(&laying, fs::Permissions::from_mode(0o755))?;
-        fs::rename(&laying, &path)
+        Ok(())
     }
 }
 

@@ -12,6 +12,7 @@ mod env;
 mod event;
 mod git_dir;
 mod hook_room;
+mod hooks;
 mod ids;
 mod json;
 mod launchd;
