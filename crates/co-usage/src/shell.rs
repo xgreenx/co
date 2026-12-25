@@ -559,7 +559,8 @@ impl Quotes {
         let (mut read, mut before) = (String::with_capacity(text.len()), ' ');
         let (mut escaped, mut comment) = (false, false);
         for c in text.chars() {
-            let before = mem::replace(&mut before, c);
+            // A sign behind a backslash stands for itself, so it opens nothing with the next.
+            let before = mem::replace(&mut before, if escaped { '\\' } else { c });
             if comment && matches!(c, '\'' | '"' | '\\') {
                 continue;
             }
