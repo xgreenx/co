@@ -975,10 +975,27 @@ impl VerdictArgs {
             .ask_reviewer(github, at, self.on_behalf.as_deref())?)
     }
 
+    /// Records the verdict as [`VerdictArgs::write`] does, and prints then what the member's earlier reviews missed, which
+    /// its next verdict answers for.
+    pub fn record(
+        self,
+        place: &crate::Company<'_>,
+        store: &Store,
+        reads: VerdictReads<'_, impl GitHub>,
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
+        self.write(place, store, reads, out)?;
+        // The verdict is recorded: a question that can't be read holds nothing up.
+        if let Ok(overlooked) = place.acting(store)?.overlooked() {
+            out.print(overlooked)?;
+        }
+        Ok(())
+    }
+
     /// Records the verdict through `store` as `place`'s session, reading GitHub through `reads`, and prints what it
     /// recorded. On a linked PR it prints the thread, then sends the round's findings back to the developer once every
     /// seat has answered the head, or tells the team lead the approvals are complete, and names whom the writer wakes.
-    pub fn record(
+    fn write(
         self,
         place: &crate::Company<'_>,
         store: &Store,
@@ -1074,10 +1091,6 @@ impl VerdictArgs {
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         out.print(Recorded(recorded.body))?;
         out.print(&weighed.said)?;
-        // The verdict is recorded: a question that can't be read holds nothing up.
-        if let Ok(overlooked) = co.overlooked() {
-            out.print(overlooked)?;
-        }
         let Some(pr) = pr else {
             return Ok(());
         };
