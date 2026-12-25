@@ -135,10 +135,22 @@ struct Written<'c> {
     change: &'c Change,
 }
 
-/// The version a line says it has.
+/// What a line says it is, before the rest of it is read.
 #[derive(Deserialize)]
-struct Versioned {
+struct Head {
     v: u32,
+    kind: Kind,
+}
+
+#[derive(PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Tasks,
+    Subtasks,
+    Set,
+    /// A kind this version does not know.
+    #[serde(other)]
+    Other,
 }
 
 impl LogRow for Change {
@@ -165,14 +177,6 @@ pub enum OrderError {
         line: usize,
         /// Why.
         source: serde_json::Error,
-    },
-    /// A line another version of co wrote.
-    #[error("{folder} line {line} is version {found}; this co reads {VERSION}", folder = Change::FOLDER)]
-    Version {
-        /// The line's number, from 1.
-        line: usize,
-        /// The version it has.
-        found: u32,
     },
     /// The list was made from an order that another one replaced since.
     #[error(
@@ -450,9 +454,14 @@ impl FromStr for Orders {
                 continue;
             }
             let unread = |source| OrderError::Line { line: at + 1, source };
-            let Versioned { v } = serde_json::from_str(line).map_err(unread)?;
-            if v != VERSION {
-                return Err(OrderError::Version { line: at + 1, found: v });
+            let Head { v, kind } = serde_json::from_str(line).map_err(unread)?;
+            // The orders before it still tell what comes first, and without any nobody is offered work.
+            if v != VERSION || kind == Kind::Other {
+                tracing::warn!(
+                    line = at + 1,
+                    "co_store::order: an order of a later version is passed over"
+                );
+                continue;
             }
             match serde_json::from_str(line).map_err(unread)? {
                 Change::Tasks { keys, .. } => orders.tasks = orders.tasks.next(keys),

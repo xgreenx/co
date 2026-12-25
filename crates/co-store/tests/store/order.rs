@@ -1,26 +1,28 @@
-//! The log of the orders: what it refuses to read.
+//! The log of the orders: which lines count.
 
 use co_store::order::Orders;
 
-/// Breaks: read a line of another version as one of this; or pass a line that is none.
+/// Breaks: refuse a line of a later version, and nobody is offered work; count it as one of this; or pass over a known
+/// line that is broken.
 #[test]
-fn a_log_with_a_line_of_another_version_is_refused_whole() {
-    let line = |v: u32, kind: &str| {
+fn a_later_version_s_line_leaves_the_orders_before_it() {
+    let line = |v: u32, kind: &str, keys: &str| {
         format!(
-            r#"{{"v":{v},"kind":"{kind}","at":"2026-12-17T10:00:00+00:00","by":"local_manager","base":0,"keys":["T-0001"]}}"#
+            r#"{{"v":{v},"kind":"{kind}","at":"2026-12-17T10:00:00+00:00","by":"local_manager","base":0,"keys":{keys}}}"#
         )
     };
-    let read = |log: String| log.parse::<Orders>().map(|orders| orders.tasks.base.to_string());
-    let refused = |log: String| read(log).expect_err("a refusal").to_string();
-    assert_eq!(
-        read([line(1, "tasks"), line(1, "tasks")].join("\n")).expect("the orders"),
-        "2"
-    );
-    let newer = refused([line(1, "tasks"), line(2, "tasks")].join("\n"));
-    assert_eq!(newer, "order line 2 is version 2; this co reads 1");
-    let unknown = refused(line(1, "ranks"));
-    assert!(
-        unknown.starts_with("order line 1: unknown variant `ranks`"),
-        "{unknown}"
-    );
+    let read = |lines: &[String]| {
+        let orders = lines.join("\n").parse::<Orders>();
+        orders.map(|orders| orders.tasks.base.to_string())
+    };
+    let known = line(1, "tasks", r#"["T-0001"]"#);
+    let later = [line(2, "tasks", r#"{"first":"T-0002"}"#), line(1, "ranks", "[3]")];
+    assert_eq!(read(&[known.clone(), known.clone()]).expect("the orders"), "2");
+    for later in later {
+        assert_eq!(read(&[known.clone(), later]).expect("the orders"), "1");
+    }
+    let broken = read(&[known, line(1, "tasks", "3")])
+        .expect_err("a refusal")
+        .to_string();
+    assert!(broken.starts_with("order line 2: "), "{broken}");
 }

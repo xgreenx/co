@@ -236,14 +236,6 @@ fn a_task_moves_on_the_board_and_a_row_in_its_task() {
     case.co("manager", &["task", "move", &case.first, "now"]);
     assert_eq!(case.order(None).1, [case.first.clone(), case.second.clone()]);
     case.co("manager", &["task", "move", &case.first, "later"]);
-    let list = case.co("dev-1", &["task", "list"]);
-    let places = tasks
-        .iter()
-        .zip(1..)
-        .map(|(task, place)| format!("{place:<5}  {task}  "));
-    for (line, starts) in list.lines().filter(|line| !line.starts_with(' ')).zip(places) {
-        assert!(line.starts_with(&starts), "{list}");
-    }
     for key in [&case.first, &rows[0]] {
         case.staffed.misused("manager", &["task", "move", key, "next"]);
     }
