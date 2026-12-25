@@ -1,1 +1,0 @@
-- **Small rows go together:** the offer of a free row names the small free ones of the same task and repository that fit in one pull request with it, at most five points in all.
