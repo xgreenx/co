@@ -41,9 +41,12 @@ fn a_merge_is_clean_or_conflicts_or_fails() {
     assert!(merge(&"f".repeat(40)).is_err(), "no such commit");
 }
 
+/// The request's own repository, as GitHub names a branch's.
+const SITE: &str = r#"{"full_name":"Acme/Site"}"#;
+
 /// The request changes `a.txt`, and so does the base, twice. Breaks, each in turn: compare no tree, and a line hidden in a
 /// merge is covered; look at the newest step alone, and one hidden below it is; ask nothing of the second parent, and any
-/// branch comes in.
+/// branch comes in; or cover a fork's, and a stranger writes what merges.
 #[test]
 fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
     let suite = Suite::open().expect("a folder");
@@ -94,21 +97,29 @@ fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
         },
     };
     let cases = [
-        ("the pressed commit", &pressed, "open", false),
-        ("one merge", &once, "open", true),
-        ("one merge of a closed one", &once, "closed", false),
-        ("two merges", &twice, "open", true),
-        ("a line more in another file", &hidden, "open", false),
-        ("the same below a clean merge", &above_it, "open", false),
-        ("a line more in a clean merge", &clean_and_more, "open", false),
-        ("a plain commit", &plain, "open", false),
-        ("a branch that is not the base", &foreign, "open", false),
+        ("the pressed commit", &pressed, "open", SITE, false),
+        ("one merge", &once, "open", SITE, true),
+        (
+            "one merge in a fork",
+            &once,
+            "open",
+            r#"{"full_name":"eve/site"}"#,
+            false,
+        ),
+        ("one merge in a fork that is gone", &once, "open", "null", false),
+        ("one merge of a closed one", &once, "closed", SITE, false),
+        ("two merges", &twice, "open", SITE, true),
+        ("a line more in another file", &hidden, "open", SITE, false),
+        ("the same below a clean merge", &above_it, "open", SITE, false),
+        ("a line more in a clean merge", &clean_and_more, "open", SITE, false),
+        ("a plain commit", &plain, "open", SITE, false),
+        ("a branch that is not the base", &foreign, "open", SITE, false),
     ];
-    for (why, head, state, covered) in cases {
+    for (why, head, state, repo, covered) in cases {
         let to = format!("+{head}:refs/pull/12/head");
         at.run(&["push", "-q", &origin.display().to_string(), &to]);
         let script = ScriptedGh::new(&[Answer::ok(format!(
-            r#"{{"state":"{state}","merged":false,"merged_by":null,"head":{{"sha":"{head}"}},"base":{{"ref":"main"}},
+            r#"{{"state":"{state}","merged":false,"merged_by":null,"head":{{"sha":"{head}","repo":{repo}}},"base":{{"ref":"main"}},
                 "mergeable_state":"clean","draft":false,"node_id":"PR_12"}}"#
         ))]);
         let request = "https://github.com/acme/site/pull/12".parse().expect("a pull request");
