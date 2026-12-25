@@ -2272,7 +2272,7 @@ fn an_approve_over_a_decided_finding_reads_the_lead_s_message() {
 }
 
 /// Breaks: record a verdict where none is given; ask at another commit than the head; take a command that names a note or
-/// checks for the question.
+/// checks for the question; record an approve that leaves its question open.
 #[test]
 fn a_verdict_without_a_decision_asks_the_reviewer_and_records_none() {
     let desk = Desk::new();
@@ -2309,11 +2309,13 @@ card = "cards/developer.md:5"
             .to_string()
             .starts_with("name the decision")
     );
-    let out = desk.judge("peer", &["approve"]);
+    let refused = desk.verdict("peer", &[URL, "approve", "--sha", HEAD]);
+    let refused = refused.expect_err("a question is open").to_string();
     assert!(
-        out.contains("the verdict stands; 1 question(s) of your role have no answer."),
-        "{out}"
+        refused.contains("no verdict is recorded: 1 question(s) of your role have no answer."),
+        "{refused}"
     );
+    assert!(!desk.thread().exists(), "no verdict is recorded");
 }
 
 /// A route agreement names no PR, so it prints no thread and sends nothing. Break: print a thread for any subject,
