@@ -294,7 +294,7 @@ impl Sending {
                     )));
                 }
             }
-            let told = directory.staff.contains(&asker).then(|| {
+            let told = directory.staff.contains_key(&asker).then(|| {
                 let text = format!(
                     "{} answers {item} later: {}\nIt waits for {until} and comes back to their queue then, so you need \
                      not ask again.",
