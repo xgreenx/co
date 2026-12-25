@@ -114,8 +114,10 @@ type Marks = BTreeMap<String, BTreeMap<String, Mark>>;
 enum Mark {
     /// What it names has not come.
     Waits,
-    /// Its state, its paused task or a second row of its name keeps everybody from it.
+    /// Its state or a second row of its name keeps everybody from it.
     Held,
+    /// Only its paused task keeps everybody from it.
+    Paused,
     /// The member of this name took it.
     Taken(String),
     /// Whoever this owner cell names can begin it.
@@ -226,15 +228,16 @@ impl Look {
         if !come || task.paused.is_some() && !needed.is_empty() {
             return Mark::Waits;
         }
-        if task.paused.is_some() {
-            return Mark::Held;
-        }
-        match self.waits.state(&task.id, row) {
+        let mark = match self.waits.state(&task.id, row) {
             RowState::Taken(by) | RowState::InReview { by, .. } => Mark::Taken(by.to_owned()),
             RowState::Ready(Some(cell)) => Mark::Ready(cell.to_string()),
             RowState::Ready(None) | RowState::Held(_) | RowState::Waits { .. } | RowState::Done | RowState::Dropped => {
                 Mark::Held
             }
+        };
+        match mark {
+            Mark::Taken(_) | Mark::Ready(_) if task.paused.is_some() => Mark::Paused,
+            mark => mark,
         }
     }
 
@@ -377,8 +380,19 @@ impl Look {
                 .map(String::as_str);
                 match (was, mark) {
                     _ if Look::newly_free(row, mark, was, unheard) => free.push(Vacancy { task, row, had }),
-                    (Some(Mark::Waits), Mark::Held | Mark::Taken(_) | Mark::Ready(_)) => {
+                    (Some(Mark::Waits), Mark::Held | Mark::Paused | Mark::Taken(_) | Mark::Ready(_)) => {
                         tells.extend(self.opened(task, row));
+                    }
+                    (Some(Mark::Paused), Mark::Ready(_)) if row.free_for().is_none() => {
+                        let text = format!(
+                            "{} goes on, and its row `{id}` is yours to begin.\n{}",
+                            task.id,
+                            Row::cut(&row.label)
+                        );
+                        // Each member of the task hears that it goes on from the owner's word itself.
+                        let mut owners = self.to_owners(row, &text);
+                        owners.retain(|tell| !task.members.contains_key(&tell.address));
+                        tells.extend(owners);
                     }
                     (Some(Mark::Taken(by)), Mark::Ready(_)) if row.free_for().is_none() => {
                         let text = format!(
