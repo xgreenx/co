@@ -10,8 +10,10 @@ use co_ledger::LogError;
 use co_ledger::decisions::Ledger;
 use co_messages::messages::record::Wake;
 use co_review::company::Company;
+use co_review::free::FreeRow;
 use co_review::plan::Freed;
 use co_staff::card::RECENT_ASK;
+use co_store::Row;
 use co_store::called::{self, called};
 use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, Store};
@@ -39,7 +41,7 @@ impl RecentAsks for ReadStore {
 }
 
 /// The offer of a freed row: the owner's recent asks it cites, then the row, its role and its take line, then the row
-/// as written.
+/// as written, then the small rows for the same pull request.
 pub struct Offered<'a> {
     /// The row's task.
     pub task: &'a str,
@@ -47,6 +49,8 @@ pub struct Offered<'a> {
     pub freed: &'a Freed,
     /// The orbit the row was placed on; none where nobody placed it.
     pub orbit: Option<Orbit>,
+    /// The small free rows that fit in one pull request with it.
+    pub beside: &'a [Row],
     /// The `co` a take line names.
     pub co: &'a Path,
 }
@@ -67,6 +71,20 @@ impl fmt::Display for Offered<'_> {
             self.co.display(),
             row.id(),
             called::row(&row.line)
+        )?;
+        if self.beside.is_empty() {
+            return Ok(());
+        }
+        let points = [row].into_iter().chain(self.beside).filter_map(|row| row.points);
+        let takes = self
+            .beside
+            .iter()
+            .map(|row| format!("`{} take {task} {}`", self.co.display(), row.id()));
+        write!(
+            f,
+            "\nSmall free rows for the same pull request, {} points with this one: {}.",
+            points.map(|points| u32::from(u8::from(points))).sum::<u32>(),
+            takes.collect::<Vec<_>>().join(", ")
         )
     }
 }
@@ -135,14 +153,14 @@ impl Offering for LiveOffers {
         let company = self.looks.company();
         let idle = Idle::of(&company, &roster, &self.machine)?;
         let freed = |one: &Vacancy<'_>| Freed::of(one.row.clone(), one.task, &roster, &asked, &limits);
-        let offer = |one| freed(one).map_or(Offer::Nobody(None), |freed| self.offer(one, &freed, &idle));
+        let offer = |one| freed(one).map_or(Offer::Nobody(None), |freed| self.offer(one, &freed, &idle, &company));
         Ok(rows.iter().map(offer).collect())
     }
 }
 
 impl LiveOffers {
     /// The offer of `one` to those of its takers that `idle` lets hear it.
-    fn offer(&self, one: &Vacancy<'_>, freed: &Freed, idle: &Idle<'_>) -> Offer {
+    fn offer(&self, one: &Vacancy<'_>, freed: &Freed, idle: &Idle<'_>, company: &Company<'_>) -> Offer {
         let takers = match &freed.takers {
             Err(why) => return Offer::Nobody(Some(format!("`co take` refuses it to anyone: {why}"))),
             Ok(takers) if takers.is_empty() => {
@@ -169,13 +187,22 @@ impl LiveOffers {
             .filter(|member| Some(member.name.as_str()) == left)
             .collect();
         let hearing = if first.is_empty() { resting } else { first };
-        if hearing.is_empty() {
+        let Some(taker) = hearing.first() else {
             return Offer::AtWork;
-        }
+        };
+        let first = FreeRow {
+            task: one.task.id.clone(),
+            row: one.row.clone(),
+        };
+        let beside = company.beside(taker, &first).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co daemon: an offer names no small rows beside it");
+            Vec::new()
+        });
         let text = Offered {
             task: &one.task.id,
             freed,
             orbit: one.task.row_place(one.row).map(|place| place.orbit),
+            beside: &beside,
             co: &self.co,
         }
         .to_string();
