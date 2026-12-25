@@ -558,7 +558,9 @@ impl Ringer {
             kept.state.prune(&member, &ids);
             let last = kept.state.resumed.get(&member).cloned();
             let resumed = staff.current(&member, last.as_ref());
-            if let Some(current) = resumed.clone().filter(|_| resumed != last) {
+            // One without a transcript has no folder yet, which its wakes take from the last one's until it has.
+            let has_folder = |current: &SessionId| resumed != last && self.processes.folder(current).is_some();
+            if let Some(current) = resumed.clone().filter(has_folder) {
                 kept.state.resumed.insert(member.clone(), current);
             }
             if self.live(&records, &member, resumed.as_ref()) {
