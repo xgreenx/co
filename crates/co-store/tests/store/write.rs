@@ -450,6 +450,26 @@ fn a_write_says_what_waits_once_the_oldest_waited_a_minute() {
     }
 }
 
+/// A write whose look at what waits for co publish fails says so, since the commits may stay on this machine. Break:
+/// return on that error unheard.
+#[test]
+fn a_write_says_when_it_cannot_tell_what_waits() {
+    let fixture = GitStore::open();
+    let remote = fixture.root().join(".git/refs/remotes/origin");
+    fs::create_dir_all(&remote).expect("the remote's refs");
+    fs::write(remote.join("tasks"), format!("{}\n", "1".repeat(40))).expect("a ref to no object");
+    let (written, said) = Warnings::during(|| {
+        fixture
+            .store()
+            .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+    });
+    written.expect("the write");
+    assert!(
+        said.contains("co-store: what waits for co publish is unknown"),
+        "{said}"
+    );
+}
+
 /// Unpublished time is told by the store's clock, as its events' times are.
 #[test]
 fn a_write_tells_what_waits_by_the_stores_clock() {
