@@ -511,13 +511,13 @@ fn under_the_owner_s_stop_it_starts_for_nobody_and_still_goes_off() {
         bench
             .hold("dry-peer")
             .expect_err("a refusal")
-            .contains("stops all work")
+            .contains("all work is stopped")
     );
     assert!(
         bench
             .extend("dry-developer")
             .expect_err("a refusal")
-            .contains("stops all work")
+            .contains("all work is stopped")
     );
     bench.at("10:35");
     assert_eq!(bench.power(), Power::Off);
@@ -555,7 +555,7 @@ fn the_owner_holds_it_and_reads_what_became_of_it() {
     assert_eq!((failed.power, failed.holds), (Power::Off, vec![]));
     let why = failed.refused.expect("a reason");
     assert!(
-        why.contains("Docker does not answer") && why.contains("no memory for it"),
+        why.contains("Docker didn't start") && why.contains("no memory for it"),
         "{why}"
     );
     assert!(!why.contains("starting colima"), "{why}");
