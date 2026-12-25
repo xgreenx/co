@@ -15,6 +15,7 @@ use co_github::{ByPr, Checks, Ci, GitHub, GitHubError, KeptCarry};
 use co_messages::members::KeptStaff;
 use co_store::order::Subtask;
 use co_store::raised::TellsQuestions;
+use co_store::steps::{RowSteps, Steps};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Lacks, Next, Requested, Row, RowRequest, Stage, Stood, Waits};
@@ -57,6 +58,8 @@ pub struct Stages {
 pub struct Standing {
     /// How far it is.
     pub stage: Stage,
+    /// How many of its steps are done; none for a row without steps.
+    pub steps: Option<StepsDone>,
     /// What comes next, and who does it.
     pub next: String,
     /// How many of its requests merged.
@@ -67,12 +70,31 @@ pub struct Standing {
     pub moved: Option<At>,
 }
 
+/// How many of a row's steps are done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepsDone {
+    /// These are.
+    pub done: usize,
+    /// It has these.
+    pub all: usize,
+}
+
+impl From<&Steps> for StepsDone {
+    fn from(steps: &Steps) -> StepsDone {
+        StepsDone {
+            done: steps.done(),
+            all: steps.all(),
+        }
+    }
+}
+
 impl Standing {
-    fn of(stood: &Stood, requests: &[RowRequest]) -> Standing {
+    fn of(stood: &Stood, requests: &[RowRequest], steps: Option<&Steps>) -> Standing {
         let mut requests: Vec<&RowRequest> = requests.iter().collect();
         requests.sort_by_key(|one| matches!(one.stands, Requested::Merged { .. }));
         Standing {
             stage: stood.next.stage(),
+            steps: steps.map(StepsDone::from),
             next: stood.next.to_string(),
             merged: stood.merged,
             requests: requests.into_iter().map(|one| one.pr.clone()).collect(),
@@ -82,9 +104,13 @@ impl Standing {
 }
 
 impl fmt::Display for Standing {
-    /// `in review: approves by architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
+    /// `in review, 3 of 5 steps done: approves by architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.stage, self.next)?;
+        write!(f, "{}", self.stage)?;
+        if let Some(StepsDone { done, all }) = self.steps {
+            write!(f, ", {done} of {all} steps done")?;
+        }
+        write!(f, ": {}", self.next)?;
         let all = self.requests.len();
         if self.merged > 0 && self.merged < all {
             write!(f, "; {} of {all} requests merged", self.merged)?;
@@ -325,7 +351,13 @@ impl<G: GitHub + Send + Sync> Serves for StageReads<G> {
 
         let mut rows = Vec::new();
         let (mut open, mut merged) = (BTreeSet::new(), BTreeSet::new());
+        let mut steps: BTreeMap<&str, RowSteps> = BTreeMap::new();
+        let mut told = Told::default();
         for task in asked {
+            match RowSteps::of(&*self.store, &task.id) {
+                Ok(read) => drop(steps.insert(&task.id, read)),
+                Err(error) => told.fails(&error),
+            }
             for row in waits.rows(&task.id).iter().filter(|row| row.unfinished()) {
                 let requests: Vec<&PullRequestRef> = requests(task, row.id()).collect();
                 let (done, going): (Vec<_>, Vec<_>) = requests.iter().partition(|pr| task.merged(pr));
@@ -334,7 +366,6 @@ impl<G: GitHub + Send + Sync> Serves for StageReads<G> {
                 rows.push((task, row, requests));
             }
         }
-        let mut told = Told::default();
         self.open(&Vec::from_iter(open), &mut told)?;
         self.merged(&Vec::from_iter(merged), &mut told);
 
@@ -359,11 +390,12 @@ impl<G: GitHub + Send + Sync> Serves for StageReads<G> {
                 stood.next = Next::stopped(stood.next);
             }
             if let Ok(id) = task.id.parse() {
+                let steps = steps.get(task.id.as_str()).and_then(|steps| steps.of_row(row.id()));
                 let key = Subtask {
                     task: id,
                     row: row.id().to_owned(),
                 };
-                stages.rows.insert(key, Standing::of(&stood, &requests));
+                stages.rows.insert(key, Standing::of(&stood, &requests, steps));
             }
         }
         stages.failed = told.failed;

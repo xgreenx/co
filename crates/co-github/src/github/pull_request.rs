@@ -946,6 +946,8 @@ pub struct Opened {
 }
 
 impl Opened {
+    /// How many one read lists.
+    pub const MOST: usize = 20;
     /// The fields that gh is asked for.
     pub(crate) const FIELDS: &str = "url,headRefOid,state,createdAt,mergedAt,files";
 
