@@ -411,7 +411,8 @@ fn the_table_lists_each_task_and_its_open_prs() -> Outcome {
 }
 
 /// A task's page: its members by role and name, the PRs neither merged nor closed with whose move they wait on, the
-/// blockers nobody answered, and the plan's open rows. Break: list a merged PR, an answered blocker or a done row.
+/// blockers nobody answered, and the plan's open rows. Breaks, each in turn: list a merged PR, an
+/// answered blocker or a done row; or keep the plan's order where the subtasks have one of their own.
 #[test]
 fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     let folder = Folder::open()?;
@@ -475,6 +476,22 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
              features that no row builds, 1 of 2\n  Bell\n",
             step = loaded.step(),
         )
+    );
+    let written = Stamp {
+        at: at("10:00"),
+        by: "local_manager".to_owned(),
+        base: Base::default(),
+    };
+    let order = Order::Subtasks {
+        written,
+        of: task.parse()?,
+        keys: vec![format!("{task}/C").parse()?, format!("{task}/A").parse()?],
+    };
+    folder.store.write(|write| write.add_rows(&[order], "order"))?;
+    let ordered = Page::of(&folder.store, &loaded, None, None)?.to_string();
+    assert!(
+        ordered.contains("\n  C the oven  bea\n  A the gate  ada  points 3\n"),
+        "{ordered}"
     );
     Ok(())
 }

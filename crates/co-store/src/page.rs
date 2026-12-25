@@ -9,6 +9,7 @@ use co_github::github::GitHub;
 
 use crate::board::Links;
 use crate::called::{self, called};
+use crate::order::{OrderError, Orders};
 use crate::raised::TaskQuestions;
 use crate::roster::{Directory, DirectoryError};
 use crate::spec::{Building, Spec};
@@ -16,8 +17,8 @@ use crate::store::{ReadStore, StoreError};
 use crate::task::{Task, TaskFile, Tasks as _};
 
 /// A task's step and title, its members by role, how many of its PRs are open and whose move each of those waits on, its
-/// open blockers, how much work its subtasks are, and the open ones, the rows of the plan `co plan` last wrote, each with
-/// its owner and its points, and the features of its `spec.md` that no row builds.
+/// open blockers, how much work its subtasks are, and the open ones, the rows of the plan `co plan` last wrote, as
+/// `co order` orders them, each with its owner and its points, and the features of its `spec.md` that no row builds.
 pub struct Page(String);
 
 /// How much work a task's subtasks are: its open rows and the done ones, each with the sum of their points. A dropped
@@ -77,6 +78,9 @@ pub enum PageError {
     /// Its plan does not read.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The order of its subtasks does not read.
+    #[error(transparent)]
+    Order(#[from] OrderError),
 }
 
 impl Page {
@@ -89,7 +93,9 @@ impl Page {
         questions: Option<&TaskQuestions>,
     ) -> Result<Page, PageError> {
         let directory = Directory::load(store)?;
-        let plan = Plan::from(store.snapshot()?.planned(&task.id)?.as_str());
+        let snapshot = store.snapshot()?;
+        let plan = Plan::from(snapshot.planned(&task.id)?.as_str());
+        let orders = Orders::of(&snapshot)?;
         let mut page = format!("{}  {}  {}\n", task.id, task.step(), task.title);
         if let Some(telling) = task.telling {
             page += &format!("in a chat: {telling}\n");
@@ -125,7 +131,9 @@ impl Page {
             );
         }
         page += &format!("{}\n", Work::of(&plan));
-        for row in plan.open_rows() {
+        let mut rows = plan.open_rows();
+        rows.sort_by(|one, other| orders.by_row(task, one, other));
+        for row in rows {
             let points = row
                 .points
                 .map(|points| format!("  points {points}"))
@@ -133,7 +141,6 @@ impl Page {
             page += &format!("  {}  {}{points}\n", Row::cut(&row.label), called::row(&row.owner));
         }
         let own = task.id.as_str();
-        let snapshot = store.snapshot()?;
         let spec: Result<Spec, _> = snapshot.text(own, TaskFile::Spec)?.parse();
         let unread = spec.is_err();
         let spec = spec.unwrap_or_default();

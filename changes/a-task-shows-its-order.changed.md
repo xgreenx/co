@@ -1,0 +1,1 @@
+- **`co task show` lists the open subtasks in the order `co order` gives them.**
