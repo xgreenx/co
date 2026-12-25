@@ -29,7 +29,7 @@ use co_cli::cmd::update::{
 };
 use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
-use co_core::company::PROGRAM_REPOSITORY;
+use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{
     Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, Repo as RepoName, Sha, ShortSha as _,
@@ -2907,7 +2907,7 @@ struct Origin {
 
 impl Requests for Origin {
     fn open(&self, repo: &RepoName, branch: &str, _: &str, body: &str) -> Result<PullRequestRef, Refusal> {
-        assert_eq!(repo.as_str(), Origin::REPO);
+        assert_eq!(repo.as_str(), &*REPOSITORY);
         let mut requests = self.requests.lock().whole();
         requests.push((branch.to_owned(), body.to_owned()));
         Ok(Origin::link(requests.len()))
@@ -2923,10 +2923,8 @@ impl Requests for Origin {
 }
 
 impl Origin {
-    const REPO: &str = "example/company";
-
     fn link(number: usize) -> PullRequestRef {
-        let link = format!("https://github.com/{}/pull/{number}", Origin::REPO);
+        let link = format!("https://github.com/{}/pull/{number}", REPOSITORY);
         link.parse().expect("a link")
     }
 
@@ -2936,9 +2934,9 @@ impl Origin {
         let pages: Vec<_> = ["one", "two", "three"].map(|text| paged.draw(text)).into();
         paged.name(&pages[0]);
         let main = &paged.checkout;
-        let folder = paged.pages.join(Origin::REPO);
+        let folder = paged.pages.join(&*REPOSITORY);
         main.root.copy_to(&folder);
-        let address = format!("https://github.com/{}", Origin::REPO);
+        let address = format!("https://github.com/{}", REPOSITORY);
         main.git(&["remote", "add", "origin", &address]);
         let instead = format!("url.{}.insteadOf", folder.display());
         main.git(&["config", &instead, &address]);
