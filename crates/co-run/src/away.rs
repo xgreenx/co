@@ -16,7 +16,7 @@ mod git;
 mod macos;
 mod seen;
 
-use git::Git;
+use git::{Change, Git};
 use macos::MacCode;
 use seen::{GitHub, Shown};
 
@@ -263,12 +263,11 @@ impl Away<'_> {
                 "it checks a change in {file} of code for macOS alone"
             )));
         }
-        let picked = NamedTests::of(command).map(|tests| tests.names).unwrap_or_default();
-        if picked.is_empty() {
+        let Some(tests) = NamedTests::of(command).filter(|tests| !tests.names.is_empty()) else {
             return Ok(());
-        }
+        };
         let code = MacCode::of(git, commit)?;
-        match picked.iter().find(|name| code.runs(name)) {
+        match tests.names.iter().find(|name| code.runs(&tests.suites, name)) {
             Some(name) => Err(Stays::Here(format!("`{name}` picks tests for macOS alone"))),
             None => Ok(()),
         }
@@ -311,20 +310,34 @@ impl Away<'_> {
             return Err(Stays::Here(format!("nobody outside may see the branch {branch} yet")));
         }
         let refs = git.read(&["for-each-ref", "--format=%(refname)", branches[0], branches[1]])?;
-        for branch in refs.lines().filter(|branch| self.leaves.hides(branch)) {
-            let shared = git.or_none(&["merge-base", "--all", branch, commit.as_str()])?;
-            if shared.lines().any(|held| own.iter().any(|own| own.as_str() == held)) {
-                return Err(Stays::Here(format!(
-                    "nobody outside may see the branch {branch} yet, and its commit holds work of it"
-                )));
+        let hidden: Vec<&str> = refs.lines().filter(|branch| self.leaves.hides(branch)).collect();
+        if hidden.is_empty() {
+            return Ok(());
+        }
+        let paths = git.files(tree)?;
+        let shares = |branches: &[&str]| -> Result<Option<String>, Stays> {
+            let theirs = git.objects(branches, &files.shown.heads)?;
+            if own.iter().any(|one| theirs.contains(one.as_str())) {
+                return Ok(Some("its commit holds work of it".to_owned()));
             }
-            if let Some(file) = git.shared_file(branch, &files.shown.heads, tree)? {
-                return Err(Stays::Here(format!(
-                    "nobody outside may see the branch {branch} yet, and {file} is as it is there"
-                )));
+            let file = paths.iter().find(|(_, id)| theirs.contains(*id));
+            Ok(file.map(|(path, _)| format!("{path} is as it is there")))
+        };
+        // One look at all of them, and one at each only to name the branch.
+        let Some(shared) = shares(&hidden)? else {
+            return Ok(());
+        };
+        let mut found = (hidden.join(" or "), shared);
+        for branch in hidden {
+            if let Some(shared) = shares(&[branch])? {
+                found = (branch.to_owned(), shared);
+                break;
             }
         }
-        Ok(())
+        let (branch, shared) = found;
+        Err(Stays::Here(format!(
+            "nobody outside may see the branch {branch} yet, and {shared}"
+        )))
     }
 
     /// A commit of the files on `base` that no branch holds, once each file it changes is known as text and the search passed
@@ -341,19 +354,24 @@ impl Away<'_> {
             .filter(|path| path.split('/').any(|part| part == LEFT_BEHIND) && !known.contains(path))
             .collect();
         let tree = git.without(tree, &left)?;
-        for change in git.changed(base, &tree)? {
-            if change.mode == NO_FILE {
-                continue;
-            }
+        let mut changed = git.changed(base, &tree)?;
+        changed.retain(|change| change.mode != NO_FILE);
+        if let Some(Change { path, .. }) = changed.iter().find(|change| !known.contains(&change.path)) {
+            return Err(Stays::Amiss(format!("git does not know {path}: git add")));
+        }
+        let unread = |change: &Change| {
             let path = &change.path;
-            if !known.contains(path) {
-                return Err(Stays::Amiss(format!("git does not know {path}: git add")));
-            }
-            if !TEXT.contains(&change.mode.as_str()) || !git.is_text(&change.blob)? {
-                return Err(Stays::Here(format!(
-                    "it changes {path}, which the search before a push does not read"
-                )));
-            }
+            Stays::Here(format!(
+                "it changes {path}, which the search before a push does not read"
+            ))
+        };
+        if let Some(change) = changed.iter().find(|change| !TEXT.contains(&change.mode.as_str())) {
+            return Err(unread(change));
+        }
+        let held = git.held(changed.iter().map(|change| change.blob.as_str()))?;
+        let is_text = |held: &[u8]| !held.contains(&0) && std::str::from_utf8(held).is_ok();
+        if let Some((change, _)) = changed.iter().zip(&held).find(|(_, held)| !is_text(held)) {
+            return Err(unread(change));
         }
         let made = git.commit(base, &tree)?;
         match self.search.finds(git.clone, base, &made) {

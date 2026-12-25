@@ -5,6 +5,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use co_core::{At, Build, CommandRunner, Done, RunError, Sha, System};
 use co_run::{Away, Goes, Job, Lane, Lanes, Search, Stays, What};
@@ -242,6 +243,46 @@ impl Bench {
     }
 }
 
+/// Counts the programs that start.
+#[derive(Default)]
+struct Counts(AtomicUsize);
+
+impl CommandRunner for Counts {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        System::default().run(command)
+    }
+}
+
+/// Break: start one git for each file, or for each branch that nobody may see.
+#[test]
+fn as_many_programs_start_for_many_files_as_for_two() -> Outcome {
+    let started = |many: usize, command: &[&str]| -> Outcome<usize> {
+        let bench = Bench::open()?;
+        for at in 0..many {
+            bench.git(&["checkout", "-q", "-b", &format!("private-{at}"), "main"])?;
+            bench.commit(&[(&format!("hidden{at}"), &format!("{at}\n"))])?;
+        }
+        bench.git(&["checkout", "-q", "-b", "work", "main"])?;
+        for at in 0..many {
+            let test = format!("{MAC}#[test]\nfn on_mac_{at}() {{}}\n");
+            bench.commit(&[
+                (&format!("tests/mac{at}.rs"), &test),
+                (&format!("src/s{at}.rs"), "fn f() {}\n"),
+            ])?;
+        }
+        let what = bench.run(command)?;
+        let counts = Counts::default();
+        let added: At = LATER.parse()?;
+        bench.asks(&Finds, &counts, |away| away.goes(&what, added))?;
+        Ok(counts.0.into_inner())
+    };
+    for command in [&TEST[..], &["cargo", "check"]] {
+        assert_eq!(started(12, command)?, started(2, command)?, "{command:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_run_of_a_commit_that_github_shows_goes_as_it_is() -> Outcome {
     let bench = Bench::open()?;
@@ -439,8 +480,9 @@ fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out the names a run picks tests by; count a function that is no test; keep a test of such a file here; let a
-/// check of it go; leave out the files of a module; or count what `cfg!` alone tells apart.
+/// Breaks: leave out the names a run picks tests by; count a function that is no test, a test of another program, or a part of
+/// a name where a whole one stands; keep a test of such a file here; let a check of it go; leave out the files of a module; or
+/// count what `cfg!` alone tells apart.
 #[test]
 fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
     let bench = Bench::open()?;
@@ -464,14 +506,20 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
         &["cargo", "test", "--test", "launch", "adds"],
         &["cargo", "test", "file"],
         &["cargo", "test", "-p=launch", "--test=launch", "adds"],
+        &["cargo", "test", "--test", "main", "lid"],
+        &["cargo", "test", "--test", "power", "lid::"],
+        &["cargo", "test", "--test", "power", "plain::lid"],
     ] {
         bench.job(&bench.run(command)?)?;
     }
-    for name in ["launch", "launch::starts", "lid"] {
-        bench.stays(
-            "picks tests for macOS",
-            &bench.run(&["cargo", "test", "--workspace", name])?,
-        )?;
+    for command in [
+        &["cargo", "test", "--workspace", "launch"][..],
+        &["cargo", "test", "--workspace", "launch::starts"],
+        &["cargo", "test", "--workspace", "lid"],
+        &["cargo", "test", "--test", "power", "lid"],
+        &["cargo", "test", "--test", "power", "a_lid"],
+    ] {
+        bench.stays("picks tests for macOS", &bench.run(command)?)?;
     }
     for verb in ["check", "clippy"] {
         bench.stays("a change in src/disk.rs", &bench.run(&["cargo", verb])?)?;
@@ -615,7 +663,7 @@ fn changes_go_on_the_newest_commit_that_github_shows() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out the search, the check of the text, the one of the mode, or the one of a file git does not know.
+/// Breaks: leave out the search, the check of the text, or the one of the mode.
 #[test]
 fn changes_that_the_search_stops_or_cannot_read_stay() -> Outcome {
     let bench = Bench::open()?;
@@ -707,7 +755,7 @@ fn what_github_does_not_show_and_nobody_released_stays() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask only for a new file whether git knows it; or let git put a file through a filter on its way.
+/// Breaks: ask of no file whether git knows it, or only of a new one; or let git put a file through a filter on its way.
 #[test]
 fn a_file_goes_as_the_search_read_it() -> Outcome {
     let bench = Bench::open()?;

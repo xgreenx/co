@@ -40,9 +40,16 @@ impl Git<'_> {
         if let Some(index) = index {
             env.0.insert("GIT_INDEX_FILE".into(), index.into());
         }
-        let argv = ["git", "--no-replace-objects", "-c", "color.ui=false"]
-            .iter()
-            .chain(words);
+        let argv = [
+            "git",
+            "--no-replace-objects",
+            "-c",
+            "color.ui=false",
+            "-c",
+            "core.quotePath=false",
+        ]
+        .iter()
+        .chain(words);
         let command = Command::new(argv.map(|word| (*word).to_owned()), DEADLINE);
         let done = self.runner.run(&command.cwd(self.clone).env(env).input(input));
         done.map_err(|error| Stays::Here(format!("git does not read the commit: {error}")))
@@ -176,19 +183,23 @@ impl Git<'_> {
         Ok(text.map(|text| String::from_utf8_lossy(&text).into_owned()))
     }
 
-    /// A file of `tree` that `branch` alone holds beside `heads`, as it is there.
-    pub(crate) fn shared_file(&self, branch: &str, heads: &BTreeSet<Sha>, tree: &Sha) -> Result<Option<String>, Stays> {
+    /// The ids of the commits, folders and files of `branches` that none of `heads` holds.
+    pub(crate) fn objects(&self, branches: &[&str], heads: &BTreeSet<Sha>) -> Result<BTreeSet<String>, Stays> {
+        let asked = Git::but_for(&branches.join("\n"), heads);
+        let held = self.told(&["rev-list", "--objects", "--ignore-missing", "--stdin"], &asked)?;
+        let ids = held.lines().filter_map(|line| line.split(' ').next());
+        Ok(ids.map(str::to_owned).collect())
+    }
+
+    /// The files of `tree`, or of a commit's, by their paths, each with its id.
+    pub(crate) fn files(&self, tree: &Sha) -> Result<BTreeMap<String, String>, Stays> {
         let entries = self.read(&["ls-tree", "-r", "-z", tree.as_str()])?;
         // Each is its mode, its kind and its id, then a tab and its path.
-        let ids: BTreeMap<&str, &str> = entries
-            .split_terminator('\0')
-            .filter_map(|entry| entry.split_once('\t'))
-            .filter_map(|(meta, path)| Some((meta.split(' ').nth(2)?, path)))
-            .collect();
-        let asked = Git::but_for(branch, heads);
-        let own = self.told(&["rev-list", "--objects", "--ignore-missing", "--stdin"], &asked)?;
-        let shared = own.lines().find_map(|line| ids.get(line.split(' ').next()?));
-        Ok(shared.map(|path| (*path).to_owned()))
+        let files = entries.split_terminator('\0').filter_map(|entry| {
+            let (meta, path) = entry.split_once('\t')?;
+            Some((path.to_owned(), meta.split(' ').nth(2)?.to_owned()))
+        });
+        Ok(files.collect())
     }
 
     /// The files that differ from `base` in `tree`.
@@ -218,10 +229,34 @@ impl Git<'_> {
         changes.collect()
     }
 
-    /// Whether `blob` is text without a zero byte.
-    pub(crate) fn is_text(&self, blob: &str) -> Result<bool, Stays> {
-        let held = self.run(&["cat-file", "blob", blob], "", None)?;
-        Ok(held.succeeded() && !held.stdout.contains(&0) && std::str::from_utf8(&held.stdout).is_ok())
+    /// What each of these files holds, in their order, read by one git for all.
+    pub(crate) fn held<'i>(&self, ids: impl IntoIterator<Item = &'i str>) -> Result<Vec<Vec<u8>>, Stays> {
+        let asked: String = ids.into_iter().map(|id| format!("{id}\n")).collect();
+        let done = self.run(&["cat-file", "--batch"], &asked, None)?.checked();
+        let told = done.map_err(|error| Stays::Here(format!("git does not read the files: {error}")))?;
+        let mut rest = told.stdout.as_slice();
+        let mut held = Vec::new();
+        for id in asked.lines() {
+            let (text, below) =
+                Git::one(rest).ok_or_else(|| Stays::Here(format!("git does not read the file {id}")))?;
+            held.push(text.to_vec());
+            rest = below;
+        }
+        Ok(held)
+    }
+
+    /// The first file of what `cat-file` says, and what stands below it: a line with its id, its kind and its length, the
+    /// file, and the end of a line.
+    fn one(told: &[u8]) -> Option<(&[u8], &[u8])> {
+        let end = told.iter().position(|byte| *byte == b'\n')?;
+        let length: usize = std::str::from_utf8(&told[..end])
+            .ok()?
+            .split(' ')
+            .nth(2)?
+            .parse()
+            .ok()?;
+        let (text, below) = told[end + 1..].split_at_checked(length)?;
+        Some((text, below.strip_prefix(b"\n")?))
     }
 
     /// `tree` without the files `left`.

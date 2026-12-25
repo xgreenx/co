@@ -771,6 +771,7 @@ dependencies = [
  "co-sys",
  "jiff",
  "nix",
+ "regex",
  "rustix",
  "serde",
  "serde_json",
