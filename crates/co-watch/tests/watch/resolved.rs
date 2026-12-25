@@ -325,6 +325,29 @@ fn the_rows_that_come_free_at_once_are_offered_by_their_orbit() {
     assert_eq!(texts, ["T-0001 Second is free", "T-0001 First is free"]);
 }
 
+/// Breaks: tell it at each pass; tell it of a task that has an open row; or never again once it was told.
+#[test]
+fn a_task_without_an_open_row_is_told_to_its_lead_once() {
+    let desk = Desk::waits(&["| Old | dry-developer | | open |"]);
+    let told = || {
+        let told = desk.heard().into_iter();
+        let told = told.filter(|(_, _, text)| text.starts_with("These open tasks have no open subtask"));
+        told.map(|(to, _, text)| {
+            assert!(text.ends_with("\n- T-0001 Gate dry run"), "{text}");
+            to
+        })
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(told(), [""; 0]);
+    for name in ["Old", "New"] {
+        desk.after(&[&format!("| {name} | dry-developer | | open |")]);
+        assert_eq!(told(), [""; 0], "{name} is open");
+        desk.after(&[&format!("| {name} | dry-developer | | done |")]);
+        assert_eq!(told(), [LEAD], "{name} is done");
+        assert_eq!(told(), [""; 0], "a later pass");
+    }
+}
+
 /// Break: tell nobody, and a member whose own row was let go by the one who took it never hears that it is theirs.
 #[test]
 fn a_row_meant_for_a_member_is_told_to_them_when_another_lets_it_go() {
