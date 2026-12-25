@@ -26,5 +26,7 @@ pub mod store;
 pub mod task;
 mod template;
 
-pub use plan::{Label, Need, Needed, Outside, Plan, Row, Stands, TableLine, Wait, Waits, What, unmarked};
+pub use plan::{
+    Label, Need, Needed, NoOwner, Outside, OwnerCell, Plan, Row, Stands, TableLine, Wait, Waits, What, unmarked,
+};
 pub use template::{Template, TemplateError};
