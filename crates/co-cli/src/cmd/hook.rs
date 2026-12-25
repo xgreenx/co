@@ -37,6 +37,7 @@ use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use co_review::at_rest::RestRoute;
 use co_review::news::NewsRoute;
 use co_review::next_piece::{PieceAsk, PieceRoute};
+use co_review::passed_on::OverRoute;
 use co_session::transcript::Transcript;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -189,7 +190,7 @@ impl StopHook {
                 self.decide(ctx, &text)
             });
         match decided {
-            Ok(None) => {}
+            Ok(None) => self.over(ctx),
             Ok(Some(reason)) => {
                 let block = Block {
                     decision: "block",
@@ -227,6 +228,17 @@ impl StopHook {
             });
         if let Err(error) = kept {
             tracing::warn!(%error, "co hook stop: the reply's line was not kept");
+        }
+    }
+
+    /// Tells the daemon that nothing keeps the caller's turn going, so the free rows it heard of go to the next member.
+    fn over(&self, ctx: &Context<'_>) {
+        let told = Desk::of(ctx.company.env(), ctx.company.build()).and_then(|desk| {
+            let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
+            Ok(ask::<OverRoute>(&daemon, &(), DEADLINE)?)
+        });
+        if let Err(error) = told {
+            tracing::warn!(%error, "co hook stop: the free rows the caller heard of wait for its next turn");
         }
     }
 
