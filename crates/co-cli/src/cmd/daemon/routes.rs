@@ -32,7 +32,7 @@ use co_messages::msg::decisions::{DecisionsRoute, StoreDecisions};
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
-use co_messages::msg::notices::WakeNotices;
+use co_messages::msg::notices::{WakeNotices, WatcherSends};
 use co_messages::msg::press::judged::Judges;
 use co_messages::msg::press::routes::{Challenges, Presses};
 use co_messages::msg::press::words_alone::WordsAlone;
@@ -69,6 +69,7 @@ use co_page::rows::TaskPlan;
 use co_page::runs::{KnownChecks, RecentRuns, RunQueue, ToldChecks};
 use co_page::seen::Seen;
 use co_page::steps::TaskSteps;
+use co_page::stumble::Stumbles;
 use co_page::switches::Switched;
 use co_page::talk::TaskTalk;
 use co_page::tasks::OpenTasks;
@@ -803,6 +804,16 @@ impl<'d> Routes<'d> {
         let looks = Looks {
             build: self.daemon.build.clone(),
         };
+        let stumbles = Stumbles::of(
+            self.daemon.build.clone(),
+            WatcherSends {
+                room: self.room.clone(),
+                staff: Arc::<KeptStaff>::clone(&self.staff),
+                clock: self.clock.clone(),
+                limits: self.limits.clone(),
+            },
+            &home.state_dir(id),
+        );
         let waits = OwnerWaits {
             store: Arc::clone(store.reading()),
             room: self.room.clone(),
@@ -874,6 +885,7 @@ impl<'d> Routes<'d> {
             Arc::new(decisions),
             Arc::new(days),
             Arc::new(looks),
+            Arc::new(stumbles),
             Arc::new(follows),
             Arc::new(crews),
             Arc::new(open),

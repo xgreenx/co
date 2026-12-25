@@ -3,7 +3,7 @@
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
@@ -46,6 +46,11 @@ impl Laid {
         let path = self.0.path().join(path);
         fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
         fs::write(path, bytes).expect("the file");
+    }
+
+    /// Moves its files to `folder`, where nothing stands yet.
+    pub(crate) fn moves_to(self, folder: &Path) {
+        fs::rename(self.0.path(), folder).expect("the folder moves");
     }
 
     pub(crate) fn read(&self) -> Result<WebPage, WebPageError> {

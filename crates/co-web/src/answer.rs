@@ -48,7 +48,7 @@ pub(crate) enum Answer {
     /// 400 where the question does not fit its route, 502 where the daemon has no answer, 503 where too many wait, 507
     /// where no file has room; each with its reason.
     Without(NoAnswer),
-    /// 204: a piece of the owner's sound taken, or a recording stopped.
+    /// 204: a piece of the owner's sound or a list of faults taken, or a recording stopped.
     Taken,
     /// 400: a request that was not read whole, or carries a body.
     BadRequest,
@@ -56,6 +56,8 @@ pub(crate) enum Answer {
     Forbidden,
     /// 404: a path or a method that nothing here has.
     NotFound,
+    /// 429: more lists of faults in a minute than are read.
+    TooMany,
 }
 
 impl Answer {
@@ -127,6 +129,7 @@ impl Answer {
             Answer::BadRequest => ("400 Bad Request", "text/plain", Vec::new()),
             Answer::Forbidden => ("403 Forbidden", "text/plain", Vec::new()),
             Answer::NotFound => ("404 Not Found", "text/plain", Vec::new()),
+            Answer::TooMany => ("429 Too Many Requests", "text/plain", Vec::new()),
         };
         let length = body.len();
         let head = format!(

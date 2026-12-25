@@ -22,6 +22,7 @@ use crate::door::{Door, STEPS};
 use crate::question::{NoAnswer, Question, Shared};
 use crate::site::Admits as _;
 use crate::speech::{Microphone, PIECE_MAX, Unheard};
+use crate::stumble::Stumbles;
 use crate::web_page::WebPage;
 
 /// The most connections served at once at each door; past them the next waits in the kernel's queue until one ends.
@@ -56,8 +57,10 @@ const PRESS: &str = "/press";
 const CHALLENGE: &str = "/press/challenge";
 /// Where whoever comes from this machine or the owner's network hears which commit's page it serves.
 pub(crate) const COMMIT: &str = "/commit";
+/// Where a page tells of its own faults.
+const STUMBLE: &str = "/stumble";
 /// The addresses that the server answers itself. No file of a page stands at one of them or below it.
-pub(crate) const OWN: [&str; 6] = [ANSWERS, STEPS, FILES, PRESS, COMMIT, SPEECH];
+pub(crate) const OWN: [&str; 7] = [ANSWERS, STEPS, FILES, PRESS, COMMIT, SPEECH, STUMBLE];
 
 /// The server of the owner's page.
 pub struct Server<D> {
@@ -71,6 +74,7 @@ pub struct Server<D> {
     uploads: Slots,
     /// Where the owner's spoken words become text; none for a page without a microphone.
     microphone: Option<Microphone>,
+    stumbles: Stumbles,
 }
 
 /// What a browser says of the answer it asks for.
@@ -129,6 +133,7 @@ impl<D: Daemon + Sync> Server<D> {
             files,
             uploads: Slots::new(UPLOADS),
             microphone: speech.map(Microphone::new),
+            stumbles: Stumbles::default(),
         }
     }
 
@@ -413,6 +418,18 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
                     self.server.shared.forget();
                 }
                 answer
+            }
+            STUMBLE => {
+                if let Some(shut) = door.shut()? {
+                    return Ok(shut);
+                }
+                let Server {
+                    page, daemon, stumbles, ..
+                } = self.server;
+                match page {
+                    Some(page) => stumbles.hear(&head, &body, page, daemon),
+                    None => Ok(Answer::NotFound),
+                }
             }
             _ => Ok(Answer::NotFound),
         }
