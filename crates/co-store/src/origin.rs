@@ -5,8 +5,9 @@ use co_core::Repo;
 use co_core::company::REPOSITORY;
 use thiserror::Error;
 
-/// git's settings that put another address in place of one a push or a fetch names, for `git config --get-regexp`.
-pub const REWRITES: &str = r"^url\..*\.(push)?insteadof$";
+/// git's settings that put another address in place of one a push or a fetch names: a rewrite of its start, or a
+/// remote of that name.
+pub const REWRITES: &str = r"^(url\..*\.(push)?insteadof|remote\..*\.(push)?url)$";
 
 /// The address a push or a fetch of the company's repository goes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,13 +58,6 @@ impl Origin {
         }
     }
 
-    /// The address, where `named`, `origin` as the checkout's settings write it, names the same repository and none of
-    /// `rewrites`, what `git config --get-regexp` lists for [`REWRITES`], sends it elsewhere.
-    pub fn reached(&self, named: &str, rewrites: &str) -> Result<&str, OriginError> {
-        self.checked(named)?;
-        self.unrewritten(rewrites)
-    }
-
     /// The address, where `named`, the one the checkout's `origin` gives, names the same repository: on GitHub in any
     /// of the ways git writes it, elsewhere letter for letter.
     pub fn checked(&self, named: &str) -> Result<&str, OriginError> {
@@ -76,18 +70,33 @@ impl Origin {
         }
     }
 
-    /// The address, where none of `rewrites`, git's `url.<base>.insteadOf` and `url.<base>.pushInsteadOf` settings as
-    /// `git config --get-regexp` lists them, would send it elsewhere.
+    /// The address, where none of `rewrites`, the settings that `git config -z --show-scope --get-regexp` lists for
+    /// [`REWRITES`], sends it elsewhere from the repository's own settings: a `url.<base>.insteadOf` or
+    /// `url.<base>.pushInsteadOf` whose value begins it, or a remote named as the address, whose `url` or `pushurl` git
+    /// would take in its place. The repository's settings are those a `git config` in any of its worktrees writes; the
+    /// user's, the system's and a command's own stand.
     pub fn unrewritten(&self, rewrites: &str) -> Result<&str, OriginError> {
-        let taken = rewrites
-            .lines()
-            .filter_map(|line| line.split_once(' '))
-            .find(|(_, value)| self.address.starts_with(value.trim()));
+        let mut fields = rewrites.split('\0');
+        let mut taken = None;
+        while let (Some(scope), Some(entry)) = (fields.next(), fields.next()) {
+            let Some((key, value)) = entry.split_once('\n') else {
+                continue;
+            };
+            let own = matches!(scope, "local" | "worktree");
+            let elsewhere = match key.strip_prefix("remote.") {
+                Some(remote) => remote.rsplit_once('.').is_some_and(|(name, _)| name == self.address),
+                None => self.address.starts_with(value),
+            };
+            if own && elsewhere {
+                taken = Some((key, value));
+                break;
+            }
+        }
         match taken {
             None => Ok(&self.address),
             Some((key, value)) => Err(OriginError::Rewritten {
                 key: key.to_owned(),
-                value: value.trim().to_owned(),
+                value: value.to_owned(),
                 address: self.address.clone(),
             }),
         }

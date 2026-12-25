@@ -498,11 +498,16 @@ impl<'s> Publisher<'s> {
         // `origin` as written, before any `insteadOf`, and no setting that would send the settings' address elsewhere:
         // the push lands where the settings say.
         let named = self.git(&["config", "--get", "remote.origin.url"])?.checked()?.stdout;
-        let rewrites = self.git(&["config", "--get-regexp", REWRITES])?.stdout;
-        let address = (self.origin)
-            .reached(&String::from_utf8_lossy(&named), &String::from_utf8_lossy(&rewrites))?
-            .to_owned();
+        let address = self.origin.checked(&String::from_utf8_lossy(&named))?.to_owned();
+        let rewrites = self.git(&["config", "-z", "--show-scope", "--get-regexp", REWRITES])?;
+        self.origin.unrewritten(&String::from_utf8_lossy(&rewrites.stdout))?;
+        // One commit for the push and for origin's branch after it: a write that lands meanwhile stays unpublished.
         let next = self.next(&waiting)?;
+        let next = self
+            .git(&["rev-parse", "--verify", &format!("{next}^{{commit}}")])?
+            .checked()?
+            .stdout;
+        let next = String::from_utf8_lossy(&next).trim().to_owned();
         let pushed = self.git(&["push", "--porcelain", &address, &format!("{next}:{HEADS}")])?;
         if pushed.succeeded() {
             // A push by address moves no remote branch: origin's is set to what it now holds.

@@ -11,6 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER;
+use co_core::{Command as Run, CommandRunner, Done, RunError, System};
 use co_fixtures::Program;
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::store::{Clones, command, git};
@@ -245,31 +246,95 @@ fn a_push_writes_the_commit_graph_with_its_changed_path_filters() {
     );
 }
 
+/// Breaks: let a remote named as the address through, or part key from value at a space, and the push goes elsewhere.
+#[test]
+fn a_remote_named_as_the_address_or_a_base_with_a_space_stops_the_push() {
+    for setting in ["remote.{address}.pushurl", "url./a base/with a space.pushInsteadOf"] {
+        let main = Main::open();
+        let store = main.store();
+        Main::write(&store, "{}");
+        let address = main.clones.dir().join("origin.git").display().to_string();
+        let key = setting.replace("{address}", &address);
+        let value = if key.starts_with("remote.") {
+            "/elsewhere.git"
+        } else {
+            &address
+        };
+        git(&main.checkout, &["config", &key, value]);
+        let mut publisher = Publisher::new(&store, main.login(), main.address());
+        let held = publisher.lock().expect("the lock").expect("free");
+
+        let refused = publisher.turn(&held);
+
+        let Err(PublishError::Origin(OriginError::Rewritten { key: said, .. })) = &refused else {
+            panic!("{key}: {refused:?}")
+        };
+        assert_eq!(said.to_lowercase(), key.to_lowercase());
+        assert_eq!(main.origin(), "", "{key}");
+    }
+}
+
+/// The system's git, where a write lands on the store's branch just as a push starts, as another session's would.
+struct WritesDuringPush {
+    tasks: PathBuf,
+}
+
+impl CommandRunner for WritesDuringPush {
+    fn run(&self, command: &Run) -> Result<Done, RunError> {
+        if command.argv().iter().any(|arg| arg == "push") {
+            git(&self.tasks, &["commit", "-q", "--allow-empty", "-m", "during the push"]);
+        }
+        System::default().run(command)
+    }
+}
+
+/// Break: push the branch by its name and set origin's branch after it by that name, and a write that lands during the
+/// push counts as published: the next turn finds nothing to push.
+#[test]
+fn a_write_during_the_push_waits_for_the_next() {
+    let main = Main::open();
+    Main::write(&main.store(), "{}");
+    let tasks = main.checkout.join(".tasks");
+    let store = Store::branch(&tasks, Writers::Any, WritesDuringPush { tasks: tasks.clone() });
+    let mut publisher = Publisher::new(&store, main.login(), main.address());
+    let held = publisher.lock().expect("the lock").expect("free");
+
+    assert_eq!(publisher.turn(&held).expect("the push"), Push::Pushed);
+    assert_ne!(main.origin(), main.heads(), "the commit made during the push");
+    drop(held);
+    drop(publisher);
+
+    let store = main.store();
+    let mut publisher = Publisher::new(&store, main.login(), main.address());
+    let held = publisher.lock().expect("the lock").expect("free");
+    assert_eq!(publisher.turn(&held).expect("the next push"), Push::Pushed);
+    assert_eq!(main.origin(), main.heads());
+}
+
 /// A publisher started from a session with another home, as a harness member's sandbox is, pushes with the home it
-/// found the App's helper in, where git's shell reads the helper's `$HOME` and `co gh-app` the App key's `~`. Here only
-/// that home's `.gitconfig` sends the address elsewhere, and the push refuses it by name; this test's own HOME is the
-/// other home.
-/// Break: the push's git takes the caller's HOME, and the push goes on.
+/// found the App's helper in, where git's shell reads the helper's `$HOME` and `co gh-app` the App key's `~`. Here that
+/// home's `.gitconfig` sends the push to another folder, which only a git under that home reaches; the user's own
+/// settings stand, where the repository's would stop the push. This test's own HOME is the other home.
+/// Break: the push's git takes the caller's HOME, and the store lands at origin.
 #[test]
 fn a_push_runs_under_the_home_the_apps_helper_was_found_in() {
     let main = Main::open();
     let store = main.store();
     Main::write(&store, "{}");
+    git(main.clones.dir(), &["init", "-q", "--bare", "the-helpers-home.git"]);
+    let elsewhere = main.clones.dir().join("the-helpers-home.git");
     let address = main.clones.dir().join("origin.git").display().to_string();
     fs::write(
         main.home.join(".gitconfig"),
-        format!("[url \"file:///the-helpers-home.git\"]\n\tpushInsteadOf = {address}\n"),
+        format!("[url \"{}\"]\n\tpushInsteadOf = {address}\n", elsewhere.display()),
     )
     .expect("the home's git settings");
     let mut publisher = Publisher::new(&store, main.login(), main.address());
     let held = publisher.lock().expect("the lock").expect("free");
 
-    let refused = publisher.turn(&held);
+    assert_eq!(publisher.turn(&held).expect("the push"), Push::Pushed);
 
-    assert!(
-        matches!(refused, Err(PublishError::Origin(OriginError::Rewritten { .. }))),
-        "{refused:?}"
-    );
+    assert_eq!(git(&elsewhere, &["rev-parse", "refs/heads/tasks"]).trim(), main.heads());
     assert_eq!(main.origin(), "");
 }
 
