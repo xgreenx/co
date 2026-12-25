@@ -13,9 +13,9 @@ use crate::task::Turn;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
-    /// A person holds it.
+    /// The owner's stop holds it.
     Stopped,
-    /// It cannot begin until something else has come.
+    /// It cannot go on until something else has come, or a person holds it.
     Waiting,
     /// Nobody began it.
     NotStarted,
@@ -102,9 +102,9 @@ pub enum Lacks {
 /// What has to happen next for a row to go on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Next {
-    /// Whoever stopped it lets it go; it stood at this stage, where its requests or its plan say one.
-    Lift(Option<Stage>),
-    /// What it waits for comes, in words.
+    /// The owner lifts the stop; it stood at this stage.
+    Lift(Stage),
+    /// What it waits for comes, or who holds it lets it go, in words.
     Come(String),
     /// Somebody begins it, in words.
     Begin(String),
@@ -145,7 +145,7 @@ impl Next {
     /// What comes next for an open row in `state` with these requests.
     pub fn of(state: &RowState<'_>, requests: &[RowRequest]) -> Next {
         match state {
-            RowState::Held(_) => Next::Lift(Next::by_requests(requests).map(|next| next.stage())),
+            RowState::Held(_) => Next::Come(state.to_string()),
             RowState::Waits { wait, .. } => Next::Come(wait.to_string()),
             RowState::Ready(_) => Next::by_requests(requests).unwrap_or_else(|| Next::Begin(state.to_string())),
             RowState::Taken(_) | RowState::InReview { .. } | RowState::Done | RowState::Dropped => {
@@ -159,7 +159,7 @@ impl Next {
     pub fn stopped(self) -> Next {
         match self.stage() {
             Stage::Stopped | Stage::Waiting => self,
-            stage => Next::Lift(Some(stage)),
+            stage => Next::Lift(stage),
         }
     }
 
@@ -231,8 +231,7 @@ impl fmt::Display for Next {
     /// What comes next and who does it.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Next::Lift(Some(stage)) => write!(f, "whoever stopped it lets it go; it stood at: {stage}"),
-            Next::Lift(None) => f.write_str("whoever stopped it lets it go"),
+            Next::Lift(stage) => write!(f, "the owner lifts the stop; it stood at: {stage}"),
             Next::Come(wait) => f.write_str(wait),
             Next::Begin(ready) => f.write_str(ready),
             Next::Write => f.write_str("its member opens a request"),

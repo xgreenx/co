@@ -118,9 +118,11 @@ fn a_row_that_stands_still_says_why() {
     assert_eq!(begins.stage(), Stage::NotStarted);
     assert_eq!(begins.to_string(), "is ready for free (developer)");
     assert_eq!(Next::of(&ready, &draft).stage(), Stage::Working);
-    assert_eq!(begins.stopped(), Next::Lift(Some(Stage::NotStarted)));
+    assert_eq!(begins.stopped(), Next::Lift(Stage::NotStarted));
 
-    let held = Next::of(&RowState::Held("held".to_owned()), &draft);
-    assert_eq!(held, Next::Lift(Some(Stage::Working)));
-    assert_eq!(held.clone().stopped(), held);
+    let held = Next::of(&RowState::Held("held for the key".to_owned()), &draft);
+    assert_eq!(
+        (held.stage(), held.to_string().as_str()),
+        (Stage::Waiting, "is held for the key")
+    );
 }
