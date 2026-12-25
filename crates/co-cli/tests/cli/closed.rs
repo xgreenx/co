@@ -150,7 +150,7 @@ fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
     ] {
         assert!(desk.refuses(&line)?, "{}", &line[line.len() - 60..]);
     }
-    let marks = (0..100).map(|at| format!("<i x=\"{at}\">\n")).collect::<String>();
+    let marks = (0..400).map(|at| format!("<i x=\"{at}\">\n")).collect::<String>();
     let calls = (0..70).map(|at| format!("N={at}; echo $N\n")).collect::<String>();
     for line in [
         "D=~/work; grep -rn key $D; D=~; ls $D".to_owned(),
