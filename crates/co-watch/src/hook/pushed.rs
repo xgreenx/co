@@ -39,7 +39,7 @@ impl<'p> Pushed<'p> {
         let mut given = BTreeMap::new();
         for event in &task.events {
             match &event.body {
-                Body::Verdict(verdict) if verdict.beside.is_none() && verdict.subject.pull_request() == Some(url) => {
+                Body::Verdict(verdict) if verdict.subject.pull_request() == Some(url) => {
                     let here = head.is_some() && verdict.sha.as_ref() == head;
                     *given.entry(task.member_id(&event.session)).or_insert(false) |= here;
                 }

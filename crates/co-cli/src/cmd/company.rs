@@ -1906,7 +1906,7 @@ impl Written<'_> {
         let mut by = Vec::new();
         for entry in entries.iter().skip(last) {
             let approved = entry
-                .counted()
+                .verdict()
                 .is_some_and(|verdict| verdict.decision == Decision::Approve);
             let name = self.reviewer(task.member_id(&entry.event.session), entry.role(), entry.name());
             if approved && !own(entry) && !by.contains(&name) {
