@@ -320,7 +320,7 @@ fn the_owners_press_waits_for_what_can_pass() {
     assert!(
         matches!(
             silent,
-            Some(Seen::Waits {
+            Some(HeldBack {
                 on: WaitsOn::Github,
                 ..
             })

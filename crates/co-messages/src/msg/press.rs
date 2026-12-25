@@ -166,7 +166,7 @@ impl Busy {
 
 /// An item held by [`Busy::hold`].
 #[derive(Debug)]
-struct Held {
+pub(crate) struct Held {
     item: u32,
     busy: Busy,
 }
@@ -209,7 +209,7 @@ pub struct Begun {
 
 /// A step that was written down.
 #[derive(Clone, Debug)]
-struct Step {
+pub(crate) struct Step {
     /// Which of the act's steps it is, from 0.
     nth: usize,
     /// When.
