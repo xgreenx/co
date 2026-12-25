@@ -16,7 +16,7 @@ What `main` has and no version yet.
 
 **What you may add**
 
-- A column `after` in a plan's tables, with the rows a row comes after, of another task's plan as well: `Mark, T-0002 Runs`. A row in the state `waiting` can start once these are done.
+- A column `after` in a plan's tables, with the rows a row comes after, of another task's plan as well: `Mark, T-0002 Runs`. A pull request's link stands there until it is merged, a day such as `2026-12-31` until it begins. A row in the state `waiting` can start once these have come.
 - A line in your members' cards that a row ends with `co finish <task> <row>`.
 - `public` under `[company]` in `company.toml`: your repositories that strangers read. What is sent there with `gh` is searched first, as for `co`'s own repository, and their clones take the same git settings. After a change, write `build/git-hooks/public.config` anew.
 - Leave `members` out of `shell.toml`: with `on = true` it then serves every standing member and the manager. A list still serves those it names alone, now a manager who is not on the staff too.

@@ -188,9 +188,9 @@ impl Kept<'_> {
     fn waited(&self, now: impl Fn(&str, &Row) -> bool) -> Vec<(String, Row)> {
         let names = |task: &str, row: &Row| {
             let needed = self.before.needed(task, row);
-            needed.iter().any(|one| {
-                one.need.row(task) == Some((self.task, self.row.id()))
-            })
+            needed
+                .iter()
+                .any(|one| one.need.row(task) == Some((self.task, self.row.id())))
         };
         let rows = self
             .before
@@ -428,7 +428,7 @@ impl Company<'_> {
             let task = write.load(task_id.as_str())?;
             let staff = self.staff()?;
             let owner = self.owner_ended(&task, &staff, &row, how)?;
-            let before = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan))?;
+            let before = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), write.now())?;
             let row = Company::one_row(
                 task_id,
                 &Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str()),
@@ -498,7 +498,7 @@ impl Company<'_> {
             };
             let task = self.append(write, task_id.as_str(), finished.into(), None)?;
             self.print_decisions(write, task_id.as_str())?;
-            let after = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan))?;
+            let after = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), write.now())?;
             let kept = Kept {
                 task: task_id.as_str(),
                 row: &row,

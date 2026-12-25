@@ -3,13 +3,15 @@
 use std::fs;
 use std::slice;
 use std::sync::Arc;
+use std::time::Duration;
 
-use co_core::{Finished, Paused, Refusal, Resumed};
-use co_fixtures::tasks::{session, step};
+use co_core::{Finished, Paused, PrLinked, PrSettled, PrState, Refusal, Resumed};
+use co_fixtures::pr;
+use co_fixtures::tasks::{pull, session, step};
 use co_messages::messages::record::Wake;
 use co_store::Row;
 use co_store::task::{Step, Task};
-use co_watch::duty::{Passed, Tell};
+use co_watch::duty::{Duty as _, Passed, Tell};
 use co_watch::resolved::{Offering, Resolved};
 
 use crate::duties::Desk;
@@ -68,7 +70,11 @@ impl Desk {
     }
 
     fn pass(&self, to: &'static [&'static str]) -> Passed {
-        self.at(NOW);
+        self.pass_at(NOW, to)
+    }
+
+    fn pass_at(&self, now: &str, to: &'static [&'static str]) -> Passed {
+        self.at(now);
         self.duties.turn(&mut Resolved {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(&self.room),
@@ -78,7 +84,11 @@ impl Desk {
 
     /// Whom a pass told, whether it asks, and what.
     fn heard(&self) -> Vec<(String, bool, String)> {
-        let Passed::Told(ids) = self.pass(&[PEER]) else {
+        self.heard_at(NOW)
+    }
+
+    fn heard_at(&self, now: &str) -> Vec<(String, bool, String)> {
+        let Passed::Told(ids) = self.pass_at(now, &[PEER]) else {
             panic!("the pass did not run")
         };
         let sent = ids.into_iter().map(|id| self.room.logged(id));
@@ -337,4 +347,47 @@ fn a_row_left_open_in_a_closed_task_is_asked_of_the_lead_once() {
                 its place, take the name out, or give the row up as well.";
     assert_eq!(desk.heard(), [(LEAD.to_owned(), true, text.to_owned())]);
     assert_eq!(desk.heard(), []);
+}
+
+/// Break: tell of a request once it is closed, whether it was merged or not; or pass over one that no task links.
+#[test]
+fn a_row_waits_for_a_request_until_it_is_merged() {
+    let (one, two, three) = (pr!(31), pr!(32), pr!(33));
+    let desk = Desk::waits(&[&format!("| Last | dry-peer | {one} | waiting |")]);
+    let settled = |url: &str, state| {
+        let (linked, author) = (pull(url), String::new());
+        let link = PrLinked { url: linked, author };
+        desk.tasks.append(TASK, &session(DEVELOPER), link.into(), None).unwrap();
+        let settled = PrSettled { url: pull(url), state };
+        desk.tasks
+            .append(TASK, &session(MANAGER), settled.into(), None)
+            .unwrap();
+    };
+    settled(one, PrState::Open);
+    assert_eq!(desk.heard(), []);
+    settled(one, PrState::Merged);
+    let text = format!("T-0001 row `Last` waits for nothing now: go on with it.\n- `{one}` is merged.\nLast");
+    assert_eq!(desk.heard(), [told(PEER, &text)]);
+    settled(two, PrState::Closed);
+    desk.after(&[&format!("| Last | dry-peer | {two}, {three} | waiting |")]);
+    let heard: Vec<String> = desk.heard().into_iter().map(|(_, _, text)| text).collect();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert!(heard[0].starts_with(&format!("T-0001: `{two}` was closed without a merge, and `Last` waits")));
+    assert!(heard[1].starts_with(&format!("T-0001: `{three}` is linked in no task, so nobody hears")));
+}
+
+/// Break: read the day once at the start, or sleep over its first hour.
+#[test]
+fn a_row_waits_for_a_day_until_it_begins() {
+    let desk = Desk::waits(&["| Last | dry-peer | 2026-12-19 | waiting |"]);
+    assert_eq!(desk.heard(), []);
+    let resolved = Resolved {
+        store: Arc::clone(desk.store.reading()),
+        room: Arc::clone(&desk.room),
+        offers: To(&[]),
+    };
+    let late = "2026-12-18T23:59:00Z".parse().unwrap();
+    assert_eq!(resolved.every(late), Duration::from_secs(60));
+    let text = "T-0001 row `Last` waits for nothing now: go on with it.\n- `2026-12-19` has begun.\nLast";
+    assert_eq!(desk.heard_at("2026-12-19T00:00:00Z"), [told(PEER, text)]);
 }

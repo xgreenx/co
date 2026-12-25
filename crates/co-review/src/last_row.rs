@@ -10,6 +10,7 @@ use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Listing, Task, TaskFile, Tasks};
 use co_store::{Row, Wait, Waits};
+use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
@@ -183,8 +184,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The sessions of `roster` that a freed row is not offered to: each with a row to work on now, counted as
     /// [`Company::last_row`] counts them.
     pub fn busy(&self, roster: &Roster) -> Result<BTreeSet<String>, CompanyError> {
-        let snapshot = self.store.as_ref().snapshot()?;
-        let board = Board::of(roster.members(), snapshot.tasks()?, |id| snapshot.planned(id))?;
+        let store = self.store.as_ref();
+        let snapshot = store.snapshot()?;
+        let board = Board::of(
+            roster.members(),
+            snapshot.tasks()?,
+            |id| snapshot.planned(id),
+            store.now(),
+        )?;
         let at_work = |member: &&Member| {
             board
                 .tasks
@@ -216,7 +223,12 @@ impl Company<'_> {
         let limits = self.build.limits()?;
         let store = self.store;
         store.write(|write| {
-            let board = Board::of(roster.members(), write.tasks()?, |id| write.text(id, TaskFile::Plan))?;
+            let board = Board::of(
+                roster.members(),
+                write.tasks()?,
+                |id| write.text(id, TaskFile::Plan),
+                write.now(),
+            )?;
             let here = |planned: &&OpenTask<'_>| planned.task.id == task_id.as_str();
             let owns_here = board.tasks.iter().find(here);
             if ended.is_empty() && owns_here.is_none_or(|planned| planned.share(member, &board).rows.is_empty()) {

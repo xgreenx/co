@@ -154,17 +154,13 @@ pub struct Outside {
 
 impl Outside {
     /// What `rows` name, by the logs of `tasks`, at `now`.
-    pub fn of<'t>(
-        rows: impl IntoIterator<Item = &'t Row>,
-        tasks: impl Iterator<Item = &'t Task> + Clone,
-        now: Timestamp,
-    ) -> Outside {
+    pub fn of<'t>(rows: impl IntoIterator<Item = &'t Row>, tasks: &[&Task], now: Timestamp) -> Outside {
         let named = rows.into_iter().flat_map(|row| &row.needs);
         let named = named.filter_map(|need| match &need.what {
             What::Request(request) => Some(request),
             What::Row { .. } | What::Day(_) => None,
         });
-        let requests = named.map(|request| (request.clone(), Outside::request(request, tasks.clone())));
+        let requests = named.map(|request| (request.clone(), Outside::request(request, tasks)));
         Outside {
             requests: requests.collect(),
             today: now.to_zoned(TimeZone::UTC).date(),
@@ -172,9 +168,9 @@ impl Outside {
     }
 
     /// How `request` stands by the logs of `tasks`: unknown where none links it, since nobody then hears of its merge.
-    fn request<'t>(request: &PullRequestRef, tasks: impl Iterator<Item = &'t Task>) -> Stands {
+    fn request(request: &PullRequestRef, tasks: &[&Task]) -> Stands {
         let mut stands = Stands::Unknown;
-        for task in tasks.filter(|task| task.prs.contains_key(request)) {
+        for task in tasks.iter().filter(|task| task.prs.contains_key(request)) {
             stands = match task.settled.get(request).map(|settled| settled.body.state) {
                 Some(PrState::Merged) => return Stands::Done,
                 Some(PrState::Closed) => Stands::Dropped,
@@ -253,9 +249,7 @@ impl Row {
         for need in &self.needs {
             let stands = match &need.what {
                 What::Row { task: None, id } => Stands::of(id, own),
-                What::Row { task: Some(task), id } => {
-                    others(task).map_or(Stands::Unknown, |rows| Stands::of(id, rows))
-                }
+                What::Row { task: Some(task), id } => others(task).map_or(Stands::Unknown, |rows| Stands::of(id, rows)),
                 What::Request(request) => outside.requests.get(request).copied().unwrap_or(Stands::Unknown),
                 What::Day(day) if *day <= outside.today => Stands::Done,
                 What::Day(_) => Stands::Open,
@@ -331,7 +325,8 @@ impl Waits {
         let closed = over.map(read).collect::<Result<BTreeMap<_, _>, StoreError>>()?;
         let known = tasks.iter().filter(|task| task.open() || closed.contains_key(&task.id));
         let ended = known.map(|task| (task.id.clone(), Waits::ends(task))).collect();
-        let outside = Outside::of(open.values().flatten(), tasks.iter().map(|task| &**task), now);
+        let every: Vec<&Task> = tasks.iter().map(|task| &**task).collect();
+        let outside = Outside::of(open.values().flatten(), &every, now);
         Ok(Waits {
             open,
             closed,
