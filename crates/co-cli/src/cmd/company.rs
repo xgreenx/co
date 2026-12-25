@@ -43,7 +43,7 @@ use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading};
 use co_review::plan::{HandFile, Planned, Rewrite};
-use co_review::pr_row::{OpenRow, RowLine};
+use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
 use co_review::verdict::{Judgment, Word};
 use co_store::called::{self, called};
 use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
@@ -104,7 +104,8 @@ pub enum ForwardArgs {
         #[arg(long)]
         reviews: Option<String>,
     },
-    /// Take an open plan row whose owner cell reads `free (<your role>)`; with no row, list those you can take now.
+    /// Take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
+    /// you can take now.
     Take {
         /// The task.
         #[arg(requires = "row")]
@@ -929,7 +930,7 @@ pub enum PrArgs {
         /// The checkout's branch, empty when detached; goes with --head.
         #[arg(long, requires = "head")]
         branch: Option<String>,
-        /// The row of the task's plan it is for; your only open row there without it.
+        /// The row of the task's plan it is for; your only open row there without it. The link takes it for you.
         #[arg(long)]
         row: Option<String>,
         /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
@@ -1720,7 +1721,12 @@ impl Post<'_, '_> {
         named: Option<OpenRow>,
     ) -> Result<(), Refusal> {
         let row = &co.row_of(task, pr, named)?;
-        self.out.print(format_args!("{}", RowLine { task, pr, row }))
+        self.out.print(format_args!("{}", RowLine { task, pr, row }))?;
+        if let RowOfPr::Taken(taken) = row {
+            let (task, row) = &**taken;
+            self.taken(co, task, row, task.member_id(&co.session.id))?;
+        }
+        Ok(())
     }
 
     /// Prints the route `url`'s link gave `task`, which had none, and tells its team leads, else its managers, but

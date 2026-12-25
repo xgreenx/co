@@ -10,6 +10,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::room::Room;
 use co_messages::word::Company;
 use co_roles::roles::Catalog;
+use co_store::task::Task;
 
 /// The owner's list, the members, the tasks and the roles, each read as it is asked for.
 pub struct Now {
@@ -62,7 +63,16 @@ impl Company for Now {
         })
     }
 
-    fn files(&self) -> BTreeSet<Sum> {
-        self.room.read(|mailroom| mailroom.files().clone())
+    fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        let notes = self.staff.read(|index, _| {
+            if let Some((task, why)) = index.broken().iter().next() {
+                return Err(Refusal::new(format!("the log of {task} does not load: {why}")));
+            }
+            let files = index.tasks().flat_map(Task::notes).flat_map(|note| &note.told.files);
+            Ok(files.map(|file| file.sum.clone()).collect::<BTreeSet<_>>())
+        })??;
+        Ok(self
+            .room
+            .read(|mailroom| mailroom.files().union(&notes).cloned().collect()))
     }
 }

@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use clap::Parser;
 use co_cli::cmd::company::{CompanyArgs, VerdictReads};
 use co_cli::{Command as _, Context};
+use co_core::Home;
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{
@@ -28,10 +29,13 @@ use co_messages::envelope::{
     Envelope, Kind, Message, MessageId, Outgoing, ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute,
     StandsRoute,
 };
+use co_messages::files::Picked;
 use co_messages::messages::record::Wake;
+use co_messages::msg::answer_files::NoteFilesRoute;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
+use co_messages::word::AnswerRoomRoute;
 use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
@@ -85,6 +89,8 @@ struct Queue {
     resolved: Vec<Resolve>,
     /// Whether the caller asked for the owner's decisions new to it.
     decided: bool,
+    /// Whether a member's file has room.
+    roomy: bool,
 }
 
 /// What a route is asked: a message, a resolution of an ask, the id of a message to show, or a task.
@@ -97,6 +103,7 @@ enum Written {
     Shown(MessageId),
     Read(Vec<MessageId>),
     Tasks(Vec<TaskId>),
+    Files(Vec<Picked>),
 }
 
 impl Post {
@@ -243,6 +250,13 @@ impl Case {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
                 }
+                (NoteFilesRoute::NAME, Some(Written::Files(files)), _) => {
+                    match files.iter().any(|file| file.name.to_string() == "hidden.txt") {
+                        true => Answer::refused("the page may not show hidden.txt"),
+                        false => Answer::of(&()),
+                    }
+                }
+                (AnswerRoomRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").roomy),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
                 (ReadRoute::NAME, Some(Written::Read(ids)), _) => {
                     let read = |item: &Item| matches!(item, Item::Unread { id, .. } if ids.contains(id));
@@ -403,6 +417,49 @@ impl Case {
         fs::write(&path, text).expect("a saved file");
         path.display().to_string()
     }
+}
+
+/// Breaks: store a note's file without asking for room, and refused notes fill the disk; or take it from anywhere, and a
+/// credential goes out; or leave the daemon's judge out, and the page gets what it may not show.
+#[test]
+fn a_note_s_file_comes_from_the_member_s_folder_and_needs_room() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    case.plan("| task | owner | state |\n|---|---|---|\n| A. the oven | free (developer) | open |\n");
+    let took = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(took.code, Some(0), "{}", took.err);
+    let own = Home::at(case.home.path()).work().join("dev-9");
+    fs::create_dir_all(&own).expect("its folder");
+    let picture = own.join("oven.png");
+    fs::write(&picture, "\u{89}PNG").expect("a picture");
+    let picture = picture.display().to_string();
+    let elsewhere = case.saved("oven.png", "a picture");
+    let tell = |file: &str| {
+        case.co(
+            "dev-9",
+            &["tell", &case.task, "--body-file", "-", "--file", file],
+            "It bakes.",
+        )
+    };
+    let full = tell(&picture);
+    assert!(full.err.contains("no room for a file"), "{}", full.err);
+    post.1.lock().expect("the queue").roomy = true;
+    let outside = tell(&elsewhere);
+    assert!(outside.err.contains("a file goes out from there"), "{}", outside.err);
+    let notes = || case.folder.store().load(&case.task).expect("the task").notes().count();
+    let hidden = own.join("hidden.txt");
+    fs::write(&hidden, "what the page never shows").expect("a text");
+    let judged = tell(&hidden.display().to_string());
+    assert!(
+        judged.err.contains("the page may not show hidden.txt"),
+        "{}",
+        judged.err
+    );
+    assert_eq!(notes(), 0);
+    let told = tell(&picture);
+    assert_eq!(told.code, Some(0), "{}", told.err);
+    assert_eq!(notes(), 1);
 }
 
 /// Breaks: ask for a row as before, and the command is refused; list by the task alone, and the architect reads the

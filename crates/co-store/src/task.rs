@@ -6,6 +6,7 @@ mod judge;
 mod judged;
 mod missing;
 mod owners;
+mod pins;
 mod read;
 mod status;
 mod turn;
@@ -19,7 +20,8 @@ use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
     At, Blocker, Body, Chatted, Event, Group, Left, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
-    Refusal, Refuses, ReleaseRef, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Verdict, WordId,
+    Refusal, Refuses, ReleaseRef, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Told, Verdict,
+    WordId,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -297,6 +299,8 @@ pub struct Task {
     pub tagged: IndexMap<PullRequestRef, IndexMap<String, Vec<Group>>>,
     /// Where in `events` the verdicts stand, in order.
     pub judged: Vec<usize>,
+    /// Where in `events` the notes to the owner stand, in order.
+    pub told: Vec<usize>,
     /// Each blocker, by its id.
     pub blockers: IndexMap<String, Recorded<Blocker>>,
     /// Each resolution, by the id of the blocker it resolves.
@@ -317,6 +321,19 @@ pub struct Task {
     pub events: Vec<Event>,
     /// Where in `events` the links, messages and verdicts on each PR or other subject stand, in order.
     pub threads: HashMap<Subject, Vec<usize>>,
+}
+
+/// A note to the owner in a task's log.
+#[derive(Clone, Copy, Debug)]
+pub struct Note<'t> {
+    /// Which event of the log it is, from 0.
+    pub line: usize,
+    /// When it was written.
+    pub at: At,
+    /// The session of the member that wrote it.
+    pub by: &'t str,
+    /// What it says.
+    pub told: &'t Told,
 }
 
 impl Task {
@@ -489,6 +506,7 @@ impl Task {
                 }
             }
             Body::Verdict(_) => self.judged.push(self.events.len()),
+            Body::Told(_) => self.told.push(self.events.len()),
             Body::Blocker(blocker) => {
                 self.blockers.insert(blocker.id.clone(), Recorded::of(&event, blocker));
             }
@@ -677,6 +695,23 @@ impl Task {
             return session_id;
         }
         self.aliases.get(session_id).map_or(session_id, String::as_str)
+    }
+
+    /// The notes to the owner, the oldest first.
+    pub fn notes(&self) -> impl Iterator<Item = Note<'_>> {
+        self.told.iter().filter_map(|&line| match self.events.get(line) {
+            Some(Event {
+                at,
+                session,
+                body: Body::Told(told),
+            }) => Some(Note {
+                line,
+                at: *at,
+                by: self.member_id(session),
+                told,
+            }),
+            _ => None,
+        })
     }
 
     /// The assigned session id `session` runs as.

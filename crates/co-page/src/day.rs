@@ -326,6 +326,7 @@ impl Reader {
             | Body::Released(_)
             | Body::KeptBack(_)
             | Body::Chatted(_)
+            | Body::Told(_)
             | Body::Joined(_)
             | Body::Routed(_)
             | Body::LearnedOwed(_)

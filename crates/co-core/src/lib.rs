@@ -11,6 +11,7 @@
 )]
 
 mod at;
+pub mod attached;
 pub mod blank;
 mod chat;
 mod clock;
@@ -64,7 +65,7 @@ pub use event::{
     EventError, Finished, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed, Left, Merged,
     MergesWithoutOwner, Message, Moved, Paused, Pinned, PrHeld, PrLinked, PrOutside, PrRow, PrSettled, PrTagged,
     PrUntagged, Published, Ran, Released, ReposAdded, ReposRemoved, Resolved, Resumed, RouteName, Routed, RunGranted,
-    Scope, Standing, StepTaken, Tags, Taken, Trigger, Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
+    Scope, Standing, StepTaken, Tags, Taken, Told, Trigger, Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
 };
 pub use file_stamp::{FileStamp, LastChange};
 pub use git_dir::GitDir;
@@ -81,7 +82,7 @@ pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Attendance, Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
     LauncherRecord, LauncherRoots, LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart, RunError,
-    SessionRecord, SessionRecords, Sessions, SessionsError, System, Unwound, Waiting, Wakes,
+    SessionRecord, SessionRecords, Sessions, SessionsError, System, Wakes,
 };
 pub use realpath::Realpath;
 pub use refusal::{Refusal, Refuses};
