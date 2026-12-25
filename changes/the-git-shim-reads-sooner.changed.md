@@ -1,0 +1,1 @@
+- **The git shim answers more reads without `co`:** also those behind `-C <folder>` and `--no-replace-objects`. On macOS it and `co git` start the git of the developer tools and not the system's stub, which takes twice as long. `co settings lay` lays it.

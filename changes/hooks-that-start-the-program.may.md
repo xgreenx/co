@@ -1,0 +1,1 @@
+- **A hook in `.claude/settings.json` may start `bin/co-current` at once,** where your `bin/co` is a script before it: `CO_CHECKOUT="$HOME/your-company" "$HOME/your-company/bin/co-current" hook write || true`. `co settings check` takes this line and the one that `co hook settings` prints. Each hook then starts one program fewer.
