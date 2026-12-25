@@ -1,5 +1,7 @@
 //! `co plan row`: one row of a task's plan, changed or added, without the rest of the file.
 
+use std::fmt;
+
 use clap::{ArgGroup, Args, Subcommand};
 use co_core::{Refusal, TaskId};
 use co_review::company::Company;
@@ -9,6 +11,7 @@ use co_review::split::SplitAnswer;
 use co_review::steps::Stepped;
 use co_store::NewCell;
 use co_store::order::Subtask;
+use co_store::steps::{GivenSteps, Steps};
 
 use crate::cmd::msg::BodyFile;
 
@@ -28,31 +31,56 @@ pub struct PlanStepsArgs {
     /// the row, such as T-0001/Menu
     pub row: Subtask,
     /// its steps, a line each, in the order they are done: 3 to 7, or 1 for a row of 0 or 1 point; the last says how
-    /// one sees that it works; a step whose text stays keeps its mark; - reads standard input
+    /// one sees that it works; `co` marks by itself a step that begins with `request:`, `merged:` or `live:`, and your
+    /// own before it; a step whose text stays keeps its mark; for a row that had another name or task,
+    /// `from T-0001/Page` alone, which takes over the steps and marks it had there; - reads standard input
     #[arg(long, value_name = "path")]
     pub body_file: Option<BodyFile>,
     /// the step that is done, by its number in the list
     #[arg(long, value_name = "number", conflicts_with = "body_file")]
     pub done: Option<usize>,
+    /// the step that is not done after all, by its number in the list
+    #[arg(long, value_name = "number", conflicts_with_all = ["body_file", "done"])]
+    pub open: Option<usize>,
+}
+
+/// A row's steps, each on a line with its number and whether it is done.
+pub struct StepsTold<'a> {
+    /// The row.
+    pub row: &'a Subtask,
+    /// Its steps.
+    pub steps: &'a Steps,
+}
+
+impl fmt::Display for StepsTold<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "{}: {} steps done", self.row, self.steps)?;
+        for (number, step) in (1..).zip(self.steps.iter()) {
+            let mark = if step.mark.is_some() { "done" } else { "open" };
+            writeln!(f, "{number}. {mark}: {}", step.text)?;
+        }
+        Ok(())
+    }
 }
 
 impl PlanStepsArgs {
     /// Writes what is given through `co`, and says how the row's steps then stand.
     pub fn told(self, co: &mut Company<'_>) -> Result<String, Refusal> {
         let row = self.row;
-        let stepped = match (self.body_file, self.done) {
-            (Some(body), _) => co.write_steps(&row, body.read()?.parse().map_err(Refusal::of)?)?,
-            (None, Some(number)) => co.step_done(&row, number)?,
-            (None, None) => Stepped {
+        let stepped = match (self.body_file, self.done, self.open) {
+            (Some(body), ..) => co.write_steps(&row, &body.parsed()?)?,
+            (None, Some(number), _) => co.mark_step(&row, number, true)?,
+            (None, None, Some(number)) => co.mark_step(&row, number, false)?,
+            (None, None, None) => Stepped {
                 steps: co.steps_of(&row)?,
                 lost: Vec::new(),
             },
         };
-        let mut told = format!("{row}: {} steps done\n", stepped.steps);
-        for (number, step) in (1..).zip(stepped.steps.iter()) {
-            let mark = if step.mark.is_some() { "done" } else { "open" };
-            told.push_str(&format!("{number}. {mark}: {}\n", step.text));
+        let mut told = StepsTold {
+            row: &row,
+            steps: &stepped.steps,
         }
+        .to_string();
         for step in stepped.lost {
             told.push_str(&format!("no longer a step, and its mark went with it: {}\n", step.text));
         }
@@ -79,6 +107,9 @@ pub struct PlanRowArgs {
     /// where the row is new or split anew: why no other split delivers sooner in solid quality, as `co plan` takes it
     #[arg(long, value_name = "path")]
     pub split_file: Option<BodyFile>,
+    /// of a new row, the steps in which it is built, as `co plan steps` takes them
+    #[arg(long, value_name = "path", requires = "below")]
+    pub steps_file: Option<BodyFile>,
 }
 
 impl PlanRowArgs {
@@ -86,12 +117,18 @@ impl PlanRowArgs {
     pub fn write(self, co: &mut Company<'_>) -> Result<(TaskId, Planned), Refusal> {
         let split = self.split_file.as_ref().map(BodyFile::read).transpose()?;
         let split = split.as_deref().map_or(SplitAnswer::Missing, SplitAnswer::Given);
+        let steps = self
+            .steps_file
+            .as_ref()
+            .map(BodyFile::parsed::<GivenSteps>)
+            .transpose()?;
         let Subtask { task, row } = self.row;
         let write = RowWrite {
             row: &row,
             below: self.below.as_deref(),
             cells: &self.cells,
             more: self.add.as_deref(),
+            steps: steps.as_ref(),
         };
         let planned = co.plan_row(&task, write, split)?;
         Ok((task, planned))

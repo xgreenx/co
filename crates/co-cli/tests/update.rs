@@ -24,7 +24,8 @@ use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::daemon::managers::Managers;
 use co_cli::cmd::settings::Setting;
 use co_cli::cmd::update::faults::Faults;
-use co_cli::cmd::update::live::{Live, Requests};
+use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
+use co_cli::cmd::update::trial::Tries;
 use co_cli::cmd::update::version::{VersionArgs, Way};
 use co_cli::cmd::update::{
     CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Only, Page, Source, Step, Tell, Told, Tree,
@@ -32,11 +33,12 @@ use co_cli::cmd::update::{
 };
 use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
+use co_command::shim::Shim;
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{
-    Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, Repo as RepoName, Sha, ShortSha as _,
-    SystemClock, WATCHER, Whole as _,
+    Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, Sha, ShortSha as _, SystemClock, WATCHER,
+    Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, Repo, opened};
 use co_fixtures::staff::hired;
@@ -49,6 +51,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
 use co_messages::send::{Secrets, Sending};
+use co_store::order::Subtask;
 use co_store::origin::NAMED;
 use co_store::store::Store;
 use co_web::Served;
@@ -2232,6 +2235,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "harness.toml",
             "lanes.toml",
             "memory.toml",
+            "names.toml",
             "notes.toml",
             "outside.toml",
             "projects.toml",
@@ -3266,14 +3270,44 @@ struct Origin {
     requests: Mutex<Vec<(String, String)>>,
     /// Whether the requests have their approvals.
     approved: bool,
+    /// The row that they are for.
+    row: Option<Subtask>,
+}
+
+/// What a double keeps of `offer`: refused where the call would open it to its reviewers, by the rule of `co gh-app`.
+fn drafted(offer: &Offer<'_>) -> Result<(String, String), Refusal> {
+    assert_eq!(offer.repo.as_str(), &*REPOSITORY);
+    let shim = Shim {
+        real: "/nowhere/gh",
+        env: &Env::default(),
+        cwd: "/",
+        public: None,
+        acts: &Acts::read(Path::new("/nowhere"), true),
+    };
+    let (opening, _) = shim
+        .opening(&offer.call(), None, &mut io::empty())
+        .map_err(|e| Refusal::new(e.to_string()))?;
+    match opening {
+        Some(_) => Err(Refusal::new("nothing is opened: a pull request starts as a draft")),
+        None => Ok((offer.branch.to_owned(), offer.body.to_owned())),
+    }
+}
+
+/// What a double's `co pr link` prints.
+fn asked(offered: &Offered<'_>, row: &Subtask) -> String {
+    let Offered { pr, branch, head } = offered;
+    format!("{pr} at {head} of {branch} is for {row}. left: Where does the old name still stand?\n")
 }
 
 impl Requests for Origin {
-    fn open(&self, repo: &RepoName, branch: &str, _: &str, body: &str) -> Result<PullRequestRef, Refusal> {
-        assert_eq!(repo.as_str(), &*REPOSITORY);
+    fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal> {
         let mut requests = self.requests.lock().whole();
-        requests.push((branch.to_owned(), body.to_owned()));
+        requests.push(drafted(offer)?);
         Ok(Origin::link(requests.len()))
+    }
+
+    fn link(&self, offered: &Offered<'_>, row: &Subtask) -> Result<String, Refusal> {
+        Ok(asked(offered, row))
     }
 
     fn merge(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), Refusal> {
@@ -3311,6 +3345,7 @@ impl Origin {
             passed: vec![0, 1],
             requests: Mutex::default(),
             approved: false,
+            row: None,
         }
     }
 
@@ -3341,6 +3376,7 @@ impl Origin {
             github: &github,
             requests: self,
             page: &self.paged.checkout,
+            row: self.row.clone(),
         };
         let mut out = Vec::new();
         live.run(&mut out)?;
@@ -3509,14 +3545,23 @@ struct Versions {
     squashes: bool,
     /// Whether GitHub has 0.3.0's commit no longer, so that it does not install.
     gone: bool,
+    /// The programs that were tried.
+    tried: Mutex<Vec<PathBuf>>,
+    /// Whether a trial fails.
+    faulty: bool,
+    /// The row that the requests are for.
+    row: Option<Subtask>,
 }
 
 impl Requests for Versions {
-    fn open(&self, repo: &RepoName, branch: &str, _: &str, body: &str) -> Result<PullRequestRef, Refusal> {
-        assert_eq!(repo.as_str(), &*REPOSITORY);
+    fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal> {
         let mut requests = self.requests.lock().whole();
-        requests.push((branch.to_owned(), body.to_owned()));
+        requests.push(drafted(offer)?);
         Ok(Origin::link(requests.len()))
+    }
+
+    fn link(&self, offered: &Offered<'_>, row: &Subtask) -> Result<String, Refusal> {
+        Ok(asked(offered, row))
     }
 
     fn merge(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), Refusal> {
@@ -3584,6 +3629,9 @@ impl Versions {
             approved: false,
             squashes: false,
             gone: false,
+            tried: Mutex::default(),
+            faulty: false,
+            row: None,
         }
     }
 
@@ -3654,12 +3702,14 @@ impl Versions {
                 min_free: 0,
             },
             requests: self,
+            trial: self,
             work,
         };
         let mut out = Vec::new();
         let args = VersionArgs {
             to: to.parse().expect("a version or back"),
             seen: seen.map(str::to_owned),
+            row: self.row.clone(),
         };
         way.go(&args, &mut out)?;
         Ok(String::from_utf8(out).expect("its output"))
@@ -3684,6 +3734,17 @@ impl Versions {
     fn branches(&self) -> String {
         self.origin
             .run(&["for-each-ref", "--format=%(refname:short)", "refs/heads/co-*"])
+    }
+}
+
+impl Tries for Versions {
+    /// Notes the program, and passes unless the trial is to fail.
+    fn run(&self, program: &Path) -> Result<(), Refusal> {
+        self.tried.lock().whole().push(program.to_owned());
+        match self.faulty {
+            true => Err(Refusal::new("gate: a take is not refused")),
+            false => Ok(()),
+        }
     }
 }
 
@@ -3715,7 +3776,9 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     assert_eq!(changed, "build/co/Cargo.toml");
     let body = versions.requests.lock().whole()[0].1.clone();
     assert!(
-        body.contains(&versions.commits[1]) && body.contains(&versions.commits[0]),
+        body.contains(&versions.commits[1])
+            && body.contains(&versions.commits[0])
+            && body.contains("served a manager and two members"),
         "{body}"
     );
 
@@ -3742,6 +3805,68 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
         let own = versions.checkout._folder.path().join("co-update/versions").join(commit);
         assert!(own.join("tried.json").exists() && !own.join("checkout").exists());
     }
+    // The version before is not tried again: it has served.
+    assert_eq!(versions.tried.lock().whole().len(), 1);
+}
+
+/// A version's request says how to link it, or is linked to the row that the call names; either way it says what its author
+/// answers first. A later call that names the row says it again before it merges. Breaks: open it without `--draft`; link
+/// it at the first call alone; at a later one alone.
+#[test]
+fn a_version_s_request_is_a_draft_whose_questions_are_printed() {
+    let mut versions = Versions::open("");
+    let opened = versions.go("0.3.0").expect("a request");
+    let (link, head) = (Origin::link(1), versions.origin.run(&["rev-parse", "co-0.3.0"]));
+    let how = format!(
+        "`co pr link <task> {link} --row <row> --head {head} --branch co-0.3.0` prints the questions on it\nit is a \
+         draft: once each question is answered, `gh pr ready {link}` opens it"
+    );
+    assert!(opened.contains(&how), "{opened}");
+
+    versions.row = Some("T-0001/Menu".parse().expect("a row"));
+    versions.approved = true;
+    let live = versions.go("0.3.0").expect("live");
+    let asked = format!("{link} at {head} of co-0.3.0 is for T-0001/Menu. left: ");
+    assert!(
+        live.starts_with(&asked) && live.contains(&format!("merged {link}\n")),
+        "{live}"
+    );
+
+    let back = versions.go("back").expect("a request");
+    let link = Origin::link(2);
+    assert!(
+        back.contains(&format!("{link} at ")) && back.contains(" is for T-0001/Menu. left: "),
+        "{back}"
+    );
+    assert!(back.contains(&format!("`gh pr ready {link}`")), "{back}");
+}
+
+/// The page's request too. Break: link none of the page's.
+#[test]
+fn a_page_s_request_is_a_draft_whose_questions_are_printed() {
+    let mut origin = Origin::open();
+    origin.row = Some("T-0001/Menu".parse().expect("a row"));
+    let opened = origin.live().expect("a request");
+    let branch = format!("page-{}", origin.pages[1].short_sha());
+    let head = origin.folder.run(&["rev-parse", &branch]);
+    let asked = format!("{} at {head} of {branch} is for T-0001/Menu. left: ", Origin::link(1));
+    assert!(
+        opened.contains(&asked) && opened.contains("it is a draft: "),
+        "{opened}"
+    );
+}
+
+/// A program is tried before the company's own commands run, and one that fails there gets no request. Breaks: run the
+/// company's commands first; go on after a failed trial.
+#[test]
+fn a_program_that_fails_on_a_store_of_its_own_gets_no_request() {
+    let mut versions = Versions::open("trial = [[\"/bin/sh\", \"-c\", \"echo the company >&2; exit 1\"]]\n");
+    versions.faulty = true;
+
+    let stopped = versions.go("0.3.0").expect_err("the trial").to_string();
+
+    assert_eq!(stopped, "stopped at the step `trial`: gate: a take is not refused");
+    assert!(versions.requests.lock().whole().is_empty());
 }
 
 /// Break: go on after a trial's command that failed.
@@ -3972,7 +4097,8 @@ fn a_new_fault_in_the_log_stops_each_look_until_it_is_seen() {
         fs::write(&log, "").expect("the log");
         versions.approved = true;
         versions.go("0.3.0").expect("a request");
-        versions.go("0.3.0").expect("no fault yet");
+        let live = versions.go("0.3.0").expect("no fault yet");
+        assert!(!live.contains("ms") && live.contains("its log is read in "), "{live}");
         let link = fs::symlink_metadata(versions.checkout.bin.join("co-current")).expect("the link");
         let installed = Timestamp::try_from(link.modified().expect("its time")).expect("a time");
         let earlier = earlier.map(|ago: &str| installed - ago.parse::<SignedDuration>().expect("a time"));

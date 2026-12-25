@@ -25,6 +25,7 @@ use co_core::{Acts, ActsError, Command, CommandRunner, Done, Env, Repo, RunError
 use thiserror::Error;
 
 use crate::ghapp::AppError;
+use crate::names::NamesError;
 use co_shlex::LexError;
 
 pub use env::{NESTED, ShimEnv};
@@ -85,12 +86,15 @@ pub enum ShimError {
          the way. This refusal is no permission to merge"
     )]
     OnlyCo(Repo),
-    /// The search of a text written where strangers read it found something, or did not run.
+    /// The search of a text written where strangers read it found something.
     #[error("strangers read this repository, so its texts are searched first, and this one is not sent: {said}")]
     Public {
-        /// What the search printed.
+        /// What it found, and what to do.
         said: String,
     },
+    /// The search of such a text did not run.
+    #[error("strangers read this repository, so its texts are searched first: {0}")]
+    Search(#[from] NamesError),
     /// A file that the call sends, and that no search of it can read.
     #[error("what this call sends is searched first, and {0:?} cannot be: name a regular file, or `-`")]
     Unsearched(String),

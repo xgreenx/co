@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicUsize;
 
 use co_core::company::OWNER;
 use co_core::{At, Decision, PrLinked, PrState, Verdict};
-use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together, ci_at};
+use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together, app, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
 use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState};
@@ -58,7 +58,7 @@ impl Answers {
         let activity = Activity {
             pushed: Some(PUSHED.parse()?),
             notes: self.notes,
-            opener: Login::app(),
+            opener: app(),
         };
         Ok(FakeGitHub {
             ci: BTreeMap::from([(url.to_owned(), self.ci)]),

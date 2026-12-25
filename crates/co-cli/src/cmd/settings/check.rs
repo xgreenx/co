@@ -57,9 +57,8 @@ pub struct Found {
 }
 
 impl Found {
-    /// What is wrong in the checkout `root`, and in the skills and the lock in `home`; the page it names is fetched with
-    /// `env`.
-    pub fn at(root: &Path, env: &Env, home: &Home) -> Result<Found, Refusal> {
+    /// What is wrong in the checkout `root` and in the skills and the lock of `home`; the page it names is fetched with `env`.
+    pub fn at(root: &Path, home: &Home, env: &Env) -> Result<Found, Refusal> {
         let root = root
             .canonicalize()
             .map_err(|e| Refusal::new(format!("{}: {e}", root.display())))?;
@@ -78,7 +77,7 @@ impl Found {
         found.page(&root, env);
         found.lock(&build, home);
         found.commands(&root, expected.as_ref(), &home.claude_skills());
-        match Checkout::of(&root) {
+        match Checkout::of(&root, home, env) {
             Ok(checkout) => {
                 found.briefs(&checkout);
                 let unmet = expected.map(|expected| expected.unmet(&checkout)).unwrap_or_default();

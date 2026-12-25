@@ -7,6 +7,7 @@ mod ghapp;
 mod git;
 mod laid;
 mod lock;
+mod names;
 mod public;
 mod push;
 mod shim;
