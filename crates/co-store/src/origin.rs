@@ -94,8 +94,9 @@ impl Origin {
     }
 
     /// The address, where each place git pushes it to by `settings`, what `git config -z --get-regexp` lists for
-    /// [`REWRITES`] in every scope, names the same repository over an encrypted way. A remote named as the address goes to its `pushurl`s,
-    /// else its `url`s; each takes the longest `url.<base>.pushInsteadOf` that begins it, a `pushurl` or a `url` with
+    /// [`REWRITES`] in every scope, names the same repository over an encrypted way. A remote named as the address goes
+    /// to its `pushurl`s, else its `url`s; each takes the longest `url.<base>.pushInsteadOf` that begins it, every one
+    /// of that length judged, a `pushurl` or a `url` with
     /// none the longest `url.<base>.insteadOf`, as git takes them.
     pub fn unrewritten(&self, settings: &str) -> Result<&str, OriginError> {
         let settings: Vec<(&str, &str)> = settings
@@ -122,31 +123,44 @@ impl Origin {
             },
         };
         for (target, by) in targets {
-            let rewrite = |kind: &str| {
-                settings
+            // Of rewrites equally long, which git takes depends on its version: each of them has to lead home.
+            let rewrites = |kind: &str| -> Vec<(&str, &str, &str)> {
+                let matching: Vec<_> = settings
                     .iter()
                     .filter_map(|&(key, value)| {
                         let (base, var) = key.strip_prefix("url.")?.rsplit_once('.')?;
                         (var.eq_ignore_ascii_case(kind) && target.starts_with(value)).then_some((key, base, value))
                     })
-                    .max_by_key(|(_, _, value)| value.len())
+                    .collect();
+                let longest = matching.iter().map(|(_, _, value)| value.len()).max();
+                matching
+                    .into_iter()
+                    .filter(|(_, _, value)| Some(value.len()) == longest)
+                    .collect()
             };
-            let taken = pushed
-                .then(|| rewrite("pushinsteadof"))
-                .flatten()
-                .or_else(|| rewrite("insteadof"));
-            let (to, key) = match taken {
-                Some((key, base, value)) => (format!("{base}{}", &target[value.len()..]), Some(key)),
-                None => (target.to_owned(), by),
+            let pushing = if pushed { rewrites("pushinsteadof") } else { Vec::new() };
+            let taken = if pushing.is_empty() {
+                rewrites("insteadof")
+            } else {
+                pushing
             };
-            let plain = PLAIN.iter().any(|scheme| to.starts_with(scheme));
-            let elsewhere = Origin::repository(&to) != Origin::repository(&self.way);
-            if let Some(key) = key.filter(|_| plain || elsewhere) {
-                return Err(OriginError::Rewritten {
-                    key: key.to_owned(),
-                    to,
-                    address: self.way.clone(),
-                });
+            let ways: Vec<(String, Option<&str>)> = match taken.is_empty() {
+                true => vec![(target.to_owned(), by)],
+                false => taken
+                    .into_iter()
+                    .map(|(key, base, value)| (format!("{base}{}", &target[value.len()..]), Some(key)))
+                    .collect(),
+            };
+            for (to, key) in ways {
+                let plain = PLAIN.iter().any(|scheme| to.starts_with(scheme));
+                let elsewhere = Origin::repository(&to) != Origin::repository(&self.way);
+                if let Some(key) = key.filter(|_| plain || elsewhere) {
+                    return Err(OriginError::Rewritten {
+                        key: key.to_owned(),
+                        to,
+                        address: self.way.clone(),
+                    });
+                }
             }
         }
         Ok(&self.way)
