@@ -46,6 +46,7 @@ use co_messages::send::{Secrets, Sending, Settlements};
 use co_store::called::called;
 use co_store::roster::Directory;
 use co_store::store::CURRENT;
+use co_store::{Need, Needed, Stands};
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -1432,6 +1433,82 @@ fn a_park_returns_the_ask_at_its_moment_its_awaited_answer_or_its_pr_s_settle() 
         desk.open(ME),
         [lead_s(timed, asked), lead_s(waits, asked), lead_s(settles, asked)]
     );
+}
+
+/// Breaks: write no notice with the park, and the asker waits without a word; read a row's name without its task, and an
+/// ask waits for a row of no plan.
+#[test]
+fn a_park_until_a_plans_need_tells_the_asker_why_and_comes_back_with_how_it_stands() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let items = ["the row", "the answer", "the release"].map(|text| desk.send(LEAD, "me", text));
+    let needs = ["T-0002 Menu", "Q-0007 yes", "release:acme/web@v1.2"];
+    let heard = desk.room.read(|mailroom| mailroom.traffic().reached(LEAD)).len();
+    for (item, need) in items.into_iter().zip(needs) {
+        let until: Until = need.parse().expect("a need");
+        assert_eq!(until.to_string(), need);
+        let park = Resolve::Park {
+            item,
+            until: until.clone(),
+            reason: "It decides which base.".to_owned(),
+        };
+        assert_eq!(desk.resolve(ME, park), Ok(Resolved::Parked(until)));
+    }
+    assert_eq!(desk.open(ME), []);
+    let texts = |member: &str| -> Vec<String> {
+        let reached = desk.room.read(|mailroom| mailroom.traffic().reached(member));
+        reached.into_iter().map(|id| desk.room.logged(id).text).collect()
+    };
+    assert_eq!(
+        texts(LEAD)[heard],
+        format!(
+            "me answers {} later: It decides which base.\nIt waits for T-0002 Menu and comes back to their queue then, so \
+             you need not ask again.",
+            items[0]
+        )
+    );
+
+    let stands = [Stands::Done, Stands::Dropped, Stands::Open];
+    let needed: Vec<Needed> = needs
+        .into_iter()
+        .zip(stands)
+        .map(|(need, stands)| Needed {
+            need: Need::of(need),
+            stands,
+        })
+        .collect();
+    desk.room.meet(&needed, desk.at()).expect("the needs");
+    assert_eq!(
+        desk.open(ME),
+        [lead_s(items[0], desk.at()), lead_s(items[1], desk.at())]
+    );
+    let back = texts(ME);
+    let back: Vec<&String> = back.iter().filter(|text| text.contains("Back in your queue")).collect();
+    assert_eq!(
+        back,
+        [
+            &format!(
+                "`Q-0007 yes` (answered otherwise) never comes. Back in your queue, parked until then: {}.",
+                items[1]
+            ),
+            &format!(
+                "`T-0002 Menu` is done. Back in your queue, parked until then: {}.",
+                items[0]
+            ),
+        ]
+    );
+    for text in [
+        "Menu",
+        "T-0002 ",
+        "soon",
+        "https://github.com/acme/web/releases/tag/untagged-1a",
+    ] {
+        let refused = text.parse::<Until>().expect_err("no need").to_string();
+        assert!(
+            refused.starts_with(&format!("{text:?} names nothing a park waits for: ")),
+            "{refused}"
+        );
+    }
 }
 
 /// Break: drop the checks before the park's line, and an ask parks for no reason, until a past moment or an answer

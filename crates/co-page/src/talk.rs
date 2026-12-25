@@ -555,6 +555,7 @@ impl Judge<'_> {
             Until::Answer(_) => self.reader.line("an answer", &[]),
             Until::Settled(pr) => self.reader.line(&pr.to_string(), &[]),
             Until::Time(at) => self.reader.line(&at.to_string(), &[]),
+            Until::Need(need) => self.reader.line(&need.text, &[]),
         }
     }
 

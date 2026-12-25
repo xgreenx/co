@@ -19,6 +19,7 @@ use co_core::{
     At, ChatTaskId, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, Whole as _, WordId,
 };
 use co_github::Act;
+use co_store::Need;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
 use jiff::civil::Date;
@@ -35,7 +36,7 @@ use super::questions::{Open, Questions};
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, MergeLine, Merged,
-    MessageId, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Settling, Switch, Until, Wake,
+    MessageId, Met, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Settling, Switch, Until, Wake,
 };
 use super::self_merges::{SelfMerges, StartedMerge};
 use super::shown::DecisionsShown;
@@ -540,7 +541,7 @@ impl Mailroom {
     pub fn waited(&self) -> Vec<PullRequestRef> {
         let parked = self.index.waiting.keys().filter_map(|until| match until {
             Until::Settled(pr) => Some(pr),
-            Until::Answer(_) | Until::Time(_) => None,
+            Until::Answer(_) | Until::Time(_) | Until::Need(_) => None,
         });
         let merging = self
             .index
@@ -616,6 +617,14 @@ impl Mailroom {
     pub(crate) fn ends_merge_line(&self, id: MessageId) -> bool {
         let mut lines = self.index.merging.values().flatten();
         lines.any(|line| self.awaited(line.id) == id)
+    }
+
+    /// Each need an ask is parked until, once each: one that a plan's row can name too.
+    pub fn needs(&self) -> impl Iterator<Item = &Need> {
+        self.index.waiting.keys().filter_map(|until| match until {
+            Until::Need(need) => Some(need),
+            Until::Answer(_) | Until::Settled(_) | Until::Time(_) => None,
+        })
     }
 
     /// The review `ask` can ask for: of the only pull request its text links. None for an open merge line, which that
@@ -1379,22 +1388,22 @@ impl Index {
                 }
             }
             Record::Read(Read { id, reader, at }) => self.inbox(reader).read(*id, *at),
-            Record::Parked(Parked { id, by, until, .. }) => {
+            Record::Parked(Parked { id, by, until, .. }) | Record::ParkedNeed(Parked { id, by, until, .. }) => {
                 let until = match until {
                     Until::Answer(answered) => Until::Answer(self.latest(*answered)),
-                    Until::Settled(_) | Until::Time(_) => until.clone(),
+                    Until::Settled(_) | Until::Time(_) | Until::Need(_) => until.clone(),
                 };
                 self.inbox(by).park(*id, &until);
                 match &until {
                     Until::Answer(answered) if self.answered.contains(answered) => self.inbox(by).returned(&until),
-                    Until::Answer(_) | Until::Settled(_) => {
+                    Until::Answer(_) | Until::Settled(_) | Until::Need(_) => {
                         self.waiting.entry(until).or_default().push(by.clone());
                     }
                     Until::Time(_) => {}
                 }
             }
             Record::Settled(settled) if settled.closed => self.unmerged(&settled.pr),
-            Record::Settled(_) => {}
+            Record::Settled(_) | Record::Met(_) => {}
             Record::MergeLine(line) => self.merging.entry(line.pr.clone()).or_default().push(line.clone()),
             Record::Merged(merged) => {
                 let pr = &merged.pr;
@@ -1597,6 +1606,13 @@ impl Index {
                     closed: *closed,
                 };
                 iter::once(settled).chain(ended).map(|came| (came, *at)).collect()
+            }
+            Record::Met(Met { until, at, stands }) => {
+                let met = Came::Met {
+                    until: until.to_string(),
+                    stands: *stands,
+                };
+                vec![(met, *at)]
             }
             Record::Merged(merged) => lines(&merged.pr).map(|came| (came, merged.at)).collect(),
             Record::QuestionEnded(ended) => {

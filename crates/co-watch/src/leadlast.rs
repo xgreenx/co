@@ -298,10 +298,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(TaskNews {
-            room: Arc::clone(&self.sends.room),
-            seen: None,
-        })))
+        Ok(Some(Box::new(TaskNews::of(&self.sends.room))))
     }
 
     fn pass(&mut self, told: &mut LeadLastTold, now: Timestamp) -> Result<Vec<Tell>, LeadLastError> {
@@ -368,10 +365,20 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
 }
 
 /// What wakes the duty: a change of the tasks or the staff's folder.
-struct TaskNews {
+pub(crate) struct TaskNews {
     room: Arc<Room>,
     /// How many changes the last look followed.
     seen: Option<u64>,
+}
+
+impl TaskNews {
+    /// The changes `room` counts, from the first look on.
+    pub(crate) fn of(room: &Arc<Room>) -> TaskNews {
+        TaskNews {
+            room: Arc::clone(room),
+            seen: None,
+        }
+    }
 }
 
 impl News for TaskNews {

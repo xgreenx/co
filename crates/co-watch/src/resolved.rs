@@ -1,6 +1,7 @@
 //! The one place that offers a plan row: each free row that nobody could take at the last pass and somebody can now.
 //! The owners of a row that waits no more hear what came, and a task's lead hears which of its rows ended and which
-//! wait for something that never comes, or are held for something that ended.
+//! wait for something that never comes, or are held for something that ended. An ask parked until such a thing comes
+//! back to its member's queue.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -9,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use co_core::{Body, FileStamp, Finished, MANAGER, PrState, Refusal, TaskId};
+use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_store::raised::{Answer, TaskQuestions, TellsQuestions as _};
@@ -175,6 +177,9 @@ pub enum ResolvedError {
     /// The roster did not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
+    /// The return of a parked ask did not log.
+    #[error(transparent)]
+    Log(#[from] MailroomError),
     /// Nobody could tell how the questions of the open tasks stand.
     #[error("the questions of the open tasks did not read: {0}")]
     Questions(Refusal),
@@ -190,6 +195,8 @@ struct Look {
     waits: Waits,
     /// The open tasks' questions, with their answers.
     questions: TaskQuestions,
+    /// What asks are parked until, and how it stands.
+    parked: Vec<Needed>,
 }
 
 impl Look {
@@ -201,8 +208,10 @@ impl Look {
             .filter_map(|task| task.id.parse().ok())
             .collect();
         let questions = room.of(&open).map_err(ResolvedError::Questions)?;
-        let waits = Waits::of(&tasks, |id| store.text(id, TaskFile::Plan), now, &questions)?;
+        let needs: Vec<Need> = room.read(|mailroom| mailroom.needs().cloned().collect());
+        let waits = Waits::with(&tasks, |id| store.text(id, TaskFile::Plan), now, &questions, &needs)?;
         Ok(Look {
+            parked: needs.into_iter().map(|need| waits.alone(need)).collect(),
             roster: Roster::of(store)?,
             tasks,
             waits,
@@ -280,7 +289,7 @@ impl Look {
         let mut found = BTreeSet::new();
         for task in self.open().filter(|task| task.paused.is_none()) {
             for row in self.rows(task) {
-                let named = self.waits.held_for(&task.id, row);
+                let named = self.waits.held_for(row);
                 let over = |one: &Needed| !matches!(one.stands, Stands::Open | Stands::Unknown);
                 if named.is_empty() || !named.iter().all(over) {
                     continue;
@@ -350,15 +359,11 @@ impl Look {
 
     /// How `need` of a row of `task` ended, with what it left, as a line of a list.
     fn ended_so(&self, task: &Task, need: &Need) -> String {
-        let how = match need.what {
-            What::Row { .. } => "is done",
-            What::Request(_) => "is merged",
-            What::Release(_) | What::Draft(_) => "is published",
-            What::Day(_) => "has begun",
-            What::Question { id, .. } if matches!(self.questions.answer(&id), Some(Answer::TakenBack)) => {
+        let how = match &need.what {
+            What::Question { id, .. } if matches!(self.questions.answer(id), Some(Answer::TakenBack)) => {
                 "was taken back"
             }
-            What::Question { .. } => "is answered",
+            what => what.come(),
         };
         let left = match &need.what {
             What::Question { id, .. } => self.questions.answer(id).and_then(Answer::words).map(str::to_owned),
@@ -621,6 +626,7 @@ impl<O: Offering> Duty for Resolved<O> {
 
     fn pass(&mut self, told: &mut ResolvedTold, now: Timestamp) -> Result<Vec<Tell>, ResolvedError> {
         let look = Look::of(&self.store, &self.room, now)?;
+        self.room.meet(&look.parked, now.into())?;
         let (marks, never, lapsed) = (look.marks(), look.never(), look.lapsed());
         let (mut tells, owed) = match told.before(&marks) {
             None => (look.first(), Unheard::default()),
@@ -659,17 +665,19 @@ struct Seen {
     outside: [usize; 4],
 }
 
-/// How many changes were counted: of the store, of the sessions while these count, and the ends of questions.
-#[derive(Clone, Copy, PartialEq)]
+/// How many changes were counted: of the store, of the sessions while these count, and the ends of questions; and what
+/// asks are parked until.
+#[derive(Clone, PartialEq)]
 struct Followed {
+    parked: BTreeSet<String>,
     store: u64,
     sessions: Option<u64>,
     questions: usize,
 }
 
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
-/// request linked, settled or opened again, a release published, or a question ended. While a free row waits for a
-/// member at rest, a change of the sessions too, once in `rest`.
+/// request linked, settled or opened again, a release published, a question ended, or an ask parked until another thing
+/// than before. While a free row waits for a member at rest, a change of the sessions too, once in `rest`.
 struct PlanNews {
     store: Arc<ReadStore>,
     room: Arc<Room>,
@@ -709,13 +717,14 @@ impl PlanNews {
 impl News for PlanNews {
     fn wait(&mut self) -> io::Result<()> {
         loop {
-            let (seen, now) = (self.moves, Instant::now());
+            let (seen, now) = (self.moves.clone(), Instant::now());
             let resting = self.due.filter(|due| *due > now);
             let moves = self.room.wait(resting.unwrap_or(now + IDLE), |mailroom| {
                 // A pass on another thread may begin to owe an offer while this waits.
                 let owes = self.owes.load(Ordering::SeqCst);
-                let followed = seen.and_then(|seen| seen.sessions);
+                let followed = seen.as_ref().and_then(|seen| seen.sessions);
                 let moves = Followed {
+                    parked: mailroom.needs().map(|need| need.text.clone()).collect(),
                     store: self.room.moves(Part::Store),
                     // A change that comes while they rest stays unseen, so it is news once they are due.
                     sessions: match resting {
@@ -724,19 +733,20 @@ impl News for PlanNews {
                     },
                     questions: mailroom.questions().ends(),
                 };
-                (seen != Some(moves)).then_some(moves)
+                (seen.as_ref() != Some(&moves)).then_some(moves)
             });
             let Some(moves) = moves else {
                 continue;
             };
+            let rests = moves.sessions.is_some() && moves.sessions != seen.as_ref().and_then(|seen| seen.sessions);
+            let ended = seen.as_ref().is_some_and(|seen| seen.questions != moves.questions);
+            let parked = seen.is_some_and(|seen| !moves.parked.is_subset(&seen.parked));
             self.moves = Some(moves);
-            let rests = moves.sessions.is_some() && moves.sessions != seen.and_then(|seen| seen.sessions);
             if rests {
                 self.due = Some(Instant::now() + self.rest);
             }
-            let ended = seen.is_some_and(|seen| seen.questions != moves.questions);
             let look = self.look().ok();
-            if rests || ended || look.is_none() || look != self.seen {
+            if rests || ended || parked || look.is_none() || look != self.seen {
                 self.seen = look;
                 return Ok(());
             }

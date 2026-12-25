@@ -649,6 +649,20 @@ fn a_hold_for_what_has_ended_is_asked_of_the_lead_once() {
     assert_eq!(desk.heard_at("2026-12-20T01:00:00Z"), []);
 }
 
+/// Breaks: judge only what rows wait for, and an ask parked until a row stays out for good; return what is open still.
+#[test]
+fn an_ask_parked_until_a_row_comes_back_as_the_row_ends_or_is_in_no_plan() {
+    let desk = Desk::waits(&["| Menu | dry-developer | | open |"]);
+    let asks = [("M-200101", "T-0001 Menu"), ("M-200102", "T-0001 Nowhere")].map(|(id, need)| desk.parks(id, need));
+    assert_eq!(desk.queue(), []);
+    desk.pass(&[]);
+    assert_eq!(desk.queue(), [asks[1]], "no plan has it");
+    desk.finished("Menu", "menu.md");
+    desk.after(&["| Menu | dry-developer | | done |"]);
+    desk.pass(&[]);
+    assert_eq!(desk.queue(), asks);
+}
+
 /// Break: read the day once at the start, or sleep over its first hour.
 #[test]
 fn a_row_waits_for_a_day_until_it_begins() {

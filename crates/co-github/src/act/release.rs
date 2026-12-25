@@ -3,7 +3,7 @@
 use co_core::{Repo, Sha, UrlPath};
 use serde::Serialize;
 
-use crate::act::{Act, ActError, Before, OnGitHub, Stood};
+use crate::act::{Act, ActError, Before, OnGitHub, Ready, Stood};
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
 use crate::{AskAgain, Gh, Publication, Release};
@@ -96,7 +96,7 @@ impl OnGitHub for OnRelease<'_> {
         })
     }
 
-    fn send(&self, github: &Gh, _: AskAgain, sign: Sign<'_>, _: &Before) -> Result<Option<String>, GitHubError> {
+    fn send(&self, github: &Gh, _: AskAgain, sign: Sign<'_>, _: Ready<'_>) -> Result<Option<String>, GitHubError> {
         let published = Published {
             publication: self.publication,
             draft: false,
