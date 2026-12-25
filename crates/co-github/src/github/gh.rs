@@ -40,8 +40,6 @@ use crate::github::touched::{Touched, TouchedRaw};
 use crate::github::{ByPr, GitHub, Result};
 use crate::mains::MainRow;
 
-/// How many pull requests of one account a read lists, newest first.
-const OPENED: &str = "20";
 /// The open issues one read of a watched label lists, newest first.
 const ISSUES: usize = 100;
 /// The most files GitHub's compare lists; a longer list is cut short with no page to follow.
@@ -534,7 +532,8 @@ impl GitHub for Gh {
 
     fn opened_by(&self, repo: &Repo, author: &str) -> Result<Vec<Opened>> {
         let words = ["pr", "list", "-R", repo.as_str(), "--state", "all", "--author", author];
-        let asked = ["--limit", OPENED, "--json", Opened::FIELDS];
+        let most = Opened::MOST.to_string();
+        let asked = ["--limit", &most, "--json", Opened::FIELDS];
         self.api.of(repo).json(&[&words[..], &asked].concat())
     }
 
