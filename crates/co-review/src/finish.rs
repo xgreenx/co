@@ -519,8 +519,8 @@ impl Company<'_> {
                 .into());
             }
             let (state, results, dropped, joined) = match how {
-                How::Done(Done { results: proofs, seen }) => {
-                    for proof in proofs {
+                How::Done(done) => {
+                    for proof in done.results {
                         self.holds(proof, &states)?;
                     }
                     let ending = Ending {
@@ -530,10 +530,10 @@ impl Company<'_> {
                         states: &states,
                         plans: &before,
                     };
-                    let (results, joined) = (ending.results(proofs)?, ending.joined());
-                    seen::missing(task_id, &row, proofs, &results, seen)?;
+                    let (results, joined) = (ending.results(done.results)?, ending.joined());
+                    ending.seen(done, &results)?;
                     for (row, results) in &joined {
-                        seen::missing(task_id, row, proofs, results, seen)?;
+                        Ending { row, ..ending }.seen(done, results)?;
                     }
                     ("done", results, None, joined)
                 }
