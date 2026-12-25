@@ -17,7 +17,7 @@ use crate::store::{ReadStore, StoreError};
 use crate::task::{Task, TaskFile, Tasks as _};
 
 /// A task's step and title, its members by role, how many of its PRs are open and whose move each of those waits on, its
-/// open blockers, how much work its subtasks are, and the open ones, the rows of the plan `co plan` last wrote, as
+/// open blockers and how much work its subtasks are. Then the open ones, the rows of the plan `co plan` last wrote, as
 /// `co order` orders them, each with its owner and its points, and the features of its `spec.md` that no row builds.
 pub struct Page(String);
 
