@@ -1,15 +1,16 @@
 //! How each repository merges: approvals.toml's `[gate.merge]`.
 
 mod by_itself;
-mod pins;
 mod ruling;
 
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 
+use super::Group;
 use super::approvals::{Gate, GateName, GateRow};
 use crate::company::OWNER_WORD;
 use crate::globs::Globs;
@@ -17,7 +18,6 @@ use crate::subject::{Repo, RepoError};
 
 pub use by_itself::ByHand;
 use by_itself::SelfMerges;
-pub use pins::PinnedLine;
 use ruling::Rulings;
 pub use ruling::{Changed, Critical, HeldBy, Ruling};
 
@@ -186,6 +186,31 @@ impl TryFrom<TestedRow> for TestedRule {
             globs: Globs::new(globs)?,
             run,
         })
+    }
+}
+
+/// A file whose line `key = "<commit>"` may move to another commit on fewer reviews than the file's other lines take.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PinnedLine {
+    /// The repository that holds the file.
+    pub repo: Repo,
+    /// The file.
+    pub path: String,
+    /// The line's key.
+    pub key: String,
+    /// The repository whose commit the line names.
+    pub of: Repo,
+    /// The review groups a move of the line needs, in place of all others: one at least, each with a role.
+    #[serde(deserialize_with = "asked")]
+    pub requires: Vec<Group>,
+}
+
+fn asked<'de, D: Deserializer<'de>>(groups: D) -> Result<Vec<Group>, D::Error> {
+    let groups = Vec::<Group>::deserialize(groups)?;
+    match groups.is_empty() || groups.iter().any(Vec::is_empty) {
+        true => Err(D::Error::custom("a pinned line names no review, or one without a role")),
+        false => Ok(groups),
     }
 }
 

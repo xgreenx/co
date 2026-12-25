@@ -4,18 +4,18 @@ use co_core::{MergeTable, PinnedLine, Repo, Sha};
 use co_github::FileDiff;
 
 /// A pinned line's move from one commit to another.
-pub(super) struct PinMove<'t> {
+pub(crate) struct PinMove<'t> {
     /// The line.
-    pub(super) line: &'t PinnedLine,
+    pub(crate) line: &'t PinnedLine,
     /// The commit it named.
-    pub(super) from: Sha,
+    pub(crate) from: Sha,
     /// The commit it names now.
-    pub(super) to: Sha,
+    pub(crate) to: Sha,
 }
 
 impl<'t> PinMove<'t> {
     /// The move that `file`'s change in `repo` makes: it takes out the pinned line and puts one in, and no more.
-    pub(super) fn made(table: &'t MergeTable, repo: &Repo, file: &FileDiff) -> Option<PinMove<'t>> {
+    pub(crate) fn made(table: &'t MergeTable, repo: &Repo, file: &FileDiff) -> Option<PinMove<'t>> {
         let named = |pin: &&PinnedLine| pin.repo == *repo && pin.path == file.filename;
         let line = table.pins.iter().find(named)?;
         let commit = |text: &str| -> Option<Sha> {
