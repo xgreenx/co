@@ -41,8 +41,9 @@ static WHOLE: LazyLock<Regex> = pattern!(r"&>|>&|>\|");
 /// A variable set before a program, as in `CI=1 cargo test`.
 static SET: LazyLock<Regex> = pattern!(r"^\w+=");
 /// A variable set on a line, and its value, with what a `$(…)` in it runs.
-static ASSIGNED: LazyLock<Regex> =
-    pattern!(r#"(?m)(?:^|[\s;&|(])(\w+)=("[^"\n]*"|'[^'\n]*'|(?:\$\([^()\n]*\)|[^\s;&|)])*)"#);
+static ASSIGNED: LazyLock<Regex> = pattern!(
+    r#"(?m)(?:^|[\s;&|(])(\w+)=("[^"\n]*"|'[^'\n]*'|\((?:\$\([^()\n]*\)|[^()])*\)|(?:\$\([^()\n]*\)|[^\s;&|)])*)"#
+);
 /// A variable read, as `$NAME` or `${NAME}`.
 static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 
@@ -251,21 +252,30 @@ impl Ran {
 
     /// `line` with each `$NAME` and `${NAME}` it sets itself, and `home` for `$HOME`, in place; a name set twice reads
     /// as its last value from there on. It holds no heredoc's text and no heredoc's operator, so what is read from it
-    /// again opens none. A name past [`FILLED`] or of a list stays as it is
-    /// spelled.
+    /// again opens none. A list reads as its words. A name past [`FILLED`] stays as it is spelled.
     pub fn with_variables(line: &str, home: &str) -> String {
-        Ran::with(line, home, |value| !value.starts_with('('))
-    }
-
-    /// The same, where a variable that holds what a command prints stays as it stands.
-    pub fn with_known_variables(line: &str, home: &str) -> String {
-        Ran::with(line, home, |value| {
-            !value.starts_with('(') && !value.contains("$(") && !value.contains('`')
+        Ran::with(line, home, |value| match value.strip_prefix('(') {
+            // On one line and without its brackets, which would end the command it stands in.
+            Some(list) => list.strip_suffix(')').map(|words| words.trim().replace('\n', " ")),
+            None => Some(Ran::bare(value)),
         })
     }
 
-    /// `line` with the variables in place whose value is `known`.
-    fn with(line: &str, home: &str, known: impl Fn(&str) -> bool) -> String {
+    /// The same, where a variable that holds a list or what a command prints stays as it stands.
+    pub fn with_known_variables(line: &str, home: &str) -> String {
+        Ran::with(line, home, |value| {
+            let known = !value.starts_with('(') && !value.contains("$(") && !value.contains('`');
+            known.then(|| Ran::bare(value))
+        })
+    }
+
+    /// A variable's value without the quotes round it.
+    fn bare(value: &str) -> String {
+        value.trim_matches(['"', '\'']).to_owned()
+    }
+
+    /// `line` with each variable in place that `read` finds a value for in what it is set to.
+    fn with(line: &str, home: &str, read: impl Fn(&str) -> Option<String>) -> String {
         let script = Ran::without_heredocs(line);
         let script = HEREDOC.replace_all(&script, |found: &Captures<'_>| found[0].replacen("<<", " ", 1));
         let mut values = HashMap::from([("HOME".to_owned(), home.to_owned())]);
@@ -276,12 +286,10 @@ impl Ran {
             let (name, value) = (&set[1], set.get(2).map_or("", |value| value.as_str()));
             let end = set.get_match().end();
             whole.push_str(&Ran::filled(&script[from..end], &values, &mut left));
-            if known(value) {
-                let value = Ran::filled(value.trim_matches(['"', '\'']), &values, &mut left);
-                values.insert(name.to_owned(), value);
-            } else {
-                values.remove(name);
-            }
+            match read(value) {
+                Some(value) => values.insert(name.to_owned(), Ran::filled(&value, &values, &mut left)),
+                None => values.remove(name),
+            };
             from = end;
         }
         whole.push_str(&Ran::filled(&script[from..], &values, &mut left));

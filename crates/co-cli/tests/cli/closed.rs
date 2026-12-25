@@ -148,6 +148,9 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
     for line in [
         whole.as_str(),
         "cat ~/.vault/a",
+        "a=(~); cat $a/.vault/a",
+        "a=( x ~ ); cat $a/.vault/a",
+        "a=(\n  x\n  ~\n)\ncat $a/.vault/a",
         "ls ~/.vault",
         "echo ${HOME}; cat ~/.vault/a",
         "H=a; echo $H:b; cat ~/.vault/a",
