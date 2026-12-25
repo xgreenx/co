@@ -21,7 +21,7 @@ use std::time::Duration;
 use cargo_metadata::Message;
 use clap::{Args, CommandFactory};
 use co_core::company::{LAUNCHD_PREFIX, Settings, SettingsError};
-use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
+use co_core::daemon::{NoSocket, Route, Socket, StoreId, StoreKind, ask};
 use co_core::{
     Acts, ActsError, Build, Command, CommandRunner, Done, Env, Hex as _, IfThere as _, ORIGIN_MAIN, Refusal, Replace,
     RunError, Sha, System,
@@ -30,6 +30,7 @@ use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
 use co_sys::{Bytes, FileLock, FreeSpace as _};
+use co_web::PageSocket;
 use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -39,6 +40,7 @@ use crate::{Checked, Cli, Command as CliCommand, Context};
 use beside::{ACTS, APP, Folder, Listed, NoFile};
 use fetch::{FetchError, Program};
 use pin::{FOLDER, PIN, Pin, PinError, Source};
+pub use web::Page;
 use web::WEB;
 
 mod beside;
@@ -118,6 +120,7 @@ impl CliCommand for UpdateArgs {
         let tell = CompanyDaemon {
             tasks: Store::company_folder(&main),
         };
+        let page = PageSocket(tell.page()?);
         let github = ctx.company.github()?;
         let builds = ctx.company.home()?.work().join(BUILDS);
         let update = Update {
@@ -126,6 +129,7 @@ impl CliCommand for UpdateArgs {
             github: &github,
             env: ctx.company.env(),
             tell: &tell,
+            page: &page,
             min_free: MIN_FREE,
         };
         Ok(match update.run(ctx.out, &mut io::stderr()) {
@@ -375,6 +379,8 @@ pub enum Step {
     Settings,
     /// The page that the settings name is not proven, did not come, or does not read with the binary that would serve it.
     Page,
+    /// The page's server did not answer with the page laid beside it, so the one before stands again.
+    PutBack,
     /// A launchd job did not restart onto the new binary.
     Restart(Job),
     /// Anything else: a git read, a file of `bin`, the disk's free space unread.
@@ -432,6 +438,13 @@ impl fmt::Display for Failed {
                  keep the settings they started with"
             ),
             Step::Page => write!(f, "co update: the page that {WEB} names was not laid beside {tree}"),
+            Step::PutBack => {
+                return write!(
+                    f,
+                    "co update: the page that {WEB} names did not answer, so the page before it stands again until \
+                     {WEB} names another commit"
+                );
+            }
             Step::Restart(job) => {
                 return write!(
                     f,
@@ -455,6 +468,14 @@ pub trait Tell {
 struct CompanyDaemon {
     /// The store's folder.
     tasks: PathBuf,
+}
+
+impl CompanyDaemon {
+    /// The socket of the page's server beside it.
+    fn page(&self) -> Result<PathBuf, Refusal> {
+        let home = StoreKind::Company.home().map_err(NoSocket::NoHome)?;
+        Ok(home.page_socket(&StoreId::of(&self.tasks)?))
+    }
 }
 
 impl Tell for CompanyDaemon {
@@ -548,6 +569,8 @@ pub struct Update<'a> {
     pub env: &'a Env,
     /// Where it tells the managers what stopped it.
     pub tell: &'a dyn Tell,
+    /// The server of the owner's page.
+    pub page: &'a dyn Page,
     /// The free space, in bytes, a build needs on the checkout's disk: 43 GB for `co update`.
     pub min_free: u64,
 }
@@ -614,7 +637,7 @@ impl Update<'_> {
         }
         let settings = self.settings(&binary, &sources)?;
         self.place(&sources, &binary)?;
-        self.lay(&sources, &binary)?;
+        let laid = self.lay(&sources, &binary)?;
         let settled = bin.join(SETTLED);
         if moved {
             Update::swap(&bin, &tree)?;
@@ -629,10 +652,17 @@ impl Update<'_> {
             fs::write(&settled, settings)
                 .map_err(|e| Stop::new(Some(&tree), Step::Other, format!("{}: {e}", settled.display())))?;
         }
-        self.restart(&bin, &tree, out, err);
+        let restarted = self.restart(&bin, &tree, out, err);
+        let answered = match &laid {
+            Some(laid) if restarted.contains(&Job::Page) => self.answered(&tree, laid, err),
+            _ => Ok(()),
+        };
+        if answered.is_err() {
+            self.restart(&bin, &tree, out, err);
+        }
         Update::prune(&bin, &tree, moved.then_some(previous.as_deref()), err);
         drop(lock);
-        Ok(())
+        answered
     }
 
     /// Runs git with `args` in the main checkout.
@@ -1070,7 +1100,9 @@ impl Update<'_> {
 
     /// Restarts each job whose marker stands and launchd has loaded, loads the one an update left unloaded, and
     /// removes the marker of each job restarted or not loaded. A job that did not restart keeps its marker for the next update, and the managers are told.
-    fn restart(&self, bin: &Path, tree: &Tree, out: &mut dyn Write, err: &mut dyn Write) {
+    /// Answers those it restarted.
+    fn restart(&self, bin: &Path, tree: &Tree, out: &mut dyn Write, err: &mut dyn Write) -> Vec<Job> {
+        let mut all = Vec::new();
         for job in Job::ALL {
             let marker = bin.join(job.marker());
             if !marker.exists() {
@@ -1088,6 +1120,7 @@ impl Update<'_> {
                         .ok();
                     }
                     if restarted {
+                        all.push(job);
                         writeln!(out, "co update: restarted {target}").ok();
                     }
                 }
@@ -1105,6 +1138,7 @@ impl Update<'_> {
                 }
             }
         }
+        all
     }
 
     /// Restarts `job` if launchd has it loaded: whether it restarted. A job whose pinned code requirement is stale

@@ -3,10 +3,11 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
+use std::time::Duration;
 
-use co_core::Way;
 use co_core::daemon::Reply;
-use co_web::{WebPage, WebPageError};
+use co_core::{Sha, Way};
+use co_web::{PageSocket, Served, WebPage, WebPageError};
 use tempfile::TempDir;
 
 use super::{Company, OWNER, Page, SAFARI, Standing, StartRoute, TasksRoute, begun, cookie};
@@ -45,6 +46,46 @@ impl Laid {
     pub(crate) fn read(&self) -> Result<WebPage, WebPageError> {
         WebPage::read(self.0.path())
     }
+}
+
+/// Breaks, each in turn: name the commit to the internet; ask for the owner first; end the wait with the first answer.
+#[test]
+fn a_server_tells_its_own_network_which_commit_it_serves() {
+    let (one, two) = ("1".repeat(40), "2".repeat(40));
+    let bin = tempfile::tempdir().expect("a folder");
+    let laid = |commit: &str| {
+        let commit = commit.parse().expect("a commit");
+        let folder = bin.path().join(WebPage::folder(&commit));
+        fs::create_dir(&folder).expect("its folder");
+        for (name, text) in FILES.iter().filter(|(name, _)| !name.contains('/')) {
+            fs::write(folder.join(name), text).expect("a file");
+        }
+        let link = bin.path().join(format!("{commit}.web"));
+        symlink(&folder, &link).expect("the link");
+        (commit, WebPage::read(&link).expect("a page"))
+    };
+    let ((first, page), (second, _)) = (laid(&one), laid(&two));
+    let inside = Page::laid(Way::Inside, Some(page), Company::default());
+    let ask = |page: &Page, commit: &Sha| {
+        let within = Duration::from_millis(50);
+        PageSocket(page.socket.clone())
+            .serves(commit, within)
+            .expect("an answer")
+    };
+    assert_eq!(ask(&inside, &first), Served::Commit(first.clone()));
+    assert_eq!(ask(&inside, &second), Served::Commit(first.clone()));
+    let unnamed = Page::laid(
+        Way::Inside,
+        Some(Laid::small().read().expect("a page")),
+        Company::default(),
+    );
+    assert_eq!(ask(&unnamed, &first), Served::Unnamed);
+
+    let page = WebPage::read(&bin.path().join(format!("{one}.web"))).expect("a page");
+    let internet = Page::laid(Way::Internet, Some(page), Company::default());
+    assert!(!internet.get("/commit").body.contains(&one));
+    let nobody = PageSocket(bin.path().join("page.sock")).serves(&first, Duration::from_millis(50));
+    assert_eq!(nobody.expect("a folder"), Served::Nobody);
 }
 
 /// Break: name the documents and the open files in the program, whatever the list says.

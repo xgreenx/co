@@ -24,7 +24,7 @@ use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::daemon::managers::Managers;
 use co_cli::cmd::settings::Setting;
 use co_cli::cmd::update::{
-    CommandPath, CommandsArgs, Failed, FailedRoute, Job, Step, Tell, Told, Tree, Update, UpdateArgs,
+    CommandPath, CommandsArgs, Failed, FailedRoute, Job, Page, Step, Tell, Told, Tree, Update, UpdateArgs,
 };
 use co_cli::{Cli, Company, Context};
 use co_core::company::PROGRAM_REPOSITORY;
@@ -42,6 +42,7 @@ use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
 use co_messages::send::{Secrets, Sending};
 use co_store::store::Store;
+use co_web::Served;
 use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -217,6 +218,16 @@ struct Checkout {
     builds: PathBuf,
     launches: PathBuf,
     env: Env,
+    /// What the page's server says; none has it serve what it is asked for.
+    says: Mutex<Option<Served>>,
+}
+
+/// The page's server says what the test has it say, and else the commit it is asked for.
+impl Page for Checkout {
+    fn serves(&self, commit: &Sha, _: Duration) -> io::Result<Served> {
+        let says = self.says.lock().whole().clone();
+        Ok(says.unwrap_or_else(|| Served::Commit(commit.clone())))
+    }
 }
 
 impl Checkout {
@@ -267,6 +278,7 @@ impl Checkout {
             builds,
             launches,
             env,
+            says: Mutex::new(None),
         }
     }
 
@@ -450,6 +462,7 @@ impl Checkout {
             github,
             env,
             tell: heard,
+            page: self,
             min_free,
         };
         let result = update.run(&mut out, &mut err);
@@ -1341,6 +1354,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 github: &FakeGitHub::new(),
                 env: &checkout.env,
                 tell: &heard,
+                page: checkout,
                 min_free: 0,
             };
             let mut err = Vec::new();
@@ -2401,6 +2415,63 @@ fn a_page_that_cannot_be_served_leaves_the_one_before() {
     }
     assert_eq!(checkout.kicks(), Vec::<String>::new());
     assert!(!checkout.bin.join("out.js").exists());
+}
+
+/// A page whose server does not answer with it goes, the one before stands again, and later updates leave it away until
+/// the settings name another. Breaks, each in turn: ask nobody; leave the link where it is; restart the server once
+/// alone; forget which page was put back; take a server that names no commit for one that failed.
+#[test]
+fn a_page_that_does_not_answer_gives_way_to_the_one_before() {
+    let paged = Paged::open();
+    let checkout = &paged.checkout;
+    let (good, bad, next) = (paged.draw("good"), paged.draw("bad"), paged.draw("next"));
+    let laid = |rev: &str, list: &str| Some((format!("web-{rev}"), list.to_owned()));
+    let loaded = [("LOADED", "1")];
+    let says = |served: Option<Served>| *checkout.says.lock().whole() = served;
+    let one = checkout.tree();
+    paged.name(&good);
+    assert_eq!(paged.update(&[], &[&good]).stopped(), None);
+
+    for (served, why) in [
+        (Served::Nobody, "nobody answers".to_owned()),
+        (
+            Served::Commit(good.parse().expect("a commit")),
+            format!("it serves {good}"),
+        ),
+    ] {
+        fs::remove_file(checkout.bin.join(".co-page-put-back"))
+            .if_there()
+            .expect("none or gone");
+        let before = checkout.kicks().len();
+        paged.name(&bad);
+        says(Some(served));
+        let ran = paged.update(&loaded, &[&bad]);
+        assert_eq!(ran.told(), [one.failed(Step::PutBack)], "{why}: {}", ran.err);
+        assert!(ran.err.contains(&why), "{why}: {}", ran.err);
+        assert_eq!(paged.serves(&one), laid(&good, "good"), "{why}");
+        let page = Job::Page.kickstart();
+        assert_eq!(checkout.kicks()[before..], [page.clone(), page], "{why}");
+    }
+
+    let kicks = checkout.kicks();
+    let ran = paged.update(&loaded, &[&bad]);
+    assert_eq!((ran.stopped(), checkout.kicks()), (None, kicks), "{}", ran.err);
+    says(None);
+    let two = checkout.commit("two");
+    let ran = paged.update(&loaded, &[&bad]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(
+        paged.serves(&two),
+        laid(&good, "good"),
+        "a new program has the page that stood"
+    );
+
+    paged.name(&next);
+    says(Some(Served::Unnamed));
+    let ran = paged.update(&loaded, &[&next]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert!(ran.err.contains("names no commit"), "{}", ran.err);
+    assert_eq!(paged.serves(&two), laid(&next, "next"));
 }
 
 /// A pin that goes back brings a program that knows no page. Break: lay it all the same, unread.

@@ -28,6 +28,7 @@ What `main` has and no version yet.
 
 **Changed**
 
+- **A page that does not answer gives way to the one before.** After `co update` laid a new page, it asks the page's server which commit it serves, at `/commit`, which answers on this machine and in the owner's network. Without the right answer within a minute the page before stands again, the managers are told, and the page stays away until `web.toml` names another commit.
 - **A press on Merge waits for what can pass:** a conflict, a rule that binds the owner's account too, such as a check that runs, or a GitHub that gives no answer. The daemon merges once that has passed, and the card says what the press waits for. It ends after seven days, when all work is stopped, when the browser that pressed is signed out, when the pull request has another commit, and with the daemon: then the button is there again. A stop that was lifted again counts, for a pressed list too.
 - **`co finish <task> <row>` ends a plan row.** Its owner calls it, or the task's lead or manager. It takes as the proof the merged pull requests linked for the row, or what `--result` names. The owners of the rows that waited hear what came, a free one is offered, and the task's lead hears it. `--drop --because` gives a row up: what waited for it waits on, and its lead is asked. After the update each lead gets one list of the rows whose wait is over.
 - `co plan` offers no free row that still waits for another. It is offered when that ends.

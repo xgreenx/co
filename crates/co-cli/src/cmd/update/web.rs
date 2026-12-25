@@ -3,13 +3,13 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner as _, Done, IfThere as _, Repo, Sha, System};
-use co_web::WebPage;
+use co_core::{Command, CommandRunner as _, Done, IfThere as _, Replace as _, Repo, Sha, System};
+use co_web::{PageSocket, Served, WebPage};
 use serde::Deserialize;
 
 use super::beside::{Folder, Listed};
@@ -20,8 +20,10 @@ use super::{CURRENT, Job, Sources, Step, Stop, Tree, Update};
 pub(crate) const WEB: &str = "build/web.toml";
 /// The page's folder in its repository.
 const PAGE: &str = "page/";
-/// What the name of a page's folder in `bin` begins with, before its commit.
-const NAMED: &str = "web-";
+/// The file of `bin` that holds the commit whose page did not answer: no update lays that page again.
+const PUT_BACK: &str = ".co-page-put-back";
+/// How long the page's server has to answer with its commit once it started again.
+const ANSWERS: Duration = Duration::from_secs(60);
 /// The repository that a page is fetched into, in the folder of builds.
 const FETCHED: &str = "page.git";
 /// The command by which a program reads the page in a folder.
@@ -35,6 +37,27 @@ const FETCH: Duration = Duration::from_secs(10 * 60);
 struct Web {
     repository: Repo,
     commit: Sha,
+}
+
+/// Where an update asks the page's server which commit it serves.
+pub trait Page {
+    /// What the server that starts again says, for `within` at most: [`PageSocket::serves`].
+    fn serves(&self, commit: &Sha, within: Duration) -> io::Result<Served>;
+}
+
+impl Page for PageSocket {
+    fn serves(&self, commit: &Sha, within: Duration) -> io::Result<Served> {
+        PageSocket::serves(self, commit, within)
+    }
+}
+
+/// A page that an update laid beside its program, whose server has yet to answer with it.
+pub(crate) struct Laid {
+    commit: Sha,
+    /// The link to it.
+    link: PathBuf,
+    /// The folder of the page before; none where none stood.
+    before: Option<PathBuf>,
 }
 
 impl Update<'_> {
@@ -58,8 +81,10 @@ impl Update<'_> {
     }
 
     /// Lays the page of `sources` beside its `binary` once `binary` read it, or takes away the one that no settings
-    /// name any more; the page's server restarts for either. A program that has no command for a page gets none.
-    pub(crate) fn lay(&self, sources: &Sources, binary: &Path) -> Result<(), Stop> {
+    /// name any more; the page's server restarts for either. A program that has no command for a page gets none. A page
+    /// that was put back stays away until the settings name another: the one before stands beside `binary` instead.
+    /// Answers the page it laid anew.
+    pub(crate) fn lay(&self, sources: &Sources, binary: &Path) -> Result<Option<Laid>, Stop> {
         let tree = &sources.tree;
         let link = WebPage::beside(binary);
         let unwritten = |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{}: {e}", link.display()));
@@ -73,12 +98,26 @@ impl Update<'_> {
                     Update::mark(&bin, tree, &[Job::Page])?;
                     fs::remove_file(&link).map_err(unwritten)?;
                 }
-                return Ok(());
+                return Ok(None);
             }
         };
-        let name = format!("{NAMED}{}", page.rev);
-        if stands.as_deref() == Some(Path::new(&name)) {
-            return Ok(());
+        let before = match &stands {
+            Some(_) => stands.clone(),
+            None => {
+                let current = fs::canonicalize(bin.join(CURRENT)).if_there().map_err(unwritten)?;
+                let laid = current.map(|current| fs::read_link(WebPage::beside(&current)).if_there());
+                laid.transpose().map_err(unwritten)?.flatten()
+            }
+        };
+        let put_back = fs::read_to_string(bin.join(PUT_BACK)).if_there().map_err(unwritten)?;
+        let away = put_back.as_deref() == Some(page.rev.as_str());
+        let name = match &before {
+            Some(before) if away => before.clone(),
+            None if away => return Ok(None),
+            _ => WebPage::folder(&page.rev).into(),
+        };
+        if stands.as_ref() == Some(&name) {
+            return Ok(None);
         }
         let folder = bin.join(&name);
         let read = |folder: &Path| {
@@ -88,11 +127,11 @@ impl Update<'_> {
                 .map_err(|e| unfit(format!("{} {e} with the page {page}", tree.binary())))
         };
         // A folder of this name is whole: another program's update proved, fetched and renamed it.
-        if fs::symlink_metadata(&folder).if_there().map_err(unwritten)?.is_some() {
+        if away || fs::symlink_metadata(&folder).if_there().map_err(unwritten)?.is_some() {
             read(&folder)?;
         } else {
             page.prove(self.github).map_err(|e| unfit(e.to_string()))?;
-            let staged = bin.join(format!(".{name}"));
+            let staged = bin.join(format!(".{}", name.display()));
             self.fetch_page(page, tree)?.stage(&staged).map_err(unwritten)?;
             if let Err(stop) = read(&staged) {
                 fs::remove_dir_all(&staged).map_err(unwritten)?;
@@ -100,11 +139,59 @@ impl Update<'_> {
             }
             fs::rename(&staged, &folder).map_err(unwritten)?;
         }
+        self.turn(tree, &link, &name)?;
+        Ok((!away).then(|| Laid {
+            commit: page.rev.clone(),
+            link,
+            before,
+        }))
+    }
+
+    /// Turns `link` to the page's folder `name` in one step, and marks the page's server for a restart.
+    fn turn(&self, tree: &Tree, link: &Path, name: &Path) -> Result<(), Stop> {
+        let unwritten = |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{}: {e}", link.display()));
+        let bin = self.checkout.join("bin");
         let turned = WebPage::beside(&bin.join(tree.staged()));
         fs::remove_file(&turned).if_there().map_err(unwritten)?;
-        symlink(&name, &turned).map_err(unwritten)?;
+        symlink(name, &turned).map_err(unwritten)?;
         Update::mark(&bin, tree, &[Job::Page])?;
-        fs::rename(&turned, &link).map_err(unwritten)
+        fs::rename(&turned, link).map_err(unwritten)
+    }
+
+    /// Asks the page's server, which started again, for the commit of `laid`. Where it answers with another or not at
+    /// all, the page before stands again, and the server is marked for another restart.
+    pub(crate) fn answered(&self, tree: &Tree, laid: &Laid, err: &mut dyn Write) -> Result<(), Stop> {
+        let Laid { commit, link, before } = laid;
+        let said = match self.page.serves(commit, ANSWERS) {
+            Ok(Served::Commit(serves)) if serves == *commit => return Ok(()),
+            Ok(Served::Unnamed) => {
+                writeln!(
+                    err,
+                    "co update: the page's server names no commit, so nobody knows that it serves {commit}"
+                )
+                .ok();
+                return Ok(());
+            }
+            Ok(Served::Commit(serves)) => format!("it serves {serves}"),
+            Ok(Served::Nobody) => "nobody answers".to_owned(),
+            Err(e) => e.to_string(),
+        };
+        let unwritten = |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{}: {e}", link.display()));
+        let file = self.checkout.join("bin").join(PUT_BACK);
+        file.replace_with(commit.as_str().as_bytes()).map_err(unwritten)?;
+        let stands = match before {
+            Some(before) => {
+                self.turn(tree, link, before)?;
+                format!("{} stands again", before.display())
+            }
+            None => {
+                Update::mark(&self.checkout.join("bin"), tree, &[Job::Page])?;
+                fs::remove_file(link).map_err(unwritten)?;
+                "none stood before it".to_owned()
+            }
+        };
+        let why = format!("the page's server did not answer with {commit}: {said}; {stands}");
+        Err(Stop::new(Some(tree), Step::PutBack, why))
     }
 
     /// The files of `page`, out of its repository. They come from the commit's own objects and never from a checkout,
@@ -163,7 +250,6 @@ impl Update<'_> {
 
     /// Whether the file `name` of `bin` is a page's folder, or the staging folder of one.
     fn names_page(name: &str) -> bool {
-        let commit = name.strip_prefix('.').unwrap_or(name).strip_prefix(NAMED);
-        commit.is_some_and(|commit| commit.parse::<Sha>().is_ok())
+        WebPage::named(name.strip_prefix('.').unwrap_or(name).as_ref()).is_some()
     }
 }
