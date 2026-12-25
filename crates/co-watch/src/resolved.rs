@@ -7,9 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use co_core::{Body, FileStamp, Finished, MANAGER, PrState, Refusal};
+use co_core::{Body, FileStamp, Finished, MANAGER, PrState, Refusal, TaskId};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
+use co_store::raised::{Answer, TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
@@ -91,6 +92,9 @@ pub enum ResolvedError {
     /// The roster did not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
+    /// Nobody could tell how the questions of the open tasks stand.
+    #[error("the questions of the open tasks did not read: {0}")]
+    Questions(Refusal),
     /// Nobody could tell who takes a free row.
     #[error(transparent)]
     Offers(#[from] Refusal),
@@ -101,16 +105,25 @@ struct Look {
     tasks: Vec<Arc<Task>>,
     roster: Roster,
     waits: Waits,
+    /// The open tasks' questions, with their answers.
+    questions: TaskQuestions,
 }
 
 impl Look {
-    fn of(store: &ReadStore, now: Timestamp) -> Result<Look, ResolvedError> {
+    fn of(store: &ReadStore, room: &Room, now: Timestamp) -> Result<Look, ResolvedError> {
         let tasks = store.tasks()?.tasks;
-        let waits = Waits::of(&tasks, |id| store.text(id, TaskFile::Plan), now)?;
+        let open: Vec<TaskId> = tasks
+            .iter()
+            .filter(|task| task.open())
+            .filter_map(|task| task.id.parse().ok())
+            .collect();
+        let questions = room.of(&open).map_err(ResolvedError::Questions)?;
+        let waits = Waits::of(&tasks, |id| store.text(id, TaskFile::Plan), now, &questions)?;
         Ok(Look {
             roster: Roster::of(store)?,
             tasks,
             waits,
+            questions,
         })
     }
 
@@ -191,8 +204,15 @@ impl Look {
                 What::Request(_) => "is merged",
                 What::Release(_) | What::Draft(_) => "is published",
                 What::Day(_) => "has begun",
+                What::Question { id, .. } if matches!(self.questions.answer(&id), Some(Answer::TakenBack)) => {
+                    "was taken back"
+                }
+                What::Question { .. } => "is answered",
             };
-            let left = self.end(task, need).map(|end| end.results.join(", "));
+            let left = match &need.what {
+                What::Question { id, .. } => self.questions.answer(id).and_then(Answer::words).map(str::to_owned),
+                _ => self.end(task, need).map(|end| end.results.join(", ")),
+            };
             match left.filter(|left| !left.is_empty()) {
                 Some(left) => format!("- `{}` {how}: {left}\n", need.text),
                 None => format!("- `{}` {how}.\n", need.text),
@@ -248,6 +268,10 @@ impl Look {
             let task = self.open().find(|task| task.id == id)?;
             let need = Need::of(name);
             let request = matches!(need.what, What::Request(_));
+            let answer = match &need.what {
+                What::Question { id, .. } => Some(self.questions.answer(id).and_then(Answer::words).unwrap_or("")),
+                _ => None,
+            };
             let why = match stands {
                 Stands::Unknown if let What::Draft(repo) = &need.what => format!(
                     "is the page of a draft, which gets another address once it is published (`release:{repo}@<tag>` names it \
@@ -255,6 +279,14 @@ impl Look {
                 ),
                 Stands::Dropped if request => "was closed without a merge".to_owned(),
                 Stands::Unknown if request => "is linked in no task, so nobody hears of its merge".to_owned(),
+                Stands::Dropped if let Some(words) = answer => format!("was answered otherwise ({words})"),
+                Stands::Unknown if answer.is_some() => "was asked in no open task".to_owned(),
+                Stands::TakenBack => "was taken back by its asker".to_owned(),
+                Stands::Unjudged => {
+                    "was answered with no words kept to judge it by: read its answer, and take the name out where \
+                     it is the one the row waits for"
+                        .to_owned()
+                }
                 Stands::Left => "stands open in a closed task".to_owned(),
                 Stands::Open | Stands::Done | Stands::Unknown => "is a row of no plan".to_owned(),
                 Stands::Dropped => match self.end(task, &need).and_then(|end| end.dropped.as_deref()) {
@@ -346,7 +378,7 @@ impl<O: Offering> Duty for Resolved<O> {
     }
 
     fn pass(&mut self, told: &mut ResolvedTold, now: Timestamp) -> Result<Vec<Tell>, ResolvedError> {
-        let look = Look::of(&self.store, now)?;
+        let look = Look::of(&self.store, &self.room, now)?;
         let (waiting, never) = (look.waiting(), look.never());
         let mut tells = Vec::new();
         let mut owed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -397,15 +429,16 @@ struct Seen {
     outside: [usize; 4],
 }
 
-/// How many changes were counted: of the store, and of the sessions while these count.
+/// How many changes were counted: of the store, of the sessions while these count, and the ends of questions.
 #[derive(Clone, Copy, PartialEq)]
 struct Followed {
     store: u64,
     sessions: Option<u64>,
+    questions: usize,
 }
 
-/// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, or a pull
-/// request linked, settled or opened again, or a release published. While a free row waits for a member at rest, a
+/// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
+/// request linked, settled or opened again, a release published, or a question ended. While a free row waits for a member at rest, a
 /// change of the sessions too.
 struct PlanNews {
     store: Arc<ReadStore>,
@@ -444,11 +477,12 @@ impl News for PlanNews {
     fn wait(&mut self) -> io::Result<()> {
         loop {
             let seen = self.moves;
-            let moves = self.room.wait(Instant::now() + IDLE, |_| {
+            let moves = self.room.wait(Instant::now() + IDLE, |mailroom| {
                 let owes = self.owes.load(Ordering::SeqCst);
                 let moves = Followed {
                     store: self.room.moves(Part::Store),
                     sessions: owes.then(|| self.room.moves(Part::Staff)),
+                    questions: mailroom.questions().ends(),
                 };
                 (seen != Some(moves)).then_some(moves)
             });
@@ -457,8 +491,9 @@ impl News for PlanNews {
             };
             self.moves = Some(moves);
             let rests = moves.sessions.is_some() && moves.sessions != seen.and_then(|seen| seen.sessions);
+            let ended = seen.is_some_and(|seen| seen.questions != moves.questions);
             let look = self.look().ok();
-            if rests || look.is_none() || look != self.seen {
+            if rests || ended || look.is_none() || look != self.seen {
                 self.seen = look;
                 return Ok(());
             }

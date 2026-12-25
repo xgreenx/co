@@ -1,0 +1,215 @@
+//! `co leave`: a member lets go of a row it took, with how far it came and what the row waits for since, so the member
+//! who goes on with it reads where it stands.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::Duration;
+
+use co_core::{Command, CommandRunner, Env, Left, PushRef, QuestionId, Refusal, Repo, TaskId};
+use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::{Plan, Row};
+
+use crate::company::{Company, CompanyError};
+use crate::plan::LastPlanned;
+
+/// How long git has for each question about the clone.
+const GIT_DEADLINE: Duration = Duration::from_secs(30);
+
+/// How far a member came with a row, in its own words, for the one who goes on with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HowFar {
+    /// What is done, and where: the branch, the request, the files.
+    pub done: String,
+    /// What is left, the next step first.
+    pub left: String,
+    /// What was tried and failed.
+    pub tried: String,
+    /// What only the one who worked on it knows.
+    pub known: String,
+    /// What each answer it waits for changes.
+    pub changes: String,
+}
+
+/// A let-go of a row: how far its member came, where the work stands, and what the row waits for since, as the cell
+/// `after` names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leaving {
+    summary: HowFar,
+    branch: Option<PushRef>,
+    waits: Vec<String>,
+}
+
+impl Leaving {
+    /// The let-go of `summary`, refused where a part of it is empty: the one who goes on reads nothing else.
+    pub fn of(summary: HowFar) -> Result<Leaving, Refusal> {
+        let HowFar {
+            done,
+            left,
+            tried,
+            known,
+            changes,
+        } = &summary;
+        let parts = [
+            ("--done", done, "what is done, and where"),
+            ("--left", left, "what is left, the next step first"),
+            ("--tried", tried, "what was tried and failed"),
+            ("--known", known, "what only you know of it"),
+            ("--changes", changes, "what each answer changes"),
+        ];
+        let empty: Vec<String> = parts
+            .iter()
+            .filter(|(_, said, _)| said.trim().is_empty())
+            .map(|(flag, _, what)| format!("{flag} ({what})"))
+            .collect();
+        if !empty.is_empty() {
+            return Err(Refusal::new(format!(
+                "a row is let go with its summary, for the one who goes on with it; say {}.",
+                empty.join(", ")
+            )));
+        }
+        Ok(Leaving {
+            summary,
+            branch: None,
+            waits: Vec::new(),
+        })
+    }
+
+    /// It with the row waiting for the answer to `question`.
+    pub fn waiting(mut self, question: &QuestionId) -> Leaving {
+        self.waits.push(question.to_string());
+        self
+    }
+
+    /// It with the branch of the clone at `folder`, refused while the clone holds a change or a commit no remote has,
+    /// and for a folder in no clone or on no branch of `origin`: the one who goes on reads only what is pushed.
+    pub fn from_clone(mut self, folder: &Path, runner: &dyn CommandRunner) -> Result<Leaving, Refusal> {
+        let git = |args: &[&str]| {
+            let argv = ["git"].iter().chain(args).map(|word| (*word).to_owned());
+            let command = Command::new(argv, GIT_DEADLINE)
+                .cwd(folder)
+                .env(Env::current().real().for_repo());
+            runner.run(&command)
+        };
+        if !git(&["rev-parse", "--is-inside-work-tree"])?.succeeded() {
+            return Err(Refusal::new(format!(
+                "{} is in no clone; name the clone of the work with --clone, or say --no-clone for work without one.",
+                folder.display()
+            )));
+        }
+        let text = |args: &[&str]| -> Result<String, Refusal> {
+            Ok(String::from_utf8_lossy(&git(args)?.checked()?.stdout).trim().to_owned())
+        };
+        let changed = text(&["--no-optional-locks", "status", "--porcelain"])?;
+        if let Some(line) = changed.lines().next() {
+            return Err(Refusal::new(format!(
+                "{} holds changes nobody else can read ({line}); commit and push them, then let the row go.",
+                folder.display()
+            )));
+        }
+        let unpushed = text(&["log", "--format=%h %s", "-1", "HEAD", "--not", "--remotes"])?;
+        if !unpushed.is_empty() {
+            return Err(Refusal::new(format!(
+                "{} holds commits no remote has, the newest {unpushed}; push them, then let the row go.",
+                folder.display()
+            )));
+        }
+        // The branch as origin holds it, by the name it has there, and only while it is at this commit.
+        let upstream = text(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).unwrap_or_default();
+        let at_head = text(&["rev-parse", "@{upstream}"]).ok() == text(&["rev-parse", "HEAD"]).ok();
+        let branch = upstream
+            .strip_prefix("origin/")
+            .filter(|name| !name.is_empty() && at_head);
+        let origin = text(&["remote", "get-url", "origin"]).unwrap_or_default();
+        let Some((repo, branch)) = Repo::of_remote(&origin).zip(branch) else {
+            return Err(Refusal::new(format!(
+                "{} stands on no branch of an origin GitHub holds; check out the pushed branch of the work.",
+                folder.display()
+            )));
+        };
+        self.branch = Some(PushRef {
+            repo,
+            branch: branch.to_owned(),
+        });
+        Ok(self)
+    }
+}
+
+impl Company<'_> {
+    /// Refused where this session took no open row of the task that `named` gives: asked before anything is written,
+    /// so a let-go that cannot land asks no question.
+    pub fn may_leave(&self, task_id: &TaskId, named: &str) -> Result<(), CompanyError> {
+        let words: Vec<&str> = named.split_whitespace().collect();
+        let task = self.store.load(task_id.as_str())?;
+        let plan = Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str());
+        let name = self.name_in(&task)?;
+        Company::taken(task_id, &plan, &words, &name)?;
+        Ok(())
+    }
+
+    /// This session's name in `task`, refused where it holds no role there.
+    fn name_in(&self, task: &Task) -> Result<String, CompanyError> {
+        let staff = self.staff()?;
+        let member = self.member_in(task, &staff, &[])?;
+        let joined = task.member_of(&self.session).unwrap_or(member);
+        Ok(task.names.get(joined).cloned().unwrap_or_default())
+    }
+
+    /// The row of `plan` that `words` name, with the owner cell its take by `name` replaced; refused where `name`
+    /// took no such row.
+    fn taken(task_id: &TaskId, plan: &Plan, words: &[&str], name: &str) -> Result<(Row, String), Refusal> {
+        let row = Company::one_row(task_id, plan, words)?;
+        match row.took(name).filter(|_| !name.is_empty()) {
+            Some(was) => {
+                let was = was.to_owned();
+                Ok((row, was))
+            }
+            None => Err(Refusal::new(format!(
+                "row {} of {task_id} is no row you took: its owner cell reads '{}'.",
+                row.id(),
+                row.owner
+            ))),
+        }
+    }
+
+    /// Lets go of the open row of the task's plan that `named` gives by the first words of its label, which this
+    /// session's take wrote: its owner cell reads again what the take replaced, and the task records the let-go with
+    /// its summary and what the row waits for, in one write.
+    pub fn leave(&mut self, task_id: &TaskId, named: &str, leaving: Leaving) -> Result<(Task, Row), CompanyError> {
+        let words: Vec<&str> = named.split_whitespace().collect();
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id.as_str())?;
+            let name = self.name_in(&task)?;
+            let last = LastPlanned::of(store, task_id.as_str())?;
+            let file = TaskFile::Plan;
+            let restore = |text: &str| {
+                let plan = Plan::from(text);
+                let (row, was) = Company::taken(task_id, &plan, &words, &name)?;
+                if let Some(refusal) = last.refusal(text) {
+                    return Err(refusal);
+                }
+                Ok(plan.with_owners(&HashMap::from([(row.line, was)])))
+            };
+            let (_, after) = write.replace(
+                task_id.as_str(),
+                file,
+                |text| restore(text).map_err(CompanyError::from),
+                file.name(),
+            )?;
+            let row = Company::one_row(task_id, &Plan::from(after.as_str()), &words)?;
+            let Leaving { summary, branch, waits } = leaving;
+            let left = Left {
+                name,
+                row: row.id().to_owned(),
+                waits,
+                branch,
+                done: summary.done,
+                left: summary.left,
+                tried: summary.tried,
+                known: summary.known,
+                changes: summary.changes,
+            };
+            Ok((self.append(write, task_id.as_str(), left.into(), None)?, row))
+        })
+    }
+}
