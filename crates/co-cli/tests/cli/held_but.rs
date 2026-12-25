@@ -2,11 +2,12 @@
 //! every member reads of it, and that it ends nobody's turn.
 
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_cli::cmd::msg::ring::Company;
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, StaffLimits, Way, WordId};
+use co_core::{At, ForWhom, StaffLimits, Way, WordId};
 use co_fixtures::member_name;
 use co_fixtures::tasks::TaskFolder;
 use co_messages::envelope::{HeldRoute, StandsRoute, Told};
@@ -231,7 +232,13 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
     let stops = || {
         let store = Arc::new(Store::folder(case.folder.root()));
         let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
-        let company = Company::of(Arc::clone(store.reading()), kept, StaffLimits::default());
+        let company = Company {
+            store: Arc::clone(store.reading()),
+            kept,
+            limits: StaffLimits::default(),
+            fresh_start: ForWhom::default(),
+            work: PathBuf::new(),
+        };
         company.read().held()
     };
     case.holds(&["Fee"]);
