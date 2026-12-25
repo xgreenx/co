@@ -1,11 +1,12 @@
 //! `stages.read`: how far each open row is, on a store whose requests a GitHub in memory tells.
 
+use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, Decision, PrRow, PrSettled, PrState, StaffLimits, Verdict};
+use co_core::{Build, Config, Decision, PrRow, PrSettled, PrState, StaffLimits, TakeSaid, Taken, Verdict};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Asked, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
@@ -16,7 +17,7 @@ use co_store::steps::StepRow;
 use co_store::task::{KeptFiles, TaskFile};
 use co_watch::stages::{Ask, StageReads, Stages};
 use co_watch::standings::{OpenRequests, RequestSources};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
 use crate::moves::room;
@@ -43,7 +44,7 @@ impl Epic {
                     | Oven: it bakes | dry-developer (took; was free (developer)) | | open |\n\
                     | Door: it opens | free (developer) | | open |\n\
                     | Sign: it hangs | free (developer) | Door | open |\n";
-        std::fs::write(folder.root().join(&task).join(TaskFile::Plan.to_string()), plan).expect("a plan");
+        fs::write(folder.root().join(&task).join(TaskFile::Plan.to_string()), plan).expect("a plan");
         let list = ["Write the type", "Print it", "Look at it live"].map(|step| step.parse().expect("a step"));
         let list = Vec::from(list).try_into().expect("steps");
         let at = AT.parse().expect("a moment");
@@ -54,7 +55,7 @@ impl Epic {
         let steps = steps
             .map(|row| serde_json::to_string(&row).expect("a line") + "\n")
             .concat();
-        std::fs::write(folder.root().join(&task).join(TaskFile::Steps.to_string()), steps).expect("the steps");
+        fs::write(folder.root().join(&task).join(TaskFile::Steps.to_string()), steps).expect("the steps");
         let epic = Epic {
             folder,
             task,
@@ -105,6 +106,7 @@ impl Epic {
             standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
             github: Arc::new(github),
             config: Config::load(&Build::compiled()).expect("the build's tables"),
+            build: Build::at(self._kept.path()),
             limits: Arc::new(StaffLimits::default()),
             room,
             built: Some(BUILT.to_owned()),
@@ -200,6 +202,53 @@ fn each_open_row_has_its_stage() {
         oven.contains(URL) && oven.contains("last change 2026-12-17T10:00:00"),
         "{oven}"
     );
+}
+
+/// The time counts from the take and stops with the last merge; a row that nobody took has none. Breaks: count on after the
+/// merge; give a row of no taker a time; take the points of one row alone where two were taken together.
+#[test]
+fn a_taken_row_says_how_much_of_its_time_is_used() {
+    let epic = Epic::open();
+    let plan = "| task | owner | points | state |\n|---|---|---|---|\n\
+                | Oven: it bakes | dry-developer (took; was free (developer)) | 3 | open |\n\
+                | Door: it opens | dry-developer (took; was free (developer)) | 1 | open |\n\
+                | Sign: it hangs | free (developer) | 3 | open |\n";
+    fs::write(epic.folder.root().join(&epic.task).join("plan.md"), plan).expect("a plan");
+    fs::write(
+        epic._kept.path().join("times.toml"),
+        "[points]\n1 = \"15m\"\n3 = \"40m\"\n",
+    )
+    .expect("the times");
+    for row in ["Oven", "Door"] {
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: AUTHOR.to_owned(),
+            name: "dry-developer".to_owned(),
+            row: row.to_owned(),
+            repos: Vec::new(),
+            said: TakeSaid::default(),
+        };
+        let taken = epic.folder.append(&epic.task, &session(AUTHOR), taken.into(), None);
+        taken.expect("a take");
+    }
+    let shown = |minutes: i64| {
+        let mut reads = epic.reads(github());
+        let taken: Timestamp = AT.parse().expect("a moment");
+        reads.clock = Arc::new(Hands::at(taken + SignedDuration::from_mins(minutes)));
+        let stages = reads.serve(Ask::default()).expect("the store reads");
+        let rows = stages.rows.iter();
+        rows.map(|(key, row)| (key.row.clone(), row.time.map(|time| time.to_string())))
+            .collect::<Vec<_>>()
+    };
+    let rows =
+        |used: &str| ["Door", "Oven", "Sign"].map(|row| (row.to_owned(), (row != "Sign").then(|| used.to_owned())));
+    assert_eq!(shown(40), rows("40 min of 55 min used, 15 min left"));
+    assert_eq!(shown(70), rows("1 h 10 min of 55 min used, 15 min over"));
+
+    epic.merges(URL);
+    let merged = shown(70);
+    assert_eq!(merged[0].1.as_deref(), Some("1 h 10 min of 55 min used, 15 min over"));
+    assert_eq!(merged[1].1.as_deref(), Some("0 min of 55 min used, 55 min left"));
 }
 
 /// The approves that a path of the request asks for come before those that every request needs. Break: pass over the

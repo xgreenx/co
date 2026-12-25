@@ -12,14 +12,16 @@ use std::time::{Duration, Instant};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Serves};
 use co_core::{
-    At, Clock, Config, PrState, PullRequestRef, Refusal, ScopedAnswer as _, Sha, StaffLimits, TaskId, Whole as _,
+    At, Build, Clock, Config, PrState, PullRequestRef, Refusal, ScopedAnswer as _, Sha, StaffLimits, TaskId, Whole as _,
 };
 use co_github::{Checks, GitHub, GitHubError};
+use co_ledger::times::Times;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::room::{Part, Room};
 use co_store::order::Subtask;
 use co_store::raised::TellsQuestions as _;
+use co_store::roster::Roster;
 use co_store::steps::{RowSteps, Steps};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{ChangedPaths, Task, TaskFile, Tasks as _};
@@ -29,6 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::hook::left::{Left, Reviewed};
 use crate::standings::{OpenRequests, Told as Kept};
+use crate::taken::{Taken, TimeUsed};
 
 /// From how many minutes on an answer says how old it is: without an event the daemon looks at GitHub each five.
 const OLD: i64 = 6;
@@ -72,6 +75,8 @@ pub struct Standing {
     pub stage: Stage,
     /// How many of its steps are done; none for a row without steps.
     pub steps: Option<StepsDone>,
+    /// Its time, and what it used of it; none for one that nobody took or whose points give no time.
+    pub time: Option<TimeUsed>,
     /// What comes next, and who does it.
     pub next: String,
     /// How many of its requests merged.
@@ -101,12 +106,13 @@ impl From<&Steps> for StepsDone {
 }
 
 impl Standing {
-    fn of(stood: &Stood, requests: &[RowRequest], steps: Option<&Steps>) -> Standing {
+    fn of(stood: &Stood, requests: &[RowRequest], steps: Option<&Steps>, time: Option<TimeUsed>) -> Standing {
         let mut requests: Vec<&RowRequest> = requests.iter().collect();
         requests.sort_by_key(|one| matches!(one.stands, Requested::Merged(_)));
         Standing {
             stage: stood.next.stage(),
             steps: steps.map(StepsDone::from),
+            time,
             next: stood.next.to_string(),
             merged: stood.merged,
             requests: requests.into_iter().map(|one| one.pr.clone()).collect(),
@@ -116,11 +122,14 @@ impl Standing {
 }
 
 impl fmt::Display for Standing {
-    /// `in review, 3 of 5 steps done: approves by architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
+    /// `in review, 3 of 5 steps done, 40 min of 55 min used, 15 min left: approves by architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.stage)?;
         if let Some(StepsDone { done, all }) = self.steps {
             write!(f, ", {done} of {all} steps done")?;
+        }
+        if let Some(time) = &self.time {
+            write!(f, ", {time}")?;
         }
         write!(f, ": {}", self.next)?;
         let all = self.requests.len();
@@ -184,6 +193,8 @@ pub struct StageReads<G> {
     pub github: Arc<G>,
     /// Which approves a request needs.
     pub config: Config,
+    /// The settings, whose table of times each ask reads.
+    pub build: Build,
     /// Who is off the staff.
     pub limits: Arc<StaffLimits>,
     /// What tells of a change of the tasks, and holds the questions that rows wait for.
@@ -260,6 +271,30 @@ fn moved(task: &Task, row: &Row, requests: &[&PullRequestRef]) -> Option<At> {
         [said, settled, task.linked_at(pr)]
     });
     of_requests.flatten().chain(taken).max()
+}
+
+/// An open row and its requests.
+struct OpenRow<'t> {
+    task: &'t Task,
+    row: &'t Row,
+    requests: Vec<&'t PullRequestRef>,
+}
+
+impl OpenRow<'_> {
+    /// Its time by `times` and what it used of it at `now`, `plan` being its task's; one whose requests all merged used it
+    /// until the last merge.
+    fn time(&self, times: &Times, plan: &[Row], roster: &Roster, now: Timestamp) -> Option<TimeUsed> {
+        let taken = Taken::of(self.task, self.row.id())?;
+        let given = taken.given(times, plan)?;
+        let merges = self.requests.iter().map(|pr| {
+            let settled = self.task.settled.get(*pr)?;
+            Some(Timestamp::from(settled.at))
+        });
+        let last: Option<Vec<Timestamp>> = merges.collect();
+        let until = last.and_then(|merges| merges.into_iter().max()).unwrap_or(now);
+        let used = taken.clock(self.row, roster, Vec::new(), until).used().into();
+        Some(TimeUsed { given, used })
+    }
 }
 
 impl<G> StageReads<G> {
@@ -437,14 +472,29 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                 let (done, going): (Vec<_>, Vec<_>) = requests.iter().partition(|pr| task.merged(pr));
                 merged.extend(done.into_iter().cloned());
                 open.extend(going.into_iter().cloned());
-                rows.push((task, row, requests));
+                rows.push(OpenRow { task, row, requests });
             }
         }
         self.open(&open, &kept, &mut told)?;
         self.merged(&merged, &mut told);
 
+        let times = Times::of(&self.build).unwrap_or_else(|error| {
+            told.fails(&error);
+            None
+        });
+        let now = self.clock.now();
+        let used: Vec<Option<TimeUsed>> = self.staff.read(|_, roster| {
+            let used = |one: &OpenRow| one.time(times.as_ref()?, waits.rows(&one.task.id), roster, now);
+            rows.iter().map(used).collect()
+        })?;
+
         let mut rows_told = BTreeMap::new();
-        for (task, row, prs) in rows {
+        for (one, used) in rows.into_iter().zip(used) {
+            let OpenRow {
+                task,
+                row,
+                requests: prs,
+            } = one;
             let known = |pr: &&PullRequestRef| match told.stands.get(*pr) {
                 Some(stands) => Ok(RowRequest {
                     pr: (*pr).clone(),
@@ -470,7 +520,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                     task: id,
                     row: row.id().to_owned(),
                 };
-                rows_told.insert(key, Standing::of(&stood, &requests, steps));
+                rows_told.insert(key, Standing::of(&stood, &requests, steps, used));
             }
         }
         Ok(Stages {

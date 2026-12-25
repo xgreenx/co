@@ -69,6 +69,7 @@ pub mod state;
 pub mod stillneeded;
 pub mod storelink;
 pub mod stuck;
+pub mod taken;
 pub mod toolless;
 pub mod tried;
 pub mod unbegun;

@@ -16,13 +16,14 @@ use co_store::order::Subtask;
 use co_store::raised::{Stands, TaskQuestions, TellsQuestions as _};
 use co_store::roster::Roster;
 use co_store::store::ReadStore;
-use co_store::task::{Beside, Clock, Task, TaskFile, Tasks as _};
+use co_store::task::{Clock, Task, TaskFile, Tasks as _};
 use co_store::{OwnerCell, Row, Waits};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::duty::{Duty, Tell};
 use crate::rowtimes::{CountError, RowTurns as _};
+use crate::taken::Taken;
 
 /// How often the duty looks: often enough beside the least time that points give.
 const PACE: Duration = Duration::from_secs(5 * 60);
@@ -173,33 +174,27 @@ impl Duty for Overtime {
                 takes.entry(task.taken_with(row.id())).or_default().push(row);
             }
             for (together, mut own) in takes {
-                let taken = together.iter().filter_map(|row| task.row_takes.get(*row));
-                let Some(take) = taken.min_by_key(|take| take.at) else {
+                let Some(taken) = together.iter().find_map(|row| Taken::of(task, row)) else {
                     continue;
                 };
+                let take = taken.take;
                 // Whoever takes them next has a time of their own.
                 let key = format!("{id} {} {}", take.at, together.join(","));
                 let last = told.asked.as_ref().and_then(|asked| asked.get(&key)).copied();
                 // A mark outlasts a wait of its rows.
                 asked.extend(last.map(|gone| (key.clone(), gone)));
                 own.retain(|row| look.in_hands(task, row));
-                let given = times
-                    .given(rows.iter().filter(|one| together.contains(&one.id())))
-                    .minutes;
-                let whole = SignedDuration::from_mins(i64::from(given.0));
-                let since = take.at.into()..now;
-                let clock = |row: &Row, turns| {
-                    let held = look.roster.held_times(&task.id, row.id());
-                    task.clock(row.id(), &since, &Beside { turns, held })
+                let Some(given) = taken.given(&times, rows) else {
+                    continue;
                 };
+                let whole = SignedDuration::from_mins(i64::from(given.0));
+                let clock = |row: &Row, turns| taken.clock(row, &look.roster, turns, now);
                 // The one that waited least tells how long its member could work.
                 let clocks = own.iter().map(|row| (*row, clock(row, Vec::new()).used()));
                 let Some((longest, used)) = clocks.max_by_key(|(_, used)| *used) else {
                     continue;
                 };
-                let gone = if given == Minutes::default() {
-                    continue;
-                } else if used >= whole {
+                let gone = if used >= whole {
                     Gone::All
                 } else if used + used >= whole && !own.iter().any(|row| Look::open_request(task, row)) {
                     Gone::Half
