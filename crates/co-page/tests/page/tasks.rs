@@ -7,10 +7,11 @@ use co_core::daemon::Serves as _;
 use co_core::{Body, Build, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
 use co_fixtures::store::{GitStore, command};
 use co_fixtures::tasks::step;
-use co_page::tasks::{Filled, OpenTask, OpenTasks, Stand, Work};
+use co_page::tasks::{Bases, Filled, OpenRow, OpenTask, OpenTasks, Stand, Work};
 use co_page::written::Written;
 use co_shown::Line;
 use co_store::log::LogRow as _;
+use co_store::order::Base;
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use co_store::task::Step;
@@ -55,6 +56,16 @@ impl Page {
 
     pub(crate) fn standing(&self) -> Vec<OpenTask> {
         self.tasks().serve(()).expect("an answer").tasks
+    }
+
+    /// The log of the orders, a line for each of `lines`, which leave out who wrote it and when.
+    fn orders(&self, lines: &[&str]) {
+        let folder = self.home.path().join("tasks/order");
+        fs::create_dir_all(&folder).expect("a folder");
+        let line =
+            |line: &&str| format!(r#"{{"v":1,"at":"2026-12-18T10:00:00+00:00","by":"local_manager",{line}}}"#) + "\n";
+        let lines: String = lines.iter().map(line).collect();
+        fs::write(folder.join("events.jsonl"), lines).expect("the orders");
     }
 
     /// The route over this company.
@@ -406,7 +417,7 @@ fn each_task_and_each_row_says_where_it_stands() {
     ]);
     let standing = page.tasks().serve(()).expect("an answer");
 
-    let one = Base::default().after();
+    let one: Base = "1".parse().expect("a base");
     assert_eq!((standing.bases.board, standing.bases.global), (one, one));
     let tasks = standing
         .tasks
@@ -430,12 +441,12 @@ fn each_task_and_each_row_says_where_it_stands() {
     assert_eq!(
         rows.collect::<Vec<_>>(),
         [
-            (key("T-0002/Core"), Some(1), Some(2), false, false, RowStand::Open),
-            (key("T-0001/Menu"), Some(2), Some(4), false, false, RowStand::Open),
-            (key("T-0001/Till"), Some(1), Some(3), false, false, RowStand::Taken),
-            (None, None, None, false, false, RowStand::Open),
-            (key("T-0001/Sign"), Some(3), Some(1), true, false, RowStand::Waits),
-            (key("T-0001/Gate"), Some(4), Some(5), false, true, RowStand::Held),
+            (key("T-0002/Core"), Some(1), Some(2), false, false, Stand::Open),
+            (key("T-0001/Menu"), Some(2), Some(4), false, false, Stand::Open),
+            (key("T-0001/Till"), Some(1), Some(3), false, false, Stand::Taken),
+            (None, None, None, false, false, Stand::Open),
+            (key("T-0001/Sign"), Some(3), Some(1), true, false, Stand::Waits),
+            (key("T-0001/Gate"), Some(4), Some(5), false, true, Stand::Held),
         ]
     );
 }
@@ -449,5 +460,5 @@ fn an_answer_of_another_version_still_reads() {
     let text = serde_json::to_string(&page.standing()[0].rows[0]).expect("a row");
     let newer = text.replace(r#""state":"open""#, r#""state":"asleep""#);
     let read: OpenRow = serde_json::from_str(&newer).expect("a state of a newer version");
-    assert_eq!(read.state, RowStand::Other);
+    assert_eq!(read.state, Stand::Other);
 }
