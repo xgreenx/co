@@ -173,15 +173,17 @@ fn a_merge_of_the_program_waits_for_its_version() {
     }
 }
 
-/// While GitHub does not answer, a row with an open request is left out and the answer says why; the others stand.
-/// Break: call such a row's stage by what the store knows.
+/// Where GitHub does not answer, or names no request at that link, a row with it is left out and the answer says why; the
+/// others stand. Breaks: call such a row's stage by what the store knows; leave it out without a word.
 #[test]
 fn a_row_nobody_told_of_is_left_out() {
-    let epic = Epic::open();
-    let mut github = github();
-    github.failing.insert(Batch::Checks);
-    let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
-    assert_eq!(stage(&stages, "Oven"), None);
-    assert_eq!(stage(&stages, "Door"), Some(Stage::NotStarted));
-    assert!(stages.failed.is_some());
+    let mut silent = github();
+    silent.failing.insert(Batch::Checks);
+    for github in [silent, FakeGitHub::default()] {
+        let epic = Epic::open();
+        let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
+        assert_eq!(stage(&stages, "Oven"), None);
+        assert_eq!(stage(&stages, "Door"), Some(Stage::NotStarted));
+        assert!(stages.failed.is_some());
+    }
 }

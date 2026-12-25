@@ -340,15 +340,19 @@ impl<G: GitHub + Send + Sync> Serves for StageReads<G> {
 
         let mut stages = Stages::default();
         for (task, row, prs) in rows {
-            let known = |pr: &&PullRequestRef| {
-                let stands = told.stands.get(*pr)?.clone();
-                Some(RowRequest {
+            let known = |pr: &&PullRequestRef| match told.stands.get(*pr) {
+                Some(stands) => Ok(RowRequest {
                     pr: (*pr).clone(),
-                    stands,
-                })
+                    stands: stands.clone(),
+                }),
+                None => Err(format!("nobody told of {pr}")),
             };
-            let Some(requests) = prs.iter().map(known).collect::<Option<Vec<_>>>() else {
-                continue;
+            let requests = match prs.iter().map(known).collect::<Result<Vec<_>, String>>() {
+                Ok(requests) => requests,
+                Err(why) => {
+                    told.failed.get_or_insert(why);
+                    continue;
+                }
             };
             let mut stood = Stood::of(&waits.state(&task.id, row), &requests, moved(task, row, &prs));
             if hold.as_ref().is_some_and(|hold| hold.holds(&task.id, row.id())) {
