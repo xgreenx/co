@@ -852,7 +852,7 @@ pub enum Area {
     Daemon(DaemonArgs),
     /// The server of the owner's page, which its proxy hands each request to on a Unix socket.
     Page(PageArgs),
-    /// Builds the co that main names into bin/co-current; it takes no arguments.
+    /// Installs the co that main names as bin/co-current.
     Update(UpdateArgs),
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
     #[command(hide = true)]

@@ -51,6 +51,13 @@ pub struct What {
     pub part: Option<SignedDuration>,
 }
 
+impl What {
+    /// Whether it builds programs to be started.
+    pub(crate) fn builds(&self) -> bool {
+        self.command.starts_with(&["cargo".to_owned(), "build".to_owned()])
+    }
+}
+
 /// A run, as its file tells of it. The file tells and never commands: the process runs what it was started with.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {

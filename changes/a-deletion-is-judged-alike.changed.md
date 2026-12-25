@@ -1,2 +1,2 @@
 - **A deletion is judged alike however it is written.** `rm -r`, `find … -delete`, `find … -exec rm` and names handed on to `rm` are refused where a folder below is closed, one closed to changes alone (`Edit(…)`) included.
-- The hook reads the words behind a `$(…)` as words of the same command, and `"${list[@]}"` as the words of the list. A line that sets several names to several values each is judged with every combination.
+- The hook reads the words behind a `$(…)` as words of the same command, and `"${list[@]}"` as the words of the list. A line that deletes and sets several names to several values each is judged with every combination.

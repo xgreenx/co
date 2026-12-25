@@ -39,6 +39,17 @@ impl Provenance<'static> {
     }
 }
 
+impl<'a> Provenance<'a> {
+    /// The commit it was built at; none for a development build, or where git knew none.
+    pub fn commit(&self) -> Option<&'a str> {
+        match *self {
+            Self::Development { .. } => None,
+            Self::Version { commit, .. } => commit,
+            Self::Main { commit } => Some(commit),
+        }
+    }
+}
+
 /// The time of the commit this program was built from; none for a development build, or where git knew no commit.
 pub(crate) fn committed() -> Option<Timestamp> {
     env!("CO_COMMIT_TIME").parse().ok()

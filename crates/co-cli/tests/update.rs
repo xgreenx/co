@@ -25,8 +25,8 @@ use co_cli::cmd::daemon::managers::Managers;
 use co_cli::cmd::settings::Setting;
 use co_cli::cmd::update::live::{Live, Requests};
 use co_cli::cmd::update::{
-    CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Page, Source, Step, Tell, Told, Tree, Update,
-    UpdateArgs,
+    CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Only, Page, Source, Step, Tell, Told, Tree,
+    Update, UpdateArgs,
 };
 use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
@@ -41,7 +41,7 @@ use co_fixtures::staff::hired;
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
 use co_fixtures::{Prepared, Program};
-use co_github::{ActionsRun, Conclusion, JobAttempt, Landed, RunEvent, RunStatus};
+use co_github::{ActionsRun, Commit, Conclusion, JobAttempt, Landed, RunEvent, RunStatus};
 use co_messages::doubles::{OpenPrs, Planted, Unasked};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
@@ -146,6 +146,14 @@ exec git "$@"
 const RELEASED: &str = r#"#!/bin/sh
 case "$1" in --help) ;; commands) printf "msg\nmsg send\nsettings\n" ;; settings) printf "limits.toml\n" ;; msg) ;; *) echo "built by GitHub" ;; esac
 "#;
+
+/// A program like [`RELEASED`], of another version.
+const WRONG: &str = r#"#!/bin/sh
+case "$1" in --help) ;; commands) printf "msg\nmsg send\nsettings\n" ;; settings) printf "limits.toml\n" ;; msg) ;; *) echo "built of another version" ;; esac
+"#;
+
+/// The workflow file that builds the program of each release.
+const RELEASES: &str = ".github/workflows/release.yml";
 
 /// What the names of the files beside a binary end with.
 const ITS: [&str; 3] = [".toml", ".acts", ".web"];
@@ -409,14 +417,35 @@ impl Checkout {
 
     /// Pins `rev` with `release`, built of the commit `built`.
     fn release_built(&self, rev: &str, built: &str, release: &str) {
+        self.release_lines(
+            rev,
+            &format!("[package.metadata.co]\ncommit = \"{built}\"\n{release}\n"),
+        );
+    }
+
+    /// Pins `rev` with the `lines` of its release.
+    fn release_lines(&self, rev: &str, lines: &str) {
         self.manifest(&format!(
-            "[package.metadata.co]\ncommit = \"{built}\"\n{release}\n[dependencies]\n\
+            "{lines}[dependencies]\n\
              co-cli = {{ git = \"https://github.com/{PROGRAM_REPOSITORY}\", rev = \"{rev}\" }}\n"
         ));
     }
 
-    /// An update to the pinned `rev`, whose release `server` holds, on a disk with under `min_free` bytes free.
+    /// An update to the pinned `rev`, whose release `server` holds with the record of each program that `co`'s own
+    /// workflow built of it, on a disk with under `min_free` bytes free.
     fn fetch(&self, rev: &str, server: &Releases, min_free: u64) -> Ran {
+        let records = [RELEASED, WRONG].map(|program| (program, (own(rev), RELEASES.to_owned())));
+        self.fetch_with(rev, server, min_free, records)
+    }
+
+    /// An update to the pinned `rev`, whose release `server` holds, with these signed `records` of what built a program.
+    fn fetch_with<'a>(
+        &self,
+        rev: &str,
+        server: &Releases,
+        min_free: u64,
+        records: impl IntoIterator<Item = (&'a str, (Commit, String))>,
+    ) -> Ran {
         let mut env = self.env.clone();
         env.0
             .insert(OsString::from("RELEASES"), OsString::from(&server.address));
@@ -425,7 +454,10 @@ impl Checkout {
             deaf: false,
             failures: Mutex::new(Vec::new()),
         };
-        self.update_by(&env, &heard, min_free, &self.github(rev, vec![checked(rev)]))
+        let mut github = self.github(rev, vec![checked(rev)]);
+        let records = records.into_iter();
+        github.built_of = records.map(|(program, of)| (program.into(), of)).collect();
+        self.update_by(&env, &heard, min_free, &github)
     }
 
     /// The name of the binary of `rev` with HEAD's settings.
@@ -694,6 +726,14 @@ impl Fails for Tree {
     }
 }
 
+/// The commit `rev` of `co`'s own repository.
+fn own(rev: &str) -> Commit {
+    Commit {
+        repo: PROGRAM_REPOSITORY.parse().expect("a repository"),
+        rev: sha(rev),
+    }
+}
+
 /// The commit `text` names.
 fn sha(text: &str) -> Sha {
     text.parse().expect("a sha")
@@ -876,9 +916,8 @@ fn a_program_of_another_checksum_is_fetched_twice_and_stops_the_update() {
 #[test]
 fn a_corrected_checksum_brings_its_own_program() {
     let checkout = Checkout::open();
-    let wrong = RELEASED.replace("by GitHub", "of another version");
-    let rev = checkout.release(&release_of(&wrong));
-    let server = Releases::open(vec![Releases::holds(&wrong)]);
+    let rev = checkout.release(&release_of(WRONG));
+    let server = Releases::open(vec![Releases::holds(WRONG)]);
     assert_eq!(checkout.fetch(&rev, &server, 0).result, Ok(()));
     checkout.release_at(&rev, &release_of(RELEASED));
     let server = Releases::open(vec![Releases::holds(RELEASED)]);
@@ -886,9 +925,45 @@ fn a_corrected_checksum_brings_its_own_program() {
     assert_eq!(checkout.serves(), "built by GitHub");
 }
 
-/// Break: end the update where no program was fetched, or say nothing of it.
+/// Breaks: ask for no record; leave its commit or its workflow file out of what is asked; run the program before the
+/// answer; or leave it in `bin`.
 #[test]
-fn a_program_that_is_not_there_is_built_here() {
+fn a_program_without_the_record_of_its_release_never_runs() {
+    let program = format!("{RELEASED}\ntouch \"$BUILDS.ran\"\n").replace("case", "touch \"$BUILDS.ran\"; case");
+    let checkout = Checkout::open();
+    assert_eq!(checkout.update(&[]).result, Ok(()));
+    let serves = checkout.serves();
+    let rev = checkout.release(&release_of(&program));
+    let other = own(&"a".repeat(40));
+    let cases = [
+        (None, "no record"),
+        (Some((other, RELEASES)), "aaaa"),
+        (Some((own(&rev), ".github/workflows/ci.yml")), "ci.yml"),
+        (
+            Some((own(&rev), ".github/workflows/release.yml-old")),
+            "release.yml-old",
+        ),
+    ];
+    for (record, said) in cases {
+        let server = Releases::open(vec![Releases::holds(&program)]);
+        let record = record.map(|(of, by)| (program.as_str(), (of, by.to_owned())));
+        let ran = checkout.fetch_with(&rev, &server, 0, record);
+
+        let failed = checkout.fetched(&rev, &program).failed(Step::Record);
+        assert_eq!(ran.told(), [failed], "{}", ran.err);
+        assert!(ran.err.contains(said), "{}", ran.err);
+        assert_eq!(checkout.serves(), serves);
+        assert_eq!(checkout.binaries().len(), 1);
+        let staged = checkout.names(".co-");
+        assert!(!staged.iter().any(|name| name.len() > 60), "{staged:?}");
+        assert_eq!(checkout.builds(), 1);
+    }
+    assert!(!checkout.builds.with_extension("ran").exists());
+}
+
+/// Break: build here what was not fetched, or say nothing of it.
+#[test]
+fn a_program_that_is_not_there_stops_the_update() {
     let gone = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     let cut = Releases::holds(RELEASED);
     let cut = &cut[..cut.len() - 9];
@@ -904,18 +979,14 @@ fn a_program_that_is_not_there_is_built_here() {
         let checkout = Checkout::open();
         let rev = checkout.release(&release);
         let ran = checkout.fetch(&rev, &Releases::open(answers), 0);
-        assert_eq!(ran.result, Ok(()), "{}", ran.err);
-        let tree = match release == release_of(RELEASED) {
-            true => checkout.fetched(&rev, RELEASED),
-            false => checkout.pinned(&rev),
-        };
-        assert_eq!(checkout.serves(), format!("built {tree}"));
-        assert!(ran.err.contains(said) && ran.err.contains("built here"), "{}", ran.err);
+        assert_eq!(ran.stopped(), Some(Step::Fetch), "{}", ran.err);
+        assert_eq!(checkout.builds(), 0);
+        assert!(ran.err.contains(said), "{}", ran.err);
     }
 }
 
-/// The lines of a release that stay in the manifest as the pin moves on fetch nothing: the new commit is built here,
-/// and the log says why. Break: fetch without a look at the release's commit.
+/// The lines of a release that stay in the manifest as the pin moves on fetch nothing, and the log says why. Break:
+/// fetch without a look at the release's commit.
 #[test]
 fn a_release_of_another_commit_is_not_the_pin_s() {
     let checkout = Checkout::open();
@@ -925,9 +996,9 @@ fn a_release_of_another_commit_is_not_the_pin_s() {
     checkout.release_built(&rev, &old, &release_of(RELEASED));
     let server = Releases::open(vec![Releases::holds(RELEASED)]);
     let ran = checkout.fetch(&rev, &server, 0);
-    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert_eq!(ran.stopped(), Some(Step::Fetch), "{}", ran.err);
     assert_eq!(server.asked(), Vec::<String>::new());
-    assert_eq!(checkout.builds(), 1);
+    assert_eq!(checkout.builds(), 0);
     assert!(ran.err.contains(&format!("was built of {old}")), "{}", ran.err);
 }
 
@@ -1506,7 +1577,7 @@ fn a_worktree_updates_the_main_checkout_even_with_a_test_store() {
         out: &mut out,
     };
 
-    let code = ctx.run(UpdateArgs {}).expect("an update");
+    let code = ctx.run(UpdateArgs::default()).expect("an update");
 
     assert_eq!(code, ExitCode::SUCCESS);
     assert_eq!(checkout.current(), format!("co-{}", checkout.tree()));
@@ -1546,6 +1617,90 @@ fn a_failed_git_read_is_a_refusal_naming_the_read() {
         "{}",
         ran.err
     );
+}
+
+/// `co update` with `only`, in `checkout`, and what it printed.
+fn only(checkout: &Checkout, env: &Env, only: Only) -> Result<String, Refusal> {
+    let mut out = Vec::new();
+    let mut ctx = Context {
+        company: Company::new(env, Build::at(checkout.root.join("build")), SystemClock),
+        out: &mut out,
+    };
+    assert_eq!(ctx.run(UpdateArgs { only: Some(only) })?, ExitCode::SUCCESS);
+    Ok(String::from_utf8(out).expect("text"))
+}
+
+/// Break: name it by the pinned commit alone, by the settings of the last commit, or ask git for a path that is relative
+/// to another folder.
+#[test]
+fn a_checkout_s_program_is_named_as_an_update_names_it() {
+    let checkout = Checkout::open();
+    let name = || {
+        let checkout_of = checkout.root.clone();
+        only(&checkout, &checkout.env, Only::Name { checkout: checkout_of })
+    };
+    assert!(name().is_err(), "a checkout that pins no commit");
+    let rev = checkout.release(&release_of(RELEASED));
+    let server = Releases::open(vec![Releases::holds(RELEASED)]);
+    assert_eq!(checkout.fetch(&rev, &server, 0).result, Ok(()));
+    let named = name().expect("a name");
+    assert_eq!(named, format!("{}\n", checkout.current()));
+
+    let done = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["update", "name", "main"])
+        .current_dir(checkout.root.parent().expect("its folder"))
+        .env_clear()
+        .envs(&checkout.env.0)
+        .output()
+        .expect("co");
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert_eq!(String::from_utf8_lossy(&done.stdout), named, "{said}");
+
+    fs::write(checkout.root.join("build").join("company.toml"), "two").expect("the settings");
+    assert_ne!(name().expect("a name"), named);
+}
+
+/// Breaks: print the lines, or leave the file, without the record; print a checksum that is not the file's, or a line
+/// that a pin does not read; or write over a file that stands there.
+#[test]
+fn a_version_no_pin_names_is_fetched_with_its_record_and_its_lines() {
+    let checkout = Checkout::open();
+    let rev = checkout.root.head();
+    let file = checkout.root.with_file_name("tried");
+    let fetch = |proven: bool| {
+        let gh = checkout.root.with_file_name("tools").join("gh");
+        let ends = if proven { 0 } else { 1 };
+        gh.script(&format!("#!/bin/sh\nexit {ends}\n")).expect("the tool");
+        let server = Releases::open(vec![Releases::holds(RELEASED)]);
+        let mut env = checkout.env.clone();
+        env.0
+            .insert(OsString::from("RELEASES"), OsString::from(&server.address));
+        let (version, commit) = ("0.2.0".parse().expect("a version"), sha(&rev));
+        let file = file.clone();
+        only(&checkout, &env, Only::Fetch { version, commit, file })
+    };
+    let refused = fetch(false).expect_err("no record").to_string();
+    assert!(refused.contains("did not prove"), "{refused}");
+    assert!(!file.exists());
+
+    let lines = fetch(true).expect("the lines");
+    assert_eq!(fs::read_to_string(&file).expect("the program"), RELEASED);
+    checkout.release_lines(&rev, &lines);
+    let server = Releases::open(vec![Releases::holds(RELEASED)]);
+    assert_eq!(checkout.fetch(&rev, &server, 0).result, Ok(()));
+    assert_eq!(checkout.current(), format!("co-{}", checkout.fetched(&rev, RELEASED)));
+    let named = Only::Name {
+        checkout: checkout.root.clone(),
+    };
+    let named = only(&checkout, &checkout.env, named).expect("a name");
+    assert_eq!(named, format!("{}\n", checkout.current()));
+
+    fs::write(&file, "mine").expect("a file");
+    for proven in [true, false] {
+        let refused = fetch(proven).expect_err("a file stands there").to_string();
+        assert!(refused.contains("exists"), "{refused}");
+        assert_eq!(fs::read_to_string(&file).expect("the file"), "mine");
+    }
 }
 
 #[test]

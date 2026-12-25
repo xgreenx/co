@@ -283,6 +283,31 @@ fn a_passed_run_says_how_many_tests_ran() {
     }
 }
 
+/// Breaks: leave the program out; name one of a build that did not pass.
+#[test]
+fn a_build_s_owner_hears_where_its_program_is() {
+    let case = Case::new();
+    let run = case.add_command(ADA, &["cargo", "build"]);
+    case.told();
+    let folder = case.folder.path().join("1.programs");
+    fs::create_dir(&folder).expect("a folder");
+    fs::write(folder.join("engine"), "").expect("a program");
+    case.end(run, End::Passed);
+    let [(_, text)] = case.told().try_into().expect("one notice");
+    let built = format!(
+        "**Run 1 passed:** `cargo build`; it built `{}`; its output: ",
+        folder.join("engine").display()
+    );
+    assert!(text.starts_with(&built), "{text}");
+
+    let cut = case.add_command(ADA, &["cargo", "build"]);
+    case.told();
+    fs::rename(&folder, case.folder.path().join("2.programs")).expect("its programs");
+    case.end(cut, End::Failed(Some(101)));
+    let [(_, text)] = case.told().try_into().expect("one notice");
+    assert!(!text.contains("it built"), "{text}");
+}
+
 /// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; or tell it of a run
 /// over what is private.
 #[test]

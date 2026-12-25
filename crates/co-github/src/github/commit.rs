@@ -13,7 +13,7 @@ use super::error::GitHubError;
 use super::gate::{Gate, NO_MACHINE, Tested};
 
 /// The branch the commit is on.
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 /// The checks that prove a commit.
 const LINUX: Checks = Checks {
     path: ".github/workflows/ci.yml",
