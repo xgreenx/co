@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::messages::{Came, TakenOff, WatcherNotice};
+use crate::word::{Said, Word};
 use co_core::details::Details;
 use co_core::{
     At, ChatTaskId, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, Whole as _, WordId,
@@ -734,6 +735,24 @@ impl Mailroom {
     /// company.
     pub fn task_of_item(&self, n: u32) -> Option<&TaskId> {
         self.index.item_tasks.get(&n)
+    }
+
+    /// The task in whose talk each of `all`, the owner's words in order, stands: the one it names, or the one of the
+    /// item it answers, or of the word it takes back; none for a word of the whole company.
+    pub fn word_tasks(&self, all: &[Said]) -> BTreeMap<WordId, TaskId> {
+        let mut tasks: BTreeMap<WordId, TaskId> = BTreeMap::new();
+        for said in all {
+            let Some(word) = &said.word else { continue };
+            let of = match word {
+                Word::Answer { item, .. } | Word::AskBack { item, .. } | Word::Later { item, .. } => {
+                    self.task_of_item(*item).cloned()
+                }
+                Word::Undo { word } => tasks.get(word).cloned(),
+                named => named.task().cloned(),
+            };
+            tasks.extend(of.map(|of| (said.id, of)));
+        }
+        tasks
     }
 
     /// The items of `task` that left the owner's list, by their numbers.

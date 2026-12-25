@@ -18,7 +18,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::{Awaited, Sent, Until};
 use co_messages::messages::room::Room;
-use co_messages::word::{Said, Word, Words};
+use co_messages::word::{Said, Words};
 use co_shown::{Line, Passage, Screens};
 use co_store::store::ReadStore;
 use co_store::task::{TaskFile, Tasks as _};
@@ -303,20 +303,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
 impl<S> TaskTalk<S> {
     /// The words of `all` that belong to `task`, or to no task.
     pub(crate) fn of_task<'w>(&self, task: Option<&TaskId>, all: &'w [Said]) -> Vec<&'w Said> {
-        let mut tasks: BTreeMap<WordId, TaskId> = BTreeMap::new();
-        self.room.read(|mailroom| {
-            for said in all {
-                let Some(word) = &said.word else { continue };
-                let of = match word {
-                    Word::Answer { item, .. } | Word::AskBack { item, .. } | Word::Later { item, .. } => {
-                        mailroom.task_of_item(*item).cloned()
-                    }
-                    Word::Undo { word } => tasks.get(word).cloned(),
-                    named => named.task().cloned(),
-                };
-                tasks.extend(of.map(|of| (said.id, of)));
-            }
-        });
+        let tasks = self.room.read(|mailroom| mailroom.word_tasks(all));
         all.iter().filter(|said| tasks.get(&said.id) == task).collect()
     }
 
