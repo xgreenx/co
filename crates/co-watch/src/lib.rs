@@ -17,6 +17,7 @@ pub mod calls;
 pub mod checks;
 pub mod conflicts;
 mod day;
+pub mod dayreader;
 pub mod deadline;
 pub mod deploys;
 pub mod diskspace;

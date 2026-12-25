@@ -1,5 +1,8 @@
+use std::fs;
+
 use co_session::session::SessionId;
 use co_session::transcript::Transcript;
+use co_session::turns::By;
 
 use crate::fixture::{Line, Transcripts};
 
@@ -42,4 +45,60 @@ fn a_conversation_holds_what_its_last_call_read() {
     ];
     written.session("project", &id, &calls);
     assert_eq!(context().unwrap(), Some(3210));
+}
+
+/// A line of a transcript, `fields` after its time.
+fn said(kind: &str, uuid: &str, at: &str, fields: &str) -> String {
+    format!(r#"{{"type":"{kind}","uuid":"{uuid}","timestamp":"{at}",{fields}}}"#)
+}
+
+/// Breaks: fold a text's lines, and a key broken over two of them stands in one with a space; take the app's prompts, a
+/// subagent's answer or what a tool gave for something said; count a line twice; or drop the first line.
+#[test]
+fn the_turns_of_some_hours_are_what_a_person_and_the_model_said_as_written() {
+    let written = Transcripts::new();
+    let transcript = written.empty();
+    let human = r#""origin":{"kind":"human"},"message":{"content":"Merge\n  it."}"#;
+    let queued = r#""attachment":{"type":"queued_command","prompt":"And this.","origin":{"kind":"human"}}"#;
+    let answer = |text: &str| format!(r#""message":{{"content":[{{"type":"text","text":"{text}"}}]}}"#);
+    let lines = [
+        said("user", "u-1", "2026-12-25T05:00:00Z", human),
+        said(
+            "user",
+            "u-2",
+            "2026-12-25T05:01:00Z",
+            r#""origin":{"kind":"plugin"},"message":{"content":"Mail."}"#,
+        ),
+        said(
+            "user",
+            "u-3",
+            "2026-12-25T05:02:00Z",
+            r#""message":{"content":[{"type":"tool_result","content":"ls"}]}"#,
+        ),
+        said("assistant", "a-1", "2026-12-25T06:00:00Z", &answer("Merged.")),
+        said("assistant", "a-1", "2026-12-25T06:00:00Z", &answer("Merged.")),
+        said(
+            "assistant",
+            "a-2",
+            "2026-12-25T06:01:00Z",
+            &format!(r#""isSidechain":true,{}"#, answer("Aside.")),
+        ),
+        said("attachment", "u-4", "2026-12-25T07:00:00Z", queued),
+        said("user", "u-5", "2026-12-26T05:00:00Z", human),
+    ];
+    fs::write(transcript.path(), lines.join("\n") + "\n").unwrap();
+    let turns = |from: &str, to: &str| {
+        let turns = transcript.turns(from.parse().unwrap(), to.parse().unwrap()).unwrap();
+        let shown = turns.into_iter().map(|turn| (turn.by, turn.text));
+        shown.collect::<Vec<_>>()
+    };
+    let day = [
+        (By::Person, "Merge\n  it.".to_owned()),
+        (By::Model, "Merged.".to_owned()),
+        (By::Person, "And this.".to_owned()),
+    ];
+    assert_eq!(turns("2026-12-25T05:00:00Z", "2026-12-26T05:00:00Z"), day);
+    assert_eq!(turns("2026-12-25T05:00:01Z", "2026-12-25T07:00:00Z"), day[1..2]);
+    fs::remove_file(transcript.path()).unwrap();
+    assert_eq!(turns("2026-12-25T05:00:00Z", "2026-12-26T05:00:00Z"), []);
 }

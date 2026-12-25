@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use co_core::{Build, ConfigError, Home};
+use jiff::civil::Date;
+use regex::Regex;
 use serde::Deserialize;
 
 /// The file's name in the build folder.
@@ -19,12 +21,49 @@ pub struct ReaderToml {
     pub dollars: f64,
     /// Each repository's clone under the home, by `<owner>/<name>`.
     repositories: BTreeMap<String, PathBuf>,
+    /// The reading of each day; none without it.
+    pub day: Option<DayToml>,
+}
+
+/// `[day]`: how what the company said in a day is read.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DayToml {
+    /// The last day that is read.
+    pub last: Date,
+    /// The most its text may cost, in dollars at list price.
+    pub dollars: f64,
+    /// Where each day's list goes, under the home.
+    folder: PathBuf,
+    /// What keeps a turn out, beside what `page.toml` never shows: a pattern each.
+    #[serde(default)]
+    left_out: Vec<String>,
+}
+
+impl DayToml {
+    /// The folder of the lists.
+    pub fn folder(&self, home: &Home) -> PathBuf {
+        home.path().join(&self.folder)
+    }
+
+    /// The patterns of what stays out.
+    pub fn left_out(&self) -> Result<Vec<Regex>, ConfigError> {
+        let patterns = self.left_out.iter().map(|pattern| Regex::new(pattern));
+        patterns
+            .collect::<Result<_, _>>()
+            .map_err(|source| ConfigError::Pattern {
+                place: format!("{FILE}: left_out under [day]"),
+                source,
+            })
+    }
 }
 
 impl ReaderToml {
     /// The file in `build`.
     pub fn of(build: &Build) -> Result<ReaderToml, ConfigError> {
-        build.read(FILE)
+        let file: ReaderToml = build.read(FILE)?;
+        file.day.as_ref().map(DayToml::left_out).transpose()?;
+        Ok(file)
     }
 
     /// Each repository's clone, by `<owner>/<name>`.
