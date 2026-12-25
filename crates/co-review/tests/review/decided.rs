@@ -5,14 +5,16 @@ use std::error::Error;
 use std::fs;
 
 use co_core::company::OWNER;
+use co_core::{PrSettled, PrState};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::logs::Warnings;
-use co_fixtures::tasks::REPO;
+use co_fixtures::pr;
+use co_fixtures::tasks::{REPO, pull};
 use co_ledger::Projects;
 use co_ledger::decisions::PAGE;
 use co_ledger::decisions::{Decision, Ends, Level, Reach};
 use co_review::decided::Holdings as _;
-use co_review::finish::{How, Proof};
+use co_review::finish::How;
 use co_review::plan::HandFile;
 use co_store::log::LogRow as _;
 use co_store::task::Step;
@@ -112,8 +114,9 @@ fn the_page_moves_a_decision_to_over_as_its_row_and_its_task_close() -> Outcome 
             .collect()
     };
     let mut co = desk.co("manager");
-    let left = [Proof::Link("https://example.org/lock".to_owned())];
-    co.finish(desk.id(), "A", How::Done(&left), None::<&FakeGitHub>)?;
+    let (url, state) = (pull(pr!(9)), PrState::Merged);
+    desk.write_as("manager", PrSettled { url, state })?;
+    co.finish(desk.id(), "A", How::Done(&[]), None::<&FakeGitHub>)?;
     assert_eq!(over(&desk.file(PAGE.name())), ["P-0001"]);
     let counts = || Ok::<_, Box<dyn Error>>(desk.store().holding_counts(&Projects::of(co.build)?)?);
     assert_eq!(counts()?, BTreeMap::from([(desk.task.clone(), 2)]));
