@@ -528,22 +528,27 @@ fn a_row_that_could_not_be_given_back_is_given_back_by_the_next_pass() {
     assert_eq!(case.cell(), "free (developer)");
 }
 
-/// Breaks, each in turn: wait a day for a member who left; free the row of one whom a limit stops as fast.
+/// Breaks, each in turn: wait a day for a member who left, or for one set to off; free the row of one between two
+/// sessions as fast.
 #[test]
-fn the_row_of_a_member_who_left_is_free_at_once_and_one_who_is_off_keeps_it() {
-    for (state, frees) in [(None, true), (Some(Presence::Off), false)] {
+fn the_row_of_a_member_who_left_or_is_off_is_free_at_once_and_one_without_a_session_keeps_it() {
+    let ways = [
+        (None, Some("is no longer on the staff")),
+        (Some(Presence::Off), Some("is set to off")),
+        (Some(Presence::Down), None),
+    ];
+    for (state, because) in ways {
         let case = Case::new();
         case.log(step(Step::Execution, "on it"));
         case.peer(state);
         let told = case.told_at("2026-12-17T10:05:00Z");
-        assert_eq!(case.cell() == "free (developer)", frees, "{state:?}");
+        assert_eq!(case.cell() == "free (developer)", because.is_some(), "{state:?}");
         let to: Vec<&str> = told.iter().map(|(to, _)| to.as_str()).collect();
-        assert_eq!(to, &[LEAD][..usize::from(frees)], "{state:?}");
-        if let Some((_, text)) = told.first() {
-            assert!(
-                text.contains("dry-peer took it and is no longer on the staff. "),
-                "{text}"
-            );
+        // `co` refuses a message to one that is off.
+        assert_eq!(to, &[LEAD][..usize::from(because.is_some())], "{state:?}");
+        if let Some(because) = because {
+            let text = &told.first().unwrap().1;
+            assert!(text.contains(&format!("dry-peer took it and {because}. ")), "{text}");
         }
     }
 }
@@ -589,7 +594,7 @@ impl Case {
 /// Breaks, one a stop: leave its arm out of `members`. And: forget what the passes before found.
 #[test]
 fn time_in_which_its_member_cannot_work_counts_for_no_row() {
-    for stop in [Stop::State(Presence::Off), Stop::State(Presence::Stuck), Stop::Limit] {
+    for stop in [Stop::State(Presence::Stuck), Stop::Limit] {
         let case = Case::new();
         // Ten hours at work, fourteen stopped, and fourteen at work again.
         case.stops(stop, "2026-12-17T20:00:00Z");
@@ -604,6 +609,32 @@ fn time_in_which_its_member_cannot_work_counts_for_no_row() {
             "{stop:?}"
         );
     }
+}
+
+/// Breaks, each in turn: tell of it at each pass; forget it while another session of the member works; take the next
+/// question for this one.
+#[test]
+fn a_member_a_day_at_a_question_keeps_its_row_and_the_lead_hears_it_once() {
+    let case = Case::new();
+    let hears = |since: &str| {
+        let text = format!(
+            "**dry-peer has stood at a question in its own window since {since}** and can't go on until a person answers \
+             it there. It keeps what it took: {TASK} `Menu`. Leave it there, or give it to another with `bin/co plan`."
+        );
+        [(LEAD.to_owned(), text)]
+    };
+    case.stops(Stop::State(Presence::Stuck), AT);
+    assert_eq!(case.told_at("2026-12-18T09:00:00Z"), [], "an hour early");
+    assert_eq!(case.told(), hears(AT));
+    case.peer(Some(Presence::Working));
+    assert_eq!(case.told_at("2026-12-18T11:00:00Z"), [], "another session of it works");
+    case.peer(Some(Presence::Stuck));
+    assert_eq!(case.told_at(NEXT), [], "once");
+    // Answered, it stands at the next one.
+    case.stops(Stop::State(Presence::Stuck), "2026-12-19T09:30:00Z");
+    assert_eq!(case.told_at("2026-12-20T09:00:00Z"), []);
+    assert_eq!(case.told_at("2026-12-20T10:00:00Z"), hears("2026-12-19T09:30:00+00:00"));
+    assert!(case.cell().starts_with("dry-peer (took"));
 }
 
 /// Break: leave the holds that ended out of `look`.
