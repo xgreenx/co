@@ -351,7 +351,7 @@ fn a_verdict_on_a_linked_pr_appends_its_thread() {
         subject: subject(URL),
         sha: commit_id(HEAD),
         role: "team-lead".into(),
-        required: Vec::new(),
+        required: Default::default(),
         name: "lead-1".into(),
     };
     folder
@@ -703,7 +703,7 @@ fn the_status_links_the_thread_and_says_whose_turn() {
         subject: subject(URL),
         sha: commit_id(HEAD),
         role: "security-auditor".into(),
-        required: Vec::new(),
+        required: Default::default(),
         name: String::new(),
     };
     let auditor = session("local_security-auditor");

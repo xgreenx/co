@@ -294,7 +294,7 @@ pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
         decision,
         checks: Vec::new(),
         note: String::new(),
-        required: Vec::new(),
+        required: Default::default(),
         name: String::new(),
         base_sha: Some(commit_id(BASE_TIP)),
         findings: Vec::new(),

@@ -79,7 +79,7 @@ impl On<'_> {
             decision,
             checks: Vec::new(),
             note: String::new(),
-            required: groups(self.required),
+            required: groups(self.required).into(),
             name: String::new(),
             base_sha: None,
             findings: Vec::new(),
@@ -242,7 +242,7 @@ impl Case {
             decision,
             checks: Vec::new(),
             note: String::new(),
-            required: Vec::new(),
+            required: Default::default(),
             name: String::new(),
             base_sha: None,
             findings: Vec::new(),
@@ -315,7 +315,7 @@ impl Case {
             subject: subject(URL),
             sha: commit_id(sha),
             role: self.role(who).as_str().into(),
-            required: groups(required),
+            required: groups(required).into(),
             name: String::new(),
         };
         self.by(who, message)

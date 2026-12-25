@@ -153,7 +153,7 @@ fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
         decision: Decision::Approve,
         checks: Vec::new(),
         note: String::new(),
-        required: Vec::new(),
+        required: Default::default(),
         name: "rev-1".to_owned(),
         base_sha: base_sha.map(commit_id),
         since: None,

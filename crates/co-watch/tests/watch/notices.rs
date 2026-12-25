@@ -3110,7 +3110,7 @@ fn passed_ci(draft: bool) -> FakeGitHub {
 fn decided(folder: &TaskFolder, task: &str, (member, role): (&str, &str), decision: Decision) {
     let required = ["developer", "team-lead"].map(|role| vec![role.to_owned()]).to_vec();
     let verdict = Verdict {
-        required,
+        required: required.into(),
         sha: Some(commit_id(HEAD)),
         ..verdict_of(role, decision)
     };

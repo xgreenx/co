@@ -521,7 +521,7 @@ fn a_tag_only_its_authors_position_could_review_is_refused_and_an_untag_takes_it
     assert!(required.is_empty(), "no write recorded the PR's groups: {required:?}");
     let review = Verdict {
         subject: subject(OTHER),
-        required: vec![vec!["developer".to_owned()]],
+        required: vec![vec!["developer".to_owned()]].into(),
         ..verdict_of("architect", Decision::Approve)
     };
     desk.write_as("architect", review)?;

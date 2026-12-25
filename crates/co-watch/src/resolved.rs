@@ -269,7 +269,7 @@ impl Look {
     /// Each end of a row that `task`'s log has, oldest first, with the member who ended it.
     fn ends(task: &Task) -> impl DoubleEndedIterator<Item = (&Finished, &str)> {
         task.events.iter().filter_map(|event| match &event.body {
-            Body::Finished(finished) => Some((finished, task.member_id(&event.session))),
+            Body::Finished(finished) => Some((&**finished, task.member_id(&event.session))),
             _ => None,
         })
     }
