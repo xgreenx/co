@@ -343,7 +343,7 @@ impl Questioning {
     }
 
     /// Ends `open` with what the owner wrote to its item as `word`.
-    fn word(&self, scene: &Scene, open: &Open, word: WordId) -> Result<Answered, Refusal> {
+    pub(crate) fn word(&self, scene: &Scene, open: &Open, word: WordId) -> Result<Answered, Refusal> {
         let said = self.deciding.words.get(word)?;
         let item = self
             .sending
