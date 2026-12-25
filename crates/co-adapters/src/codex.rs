@@ -239,32 +239,6 @@ impl Codex {
         self.home.make_own().map_err(io)?;
         fs::set_permissions(&self.home, Permissions::from_mode(0o700)).map_err(io)
     }
-
-    /// Whether Codex holds a sign-in, by `codex login status` run as the summons run it; with none, the member halts
-    /// on the owner's step.
-    fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
-        let mut argv = vec![self.executable.clone(), "login".to_owned(), "status".to_owned()];
-        argv.extend(Switch::of(STORE).args());
-        let ran = |source| AdapterError::Run {
-            vendor: Vendor::Codex,
-            source,
-        };
-        let done = System::default()
-            .run(&Command::new(argv, STATUS_WITHIN).env(Env::of_member(home, &self.env())))
-            .map_err(ran)?;
-        if done.code == Some(1) {
-            return Err(AdapterError::SignIn {
-                vendor: Vendor::Codex,
-                why: format!(
-                    "is missing: {} needs `codex login --device-auth` under its CODEX_HOME, {}, which {OWNER} \
-                     runs in a terminal",
-                    card.name,
-                    self.home.display()
-                ),
-            });
-        }
-        done.checked().map(drop).map_err(ran)
-    }
 }
 
 /// The adapter that runs the CLI `install` names.
@@ -291,6 +265,31 @@ impl Adapter for Codex {
         self.keep_home()?;
         self.signed_in(card, home)?;
         Ok(Vec::new())
+    }
+
+    /// By `codex login status`, run as the summons run it.
+    fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
+        let mut argv = vec![self.executable.clone(), "login".to_owned(), "status".to_owned()];
+        argv.extend(Switch::of(STORE).args());
+        let ran = |source| AdapterError::Run {
+            vendor: Vendor::Codex,
+            source,
+        };
+        let done = System::default()
+            .run(&Command::new(argv, STATUS_WITHIN).env(Env::of_member(home, &self.env())))
+            .map_err(ran)?;
+        if done.code == Some(1) {
+            return Err(AdapterError::SignIn {
+                vendor: Vendor::Codex,
+                why: format!(
+                    "is missing: {} needs `codex login --device-auth` under its CODEX_HOME, {}, which {OWNER} \
+                     runs in a terminal",
+                    card.name,
+                    self.home.display()
+                ),
+            });
+        }
+        done.checked().map(drop).map_err(ran)
     }
 
     fn skills(&self) -> PathBuf {
