@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use co_core::{Build, ConfigError, Refusal, Repo};
 use jiff::SignedDuration;
@@ -19,6 +19,8 @@ const FILE: &str = "lanes.toml";
 #[serde(deny_unknown_fields)]
 pub struct Lanes {
     programs: Vec<Program>,
+    /// The programs of `programs` that a member may start past the queue. Without the list each may be.
+    by_hand: Option<Vec<Program>>,
     /// How many runs of the main lane go at once.
     #[serde(default = "Lanes::one")]
     main: NonZeroUsize,
@@ -329,6 +331,11 @@ impl Lanes {
         build.read(FILE)
     }
 
+    /// The settings in `build`; none without the file.
+    pub fn if_there(build: &Build) -> Result<Option<Lanes>, ConfigError> {
+        build.read_if_there(FILE)
+    }
+
     fn one() -> NonZeroUsize {
         NonZeroUsize::MIN
     }
@@ -359,6 +366,23 @@ impl Lanes {
             "the queue does not start `{asked}`; it starts: {}",
             known.join(", ")
         )))
+    }
+
+    /// Whether a member starts `command` through the queue alone: it is one the queue starts, or the script that starts
+    /// one, and the settings leave neither to be started by hand. One that asks for its help or version is free.
+    pub fn queued_only(&self, command: &[String]) -> bool {
+        let Some(free) = &self.by_hand else { return false };
+        let starts = |programs: &[Program]| programs.iter().any(|program| program.starts(command));
+        let asks = |word: &String| ["--help", "-h", "--version", "-V"].contains(&word.as_str());
+        let own = command.iter().take_while(|word| *word != "--");
+        (starts(&self.programs) || self.is_script(command)) && !starts(free) && !own.into_iter().any(asks)
+    }
+
+    /// Whether `command` is a script that lays out a repository's runs.
+    fn is_script(&self, command: &[String]) -> bool {
+        let name = command.first().and_then(|word| Path::new(word).file_name());
+        let mut scripts = self.repo.values().filter_map(|repo| repo.run.as_deref());
+        name.is_some() && scripts.any(|script| script.file_name() == name)
     }
 
     /// How a run with this reason goes ahead of the others.
