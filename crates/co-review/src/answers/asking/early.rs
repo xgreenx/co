@@ -5,8 +5,7 @@ use co_github::github::pull_request::PullRequest;
 use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
 
-use super::Standing;
-use super::asking::{AskedAt, AskedOfAuthor, HeadTexts};
+use super::{AskedAt, AskedHead, AskedOfAuthor, HeadTexts, Standing};
 use crate::company::{Company, CompanyError};
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
@@ -43,7 +42,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             sha: &pr.head_sha,
         };
         let head = self.head_now(&mut HeadTexts::new(github, at), &questions)?;
-        let waits = |head: &super::AskedHead| {
+        let waits = |head: &AskedHead| {
             let open = head.questions(|standing| *standing == Standing::Open);
             open.iter().any(|question| !head.is_later(question))
         };

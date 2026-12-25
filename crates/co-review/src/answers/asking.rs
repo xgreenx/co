@@ -24,6 +24,7 @@ use crate::scope::InScope;
 use crate::sets::Questions;
 use crate::verdict::Judgment;
 
+mod early;
 mod pick;
 mod reviewing;
 
@@ -39,14 +40,14 @@ pub struct AskedAt<'a> {
 }
 
 /// The files of a pull request at its head, each read from GitHub once.
-pub(crate) struct HeadTexts<'a, G> {
+struct HeadTexts<'a, G> {
     github: &'a G,
     at: AskedAt<'a>,
     read: HashMap<String, Option<String>>,
 }
 
 impl<'a, G: GitHub> HeadTexts<'a, G> {
-    pub(crate) fn new(github: &'a G, at: AskedAt<'a>) -> HeadTexts<'a, G> {
+    fn new(github: &'a G, at: AskedAt<'a>) -> HeadTexts<'a, G> {
         HeadTexts {
             github,
             at,
@@ -158,7 +159,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The settings of the questions; none where no build file holds them or they are off.
-    pub(crate) fn questions_asked(&self) -> Result<Option<Questions>, CompanyError> {
+    fn questions_asked(&self) -> Result<Option<Questions>, CompanyError> {
         Ok(Questions::of(self.build)?)
     }
 
@@ -178,7 +179,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// How each question stands at the head of `texts`, one that was not asked there yet worked out and not recorded.
-    pub(crate) fn head_now<G: GitHub>(
+    fn head_now<G: GitHub>(
         &self,
         texts: &mut HeadTexts<'_, G>,
         questions: &Questions,
@@ -622,13 +623,13 @@ struct Blank<'h> {
 }
 
 /// What `co pr link` prints of a change's questions: those still open, with the text of each, and the list to fill.
-pub(crate) struct AskedOfAuthor<'h> {
-    pub(crate) task_id: &'h str,
-    pub(crate) pr: &'h PullRequestRef,
-    pub(crate) questions: &'h Questions,
-    pub(crate) head: &'h AskedHead,
+struct AskedOfAuthor<'h> {
+    task_id: &'h str,
+    pr: &'h PullRequestRef,
+    questions: &'h Questions,
+    head: &'h AskedHead,
     /// Whether the questions past the limit are printed too.
-    pub(crate) all: bool,
+    all: bool,
 }
 
 impl fmt::Display for AskedOfAuthor<'_> {

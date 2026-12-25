@@ -14,6 +14,7 @@ use co_command::push::PushSearch;
 use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim};
 use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::{Acts, Build, Env, Home, Refusal};
+use co_github::GitHub as _;
 use co_messages::queue::QueueCheck;
 
 use crate::cmd::env_file::EnvFile;
