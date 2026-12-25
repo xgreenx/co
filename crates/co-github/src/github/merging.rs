@@ -40,9 +40,18 @@ impl Merging {
     /// Merges `theirs` into `ours` in the bare repository at `repo`, under no setting of the user's. A git that cannot
     /// make the merge is an error, never a conflict.
     pub fn of(repo: &Path, ours: &str, theirs: &str) -> Result<Merging> {
+        Merging::tried(repo, &[ours, theirs])
+    }
+
+    /// What git's own revert of the way from `start` to `landed` gives on top of `ours`.
+    pub fn without(repo: &Path, ours: &str, (start, landed): (&str, &str)) -> Result<Merging> {
+        Merging::tried(repo, &[&format!("--merge-base={landed}"), ours, start])
+    }
+
+    fn tried(repo: &Path, sides: &[&str]) -> Result<Merging> {
         let git = Tool::own_git().with_deadline(DEADLINE);
         let args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"];
-        let command = git.command(&[&args[..], &[ours, theirs]].concat()).cwd(repo);
+        let command = git.command(&[&args[..], sides].concat()).cwd(repo);
         let done = command.within(&git.process)?;
         let mut parts = done.stdout.split('\0').filter(|part| !part.is_empty());
         let tree = parts.next().map(str::to_owned);
