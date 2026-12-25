@@ -29,8 +29,8 @@ use co_cli::unwound::Unwound;
 use co_core::company::OWNER;
 use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
 use co_core::{
-    At, Build, CompanySession, Config, Env, Finished, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock,
-    Way,
+    At, Build, CLAUDE_CHILD, CompanySession, Config, Env, Finished, Home, HookRoom, Pid, Presence, StaffList, StaffRow,
+    SystemClock, Way,
 };
 use co_fixtures::staff::{held, hired};
 use co_fixtures::store::{GitStore, git};
@@ -49,7 +49,6 @@ use co_messages::word::{FileRoom, FileRoomRoute, Said, Word};
 use co_review::fresh::HandOver;
 use co_session::conversation::Reads;
 use co_session::session::SessionId;
-use co_staff::wake::CLAUDE_CHILD;
 use co_store::log::LogRow as _;
 use co_store::roster::{Began, Change, Roster};
 use co_store::store::Writer;
@@ -1693,7 +1692,7 @@ fn a_cleared_session_s_start_is_in_the_staff_log() -> Result<(), Box<dyn Error>>
         })
     };
     let known = [heard("local_peer").line()?, heard("local_dev").line()?];
-    fs::write(&log, format!("{}{}\n", &*STAFF, known.join("\n")))?;
+    fs::write(&log, format!("{}{}\n", *STAFF, known.join("\n")))?;
     lab.store.git(&["commit", "-q", "-a", "-m", "conversations"]);
     let serving = lab.serving_by_home();
     let start = |session: &str, args: &[&str]| -> Result<Vec<Began>, Box<dyn Error>> {
@@ -2032,6 +2031,7 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
         at: "2026-12-18T10:01:00+00:00".parse()?,
         entry: "W-0002".to_owned(),
         words: "go on".to_owned(),
+        stops: None,
     })?;
     let clears = lab.prompted(LAST);
     assert_eq!((clears.ids.as_slice(), clears.wait_s), (&[][..], 0));

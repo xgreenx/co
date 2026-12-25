@@ -554,7 +554,11 @@ impl<'a> Company<'a> {
     /// Whether the claude that runs the command was started inside another one; beside a `CO_STORE` folder, which the
     /// environment names the session of, never.
     pub(crate) fn nested(&self) -> Result<bool, Refusal> {
-        Ok(self.copy()?.is_none() && Proc::nested(&Pid::own().ancestors()))
+        if self.copy()?.is_some() {
+            return Ok(false);
+        }
+        Proc::nested(&Pid::own().ancestors())
+            .ok_or_else(|| Refusal::new("the environment that this session's claude started with does not read"))
     }
 
     /// Claude Code's records of its running sessions, under [`Company::user_home`].
