@@ -550,6 +550,7 @@ fn a_circle_of_waits_and_a_second_row_of_one_word_are_refused() {
         "Cart | dev-1 | any | open",
         "Till | dev-1 | any | open",
         "Till | dev-2 | any | open",
+        "Roof | dev-1 | Sign | done",
     ];
     let after = [
         "Cart | dev-1 | T-0002 Ink | open",
