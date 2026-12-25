@@ -422,7 +422,7 @@ impl Runs {
         })
     }
 
-    /// The try of run `id` that ended at `at` on another machine, which ran nothing of it.
+    /// A try of run `id` on another machine that begins at `at`, for when that runs nothing of it.
     pub(crate) fn shut(&self, id: u64, at: At) -> Result<Shut, RunsError> {
         let newest = self.ids()?.last().copied().unwrap_or(id);
         let others = self.only(|other| other != id)?.into_iter();

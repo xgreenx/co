@@ -81,9 +81,9 @@ pub struct Entry {
 pub struct Shut {
     /// When it ended.
     pub at: At,
-    /// The number of the last run that was added by then.
+    /// The number of the last run that was added before it began.
     pub newest: u64,
-    /// The others that were there or on their way then.
+    /// The others that were there or on their way when it began.
     pub others: Vec<u64>,
 }
 

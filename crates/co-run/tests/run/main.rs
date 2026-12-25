@@ -623,6 +623,43 @@ fn a_run_for_another_machine_alone_asks_again_once_another_ended_there() {
     assert_eq!(machine.ended(only), State::Ended(End::Passed));
 }
 
+/// Break: look for the runs there once the script has refused this one.
+#[test]
+fn a_run_for_another_machine_alone_hears_of_one_that_ended_there_while_it_was_refused() {
+    let machine = Machine::new();
+    let (up, go) = (machine.pipe("asked.up"), machine.pipe("asked.go"));
+    let closed = machine.path("closed");
+    fs::write(&closed, "").expect("a file");
+    let (takes, asks) = (machine.path("takes"), machine.path("asks"));
+    takes.script("#!/bin/sh\nshift 4\nexec \"$@\"\n").expect("a script");
+    let text = format!(
+        "#!/bin/sh\n[ -e '{}' ] || exit 0\necho up > '{}'; read word < '{}'; exit 75\n",
+        closed.display(),
+        up.display(),
+        go.display()
+    );
+    asks.script(&text).expect("a script");
+    let there = What {
+        lane: Lane::Away,
+        ..machine.apart("there")
+    };
+    let two = (AWAY_PLACES, Path::new("2"));
+    let there = machine.add_with(there, &[(AWAY, &takes), two]);
+    machine.started("there");
+    let only = What {
+        lane: Lane::Away,
+        server: Some("an outsider's code".to_owned()),
+        ..machine.what(&["true"])
+    };
+    let only = machine.add_with(only, &[(AWAY, &asks), two]);
+    machine.started("asked");
+    machine.go("there");
+    assert_eq!(machine.ended(there), State::Ended(End::Passed));
+    fs::remove_file(&closed).expect("it opens");
+    machine.go("asked");
+    assert_eq!(machine.ended(only), State::Ended(End::Passed));
+}
+
 /// Break: take the other machine's no for its silence, or for a turn here.
 #[test]
 fn a_run_for_another_machine_alone_that_may_not_go_there_ends() {
