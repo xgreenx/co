@@ -57,12 +57,12 @@ impl<'p> Edits<'p> {
 
     /// Where the old file's line `at` stands once these are made, before and after what they add at that very line.
     fn moves(&self, at: u64) -> Option<[u64; 2]> {
-        let count = |held: fn(&Edit<'_>) -> bool, below: &dyn Fn(u64) -> bool| {
-            self.0.iter().filter(|edit| held(edit) && below(edit.at)).count() as u64
-        };
-        let out = count(Edit::takes_out, &|line| line < at);
-        let above = (at + count(Edit::adds, &|line| line < at)).checked_sub(out)?;
-        Some([above, above + count(Edit::adds, &|line| line == at)])
+        let above = |edit: &&Edit<'p>| edit.at < at;
+        let out = self.0.iter().filter(above).filter(|edit| edit.takes_out()).count() as u64;
+        let added = self.0.iter().filter(above).filter(|edit| edit.adds()).count() as u64;
+        let here = self.0.iter().filter(|edit| edit.adds() && edit.at == at).count() as u64;
+        let start = (at + added).checked_sub(out)?;
+        Some([start, start + here])
     }
 
     /// Whether `later` holds the same lines in the same order, each where `between` moved it. Lines added where `between`
