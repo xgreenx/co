@@ -38,8 +38,9 @@ impl Company<'_> {
         })
     }
 
-    /// Marks the step of `row` that a reader counts as `number` as done, for the same writers.
-    pub fn step_done(&mut self, row: &Subtask, number: usize) -> Result<Stepped, CompanyError> {
+    /// Marks the step of `row` that a reader counts as `number` as done, or as open again where not `done`, for the same
+    /// writers.
+    pub fn mark_step(&mut self, row: &Subtask, number: usize, done: bool) -> Result<Stepped, CompanyError> {
         let store = self.store;
         store.write(|write| {
             self.stepped_row(write, row)?;
@@ -60,7 +61,11 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let line = StepRow::done(At::from(write.now()), &self.session.id, &row.row, &step.text);
+            let (at, session) = (At::from(write.now()), &self.session.id);
+            let line = match done {
+                true => StepRow::done(at, session, &row.row, &step.text),
+                false => StepRow::reopened(at, session, &row.row, &step.text),
+            };
             Ok(Stepped {
                 steps: self.add_steps(write, row, &[line])?,
                 lost: Vec::new(),
@@ -162,6 +167,20 @@ impl Company<'_> {
             Some((from.row, left.clone()))
         });
         Ok(left.collect())
+    }
+
+    /// The done steps that `lines`, which `write` is about to add to `task`, take out of its rows, each with its row.
+    pub(crate) fn steps_lost(
+        write: &Write<'_>,
+        task: &TaskId,
+        lines: &[StepRow],
+    ) -> Result<Vec<(String, RowStep)>, CompanyError> {
+        if lines.is_empty() {
+            return Ok(Vec::new());
+        }
+        let before = RowSteps::written(write, task.as_str())?;
+        let after = before.with(lines);
+        Ok(before.lost_in(&after))
     }
 
     /// How much work the row `named` is, for whoever may write its steps.

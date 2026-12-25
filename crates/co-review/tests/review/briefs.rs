@@ -24,6 +24,7 @@ fn planned(before: &str, after: &str) -> Planned {
         before: before.to_owned(),
         after: after.to_owned(),
         owes: Vec::new(),
+        lost: Vec::new(),
     }
 }
 

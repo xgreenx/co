@@ -11,6 +11,7 @@
 )]
 
 mod away;
+mod copies;
 mod entry;
 mod lanes;
 mod package;
@@ -21,9 +22,10 @@ mod tree;
 mod turn;
 
 pub use away::{Away, GITHUB, Goes, Job, Leaves, Search, Stays};
+pub use copies::{Copies, CopyError};
 pub use entry::{End, Entry, Out, Shut, State, What};
 pub use lanes::{Ci, Front, Lane, Lanes, NamedTests, Places, ProgramRun};
 pub use parts::Parts;
 pub use runs::{GRACE, Over, Place, Runs, RunsError, Seen, Standing};
 pub use tree::{Files, TreeError};
-pub use turn::{Follow, Stop, Turn, TurnError};
+pub use turn::{Follow, Starts, Stop, Turn, TurnError};

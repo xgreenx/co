@@ -1,7 +1,7 @@
 # What `co run` may start.
 programs = ["cargo test", "cargo check"]
-# How many long runs go side by side. More than one only with a script that gives each `CO_RUN_PLACE`, 1 for the first,
-# a folder and a build output of its own.
+# How many long runs go side by side. More than one only with `copy = true` for a repository, or with a script that gives
+# each `CO_RUN_PLACE`, 1 for the first, a folder and a build output of its own.
 main = 1
 
 [front.pin]

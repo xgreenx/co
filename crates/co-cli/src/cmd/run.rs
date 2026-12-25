@@ -15,7 +15,7 @@ use co_core::{At, Clock, MANAGER, Refusal, Repo, Sha, ShortSha as _, System, Sys
 use co_messages::queue::QueueCheck;
 use co_run::{
     Away, End, Entry, Files, Follow, GITHUB, GRACE, Goes, Lane, Lanes, Out, Parts, Place, Places, Runs, RunsError,
-    Search, Seen, State, Stop, Turn, What,
+    Search, Seen, Starts, State, Stop, Turn, What,
 };
 use co_store::Plan;
 use co_store::called::called;
@@ -343,6 +343,15 @@ impl<'c, 'e> Queue<'c, 'e> {
         away.goes(what, SystemClock.now().into())
     }
 
+    /// Where the runs of `repo` start in `lane`.
+    fn starts(&self, repo: Option<&Repo>, lane: Lane) -> Result<Starts, Refusal> {
+        let lanes = Lanes::of(self.company.build())?;
+        if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
+            return Ok(Starts::Copy(copies));
+        }
+        Ok(self.script(repo, lane)?.map_or(Starts::Folder, Starts::Script))
+    }
+
     /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.
     fn script(&self, repo: Option<&Repo>, lane: Lane) -> Result<Option<PathBuf>, Refusal> {
         let lanes = Lanes::of(self.company.build())?;
@@ -399,6 +408,11 @@ impl AddArgs {
         self.mac.as_deref().map(|reason| lanes.stays(reason)).transpose()?;
         let folder = std::env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let files = Files::of(&folder)?;
+        // One sent back by the other machine runs in the main lane.
+        let back = queue.starts(files.repo.as_ref(), Lane::Main)?;
+        if matches!(back, Starts::Copy(_)) {
+            files.builds(&self.command)?;
+        }
         let server = match queue.foreign(&files.clone)? {
             Some(why) if self.mac.is_some() => return Err(Refusal::new(format!("no `--mac` here: {why}"))),
             why => self.server.or(why),
@@ -431,16 +445,13 @@ impl AddArgs {
         }
         queue.stopped(&what)?;
         let lane = what.lane;
+        let first = queue.starts(what.repo.as_ref(), lane)?;
         // A repository's own script says where its runs start: at the top of the tree.
-        let starts = match what.repo.as_ref().and_then(|repo| lanes.script(repo, lane)) {
-            Some(_) => what.clone.clone(),
-            None => what.clone.join(&what.folder),
+        let starts = match first {
+            Starts::Script(_) => what.clone.clone(),
+            Starts::Folder | Starts::Copy(_) => what.clone.join(&what.folder),
         };
-        // One sent back by the other machine runs in the main lane.
-        let copied = [lane, Lane::Main].iter().all(|lane| {
-            let repo = what.repo.as_ref();
-            repo.is_some_and(|repo| lanes.script(repo, *lane).is_some())
-        });
+        let copied = ![&first, &back].contains(&&Starts::Folder);
         let keep = if copied {
             "on the files as they are now; keep the folder until it ends"
         } else {
@@ -695,8 +706,8 @@ impl TurnArgs {
             {
                 tracing::warn!(%error, "co run: programs of ended runs stay");
             }
-            let script = queue.script(what.repo.as_ref(), turn.lane())?;
-            let Some(back) = turn.run(script, &SystemClock)? else {
+            let starts = queue.starts(what.repo.as_ref(), turn.lane())?;
+            let Some(back) = turn.run(starts, &SystemClock)? else {
                 break;
             };
             turn = back;

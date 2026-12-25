@@ -16,6 +16,7 @@ use rustix::process::{Signal, getpgrp, kill_process_group};
 use signal_hook::consts::SIGTERM;
 use signal_hook::iterator::Signals;
 
+use crate::copies::Copies;
 use crate::entry::{End, Entry, Out};
 use crate::lanes::{Lane, Places};
 use crate::programs::NAMED;
@@ -110,6 +111,17 @@ pub enum TurnError {
 
 impl Refuses for TurnError {}
 
+/// Where a run's command starts.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Starts {
+    /// In the folder of the clone it was asked in, while the files there are those of the run.
+    Folder,
+    /// Where this script of its repository has it start.
+    Script(PathBuf),
+    /// Over a copy of the files.
+    Copy(Copies),
+}
+
 /// A run in its own process. Its file is written from here alone, so an edit of the file changes nothing it does.
 #[derive(Debug)]
 pub struct Turn {
@@ -193,10 +205,10 @@ impl Turn {
         }
     }
 
-    /// Runs the command, through `script` where its repository has one for the lane, and records how it ended. Gives
+    /// Runs the command, where `starts` says, and records how it ended. Gives
     /// back a run that the other machine did not take, with its number: it waits in its lane here next, or for that
     /// machine where it goes nowhere else.
-    pub fn run(mut self, script: Option<PathBuf>, clock: &impl Clock) -> Result<Option<Turn>, TurnError> {
+    pub fn run(mut self, starts: Starts, clock: &impl Clock) -> Result<Option<Turn>, TurnError> {
         let away = self.lane() == Lane::Away;
         // Looked up before the script asks: what ends there meanwhile is news already.
         let tried = match away && self.entry.what.server.is_some() {
@@ -205,10 +217,10 @@ impl Turn {
         };
         let end = if self.entry.what.command.is_empty() {
             self.hold()
-        } else if away && script.is_none() {
+        } else if away && !matches!(starts, Starts::Script(_)) {
             End::Unstarted("its repository has no script for another machine".to_owned())
         } else {
-            self.command(script)
+            self.command(starts)
         };
         match end {
             End::Refused if let Some(tried) = tried => {
@@ -306,9 +318,9 @@ impl Turn {
         }
     }
 
-    fn command(&mut self, script: Option<PathBuf>) -> End {
+    fn command(&mut self, starts: Starts) -> End {
         let what = &self.entry.what;
-        let scripted = script.is_some();
+        let scripted = matches!(starts, Starts::Script(_));
         let away = what.lane == Lane::Away;
         let mut words = what.command.clone();
         // One that asks for cargo's messages itself reads them itself.
@@ -316,8 +328,8 @@ impl Turn {
         if builds {
             words.insert(2, NAMED.to_owned());
         }
-        let mut command = match (script, &what.tree) {
-            (Some(script), Some(tree)) => {
+        let mut command = match (starts, &what.tree) {
+            (Starts::Script(script), Some(tree)) => {
                 let mut command = Command::new(script);
                 command
                     .arg("--tree")
@@ -326,8 +338,16 @@ impl Turn {
                     .arg("--")
                     .args(&words)
                     .env(PLACE, self.entry.place.unwrap_or(1).to_string())
-                    .env(WAITS, self.runs.waits(self.entry.id));
+                    .env(WAITS, self.runs.waits(self.entry.id))
+                    .current_dir(&what.clone);
                 command
+            }
+            (Starts::Copy(copies), Some(tree)) => {
+                let copy = copies.at(what.lane, self.entry.place.unwrap_or(1));
+                match copy.command(what, tree, &words) {
+                    Ok(command) => command,
+                    Err(error) => return End::Unstarted(error.to_string()),
+                }
             }
             _ => {
                 match Files::of(&what.clone) {
@@ -336,22 +356,17 @@ impl Turn {
                     Err(error) => return End::Unstarted(error.to_string()),
                 }
                 let mut command = Command::new(&words[0]);
-                command.args(&words[1..]);
+                command.args(&words[1..]).current_dir(what.clone.join(&what.folder));
                 command
             }
         };
         // What the command starts holds this lock too, so the queue waits for it should this process be killed. As the
         // standard input it goes with a server the command leaves behind, which closes its own.
         let build = self.build.take().map_or_else(Stdio::null, Stdio::from);
-        let folder = if scripted {
-            what.clone.clone()
-        } else {
-            what.clone.join(&what.folder)
-        };
         if builds {
             command.stdout(Stdio::piped());
         }
-        let started = command.current_dir(folder).stdin(build).spawn();
+        let started = command.stdin(build).spawn();
         // It holds the build lock as its standard input.
         drop(command);
         let mut child = match started {

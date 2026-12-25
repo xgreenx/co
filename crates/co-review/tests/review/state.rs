@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicUsize;
 
 use co_core::company::OWNER;
 use co_core::{At, Decision, PrLinked, PrState, Verdict};
-use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together, ci_at};
+use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together, app, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
 use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState};
@@ -58,7 +58,7 @@ impl Answers {
         let activity = Activity {
             pushed: Some(PUSHED.parse()?),
             notes: self.notes,
-            opener: Login::app(),
+            opener: app(),
         };
         Ok(FakeGitHub {
             ci: BTreeMap::from([(url.to_owned(), self.ci)]),
@@ -342,6 +342,20 @@ fn a_prs_checks_and_the_rest_of_it_are_asked_together() -> Outcome {
     let both = [Batch::Checks, Batch::MergeStates].map(Read::Batch);
     github.together = vec![Together::new(both.to_vec(), 2)];
     desk.co("developer").state(&github, &URL.parse()?)?;
+    Ok(())
+}
+
+/// Breaks: ask for the files once the head is known, and whoever reads the state waits one answer longer; or ask for them
+/// again where the first list is there.
+#[test]
+fn the_files_of_a_state_to_read_are_asked_for_once_and_beside_its_checks() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let mut github = Answers::passing().github(URL)?;
+    github.files.insert(URL.to_owned(), vec!["shop.rs".to_owned()]);
+    let beside = [Read::Files, Read::Batch(Batch::Checks), Read::Batch(Batch::MergeStates)];
+    github.together = vec![Together::new(beside.to_vec(), 3)];
+    desk.co("developer").stands(&github, &URL.parse()?)?;
+    assert_eq!(github.file_reads.into_inner(), 1);
     Ok(())
 }
 

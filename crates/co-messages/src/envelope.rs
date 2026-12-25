@@ -665,6 +665,23 @@ impl Route for SizedRoute {
     type Answer = SentTo;
 }
 
+/// A `msg.unwoken` ask: `member`'s wake failed, so its messages wait for the next one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnwokenAsk {
+    /// The member whose wake failed.
+    pub member: CompanySession,
+}
+
+/// `msg.unwoken`: tells the team leads that a member's wake failed, in a notice from `co-watch`. Served to any peer, as
+/// `msg.due` is; the ringer asks once for one reason while wakes go on failing for it.
+pub struct UnwokenRoute;
+
+impl Route for UnwokenRoute {
+    const NAME: &'static str = "msg.unwoken";
+    type Ask = UnwokenAsk;
+    type Answer = SentTo;
+}
+
 /// A `msg.limited` ask: `member`'s live session sits idle after a turn its plan's usage limit ended, and the plan
 /// answers again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

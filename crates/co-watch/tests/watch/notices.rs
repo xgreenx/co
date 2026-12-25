@@ -16,7 +16,7 @@ use co_core::{
     Routing, RunError, RunRef, Sha, StaffLimits, TakeSaid, Taken, Unassigned, Verdict,
 };
 use co_fixtures::clock::Hands;
-use co_fixtures::github::{Batch, FakeGitHub, ci_at};
+use co_fixtures::github::{Batch, FakeGitHub, app, ci_at};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::Account;
@@ -1007,7 +1007,7 @@ fn activity(pushed: Option<At>) -> BTreeMap<String, Activity> {
     let activity = Activity {
         pushed,
         notes: Vec::new(),
-        opener: Login::app(),
+        opener: app(),
     };
     [(URL.to_owned(), activity)].into()
 }
@@ -2195,7 +2195,7 @@ fn a_pr_that_is_linked_or_waits_on_no_review_of_the_owner_s_tells_no_lead() {
         (
             pr(16),
             Head {
-                author: Login::app(),
+                author: app(),
                 ..asking()
             },
         ),
@@ -2590,7 +2590,7 @@ fn the_company_s_own_reviews_are_not_told() {
     let app = GitHubReview {
         association: Association::Outside,
         bot: true,
-        ..review(&Login::app().to_string(), 8, ReviewState::Approved)
+        ..review(&app().to_string(), 8, ReviewState::Approved)
     };
     let agent = GitHubReview {
         body: "Changes requested by the security-auditor agent: see the PR's thread.".into(),
@@ -3020,7 +3020,7 @@ fn each_comment_that_came_before_one_read_is_told_oldest_first() {
 #[test]
 fn a_comment_the_company_answered_is_not_told_again_after_a_restart() {
     let reply = Note {
-        author: Login::app(),
+        author: app(),
         bot: true,
         member: false,
         ..comment("", 2)
@@ -3076,7 +3076,7 @@ fn an_outsider_s_a_bot_s_or_a_blank_comment_tells_nothing_and_hides_no_member_s(
 #[test]
 fn the_company_s_own_comments_are_not_told() {
     let app = Note {
-        author: Login::app(),
+        author: app(),
         bot: true,
         member: false,
         ..comment("", 1)

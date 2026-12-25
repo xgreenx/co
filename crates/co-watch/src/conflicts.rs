@@ -395,12 +395,19 @@ impl<G: GitHub> Conflicts<G> {
         let mirror = self.mirrors.of(repo);
         let held = told.0.iter().filter(|(pr, _)| pr.repo == *repo);
         let (requests, bases) = held.map(|(pr, held)| (pr.number, held.base.clone())).unzip();
-        mirror.fetch(&bases, &requests)?;
+        let gone = mirror.fetch(&bases, &requests)?;
+        // GitHub gives a request whose base is deleted another one, so it is asked anew where each of them stands.
+        let held = told.0.iter().filter(|(pr, _)| pr.repo == *repo);
+        let moved = held.filter(|(_, held)| gone.contains(&held.base));
+        due.extend(moved.map(|(pr, _)| pr.clone()));
         let mut tell = Vec::new();
         due.retain(|pr| {
             let Some(request) = told.0.get_mut(pr) else {
                 return false;
             };
+            if gone.contains(&request.base) {
+                return true;
+            }
             match request.look(&mirror, pr.number, now) {
                 Ok(true) => tell.push(pr.clone()),
                 Ok(false) => {}
@@ -457,9 +464,6 @@ impl<G: GitHub> Conflicts<G> {
                 Ok(conflicts) => found.extend(conflicts),
                 Err(error) => {
                     tracing::warn!(%error, %repo, "co daemon: the requests of a repository were not tried");
-                    // One whose base is deleted fails the fetch of all, so GitHub is asked anew where each stands.
-                    let held = told.0.keys().filter(|pr| pr.repo == repo);
-                    requests.extend(held.cloned());
                 }
             }
             due.requests.extend(requests);

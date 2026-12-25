@@ -459,6 +459,7 @@ impl Company<'_> {
             }
         };
         let (before, after) = write.replace(id, file, over, file.name())?;
+        let lost = Company::steps_lost(write, rewrite.task_id, &steps)?;
         write.add_task_rows(id, &steps, "steps")?;
         let mut owes = Vec::new();
         if let Some(split) = split {
@@ -478,6 +479,7 @@ impl Company<'_> {
             before,
             after,
             owes,
+            lost,
         })
     }
 }

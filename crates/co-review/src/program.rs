@@ -189,6 +189,7 @@ impl Company<'_> {
                 before,
                 after,
                 owes: Vec::new(),
+                lost: Vec::new(),
             })
         })
     }
