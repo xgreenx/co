@@ -24,6 +24,7 @@ mod queue;
 mod renamed;
 mod roster;
 mod snapshot;
+mod stage;
 mod tasks;
 mod template;
 mod turns;

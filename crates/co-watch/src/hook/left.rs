@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 
 use co_core::{Config, Decision, Group, MANAGER, PullRequestRef, Sha};
 use co_github::{Carry, GitHub};
@@ -46,7 +47,7 @@ impl Left {
 /// An open pull request in the task that holds its reviews.
 pub(crate) struct Reviewed {
     pr: PullRequestRef,
-    task: Task,
+    task: Arc<Task>,
     /// Whether its author may stand for the reviews every pull request needs.
     own: bool,
     /// Who takes its merge line, by name.
@@ -76,7 +77,7 @@ impl Reviewed {
                 .lead(&gone)
                 .map_or(MANAGER, |lead| task.name_of(lead, roster))
                 .to_owned(),
-            task: task.clone(),
+            task: index.share(task)?,
         })
     }
 

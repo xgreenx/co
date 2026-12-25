@@ -20,7 +20,7 @@ use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, BoardError, Boards, Form, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
 use co_store::log::LogRow as _;
 use co_store::order::{Base, Change as Order, Stamp};
-use co_store::page::Page;
+use co_store::page::{Page, RowStages};
 use co_store::publish::LOG;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, Seating, Session, Sitter};
@@ -465,14 +465,30 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     let loaded = folder.store.load(&task)?;
     let since = Listed::of(&loaded, &standing(&[])).prs[1].turn.since;
 
-    let page = Page::of(&folder.store, &loaded, Some(&github), Some(&TaskQuestions::default()))?;
+    let stages = RowStages {
+        sum: "1 working; 1 not started".to_owned(),
+        untold: None,
+        rows: [("A".to_owned(), "working: its member opens a request".to_owned())].into(),
+    };
+    let page = |stages| {
+        Page::of(
+            &folder.store,
+            &loaded,
+            Some(&github),
+            Some(&TaskQuestions::default()),
+            stages,
+        )
+    };
+    let untold = page(None)?.to_string();
+    assert!(untold.contains("how far they are is not known"), "{untold}");
+    let page = page(Some(&stages))?;
 
     assert_eq!(
         page.to_string(),
         format!(
             "{task}  {step}  Gate dry run\nmembers\n  developer: ada, bea\n  manager: manager\npull requests, 1 open of \
              2\n  {FIRST}  waiting on author since {since}\nopen blockers\n  B2 to team-lead: which name\nsubtasks, \
-             2 open with 3 points, 1 of them without points, 1 done with 0 points, 1 of them without points\n  A the gate  ada  points 3\n  C the oven  bea\n\
+             2 open with 3 points, 1 of them without points, 1 done with 0 points, 1 of them without points\nhow far they are: 1 working; 1 not started\n  A the gate  ada  points 3\n    working: its member opens a request\n  C the oven  bea\n\
              features that no row builds, 1 of 2\n  Bell\n",
             step = loaded.step(),
         )
@@ -488,7 +504,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         keys: vec![format!("{task}/C").parse()?, format!("{task}/A").parse()?],
     };
     folder.store.write(|write| write.add_rows(&[order], "order"))?;
-    let ordered = Page::of(&folder.store, &loaded, None, None)?.to_string();
+    let ordered = Page::of(&folder.store, &loaded, None, None, None)?.to_string();
     assert!(
         ordered.contains("\n  C the oven  bea\n  A the gate  ada  points 3\n"),
         "{ordered}"
@@ -582,12 +598,12 @@ fn a_task_s_page_names_the_question_that_holds_it_or_says_it_is_not_known() -> O
     let folder = Folder::open()?;
     let task = folder.create("Gate dry run")?;
     let task = folder.store.load(&task)?;
-    let told = Page::of(&folder.store, &task, None, Asked::open()?.0.as_ref())?.to_string();
+    let told = Page::of(&folder.store, &task, None, Asked::open()?.0.as_ref(), None)?.to_string();
     assert!(
         told.contains("open blockers\n  Q-0001 to team-lead: which lamp\nsubtasks, 0 open"),
         "{told}"
     );
-    let untold = Page::of(&folder.store, &task, None, None)?.to_string();
+    let untold = Page::of(&folder.store, &task, None, None, None)?.to_string();
     assert!(untold.contains("whether a question holds it is not known"), "{untold}");
     Ok(())
 }

@@ -104,11 +104,13 @@ use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
 use co_watch::offers::OfferNews;
 use co_watch::prs::{Hears, Prs};
+use co_watch::stages::StageReads;
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 
 use crate::cmd::page::secret::PageSecretAt;
 use crate::main_head::MainSettings;
+use crate::provenance::Provenance;
 
 use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
@@ -753,6 +755,18 @@ impl<'d> Routes<'d> {
             self.clock.clone(),
             self.room.clone(),
         ));
+        let stages = StageReads {
+            staff: staff.clone(),
+            store: Arc::clone(store.reading()),
+            checks: checks.clone(),
+            carry: self.carry.clone(),
+            config: self.daemon.config.clone(),
+            limits: self.limits.clone(),
+            questions: self.room.clone(),
+            built: Provenance::here().commit().map(str::to_owned),
+            held: Mutex::default(),
+            clock: self.clock.clone(),
+        };
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
             .ok();
@@ -794,6 +808,7 @@ impl<'d> Routes<'d> {
             Arc::new(arrivals),
             Arc::new(approves),
             prs,
+            Arc::new(stages),
             self.versions.clone(),
             Arc::new(wakes),
             Arc::new(titles),

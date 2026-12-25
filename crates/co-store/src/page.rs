@@ -80,6 +80,17 @@ impl fmt::Display for Work {
     }
 }
 
+/// How far the open rows of a task are, in words.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RowStages {
+    /// How many rows are at each stage.
+    pub sum: String,
+    /// Why some rows are missing.
+    pub untold: Option<String>,
+    /// Each row that somebody told of, by its id: its stage, what comes next and its requests.
+    pub rows: BTreeMap<String, String>,
+}
+
 /// Why a task has no page.
 #[derive(Debug, thiserror::Error)]
 pub enum PageError {
@@ -96,12 +107,13 @@ pub enum PageError {
 
 impl Page {
     /// The page of `task` in `store`, its PRs' states read from `github`; without one, each PR shows by
-    /// its turn. Without `questions` it says that they are not known.
+    /// its turn. Without `questions` or `stages` it says that they are not known.
     pub fn of(
         store: &ReadStore,
         task: &Task,
         github: Option<&dyn GitHub>,
         questions: Option<&TaskQuestions>,
+        stages: Option<&RowStages>,
     ) -> Result<Page, PageError> {
         let directory = Directory::load(store)?;
         let snapshot = store.snapshot()?;
@@ -142,6 +154,16 @@ impl Page {
             );
         }
         page += &format!("{}\n", Work::of(&plan));
+        page += &match stages {
+            Some(RowStages {
+                untold: Some(why), sum, ..
+            }) => {
+                format!("how far they are: {sum}; of some it is not known: {why}\n")
+            }
+            Some(RowStages { sum, .. }) if sum.is_empty() => String::new(),
+            Some(RowStages { sum, .. }) => format!("how far they are: {sum}\n"),
+            None => "how far they are is not known: the daemon did not tell\n".to_owned(),
+        };
         let mut rows = plan.open_rows();
         rows.sort_by(|one, other| orders.by_row(task, one, other));
         for row in rows {
@@ -150,6 +172,9 @@ impl Page {
                 .map(|points| format!("  points {points}"))
                 .unwrap_or_default();
             page += &format!("  {}  {}{points}\n", Row::cut(&row.label), called::row(&row.owner));
+            if let Some(stage) = stages.and_then(|stages| stages.rows.get(row.id())) {
+                page += &format!("    {stage}\n");
+            }
         }
         let ended = task.events.iter().rev().filter_map(|event| match &event.body {
             Body::Finished(end) if end.seen.is_some() || !end.parts.is_empty() => Some(end),

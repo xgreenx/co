@@ -73,6 +73,11 @@ impl Index {
         self.tasks.values().map(Arc::clone).collect()
     }
 
+    /// `task`, one of this index, shared with it.
+    pub fn share(&self, task: &Task) -> Option<Arc<Task>> {
+        self.tasks.get(&task.id).map(Arc::clone)
+    }
+
     /// The task `id`; none where there is none or its log does not load.
     pub fn task(&self, id: &TaskId) -> Option<&Task> {
         self.tasks.get(id.as_str()).map(|task| &**task)
