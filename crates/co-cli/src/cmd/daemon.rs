@@ -1106,7 +1106,7 @@ impl Daemon {
             .start(
                 &duties,
                 DueRows {
-                    staff: kept,
+                    staff: Arc::clone(&kept),
                     store: Arc::clone(store.reading()),
                     tried: Vec::new(),
                 },
@@ -1130,7 +1130,7 @@ impl Daemon {
                                 .map_err(|error| Refusal::new(format!("co daemon: {error}")))?,
                             callers: SessionRecords(self.home.claude_sessions())
                                 .with_launchers(LauncherRoots::of(&self.home, Arc::new(System::default()))),
-                            staff: Arc::<KeptStaff>::clone(&kept),
+                            staff: kept,
                         },
                     },
                 )
