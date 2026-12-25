@@ -77,7 +77,7 @@ impl Except {
     }
 
     /// Whether all that goes on here goes on under `other` too.
-    pub(super) fn within(&self, other: &Except) -> bool {
+    pub(crate) fn within(&self, other: &Except) -> bool {
         self.names().all(|named| match named.split_once('/') {
             Some((task, row)) => other.lets(task, row),
             None => other.whole(named),
