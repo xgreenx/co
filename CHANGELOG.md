@@ -18,9 +18,12 @@ What `main` has and no version yet.
 
 - A column `after` in a plan's tables, with the rows a row comes after, of another task's plan as well: `Mark, T-0002 Runs`. A pull request's link stands there until it is merged, a day such as `2026-12-31` until it begins. A row in the state `waiting` can start once these have come.
 - A line in your members' cards that a row ends with `co finish <task> <row>`.
+- **The page knows what the owner has read.** `page.mail` names each open task where an answer, a question or a merge is unread, with how many. The page marks a talk as read up to the newest entry it showed, and the mark holds on every device. All that was said before the update counts as read. `page.talk` also shows the questions that wait on the owner, and what merged, one line a day.
 - `public` under `[company]` in `company.toml`: your repositories that strangers read. What is sent there with `gh` is searched first, as for `co`'s own repository, and their clones take the same git settings. After a change, write `build/git-hooks/public.config` anew.
 - Leave `members` out of `shell.toml`: with `on = true` it then serves every standing member and the manager. A list still serves those it names alone, now a manager who is not on the staff too.
 
+- `asks.toml` with `holds = ["manager"]`: a manager's turn then goes on until what a reply asks of the owner stands on the owner's list, the acts as well as the questions. A judge without tools reads each reply. The same reply again ends the turn, and so does the fourth reply in a row that leaves something open. Each one is a line in `asks.jsonl` in the state folder, with its price and without its words. Write your sessions' settings anew with `bin/co hook settings`: the hook gets 30 seconds.
+- `co wait add` without `--recommend` and `--choice`: an act alone, which the owner ends with `done`.
 - `cargo build --profile work`: an optimised build for working on `co`, which after a changed line compiles again only what it reaches.
 
 **Changed**

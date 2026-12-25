@@ -416,7 +416,7 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take() {
     fs::write(case.path("plan.md"), PLAN).expect("a plan");
     let ran = case.co("dev-9", &["take"], "");
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-    let line = format!("\n- `co take {} A`: the docs\n", case.task);
+    let line = format!("\n- `co take {} A`: The docs\n", case.task);
     assert!(
         ran.out.starts_with("Free for you") && ran.out.contains(&line),
         "{}",
@@ -444,7 +444,7 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
     case.plan(&plan("open", "open"));
     post.mail("dev-ring");
     let list = format!(
-        "Free for you, the one to take first at the top:\n- `co take {} C`: ring",
+        "Free for you, the one to take first at the top:\n- `co take {} C`: Ring",
         case.task
     );
     let heard = |a: &str, b: &str| {
@@ -919,12 +919,13 @@ fn an_offer_skips_a_member_a_person_stopped() {
 
 /// A freed row reaches every developer but the one at work with a row to work on; one whose request waits for its
 /// reviews hears it, and so does one at rest, whatever it has open. Breaks: offer every developer, and dev-row hears row
-/// D; count an open request as work, and dev-pr hears nothing; ask nobody who is at rest, and dev-rest hears nothing.
+/// D; count an open request as work, and dev-pr hears nothing; ask nobody who is at rest, and dev-rest hears nothing;
+/// count a session that is down as one at rest, and dev-down hears row D.
 #[test]
 fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     let case = Case::new();
     let post = case.daemon();
-    for key in ["dev-pr", "dev-row", "dev-idle", "dev-rest"] {
+    for key in ["dev-pr", "dev-row", "dev-idle", "dev-rest", "dev-down"] {
         case.hire(key, "developer");
     }
     let _running = [case.session("dev-row", "busy"), case.session("dev-rest", "idle")];
@@ -935,14 +936,22 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     case.folder
         .append(&case.task, &session("local_dev-pr"), Body::PrLinked(linked), None)
         .expect("dev-pr's open PR");
-    let free =
-        ["C. ring", "E. bell", "F. gate"].map(|label| format!("| {label} | free (developer) | `build/co/cli.py` |\n"));
+    let free = ["C. ring", "E. bell", "F. gate", "G. door"]
+        .map(|label| format!("| {label} | free (developer) | `build/co/cli.py` |\n"));
     case.plan(&format!("{OWNED}{}", free.concat()));
-    for (key, row) in [("dev-row", "C"), ("dev-pr", "E"), ("dev-rest", "F")] {
+    for (key, row) in [("dev-row", "C"), ("dev-pr", "E"), ("dev-rest", "F"), ("dev-down", "G")] {
         let ran = case.co(key, &["take", &case.task, row], "");
         assert_eq!(ran.code, Some(0), "{}", ran.err);
     }
-    for key in ["dev-pr", "dev-row", "dev-idle", "dev-rest", "developer", "team-lead"] {
+    for key in [
+        "dev-pr",
+        "dev-row",
+        "dev-idle",
+        "dev-rest",
+        "dev-down",
+        "developer",
+        "team-lead",
+    ] {
         post.mail(key);
     }
     let held = case.file("plan.md");
@@ -956,6 +965,7 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     );
     assert_eq!(post.inbox("dev-rest"), [case.offer("", "D", row)], "it is at rest");
     assert_eq!(post.inbox("dev-row"), Vec::<String>::new(), "its taken row C is open");
+    assert_eq!(post.inbox("dev-down"), Vec::<String>::new(), "no session of it runs");
 }
 
 /// test_an_unassign_offers_the_row_it_gives_back_to_all_but_the_member_it_removed. Break: drop `gone` from the

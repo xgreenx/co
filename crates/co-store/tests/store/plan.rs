@@ -247,7 +247,8 @@ fn the_rows_that_come_first_stand_under_any_name_of_their_column() {
     }
 }
 
-/// Break: end the name inside its bold words, keep the id, or show a part of a long sentence.
+/// Break: end the name inside its bold words, keep the id before a stop or before bold words, or show a part of a long
+/// sentence.
 #[test]
 fn a_label_gives_its_name_and_a_whole_sentence() {
     let parts = |label: &str| {
@@ -266,14 +267,26 @@ fn a_label_gives_its_name_and_a_whole_sentence() {
     );
     assert_eq!(
         parts("**Till: `count` tells the day** `[build]` (Ada, 1 May). Its sum is whole. It is loud."),
-        told("Till: count tells the day", "Its sum is whole.")
+        told("count tells the day", "Its sum is whole.")
     );
+    assert_eq!(
+        parts("**Till: a day's count is told at its end** `[build]`. Its sum is whole."),
+        told("A day's count is told at its end", "Its sum is whole.")
+    );
+    assert_eq!(
+        parts("Till **a day's count is told:** first by voice, then on paper"),
+        told("A day's count is told", "")
+    );
+    assert_eq!(parts("Till: v2 counts"), told("v2 counts", ""));
+    assert_eq!(parts("Till. It counts"), told("It counts", ""));
+    assert_eq!(parts("**The shop: a sign**"), told("The shop: a sign", ""));
     assert_eq!(parts("**The cart** and its goods"), told("The cart", ""));
     assert_eq!(
         parts("AF2. Count v1.2 of the goods (by hand). The till waits"),
         told("Count v1.2 of the goods", "")
     );
     assert_eq!(parts("Cart the first"), told("Cart the first", ""));
+    assert_eq!(parts("PR 1: the till"), told("PR 1: the till", ""));
     let listed = format!("Read all: the cart; {}", "goods, ".repeat(40));
     assert_eq!(parts(&listed), told("Read all", ""));
     assert_eq!(

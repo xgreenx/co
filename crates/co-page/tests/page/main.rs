@@ -9,6 +9,7 @@ mod follow;
 mod history;
 mod list;
 mod look;
+mod mail;
 mod members;
 mod merges;
 mod notes;

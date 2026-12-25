@@ -1,0 +1,3 @@
+# Whose turn goes on while a reply of theirs asks the owner for something off the owner's list: roles, such as
+# "manager". A model reads each such reply. Empty: nobody is held.
+holds = []
