@@ -747,3 +747,29 @@ fn a_cargo_command_in_no_package_is_refused_before_it_waits() {
     let said = case.refused("ada", &["add", "--", "cargo", "test", "-p", "engine", "a_name"]);
     assert!(said.contains("is in no package"), "{said}");
 }
+
+/// Break: look at the clone only while the copy is laid, and its loss costs the copy: cargo builds everything again.
+#[test]
+fn a_clone_that_went_while_its_run_waited_costs_no_copy() {
+    let (_company, case) = Case::copied("echo up > \"$HOME/up\"\nread line < \"$HOME/go\"");
+    let [up, go] = ["up", "go"].map(|name| case.path(name));
+    for pipe in [&up, &go] {
+        mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+    }
+    let (clone, other) = (case.path("clone"), case.path("other"));
+    clone.copy_to(&other);
+    let test = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    case.passes("ada", &test);
+    fs::read(&up).expect("the first goes");
+    let laid = case.copy("short").join("files/ada/engine/Cargo.toml");
+    let before = fs::metadata(&laid).expect("its copy").ino();
+    assert!(case.run_in(&other, "ada", &test).status.success());
+
+    fs::remove_dir_all(&other).expect("the clone goes");
+    fs::write(&go, "go\n").expect("the first ends");
+    case.ended(2);
+
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert!(listed.contains("1 passed") && !listed.contains("2 passed"), "{listed}");
+    assert_eq!(fs::metadata(&laid).expect("the copy stands").ino(), before);
+}

@@ -148,7 +148,10 @@ impl Copy {
     /// Makes the copy hold the files of `tree`, a tree of `clone`, and no other. A file that is the same stays as it is,
     /// so cargo builds again only what changed.
     fn lay(&self, clone: &Path, tree: &Sha) -> Result<(), CopyError> {
-        let Err(error) = self.fill(clone, tree) else {
+        // A clone that is gone by now, or has the tree no more, says nothing of the copy.
+        Copy::git(clone, &["rev-parse", "-q", "--verify", &format!("{tree}^{{tree}}")])?;
+        let objects = Copy::git(clone, &["rev-parse", "--path-format=absolute", "--git-path", "objects"])?;
+        let Err(error) = self.fill(&objects, tree) else {
             return Ok(());
         };
         // A command may have broken the copy's git, and one that was killed leaves its lock there.
@@ -156,17 +159,17 @@ impl Copy {
         fs::remove_dir_all(&self.files)
             .if_there()
             .map_err(CopyError::io(&self.files))?;
-        self.fill(clone, tree)
+        self.fill(&objects, tree)
     }
 
-    fn fill(&self, clone: &Path, tree: &Sha) -> Result<(), CopyError> {
+    /// The same, with git's folder of objects at `objects`.
+    fn fill(&self, objects: &str, tree: &Sha) -> Result<(), CopyError> {
         fs::create_dir_all(&self.files).map_err(CopyError::io(&self.files))?;
         let own = self.files.join(".git");
         if !own.exists() {
             Copy::git(&self.files, &["init", "-q", "-b", "main", "--template="])?;
         }
         // The objects stay the clone's: the copy reads them there, and none piles up here.
-        let objects = Copy::git(clone, &["rev-parse", "--path-format=absolute", "--git-path", "objects"])?;
         let info = own.join("objects/info");
         fs::create_dir_all(&info).map_err(CopyError::io(&info))?;
         let borrowed = info.join("alternates");
