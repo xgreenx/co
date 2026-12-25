@@ -170,6 +170,13 @@ fn the_notes_that_wait_go_to_one_member_who_wrote_none() -> Outcome {
     assert_eq!(case.asks(LATER)?, []);
     assert_eq!(case.waits("dev-c"), 0, "its notes are read");
     assert_eq!(case.asks(DAY_TWO)?, []);
+    let alone = Case::of(&[
+        ("dev-a", "developer", Presence::Idle),
+        ("dev-d", "developer", Presence::Off),
+        ("arch-a", "architect", Presence::Idle),
+    ]);
+    alone.note("dev-a")?;
+    assert_eq!(alone.asks(DAY_ONE)?, [], "only its writer could read it");
     Ok(())
 }
 
