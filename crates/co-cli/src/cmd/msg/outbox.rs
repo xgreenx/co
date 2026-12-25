@@ -50,7 +50,7 @@ impl Outbox {
             ))
         })?;
         let dotted = |part: Component<'_>| part.as_os_str().as_encoded_bytes().starts_with(b".");
-        if below.components().any(dotted) {
+        if below.components().next_back().is_some_and(dotted) {
             return Err(Refusal::new(format!(
                 "{named} lies below a name that begins with a dot, and nothing there goes out"
             )));

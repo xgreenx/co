@@ -148,7 +148,7 @@ impl FileKind {
 
     /// Whether a browser shows it under a policy that lets it do nothing; any other is only saved.
     pub fn shows(self) -> bool {
-        self != FileKind::Other
+        !matches!(self, FileKind::Pdf | FileKind::Other)
     }
 
     /// The kind whose files begin as `head` does.

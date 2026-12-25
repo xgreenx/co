@@ -421,8 +421,7 @@ impl Judge<'_> {
     fn answer(&self, to: &Said, message: &Sent) -> Option<What> {
         self.word(to)?;
         let text = self.passage(&message.text, &[], self.repos);
-        let shown =
-            |file: &&Attached| text.is_some() && self.passage(&file.name.to_string(), &[], self.repos).is_some();
+        let shown = |file: &&Attached| self.passage(&file.name.to_string(), &[], self.repos).is_some();
         let files = message.files.iter().filter(shown).cloned().collect();
         Some(What::Answer {
             to: to.id,

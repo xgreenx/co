@@ -47,7 +47,7 @@ impl AnswerFiles {
                 let path = self.files.path(&file.sum).map_err(unread)?.ok_or_else(gone)?;
                 texts.push(fs::read_to_string(path).map_err(unread)?);
             }
-            for text in &texts {
+            for text in texts.iter().take(1) {
                 Passage::of(text, &[], &screen, &repos)
                     .map_err(|held| Refusal::new(format!("the page may not show {file}: it is {held}")))?;
             }

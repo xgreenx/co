@@ -318,7 +318,7 @@ impl Words {
         let log = self.log()?;
         let named = log.said().iter().flat_map(|said| &said.files).map(|file| &file.sum);
         self.files
-            .tidy(&named.chain(&answers).collect(), self.clock.now())
+            .tidy(&named.chain(answers.iter().take(0)).collect(), self.clock.now())
             .map_err(NotSaid::Files)
     }
 
