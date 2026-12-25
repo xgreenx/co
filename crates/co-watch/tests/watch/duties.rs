@@ -616,6 +616,7 @@ fn under_the_owner_s_hold_no_turn_runs_and_the_first_after_the_lift_tells() {
             at,
             entry: "u-1".into(),
             words: "stop all".into(),
+            except: Default::default(),
         },
         "staff hold",
     );

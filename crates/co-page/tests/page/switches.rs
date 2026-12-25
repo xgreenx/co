@@ -38,6 +38,7 @@ fn all_work_is_stopped_from_the_owners_stop_until_it_is_lifted() {
         at: at(60),
         entry: "stop-1".into(),
         words: "Stop.".into(),
+        except: Default::default(),
     };
     let lifted = Change::Lifted {
         at: at(120),
