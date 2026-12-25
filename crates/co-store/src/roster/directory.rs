@@ -206,20 +206,16 @@ impl Directory {
             .is_some_and(|managers| managers.contains(member))
     }
 
-    /// The standing members whose role on the staff is `role`.
-    pub fn standing_as<'d>(&'d self, role: &str) -> impl Iterator<Item = &'d String> {
-        let staff = self.staff.iter();
-        staff.filter(move |(_, held)| *held == role).map(|(member, _)| member)
-    }
-
-    /// The members a message to `role` is for: those who have it on the staff, or in an open task where nobody does.
-    /// Every manager is one, of a task too.
-    fn holders(&self, role: &str) -> Vec<String> {
-        let standing: Vec<String> = self.standing_as(role).cloned().collect();
-        if role != MANAGER && !standing.is_empty() {
-            return standing;
+    /// The members a message to `role` is for: who has it on the staff or in an open task, but for a standing member
+    /// of another role, who gets it only where nobody else does. Every manager is one, of a task too.
+    pub fn holders(&self, role: &str) -> Vec<&str> {
+        let held = || self.roles.get(role).into_iter().flatten().map(String::as_str);
+        let elsewhere = |member: &str| self.staff.get(member).is_some_and(|own| own != role);
+        let holders: Vec<&str> = held().filter(|member| !elsewhere(member)).collect();
+        match role == MANAGER || holders.is_empty() {
+            true => held().collect(),
+            false => holders,
         }
-        self.roles.get(role).into_iter().flatten().cloned().collect()
     }
 
     /// The members an address names: a standing member's name, a session id, a session name, a role or `manager`;
@@ -253,7 +249,7 @@ impl Directory {
         }
         let holders = self.holders(self.address(address));
         if !holders.is_empty() {
-            return Ok(holders);
+            return Ok(holders.into_iter().map(str::to_owned).collect());
         }
         let known: BTreeSet<&str> = self
             .names

@@ -343,7 +343,10 @@ fn an_address_resolves_to_the_staff_then_an_id_a_name_and_a_role() {
     assert_eq!(directory.resolve("lead-1").expect("the staff's"), ["local_standing"]);
     assert_eq!(directory.resolve(DEV).expect("an id"), [DEV]);
     assert_eq!(directory.resolve("ruby-1").expect("a name"), [RED]);
-    assert_eq!(directory.resolve("team-lead").expect("a role"), ["local_standing"]);
+    assert_eq!(
+        directory.resolve("team-lead").expect("a role"),
+        [LEAD, "local_standing"]
+    );
     assert_eq!(directory.resolve("manager").expect("the role"), [MGR]);
     let refused = directory.resolve("nobody").expect_err("no such address").to_string();
     assert_eq!(
@@ -360,30 +363,35 @@ fn an_address_resolves_to_the_staff_then_an_id_a_name_and_a_role() {
     assert!(!directory.is_role("nobody"));
 }
 
-/// A role names who has it on the staff, and those who have it in an open task alone only where nobody does. A manager
-/// of a task is one beside the standing one. Break: a role's members read from the tasks and the staff alike, and the
-/// standing release operator gets the developers' messages.
+/// A role leaves out the standing member of another role that has it in a task alone, and names it where nobody else
+/// has it. A manager of a task is one beside the standing one. Break: leave nobody out, and the standing release
+/// operator gets the developers' messages.
 #[test]
-fn a_role_names_its_standing_members_before_those_a_task_gives_it() {
+fn a_role_leaves_out_a_standing_member_of_another_role() {
+    let developing = task(
+        "T-0001",
+        [(MGR, Hand::of("rel-1", "local_rel", "developer").assigned())],
+    );
     let hands = [
-        (MGR, Hand::of("rel-1", "local_rel", "developer").assigned()),
+        (MGR, Hand::of("rel-1", "local_rel", "code-owner").assigned()),
         (MGR, Hand::of("m-2", "local_m2", "manager").assigned()),
+        (MGR, Hand::of("dev-1", "local_standing", "manager").assigned()),
     ];
-    let open = task("T-0001", hands);
+    let owning = task("T-0002", hands);
     let staff = roster(&[
         Hand::of("dev-1", "local_standing", "developer").hired(CLAUDE),
         Hand::of("rel-1", "local_rel", "release-operator").hired(CLAUDE),
         Hand::of("manager-1", "local_m1", "manager").hired(CLAUDE),
     ]);
-    let directory = Directory::of([&open], &staff);
+    let directory = Directory::of([&developing, &owning], &staff);
     let named = |role: &str| directory.resolve(role).expect("a role");
     let mut managers = named("manager");
     managers.retain(|member| member != MGR);
 
-    assert_eq!(named("developer"), ["local_standing"]);
+    assert_eq!(named("developer"), [DEV, "local_standing"]);
     assert_eq!(named("release-operator"), ["local_rel"]);
-    assert_eq!(named("red-team"), [RED], "nobody has it on the staff");
-    assert_eq!(managers, ["local_m1", "local_m2"]);
+    assert_eq!(named("code-owner"), ["local_rel"], "nobody else has it");
+    assert_eq!(managers, ["local_m1", "local_m2", "local_standing"]);
 }
 
 #[test]

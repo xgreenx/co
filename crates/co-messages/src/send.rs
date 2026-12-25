@@ -440,9 +440,9 @@ impl Reach {
                 )));
             }
             let spare: Vec<&str> = if no_deadline && address == REVIEWER {
-                let performance = self.directory.standing_as(PERFORMANCE_ENGINEER);
+                let performance = self.directory.holders(PERFORMANCE_ENGINEER).into_iter();
                 performance
-                    .map(String::as_str)
+                    .filter(|member| self.directory.staff.contains_key(*member))
                     .filter(|member| over(member).is_none())
                     .collect()
             } else {

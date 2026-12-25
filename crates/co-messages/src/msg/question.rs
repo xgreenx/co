@@ -237,7 +237,11 @@ impl Scene {
         if !here.is_empty() {
             return here;
         }
-        directory.standing_as(role).cloned().collect()
+        let holders = directory.holders(role).into_iter();
+        holders
+            .filter(|member| directory.staff.contains_key(*member))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Whether `member` has `open` to answer, which its own asker never does.
