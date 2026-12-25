@@ -11,13 +11,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{Command, CommandRunner, Env, System};
+use co_core::{CliTokens, Command, CommandRunner, Env, System};
 use co_sys::OwnFolder as _;
 use serde::Deserialize;
 
 use crate::usage::ReadUsage;
 use crate::{
-    Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, MemberEnv as _, Output, Turn, Vendor, Written,
+    Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Install, MemberEnv as _, Output, Turn, Vendor,
+    Written,
 };
 
 mod usage;
@@ -128,6 +129,37 @@ enum Event {
     /// The turn's progress: its start, its items.
     #[serde(other)]
     Progress,
+}
+
+/// What a line `codex exec --json` prints counts.
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum Count {
+    /// A finished turn names what its thread used so far.
+    #[serde(rename = "turn.completed")]
+    Thread { usage: ThreadUsage },
+    /// Every other line counts nothing.
+    #[serde(other)]
+    None,
+}
+
+/// A thread's tokens since it started, the turns before this process included.
+#[derive(Deserialize)]
+struct ThreadUsage {
+    /// All input, the cached part included.
+    input_tokens: u64,
+    cached_input_tokens: u64,
+    output_tokens: u64,
+}
+
+impl ThreadUsage {
+    fn tokens(&self) -> Option<CliTokens> {
+        Some(CliTokens {
+            input: self.input_tokens.checked_sub(self.cached_input_tokens)?,
+            cache_read: self.cached_input_tokens,
+            output: self.output_tokens,
+        })
+    }
 }
 
 /// A failed turn's error.
@@ -294,6 +326,17 @@ impl Adapter for Codex {
                 Ok(event) => event.heard(line),
                 Err(_) => Heard::unread(line),
             },
+        }
+    }
+
+    fn model(&self) -> &str {
+        &self.model
+    }
+
+    fn counted(&self, line: &str) -> Option<Counted> {
+        match serde_json::from_str(line).ok()? {
+            Count::Thread { usage } => usage.tokens().map(Counted::Conversation),
+            Count::None => None,
         }
     }
 

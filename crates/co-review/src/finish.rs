@@ -424,10 +424,16 @@ impl Company<'_> {
             How::Done(_) if !row.closed() => States::read(&**store, github, asked)?,
             How::Done(_) | How::Dropped(_) => States { settled: Vec::new() },
         };
+        let told = self.questions_of(&store.tasks()?.tasks)?;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let staff = self.staff()?;
-            let before = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), write.now())?;
+            let before = Waits::of(
+                &write.tasks()?.tasks,
+                |id| write.text(id, TaskFile::Plan),
+                write.now(),
+                &told,
+            )?;
             let row = Company::one_row(
                 task_id,
                 &Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str()),
@@ -498,7 +504,12 @@ impl Company<'_> {
             };
             let task = self.append(write, task_id.as_str(), finished.into(), None)?;
             self.print_decisions(write, task_id.as_str())?;
-            let after = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), write.now())?;
+            let after = Waits::of(
+                &write.tasks()?.tasks,
+                |id| write.text(id, TaskFile::Plan),
+                write.now(),
+                &told,
+            )?;
             let kept = Kept {
                 task: task_id.as_str(),
                 row: &row,
@@ -532,7 +543,7 @@ impl Company<'_> {
     }
 
     /// The one row of `plan` that `words` name.
-    fn one_row(task_id: &TaskId, plan: &Plan, words: &[&str]) -> Result<Row, Refusal> {
+    pub(crate) fn one_row(task_id: &TaskId, plan: &Plan, words: &[&str]) -> Result<Row, Refusal> {
         <[Row; 1]>::try_from(plan.named(words))
             .map(|[row]| row)
             .map_err(|found| not_one(task_id, words, &found))

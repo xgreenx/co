@@ -61,7 +61,7 @@ impl Desk {
         self.roster(fired, "staff fire");
     }
 
-    fn plan(&self, lines: &[Line]) {
+    pub(crate) fn plan(&self, lines: &[Line]) {
         let rows: String = lines
             .iter()
             .map(|(label, owner, state)| format!("| {label} | {owner} | {state} |\n"))

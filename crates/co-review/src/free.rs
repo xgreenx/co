@@ -110,7 +110,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let store = self.store.as_ref();
         let snapshot = store.snapshot()?;
         // Whose the rows are says nothing of the free ones.
-        let board = Board::of(&[], snapshot.tasks()?, |id| snapshot.planned(id), store.now())?;
+        let listing = snapshot.tasks()?;
+        let told = self.questions_of(&listing.tasks)?;
+        let board = Board::of(&[], listing, |id| snapshot.planned(id), store.now(), &told)?;
         let roster = Roster::of(store)?;
         let mut rows = board.free(member, &limits, self.sharing(&roster, store.now()));
         rows.sort_by_key(|free| (free.meant_for().is_some(), !asked.iter().any(|id| free.row.cites(*id))));

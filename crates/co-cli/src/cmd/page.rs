@@ -24,6 +24,7 @@ use secret::PageSecretAt;
 
 use super::listening::Listening;
 use super::msg::{ANSWER, Print as _};
+use super::update::live::LiveArgs;
 use crate::{Checked, Command, Company, Context};
 
 pub mod secret;
@@ -44,6 +45,8 @@ pub enum PageAct {
     Door(PageCommand),
     /// Take the page's secret at a provider from the owner, who types it in a terminal; nothing shows it.
     Secret(PageSecretAt),
+    /// Bring the page's newest checked commit live, as far as its approvals allow; run it again to go on.
+    Live(LiveArgs),
 }
 
 /// `co page`'s subcommands at the page's door.
@@ -82,6 +85,7 @@ impl Command for PageArgs {
     fn queue(&self) -> QueueCheck {
         match self.act {
             None | Some(PageAct::Door(PageCommand::List) | PageAct::Secret(_)) => QueueCheck::Read,
+            Some(PageAct::Live(_)) => QueueCheck::Forward,
             Some(_) => QueueCheck::Resolve,
         }
     }
@@ -90,6 +94,7 @@ impl Command for PageArgs {
         match self.act {
             None => ctx.company.page(),
             Some(PageAct::Secret(at)) => at.keep(ctx.company.home()?, ctx.out),
+            Some(PageAct::Live(live)) => live.run(ctx),
             Some(PageAct::Door(act)) => act.answer(ctx.company.daemon()?, ctx.out),
         }
     }

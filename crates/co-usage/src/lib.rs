@@ -38,5 +38,6 @@ pub use document::{Ask, Document, UsageRoute};
 pub use headless::{Headless, HeadlessEnd};
 pub use job::{JobSpend, Jobs};
 pub use kept::READS;
+pub use spend::TurnLine;
 pub use tally::{Places, Tally};
 pub use tokens::Tokens;

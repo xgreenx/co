@@ -26,7 +26,7 @@ use crate::pr_state::PrState;
 use crate::role::RoleKey;
 use crate::row_id::{DecisionId, NoteId, WordId};
 use crate::sha::Sha;
-use crate::subject::{PullRequestRef, ReleaseRef, RunRef, Subject};
+use crate::subject::{PullRequestRef, PushRef, ReleaseRef, RunRef, Subject};
 
 /// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
 pub fn json_lines(text: &str) -> Vec<&str> {
@@ -223,6 +223,30 @@ pub struct Finished {
     /// Why it was given up; none for a row that is done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped: Option<String>,
+}
+
+/// A member let go of a row it had taken, with how far it came, for the member who goes on with it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Left {
+    /// The member's session name.
+    pub name: String,
+    /// The row's id.
+    pub row: String,
+    /// What the row waits for since, as the cell `after` names it: `Q-0012`.
+    pub waits: Vec<String>,
+    /// The branch the work stands on, pushed; none for work in no clone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<PushRef>,
+    /// What is done, and where: the branch, the request, the files.
+    pub done: String,
+    /// What is left, the next step first.
+    pub left: String,
+    /// What was tried and failed.
+    pub tried: String,
+    /// What only the one who worked on it knows.
+    pub known: String,
+    /// What each answer it waits for changes.
+    pub changes: String,
 }
 
 /// The task's leads heard that a member has no row to start after these.
@@ -1004,6 +1028,7 @@ bodies! {
     ActGranted => "act-granted",
     Taken => "taken",
     Finished => "finished",
+    Left => "left",
     LastRows => "last-rows",
     PieceNamed => "piece-named",
     Moved => "moved",

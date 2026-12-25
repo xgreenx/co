@@ -13,14 +13,15 @@ use std::thread;
 use std::time::Duration;
 
 use co_adapters::usage::{ReadUsage, UsageRead};
-use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Output, Turn, Vendor, Written};
+use co_adapters::{Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Output, Turn, Vendor, Written};
 use co_core::daemon::Unanswered;
-use co_core::{CompanySession, LauncherRecord, LimitWindow, PlanLimit};
+use co_core::{CliTokens, CompanySession, LauncherRecord, LimitWindow, PlanLimit};
 use co_fixtures::crowded::{At, Crowded};
 use co_fixtures::member_name;
 use co_messages::envelope::MessageId;
 use co_staff::doorbell::{Doorbell, RING_TIMEOUT};
 use co_staff::harness::launcher::{Exit, Launch, LaunchError, Mail, Stopper, Timing, Unread};
+use co_usage::TurnLine;
 use tempfile::TempDir;
 
 /// A CLI that names its conversation, keeps the summon's prompt, and ends its turn.
@@ -48,6 +49,24 @@ echo "ended done"
 const FINISHING: &str = r#"echo "resume=$1" >> "$HOME/starts"
 cat >> "$HOME/prompts"
 echo "finished ${1:-c-$$}"
+"#;
+
+/// A CLI that counts each model call, and exits before its first turn ends.
+const CALLS: &str = r#"echo "started c-1"
+echo "call 10 5 1"
+[ -e "$HOME/once" ] || { : > "$HOME/once"; exit 3; }
+echo "call 20 6 2"
+echo "ended done"
+"#;
+
+/// A CLI that counts its whole conversation at each turn's end.
+const GROWING: &str = r#"echo "started c-kept"
+echo x >> "$HOME/turns"
+case $(wc -l < "$HOME/turns" | tr -d ' ') in
+  1) echo "all 100 40 7" ;;
+  *) echo "all 130 90 9" ;;
+esac
+echo "ended done"
 "#;
 
 /// A CLI that names its conversation and then prints nothing.
@@ -123,6 +142,22 @@ impl Adapter for Script {
             (Output::Stderr, _) => None,
             (Output::Stdout, _) => Some(Heard::Unread(line.to_owned())),
         }
+    }
+
+    fn model(&self) -> &str {
+        "script-1"
+    }
+
+    fn counted(&self, line: &str) -> Option<Counted> {
+        let (kind, counts) = line.split_once(' ')?;
+        let of = match kind {
+            "call" => Counted::Call,
+            "all" => Counted::Conversation,
+            _ => return None,
+        };
+        let mut counts = counts.split(' ').map(|count| count.parse().expect("a count"));
+        let mut next = || counts.next().expect("three counts");
+        Some(of(tokens(next(), next(), next())))
     }
 
     fn usage(&self) -> Box<dyn ReadUsage> {
@@ -295,6 +330,16 @@ impl Place {
         LauncherRecord::read(&self.folder()).expect("the launcher's record")
     }
 
+    /// The turns the launcher wrote down: the messages each was summoned for and what it used.
+    fn turns(&self) -> Vec<(Vec<String>, CliTokens)> {
+        let text = fs::read_to_string(self.folder().join("usage.jsonl")).unwrap_or_default();
+        text.lines()
+            .map(|line| serde_json::from_str::<TurnLine>(line).expect("a turn"))
+            .inspect(|turn| assert_eq!(turn.model, "script-1"))
+            .map(|turn| (turn.asked, turn.tokens))
+            .collect()
+    }
+
     fn state(&self, file: &str) -> String {
         fs::read_to_string(self.folder().join("state").join(file)).unwrap_or_default()
     }
@@ -344,6 +389,14 @@ impl Place {
         if let Err(error) = second.read_to_end(&mut Vec::new()) {
             assert_ne!(error.kind(), io::ErrorKind::WouldBlock, "the launcher reads its socket");
         }
+    }
+}
+
+fn tokens(input: u64, cache_read: u64, output: u64) -> CliTokens {
+    CliTokens {
+        input,
+        cache_read,
+        output,
     }
 }
 
@@ -472,6 +525,60 @@ fn a_conversation_named_as_its_turn_ends_is_resumed_and_the_turn_done() {
     let prompts = place.state("prompts");
     assert_eq!(prompts.matches("M-0001").count(), 1, "{prompts}");
     assert!(mailbox.told().is_empty(), "{:?}", mailbox.told());
+}
+
+#[test]
+fn a_turns_calls_make_one_line_with_the_messages_it_was_summoned_for_a_failed_turns_too() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[1]);
+    let launcher = place.launch(CALLS, &mailbox).open().expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.over(1);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    let asked = vec!["M-0001".to_owned()];
+    assert_eq!(
+        place.turns(),
+        [(asked.clone(), tokens(10, 5, 1)), (asked, tokens(30, 11, 3))]
+    );
+}
+
+#[test]
+fn a_count_of_the_whole_conversation_is_written_as_what_each_turn_added() {
+    for (known, first) in [(false, Some(tokens(100, 40, 7))), (true, None)] {
+        let place = Place::new();
+        if known {
+            // A conversation from before the record held a count: what its next turn added is not known.
+            place.keep_conversation("the red team's card");
+        }
+        let mailbox = Mailbox::holding(&[1]);
+        let launcher = place.launch(GROWING, &mailbox).open().expect("the launcher opens");
+        let stop = StopOnDrop(launcher.stopper());
+
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let stop = stop;
+                mailbox.over(1);
+                mailbox.hold(&[1, 2]);
+                place.ring();
+                mailbox.over(2);
+                drop(stop);
+            });
+            launcher.run()
+        });
+
+        let first = first.map(|tokens| (vec!["M-0001".to_owned()], tokens));
+        let second = (vec!["M-0002".to_owned()], tokens(30, 50, 2));
+        let turns: Vec<_> = first.into_iter().chain([second]).collect();
+        assert_eq!(place.turns(), turns, "a conversation kept from before: {known}");
+    }
 }
 
 #[test]

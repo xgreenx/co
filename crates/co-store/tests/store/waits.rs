@@ -1,5 +1,7 @@
 //! What a plan's rows wait for, as their `after` column and their state say it.
 
+use co_core::{At, QuestionId, TaskId};
+use co_store::raised::{self, Answer, Raised, RaisedId, TaskQuestions};
 use co_store::{Need, Outside, Plan, Row, What};
 
 /// The rows of a plan whose lines give the label, the owner, the `after` cell and the state.
@@ -17,6 +19,83 @@ fn wait(own: &[Row], other: &[Row], id: &str) -> String {
         &Outside::default(),
     );
     wait.map(|wait| wait.to_string()).unwrap_or_default()
+}
+
+/// Why nobody can start the row `id` of `own`, as `outside` tells; empty for a row to start.
+fn wait_outside(own: &[Row], id: &str, outside: &Outside) -> String {
+    let row = own.iter().find(|row| row.id() == id).expect("the row");
+    let wait = row.wait(own, |_| None, outside);
+    wait.map(|wait| wait.to_string()).unwrap_or_default()
+}
+
+/// The questions of T-0001: each id, open where no end is given, else ended with that answer.
+fn told(questions: &[(&str, Option<Answer>)]) -> TaskQuestions {
+    let at: At = "2026-12-16T10:00:00+00:00".parse().expect("a moment");
+    let task: TaskId = "T-0001".parse().expect("a task");
+    let raised = questions.iter().map(|(id, end)| {
+        let stands = match end {
+            None => raised::Stands::Open {
+                asker: "local_s".to_owned(),
+                what: "Which file?".to_owned(),
+                beside: Vec::new(),
+            },
+            Some(_) => raised::Stands::Ended(at),
+        };
+        let raised = Raised {
+            id: RaisedId::Question(id.parse().expect("a question")),
+            to: "team-lead".to_owned(),
+            since: at,
+            blocks: false,
+            stands,
+        };
+        (task.clone(), raised)
+    });
+    let answers = questions.iter().filter_map(|(id, end)| {
+        let answer = end.clone()?;
+        Some((id.parse::<QuestionId>().expect("a question"), answer))
+    });
+    raised.collect::<TaskQuestions>().answered(answers)
+}
+
+/// Breaks: open the row on any answer where it names one, on a question taken back, or on an answer without words.
+#[test]
+fn a_question_holds_the_row_until_the_answer_it_names() {
+    let own = rows(&[
+        "| Any | dev-1 | Q-0012 | waiting |",
+        "| Yes | dev-1 | after Q-0013 yes | waiting |",
+    ]);
+    let untold = Outside::default();
+    assert_eq!(wait_outside(&own, "Any", &untold), "waits for `Q-0012`");
+    let open = untold.told(&told(&[("Q-0012", None), ("Q-0013", None)]));
+    assert_eq!(wait_outside(&own, "Any", &open), "waits for `Q-0012`");
+    assert_eq!(wait_outside(&own, "Yes", &open), "waits for `Q-0013 yes`");
+    let words = |words: &str| Some(Answer::Words(words.to_owned()));
+    let answered = Outside::default().told(&told(&[("Q-0012", words("no")), ("Q-0013", words("Yes: now"))]));
+    assert_eq!(wait_outside(&own, "Any", &answered), "");
+    assert_eq!(wait_outside(&own, "Yes", &answered), "");
+    let otherwise = Outside::default().told(&told(&[
+        ("Q-0012", Some(Answer::TakenBack)),
+        ("Q-0013", words("yesterday")),
+    ]));
+    assert_eq!(wait_outside(&own, "Any", &otherwise), "waits for `Q-0012` (taken back)");
+    assert_eq!(
+        wait_outside(&own, "Yes", &otherwise),
+        "waits for `Q-0013 yes` (answered otherwise)"
+    );
+    let wordless = Outside::default().told(&told(&[
+        ("Q-0012", Some(Answer::Wordless)),
+        ("Q-0013", Some(Answer::Wordless)),
+    ]));
+    assert_eq!(wait_outside(&own, "Any", &wordless), "");
+    assert_eq!(
+        wait_outside(&own, "Yes", &wordless),
+        "waits for `Q-0013 yes` (answered with no words to judge it by)"
+    );
+    let unasked = Outside::default().told(&told(&[]));
+    assert_eq!(
+        wait_outside(&own, "Any", &unasked),
+        "waits for `Q-0012` (asked in no open task)"
+    );
 }
 
 /// Break: let the end of one name open the row, or read the rows of its own plan alone.

@@ -80,15 +80,43 @@ pub enum Stands {
     Ended(At),
 }
 
+/// How an ended question was answered, as a row that waits for one answer judges it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    /// The words that answered it: a member's, or the owner's on the page or in a decision.
+    Words(String),
+    /// Answered, with no words kept to judge it by: the owner's files alone, or a line an earlier co wrote.
+    Wordless,
+    /// Taken back by its asker.
+    TakenBack,
+}
+
+impl Answer {
+    /// The words that answered; none where none were kept.
+    pub fn words(&self) -> Option<&str> {
+        match self {
+            Answer::Words(words) => Some(words),
+            Answer::Wordless | Answer::TakenBack => None,
+        }
+    }
+}
+
 /// The questions asked in some tasks, by task.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TaskQuestions(BTreeMap<TaskId, Vec<Raised>>);
+pub struct TaskQuestions {
+    /// The questions, by task.
+    asked: BTreeMap<TaskId, Vec<Raised>>,
+    /// How each ended question was answered, by its id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    answers: BTreeMap<QuestionId, Answer>,
+}
 
 impl FromIterator<(TaskId, Raised)> for TaskQuestions {
     fn from_iter<I: IntoIterator<Item = (TaskId, Raised)>>(questions: I) -> TaskQuestions {
         let mut told = TaskQuestions::default();
         for (task, raised) in questions {
-            told.0.entry(task).or_default().push(raised);
+            told.asked.entry(task).or_default().push(raised);
         }
         told
     }
@@ -97,16 +125,35 @@ impl FromIterator<(TaskId, Raised)> for TaskQuestions {
 impl TaskQuestions {
     /// The questions asked in the task `task_id`, ended or not.
     pub fn asked(&self, task_id: &str) -> impl Iterator<Item = &Raised> {
-        let of_task = self.0.iter().filter(move |(id, _)| id.as_str() == task_id);
+        let of_task = self.asked.iter().filter(move |(id, _)| id.as_str() == task_id);
         of_task.flat_map(|(_, asked)| asked)
+    }
+
+    /// The questions of every task, ended or not.
+    pub fn all(&self) -> impl Iterator<Item = &Raised> {
+        self.asked.values().flatten()
+    }
+
+    /// These, with how each of `answers` was answered.
+    pub fn answered(mut self, answers: impl IntoIterator<Item = (QuestionId, Answer)>) -> TaskQuestions {
+        self.answers.extend(answers);
+        self
+    }
+
+    /// How `question` was answered; none while it is open.
+    pub fn answer(&self, question: &QuestionId) -> Option<&Answer> {
+        self.answers.get(question)
     }
 
     /// These, with the line of each open question of `task` replaced by one that says who may read it.
     pub fn without_texts(mut self, task: &TaskId) -> TaskQuestions {
-        for raised in self.0.get_mut(task).into_iter().flatten() {
+        for raised in self.asked.get_mut(task).into_iter().flatten() {
             if let Stands::Open { what, beside, .. } = &mut raised.stands {
                 *what = format!("its text stays with the members of {task}");
                 beside.clear();
+            }
+            if let RaisedId::Question(id) = &raised.id {
+                self.answers.remove(id);
             }
         }
         self
