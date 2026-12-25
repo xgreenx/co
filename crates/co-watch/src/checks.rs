@@ -2,7 +2,9 @@
 //! one of co's own, with the company's figures, or a program of the company's in `build/checks/`. A program that needs
 //! Docker also waits until it answers.
 
+mod daemon_cost;
 mod docker_disk;
+mod docker_tests;
 
 use std::collections::{BTreeMap, HashSet};
 use std::convert::Infallible;
@@ -19,8 +21,11 @@ use serde::{Deserialize, Serialize};
 use crate::dockerkeep::DockerHeard;
 use crate::duty::{Duty, News, RETRY, Tell};
 use crate::tried::Tried;
+use daemon_cost::{Judged, Looked};
 
+pub use daemon_cost::{Costs, DaemonCost, OwnCosts};
 pub use docker_disk::DockerDisk;
+pub use docker_tests::{DockerTests, TestsError, TestsOf};
 
 /// The table in the build folder.
 const FILE: &str = "checks.toml";
@@ -59,6 +64,10 @@ pub enum Work {
     },
     /// Looks at what Docker keeps on its disk.
     DockerDisk(DockerDisk),
+    /// Removes the containers that tests of closed tasks left.
+    DockerTests(DockerTests),
+    /// Looks at what the daemon itself costs.
+    DaemonCost(DaemonCost),
 }
 
 /// A row as it is written: `run`, or the key of one of co's own checks.
@@ -68,6 +77,8 @@ struct Written {
     name: String,
     run: Option<ProgramFile>,
     docker_disk: Option<DockerDisk>,
+    docker_tests: Option<DockerTests>,
+    daemon_cost: Option<DaemonCost>,
     every: Every,
     needs: Option<Needs>,
     to: String,
@@ -77,7 +88,7 @@ struct Written {
 #[derive(Debug, thiserror::Error)]
 pub enum NoCheck {
     /// It names none, or more than one.
-    #[error("the check {0} has to hold exactly one of `run` and `docker_disk`")]
+    #[error("the check {0} has to hold exactly one of `run`, `docker_disk`, `docker_tests` and `daemon_cost`")]
     NotOne(String),
     /// It says what a check of co's own needs, which that check knows itself.
     #[error("the check {0}: `needs` goes with `run` alone")]
@@ -92,15 +103,24 @@ impl TryFrom<Written> for Check {
             name,
             run,
             docker_disk,
+            docker_tests,
+            daemon_cost,
             every,
             needs,
             to,
         } = written;
-        let work = match (run, docker_disk) {
-            (Some(program), None) => Work::Run { program, needs },
-            (None, Some(_)) if needs.is_some() => return Err(NoCheck::Needs(name)),
-            (None, Some(disk)) => Work::DockerDisk(disk),
-            (None, None) | (Some(_), Some(_)) => return Err(NoCheck::NotOne(name)),
+        if run.is_none() && needs.is_some() {
+            return Err(NoCheck::Needs(name));
+        }
+        let works = [
+            run.map(|program| Work::Run { program, needs }),
+            docker_disk.map(Work::DockerDisk),
+            docker_tests.map(Work::DockerTests),
+            daemon_cost.map(Work::DaemonCost),
+        ];
+        let mut works = works.into_iter().flatten();
+        let (Some(work), None) = (works.next(), works.next()) else {
+            return Err(NoCheck::NotOne(name));
         };
         Ok(Check { name, work, every, to })
     }
@@ -185,6 +205,8 @@ pub struct Checks<R> {
     env: Env,
     /// What is heard of Docker; none where nobody keeps its machine.
     docker: Option<DockerHeard>,
+    /// What co's own checks look at.
+    own: OwnChecks,
     /// How long after the last pass the next check is due.
     next: Duration,
     /// The checks the last pass ran.
@@ -192,8 +214,9 @@ pub struct Checks<R> {
 }
 
 impl<R> Checks<R> {
-    /// The duty that runs `checks` in the checkout `main` by `runner`, each with [`KEPT`] of `env`.
-    pub fn new(checks: Vec<Check>, main: PathBuf, runner: R, mut env: Env) -> Checks<R> {
+    /// The duty that runs `checks` in the checkout `main` by `runner`, each program with [`KEPT`] of `env`; co's own look
+    /// at what `own` names.
+    pub fn new(checks: Vec<Check>, main: PathBuf, runner: R, mut env: Env, own: OwnChecks) -> Checks<R> {
         env.0.retain(|name, _| KEPT.iter().any(|kept| name == kept));
         Checks {
             checks,
@@ -201,6 +224,7 @@ impl<R> Checks<R> {
             runner,
             env,
             docker: None,
+            own,
             next: RETRY,
             tried: Vec::new(),
         }
@@ -219,7 +243,9 @@ impl<R> Checks<R> {
                 needs: Some(Needs::Docker),
                 ..
             } => self.docker.as_ref().is_none_or(DockerHeard::answers),
-            Work::Run { needs: None, .. } | Work::DockerDisk(_) => true,
+            // It removes, so it runs in the daemon that keeps the machine alone, never in one over a copy of the store.
+            Work::DockerTests(_) => self.docker.as_ref().is_some_and(DockerHeard::answers),
+            Work::Run { needs: None, .. } | Work::DockerDisk(_) | Work::DaemonCost(_) => true,
         }
     }
 }
@@ -244,39 +270,67 @@ enum CheckError {
     /// Docker answers, but not what it was asked.
     #[error(transparent)]
     Docker(#[from] DockerError),
+    /// The containers of closed tasks could not be told.
+    #[error(transparent)]
+    Tests(#[from] TestsError),
+    /// The daemon's own cost does not read.
+    #[error("what the daemon costs: {0}")]
+    Cost(io::Error),
 }
 
-/// What a run of a check found.
-struct Found {
-    /// What it says; empty for a run that tells nothing.
-    text: String,
-    /// Whether a bar it looks at is passed now.
-    over: bool,
+/// What co's own checks look at.
+pub struct OwnChecks {
+    /// Whose tests leave containers.
+    pub tests: TestsOf,
+    /// What the daemon costs.
+    pub costs: Box<dyn Costs>,
+}
+
+/// What a run of a check came to.
+enum Found {
+    /// What it says, empty for a run that tells nothing, and what is remembered of it.
+    Said(String, Ran),
+    /// It can't tell yet, and is due once so much time has passed.
+    Later(Duration),
 }
 
 impl<R: CommandRunner> Checks<R> {
-    /// What `check` finds, whose last run found its bar passed where `was_over`.
-    fn found(&self, check: &Check, was_over: bool) -> Result<Found, CheckError> {
-        match &check.work {
-            Work::Run { program, .. } => Ok(Found {
-                text: self.printed(program)?,
-                over: false,
-            }),
-            Work::DockerDisk(disk) => Ok(match Docker::of_account(&self.runner).kept()? {
-                Some(kept) => {
-                    let passed = disk.passed(&kept).map(|passed| passed.to_string());
-                    Found {
-                        over: passed.is_some(),
-                        text: passed.filter(|_| !was_over).unwrap_or_default(),
+    /// What `check` finds at `now`, after its run `last`.
+    fn found(&self, check: &Check, last: Option<Ran>, now: Timestamp) -> Result<Found, CheckError> {
+        Ok(match &check.work {
+            Work::Run { program, .. } => Found::Said(self.printed(program)?, Ran::At(now)),
+            Work::DockerTests(tests) => {
+                let text = tests.cleared(&self.own.tests, &self.runner, DEADLINE, now)?;
+                Found::Said(cut(&text), Ran::At(now))
+            }
+            Work::DockerDisk(disk) => {
+                let was_over = matches!(last, Some(Ran::Over { .. }));
+                let (text, over) = match Docker::of_account(&self.runner).kept()? {
+                    Some(kept) => {
+                        let passed = disk.passed(&kept).map(|passed| passed.to_string());
+                        let over = passed.is_some();
+                        (passed.filter(|_| !was_over).unwrap_or_default(), over)
                     }
+                    // Docker is off: what was told stays told.
+                    None => (String::new(), was_over),
+                };
+                let ran = match over {
+                    true => Ran::Over { over: now },
+                    false => Ran::At(now),
+                };
+                Found::Said(text, ran)
+            }
+            Work::DaemonCost(cost) => {
+                let last = match last {
+                    Some(Ran::Judged(last)) => Some(last),
+                    Some(Ran::At(_) | Ran::Over { .. }) | None => None,
+                };
+                match cost.judged(&*self.own.costs, last, now).map_err(CheckError::Cost)? {
+                    Looked::Judged(text, judged) => Found::Said(text, Ran::Judged(judged)),
+                    Looked::Later(left) => Found::Later(left),
                 }
-                // Docker is off: what was told stays told.
-                None => Found {
-                    text: String::new(),
-                    over: was_over,
-                },
-            }),
-        }
+            }
+        })
     }
 
     /// What `program` prints, cut to [`LONGEST`].
@@ -292,11 +346,15 @@ impl<R: CommandRunner> Checks<R> {
             .env(self.env.clone());
         let done = self.runner.run(&command)?.checked()?;
         let printed = String::from_utf8_lossy(&done.stdout);
-        let printed = printed.trim();
-        Ok(match printed.char_indices().nth(LONGEST) {
-            Some((end, _)) => format!("{}\n… cut at {LONGEST} characters", &printed[..end]),
-            None => printed.to_owned(),
-        })
+        Ok(cut(printed.trim()))
+    }
+}
+
+/// `text`, cut to [`LONGEST`].
+fn cut(text: &str) -> String {
+    match text.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}\n… cut at {LONGEST} characters", &text[..end]),
+        None => text.to_owned(),
     }
 }
 
@@ -316,6 +374,8 @@ enum Ran {
         /// The moment.
         over: Timestamp,
     },
+    /// How the daemon stood.
+    Judged(Judged),
 }
 
 impl Ran {
@@ -323,6 +383,7 @@ impl Ran {
     fn at(self) -> Timestamp {
         match self {
             Ran::At(at) | Ran::Over { over: at } => at,
+            Ran::Judged(judged) => judged.judged,
         }
     }
 }
@@ -363,20 +424,23 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 // The news of it brings the next pass.
                 continue;
             }
-            let ran = self.found(check, matches!(last, Some(Ran::Over { .. })));
+            let ran = match self.found(check, last, now) {
+                Ok(Found::Later(left)) => {
+                    next = next.min(left);
+                    continue;
+                }
+                Ok(Found::Said(text, ran)) => Ok((text, ran)),
+                Err(error) => Err(error),
+            };
             tried.push(Tried {
                 what: format!("the check `{}`", check.name),
                 to: check.to.clone(),
                 failed: ran.as_ref().err().map(ToString::to_string),
             });
             match ran {
-                Ok(Found { text, over }) => {
+                Ok((text, ran)) => {
                     // What it needs went while it ran: it stays due.
                     if self.met(check) {
-                        let ran = match over {
-                            true => Ran::Over { over: now },
-                            false => Ran::At(now),
-                        };
                         told.0.insert(check.name.clone(), ran);
                         next = next.min(every);
                     }

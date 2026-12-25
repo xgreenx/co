@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, Home, RunError};
-use co_usage::{Headless, HeadlessEnd, JobSpend, Tokens};
+use co_usage::{Headless, HeadlessEnd, JobSpend, SignedIn as _, Tokens};
 use jiff::Timestamp;
 use serde::de::IgnoredAny;
 use thiserror::Error;
@@ -267,7 +267,7 @@ answer the job, say what is missing.";
 
     fn command(&self, home: &Home, parent: &Env) -> Command<'static> {
         let command = Command::new(self.argv(home), Job::WITHIN)
-            .env(Headless::env(parent, &KEPT))
+            .env(Headless::env(parent, &KEPT).signed_in())
             .input(self.text.clone());
         match self.folders.0.first() {
             Some(dir) => command.cwd(dir),

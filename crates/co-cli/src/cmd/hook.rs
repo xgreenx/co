@@ -17,6 +17,7 @@ pub mod failed;
 pub mod heard;
 pub mod labelled;
 pub mod lines;
+pub mod longrun;
 pub mod mac;
 pub mod misread;
 pub mod notes;

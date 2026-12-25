@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use co_core::Env;
+use co_core::company::claude_env;
 use serde::Deserialize;
 
 use crate::tokens::Tokens;
@@ -61,6 +62,27 @@ impl Headless<'_> {
         });
         let switches = SWITCHES.map(|name| (name.into(), "1".into()));
         Env(kept.chain(switches).collect()).attaching_nothing()
+    }
+}
+
+/// The environment of a claude that signs in as the user.
+pub trait SignedIn {
+    /// With the variables of `[claude.env]` in the company's settings, such as a proxy's. A `~/` at a value's start is
+    /// this environment's HOME. A claude that an API key pays for goes without them.
+    fn signed_in(self) -> Self;
+}
+
+impl SignedIn for Env {
+    fn signed_in(mut self) -> Env {
+        let home = self.0.get(OsStr::new("HOME")).cloned();
+        for (name, value) in claude_env() {
+            let value = match value.strip_prefix("~/").zip(home.as_ref()) {
+                Some((rest, home)) => Path::new(home).join(rest).into(),
+                None => value.into(),
+            };
+            self.0.insert(name.into(), value);
+        }
+        self
     }
 }
 

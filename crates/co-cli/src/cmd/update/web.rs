@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner as _, Done, IfThere as _, Refusal, Replace as _, Repo, Sha, System};
+use co_core::{Command, CommandRunner as _, Done, Env, IfThere as _, Refusal, Replace as _, Repo, Sha, System};
 use co_github::Commit;
 use co_web::{Served, WebPage};
 use serde::Deserialize;
@@ -60,6 +60,30 @@ impl From<Web> for Commit {
             repo: repository,
             rev: commit,
         }
+    }
+}
+
+impl Folder {
+    /// The files of `page`, fetched into the empty folder `into`. They come from the commit's own objects and never from a
+    /// checkout, so no filter and no hook of that repository runs.
+    pub(crate) fn of_page(page: &Commit, into: &Path, env: &Env) -> Result<Folder, String> {
+        let git = |args: &[&str]| {
+            let argv = ["git"].iter().chain(args).map(|arg| (*arg).to_owned());
+            let command = Command::new(argv, FETCH).cwd(into).env(env.clone().real().own_git());
+            let done = System::default().run(&command).and_then(Done::checked);
+            done.map(|done| done.stdout).map_err(|e| e.to_string())
+        };
+        git(&["init", "-q", "--bare"])?;
+        // Checked, or git takes a tree whose entry is `..` or `.git`.
+        let checked = ["-c", "fetch.fsckObjects=true", "fetch", "-q", "--depth=1", "--no-tags"];
+        git(&[&checked[..], &[&page.url(), page.rev.as_str()]].concat())?;
+        let listed = git(&["ls-tree", "-r", "-z", page.rev.as_str(), "--", PAGE])?;
+        let listed = Listed::below(&listed, PAGE).map_err(|e| e.to_string())?;
+        let files = listed.0.into_iter().map(|(name, held)| {
+            let content = git(&["cat-file", "blob", &held.id])?;
+            Ok((name, (held, content)))
+        });
+        Ok(Folder(files.collect::<Result<_, String>>()?))
     }
 }
 
@@ -249,8 +273,7 @@ impl Update<'_> {
         Err(Stop::new(Some(tree), Step::PutBack, why))
     }
 
-    /// The files of `page`, out of its repository. They come from the commit's own objects and never from a checkout,
-    /// so no filter and no hook of that repository runs.
+    /// The files of `page`, out of its repository.
     fn fetch_page(&self, page: &Commit, tree: &Tree) -> Result<Folder, Stop> {
         let stopped = |why: String| {
             let why = format!("the page {page} was not fetched: {why}; {CURRENT} still serves");
@@ -260,25 +283,7 @@ impl Update<'_> {
         let unwritten = Stop::file(Some(tree), &fetched);
         fs::remove_dir_all(&fetched).if_there().map_err(unwritten)?;
         fs::create_dir_all(&fetched).map_err(unwritten)?;
-        let git = |args: &[&str]| {
-            let argv = ["git"].iter().chain(args).map(|arg| (*arg).to_owned());
-            let command = Command::new(argv, FETCH)
-                .cwd(&fetched)
-                .env(self.env.clone().real().own_git());
-            let done = System::default().run(&command).and_then(Done::checked);
-            done.map(|done| done.stdout).map_err(|e| stopped(e.to_string()))
-        };
-        git(&["init", "-q", "--bare"])?;
-        // Checked, or git takes a tree whose entry is `..` or `.git`.
-        let checked = ["-c", "fetch.fsckObjects=true", "fetch", "-q", "--depth=1", "--no-tags"];
-        git(&[&checked[..], &[&page.url(), page.rev.as_str()]].concat())?;
-        let listed = git(&["ls-tree", "-r", "-z", page.rev.as_str(), "--", PAGE])?;
-        let listed = Listed::below(&listed, PAGE).map_err(|e| stopped(e.to_string()))?;
-        let files = listed.0.into_iter().map(|(name, held)| {
-            let content = git(&["cat-file", "blob", &held.id])?;
-            Ok((name, (held, content)))
-        });
-        let files = Folder(files.collect::<Result<_, Stop>>()?);
+        let files = Folder::of_page(page, &fetched, self.env).map_err(stopped)?;
         fs::remove_dir_all(&fetched).map_err(unwritten)?;
         Ok(files)
     }

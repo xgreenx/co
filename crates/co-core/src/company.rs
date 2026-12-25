@@ -2,6 +2,7 @@
 //! file it serves the company it was built with; the sample only where cargo built it. No flag, variable or current folder
 //! names other settings.
 
+use std::collections::BTreeMap;
 use std::fmt::{self, Debug, Display, Formatter};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -13,8 +14,11 @@ use thiserror::Error;
 use toml::de::Error as TomlError;
 use toml::value::Datetime;
 
+pub use self::session::NoVariable;
 use crate::IfThere as _;
 use crate::text::Hex as _;
+
+mod session;
 
 /// The settings this program was built with.
 const BUILT_IN: &str = include_str!(env!("CO_SETTINGS"));
@@ -99,6 +103,15 @@ pub enum SettingsError {
         /// Why.
         source: Box<TomlError>,
     },
+    /// A variable of `[claude] env` is none that a company sets. The error of the file's reader would show its line, and
+    /// so the value.
+    #[error("{} does not read: {source}", .file.display())]
+    Variable {
+        /// The file.
+        file: PathBuf,
+        /// Why.
+        source: NoVariable,
+    },
     /// The file beside it holds the sample's settings, whose owner is no word of a company's store.
     #[error("{} holds the sample's settings and no company's", .0.display())]
     Sample(PathBuf),
@@ -170,13 +183,19 @@ pub(crate) fn build() -> Option<&'static str> {
     Here::get().build.as_deref()
 }
 
+/// The variables that a claude which signs in as the user starts with, as the settings write them.
+pub fn claude_env() -> &'static BTreeMap<String, String> {
+    &Here::get().settings.claude_env
+}
+
 /// The settings, each in the form co uses.
 #[derive(Debug)]
 pub struct Settings {
     sample: bool,
     repository: String,
     program_repository: String,
-    public_repositories: Vec<&'static str>,
+    /// The repositories that strangers read.
+    pub public_repositories: Vec<&'static str>,
     owner: String,
     owner_name_word: String,
     panel: String,
@@ -184,9 +203,12 @@ pub struct Settings {
     app_login: String,
     bot_login: String,
     app_since: String,
-    checkout: String,
+    /// The main checkout, below the home.
+    pub checkout: String,
     work: String,
     claude_program: String,
+    /// The variables of `env` under `[claude]`, as written.
+    pub claude_env: BTreeMap<String, String>,
     launchd_prefix: String,
     blocking_label: String,
     daily_alert: String,
@@ -214,11 +236,17 @@ impl Settings {
     }
 
     /// The settings in `text`, which `file` holds.
-    fn read(file: &Path, text: &str) -> Result<Settings, SettingsError> {
+    pub fn read(file: &Path, text: &str) -> Result<Settings, SettingsError> {
         let document: Document = toml::from_str(text).map_err(|source| SettingsError::Unparsed {
             file: file.to_owned(),
             source: Box::new(source),
         })?;
+        for (name, value) in &document.claude.env {
+            session::admits(name, value).map_err(|source| SettingsError::Variable {
+                file: file.to_owned(),
+                source,
+            })?;
+        }
         Ok(document.into())
     }
 }
@@ -250,6 +278,7 @@ impl From<Document> for Settings {
             checkout: file.folders.checkout.0,
             work: file.folders.work.0,
             claude_program: file.claude.program.0,
+            claude_env: file.claude.env,
             launchd_prefix: file.launchd.prefix.0,
             blocking_label: file.board.blocking.0,
             daily_alert: file.alerts.daily.0,
@@ -407,6 +436,8 @@ struct Folders {
 #[serde(deny_unknown_fields)]
 struct Claude {
     program: Text,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]

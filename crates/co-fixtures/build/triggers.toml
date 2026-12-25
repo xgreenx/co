@@ -7,6 +7,11 @@
 # The commands whose failure is no news.
 tried = ["co", "cargo", "grep", "ls", "git diff", "git merge"]
 
+# The question after a command of the member's own that ran so long in the background. One that waits is not asked about.
+[long_run]
+after = "20m"
+say = "What took so long, and can it be made faster?"
+
 [[rule]]
 name = "long-sleep"
 when = [{ sleep = "60" }]

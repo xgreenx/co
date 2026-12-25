@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{fs, slice};
 
-use co_core::{Build, Command, CommandRunner, Done, Env, MANAGER, RunError, System};
+use co_core::{Build, Command, CommandRunner, Done, Env, Home, MANAGER, RunError, System};
 use co_fixtures::Program as _;
 use co_messages::messages::record::Wake;
-use co_watch::checks::{Check, Checks, ChecksTold};
+use co_store::store::ReadStore;
+use co_watch::checks::{Check, Checks, ChecksTold, OwnChecks, OwnCosts, TestsOf};
 use co_watch::dockerkeep::DockerNews;
 use co_watch::duty::{Duty, RETRY, Tell};
 use co_watch::tried::Tried;
@@ -64,11 +65,24 @@ impl Checkout {
             self.0.path().to_owned(),
             System::default(),
             Env::current(),
+            own(),
         )
     }
 
     fn root(&self) -> &Path {
         self.0.path()
+    }
+}
+
+/// A company whose tests leave no container, and the cost of this test program.
+fn own() -> OwnChecks {
+    OwnChecks {
+        tests: TestsOf {
+            home: Home::at("/nowhere"),
+            store: Arc::new(ReadStore::folder("/nowhere")),
+            labels: None,
+        },
+        costs: Box::new(OwnCosts),
     }
 }
 
@@ -117,7 +131,13 @@ fn a_check_that_needs_docker_waits_until_it_answers() {
     let rows = ROWS.replacen("every = \"1d\"", "every = \"1d\"\nneeds = \"docker\"", 1);
     let checks = |rows: &str| {
         let checks = checkout.load(rows).expect("the checks");
-        Checks::new(checks, checkout.root().to_owned(), System::default(), Env::current())
+        Checks::new(
+            checks,
+            checkout.root().to_owned(),
+            System::default(),
+            Env::current(),
+            own(),
+        )
     };
     let (docker, heard) = DockerNews::of();
     let mut duty = checks(&rows).hearing(Some(heard));
@@ -174,7 +194,8 @@ fn a_check_that_docker_left_while_it_ran_stays_due() {
         gone: Arc::default(),
     };
     let checks = checkout.load(row).expect("the check");
-    let mut duty = Checks::new(checks, checkout.root().to_owned(), mac.clone(), Env::current()).hearing(Some(heard));
+    let mut duty =
+        Checks::new(checks, checkout.root().to_owned(), mac.clone(), Env::current(), own()).hearing(Some(heard));
     let mut told = ChecksTold::default();
     let mut runs_after = |now| {
         duty.pass(&mut told, at(now)).expect("a pass");
@@ -230,6 +251,7 @@ fn a_check_gets_a_small_environment_and_is_a_file_of_the_folder_and_its_text_is_
         checkout.root().to_owned(),
         System::default(),
         Env(BTreeMap::from(given)),
+        own(),
     );
     let tells = duty.pass(&mut ChecksTold::default(), at(NOON)).expect("a pass");
     let names: Vec<&str> = tells[0].text.split(' ').collect();
@@ -343,7 +365,13 @@ fn disk_looks(docker: &Docker, before: &[&dyn Fn(&Docker)]) -> Vec<Vec<String>> 
     let looks = before.iter().zip(0..).map(|(before, look)| {
         before(docker);
         let checks = checkout.load(DISK).expect("the check");
-        let mut duty = Checks::new(checks, checkout.root().to_owned(), docker.clone(), Env::current());
+        let mut duty = Checks::new(
+            checks,
+            checkout.root().to_owned(),
+            docker.clone(),
+            Env::current(),
+            own(),
+        );
         let mut told = serde_json::from_str(&kept).expect("the record");
         let now = at(NOON) + Duration::from_secs(600 * look);
         let tells = duty.pass(&mut told, now).expect("a pass");
@@ -391,7 +419,7 @@ fn a_record_of_times_alone_reads_and_writes_back_as_it_was() {
     let docker = Docker::keeping("45GB");
     let checkout = Checkout::new();
     let checks = checkout.load(DISK).expect("the check");
-    let mut duty = Checks::new(checks, checkout.root().to_owned(), docker, Env::current());
+    let mut duty = Checks::new(checks, checkout.root().to_owned(), docker, Env::current(), own());
     assert!(
         duty.pass(&mut told, at("2026-12-08T12:09:00Z"))
             .expect("a pass")
@@ -412,7 +440,13 @@ fn a_docker_that_answers_but_not_what_it_keeps_is_a_failed_check() {
     for said in [None, Some("no table"), Some(r#"{"Type":"Images","Size":"20 parsecs"}"#)] {
         *docker.kept.lock().expect("what it keeps") = said.map(str::to_owned);
         let checks = checkout.load(DISK).expect("the check");
-        let mut duty = Checks::new(checks, checkout.root().to_owned(), docker.clone(), Env::current());
+        let mut duty = Checks::new(
+            checks,
+            checkout.root().to_owned(),
+            docker.clone(),
+            Env::current(),
+            own(),
+        );
         assert!(
             duty.pass(&mut ChecksTold::default(), at(NOON))
                 .expect("a pass")
@@ -444,6 +478,21 @@ fn a_row_names_one_check_with_all_its_figures() {
         ("docker_disk = { gb = 0, percent = 80 }", "a disk of 0 GB"),
         ("docker_disk = { gb = 50, percent = 101 }", "101 %"),
         ("docker_disk = { gb = 50, percent = 80, mb = 1 }", "mb"),
+        (
+            &format!("docker_tests = {{ closed_for = \"24h\", removes = true }}\n{disk}"),
+            "exactly one",
+        ),
+        ("docker_tests = { closed_for = \"24h\" }", "removes"),
+        ("docker_tests = { removes = true }", "closed_for"),
+        (
+            &format!("daemon_cost = {{ mb = 250, percent = 3 }}\n{disk}"),
+            "exactly one",
+        ),
+        ("daemon_cost = { mb = 250 }", "percent"),
+        ("daemon_cost = { percent = 3 }", "mb"),
+        ("daemon_cost = { mb = 0, percent = 3 }", "0 MB"),
+        ("daemon_cost = { mb = 250, percent = -1 }", "-1 %"),
+        ("daemon_cost = { mb = 250, percent = 3, gb = 1 }", "gb"),
     ] {
         let refused = row(work).expect_err(work);
         assert!(refused.contains(says), "{work}: {refused}");

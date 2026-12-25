@@ -6,6 +6,14 @@
 # In place of `run` a row may hold one check of co's own, with every figure it asks for:
 # - `docker_disk = { gb = 59.8, percent = 80 }` tells once that what Docker keeps is over `percent` of a disk that takes
 #   `gb` GB of 10^9 bytes, and again only after it was under it. While Docker is off it tells nothing.
+# - `docker_tests = { closed_for = "24h", removes = true }` removes each stopped container whose label names a task that is
+#   closed for that long, and tells which. The labels stand in `[container]` of `shell.toml`; one with `keep` stays, as
+#   does every volume. With `removes = false` it only says what it would remove. It runs once Docker has answered a
+#   member's hold, and only where `docker.toml` has co keep the machine.
+# - `daemon_cost = { mb = 250, percent = 3 }` tells once that the co daemon holds over `mb` MB of 1,048,576 bytes, or uses
+#   over `percent` of one processor core, and once more when it is under that bar again. Its memory is the smallest of three
+#   readings half a minute apart. Its processor time counts since it was last judged, or since its start where that is
+#   later. Under an hour of either it is judged once the hour is full.
 #
 # [[check]]
 # name = "backups"

@@ -27,6 +27,8 @@ work = "your-company-work"
 
 [claude]
 program = "claude"
+# A proxy's variables, and no others, for each claude that signs in as you. A `~/` at a value's start is your home.
+# env = { HTTPS_PROXY = "http://127.0.0.1:8080", NODE_EXTRA_CA_CERTS = "~/.proxy/ca.pem" }
 
 [launchd]
 prefix = "co.your-company"
