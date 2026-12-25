@@ -387,14 +387,16 @@ impl Store {
         tracing::warn!(log = %current, %error, "co-store: a later write renames the log");
     }
 
-    /// Starts the publisher when origin's branch lacks commits, and says what waits once the oldest of it waited a
-    /// minute.
+    /// Starts the publisher when origin's branch lacks commits, or where that can't be told, and says what waits once
+    /// the oldest of it waited a minute.
     fn publish_after(&self) {
-        let Ok(Some(waiting)) = self.unpublished() else {
-            return;
-        };
-        if waiting.age(self.now()) > UNPUBLISHED {
-            tracing::warn!(commits = waiting.count, since = %waiting.since, "co-store: commits wait for co publish");
+        match self.unpublished() {
+            Ok(None) => return,
+            Ok(Some(waiting)) if waiting.age(self.now()) > UNPUBLISHED => {
+                tracing::warn!(commits = waiting.count, since = %waiting.since, "co-store: commits wait for co publish");
+            }
+            Ok(Some(_)) => {}
+            Err(error) => tracing::warn!(%error, "co-store: what waits for co publish is unknown"),
         }
         if let Some(publish) = &self.publish {
             publish.start();
