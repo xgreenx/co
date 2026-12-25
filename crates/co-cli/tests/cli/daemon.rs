@@ -29,8 +29,8 @@ use co_cli::unwound::Unwound;
 use co_core::company::OWNER;
 use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
 use co_core::{
-    At, Body, Build, CompanySession, Config, Env, Finished, Home, HookRoom, Pid, Presence, StaffList, StaffRow,
-    SystemClock, Way,
+    At, Build, CompanySession, Config, Env, Finished, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock,
+    Way,
 };
 use co_fixtures::staff::{held, hired};
 use co_fixtures::store::{GitStore, git};
@@ -1904,7 +1904,7 @@ impl Lab {
             results: Vec::new(),
             dropped: None,
         };
-        store.append(&task, |_| Ok::<_, LoadError>(Body::Finished(finished)), ends, None)?;
+        store.append(&task, |_| Ok::<_, LoadError>(finished.into()), ends, None)?;
         Ok(task)
     }
 }
