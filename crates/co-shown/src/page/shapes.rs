@@ -23,8 +23,12 @@ static AT: LazyLock<Regex> = pattern!(
 /// Four numbers with dots between; one above 255 makes them a program's version.
 static IPV4: LazyLock<Regex> = pattern!(r"(?:[0-9]+\.){3}[0-9]+");
 /// As a host's name spells it: `ec2-192-0-2-1`.
-static DASHED: LazyLock<Regex> = pattern!(r"(?i)\b(?:ec2|ip)-((?:[0-9]+-){3}[0-9]+)");
+static DASHED: LazyLock<Regex> = pattern!(r"(?i)(?:^|\W)(?:ec2|ip)-((?:[0-9]+-){3}[0-9]+)");
 static IPV6: LazyLock<Regex> = pattern!(r"[0-9a-fA-F:]*:[0-9a-fA-F:]+");
+
+/// Where a word starts. Before a letter or digit it says what `\b` says, and the fast engine reads it past a `—` or a
+/// `…`, where `\b` falls back to the slowest. The sign before the word is part of the match.
+const START: &str = r"(?:^|\W)";
 
 /// Finds the shapes. It reads whole texts: half an address passes.
 #[derive(Clone, Debug)]
@@ -45,14 +49,14 @@ impl Shapes {
         let mut beside = Vec::new();
         if !words.is_empty() {
             let word = any(&words);
-            beside.push(format!(r"\b(?:{word}):{account}|/(?:{word})/{account}"));
+            beside.push(format!(r"{START}(?:{word}):{account}|/(?:{word})/{account}"));
             // `name.x.y` and `name.x(` are code.
-            beside.push(format!(r"\b{name}\.(?:{word})(?:[^\w.(-]|\.\W|\.?$)"));
+            beside.push(format!(r"{START}{name}\.(?:{word})(?:[^\w.(-]|\.\W|\.?$)"));
         }
         if !sites.is_empty() {
             let site = any(&sites);
             beside.push(format!(
-                r"\b(?:{site})/(?:{account}|[a-z_]\w?\.[a-z]\w+)|\b{name}\.(?:{site})(?:[^\w-]|$)"
+                r"{START}(?:{site})/(?:{account}|[a-z_]\w?\.[a-z]\w+)|{START}{name}\.(?:{site})(?:[^\w-]|$)"
             ));
         }
         let named = (!beside.is_empty()).then(|| Regex::new(&format!("(?i){}", beside.join("|"))));
