@@ -1760,7 +1760,7 @@ fn a_page_over_a_copy_is_told_whether_a_file_may_come() -> Result<(), Box<dyn Er
         way: Way::Inside,
         ask: "a".repeat(64).try_into()?,
     };
-    let told = ask::<FileRoomRoute>(&Socket::at(lab.socket.clone())?, &ask_of_stranger, DEADLINE);
+    let told = ask::<FileRoomRoute>(&Socket::at(lab.socket)?, &ask_of_stranger, DEADLINE);
     serving.crash();
     assert!(matches!(told, Ok(FileRoom::Stranger)), "{told:?}");
     Ok(())
