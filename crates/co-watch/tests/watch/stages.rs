@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, Decision, PrRow, PrSettled, PrState, StaffLimits};
+use co_core::{Build, Config, Decision, PrRow, PrSettled, PrState, StaffLimits, Verdict};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Asked, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
@@ -130,6 +130,7 @@ impl Epic {
             checks: Box::new(move |prs| github.checks(prs)),
         };
         reads.standings.look(&looks, &KeptFiles::default()).expect("a look");
+        reads.standings.list(&looks, reads.standings.changes());
     }
 }
 
@@ -192,6 +193,27 @@ fn each_open_row_has_its_stage() {
         oven.contains(URL) && oven.contains("last change 2026-12-17T10:00:00"),
         "{oven}"
     );
+}
+
+/// The approves that a path of the request asks for come before those that every request needs. Break: pass over the
+/// files that the daemon keeps.
+#[test]
+fn the_approves_its_files_ask_for_come_first() {
+    let epic = Epic::open();
+    let group = |role: &str| vec![role.to_owned()];
+    let own = Verdict {
+        required: vec![group("team-lead"), group("security-auditor")],
+        ..verdict_of("developer", Decision::Approve)
+    };
+    epic.folder
+        .append(&epic.task, &session(AUTHOR), own.into(), None)
+        .expect("a verdict");
+    let mut github = github();
+    github.files = [(URL.to_owned(), vec!["src/oven.rs".to_owned()])].into();
+    let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
+    let oven = stages.rows.values().find(|row| row.requests == [pull(URL)]);
+    let next = "approves by security-auditor, team-lead";
+    assert_eq!(oven.map(|row| row.next.as_str()), Some(next), "{stages:#?}");
 }
 
 /// A merged change of the program itself is live once the program that runs holds it, and GitHub is asked that once.
