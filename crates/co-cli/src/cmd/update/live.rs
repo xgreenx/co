@@ -38,8 +38,8 @@ const BRANCH: &str = "page-";
 /// `co page live`.
 #[derive(Debug, Args)]
 pub struct LiveArgs {
-    /// The row of a task that its request is for, such as T-0001/Menu: the request is linked to it, and the questions on it
-    /// are printed.
+    /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
+    /// its caller as the author, and prints the questions on it.
     #[arg(long)]
     row: Option<Subtask>,
 }
@@ -111,10 +111,21 @@ impl Offered<'_> {
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
         let Offered { pr, branch, head } = self;
+        let by_hand =
+            |task: &str, row: &str| format!("`co pr link {task} {pr} --row {row} --head {head} --branch {branch}`");
         match row {
-            Some(row) => out.print(format_args!("{}", requests.link(self, row)?))?,
+            Some(row) => {
+                let asked = requests.link(self, row).map_err(|why| {
+                    Refusal::new(format!(
+                        "{pr} is open and not linked: {why}\n{} links it",
+                        by_hand(row.task.as_str(), &row.row)
+                    ))
+                })?;
+                out.print(format_args!("{asked}"))?;
+            }
             None => out.print(format_args!(
-                "`co pr link <task> {pr} --row <row> --head {head} --branch {branch}` prints the questions on it\n"
+                "{} prints the questions on it\n",
+                by_hand("<task>", "<row>")
             ))?,
         }
         out.print(format_args!(
@@ -127,8 +138,7 @@ impl Offered<'_> {
 pub trait Requests {
     /// Opens `offer`.
     fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal>;
-    /// Links `offered` to `row`, by which its author is known: what `co pr link` prints, the questions still open with it.
-    /// One that is linked already stays so.
+    /// Links `offered` to `row` with the caller as its author: what `co pr link` prints, the questions on it.
     fn link(&self, offered: &Offered<'_>, row: &Subtask) -> Result<String, Refusal>;
     /// Merges `pr` at `head`, refused while an approval is missing.
     fn merge(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), Refusal>;
@@ -242,14 +252,6 @@ impl Live<'_> {
                  live` again: it merges the request and brings the page live\n"
             ));
         };
-        if let Some(row) = &self.row {
-            let offered = Offered {
-                pr: &request.reference,
-                branch: &request.head_branch,
-                head: &request.head_sha,
-            };
-            out.print(format_args!("{}", self.requests.link(&offered, row)?))?;
-        }
         self.requests.merge(&request.reference, &request.head_sha)?;
         out.print(format_args!("merged {}\n", request.reference))?;
         let (head, named) = self.fetched()?;
