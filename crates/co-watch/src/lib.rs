@@ -29,6 +29,7 @@ pub mod hook;
 pub mod kernel;
 pub mod leadlast;
 pub mod leadless;
+pub mod leftapprovals;
 pub mod listed;
 pub mod moves;
 pub mod next;

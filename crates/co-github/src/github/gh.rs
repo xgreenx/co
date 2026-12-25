@@ -32,6 +32,7 @@ use crate::github::pull_request::{
     PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
+use crate::github::record::HeadRecord;
 use crate::github::rest::{
     self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Pulled, Repository, Review,
     Runs, Side, Standing, Written,
@@ -242,6 +243,10 @@ impl GitHub for Gh {
             answer: "no such pull request".to_owned(),
         };
         read.ok_or_else(unshown)?.whole(pr)
+    }
+
+    fn head_record(&self, pr: &PullRequestRef) -> Result<HeadRecord> {
+        self.api.of(&pr.repo).head_record(pr)
     }
 
     fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {
