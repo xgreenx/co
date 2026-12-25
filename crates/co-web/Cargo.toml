@@ -24,9 +24,12 @@ co-shown.workspace = true
 co-watch.workspace = true
 # flate2: packs an answer as gzip, which every browser reads.
 flate2.workspace = true
+# hex, sha2: the sum by which an open page learns that the server has other files.
+hex.workspace = true
 percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

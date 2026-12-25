@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use co_core::IfThere as _;
 use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
 use crate::server::OWN;
@@ -115,6 +116,8 @@ pub struct WebPage {
     owner: Arc<File>,
     stranger: Arc<File>,
     open: HashSet<String>,
+    /// The sum of all its files, each with its path.
+    sum: String,
 }
 
 impl WebPage {
@@ -198,6 +201,7 @@ impl WebPage {
         if let Some(taken) = files.keys().find(own) {
             return Err(WebPageError::Taken(taken.clone()));
         }
+        let sum = WebPage::sum_of(&files);
         let mut files: BTreeMap<String, Arc<File>> =
             files.into_iter().map(|(path, file)| (path, Arc::new(file))).collect();
         let document = |path: &String| match files.get(path) {
@@ -216,7 +220,24 @@ impl WebPage {
             owner,
             stranger,
             open: list.open.into_iter().collect(),
+            sum,
         })
+    }
+
+    fn sum_of(files: &BTreeMap<String, File>) -> String {
+        let mut sum = Sha256::new();
+        for (path, File { body, .. }) in files {
+            // No path holds a zero byte, and the digest of a body has one length.
+            sum.update(path);
+            sum.update([0]);
+            sum.update(Sha256::digest(body));
+        }
+        hex::encode(sum.finalize())
+    }
+
+    /// The sum of its files: another one is another page.
+    pub(crate) fn sum(&self) -> &str {
+        &self.sum
     }
 
     /// What a browser gets that is not signed in, at every address but those of the open files.
