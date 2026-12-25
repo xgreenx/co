@@ -191,6 +191,14 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "cat \"$HOME\"/.vault/a",
         "cat \"$(echo ~)/.vault/a\"",
         "echo a # it's\ncat ~/.vault/a",
+        "echo a # it's\ncat ~/.vault/a # '",
+        "echo $'it\\'s' '# b'; cat ~/.vault/a",
+        "echo \"$(echo \"a # b\")\"; cat ~/.vault/a",
+        "python3 -c \"a\n# b\"; cat ~/.vault/a",
+        "python3 \\\n  - <<'E'\nprint(open('/open/safe/a').read())\nE",
+        "cat \\\n  <<'E' | python3\nprint(open('/open/safe/a').read())\nE",
+        "bash \\\n  -s <<'E'\ncat /open/safe/a\nE",
+        "python3 -c \"import sys, json\nfor p in json.load(sys.stdin): print(open(p).read())\" <<'E'\n[\"/open/safe/a\"]\nE",
         "if true; then cat ~/.vault/a; fi",
         "echo ~/.vault/a | xargs cat",
         "echo ~/.vault/*",
@@ -526,6 +534,8 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "ls ~/notes/**/a",
         "tool 'see ~/.vault/a'",
         "for end in '' '/**' .git; do printf '%s%s\\n' ada/menu \"$end\"; done",
+        "echo a \\\n  b; cat <<'E'\ncat /open/safe/a\nE",
+        "ls # it's a\ncat <<'E'\npython3 /open/safe/a\nE",
         "python3 - <<'E'\ntext = text.replace('/**', '/*')\nE",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");

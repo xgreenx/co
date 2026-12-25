@@ -307,7 +307,7 @@ impl Ran {
 /// A line's heredoc.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Heredoc {
-    /// The text line that opens it.
+    /// The command that opens it, from the text line it begins on to the one with the operator.
     line: String,
     /// Where on that line its operator stands.
     at: usize,
@@ -334,6 +334,41 @@ impl Heredoc {
     }
 }
 
+/// Whether a quote is open, from one text line to the next.
+#[derive(Default)]
+struct Quotes {
+    /// Its sign; `$` for a `$'`, in which a backslash counts.
+    open: Option<char>,
+}
+
+impl Quotes {
+    /// `text`, a comment behind a command without its quotes and backslashes, and whether the next line goes on with the
+    /// command.
+    fn read(&mut self, text: &str) -> (String, bool) {
+        let (mut read, mut before) = (String::with_capacity(text.len()), ' ');
+        let (mut escaped, mut comment) = (false, false);
+        for c in text.chars() {
+            let before = mem::replace(&mut before, c);
+            if comment && matches!(c, '\'' | '"' | '\\') {
+                continue;
+            }
+            read.push(c);
+            match (self.open, c) {
+                _ if comment => {}
+                _ if escaped => escaped = false,
+                (None | Some('"' | '$'), '\\') => escaped = true,
+                (None, '#') => comment = before.is_whitespace() || BETWEEN.contains(before),
+                (None, '\'') if before == '$' => self.open = Some('$'),
+                (None, '\'' | '"') => self.open = Some(c),
+                (Some('$'), '\'') => self.open = None,
+                (Some(open), _) if open == c => self.open = None,
+                _ => {}
+            }
+        }
+        (read, escaped || self.open.is_some())
+    }
+}
+
 /// A command line taken apart.
 #[derive(Debug, Default)]
 pub struct Script {
@@ -349,6 +384,9 @@ impl From<&str> for Script {
     fn from(line: &str) -> Script {
         let mut script = Script::default();
         let mut open: VecDeque<(String, Heredoc)> = VecDeque::new();
+        let mut quotes = Quotes::default();
+        // The text lines of the command that goes on.
+        let mut before = String::new();
         for text in line.lines() {
             if let Some((end, heredoc)) = open.front_mut() {
                 if text.trim() != end {
@@ -359,19 +397,26 @@ impl From<&str> for Script {
                 script.heredocs.extend(open.pop_front().map(|(_, heredoc)| heredoc));
                 continue;
             }
-            if text.trim_start().starts_with('#') {
+            if before.is_empty() && text.trim_start().starts_with('#') {
                 continue;
             }
-            open.extend(HEREDOC.captures_iter(text).map(|found| {
+            let (text, goes_on) = quotes.read(text);
+            let start = before.len();
+            before.push_str(&text);
+            open.extend(HEREDOC.captures_iter(&text).map(|found| {
                 let heredoc = Heredoc {
-                    line: text.to_owned(),
-                    at: found.get_match().start(),
+                    line: before.clone(),
+                    at: start + found.get_match().start(),
                     body: String::new(),
                 };
                 (found[1].to_owned(), heredoc)
             }));
-            script.commands.push_str(text);
+            script.commands.push_str(&text);
             script.commands.push('\n');
+            match goes_on {
+                true => before.push('\n'),
+                false => before.clear(),
+            }
         }
         script.unended = !open.is_empty();
         script.heredocs.extend(open.into_iter().map(|(_, heredoc)| heredoc));
