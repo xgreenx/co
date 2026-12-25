@@ -194,3 +194,22 @@ fn a_new_state_changes_its_row_alone() {
         text.replace("| A: one | open |", "| A: one | done |")
     );
 }
+
+/// Break: read a row's order from its other cells in a table that has `after`.
+#[test]
+fn a_table_with_after_reads_its_order_from_after_alone() {
+    let lines = "| Core | dev-1 | – | open |\n| Late | dev-2 | after Core, beside Core | open |";
+    let ordered = Plan::from(
+        format!(
+            "| task | owner | runs in parallel with | after | state |\n|---|---|---|---|---|\n{}",
+            lines.replace(" | open |", " | any | open |")
+        )
+        .as_str(),
+    )
+    .rows();
+    let noted =
+        Plan::from(format!("| task | owner | runs in parallel with | state |\n|---|---|---|---|\n{lines}").as_str())
+            .rows();
+    assert_eq!(wait(&ordered, &[], "Late"), "");
+    assert_eq!(wait(&noted, &[], "Late"), "waits for `Core`");
+}
