@@ -1,7 +1,7 @@
 //! GitHub's REST answers, each read into the fields co takes from it. A field GitHub leaves null or out where it has
 //! nothing to say is an `Option`; an answer without any other field is refused.
 
-use co_core::{Conclusion, PrState, Repo, Sha};
+use co_core::{Conclusion, PrState, PullRequestRef, Repo, Sha};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -21,6 +21,12 @@ pub(crate) struct CommitName {
 #[derive(Debug, Deserialize)]
 pub(crate) struct GitCommit {
     pub(crate) parents: Vec<CommitName>,
+}
+
+/// A PR as GitHub's list of PRs names it.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Listed {
+    pub(crate) html_url: PullRequestRef,
 }
 
 /// A repository.

@@ -1,4 +1,4 @@
-//! `msg.inbox`, `msg.show`, `msg.read` and `queue.open` through their served routes: what a member reads
+//! `msg.inbox`, `msg.find`, `msg.show`, `msg.read` and `queue.open` through their served routes: what a member reads
 //! of its mail, what it may not read, what of it and of the lessons it owes holds its forward steps, and that the staff
 //! is read with the mailroom's lock let go.
 
@@ -13,7 +13,9 @@ use co_core::{At, Refusal, TaskId};
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
-use co_messages::envelope::{InboxAsk, InboxRoute, Kind, MessageId, ReadRoute, Received, Sender, ShowRoute};
+use co_messages::envelope::{
+    FindAsk, FindRoute, InboxAsk, InboxRoute, Kind, MessageId, ReadRoute, Received, Sender, ShowRoute,
+};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Record, Sent, Wake};
@@ -234,6 +236,98 @@ fn the_inbox_holds_the_caller_s_unread_messages_and_all_of_them_with_its_own() {
     let unread_after = desk.ask::<InboxRoute>(&after(false)).unwrap_or_else(|e| panic!("{e}"));
     let all_after = desk.ask::<InboxRoute>(&after(true)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!((ids(&unread_after), ids(&all_after)), (vec![id(4)], vec![id(3), id(4)]));
+}
+
+/// Breaks: drop one condition of `FindAsk::describes`; leave the words as they are typed; pop the newest message past
+/// the limit.
+#[test]
+fn a_search_finds_the_newest_of_the_caller_s_messages_that_meet_every_condition() {
+    let late = Sent {
+        at: "2026-12-18T09:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+        ..sent(5, OTHER, &[ME, LEAD], "the shape of the DOOR")
+    };
+    let desk = Desk::new(&[
+        Sent {
+            name: "lead-1".to_owned(),
+            ..sent(1, LEAD, &[ME], "The Shape\nof the page")
+        },
+        sent(2, LEAD, &[OTHER], "a shape, not mine"),
+        sent(3, ME, &[LEAD], "Read it"),
+        sent(4, OTHER, &[ME], "a door"),
+        late,
+    ]);
+    let any = FindAsk {
+        words: Vec::new(),
+        with: None,
+        from: None,
+        to: None,
+        since: None,
+        limit: 20,
+    };
+    let words = |words: &[&str]| FindAsk {
+        words: words.iter().map(|word| (*word).to_owned()).collect(),
+        ..any.clone()
+    };
+    let lead = || Some(member_name("lead-1"));
+    let since = |at: &str| FindAsk {
+        since: Some(at.parse().unwrap_or_else(|e| panic!("{e}"))),
+        ..any.clone()
+    };
+    for (ask, all, newest) in [
+        (any.clone(), 4, &[1, 3, 4, 5][..]),
+        (words(&["SHAPE"]), 2, &[1, 5]),
+        (words(&["door", "shape"]), 1, &[5]),
+        (words(&["window"]), 0, &[]),
+        (
+            FindAsk {
+                with: lead(),
+                ..any.clone()
+            },
+            3,
+            &[1, 3, 5],
+        ),
+        (
+            FindAsk {
+                from: lead(),
+                ..any.clone()
+            },
+            1,
+            &[1],
+        ),
+        (
+            FindAsk {
+                to: lead(),
+                ..any.clone()
+            },
+            2,
+            &[3, 5],
+        ),
+        (since("2026-12-17T20:00:00Z"), 4, &[1, 3, 4, 5]),
+        (since("2026-12-18T09:00:00Z"), 1, &[5]),
+        (
+            FindAsk {
+                limit: 2,
+                ..any.clone()
+            },
+            4,
+            &[4, 5],
+        ),
+        (
+            FindAsk {
+                limit: 0,
+                ..any.clone()
+            },
+            4,
+            &[],
+        ),
+    ] {
+        let found = desk.ask::<FindRoute>(&ask).unwrap_or_else(|e| panic!("{e}"));
+        let numbers: Vec<MessageId> = found.newest.iter().map(|r| r.message.envelope.id).collect();
+        let expected: Vec<MessageId> = newest.iter().copied().map(id).collect();
+        assert_eq!((found.all, numbers), (all, expected), "{ask:?}");
+    }
+    let unread = desk.room.read(|mailroom| mailroom.inbox(ME).unread().count());
+    assert_eq!(unread, 3, "a search marks nothing read");
 }
 
 #[test]

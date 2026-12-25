@@ -1,0 +1,1 @@
+- **A built row that names another mark in its text is asked for the live look too.** The first of `[build]` and `[no build]` in a row's label is the row's own.

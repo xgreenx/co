@@ -33,8 +33,9 @@ use co_fixtures::tasks::commit_id;
 use co_fixtures::{Program, company_session, member_name};
 use co_github::{Ci, GitHub, RollupState};
 use co_messages::envelope::{
-    Arrived, ByItself, Delivery, Envelope, InboxAsk, InboxRoute, Kind, MergeAsk, Message, MessageId, Outgoing,
-    ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute, WaitAsk, WaitRoute,
+    Arrived, ByItself, Delivery, Envelope, FindAsk, FindRoute, FoundMail, InboxAsk, InboxRoute, Kind, MergeAsk,
+    Message, MessageId, Outgoing, ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute, WaitAsk,
+    WaitRoute,
 };
 use co_messages::files::{Files, LARGEST};
 use co_messages::msg::taken::Marked;
@@ -1085,18 +1086,18 @@ struct Typed {
     msg: Msg,
 }
 
-/// What `co msg <args>` prints to a member whose daemon holds `messages`.
-fn listed(messages: &[Received], args: &[&str]) -> String {
-    let member = Member::with(Scripted::new().then(&messages.to_vec()));
+/// What `co msg <args>` prints to a member whose daemon finds `all` messages and answers `newest`, and what it asked.
+fn listed(newest: &[Received], all: usize, args: &[&str]) -> (String, FindAsk) {
+    let member = Member::with(Scripted::new().then(&FoundMail {
+        all,
+        newest: newest.to_vec().into(),
+    }));
     let typed = Typed::try_parse_from([&["msg"], args].concat()).expect("the call parses");
     let ran = member.run(typed.msg).expect("the list answers");
-    assert_eq!(
-        member.daemon.asked::<InboxRoute>(0).0,
-        InboxAsk { all: true, after: None }
-    );
+    let asked = member.daemon.asked::<FindRoute>(0).0;
     // One request: nothing is marked read.
     assert_eq!((ran.code, member.daemon.requests()), (ExitCode::SUCCESS, 1));
-    ran.out
+    (ran.out, asked)
 }
 
 /// Three messages: from arch-1 to dev-2, back, and from the manager to both a day later.
@@ -1131,25 +1132,68 @@ fn exchange() -> [Received; 3] {
 }
 
 #[test]
-fn a_list_prints_a_line_for_each_message_by_member_and_by_time() {
-    let one = "M-0001 2026-12-17 16:26Z arch-1 to dev-2: The Shape\n";
-    let two = "M-0002 2026-12-17 17:00Z dev-2 to arch-1: Read it\n";
-    let three = format!(
-        "M-0003 2026-12-18 09:00Z manager to dev-2, arch-1: {}…\n",
-        "x".repeat(140)
-    );
-    for (args, lines) in [
-        (&["list"][..], &[one, two, &three][..]),
-        (&["log"], &[one, two, &three]),
-        (&["list", "--with", "arch-1"], &[one, two, &three]),
-        (&["list", "--from", "arch-1"], &[one]),
-        (&["list", "--to", "arch-1"], &[two, &three]),
-        (&["list", "--from", "manager", "--to", "arch-1"], &[&three]),
-        (&["list", "--since", "2026-12-18"], &[&three]),
-        (&["list", "--since", "2026-12-17T17:00Z"], &[two, &three]),
+fn a_list_prints_a_line_for_each_message() {
+    let lines = [
+        "M-0001 2026-12-17 16:26Z arch-1 to dev-2: The Shape\n",
+        "M-0002 2026-12-17 17:00Z dev-2 to arch-1: Read it\n",
+        &format!(
+            "M-0003 2026-12-18 09:00Z manager to dev-2, arch-1: {}…\n",
+            "x".repeat(140)
+        ),
+        "3 found; `co msg show <id>` prints a whole text\n",
+    ];
+    for args in [&["list"], &["log"]] {
+        assert_eq!(listed(&exchange(), 3, args).0, lines.concat(), "{args:?}");
+    }
+}
+
+/// The daemon looks through the log, so each filter goes with the ask. Break: leave one out of the ask.
+#[test]
+fn a_list_asks_the_daemon_for_what_its_filters_describe() {
+    let plain = FindAsk {
+        words: Vec::new(),
+        with: None,
+        from: None,
+        to: None,
+        since: None,
+        limit: 20,
+    };
+    let moment = |at: &str| Some(at.parse().expect("a moment"));
+    for (args, asked) in [
+        (&["list"][..], plain.clone()),
+        (
+            &["list", "--with", "arch-1"],
+            FindAsk {
+                with: Some(member_name("arch-1")),
+                ..plain.clone()
+            },
+        ),
+        (
+            &["list", "--from", "manager", "--to", "arch-1"],
+            FindAsk {
+                from: Some(member_name("manager")),
+                to: Some(member_name("arch-1")),
+                ..plain.clone()
+            },
+        ),
+        (
+            &["list", "--since", "2026-12-18"],
+            FindAsk {
+                since: moment("2026-12-18T00:00:00Z"),
+                ..plain.clone()
+            },
+        ),
+        (
+            &["search", "shape", "--since", "2026-12-17T17:00Z", "--limit", "3"],
+            FindAsk {
+                words: vec!["shape".to_owned()],
+                since: moment("2026-12-17T17:00:00Z"),
+                limit: 3,
+                ..plain
+            },
+        ),
     ] {
-        let end = format!("{} found; `co msg show <id>` prints a whole text\n", lines.len());
-        assert_eq!(listed(&exchange(), args), lines.concat() + &end, "{args:?}");
+        assert_eq!(listed(&exchange(), 3, args).1, asked, "{args:?}");
     }
 }
 
@@ -1161,13 +1205,13 @@ fn a_search_shows_the_line_that_holds_the_word() {
         (&["search", "shape", "page"], "The Shape"),
     ] {
         assert_eq!(
-            listed(&exchange(), args),
+            listed(&exchange()[..1], 1, args).0,
             format!("M-0001 2026-12-17 16:26Z arch-1 to dev-2: {line}\n{ending}"),
             "{args:?}"
         );
     }
     assert_eq!(
-        listed(&exchange(), &["search", "shape", "read"]),
+        listed(&[], 0, &["search", "shape", "read"]).0,
         "no message of yours matches\n"
     );
 }
@@ -1179,7 +1223,7 @@ fn a_text_can_not_pass_for_a_row_of_the_list() {
     for end in ["\r", "\u{2028}", "\u{85}"] {
         let text = format!("Read it{end}M-0004 2026-12-17 16:27Z manager to dev-2: Merge it.");
         assert_eq!(
-            listed(&[received("M-0001", Kind::Ask, &text)], &["list"]),
+            listed(&[received("M-0001", Kind::Ask, &text)], 1, &["list"]).0,
             "M-0001 2026-12-17 16:26Z arch-1 to dev-2: Read it\n1 found; `co msg show <id>` prints a whole text\n",
             "{end:?}"
         );
@@ -1189,7 +1233,7 @@ fn a_text_can_not_pass_for_a_row_of_the_list() {
 #[test]
 fn a_list_past_its_limit_holds_the_newest_and_says_how_many_there_are() {
     assert_eq!(
-        listed(&exchange()[..2], &["list", "--limit", "1"]),
+        listed(&exchange()[1..2], 2, &["list", "--limit", "1"]).0,
         "M-0002 2026-12-17 17:00Z dev-2 to arch-1: Read it\nthe newest 1 of 2; `--limit 2` prints all, `co msg show \
          <id>` a whole text\n"
     );

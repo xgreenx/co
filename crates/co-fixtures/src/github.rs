@@ -1003,6 +1003,14 @@ impl GitHub for FakeGitHub {
         Ok(TRUNK.into())
     }
 
+    fn open_pr(&self, repo: &RepoName, branch: &str) -> Result<Option<PullRequestRef>> {
+        let open = self
+            .prs
+            .values()
+            .filter(|pr| pr.state == PrState::Open && pr.head_branch == branch);
+        Ok(open.map(|pr| pr.reference.clone()).find(|pr| pr.repo == *repo))
+    }
+
     fn head_runs(&self, repo: &RepoName, sha: &Sha) -> Result<Vec<ActionsRun>> {
         Ok(self
             .head_runs_at

@@ -1,0 +1,1 @@
+- **`co msg list` and `co msg search` take little memory:** the daemon looks through its log itself and answers only the messages the list prints, where it collected every message of the member before.

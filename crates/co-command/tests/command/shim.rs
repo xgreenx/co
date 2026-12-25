@@ -2,6 +2,7 @@
 //! crate gives.
 
 use std::ffi::OsString;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
@@ -220,9 +221,9 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
     };
     let kind = |line: &str| {
         let args: Vec<&str> = line.split(' ').chain(["-R", "Acme/shop"]).collect();
-        let opening = shim.opening(&words(&args)).expect("a call");
+        let (opening, _) = shim.opening(&words(&args), None, &mut io::empty()).expect("a call");
         opening.map(|opening| {
-            assert_eq!(opening.repo, "acme/shop", "{line}");
+            assert_eq!(opening.repo.as_deref(), Some("acme/shop"), "{line}");
             opening.kind
         })
     };
@@ -259,6 +260,44 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
         "issue create --title x",
     ] {
         assert_eq!(kind(line), None, "{line}");
+    }
+}
+
+/// `gh api` opens one too, whichever way its words come, and gh still gets what stood on standard input. Breaks: read the
+/// arguments of a GraphQL call alone; take a read of the pull requests for an opening; or keep the input.
+#[test]
+fn an_api_call_opens_a_pull_request_too() {
+    let judge = Judge::new();
+    let env = Env::of(&[]);
+    let (gh, cwd) = (judge.gh.display().to_string(), judge.cwd());
+    let shim = Shim {
+        real: &gh,
+        env: &env,
+        cwd: &cwd,
+        public: None,
+        acts: &Acts::read(Path::new("no folder"), true),
+    };
+    let opens = |args: &[&str], stdin: &str| {
+        let (opening, input) = shim.opening(&words(args), None, &mut stdin.as_bytes()).expect("a call");
+        let mut kept = String::new();
+        if let Some(mut input) = input {
+            input.read_to_string(&mut kept).expect("the kept input");
+            assert_eq!(kept, stdin, "{args:?}");
+        }
+        opening.map(|opening| (opening.repo, opening.kind))
+    };
+    let api = |repo: Option<&str>| Some((repo.map(str::to_owned), OpeningKind::Api));
+    let ready = "query=mutation { markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }";
+    assert_eq!(opens(&["api", "graphql", "-f", ready], ""), api(None));
+    assert_eq!(opens(&["api", "graphql", "--input", "-"], ready), api(None));
+    let post = ["api", "repos/Acme/shop/pulls", "-f", "title=x"];
+    assert_eq!(opens(&post, ""), api(Some("acme/shop")));
+    for other in [
+        &["api", "graphql", "-f", "query={ viewer { login } }"][..],
+        &["api", "repos/acme/shop/pulls"],
+        &["api", "repos/acme/shop/pulls/9/comments", "-f", "body=x"],
+    ] {
+        assert_eq!(opens(other, ""), None, "{other:?}");
     }
 }
 

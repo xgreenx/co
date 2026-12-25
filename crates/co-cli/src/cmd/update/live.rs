@@ -83,7 +83,6 @@ impl Requests for CompanyRequests<'_> {
             own.as_ref(),
             "gh-app",
             "gh",
-            "--of-program",
             "pr",
             "create",
             "--repo",
