@@ -88,6 +88,11 @@ impl Case {
     }
 
     fn with(row: &str) -> Case {
+        Case::taken(row, &["acme/company"])
+    }
+
+    /// The row, taken with work in `repos`.
+    fn taken(row: &str, repos: &[&str]) -> Case {
         let desk = Desk::planned(&[]);
         desk.hire(PEER, "dry-peer", "developer");
         let member = |session: &str, name: &str, role: &str| StaffRow {
@@ -117,7 +122,7 @@ impl Case {
             member: PEER.to_owned(),
             name: "dry-peer".to_owned(),
             row: "Menu".to_owned(),
-            repos: vec!["acme/company".to_owned()],
+            repos: repos.iter().map(ToString::to_string).collect(),
         });
         case
     }
@@ -359,6 +364,19 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
     for (what, case) in cases {
         assert_eq!(case.told(), [], "{what}");
         assert!(case.cell().starts_with("dry-peer (took"), "{what}");
+    }
+}
+
+/// Breaks, each in turn: leave the files beside the clones out of `over`; or count them for each row.
+#[test]
+fn a_file_beside_the_clones_is_work_for_a_row_in_no_repository() {
+    for (repos, stays) in [(&[][..], true), (&["acme/company"][..], false)] {
+        let case = Case::taken(TAKEN, repos);
+        let report = case.clone().parent().unwrap().join("report.md");
+        fs::write(&report, "The menu reads well.").unwrap();
+        Case::touch(&report, LATELY);
+        assert_eq!(case.told().is_empty(), stays, "{repos:?}");
+        assert_eq!(case.cell().starts_with("dry-peer (took"), stays, "{repos:?}");
     }
 }
 

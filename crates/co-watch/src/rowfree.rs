@@ -263,7 +263,12 @@ impl<A: Attendance, B: TakesBack> Rowfree<A, B> {
             Err(_) if absent.is_some() => Vec::new(),
             worked => worked?,
         };
-        let last = worked.iter().map(|clone| clone.last).chain(seen).max();
+        // A row that names no repository may leave its work in none.
+        let written = match absent.is_none() && repos.is_empty() {
+            true => clones.written()?,
+            false => None,
+        };
+        let last = worked.iter().map(|clone| clone.last).chain(seen).chain(written).max();
         let because = match (absent, last) {
             (Some(absent), _) => absent,
             (None, Some(last)) if taken.quiet(last) => format!("shows no work on it since {}", At::from(last)),

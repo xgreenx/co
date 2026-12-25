@@ -59,13 +59,28 @@ impl fmt::Display for Place {
     }
 }
 
-/// A file or folder of a work folder that does not read.
-trait Unread {
-    /// The refusal that names it.
+/// What a work folder holds, as deep as a clone lies in it.
+#[derive(Debug, Default)]
+struct Paths {
+    clones: Vec<PathBuf>,
+    /// Those in no clone.
+    files: Vec<PathBuf>,
+}
+
+/// A file or folder of a work folder.
+trait Looked {
+    /// When it changed last.
+    fn changed_at(&self) -> io::Result<Timestamp>;
+    /// The refusal that names it where it does not read.
     fn unread(&self) -> impl Fn(io::Error) -> Refusal + '_;
 }
 
-impl Unread for Path {
+impl Looked for Path {
+    fn changed_at(&self) -> io::Result<Timestamp> {
+        let at = fs::symlink_metadata(self)?.modified()?;
+        Timestamp::try_from(at).map_err(io::Error::other)
+    }
+
     fn unread(&self) -> impl Fn(io::Error) -> Refusal + '_ {
         move |error| Refusal::new(format!("{} does not read: {error}", self.display()))
     }
@@ -96,9 +111,10 @@ impl<'r> Clones<'r> {
             .ok_or_else(|| Refusal::new(format!("git {} fails in {}", args.join(" "), clone.display())))
     }
 
-    /// The folders in the work folder that hold a clone or a worktree; none where the member has no work folder.
-    fn paths(&self) -> Result<Vec<PathBuf>, Refusal> {
-        let (mut found, mut level) = (Vec::new(), vec![self.folder.clone()]);
+    /// The folders in the work folder that hold a clone or a worktree, and the files beside them; none where the member
+    /// has no work folder.
+    fn paths(&self) -> Result<Paths, Refusal> {
+        let (mut found, mut level) = (Paths::default(), vec![self.folder.clone()]);
         for _ in 0..DEEP {
             let mut below = Vec::new();
             for folder in level {
@@ -110,11 +126,11 @@ impl<'r> Clones<'r> {
                     let entry = entry.map_err(folder.unread())?;
                     let path = entry.path();
                     if !entry.file_type().map_err(path.unread())?.is_dir() {
-                        continue;
-                    }
-                    match path.join(".git").exists() {
-                        true => found.push(path),
-                        false => below.push(path),
+                        found.files.push(path);
+                    } else if path.join(".git").exists() {
+                        found.clones.push(path);
+                    } else {
+                        below.push(path);
                     }
                 }
             }
@@ -126,7 +142,7 @@ impl<'r> Clones<'r> {
     /// Those of `repos`, or every one where `repos` names none.
     pub(crate) fn worked(&self, repos: &[String]) -> Result<Vec<Worked>, Refusal> {
         let mut found = Vec::new();
-        for path in self.paths()? {
+        for path in self.paths()?.clones {
             let origin = self.git(&path, &["remote", "get-url", "origin"])?;
             let Some(repo) = origin.and_then(|url| Repo::of_remote(&url)) else {
                 continue;
@@ -138,23 +154,30 @@ impl<'r> Clones<'r> {
         Ok(found)
     }
 
+    /// When a file beside the clones changed last: a report, a measurement or a page stands in none.
+    pub(crate) fn written(&self) -> Result<Option<Timestamp>, Refusal> {
+        let files = self.paths()?.files;
+        let times: Result<Vec<Timestamp>, Refusal> = files
+            .iter()
+            .map(|file| file.changed_at().map_err(file.unread()))
+            .collect();
+        Ok(times?.into_iter().max())
+    }
+
     fn read(&self, path: PathBuf, repo: Repo) -> Result<Worked, Refusal> {
-        let changed_at = |path: &Path| -> io::Result<Timestamp> {
-            let at = fs::symlink_metadata(path)?.modified()?;
-            Timestamp::try_from(at).map_err(io::Error::other)
-        };
         let git_dir = PathBuf::from(self.told(&path, &["rev-parse", "--absolute-git-dir"])?);
         // Git writes a line there as a commit is made or another is checked out; a clone without it has its `HEAD`.
         let moves = git_dir.join("logs/HEAD");
-        let mut last = changed_at(&moves)
-            .or_else(|_| changed_at(&git_dir.join("HEAD")))
+        let mut last = moves
+            .changed_at()
+            .or_else(|_| git_dir.join("HEAD").changed_at())
             .map_err(git_dir.unread())?;
         let status = self.told(&path, &["status", "--porcelain", "--no-renames", "-z"])?;
         let mut changed = 0;
         for file in status.split('\0').filter_map(|line| line.get(3..)) {
             changed += 1;
             let file = path.join(file);
-            match changed_at(&file) {
+            match file.changed_at() {
                 Ok(at) => last = last.max(at),
                 // A deleted file has no time of its own.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
