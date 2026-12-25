@@ -1,13 +1,17 @@
 //! `daemon`: the server that answers co's requests on the company store's socket, one handler per route.
 
+pub mod closedplaces;
 pub mod deciding;
+mod givesback;
 pub mod hearing;
 pub mod managers;
 pub mod now;
+pub mod own_runs;
 pub mod parts;
 pub mod pieces;
 pub mod present;
 pub mod pressing;
+pub mod rests;
 pub mod routes;
 pub mod spent;
 pub mod staffed;
@@ -63,6 +67,7 @@ use co_sys::ThisThread;
 use co_usage::{Places, Tally};
 use co_watch::alertwatch::{DailyLine, Kubectl, SiteAlerts};
 use co_watch::approved::Approved;
+use co_watch::authorless::Authorless;
 use co_watch::checks::Checks;
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
@@ -87,11 +92,13 @@ use co_watch::quiet::SlowBuilds;
 use co_watch::reminders::DueReminders;
 use co_watch::resolved::Resolved;
 use co_watch::ring::RingState;
+use co_watch::rowfree::Rowfree;
 use co_watch::runends::RunEnds;
 use co_watch::runwatch::Runs;
 use co_watch::safeguards::Safeguards;
 use co_watch::selfmerge::Unmerged;
 use co_watch::storelink::StoreLink;
+use co_watch::stuck::Stuck;
 use co_watch::unbegun::{Clocks, Unbegun};
 use co_watch::unnamed::{LostEntries, StoreScreens};
 use co_watch::weekly::WeeklyRuns;
@@ -105,10 +112,11 @@ use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
 use super::slack::released::ReleasedTasks;
 use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
+use closedplaces::ClosedPlaces;
 use hearing::StoreHearing;
 use now::Now;
 use parts::Parts;
-use present::Present;
+use present::{AtLimits, Present};
 use pressing::Tended;
 use routes::{Followed, Routes};
 use spent::TallySpending;
@@ -826,6 +834,23 @@ impl Daemon {
         })
     }
 
+    /// The duty that offers the free rows and tells of those that wait no more, over `room` and the members of `kept`.
+    pub fn resolved(&self, room: &Arc<Room>, kept: &Arc<KeptStaff>) -> Resolved<LiveOffers> {
+        Resolved {
+            store: Arc::clone(self.store.reading()),
+            room: Arc::clone(room),
+            offers: LiveOffers {
+                looks: self.looks(room, &self.github()),
+                build: self.build.clone(),
+                store: Arc::clone(&self.store),
+                machine: Machine::of(self.home.clone(), Arc::clone(kept), Arc::new(SystemClock)),
+                co: self.home.co(),
+            },
+            owes: Arc::default(),
+            rest: Duration::from_secs(60),
+        }
+    }
+
     /// The watcher's timed duties over `room`, each on its thread, for the company's daemon alone: a test's copy of a
     /// store must reach no cluster. A message waits for the room's log to open. A duty whose settings do not read does
     /// not start: the log says why, and a team lead hears of it. The safeguard stops, the due rows, the weekly runs and
@@ -917,6 +942,13 @@ impl Daemon {
             clocks: Clocks::default(),
         };
         running.start(&duties, unbegun).map_err(started)?;
+        let stuck = Stuck {
+            attendance: Present(self.standings(room, self.limits()?)),
+            staff: StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(self.store.reading())),
+            room: Arc::clone(room),
+            due: None,
+        };
+        running.start(&duties, stuck).map_err(started)?;
         let leads = LeadLast {
             staff: Arc::clone(&kept),
             sends: duties.sends.clone(),
@@ -945,6 +977,13 @@ impl Daemon {
         };
         running.start(&duties, approved).map_err(started)?;
         running.start(&duties, DrillWatch::of(&self.home)).map_err(started)?;
+        let closed = ClosedPlaces {
+            main: self.main.clone(),
+            home: self.home.clone(),
+            state: self.home.state_dir(&self.id),
+            walk: None,
+        };
+        running.start(&duties, closed).map_err(started)?;
         if !deploys.is_empty() {
             let deploys = Deploys {
                 rows: deploys,
@@ -977,19 +1016,29 @@ impl Daemon {
         let judge = self.looks(room, &self.github());
         let offers = Offers::of(Arc::clone(&kept), sending, self.github(), judge, offers);
         running.start(&duties, offers).map_err(started)?;
-        let resolved = Resolved {
+        running.start(&duties, self.resolved(room, &kept)).map_err(started)?;
+        let rowfree = Rowfree {
             store: Arc::clone(self.store.reading()),
-            room: Arc::clone(room),
-            offers: LiveOffers {
-                looks: self.looks(room, &self.github()),
-                build: self.build.clone(),
-                store: Arc::clone(&self.store),
+            sends: duties.sends.clone(),
+            attendance: AtLimits {
+                present: Present(self.standings(room, self.limits()?)),
                 machine: Machine::of(self.home.clone(), Arc::clone(&kept), Arc::new(SystemClock)),
-                co: self.home.co(),
             },
-            owes: Arc::default(),
+            gives: self.looks(room, &self.github()),
+            runs: Queue::home(&self.home).map_err(|error| Refusal::new(format!("co daemon: {error}")))?,
+            work: self.home.work(),
+            runner: Arc::new(System::default()),
+            co: self.home.co(),
         };
-        running.start(&duties, resolved).map_err(started)?;
+        running.start(&duties, rowfree).map_err(started)?;
+        let authorless = Authorless {
+            staff: Arc::clone(&kept),
+            sends: duties.sends.clone(),
+            limits: self.limits()?,
+            github: self.github(),
+            known: self.known.clone(),
+        };
+        running.start(&duties, authorless).map_err(started)?;
         let leadless = Leadless {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(room),

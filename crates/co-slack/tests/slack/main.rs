@@ -12,4 +12,5 @@ mod record;
 mod room;
 mod run;
 mod say;
+mod settings;
 mod thread;

@@ -7,6 +7,7 @@ use std::time::Duration;
 use co_core::{Command, CommandRunner, Config, Env, GitDir, MainRow, ORIGIN_MAIN, Refusal, Repo, System};
 use co_github::{Git, GitReads};
 use co_page::merges::MergesAlone;
+use co_store::origin::{Origin, REWRITES};
 
 /// How long a fetch of main's head, or a read of it, may take.
 const FETCH: Duration = Duration::from_secs(60);
@@ -90,9 +91,17 @@ impl<'m> MainHead<'m> {
         Ok(MainRow::read(&self.file(head, "build/runs.toml")?)?)
     }
 
-    /// The commit origin/main names after a fetch now.
+    /// The commit origin/main names after a fetch now, from the company's address.
     pub fn newest(&self) -> Result<String, Refusal> {
-        let argv = ["git", "fetch", "--quiet", "origin", "refs/heads/main"].map(String::from);
+        let address = MainHead::address(self.main, &self.env)?;
+        let argv = [
+            "git",
+            "fetch",
+            "--quiet",
+            &address,
+            "+refs/heads/main:refs/remotes/origin/main",
+        ]
+        .map(String::from);
         let fetch = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
         System::default()
             .run(&fetch)
@@ -104,6 +113,27 @@ impl<'m> MainHead<'m> {
             .flatten()
             .map(String::from)
             .ok_or_else(|| Refusal::new("origin/main is unreadable in the main checkout"))
+    }
+}
+
+impl MainHead<'_> {
+    /// The company's address, where the main checkout `main`'s `origin` names the same repository and none of git's
+    /// settings sends the address elsewhere, read with the git `env` finds.
+    pub(crate) fn address(main: &Path, env: &Env) -> Result<String, Refusal> {
+        let told = |args: &[&str]| -> Result<String, Refusal> {
+            let argv = ["git"].iter().chain(args).map(|&arg| arg.to_owned());
+            let git = Command::new(argv, FETCH).cwd(main).env(env.clone());
+            let done = System::default()
+                .run(&git)
+                .map_err(|e| Refusal::new(format!("git {}: {e}", args.join(" "))))?;
+            Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+        };
+        let named = told(&["config", "--get", "remote.origin.url"])?;
+        let rewrites = told(&["config", "-z", "--get-regexp", REWRITES])?;
+        let company = Origin::company(env);
+        let address = company.checked(&named)?;
+        company.unrewritten(&rewrites)?;
+        Ok(address.to_owned())
     }
 }
 

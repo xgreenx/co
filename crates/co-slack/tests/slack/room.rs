@@ -1,7 +1,7 @@
 //! Who is in a place, and whether only the company reads there.
 
-use co_core::{SlackConversation, SlackPerson, SlackStanding};
-use co_slack::Room;
+use co_core::{SlackConversation, SlackPerson};
+use co_slack::{Room, SlackStanding};
 
 use crate::made_up::{MadeUp, Reply};
 

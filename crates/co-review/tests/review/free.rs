@@ -8,7 +8,7 @@ use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_store::roster::Roster;
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{Desk, Outcome, Refused as _};
 
 /// The head of a plan's table.
 const HEAD: &str = "| row | owner | files | runs in parallel with | state |\n|---|---|---|---|---|\n";
@@ -72,6 +72,44 @@ fn the_rows_that_can_start_are_listed_for_their_role_alone() -> Outcome {
     Ok(())
 }
 
+/// A free row that waits for another is given by no take, and neither list names it until that one ended.
+/// Break: list what is free by its owner cell alone after a refused take, and it names a row that a take refuses.
+#[test]
+fn a_row_that_waits_is_neither_listed_nor_taken_until_its_need_has_come() -> Outcome {
+    let desk = desk()?;
+    let task = &desk.task;
+    let rows = |oven| {
+        let mill = ("Mill. grind", "architect", "any", "open");
+        let oven = ("Oven. bake it", "developer", "any", oven);
+        desk.frees(
+            task,
+            &[mill, oven, ("Later. bake more", "developer", "after Oven", "open")],
+        )
+    };
+    let refused = || desk.co("dev-a").take(desk.id(), "Mill").refused();
+    rows("parked (P-1)")?;
+    assert!(
+        refused().ends_with(&format!("\nNo row of {task} is free for a developer.")),
+        "{}",
+        refused()
+    );
+    assert_eq!(desk.free_to("dev-a", &[])?, "No row is free for you now.");
+    assert_eq!(
+        desk.co("dev-a").take(desk.id(), "Later").refused(),
+        format!("row Later of {task} waits for `Oven`.")
+    );
+
+    rows("done (live)")?;
+    let listed = format!("\nFree for a developer in {task}:\n- co take {task} Later: Later. bake more");
+    assert!(refused().ends_with(&listed), "{}", refused());
+    assert_eq!(
+        desk.free_to("dev-a", &[])?,
+        format!("Free for you, the one to take first at the top:\n- `co take {task} Later`: Bake more")
+    );
+    desk.co("dev-a").take(desk.id(), "Later")?;
+    Ok(())
+}
+
 /// Breaks: list a row that names the reader, who has it already; or leave out whom a row names.
 #[test]
 fn a_row_that_names_another_is_listed_last_with_that_member() -> Outcome {
@@ -122,6 +160,21 @@ fn the_rows_the_owner_asked_for_lately_come_first_then_the_company_s_order() -> 
     let [a, b, c] = [format!("{first} A"), format!("{first} B"), format!("{second} C")];
     assert_eq!(taken(&[])?, [c.clone(), a.clone(), b.clone()]);
     assert_eq!(taken(&["P-0007".parse()?])?, [b, c, a]);
+    Ok(())
+}
+
+/// Break: leave the rows of a task as the plan has them.
+#[test]
+fn a_row_moved_to_an_orbit_is_listed_by_it() -> Outcome {
+    let desk = desk()?;
+    let rows = ["Last. one", "Plain. two", "First. three"].map(|label| (label, "developer", "any", "open"));
+    desk.frees(&desk.task, &rows)?;
+    for (row, to) in [("Last", Orbit::Later), ("First", Orbit::Now)] {
+        desk.co("manager").place_row(&desk.task, row, to)?;
+    }
+    let list = desk.free_to("dev-a", &[])?;
+    let at = ["First`", "Plain`", "Last`"].map(|row| list.find(row));
+    assert!(at.iter().all(Option::is_some) && at.is_sorted(), "{list}");
     Ok(())
 }
 

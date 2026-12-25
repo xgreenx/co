@@ -31,7 +31,6 @@ mod notes;
 mod roles;
 mod routing;
 mod runs;
-mod slack;
 
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
@@ -48,11 +47,6 @@ use roles::{RolePrompt, Roles};
 use routing::RoutingFile;
 pub use routing::{Every, ForWhom, PathRule, Question, Route, Routing};
 pub use runs::MainRow;
-pub use slack::{
-    SlackAnswers, SlackChannel, SlackConversation, SlackGrant, SlackIdError, SlackLevel, SlackLimits, SlackLink,
-    SlackPerson, SlackPlace, SlackRevision, SlackRight, SlackSettings, SlackSource, SlackStanding, SlackTime,
-    SlackWorkspace,
-};
 
 /// One group of roles: an approval from any of them satisfies it.
 pub type Group = Vec<String>;

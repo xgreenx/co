@@ -1,5 +1,5 @@
-//! Why `co take` gives or refuses a task's open plan row to a standing member, as the row offers of `co plan` and
-//! `co unassign` read it too, so nobody is offered a row a take refuses.
+//! Why `co take` gives or refuses a task's open plan row to a standing member. The daemon's offers read it too, so
+//! nobody is offered a row a take refuses.
 
 use co_core::company::OWNER;
 use co_core::{CODE_OWNER, CompanyRoles, MANAGER, REVIEWER, Refusal, StaffLimits, Work};
@@ -52,9 +52,10 @@ pub trait Takes {
     /// Why a take refuses `taker` the open `row`; none where it gives it.
     fn take_refusal(&self, taker: &Taker<'_>, row: &Row) -> Option<Refusal>;
 
-    /// `refused`, a take's refusal of `taker`, followed by the open rows of `plan` a take gives it, as the command that
-    /// takes each, or that it has none; `refused` alone where the member takes no row of the task at all.
-    fn refused_take(&self, refused: Refusal, plan: &Plan, taker: &Taker<'_>) -> Refusal;
+    /// `refused`, a take's refusal of `taker`, followed by the open rows of `plan` that a take gives it now by `waits`, as
+    /// the command that takes each, or that it has none; `refused` alone where the member takes no row of the task at
+    /// all.
+    fn refused_take(&self, refused: Refusal, plan: &Plan, waits: &Waits, taker: &Taker<'_>) -> Refusal;
 }
 
 impl Takes for Task {
@@ -174,14 +175,14 @@ impl Takes for Task {
         None
     }
 
-    fn refused_take(&self, refused: Refusal, plan: &Plan, taker: &Taker<'_>) -> Refusal {
+    fn refused_take(&self, refused: Refusal, plan: &Plan, waits: &Waits, taker: &Taker<'_>) -> Refusal {
         if self.member_refusal(taker).is_some() {
             return refused;
         }
         let free: Vec<String> = plan
             .open_rows()
             .iter()
-            .filter(|row| self.take_refusal(taker, row).is_none())
+            .filter(|row| waits.state(&self.id, row).ready() && self.take_refusal(taker, row).is_none())
             .map(|row| format!("- co take {} {}: {}", self.id, row.id(), Row::cut(&row.label)))
             .collect();
         let role = called(&taker.member.role);

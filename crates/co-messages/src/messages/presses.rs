@@ -139,7 +139,7 @@ impl PressedAct {
     pub(crate) fn failure(&self, why: &str) -> String {
         match self.step.step {
             0 => why.to_owned(),
-            _ => format!("The approval is given. {why}"),
+            _ => format!("You approved it. {why}"),
         }
     }
 
@@ -147,7 +147,7 @@ impl PressedAct {
     pub(crate) fn taken_back(&self) -> &'static str {
         match self.step.step {
             0 => "It was taken back.",
-            _ => "It stays on GitHub. The merge was taken back.",
+            _ => "The merge is cancelled; your approval stays on GitHub.",
         }
     }
 

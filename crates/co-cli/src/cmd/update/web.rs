@@ -102,7 +102,7 @@ impl Update<'_> {
     pub(crate) fn lay(&self, sources: &Sources, binary: &Path) -> Result<Option<Laid>, Stop> {
         let tree = &sources.tree;
         let link = WebPage::beside(binary);
-        let unwritten = |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{}: {e}", link.display()));
+        let unwritten = Stop::file(Some(tree), &link);
         let unfit = |why: String| Stop::new(Some(tree), Step::Page, format!("{why}; {CURRENT} still serves"));
         let bin = self.checkout.join("bin");
         let stands = fs::read_link(&link).if_there().map_err(unwritten)?;
@@ -183,7 +183,7 @@ impl Update<'_> {
     pub(crate) fn settle_page(bin: &Path, tree: &Tree) -> Result<(), Stop> {
         let file = bin.join(UNASKED);
         let gone = fs::remove_file(&file).if_there().map(drop);
-        gone.map_err(|e| Stop::new(Some(tree), Step::Other, format!("{}: {e}", file.display())))
+        gone.map_err(Stop::file(Some(tree), &file))
     }
 
     /// Whether `binary` reads the page in `folder`.
@@ -195,7 +195,7 @@ impl Update<'_> {
 
     /// Turns `link` to the page's folder `name` in one step, and marks the page's server for a restart.
     fn turn(&self, tree: &Tree, link: &Path, name: &Path) -> Result<(), Stop> {
-        let unwritten = |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{}: {e}", link.display()));
+        let unwritten = Stop::file(Some(tree), link);
         let bin = self.checkout.join("bin");
         let turned = WebPage::beside(&bin.join(tree.staged()));
         fs::remove_file(&turned).if_there().map_err(unwritten)?;
@@ -224,7 +224,7 @@ impl Update<'_> {
             Ok(Served::Nobody) => "nobody answers".to_owned(),
             Err(e) => e.to_string(),
         };
-        let unwritten = |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{}: {e}", link.display()));
+        let unwritten = Stop::file(Some(tree), link);
         let said = format!("the page's server did not answer with {commit}: {said}");
         let stands = match before {
             Some(before) => {
@@ -257,7 +257,7 @@ impl Update<'_> {
             Stop::new(Some(tree), Step::Page, why)
         };
         let fetched = self.builds.join(FETCHED);
-        let unwritten = |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{}: {e}", fetched.display()));
+        let unwritten = Stop::file(Some(tree), &fetched);
         fs::remove_dir_all(&fetched).if_there().map_err(unwritten)?;
         fs::create_dir_all(&fetched).map_err(unwritten)?;
         let git = |args: &[&str]| {

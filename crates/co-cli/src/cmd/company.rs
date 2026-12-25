@@ -23,7 +23,6 @@ use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::needs::Question;
 use co_ledger::{Consent, ConsentError};
 use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
-use co_messages::members::KeptStaff;
 use co_messages::messages::record::{IdError, MergeLine};
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::msg::taken::TakenRoute;
@@ -50,19 +49,18 @@ use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
 use co_review::verdict::{Judgment, Word};
 use co_store::called::{self, called};
 use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
-use co_store::roster::{Directory, Member, Roster};
+use co_store::roster::{Directory, Roster};
 use co_store::store::{ReadStore, Store};
-use co_store::task::{Carries, CarryError, Entry, Step, Task, TaskFile, Tasks};
-use co_store::{Row, Waits};
+use co_store::task::{Carries, CarryError, Step, Task, Tasks, Who};
+use co_store::{Became, Given, Row};
 use co_watch::conflicts::given::{GivenRoute, Landed};
-use co_watch::event::{GitHubEvent, GitHubRoute};
+use co_watch::event::{ApprovedRoute, GitHubEvent, GitHubRoute};
 use jiff::tz::TimeZone;
 use thiserror::Error;
 
 use crate::cmd::doers::CompanyDoers;
-use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
-use crate::cmd::offer::{Idle, Offered, RecentAsks as _};
+use crate::cmd::offer::RecentAsks as _;
 use crate::cmd::question::{AskArgs, BlockArgs};
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
@@ -166,6 +164,17 @@ pub enum ForwardArgs {
         /// The text the body was built from: a copy of `.tasks/<id>/<file>` saved before the body was written.
         #[arg(long)]
         base_file: BaseFile,
+    },
+    /// Give every open task's plan the column `after`, from what its rows said of their order, and an empty `points`
+    /// and `feature` behind it, and print each plan's diff (manager or team lead). Without `--write` it writes nothing.
+    PlansAfter {
+        /// A TOML file of `[[row]]` tables, each with `task`, `row` and its `after` cell or `state` as its lead gives
+        /// them.
+        #[arg(long)]
+        given: Option<PathBuf>,
+        /// Write the plans, all in one write under the store lock.
+        #[arg(long)]
+        write: bool,
     },
     /// Record the triage answers (manager).
     Route {
@@ -386,11 +395,7 @@ impl Command for ForwardArgs {
                 if let Finish::Closed(closed) = finish {
                     let ended = Post { place, out }.rows_ended(&mut co, &id, &closed.planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
-                    match ask::<PieceRoute>(place.daemon()?, &PieceAsk::Ended, ANSWER) {
-                        Ok(Some(piece)) => out.print(format_args!("{piece}\n"))?,
-                        Ok(None) => {}
-                        Err(error) => tracing::warn!(%error, "co finish: no next piece was named"),
-                    }
+                    Post { place, out }.next_piece()?;
                 }
             }
             ForwardArgs::Leave(leave) => {
@@ -438,19 +443,11 @@ impl Command for ForwardArgs {
                 let member = co.standing(&roster)?;
                 let asked = Post { place, out: &mut *out }.asked(store);
                 out.print(format_args!("{}\n", co.free_rows(member, &asked)?))?;
+                Post { place, out }.next_piece()?;
             }
             ForwardArgs::Unassign { id, member } => {
-                let task = store.load(id.as_str())?;
-                let named = task
-                    .names
-                    .iter()
-                    .find(|(session, name)| **session == member || **name == member);
-                let gone = named
-                    .map_or(member.as_str(), |(session, _)| session.as_str())
-                    .to_owned();
-                let (said, planned) = co.unassign(&id, &member)?;
+                let said = co.unassign(&id, &member)?;
                 out.print(format_args!("{said}\n"))?;
-                Post { place, out }.offer_freed(&co, id.as_str(), &planned, Some(&gone));
             }
             ForwardArgs::Handover { old, new } => {
                 // The user database's home, where `co` reads its own session: `HOME` points at no records of a
@@ -498,7 +495,6 @@ impl Command for ForwardArgs {
                     out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                     let mut post = Post { place, out };
                     post.brief_changed(&co, &id, &planned)?;
-                    post.offer_freed(&co, id.as_str(), &planned, None);
                     let ended = post.rows_ended(&mut co, &id, &planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
                     if co.config.routing.ask_waits {
@@ -511,6 +507,41 @@ impl Command for ForwardArgs {
                         )?;
                     }
                 }
+            }
+            ForwardArgs::PlansAfter { given, write } => {
+                let given = match given {
+                    Some(file) => {
+                        let text =
+                            fs::read_to_string(&file).map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
+                        toml::from_str::<GivenRows>(&text)
+                            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?
+                            .row
+                    }
+                    None => Vec::new(),
+                };
+                let orders = co.order(&given, write)?;
+                for order in &orders.ordered {
+                    out.print(format_args!("{}:\n{}", order.task, order.planned.diff()))?;
+                    for row in order.rows.iter().filter(|row| row.state == Became::Unsaid) {
+                        out.print(format_args!(
+                            "{}: row {}: only its lead can tell what `{}` means, so it stays; give it with `--given`\n",
+                            order.task,
+                            row.id,
+                            row.was.as_deref().unwrap_or_default()
+                        ))?;
+                    }
+                }
+                for left in &orders.left {
+                    out.print(format_args!("{left}\n"))?;
+                }
+                let done = match write {
+                    true => "written",
+                    false => "a trial: nothing written",
+                };
+                out.print(format_args!(
+                    "{} plans given `after`, `points` and `feature`, {done}\n",
+                    orders.ordered.len()
+                ))?;
             }
             ForwardArgs::Route { id, yes } => {
                 let task = co.route(id.as_str(), &yes.set())?;
@@ -641,14 +672,23 @@ impl BeforeCode<'_> {
             tried,
             known,
             changes,
+            because,
             ..
         } = left;
-        writeln!(f, "{} let it go:", left.name)?;
-        writeln!(f, "  Done: {done}")?;
-        writeln!(f, "  Left: {rest}")?;
-        writeln!(f, "  Tried and failed: {tried}")?;
-        writeln!(f, "  Known from the work: {known}")?;
-        writeln!(f, "  What each answer changes: {changes}")?;
+        match because {
+            Some(why) => writeln!(f, "{} had it and {why}. What `co` knows of the work:", left.name)?,
+            None => writeln!(f, "{} let it go:", left.name)?,
+        }
+        let parts = [
+            ("Done", done),
+            ("Left", rest),
+            ("Tried and failed", tried),
+            ("Known from the work", known),
+            ("What each answer changes", changes),
+        ];
+        for (what, said) in parts.iter().filter(|(_, said)| !said.is_empty()) {
+            writeln!(f, "  {what}: {said}")?;
+        }
         if let Some(PushRef { repo, branch }) = &left.branch {
             writeln!(f, "  Branch: {branch} of {repo}")?;
         }
@@ -1266,7 +1306,7 @@ impl PrArgs {
             }
             PrArgs::State { url } => {
                 let mut co = post.place.reviewing(github.as_ref())?;
-                post.out.print(co.state(github.as_ref(), &url)?)?;
+                post.out.print(co.stands(github.as_ref(), &url)?)?;
             }
             PrArgs::Halves => post.out.print(post.place.looking()?.halves()?)?,
             PrArgs::Merge(merge) => merge.act(&mut acting()?, post, github)?,
@@ -1537,7 +1577,7 @@ impl Asked<'_> {
 
 impl crate::Company<'_> {
     /// Writes a plan row for each live note a program could take the place of, into the plan of the task `notes.toml`
-    /// names, and offers it as any freed row; nothing where the file names none. The note is live, so a failure is
+    /// names; nothing where the file names none. The note is live, so a failure is
     /// only said: the next note that goes live writes the row.
     pub(crate) fn note_tasks(&self, store: &Store, out: &mut dyn Write) {
         Post::landed(
@@ -1556,7 +1596,6 @@ impl crate::Company<'_> {
         out.print(planned.diff())?;
         let mut post = Post { place: self, out };
         post.brief_changed(&co, &id, &planned)?;
-        post.offer_freed(&co, id.as_str(), &planned, None);
         Ok(())
     }
 }
@@ -1581,6 +1620,23 @@ impl Post<'_, '_> {
         Ok(ask::<SendRoute>(self.place.daemon()?, &outgoing, ANSWER)?)
     }
 
+    /// Prints the piece the caller, who ended a row or let one go, starts next, where there is one to name.
+    fn next_piece(&mut self) -> Result<(), Refusal> {
+        match ask::<PieceRoute>(self.place.daemon()?, &PieceAsk::Ended, ANSWER) {
+            Ok(Some(piece)) => self.out.print(format_args!("{}\n", piece.line)),
+            Ok(None) => Ok(()),
+            Err(error) => {
+                tracing::warn!(%error, "no next piece was named");
+                Ok(())
+            }
+        }
+    }
+
+    /// Tells the daemon that `pr` was approved.
+    fn approved(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
+        Ok(ask::<ApprovedRoute>(self.place.daemon()?, pr, ANSWER)?)
+    }
+
     /// Sends `text` to `member` as `kind` and prints who got it.
     fn tell(&mut self, member: &str, text: String, kind: Kind) -> Result<(), Refusal> {
         let sent = self.send(member, text, kind)?;
@@ -1590,11 +1646,13 @@ impl Post<'_, '_> {
         })
     }
 
-    /// Answers each open ask `asked` holds with `verdict`, in a notice to its sender, and prints which it settled: the
-    /// watcher reads none, so its ask is marked taken. An approve of what `reviewer` had asked to change also asks for a note.
+    /// Ends each open ask `asked` holds with `verdict` and prints which it settled. Its sender gets a `changes` in a
+    /// notice, and so an approve of what `reviewer` had asked to change, which asks for a note; any other approve marks
+    /// the ask taken, since the daemon tells of the last one. The watcher reads no answer, so its ask is marked too.
     fn answer(&mut self, asked: &Asked<'_>, reviewer: &str, verdict: &Verdict) -> Result<(), Refusal> {
         let mut text = format!("{}: {}", asked.task.id, Recorded(verdict));
-        if asked.task.corrected(asked.pr, reviewer, &verdict.role) {
+        let corrected = asked.task.corrected(asked.pr, reviewer, &verdict.role);
+        if corrected {
             text.push_str("Would one line have saved this round? `co memory propose`");
         }
         for item in self.place.queue()? {
@@ -1610,7 +1668,7 @@ impl Post<'_, '_> {
             if !asked.holds(&review, reviewer) {
                 continue;
             }
-            if review.sender == WATCHER {
+            if review.sender == WATCHER || (verdict.decision == Decision::Approve && !corrected) {
                 ask::<TakenRoute>(self.place.daemon()?, &id, ANSWER)?;
             } else {
                 let answer = Resolve::Re {
@@ -1866,80 +1924,6 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Offers each row the write turned `free (<role>)` to every standing member whose `co take` accepts it, but the
-    /// writer, `gone` an unassign removed, a member that [`Idle`] leaves out, naming the row and its take line; a row citing a decision the owner
-    /// took lately goes first, its offer opening with [`RECENT_ASK`] and the ids. A row that reaches
-    /// nobody is said in a line. Every idle taker hears each row it may take. The plan has landed, so a failure is only
-    /// said.
-    fn offer_freed(&mut self, co: &Company<'_>, id: &str, planned: &Planned, gone: Option<&str>) {
-        let offered = self.offers(co, id, planned, gone);
-        Post::landed(offered, format!("the messages that {id}'s rows are free"));
-    }
-
-    fn offers(&mut self, co: &Company<'_>, id: &str, planned: &Planned, gone: Option<&str>) -> Result<(), Refusal> {
-        let roster = Roster::of(co.store)?;
-        let task = co.store.load(id)?;
-        let limits = co.build.limits()?;
-        let freed = planned.freed(&task, &roster, || self.asked(co.store), &limits);
-        if freed.is_empty() {
-            return Ok(());
-        }
-        let home = self.place.home()?;
-        // The staff only reads, so it takes the read-only store whatever the command writes through `co`.
-        let kept = Arc::new(KeptStaff::of(Arc::clone(self.place.reader()?)));
-        let machine = Machine::of(home.clone(), kept, self.place.clock());
-        let idle = Idle::of(co, &roster, &machine)?;
-        let hears = |member: &&Member| {
-            let left = member.session == co.session.id || gone == Some(member.session.as_str());
-            !left && idle.hears(member)
-        };
-        let tasks = co.store.tasks()?.tasks;
-        let told = co.questions_of(&tasks)?;
-        let waits = Waits::of(&tasks, |id| co.store.text(id, TaskFile::Plan), co.store.now(), &told)?;
-        for one in &freed {
-            let (row, free_for) = (one.row.id(), called(&one.free_for));
-            if let Some(wait) = waits.wait(id, &one.row) {
-                self.out.print(format_args!(
-                    "{id} row {row} {wait}: it is offered once it can start.\n"
-                ))?;
-                continue;
-            }
-            for over in &one.passed_over {
-                self.out.print(format_args!("{id} row {row} passes over {over}.\n"))?;
-            }
-            let takers: Vec<&Member> = match &one.takers {
-                Err(why) => {
-                    self.out.print(format_args!(
-                        "{id} row {row} is free for a {free_for}, and `co take` refuses it to anyone: {why}\n"
-                    ))?;
-                    continue;
-                }
-                Ok(takers) => takers.iter().filter(hears).collect(),
-            };
-            if takers.is_empty() {
-                self.out.print(format_args!(
-                    "{id} row {row} is free for a {free_for}, and no standing Claude Code member can take it: send it \
-                     to one.\n"
-                ))?;
-                continue;
-            }
-            let text = Offered {
-                task: id,
-                freed: one,
-                co: &home.co(),
-            }
-            .to_string();
-            for member in takers {
-                let sent = self.tell(&member.session, text.clone(), Kind::Offer);
-                Post::landed(
-                    sent,
-                    format!("the message that {id} row {row} is free to {}", member.name),
-                );
-            }
-        }
-        Ok(())
-    }
-
     /// The ids of the decisions the owner took lately, with those they replaced. A ledger that does not read marks no
     /// offer and is said, since the offers matter more than their order.
     fn asked(&self, store: &ReadStore) -> BTreeSet<DecisionId> {
@@ -1968,9 +1952,7 @@ impl fmt::Display for Recorded<'_> {
         if let Some(sha) = &verdict.sha {
             write!(f, " at {sha}")?;
         }
-        if !verdict.checks.is_empty() {
-            write!(f, ", checks {}", verdict.checks.join(", "))?;
-        }
+        f.write_str(&Verdict::claims(&verdict.checks))?;
         if let Some(limit) = &verdict.beside {
             write!(
                 f,
@@ -1997,8 +1979,9 @@ impl Written<'_> {
         Task::fold(&self.task.id, self.task.events[..index].to_vec()).map_err(Refusal::from)
     }
 
-    /// Tells whose move the PR is after the write: its developer once every seat answered, else its team lead once the
-    /// approvals are in; then prints whom the writer wakes. A verdict beside the seats moves nobody.
+    /// Tells whose move the PR is after the write: its developer once every seat answered, and the daemon of an approve,
+    /// which tells the author once every review is in and CI passed; then prints whom the writer wakes. A verdict beside
+    /// the seats moves nobody.
     fn round(&self, carry: &mut dyn Carries<Error = CarryError>, post: &mut Post<'_, '_>) -> Result<(), Refusal> {
         let last = self.task.verdicts().next_back();
         if last.is_some_and(|given| given.body.beside.is_some()) {
@@ -2017,7 +2000,15 @@ impl Written<'_> {
                     Vec::new()
                 }
             },
-            None => self.tell_leads(carry, post)?,
+            None => {
+                if last.is_some_and(|given| given.body.decision == Decision::Approve) {
+                    Post::landed(
+                        post.approved(self.pr),
+                        format!("the word to the author of {} once every review is in", self.pr),
+                    );
+                }
+                Vec::new()
+            }
         };
         self.notify(carry, &told, post.out)
     }
@@ -2105,82 +2096,6 @@ impl Written<'_> {
         }
     }
 
-    /// The approvals `lead` has not seen, those after its own last verdict in `entries`, as a sentence that names
-    /// each reviewer once and the thread; empty for none.
-    fn unseen(&self, entries: &[Entry<'_>], lead: &str) -> String {
-        let task = self.task;
-        let own = |entry: &Entry<'_>| entry.verdict().is_some() && task.member_id(&entry.event.session) == lead;
-        let Some(last) = entries.iter().rposition(own) else {
-            return String::new();
-        };
-        let mut by = Vec::new();
-        for entry in entries.iter().skip(last) {
-            let approved = entry
-                .counted()
-                .is_some_and(|verdict| verdict.decision == Decision::Approve);
-            let name = self.reviewer(task.member_id(&entry.event.session), entry.role(), entry.name());
-            if approved && !own(entry) && !by.contains(&name) {
-                by.push(name);
-            }
-        }
-        match by.is_empty() {
-            true => String::new(),
-            false => format!(
-                " Given since your own verdict, by {}: read them in {}.",
-                by.join(", "),
-                self.thread.display()
-            ),
-        }
-    }
-
-    /// When the write completed the PR's required approvals, tells its team lead, but the writer, as the watcher
-    /// does; who was told. The write has landed, so a message that fails is only said: `co needs` lists the PR once
-    /// nothing happened on it for a while.
-    fn tell_leads(
-        &self,
-        carry: &mut dyn Carries<Error = CarryError>,
-        post: &mut Post<'_, '_>,
-    ) -> Result<Vec<String>, Refusal> {
-        let (task, pr) = (self.task, self.pr);
-        let entries = task.thread(&pr.into());
-        let Some(last) = entries.last() else {
-            return Ok(Vec::new());
-        };
-        let index = task
-            .events
-            .iter()
-            .position(|event| std::ptr::eq(event, last.event))
-            .unwrap_or(task.events.len());
-        if !task.turns(carry).complete(pr)? || self.before(index)?.turns(carry).complete(pr)? {
-            return Ok(Vec::new());
-        }
-        let mut turns = task.turns(carry);
-        let sha = turns.turn(pr)?.and_then(|turn| turn.sha);
-        let short = sha.as_ref().map_or("", ShortSha::short_sha);
-        let writer = task.member_id(&last.event.session);
-        let mut told = Vec::new();
-        let leads = turns.leads(pr)?.into_iter();
-        for member in leads.filter(|member| *member != writer && !self.roster.fired.contains(*member)) {
-            let unseen = self.unseen(&entries, member);
-            let text = format!(
-                "{}: {pr} at {short}: every required approval is in.{unseen} The merge step is yours, with no word of \
-                 the {}.",
-                task.id,
-                called(MANAGER)
-            );
-            match post.tell(member, text, Kind::Notice) {
-                Ok(()) => told.push(member.to_owned()),
-                Err(e) => {
-                    let lead = called(TEAM_LEAD);
-                    let what = format!("the message to the {lead:#} that every required approval is in");
-                    Post::landed(Err(e), what);
-                    break;
-                }
-            }
-        }
-        Ok(told)
-    }
-
     /// `member`'s name on the task, else its role there, else its staff name, else its id.
     fn label<'m>(&'m self, member: &'m str) -> &'m str {
         let labels = [
@@ -2193,8 +2108,8 @@ impl Written<'_> {
     }
 
     /// Whom the writer wakes with one SendMessage, and the words; the thread is the record. A standing team
-    /// lead the turn names is on no task, so its staff name labels it. A PR merged or closed wakes no one. `told` were
-    /// messaged already.
+    /// lead the turn names is on no task, so its staff name labels it. A PR merged or closed wakes no one, nor does one
+    /// whose reviews are all in: the daemon tells its author. `told` were messaged already.
     fn notify(
         &self,
         carry: &mut dyn Carries<Error = CarryError>,
@@ -2205,6 +2120,9 @@ impl Written<'_> {
         let Some(turn) = task.turns(carry).turn(pr)? else {
             return Ok(());
         };
+        if turn.who == Who::Merge {
+            return Ok(());
+        }
         let settled = task.settled.contains_key(pr);
         let wake: Vec<&str> = match (turn.notify.is_empty(), settled) {
             (false, _) => turn.notify.iter().map(String::as_str).collect(),
@@ -2229,4 +2147,12 @@ impl Written<'_> {
         }
         Ok(())
     }
+}
+
+/// The rows a `--given` file holds.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GivenRows {
+    /// Each row, as its lead gives it.
+    row: Vec<Given>,
 }

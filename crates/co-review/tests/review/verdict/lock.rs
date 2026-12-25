@@ -145,7 +145,7 @@ fn a_verdict_at_the_live_head_reads_github_before_the_store_lock_and_none_under_
 #[test]
 fn a_verdict_leaving_the_head_where_it_was_reads_its_turn_before_the_store_lock() -> Outcome {
     let earlier = Verdict {
-        required: vec![vec!["developer".into()]],
+        required: vec![vec!["developer".to_owned()]].into(),
         ..verdict_of("developer", Decision::Approve)
     };
     assert_eq!(read_under_lock(earlier, "developer", Decision::Changes, OLD)?, 0);

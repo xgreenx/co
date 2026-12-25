@@ -211,6 +211,17 @@ pub enum StoreError {
     /// git failed or ran past its deadline.
     #[error(transparent)]
     Git(#[from] RunError),
+    /// git failed during the commit, and what HEAD holds could not be read: the write may stand, and its files stay as
+    /// written. Whoever tries it again reads first.
+    #[error(
+        "the write may stand, so read before writing it again: git failed ({failed}) and HEAD did not read ({unread})"
+    )]
+    MayStand {
+        /// How the commit failed.
+        failed: Box<StoreError>,
+        /// How the read of HEAD failed.
+        unread: Box<StoreError>,
+    },
     /// A git-backed store's checkout has its folder and no commit on the branch.
     #[error("{} has a task store and no commit on its branch, {HEADS}: {source}", checkout.display())]
     NoCommit {

@@ -39,11 +39,8 @@ pub enum RowState<'r> {
 impl<'r> RowState<'r> {
     /// How `row` stands, where it waits as `wait` says and these requests linked to it are open.
     pub(crate) fn of(row: &'r Row, wait: Option<Wait>, prs: Vec<&'r PullRequestRef>) -> RowState<'r> {
-        if row.done() || row.half_done() {
-            return RowState::Done;
-        }
-        if row.closed() || row.half_closed() {
-            return RowState::Dropped;
+        if let Some(ended) = RowState::ended(row) {
+            return ended;
         }
         if let Some(why) = row.on_hold() {
             return RowState::Held(Row::cut(why));
@@ -57,6 +54,20 @@ impl<'r> RowState<'r> {
             (Some(by), true) => RowState::Taken(by),
             (None, _) => RowState::Ready(row.cell()),
         }
+    }
+
+    /// Whether whoever its owner cell names can begin it now.
+    pub fn ready(&self) -> bool {
+        matches!(self, RowState::Ready(_))
+    }
+
+    /// How `row` ended, by its own cells alone; none where it has not.
+    pub fn ended(row: &Row) -> Option<RowState<'static>> {
+        // Behind `done` the plan often writes how it went, which leaves nothing to do.
+        if row.done() || row.half_done() {
+            return Some(RowState::Done);
+        }
+        (row.closed() || row.half_closed()).then_some(RowState::Dropped)
     }
 
     /// Why nobody can start the row now: it is held or waits. None where it can be begun or has been.

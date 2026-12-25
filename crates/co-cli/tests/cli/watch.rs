@@ -59,7 +59,7 @@ impl Case {
 fn next_prints_the_callers_moves_and_asks() {
     let case = Case::new();
     let own = Verdict {
-        required: vec![vec!["security-auditor".to_owned()], vec!["team-lead".to_owned()]],
+        required: vec![vec!["security-auditor".to_owned()], vec!["team-lead".to_owned()]].into(),
         ..verdict_of("developer", Decision::Approve)
     };
     case.folder

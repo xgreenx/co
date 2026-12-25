@@ -1,0 +1,1 @@
+- **The daemon reads a run of the queue that is over once,** not at the end of every member's turn. On a real store that was two thirds of its processor time.

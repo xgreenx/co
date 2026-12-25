@@ -249,6 +249,25 @@ impl Route for RaisedRoute {
     const WRITES: bool = false;
 }
 
+/// `question.mine`: the open questions its caller asked, in the order asked.
+pub struct MineRoute;
+
+impl Route for MineRoute {
+    const NAME: &'static str = "question.mine";
+    type Ask = ();
+    type Answer = Vec<Mine>;
+    const WRITES: bool = false;
+}
+
+/// An open question of its asker.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mine {
+    /// The question.
+    pub id: QuestionId,
+    /// Its line.
+    pub what: String,
+}
+
 /// Who tells a member's next moves of the open questions.
 pub trait Waits: Send + Sync {
     /// The open questions in `member`'s next moves, the ones that wait too long first: each it answers, and of its own

@@ -2,6 +2,9 @@
 //! lead gets one open ask with the link, the commit and since when it waits. The ask ends with the verdict, and the
 //! watcher takes it back once the request waits for somebody else, merges or closes. The manager stands in for a lead
 //! that a task lacks, and for one who wrote the request.
+//!
+//! Changes asked for after the lead's approve are the author's to answer first: the lead is asked to decide them once
+//! they have stood for [`CALM`] with no newer commit.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
@@ -27,8 +30,14 @@ use thiserror::Error;
 
 use crate::duty::{Duty, News, Tell};
 
-/// How often the requests are read with no change of a task: a hold ends without one.
+/// How often the requests are read with no change of a task, at least: a hold ends without one.
 const EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// The shortest sleep: a moment that is past stays so while the passes fail, and they never run without a rest.
+const PAUSE: Duration = Duration::from_secs(60);
+
+/// How long changes stand before their lead is asked to decide them.
+pub const CALM: Duration = Duration::from_secs(30 * 60);
 
 /// The duty: one pass at each change of a task.
 pub struct LeadLast<G> {
@@ -51,6 +60,8 @@ pub struct Looked {
     waits: HashMap<PullRequestRef, (usize, Option<Wait>)>,
     /// The commits judged that GitHub has a newer one after, or whose request is open no more.
     passed: HashSet<(PullRequestRef, Sha)>,
+    /// When the first of the waits that were still too young may be asked about.
+    next: Option<Timestamp>,
 }
 
 /// The asks that are out, by the link of their request.
@@ -99,6 +110,10 @@ struct Wait {
     since: Timestamp,
     /// The positions whose `changes` the lead decides; none where its verdict is missing.
     decide: Vec<String>,
+    /// The findings of those `changes`, each with where it is.
+    findings: Vec<String>,
+    /// When its lead may be asked.
+    due: Timestamp,
     /// The verdicts the others gave, each with who gave it.
     given: Vec<(Decision, String)>,
 }
@@ -114,12 +129,43 @@ impl Wait {
             return Ok(None);
         };
         let reviews = turns.reviews(pr, Some(&sha))?;
+        let subject = pr.into();
+        let mut contested = turns.ballots(&subject, Some(&sha), None)?;
+        // A position may hold changes that the lead decided already beside those it has still to.
+        let fresh = match reviews.get(task.judge(pr)) {
+            Some(lead) if !turn.decide.is_empty() => {
+                let objectors = turns.objectors(pr, Some(&sha), None)?;
+                turns.fresh(pr, Some(&sha), lead, &objectors)?
+            }
+            _ => Default::default(),
+        };
+        contested.retain(|seat, _| fresh.contains(seat));
+        let thread = task.thread(&subject);
+        let asked = thread
+            .iter()
+            .filter(|entry| contested.values().any(|verdict| entry.records(verdict)));
+        let since = turn.since.into();
         let by = |role: &str, name: &str| match name {
             "" => called(role).to_string(),
             name => format!("{name} ({})", called(role)),
         };
         Ok(Some(Wait {
-            since: turn.since.into(),
+            since,
+            due: asked
+                .map(|entry| Timestamp::from(entry.event.at) + CALM)
+                .max()
+                .unwrap_or(since),
+            findings: contested
+                .values()
+                .flat_map(|verdict| verdict.findings.iter().filter(|finding| finding.kept()))
+                .map(|finding| {
+                    format!(
+                        "`{}`: {}",
+                        finding.place,
+                        finding.text.lines().next().unwrap_or_default()
+                    )
+                })
+                .collect(),
             decide: turn.decide,
             given: reviews
                 .iter()
@@ -158,6 +204,9 @@ impl Wait {
             if !by.is_empty() {
                 text += &format!("{says}: {by}.\n");
             }
+        }
+        for finding in &self.findings {
+            text += &format!("- {finding}\n");
         }
         text += &format!(
             "{how} with `co verdict`: that ends this ask. It ends by itself once the request waits for somebody else."
@@ -242,8 +291,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
     type Told = LeadLastTold;
     type Error = LeadLastError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
+    fn every(&self, now: Timestamp) -> Duration {
+        self.looked.next.map_or(EVERY, |next| {
+            Duration::try_from(next.duration_since(now)).map_or(PAUSE, |left| left.clamp(PAUSE, EVERY))
+        })
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -253,7 +304,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
         })))
     }
 
-    fn pass(&mut self, told: &mut LeadLastTold, _: Timestamp) -> Result<Vec<Tell>, LeadLastError> {
+    fn pass(&mut self, told: &mut LeadLastTold, now: Timestamp) -> Result<Vec<Tell>, LeadLastError> {
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.sends.room.read(|mailroom| mailroom.questions().of(&ids));
@@ -261,6 +312,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
             .staff
             .read(|index, roster| Open::all(index, roster, &questions, &self.looked))?;
         let (mut wanted, unknown) = self.wanted(open);
+        let waits = self.looked.waits.values().filter_map(|(_, wait)| wait.as_ref());
+        self.looked.next = waits.map(|wait| wait.due).filter(|due| *due > now).min();
         let directory = self.staff.reach()?.directory;
         wanted.retain(|_, (pr, _)| self.sends.room.held(&directory, slice::from_ref(pr)).is_empty());
 
@@ -272,9 +325,14 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
             let room = &self.sends.room;
             room.read(|mailroom| to.iter().any(|member| mailroom.inbox(member).asked_about(pr)))
         };
+        let due = |pr: &PullRequestRef| {
+            let wait = self.looked.waits.get(pr).and_then(|(_, wait)| wait.as_ref());
+            wait.is_some_and(|wait| wait.due <= now)
+        };
         // Where an older ask of the duty's own is out, only its end shows whether another one is.
         wanted.retain(|url, (pr, rung)| {
             !stand.contains_key(url)
+                && due(pr)
                 && !self.looked.passed.contains(&(pr.clone(), rung.sha.clone()))
                 && (told.0.contains_key(url) || !asked(pr, &rung.lead))
         });

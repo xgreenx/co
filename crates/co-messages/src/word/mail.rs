@@ -7,7 +7,7 @@ use co_core::company::OWNER_WORD;
 use co_core::{At, Clock, MANAGER, MemberName, Refusal, Routing, StaffLimits};
 use co_store::store::Store;
 
-use super::{Applied, Came, Changes, Form, NotChanged, PauseNotices, Said, Word, Worded, Words};
+use super::{Applied, Came, Changes, Form, NotChanged, Said, Word, Worded, Words, WorkNotices};
 use crate::awaited::NotListed;
 use crate::files::Picked;
 use crate::members::Staff;
@@ -15,7 +15,7 @@ use crate::messages::WatcherNotice;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{MessageId, Record, Sent, Wake};
 use crate::messages::room::{Part, Room};
-use crate::msg::question::{Heard, Questioning, StaysOpen};
+use crate::msg::question::{Heard, Questioning};
 
 /// Carries out the owner's words and sends them to who reads them. A word that has its message is done, or was refused
 /// for good.
@@ -30,8 +30,8 @@ pub struct WordMail {
     pub staff: Arc<dyn Staff>,
     /// Which members are off: a line to one goes to the managers.
     pub limits: Arc<StaffLimits>,
-    /// Who hears that a task is paused, and the tasks.
-    pub pause: PauseNotices,
+    /// Tells those at work what a word changed for them.
+    pub notices: WorkNotices,
     /// The questions of the tasks, which an answer to their item ends.
     pub questions: Questioning,
     /// The routing, for a task's changes.
@@ -131,11 +131,8 @@ impl WordMail {
     /// that had left the owner's list.
     fn finish(&self, said: &Said, done: Result<Applied, NotChanged>) -> Result<Option<NotListed>, Refusal> {
         match done {
-            Ok(Applied::Task(task)) => {
-                self.pause.tell(said, &task)?;
-                self.send(said, &said.sentence)
-            }
-            Ok(Applied::Nothing | Applied::Item(_) | Applied::Work { .. } | Applied::Builds { .. }) => {
+            Ok(applied) => {
+                self.notices.tell(said, &applied)?;
                 self.send(said, &said.sentence)
             }
             Err(why) if why.passes() => Err(why.into()),
@@ -167,12 +164,20 @@ impl WordMail {
             Some((reach.directory.label(name), reach.but_off(to, &self.limits).ok()?))
         });
         let left = self.questions.left_open(said);
-        let open = left.as_ref().map(StaysOpen::to_string).unwrap_or_default();
         let heard = match &said.word {
             Some(Word::Answer { item, .. }) if left.is_none() => self.questions.heard(*item, &managers)?,
             _ => Heard::default(),
         };
         let gone = heard.gone;
+        // The managers take an item off the list by its number, which the sentence leaves out.
+        let about = match &said.word {
+            Some(Word::Answer { item, .. }) if left.is_none() && gone.is_none() => {
+                format!("\nFrom co: this answers item {item}.")
+            }
+            Some(Word::AskBack { item, .. }) => format!("\nFrom co: this asks back about item {item}."),
+            _ => String::new(),
+        };
+        let open = left.map(|left| left.to_string()).unwrap_or(about);
         let letters = match member {
             Some((address, to)) => {
                 managers.retain(|manager| !to.contains(manager));

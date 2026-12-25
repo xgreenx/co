@@ -3,7 +3,7 @@
 use crate::hook::{Delivery, Kind};
 use co_core::daemon::Route;
 use co_core::{PullRequestRef, Repo, Sha};
-use co_github::{PostId, WrittenBy};
+use co_github::{Base, PostId, WrittenBy};
 use serde::{Deserialize, Serialize};
 use std::ops::Not;
 
@@ -38,6 +38,9 @@ pub struct GitHubEvent {
     /// The file of the workflow a run is of, such as `ci.yml`; none for any other event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow: Option<String>,
+    /// What the pull request merges into, as its own event names it; none for any other event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Base>,
 }
 
 /// What an event of a pull request did to it.
@@ -48,6 +51,8 @@ pub enum PrChange {
     State,
     /// Its branch was pushed to.
     Pushed,
+    /// It is a draft no more.
+    Ready,
     /// Anything else, such as a title, a label or a review asked for: it stays open at the same head.
     Aside,
 }
@@ -99,6 +104,7 @@ impl GitHubEvent {
             change: None,
             branch: None,
             workflow: None,
+            base: None,
         }
     }
 }
@@ -109,6 +115,15 @@ pub struct GitHubRoute;
 impl Route for GitHubRoute {
     const NAME: &'static str = "watch.github";
     type Ask = GitHubEvent;
+    type Answer = ();
+}
+
+/// `watch.approved`: a member's approve of a pull request was recorded, which may have been the last it waited for.
+pub struct ApprovedRoute;
+
+impl Route for ApprovedRoute {
+    const NAME: &'static str = "watch.approved";
+    type Ask = PullRequestRef;
     type Answer = ();
 }
 

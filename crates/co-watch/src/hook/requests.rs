@@ -3,8 +3,8 @@
 //! GitHub as the daemon starts, for what no webhook said while none ran. The watcher's own log, read once, says what
 //! was told, so a restart repeats nothing.
 
-use crate::hook::logged::Logged;
-use crate::hook::notices::{Linked, Untold, since};
+use crate::hook::linked::{Linked, since};
+use crate::hook::logged::{Logged, Untold};
 use co_core::company::OWNER;
 use co_core::{At, PullRequestRef, Sha, StaffLimits};
 use co_github::{Asked, GitHub, Head, SearchKind};

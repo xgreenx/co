@@ -842,7 +842,7 @@ fn a_word_is_looked_up_in_the_daemon_s_own_log_alone() -> Result<(), Box<dyn Err
     serving.crash();
     let shown = "W-0001 at 2026-12-23T18:00:00+00:00 from this Mac, Safari\n> Draw a map.\ntyped by the owner:\n> Draw a map.\n";
     assert_eq!((own.code, own.out.as_str()), (Some(0), shown), "{}", own.err);
-    let refused = "co: no word W-0002 is in this Mac's own log: it is no word of the owner's\n";
+    let refused = "co: we can't find W-0002 in this Mac's own log, so it is no word of the owner's\n";
     assert_eq!((foreign.code, foreign.err.as_str()), (Some(1), refused));
     Ok(())
 }
@@ -987,7 +987,7 @@ fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
     let serving = lab.serving_by_home();
     let co = |session: &str, args: &[&str]| lab.run_as(session, args);
     let hook = |stdin: &str| lab.run_fed(stdin, &["hook", "stop"]);
-    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false, "transcript_path": "/nowhere.jsonl"}"#;
+    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
     let again = r#"{"hook_event_name": "Stop", "stop_hook_active": true}"#;
     let ends = |stdin: &str| {
         let ran = hook(stdin);
@@ -1057,15 +1057,63 @@ fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
     assert!(reason.contains(&format!("\n- ask {ask} from dev-1 at ")), "{reason}");
 
     drop(serving);
-    let down = hook(stop);
-    assert_eq!((down.code, down.out.as_str()), (Some(0), ""));
-    assert!(
-        down.err
-            .starts_with("co hook stop: the daemon did not say what your queue holds: "),
-        "{}",
-        down.err
-    );
-    ends(again);
+    for stdin in [stop, again] {
+        let down = hook(stdin);
+        assert_eq!((down.code, down.out.as_str()), (Some(0), ""));
+        assert!(
+            down.err
+                .starts_with("co hook stop: the daemon did not say what your queue holds: "),
+            "{}",
+            down.err
+        );
+    }
+}
+
+/// Through the co binary and a real daemon: a member whose last message asks a manager something and holds nobody hears
+/// of it as its turn ends, once. It hears nothing where the manager has to answer, wrote to it since, or where the
+/// message asks nothing or asks no lead.
+/// Breaks: ask no `turn.rest`; leave out what was said, and each turn's end names the message again; count no word back,
+/// and an answered question is named; leave the roles out, and a question to a developer is named.
+#[test]
+fn a_turn_s_end_names_once_a_question_to_a_manager_that_holds_nobody() {
+    let lab = Lab::open();
+    let serving = lab.serving_by_home();
+    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
+    let says = || {
+        let ran = lab.run_fed(stop, &["hook", "stop"]);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        (!ran.out.is_empty()).then(|| {
+            let block: Block = serde_json::from_str(&ran.out).unwrap_or_else(|e| panic!("{e}: {}", ran.out));
+            block.reason
+        })
+    };
+    let send = |session: &str, to: &str, text: &str| {
+        let file = lab.home.path().join(format!("{}.md", text.len()));
+        fs::write(&file, format!("{text}\n")).unwrap_or_else(|e| panic!("{e}"));
+        let file = file.to_str().unwrap_or_else(|| panic!("a path in UTF-8"));
+        let flags: &[&str] = if text.ends_with('!') { &[] } else { &["--notice"] };
+        let args = [&["msg", "send", to, "--body-file", file], flags].concat();
+        lab.run_as(session, &args).sent()
+    };
+
+    assert_eq!(says(), None, "it sent nothing");
+    send("local_peer", "boss", "The base has moved.");
+    assert_eq!(says(), None, "it asks nothing");
+    send("local_peer", "dev-1", "Which base do I take?");
+    assert_eq!(says(), None, "a developer is asked");
+    let asked = send("local_peer", "boss", "Which of the two bases do I take?");
+    let said = says().unwrap_or_else(|| panic!("nothing said"));
+    let line = format!("{asked} asks boss something, and nothing holds them to it. ");
+    assert!(said.starts_with(&line), "{said}");
+    assert_eq!(says(), None, "it was said");
+
+    send("local_peer", "boss", "And which of the two tests do I run?");
+    let word = send("local_boss", "dev-2", "The first of the two.");
+    assert_eq!(lab.run(&["msg", "read", &word]).code, Some(0));
+    assert_eq!(says(), None, "the manager wrote back");
+    send("local_peer", "boss", "Which one goes first? Please say!");
+    assert_eq!(says(), None, "the manager has to answer");
+    drop(serving);
 }
 
 /// `co hook stop` counts each normal end of the model's work in `msg.due`'s answer, the ringer's sign that a plan
@@ -1094,7 +1142,7 @@ fn the_stop_hook_counts_a_normal_turn_end_for_the_ringer() {
     };
 
     assert_eq!(counted(), 0);
-    hook(r#"{"hook_event_name": "Stop", "stop_hook_active": false, "transcript_path": "/nowhere.jsonl"}"#);
+    hook(r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#);
     assert_eq!(counted(), 1);
     hook(r#"{"hook_event_name": "Stop", "stop_hook_active": true}"#);
     assert_eq!(counted(), 2);
@@ -1128,7 +1176,7 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
         let ran = co("local_peer", &forward);
         assert_eq!(ran.err, format!("co: reminders for {OWNER} belong to the manager\n"));
     };
-    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false, "transcript_path": "/nowhere.jsonl"}"#;
+    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
     let turn_end = || {
         let ran = lab.run_fed(stop, &["hook", "stop"]);
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
@@ -1713,7 +1761,7 @@ fn a_page_over_a_copy_is_told_whether_a_file_may_come() -> Result<(), Box<dyn Er
         way: Way::Inside,
         ask: "a".repeat(64).try_into()?,
     };
-    let told = ask::<FileRoomRoute>(&Socket::at(lab.socket.clone())?, &ask_of_stranger, DEADLINE);
+    let told = ask::<FileRoomRoute>(&Socket::at(lab.socket)?, &ask_of_stranger, DEADLINE);
     serving.crash();
     assert!(matches!(told, Ok(FileRoom::Stranger)), "{told:?}");
     Ok(())

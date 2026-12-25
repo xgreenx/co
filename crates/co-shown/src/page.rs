@@ -18,13 +18,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::line::Held;
 
+mod answers;
 mod shapes;
 mod sign_in;
 mod site;
+mod speech;
 
+use answers::{Answers, Judged};
 use shapes::Shapes;
 pub use sign_in::{HttpsAddress, Identity, Provider, Shows, SignIn};
 pub use site::{HeaderName, Site, SiteError, SiteName};
+pub use speech::Speech;
 
 /// The file's name in the build folder.
 const FILE: &str = "page.toml";
@@ -72,6 +76,10 @@ pub struct PageFile {
     versions: Option<VersionsReport>,
     /// Where the page stands and who opens it; none for a company that serves none.
     site: Option<Site>,
+    /// The program behind the page's microphone; none for a page without one.
+    speech: Option<Speech>,
+    /// The member or the role that is told of a fault the page met; without one it stands in the page's log alone.
+    stumbles: Option<String>,
 }
 
 impl PageFile {
@@ -87,6 +95,11 @@ impl PageFile {
     /// The file that lists what the owner wished for, by its path among the tasks; none where it names none.
     pub fn wishes(build: &Build) -> Result<Option<String>, ConfigError> {
         Ok(PageFile::of(build)?.wishes)
+    }
+
+    /// Whom a fault that the page met is told; none where it names nobody.
+    pub fn stumbles(build: &Build) -> Result<Option<String>, ConfigError> {
+        Ok(PageFile::of(build)?.stumbles)
     }
 
     /// The file that keeps this machine's builds quiet while it stands; none where it names none, and without
@@ -312,6 +325,8 @@ impl PageList {
             approvals,
             shapes,
             tally: Arc::default(),
+            named: Arc::default(),
+            held: Arc::default(),
         })
     }
 }
@@ -428,6 +443,10 @@ pub struct PageScreen {
     approvals: Approvals,
     shapes: Shapes,
     tally: Arc<Tally>,
+    /// What it said to [`PageScreen::names`].
+    named: Arc<Answers<bool>>,
+    /// What it said to [`PageScreen::held`].
+    held: Arc<Answers<Option<Held>>>,
 }
 
 /// The texts held so far by what holds them, each as its hash: a page asks for the same text again and again.
@@ -452,8 +471,14 @@ impl PageScreen {
     /// fields, ids and links as well as members' words: a row is named by its task in one and its id in another.
     /// `repos` are those of the record's task: a bare `#7` there is a pull request of one of them.
     pub fn names<'t>(&self, texts: impl IntoIterator<Item = &'t str>, repos: &[Repo]) -> bool {
+        let texts: Vec<&str> = texts.into_iter().collect();
+        self.named
+            .of(Judged::of(&texts, repos), || self.judge_names(&texts, repos))
+    }
+
+    fn judge_names(&self, texts: &[&str], repos: &[Repo]) -> bool {
         let mut found: Vec<SetMatches> = Vec::new();
-        for text in texts.into_iter().flat_map(AsSeen::readings) {
+        for text in texts.iter().copied().flat_map(AsSeen::readings) {
             if self.in_range(&text) {
                 return true;
             }
@@ -477,7 +502,12 @@ impl PageScreen {
 
     /// What holds `text` back from the page, counted by its kind.
     pub(crate) fn held(&self, text: &str, repos: &[Repo]) -> Option<Held> {
-        let held = if self.names([text], repos) {
+        self.held
+            .of(Judged::of(&[text], repos), || self.judge_held(text, repos))
+    }
+
+    fn judge_held(&self, text: &str, repos: &[Repo]) -> Option<Held> {
+        let held = if self.judge_names(&[text], repos) {
             Held::Unnamed
         } else if text.readings().any(|text| self.approvals.note_secret(&text).is_some()) {
             Held::Secret

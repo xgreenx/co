@@ -6,6 +6,7 @@
 
 mod alerts;
 mod approved;
+mod authorless;
 mod checks;
 mod conflicts;
 mod deadline;
@@ -40,6 +41,7 @@ mod request;
 mod resolved;
 mod ring;
 mod ringer;
+mod rowfree;
 mod runends;
 mod runqueue;
 mod runs;
@@ -47,6 +49,7 @@ mod safeguards;
 mod selfmerge;
 mod state;
 mod storelink;
+mod stuck;
 mod tried;
 mod trunk;
 mod unbegun;

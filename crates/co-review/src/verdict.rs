@@ -560,7 +560,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             decision,
             checks: asked.checks.to_vec(),
             note: asked.note.to_owned(),
-            required,
+            required: required.into(),
             name,
             base_sha,
             findings: tags,

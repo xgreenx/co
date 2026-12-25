@@ -1,15 +1,16 @@
-//! The presses that wait for what can pass. They live in this process alone: a line of the log starts no merge.
+//! The presses that wait for what can pass.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::{iter, thread};
+use std::{fs, io, iter, thread};
 
-use co_core::{Acts, At, Refusal, Sha, Whole as _};
+use co_core::{At, IfThere as _, Refusal, Replace as _, Sha, Whole as _};
 use co_github::{Act, HeldBack, Seen};
 use co_store::roster::Roster;
 use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
 
-use crate::awaited::Item;
 use crate::button::Stand;
 use crate::door::Browser;
 use crate::messages::mailroom::Mailroom;
@@ -20,54 +21,125 @@ use crate::msg::press::{Begun, Held, NotPressed, Pressing, Step};
 /// How long a press waits at most.
 const LONGEST: SignedDuration = SignedDuration::from_hours(7 * 24);
 
+/// The version of the file.
+const VERSION: u32 = 1;
+
 /// Whether a browser is still signed in.
 pub(crate) type SignedIn<'a> = dyn Fn(&Browser) -> Result<bool, Refusal> + 'a;
 
-/// The presses of this process that wait, by their items' numbers.
-#[derive(Clone, Debug, Default)]
-pub struct Waiting(Arc<Mutex<BTreeMap<u32, WaitingPress>>>);
+/// The presses that wait, by their items' numbers, with the file that brings them over a restart of the daemon. The
+/// daemon alone writes it, and reads it once, as it starts: a line of the log, which any program of the company may add,
+/// starts no merge by itself.
+#[derive(Clone, Debug)]
+pub struct Waiting(Arc<Kept>);
+
+#[derive(Debug)]
+struct Kept {
+    file: PathBuf,
+    presses: Mutex<BTreeMap<u32, WaitingPress>>,
+}
+
+/// The file.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    v: u32,
+    presses: Vec<WaitingPress>,
+}
 
 /// A press that waits.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct WaitingPress {
-    pub(crate) item: Item,
+    /// The step that did not start, as the log holds it: its item, its commit and when it was written down.
+    pub(crate) step: Pressed,
     pub(crate) browser: Browser,
     /// When the owner pressed.
     pub(crate) since: At,
-    /// The step that did not start.
-    pub(crate) step: Step,
-    /// What held it back as it was tried last; none where nothing was read before that.
+    /// What held it back as it was tried last; none where nothing was read before that, and after a restart.
+    #[serde(skip)]
     pub(crate) tried: Option<HeldBack>,
 }
 
+impl File {
+    fn read(path: &Path) -> io::Result<Vec<WaitingPress>> {
+        let Some(bytes) = fs::read(path).if_there()? else {
+            return Ok(Vec::new());
+        };
+        let file: File = serde_json::from_slice(&bytes)?;
+        match file.v {
+            VERSION => Ok(file.presses),
+            other => Err(io::Error::other(format!(
+                "version {other}, and this co reads {VERSION}"
+            ))),
+        }
+    }
+}
+
 impl Waiting {
-    pub(crate) fn put(&self, press: WaitingPress) {
-        self.0.lock().whole().insert(press.item.n, press);
+    /// The name of its file.
+    pub const FILE: &'static str = "waiting.json";
+
+    /// The presses that `file` keeps; none where it doesn't read. Its folder must stand.
+    pub fn open(file: PathBuf) -> Waiting {
+        let kept = File::read(&file).unwrap_or_else(|error| {
+            tracing::error!(file = %file.display(), %error, "the presses that waited end: their file does not read");
+            Vec::new()
+        });
+        let kept = kept.into_iter().map(|press| (press.step.n, press));
+        Waiting(Arc::new(Kept {
+            file,
+            presses: Mutex::new(kept.collect()),
+        }))
     }
 
-    pub(crate) fn take(&self, item: u32) -> Option<WaitingPress> {
-        self.0.lock().whole().remove(&item)
+    /// The items whose presses are kept.
+    pub(crate) fn items(&self) -> BTreeSet<u32> {
+        self.0.presses.lock().whole().keys().copied().collect()
+    }
+
+    /// The press whose last step is `logged` in the log: the same item, step, commit and moment.
+    fn of(&self, logged: &Pressed) -> Option<WaitingPress> {
+        let presses = self.0.presses.lock().whole();
+        presses.get(&logged.n).filter(|press| press.step == *logged).cloned()
+    }
+
+    /// Keeps `press`. Where the file can't be written, it ends with the daemon.
+    pub(crate) fn put(&self, press: WaitingPress) {
+        let mut presses = self.0.presses.lock().whole();
+        presses.insert(press.step.n, press);
+        self.0.write(&presses);
+    }
+
+    /// Lets the press on `item` go, if one is kept.
+    pub(crate) fn remove(&self, item: u32) {
+        let mut presses = self.0.presses.lock().whole();
+        if presses.remove(&item).is_some() {
+            self.0.write(&presses);
+        }
+    }
+}
+
+impl Kept {
+    /// Writes `presses`. One that ended and stays in the file starts nothing: the log says that it ended.
+    fn write(&self, presses: &BTreeMap<u32, WaitingPress>) {
+        let file = File {
+            v: VERSION,
+            presses: presses.values().cloned().collect(),
+        };
+        let written = serde_json::to_vec(&file).map_err(io::Error::from);
+        if let Err(error) = written.and_then(|bytes| self.file.replace_with(&bytes)) {
+            tracing::error!(file = %self.file.display(), %error, "the presses that wait were not written");
+        }
     }
 }
 
 impl WaitingPress {
-    /// It at `head`, from its first step on: an approval counts at its own commit alone.
-    fn at(self, head: &Sha, acts: &Acts) -> WaitingPress {
-        let button = self.item.button.as_ref().unwrap_or(&self.step.act);
+    /// Its first step at `head`, where the one that waits does `act`: an approval counts at its own commit alone.
+    fn first_at(&self, head: &Sha, act: &Act) -> Act {
+        let button = self.step.button.as_ref().unwrap_or(act);
         let first = button.at(head).steps().into_iter().next();
-        let act = first.unwrap_or_else(|| self.step.act.at(head));
-        let doer = acts.of_press(act.kind(), act.repo()).clone();
-        let step = Step {
-            nth: 0,
-            act,
-            doer,
-            ..self.step
-        };
-        WaitingPress {
-            step,
-            tried: None,
-            ..self
-        }
+        first.unwrap_or_else(|| act.at(head))
     }
 
     /// Why it ends now though nothing of GitHub's ended it; none while it may go on, which it does no longer than its
@@ -75,10 +147,12 @@ impl WaitingPress {
     fn ends(&self, pressing: &Pressing, signed_in: &SignedIn<'_>) -> Result<Option<&'static str>, Refusal> {
         let waited = pressing.clock.now().duration_since(Timestamp::from(self.since));
         if waited >= LONGEST {
-            return Ok(Some("It waited seven days. Press again."));
+            return Ok(Some(
+                "It couldn't merge for seven days, so we stopped trying. Press again.",
+            ));
         }
         if !signed_in(&self.browser)? {
-            return Ok(Some("Its sign-in ended while it waited. Press again."));
+            return Ok(Some("You were signed out while it waited. Press again."));
         }
         let roster = Roster::of(&*pressing.store).map_err(Refusal::of)?;
         let stopped = roster.was_held_since(self.since);
@@ -96,7 +170,7 @@ impl Pressing {
             done @ Seen::Done { .. } => Some(done),
             _ => None,
         };
-        let Some(waiting) = self.waiting.take(n) else {
+        let Some(waiting) = self.waiting.of(&press.step) else {
             let ended = is_done().unwrap_or_else(|| not_done("`co` was restarted while it waited. Press again."));
             return self.tell(n, ended);
         };
@@ -105,15 +179,15 @@ impl Pressing {
             Ok(None) => {}
             Err(error) => {
                 tracing::error!(item = n, %error, "a press waits on: nobody can tell whether it may go on");
-                return self.waiting.put(waiting);
+                return;
             }
         }
-        let back = self.acting.waits(&waiting.step.act, &waiting.step.before);
+        let back = self.acting.waits(act, &waiting.step.before);
         if let Some(back) = back.as_ref().filter(|back| !back.may_pass(waiting.tried.as_ref())) {
-            if let Err(why) = self.room.read(|mailroom| Self::stays(mailroom, &waiting.item)) {
+            let button = waiting.step.button.as_ref();
+            if let Err(why) = self.room.read(|mailroom| Self::stays(mailroom, n, button)) {
                 return self.tell(n, not_done(&why.to_string()));
             }
-            self.waiting.put(waiting);
             let last = press.seen.as_ref().map(|read| &read.seen);
             if !matches!(last, Some(Seen::Waits { on, .. }) if *on == back.on) {
                 self.tell(n, back.seen());
@@ -124,15 +198,15 @@ impl Pressing {
         if let Some(done) = is_done().filter(|_| !press.goes_on()) {
             return self.tell(n, done);
         }
-        let next = match self.looks.mended(&waiting.step.act) {
-            Ok(None) => WaitingPress { tried: back, ..waiting },
-            Ok(Some(head)) => waiting.at(&head, &self.acts),
+        let (nth, act, tried) = match self.looks.mended(act) {
+            Ok(None) => (waiting.step.step, act.clone(), back),
+            Ok(Some(head)) => (0, waiting.first_at(&head, act), None),
             Err(error) => {
                 tracing::warn!(item = n, %error, "a press waits on: nobody can tell what its pull request ends at");
-                return self.waiting.put(waiting);
+                return;
             }
         };
-        match self.again(next, held) {
+        match self.again(WaitingPress { tried, ..waiting }, nth, act, held) {
             Ok(begun) => {
                 let run = thread::Builder::new().name("press".to_owned());
                 if let Err(error) = run.spawn(move || begun.finish()) {
@@ -153,8 +227,8 @@ impl Pressing {
         self.room.read(waiting)?;
         let held = self.busy.wait(n);
         let why = self.room.read(waiting)?;
-        self.waiting.take(n);
         self.tell(n, Seen::NotDone { why: why.to_owned() });
+        self.waiting.remove(n);
         let stand = self
             .room
             .read(|mailroom| mailroom.press(n).map(|press| press.stand(None)));
@@ -162,46 +236,40 @@ impl Pressing {
         stand.ok_or(NotPressed::WaitsNot(n))
     }
 
-    /// Writes down that the step of `waiting` starts anew, with what stands on GitHub now.
-    fn again(&self, waiting: WaitingPress, held: Held) -> Result<Begun, NotPressed> {
+    /// Writes down that `waiting` starts anew with `act`, its step `nth`, and what stands on GitHub now.
+    fn again(&self, waiting: WaitingPress, nth: usize, act: Act, held: Held) -> Result<Begun, NotPressed> {
         let WaitingPress {
-            item,
+            step: Pressed { n, button, .. },
             browser,
             since,
-            step: Step { nth, act, doer, .. },
             tried,
         } = waiting;
+        let doer = self.acts.of_press(act.kind(), act.repo()).clone();
         let before = self.acting.before(&act, &doer, true)?;
-        let (n, at) = (item.n, self.now());
+        let step = Step {
+            nth,
+            at: self.now(),
+            act,
+            doer,
+            before,
+        };
         let staged = |mailroom: &Mailroom| {
             if !mailroom.press(n).is_some_and(PressedAct::waits) {
                 return Err(NotPressed::Already(n));
             }
-            Self::stays(mailroom, &item)?;
-            let pressed = Pressed {
-                n,
-                at,
-                browser: browser.name.to_string(),
-                button: item.button.clone(),
-                step: nth,
-                head: item.moved_to(&act),
-                before: before.clone(),
-            };
-            Ok((iter::once(Record::Pressed(pressed)).collect(), ()))
+            let item = Self::stays(mailroom, n, button.as_ref())?;
+            let pressed = step.logged(&item, &browser);
+            Ok((iter::once(Record::Pressed(pressed)).collect(), item))
         };
-        self.room
-            .append(staged, |_, ()| ())
+        let item = self
+            .room
+            .append(staged, |_, item| item)
             .map_err(|e| e.or(NotPressed::Unlogged))?;
+        self.waiting.remove(n);
         Ok(Begun {
             pressing: self.clone(),
             item,
-            step: Step {
-                nth,
-                at,
-                act,
-                doer,
-                before,
-            },
+            step,
             browser,
             since,
             tried,

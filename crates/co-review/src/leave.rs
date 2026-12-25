@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, Left, PushRef, QuestionId, Refusal, Repo, TaskId};
+use co_core::{At, Command, CommandRunner, Env, Left, PushRef, QuestionId, Refusal, Repo, TaskId};
+use co_store::store::Write;
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row};
 
@@ -175,32 +176,14 @@ impl Company<'_> {
     /// session's take wrote: its owner cell reads again what the take replaced, and the task records the let-go with
     /// its summary and what the row waits for, in one write.
     pub fn leave(&mut self, task_id: &TaskId, named: &str, leaving: Leaving) -> Result<(Task, Row), CompanyError> {
-        let words: Vec<&str> = named.split_whitespace().collect();
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let name = self.name_in(&task)?;
-            let last = LastPlanned::of(store, task_id.as_str())?;
-            let file = TaskFile::Plan;
-            let restore = |text: &str| {
-                let plan = Plan::from(text);
-                let (row, was) = Company::taken(task_id, &plan, &words, &name)?;
-                if let Some(refusal) = last.refusal(text) {
-                    return Err(refusal);
-                }
-                Ok(plan.with_owners(&HashMap::from([(row.line, was)])))
-            };
-            let (_, after) = write.replace(
-                task_id.as_str(),
-                file,
-                |text| restore(text).map_err(CompanyError::from),
-                file.name(),
-            )?;
-            let row = Company::one_row(task_id, &Plan::from(after.as_str()), &words)?;
             let Leaving { summary, branch, waits } = leaving;
             let left = Left {
                 name,
-                row: row.id().to_owned(),
+                row: named.to_owned(),
                 waits,
                 branch,
                 done: summary.done,
@@ -208,8 +191,53 @@ impl Company<'_> {
                 tried: summary.tried,
                 known: summary.known,
                 changes: summary.changes,
+                because: None,
             };
-            Ok((self.append(write, task_id.as_str(), left.into(), None)?, row))
+            self.let_go(write, task_id, left)
         })
+    }
+
+    /// Gives back the row that the take of `left.name` at `taken` holds: its owner cell reads again what the take
+    /// replaced, and the task records `left`, in one write; refused where that take no longer holds it.
+    pub fn take_back(&mut self, task_id: &TaskId, taken: Option<At>, left: Left) -> Result<(Task, Row), CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id.as_str())?;
+            if task.row_takes.get(&left.row).map(|take| take.at) != taken {
+                let text = format!(
+                    "row {} of {task_id} was taken again or let go since it was read.",
+                    left.row
+                );
+                return Err(Refusal::new(text).into());
+            }
+            self.let_go(write, task_id, left)
+        })
+    }
+
+    /// Writes the let-go `left` of the open row that its `row` names by the first words of its label.
+    fn let_go(&mut self, write: &mut Write<'_>, task_id: &TaskId, left: Left) -> Result<(Task, Row), CompanyError> {
+        let words: Vec<&str> = left.row.split_whitespace().collect();
+        let last = LastPlanned::of(self.store, task_id.as_str())?;
+        let file = TaskFile::Plan;
+        let restore = |text: &str| {
+            let plan = Plan::from(text);
+            let (row, was) = Company::taken(task_id, &plan, &words, &left.name)?;
+            if let Some(refusal) = last.refusal(text) {
+                return Err(refusal);
+            }
+            Ok(plan.with_owners(&HashMap::from([(row.line, was)])))
+        };
+        let (_, after) = write.replace(
+            task_id.as_str(),
+            file,
+            |text| restore(text).map_err(CompanyError::from),
+            file.name(),
+        )?;
+        let row = Company::one_row(task_id, &Plan::from(after.as_str()), &words)?;
+        let left = Left {
+            row: row.id().to_owned(),
+            ..left
+        };
+        Ok((self.append(write, task_id.as_str(), left.into(), None)?, row))
     }
 }

@@ -164,7 +164,7 @@ impl Looks {
     /// What the owner read under `marks`; refused for a mark that is not of the last look.
     fn chosen(&self, marks: &[Mark]) -> Result<Vec<Kind>, Refusal> {
         if self.looking {
-            return Err(Refusal::new("a new look is on its way: read it first"));
+            return Err(Refusal::new("we are measuring again. Wait for the new numbers"));
         }
         if marks.is_empty() {
             return Err(Refusal::new("nothing is chosen"));
@@ -178,7 +178,7 @@ impl Looks {
                     goes: kind.goes.clone(),
                     stays: Vec::new(),
                 })
-                .ok_or_else(|| Refusal::new("something else would go by now: read the new look first"))
+                .ok_or_else(|| Refusal::new("the list has changed. Read it again before you delete"))
         });
         chosen.collect()
     }
@@ -253,7 +253,7 @@ impl DiskLooks {
             .spawn(move || work(&kept));
         begun
             .map(|_| ())
-            .map_err(|error| Refusal::new(format!("the work on the disk did not begin: {error}")))
+            .map_err(|error| Refusal::new(format!("the clean-up didn't start: {error}")))
     }
 }
 
@@ -267,7 +267,7 @@ impl FreesDisk for DiskLooks {
         let chosen = looks.chosen(marks)?;
         let began = looker.clock.now().into();
         if looker.stopped(began) {
-            return Err(Refusal::new("all work is stopped, so nothing goes"));
+            return Err(Refusal::new("you stopped all work, so nothing is deleted"));
         }
         self.apart(move |kept| kept.free(&chosen, began))?;
         looks.freeing = Some(began);

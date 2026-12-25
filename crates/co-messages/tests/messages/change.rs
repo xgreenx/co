@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, TaskId, WordId};
+use co_core::{
+    At, Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, RowMoved, Taken, TaskId, WordId,
+};
 use co_fixtures::tasks::{AT, Stopped, TaskFolder, session, step};
 use co_messages::awaited::Item;
 use co_messages::envelope::SentTo;
@@ -14,7 +16,7 @@ use co_messages::files::Sum;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record};
 use co_messages::messages::room::Room;
-use co_messages::word::{Applied, Changes, Company, NotChanged, NotSaid, PauseNotices, Said, Word, Words};
+use co_messages::word::{Applied, Changes, Company, NotChanged, NotSaid, Said, Word, Words, WorkNotices};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER, Roster};
 use co_store::store::StoreError;
@@ -100,7 +102,7 @@ impl Desk {
 
     fn apply(&self, said: &Said) -> Result<Task, NotChanged> {
         match self.applied(said)? {
-            Applied::Task(task) => Ok(*task),
+            Applied::Task(task) | Applied::Row { task, .. } => Ok(*task),
             other => panic!("a word about a task: {other:?}"),
         }
     }
@@ -145,22 +147,23 @@ impl Desk {
         changes.apply(said)
     }
 
-    /// Tells the members what `said` did to the task's pause; each notice's text and who got it.
-    fn tell(&self, said: &Said) -> Vec<(String, Vec<String>)> {
-        let notices = PauseNotices {
+    /// Tells those at work what `said` did: the notice's text and who got it, none for no notice.
+    fn tell(&self, said: &Said) -> Option<(String, Vec<String>)> {
+        let notices = WorkNotices {
             room: Arc::clone(&self.room),
             staff: Arc::clone(self.tasks.shared().reading()) as Arc<_>,
-            store: Arc::clone(self.tasks.shared().reading()),
             clock: Arc::new(Stopped),
             turn: Mutex::new(()),
         };
-        let sent = notices.tell(said, &self.stands()).expect("the notices");
+        let sent = notices
+            .tell(said, &self.applied(said).expect("the change"))
+            .expect("the notices");
         let logged = |sent: &SentTo| {
             let line = self.room.read(|mailroom| mailroom.line(sent.id)).expect("a line");
             line.message().expect("a message").text
         };
         let to = |sent: &SentTo| sent.to.iter().map(|to| to.session.to_string()).collect();
-        sent.iter().map(|sent| (logged(sent), to(sent))).collect()
+        sent.map(|sent| (logged(&sent), to(&sent)))
     }
 
     /// A lead of the task moves it, by a command.
@@ -180,6 +183,19 @@ impl Desk {
     fn orbit(&self, to: Orbit) -> Word {
         let task = self.task.clone();
         Word::Orbit { task, to }
+    }
+
+    fn row_orbit(&self, row: &str, to: Orbit) -> Word {
+        let (task, row) = (self.task.clone(), row.parse().expect("a row's name"));
+        Word::RowOrbit { task, row, to }
+    }
+
+    /// Writes the plan's rows, each a label, an owner and a state.
+    fn plans(&self, rows: &[&str]) {
+        let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
+        let text = format!("| task | owner | state |\n|---|---|---|\n{rows}");
+        let path = self.tasks.root().join(self.task.to_string()).join("plan.md");
+        fs::write(path, text).expect("a plan");
     }
 
     fn pause(&self, on: bool) -> Word {
@@ -379,49 +395,38 @@ fn a_closed_task_changes_no_more() {
     assert_eq!(log(&desk).expect("the log"), before);
 }
 
-/// Break: ask the log for nobody, and each try tells everybody again; or tell the leads no rows, and those freed during
-/// the pause are offered to nobody.
+/// Break: ask the log for nobody, and each try tells everybody again.
 #[test]
-fn a_pause_and_its_end_are_told_once_and_the_leads_hear_the_free_rows() {
+fn a_pause_and_its_end_are_told_once() {
     let desk = Desk::open();
-    let leads = ["local_manager", "local_team-lead"];
-    let others = [
+    let members = [
         "local_architect",
         "local_developer",
+        "local_manager",
         "local_peer",
         "local_security-auditor",
-    ];
-    let plan =
-        "| Row | Owner | State |\n|---|---|---|\n| Cart | free (developer) | open |\n| Till | dry-peer | open |\n";
-    fs::write(desk.tasks.root().join(desk.task.to_string()).join("plan.md"), plan).expect("a plan");
+        "local_team-lead",
+    ]
+    .map(String::from);
     let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
 
     let paused = say(1, desk.pause(true));
     desk.apply(&paused).expect("the pause");
-    let told = desk.tell(&paused);
-    let [(text, to_leads), (same, to_others)] = told.as_slice() else {
-        panic!("two notices: {told:?}");
-    };
-    assert!(text.contains("T-0001 (W-0001)") && text == same, "{told:?}");
-    assert_eq!(
-        (to_leads.as_slice(), to_others.as_slice()),
-        (&leads.map(String::from)[..], &others.map(String::from)[..])
-    );
-    assert_eq!(desk.tell(&paused), []);
+    let (text, to) = desk.tell(&paused).expect("a notice");
+    assert!(text.contains("T-0001 (W-0001)"), "{text}");
+    assert_eq!(to, members);
+    assert_eq!(desk.tell(&paused), None);
 
     let ended = say(2, desk.pause(false));
     desk.apply(&ended).expect("the end of the pause");
-    let told = desk.tell(&ended);
-    let [(to_the_leads, _), (to_the_others, _)] = told.as_slice() else {
-        panic!("two notices: {told:?}");
-    };
-    assert!(to_the_leads.contains("Free in it: Cart."), "{to_the_leads}");
-    assert!(!to_the_others.contains("Cart"), "{to_the_others}");
-    assert_eq!(desk.tell(&ended), []);
+    let (text, to) = desk.tell(&ended).expect("a notice");
+    assert!(text.contains("go on (W-0002)"), "{text}");
+    assert_eq!(to, members);
+    assert_eq!(desk.tell(&ended), None);
 
     let moved = say(3, desk.orbit(Orbit::Next));
     desk.apply(&moved).expect("the move");
-    assert_eq!(desk.tell(&moved), []);
+    assert_eq!(desk.tell(&moved), None);
 }
 
 /// Break: keep it from the log as nothing new, and a file somebody set by hand slows the builds on; or take the word
@@ -601,4 +606,86 @@ fn a_stop_holds_all_work_once_and_is_not_taken_back() {
     }
     assert_eq!(hold(), None);
     assert!(held(&stop(4)), "a new word");
+}
+
+/// Breaks: compare the orbits of two rows as one thing, and the undo of the first is refused; or set back the first
+/// move to an orbit instead of none.
+#[test]
+fn a_word_moves_a_row_and_its_undo_sets_it_back() {
+    let desk = Desk::open();
+    desk.plans(&[
+        "Menu. draw | free (developer) | open",
+        "Till. count | free (developer) | open",
+    ]);
+    let place = |task: &Task, row: &str| task.row_places.get(row).map(|place| place.orbit);
+
+    let task = desk.press(1, desk.row_orbit("Menu", Orbit::Later)).expect("the move");
+    let moved = RowMoved {
+        row: "Menu".into(),
+        to: Some(Orbit::Later),
+        word: Some(id("W-0001")),
+    };
+    assert_eq!(last(&task), ("owner", &moved.into()));
+    desk.press(2, desk.row_orbit("Menu", Orbit::Next))
+        .expect("the second move");
+    let task = desk
+        .press(3, desk.row_orbit("Till", Orbit::Now))
+        .expect("the other row");
+    assert_eq!(
+        (place(&task, "Menu"), place(&task, "Till")),
+        (Some(Orbit::Next), Some(Orbit::Now))
+    );
+
+    let task = desk.press(4, undo("W-0002")).expect("the undo");
+    assert_eq!(place(&task, "Menu"), Some(Orbit::Later));
+    let task = desk.press(5, undo("W-0003")).expect("the undo of a first move");
+    assert_eq!(place(&task, "Till"), None);
+}
+
+/// Break: write the move of a row that the plan has no more, or has as closed.
+#[test]
+fn a_row_that_is_not_open_is_not_moved() {
+    let desk = Desk::open();
+    desk.plans(&["Menu. draw | dev-1 | done"]);
+    for (form, row) in [(1, "Menu"), (2, "Till")] {
+        let refused = desk
+            .press(form, desk.row_orbit(row, Orbit::Now))
+            .expect_err("a refusal");
+        assert_eq!(refused.to_string(), format!("{} has no open row {row}", desk.task));
+    }
+    assert!(desk.stands().row_places.is_empty());
+}
+
+/// Breaks: tell of a row that nobody has begun; tell the holder alone; or tell again with the word's second try.
+#[test]
+fn the_move_of_a_begun_row_is_told_to_its_member_and_the_lead_once() {
+    let desk = Desk::open();
+    let took = "Menu. draw | dry-developer (took; was free (developer)) | open";
+    desk.plans(&[took, "Till. count | free (developer) | open"]);
+    let taken = Taken {
+        role: "developer".into(),
+        member: "local_developer".into(),
+        name: "dry-developer".into(),
+        row: "Menu".into(),
+        repos: Vec::new(),
+    };
+    desk.write("local_developer", taken.into());
+    let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
+
+    let free = say(1, desk.row_orbit("Till", Orbit::Later));
+    desk.apply(&free).expect("the move of a free row");
+    assert_eq!(desk.tell(&free), None);
+
+    let begun = say(2, desk.row_orbit("Menu", Orbit::Later));
+    desk.apply(&begun).expect("the move of a begun row");
+    let (text, to) = desk.tell(&begun).expect("a notice");
+    assert!(text.contains("moved row Menu of T-0001 to later (W-0002)"), "{text}");
+    assert!(text.contains("It stays with dry-developer"), "{text}");
+    assert_eq!(to, ["local_developer", "local_team-lead"]);
+    assert_eq!(desk.tell(&begun), None);
+
+    let back = say(3, undo("W-0002"));
+    desk.apply(&back).expect("the undo");
+    let (text, _) = desk.tell(&back).expect("a notice");
+    assert!(text.contains("took back the move of row Menu"), "{text}");
 }

@@ -1,8 +1,8 @@
 //! How often GitHub is read for the checks at a PR's head, over the events of its CI.
 
-use co_core::PullRequestRef;
+use co_core::{Clock as _, PullRequestRef, SystemClock};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::Gh;
+use co_github::{Ci, Gh};
 use co_messages::messages::room::{Part, Room};
 use co_watch::event::GitHubEvent;
 use co_watch::headchecks::HeadChecks;
@@ -17,6 +17,8 @@ const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const RUNNING: &str = include_str!("headchecks/running.json");
 const RED: &str = include_str!("headchecks/red.json");
 const ENDED: &str = include_str!("headchecks/ended.json");
+/// One check of an app passed, and no workflow was made.
+const SIGNED_OFF: &str = include_str!("headchecks/signed-off.json");
 
 /// The checks of [`PR`], and the `gh` that answers for GitHub.
 struct Asked {
@@ -44,6 +46,7 @@ impl Asked {
             number: Some(number),
             branch: None,
             workflow: None,
+            base: None,
             head: Some(HEAD.parse().expect("a sha")),
             outside: None,
             going,
@@ -132,4 +135,25 @@ fn the_last_answer_is_told_without_a_read() {
 fn a_failed_read_is_asked_again() {
     let asked = Asked::of(&[Answer::failed("HTTP 502"), Answer::ok(ENDED)]);
     assert_eq!(asked.running(), [None, Some(Vec::new())]);
+}
+
+/// A head that waits for its first workflow is read again once that wait ends, though no event comes. Break: let the
+/// answer stand for the whole period.
+#[test]
+fn a_head_without_a_workflow_is_read_again_once_its_wait_ends() {
+    let now = SystemClock.now();
+    let fresh = SIGNED_OFF.replace("2026-12-25T05:08:16Z", &now.to_string());
+    let asked = Asked::of(&[Answer::ok(fresh), Answer::ok(ENDED)]);
+    let pr = PR.parse().expect("a PR link");
+    for (later, running, reads) in [
+        (0, vec![Ci::FIRST_WORKFLOW], 1),
+        (30, vec![Ci::FIRST_WORKFLOW], 1),
+        (61, vec![], 2),
+    ] {
+        let read = asked
+            .checks
+            .read(slice::from_ref(&pr), now + SignedDuration::from_secs(later));
+        assert_eq!(read.expect("the checks")[&pr].running, running, "after {later} s");
+        assert_eq!(asked.reads(), reads, "after {later} s");
+    }
 }

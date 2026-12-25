@@ -1,8 +1,9 @@
 # How CI ended on a PR's head commit: who opened the PR, its title, its branch and base, whether a fork holds it, whether
 # it is a draft, the head's checks rolled up, and each check's outcome, status, start and end and what it runs for, so a
-# failure is named, a rerun told from the run before it, and a passed check counted; and the checks the base branch's
-# rules ask. `co msg watch` asks it every 30 s for the open PRs of open tasks, one aliased repository per PR, and sends
-# how CI ended to whoever moves the PR next.
+# failure is named, a rerun told from the run before it, and a passed check counted; the workflows started for the head,
+# since a rollup leaves out one that has listed no job yet; and the checks the base branch's rules ask. `co msg watch`
+# asks it every 30 s for the open PRs of open tasks, one aliased repository per PR, and sends how CI ended to whoever
+# moves the PR next.
 fragment Checks on PullRequest {
   title
   headRefName
@@ -19,6 +20,7 @@ fragment Checks on PullRequest {
     nodes {
       commit {
         oid
+        checkSuites(first: 100) { nodes { id status createdAt workflowRun { event workflow { id name } } } }
         statusCheckRollup {
           state
           contexts(first: 100) {

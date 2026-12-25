@@ -69,7 +69,7 @@ pub enum NotNow {
     #[error("item {0} was started already, so it is not started again")]
     Started(u32),
     /// The item can't be pressed, or its button does something else since.
-    #[error("item {0} has changed since it was read")]
+    #[error("item {0} has changed since you opened it. Close it and open it again")]
     Changed(u32),
     /// None of the list runs any more.
     #[error("the list has ended")]

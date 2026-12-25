@@ -1,11 +1,25 @@
 //! `page.members`: who is on the staff, and what each member does now.
 
+mod stands;
+
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, MemberName, Presence, Refusal, StaffRoute, StaffRow};
+use co_core::{At, Clock, MemberName, Presence, Refusal, StaffRoute, StaffRow};
+use co_messages::members::KeptStaff;
+use co_messages::traffic::{OpenAsk, Start, TrafficRoute};
 use co_shown::{Line, PageScreen, Screens};
+use co_store::Plan;
+use co_store::raised::TellsQuestions;
+use co_store::store::ReadStore;
+use co_store::task::{Task, TaskFile, Tasks as _};
 use serde::{Deserialize, Serialize};
+
+pub use stands::{Stands, Unable, Wait, WaitsFor};
+
+use crate::members::stands::Reasons;
+use crate::reader::Reader;
+use crate::runs::{RunsRoute, TestRuns};
 
 /// `page.members`: the standing members, by role then name.
 pub struct MembersRoute;
@@ -33,34 +47,123 @@ pub struct Member {
     pub role: Option<Line>,
     /// What it does.
     pub state: Presence,
-    /// Since when it works or idles; none in any other state, and where its session does not say.
+    /// Since when it works, is stuck or idles; none in any other state, and where its session does not say.
     pub since: Option<At>,
+    /// Why it stands still; none while it works, and for one that is free.
+    pub stands: Option<Stands>,
 }
 
-/// The `page.members` route's handler, over the handler of the staff list.
-pub struct Crews<S> {
+/// Tells which members their plan keeps from work.
+pub trait AtLimit: Send + Sync {
+    /// Whether the last turn of `member`, which waits now, ended on its plan's usage limit.
+    fn limited(&self, member: &StaffRow) -> bool;
+}
+
+/// The `page.members` route's handler, over the handlers of the staff list `S`, the test runs `R` and the messages `M`.
+pub struct Crews<S, R, M> {
     /// Where the staff list comes from.
     pub staff: S,
     /// Where each ask gets the judge of what it answers.
     pub screens: Arc<dyn Screens>,
+    /// Who stands at its plan's limit.
+    pub limits: Arc<dyn AtLimit>,
+    /// The tasks and the members.
+    pub kept: Arc<KeptStaff>,
+    /// The store, for the tasks' plans.
+    pub store: Arc<ReadStore>,
+    /// The questions asked in the tasks.
+    pub questions: Arc<dyn TellsQuestions + Send + Sync>,
+    /// Which tests go on or wait.
+    pub runs: Arc<R>,
+    /// Who waits for whose answer.
+    pub messages: Arc<M>,
+    /// The time.
+    pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
-impl<S: Serves<Route = StaffRoute>> Serves for Crews<S> {
+impl<S, R, M> Serves for Crews<S, R, M>
+where
+    S: Serves<Route = StaffRoute>,
+    R: Serves<Route = RunsRoute>,
+    M: Serves<Route = TrafficRoute>,
+{
     type Route = MembersRoute;
     type Error = Refusal;
 
     fn serve(&self, (): ()) -> Result<Crew, Refusal> {
         let screen = self.screens.screen()?;
         let list = self.staff.serve(()).map_err(Refusal::of)?;
-        Ok(Crew {
-            members: list.staff.iter().filter_map(|row| Member::of(row, &screen)).collect(),
-        })
+        let mut members: Vec<Member> = list
+            .staff
+            .iter()
+            .filter_map(|row| Member::of(row, &screen, &*self.limits))
+            .collect();
+        let mut rest = members.iter_mut().filter(|member| member.rests()).peekable();
+        if rest.peek().is_some() {
+            let reasons = self.reasons()?;
+            rest.for_each(|member| member.stands = reasons.of(&member.name));
+        }
+        Ok(Crew { members })
+    }
+}
+
+impl<S, R, M> Crews<S, R, M>
+where
+    R: Serves<Route = RunsRoute>,
+    M: Serves<Route = TrafficRoute>,
+{
+    /// Why each member may stand still. A source that does not read is left out, so a member with an open row waits all
+    /// the same.
+    fn reasons(&self) -> Result<Reasons, Refusal> {
+        let reader = Reader::of(&self.kept, &*self.screens)?;
+        // Each of these has a lock of its own, so they are read before the staff is taken again.
+        let ids = self.kept.read(|index, _| index.ids())?;
+        let questions = self.questions.of(&ids)?;
+        let tests = self.runs.serve(()).unwrap_or_else(|error| {
+            tracing::warn!(%error, "page.members: no member waits for a test run");
+            TestRuns::none(self.clock.now())
+        });
+        let mut reasons = Reasons::default();
+        let open = self.kept.read(|index, _| {
+            let open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
+            for task in &open {
+                reasons.task(task, &questions, &tests, &reader);
+            }
+            open.iter().map(|task| task.id.clone()).collect::<Vec<_>>()
+        })?;
+        reasons.queued(&tests);
+        reasons.asked(self.asks());
+        // The files are read once the staff is free again.
+        for task in open {
+            match self.store.text(&task, TaskFile::Plan) {
+                Ok(text) => reasons.rows(&Plan::from(text.as_str())),
+                Err(error) => tracing::warn!(%task, %error, "page.members: a plan is not read"),
+            }
+        }
+        Ok(reasons)
+    }
+
+    /// The open asks between members that the page shows.
+    fn asks(&self) -> Vec<OpenAsk> {
+        match self.messages.serve(Start::Since(self.clock.now().into())) {
+            Ok(moves) => moves.asks,
+            Err(error) => {
+                tracing::warn!(%error, "page.members: no member waits for the answer to a message");
+                Vec::new()
+            }
+        }
     }
 }
 
 impl Member {
-    /// The member of `row`; none for one whose name or role names what the page never shows.
-    fn of(row: &StaffRow, screen: &PageScreen) -> Option<Member> {
+    /// Whether it could work and does not.
+    fn rests(&self) -> bool {
+        self.stands.is_none() && matches!(self.state, Presence::Idle | Presence::Headless)
+    }
+
+    /// The member of `row`, which may stand at its plan's limit as `limits` tells; none for one whose name or role names
+    /// what the page never shows.
+    fn of(row: &StaffRow, screen: &PageScreen, limits: &dyn AtLimit) -> Option<Member> {
         if screen.names([row.name.as_str(), row.role.as_str()], &[]) {
             return None;
         }
@@ -69,6 +172,7 @@ impl Member {
             role: Line::of(&row.role, screen, &[]).ok(),
             state: row.state,
             since: row.since,
+            stands: Unable::of(row, limits).map(|why| Stands::Unable { why }),
         })
     }
 }

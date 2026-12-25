@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::ops::Not;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -247,6 +248,9 @@ pub struct Left {
     pub known: String,
     /// What each answer it waits for changes.
     pub changes: String,
+    /// Why `co` gave the row back, its member's name before it; none where the member let go of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub because: Option<String>,
 }
 
 /// The task's leads heard that a member has no row to start after these.
@@ -282,6 +286,19 @@ pub struct Moved {
 pub struct Unplaced {
     /// The owner's word that says so.
     pub word: WordId,
+}
+
+/// An open row of the task's plan was placed on an orbit, last of those there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowMoved {
+    /// The row's id.
+    pub row: String,
+    /// The orbit it stands on since; none where the owner took back its first move, and it stands where the plan has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<Orbit>,
+    /// The owner's word that says so; none from a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<WordId>,
 }
 
 /// The owner paused the task: nothing new starts in it.
@@ -529,7 +546,7 @@ pub struct Message {
     pub role: RoleKey,
     /// The review groups the head needed.
     #[serde(default)]
-    pub required: Vec<Group>,
+    pub required: Arc<[Group]>,
     /// The writer's session name.
     #[serde(default)]
     pub name: String,
@@ -554,7 +571,7 @@ pub struct Verdict {
     pub note: String,
     /// The review groups the head needed.
     #[serde(default)]
-    pub required: Vec<Group>,
+    pub required: Arc<[Group]>,
     /// The reviewer's session name.
     #[serde(default)]
     pub name: String,
@@ -620,6 +637,14 @@ impl Verdict {
             .map(|id| id.parse::<DecisionId>().ok());
         let one = named.next()??;
         (self.decision == Decision::Approve && named.all(|id| id == Some(one))).then_some(one)
+    }
+
+    /// The checks it claims as they stand behind its decision wherever that is shown, on one line: nothing without any.
+    pub fn claims(checks: &[String]) -> String {
+        if checks.is_empty() {
+            return String::new();
+        }
+        format!(", checks {}", checks.join(", ").replace(|c: char| c.is_control(), " "))
     }
 
     /// What stands behind its decision wherever that is shown: nothing for a verdict that counts.
@@ -955,7 +980,7 @@ macro_rules! bodies {
         pub enum Body {
             $(
                 #[doc = concat!("A `", $kind, "` line.")]
-                $variant($variant),
+                $variant(Box<$variant>),
             )*
         }
 
@@ -985,7 +1010,7 @@ macro_rules! bodies {
         $(
             impl From<$variant> for Body {
                 fn from(body: $variant) -> Body {
-                    Body::$variant(body)
+                    Body::$variant(Box::new(body))
                 }
             }
         )*
@@ -1035,6 +1060,7 @@ bodies! {
     Paused => "paused",
     Resumed => "resumed",
     Unplaced => "unplaced",
+    RowMoved => "row-moved",
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",
     KeptBack => "kept-back",

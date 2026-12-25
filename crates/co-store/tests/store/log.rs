@@ -5,6 +5,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::symlink;
 
+use co_fixtures::github::Repo as _;
 use co_fixtures::store::GitStore;
 use co_store::store::{CURRENT, MESSAGES, StoreError};
 
@@ -20,8 +21,7 @@ fn a_log_at_a_commit_holds_the_lines_committed_by_then_older_files_first() {
     fs::create_dir(folder.join("8.jsonl")).expect("a folder named as a log");
     fs::write(folder.join("8.jsonl/7.jsonl"), "{\"n\": 7}\n").expect("a file inside it");
     symlink("9.jsonl", folder.join("1.jsonl")).expect("a link named as a log");
-    fixture.git(&["add", "-A"]);
-    fixture.git(&["commit", "-q", "-m", "messages"]);
+    fixture.root().commit_paths(&["."], "messages");
     let commit = fixture.head();
     let mut current = OpenOptions::new()
         .append(true)
@@ -51,8 +51,7 @@ fn a_commit_without_the_log_holds_an_empty_one_and_a_task_log_has_no_older_files
     fs::create_dir(&task).expect("a task's folder");
     fs::write(task.join(CURRENT), "{\"kind\": \"created\"}\n").expect("its log");
     fs::write(task.join("1.jsonl"), "{\"kind\": \"older\"}\n").expect("a file named as an older log");
-    fixture.git(&["add", "-A"]);
-    fixture.git(&["commit", "-q", "-m", "task"]);
+    fixture.root().commit_paths(&["."], "task");
     let (store, commit) = (fixture.store(), fixture.head());
     assert_eq!(store.read_log_at(MESSAGES, &commit).expect("no message log"), "");
     assert_eq!(

@@ -100,7 +100,13 @@ impl Merges {
     fn verdict(&self, by: &str, role: &str, decision: Decision) {
         let required = groups(&["developer", "team-lead"]);
         let verdict = verdict_of(role, decision);
-        self.write(by, Verdict { required, ..verdict });
+        self.write(
+            by,
+            Verdict {
+                required: required.into(),
+                ..verdict
+            },
+        );
     }
 
     /// What GitHub answers the next turn.
@@ -218,7 +224,7 @@ fn a_pr_of_the_companys_repo_with_a_path_the_owner_keeps_is_told_to_the_managers
     let mut cleared = Merges::approved();
     cleared.github().files.insert(URL.into(), gate());
     let verdict = Verdict {
-        required: groups(&["developer", "team-lead"]),
+        required: groups(&["developer", "team-lead"]).into(),
         checks: vec!["not-critical".into()],
         ..verdict_of("security-auditor", Decision::Approve)
     };
@@ -353,7 +359,7 @@ fn a_pr_its_author_stands_for_waits_for_its_merge_line() {
     merges.write("developer", linked);
     let approve = Verdict {
         subject: subject(url),
-        required: groups(&["developer", "team-lead"]),
+        required: groups(&["developer", "team-lead"]).into(),
         ..verdict_of("developer", Decision::Approve)
     };
     merges.write("developer", approve);

@@ -15,8 +15,11 @@ test = false
 
 [dependencies]
 co-core.workspace = true
+jiff = { workspace = true, features = ["serde"] }
 regex.workspace = true
 serde.workspace = true
+# sha2: the key under which a judge keeps its answer to a text.
+sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

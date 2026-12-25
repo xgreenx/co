@@ -1,5 +1,6 @@
 //! The run ends duty: tells each member once that its hold of the machine's queue began and how each run of its own ended,
-//! so nobody watches the queue.
+//! with how many tests ran and what failed, so nobody watches the queue or opens a log to learn that. What one pass finds
+//! for a member is one message.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -15,9 +16,13 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::duty::{Duty, Tell};
+use crate::listed::FirstFew;
+use crate::runwatch::JobLog;
 
 /// How long after a pass the next one looks for a run whose process died, which changes no file.
 const EVERY: Duration = Duration::from_secs(300);
+/// How many failures a message names.
+const NAMED: usize = 5;
 
 /// The run ends duty over the machine's queue.
 pub struct RunEnds {
@@ -43,9 +48,54 @@ pub struct RunEndsTold {
     pub begun: BTreeSet<u64>,
 }
 
+/// What a run's output says of its end.
+#[derive(Default)]
+struct Said {
+    /// How many tests ended; none where no runner summed them up.
+    ran: Option<u64>,
+    /// What failed, as the message says it.
+    failed: Option<String>,
+}
+
 impl RunEnds {
-    fn output(&self, id: u64) -> String {
-        format!("its output: {}", self.runs.log(id).display())
+    /// What the output of a run that passed or failed says; nothing of any other, or where it does not read.
+    fn said(&self, seen: &Seen) -> Said {
+        let State::Ended(end @ (End::Passed | End::Failed(_))) = &seen.state else {
+            return Said::default();
+        };
+        let id = seen.entry.id;
+        let log = match self.runs.output(id) {
+            Ok(log) => log,
+            Err(error) => {
+                tracing::warn!(id, %error, "co_watch::runends::RunEnds::said: a run's output does not read");
+                return Said::default();
+            }
+        };
+        let log = JobLog(&log);
+        Said {
+            ran: log.tests_run(),
+            failed: match end {
+                End::Failed(_) => RunEnds::failed(&seen.entry, &log),
+                _ => None,
+            },
+        }
+    }
+
+    /// What failed in a run: its tests, else the compiler's first error. A run that has a reason to go ahead or to stay
+    /// here may read what is private, so of its output only names are told.
+    fn failed(entry: &Entry, log: &JobLog<'_>) -> Option<String> {
+        let private = entry.what.front.is_some() || entry.what.mac.is_some();
+        let mut names: Vec<String> = log.failed_tests().into_iter().collect();
+        if names.is_empty()
+            && !private
+            && let Some(error) = log.first_error()
+        {
+            return Some(format!("its first error: {error}"));
+        }
+        if names.is_empty() {
+            names.extend(log.failures().iter().map(ToString::to_string));
+        }
+        (!names.is_empty()).then(|| format!("failed: {}", FirstFew::<NAMED>::of(names)))
     }
 
     /// What the owner of a hold reads once its turn came.
@@ -72,13 +122,22 @@ impl RunEnds {
             State::Ended(End::Released) => return None,
             _ => {}
         }
-        let ended = format!("**Run {} {}", entry.id, seen.state);
+        let Said { ran, failed } = self.said(seen);
+        let ran = match ran {
+            None => String::new(),
+            Some(0) => ", no test ran".to_owned(),
+            Some(1) => ", 1 test ran".to_owned(),
+            Some(tests) => format!(", {tests} tests ran"),
+        };
+        let ended = format!("**Run {} {}{ran}", entry.id, seen.state);
+        let failed = failed.map(|failed| format!("{failed}; ")).unwrap_or_default();
+        let output = format!("{failed}its output: {}", self.runs.log(entry.id).display());
         let command = entry.what.command.join(" ");
         Some(match command.split_once('\n') {
             _ if command.is_empty() => format!("{ended}.** It was your hold of the queue."),
             // A script stands in the run's file; a message has room for its first line.
-            Some((first, _)) => format!("{ended}:** `{first} …`; {}", self.output(entry.id)),
-            None => format!("{ended}:** `{command}`; {}", self.output(entry.id)),
+            Some((first, _)) => format!("{ended}:** `{first} …`; {output}"),
+            None => format!("{ended}:** `{command}`; {output}"),
         })
     }
 }
@@ -117,10 +176,13 @@ impl Duty for RunEnds {
             let over = ended
                 .iter()
                 .filter_map(|seen| Some((&seen.entry.what.owner, self.told(seen)?)));
-            began
-                .chain(over)
-                .filter(|(owner, _)| roster.member(owner).is_some())
-                .map(|(owner, text)| Tell::notice(owner, text, Wake::Now))
+            let mut texts: BTreeMap<&String, Vec<String>> = BTreeMap::new();
+            for (owner, text) in began.chain(over).filter(|(owner, _)| roster.member(owner).is_some()) {
+                texts.entry(owner).or_default().push(text);
+            }
+            let tells = texts.into_iter();
+            tells
+                .map(|(owner, texts)| Tell::notice(owner, texts.join("\n\n"), Wake::Now))
                 .collect()
         })?;
         told.begun = begun.into_keys().collect();

@@ -201,7 +201,7 @@ fn a_pin_off_origins_main_is_refused() -> Outcome {
     company.commit_company("cards")?;
     company.root.run(&["checkout", "-q", "-b", "side"]);
     company.root.run(&["commit", "-q", "--allow-empty", "-m", "unreviewed"]);
-    let side = company.root.run(&["rev-parse", "HEAD"]);
+    let side = company.root.head();
     company.root.run(&["checkout", "-q", "main"]);
     match TaskPin::resolve(&company.root, &commit_id(&side), &merged) {
         Err(e @ PersonalityError::NotMerged(_)) => {
@@ -222,7 +222,7 @@ fn a_pin_this_clone_lacks_is_fetched_from_origin_before_it_counts_as_unknown() -
     let upstream = company.tmp().join("upstream");
     company.root.copy_to(&upstream);
     upstream.run(&["commit", "-q", "--allow-empty", "-m", "merged later"]);
-    let later = upstream.run(&["rev-parse", "HEAD"]);
+    let later = upstream.head();
     company
         .root
         .run(&["remote", "set-url", "origin", &upstream.display().to_string()]);

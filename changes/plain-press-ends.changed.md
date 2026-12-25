@@ -1,0 +1,1 @@
+- How a press ended, why an answer or a passkey is refused, and the sentence that repeats what was pressed are said in plain words: "You approved it, but it isn't merged yet. Press again." What went wrong inside stands in the daemon's log. Sentences written before stay as they are.

@@ -1,6 +1,6 @@
 //! `msg`: the company's messages, and the ringer that wakes their readers.
 
-mod asking;
+pub(crate) mod asking;
 mod asks;
 mod changed;
 mod filtered;

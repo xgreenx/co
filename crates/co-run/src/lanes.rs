@@ -154,8 +154,10 @@ pub enum Lane {
 
 co_core::named!(Lane);
 
-/// The options of `cargo` and of a test program whose value is the next word.
+/// The options of `cargo` and of a test program whose value is the next word, or stands behind a `=`.
 const VALUED: &[&str] = &[
+    "-p",
+    "--package",
     "--manifest-path",
     "--target-dir",
     "--lockfile-path",
@@ -228,7 +230,7 @@ struct Cargo<'c> {
     crates: Vec<&'c str>,
     /// The words that are neither options nor an option's value: for a test, the names it looks for.
     names: Vec<&'c str>,
-    /// Its other options, each with its value where that is the next word.
+    /// Its other options, each with its value.
     options: Vec<(&'c str, Option<&'c str>)>,
 }
 
@@ -246,17 +248,21 @@ impl<'c> Cargo<'c> {
             options: Vec::new(),
         };
         while let Some(word) = words.next() {
-            match word {
+            if !word.starts_with('-') {
+                cargo.names.push(word);
+                continue;
+            }
+            let (option, value) = match word.split_once('=') {
+                Some((option, value)) => (option, Some(value)),
+                None if VALUED.contains(&word) => (word, words.next()),
+                None => (word, None),
+            };
+            match option {
                 "--workspace" | "--all" => cargo.whole = true,
-                "-p" | "--package" => cargo.crates.extend(words.next()),
+                "-p" | "--package" => cargo.crates.extend(value),
                 "--" => {}
-                _ if let Some(named) = word.strip_prefix("--package=") => cargo.crates.push(named),
-                _ if let Some(named) = word.strip_prefix("-p") => cargo.crates.push(named),
-                _ if word.starts_with('-') => {
-                    let value = if VALUED.contains(&word) { words.next() } else { None };
-                    cargo.options.push((word, value));
-                }
-                _ => cargo.names.push(word),
+                _ if let Some(named) = option.strip_prefix("-p") => cargo.crates.push(named),
+                _ => cargo.options.push((option, value)),
             }
         }
         Some(cargo)

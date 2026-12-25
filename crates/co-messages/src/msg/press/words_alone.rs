@@ -12,7 +12,7 @@ use crate::door::{Browser, SignInError, SignIns, Through};
 use crate::word::{Came, WordMail, Worded};
 
 /// What each press is refused with.
-const A_COPY: &str = "This is a copy of the store: it takes words, and no press starts anything.";
+const A_COPY: &str = "This is a test copy of the page: buttons do nothing here.";
 
 /// What takes the owner's words into a copy of a store. It holds nothing that could start an act or free the disk.
 #[derive(Clone)]
