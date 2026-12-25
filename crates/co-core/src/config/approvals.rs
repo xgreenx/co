@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
+use crate::Pattern;
 use crate::named;
 use crate::seen::AsSeen;
 
@@ -113,14 +113,14 @@ struct Refused {
 
 impl Refused {
     /// Its patterns, `table` named in an error; an empty list would let every credential pass.
-    fn patterns(&self, table: &str) -> Result<Arc<[Regex]>, ConfigError> {
+    fn patterns(&self, table: &str) -> Result<Arc<[Pattern]>, ConfigError> {
         if self.refuse.is_empty() {
             return Err(ConfigError::Empty {
                 place: format!("[{table}] refuse"),
             });
         }
         let compiled = |p: &String| {
-            Regex::new(p).map_err(|source| ConfigError::Pattern {
+            Pattern::new(p).map_err(|source| ConfigError::Pattern {
                 place: format!("[{table}] refuse {p:?}"),
                 source,
             })
@@ -153,10 +153,9 @@ pub struct Approvals {
     pub(crate) gates: BTreeMap<GateName, Gate>,
     /// How each repository merges.
     pub merge: MergeTable,
-    /// Shared by its copies: each copy of a pattern would keep a search's memory of its own.
-    secrets: Arc<[Regex]>,
+    secrets: Arc<[Pattern]>,
     /// The kinds of credential refused in a note alone.
-    note_secrets: Arc<[Regex]>,
+    note_secrets: Arc<[Pattern]>,
     /// The checkout that alone writes the company's task store, none when the file names none. Its `~/` is the user's
     /// home as the user database has it, which no variable moves.
     pub writer: Option<PathBuf>,
@@ -180,20 +179,15 @@ impl Approvals {
         self.secret(text).or_else(|| Approvals::found(&self.note_secrets, text))
     }
 
-    fn found(kinds: &[Regex], text: &str) -> Option<String> {
-        let found = kinds.iter().find_map(|kind| {
-            let mut all = kind.captures_iter(text).filter(Approvals::counts);
-            all.next()?.get(0)
-        })?;
-        Some(format!("{}…", found.as_str().chars().take(6).collect::<String>()))
-    }
-
-    /// Whether what a pattern's `mixed` group names, when it has one, holds a digit and a letter: a word alone is none.
-    fn counts(found: &Captures<'_>) -> bool {
-        found.name("mixed").is_none_or(|value| {
-            let has = |kind: fn(&char) -> bool| value.as_str().chars().any(|c| kind(&c));
+    /// The first match, shortened. What a pattern's `mixed` group names, when it has one, holds a digit and a letter: a
+    /// word alone is none.
+    fn found(kinds: &[Pattern], text: &str) -> Option<String> {
+        let mixed = |value: &str| {
+            let has = |kind: fn(&char) -> bool| value.chars().any(|c| kind(&c));
             has(char::is_ascii_digit) && has(char::is_ascii_alphabetic)
-        })
+        };
+        let found = kinds.iter().find_map(|kind| kind.first(text, "mixed", mixed))?;
+        Some(format!("{}…", found.chars().take(6).collect::<String>()))
     }
 
     /// The gate `name`; every gate is present once loaded.

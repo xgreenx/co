@@ -10,7 +10,7 @@ publish.workspace = true
 [package.metadata.co]
 layer = 0
 # The most lines its source may have: a change here builds every crate again.
-lines = 10290
+lines = 10360
 
 [dependencies]
 # caseless: `default_case_fold_str`, Unicode's full case folding, for branch names and recalled words.
@@ -27,6 +27,7 @@ jiff = { workspace = true, features = ["serde"] }
 nix.workspace = true
 percent-encoding.workspace = true
 regex.workspace = true
+regex-automata.workspace = true
 # rustix: flock, kill, waitid without reaping, clock ticks.
 rustix.workspace = true
 serde.workspace = true

@@ -1,0 +1,1 @@
+- **The daemon holds less memory once the page is open:** a pattern the page's texts are searched with keeps one scratch store, whichever thread searches. The page's questions, asked eight at once, are answered no slower.

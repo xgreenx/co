@@ -79,6 +79,7 @@ pub use launchd::LaunchdJob;
 pub use lenient::{Lenient, Object};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
+pub use pattern::Pattern;
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Attendance, Callers, CliTokens, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,

@@ -1,23 +1,23 @@
 //! What in a text says who somebody is, by its shape alone.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
-use co_core::pattern;
+use co_core::{Pattern, pattern};
 use regex::{Error as RegexError, Regex, escape};
 
 use crate::line::Held;
 
 /// A wallet's address, or anything as long: a transaction's hash, a call's data. Also one cut short by an ellipsis; after
 /// two or three digits its end has to follow, since `0x10..0x20` is a range.
-static WALLET: LazyLock<Regex> = pattern!(
+static WALLET: LazyLock<Pattern> = pattern!(shared
     r"0[xX](?:[0-9a-fA-F]{40}|[0-9a-fA-F]{4,}\s?(?:…|\.\.)|[0-9a-fA-F]{2,3}\s?(?:…|\.{2,3})\s?[0-9a-fA-F]{2})"
 );
 /// A link writes its sign as `%40`.
-static MAIL: LazyLock<Regex> = pattern!(r"[\w.+%-]+(?:[@＠]|%40)(?:[\w-]+\.)+\p{L}{2,}");
+static MAIL: LazyLock<Pattern> = pattern!(shared r"[\w.+%-]+(?:[@＠]|%40)(?:[\w-]+\.)+\p{L}{2,}");
 /// `@name`, or five digits and more in its place. A package's scope, `@scope/name`, and what follows a word,
 /// `image@tag`, are none.
-static AT: LazyLock<Regex> = pattern!(
+static AT: LazyLock<Pattern> = pattern!(shared
     r"(?:^|[^\w@＠])(?:[@＠]|%40)(?:[0-9]*[\p{L}_][\w-]{2,}|[\p{L}_][\w-]?\.\p{L}[\w-]+|[0-9]{5,})(?:[^\w/-]|/(?:\W|$)|$)"
 );
 /// Four numbers with dots between; one above 255 makes them a program's version.
@@ -34,7 +34,7 @@ const START: &str = r"(?:^|\W)";
 #[derive(Clone, Debug)]
 pub(crate) struct Shapes {
     /// Somebody's name beside a platform's; none where no platform is listed.
-    named: Option<Regex>,
+    named: Option<Arc<Pattern>>,
 }
 
 impl Shapes {
@@ -59,9 +59,9 @@ impl Shapes {
                 r"{START}(?:{site})/(?:{account}|[a-z_]\w?\.[a-z]\w+)|{START}{name}\.(?:{site})(?:[^\w-]|$)"
             ));
         }
-        let named = (!beside.is_empty()).then(|| Regex::new(&format!("(?i){}", beside.join("|"))));
+        let named = (!beside.is_empty()).then(|| Pattern::new(&format!("(?i){}", beside.join("|"))));
         Ok(Shapes {
-            named: named.transpose()?,
+            named: named.transpose()?.map(Arc::new),
         })
     }
 
