@@ -14,11 +14,18 @@
 #   over `percent` of one processor core, and once more when it is under that bar again. Its memory is the smallest of three
 #   readings half a minute apart. Its processor time counts since it was last judged, or since its start where that is
 #   later. Under an hour of either it is judged once the hour is full.
-# - `role_pin = { branch = "main" }` tells by how many commits the pin of `[personality]` in `roles.toml` trails that branch.
+# - `role_pin = { branch = "main", mend = "<how it is moved>" }` tells by how many commits the pin of `[personality]` in
+#   `roles.toml` trails that branch, and ends with `mend`.
 # - `[check.mcp_server]` tells what keeps a session that starts now from an MCP server of this machine: `entry`, its name
 #   in `~/.claude.json`; `url`, where it listens; `helper`, the program in the main checkout that gives its headers;
 #   `answers`, the HTTP status it gives a request without them; `beside`, other entries that have to be there; `mend`, what
 #   the message ends with. `NO_PROXY` in the `env` of `~/.claude/settings.json` has to hold the address's host.
+# - `[check.deployed_image]` tells that a deployment does not run the newest image, or that the image falls behind its base:
+#   `called`, what the message calls it; `pods`, its `context`, `namespace` and `deployment` for `kubectl`; `ecr`, the
+#   `repository`, `profile` and `region` of the registry, whose images are tagged with the commit they were built of;
+#   `build`, the `repo` and `workflow` that build it, `base`, the file where Dependabot moves the base image, and
+#   `program`, whose version the build prints as `<program> 1.2.3`; `within`, how long the `next_base`, a `merge` and the
+#   `roll` to the pods may take, in hours.
 #
 # [[check]]
 # name = "backups"

@@ -495,8 +495,12 @@ fn a_row_names_one_check_with_all_its_figures() {
         ("daemon_cost = { mb = 0, percent = 3 }", "0 MB"),
         ("daemon_cost = { mb = 250, percent = -1 }", "-1 %"),
         ("daemon_cost = { mb = 250, percent = 3, gb = 1 }", "gb"),
-        (&format!("role_pin = {{ branch = \"main\" }}\n{disk}"), "exactly one"),
-        ("role_pin = {}", "branch"),
+        (
+            &format!("role_pin = {{ branch = \"main\", mend = \"m\" }}\n{disk}"),
+            "exactly one",
+        ),
+        ("role_pin = { mend = \"m\" }", "branch"),
+        ("role_pin = { branch = \"main\" }", "mend"),
         ("mcp_server = { entry = \"menu\" }", "url"),
         (
             "mcp_server = { entry = \"m\", url = \"menu/mcp\", helper = \"h\", answers = 401, mend = \"m\" }",

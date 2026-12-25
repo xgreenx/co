@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use co_core::{AskedMethod, At, Changed, PrState, PullRequestRef, Sha, company};
 use indexmap::IndexSet;
-use serde::{Deserialize, Serialize};
+use jiff::Timestamp;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::github::graphql::Author;
 use crate::github::login::{BOT_LOGIN, FirstLine, Login, OWNER_LOGIN};
@@ -892,6 +893,44 @@ impl SearchHit {
     /// Whether one of the repository's own people, the App or the owner opened it.
     pub fn opened_inside(&self) -> bool {
         self.author_association.inside() || self.author.login.opened_by_us()
+    }
+}
+
+/// A pull request of one account, as gh's JSON lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    /// The pull request.
+    #[serde(rename = "url")]
+    pub pr: PullRequestRef,
+    /// Its head commit.
+    #[serde(rename = "headRefOid")]
+    pub head: Sha,
+    /// Its state.
+    pub state: PrState,
+    /// When it was opened.
+    #[serde(rename = "createdAt")]
+    pub opened: Timestamp,
+    /// When it merged.
+    #[serde(rename = "mergedAt")]
+    pub merged: Option<Timestamp>,
+    /// The paths it changes, up to a hundred.
+    #[serde(rename = "files", deserialize_with = "Opened::paths")]
+    pub paths: Vec<String>,
+}
+
+impl Opened {
+    /// The fields that gh is asked for.
+    pub(crate) const FIELDS: &str = "url,headRefOid,state,createdAt,mergedAt,files";
+
+    /// The path of each of gh's `files`.
+    fn paths<'de, D: Deserializer<'de>>(files: D) -> Result<Vec<String>, D::Error> {
+        #[derive(Deserialize)]
+        struct File {
+            path: String,
+        }
+        let files = Vec::<File>::deserialize(files)?;
+        Ok(files.into_iter().map(|file| file.path).collect())
     }
 }
 
