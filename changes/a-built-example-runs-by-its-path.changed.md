@@ -1,0 +1,1 @@
+- **`co run add -- cargo run --example …` is refused** where the queue takes `cargo build`: queue the build, and start the example by the path that the message of its end names. It then holds no place in the queue while it runs, and starts again without a build. Take `cargo run --example` out of `programs` in `lanes.toml`.

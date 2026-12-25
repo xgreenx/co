@@ -369,7 +369,6 @@ impl PastQueue {
             if verb < words.len() {
                 words[1..=verb].rotate_right(1);
             }
-            PastQueue::example_first(&mut words);
         }
         if words[0] == "pnpm" {
             if let Some(folder) = words.get(1).and_then(|word| word.strip_prefix("--dir=")) {
@@ -394,27 +393,6 @@ impl PastQueue {
             words.splice(..said.len(), meant.iter().map(|word| (*word).to_owned()));
         }
         words
-    }
-
-    /// Puts the `--example <name>` of a `cargo run` right behind it, where the queue's settings have it.
-    fn example_first(words: &mut Vec<String>) {
-        if words.get(1).is_none_or(|verb| verb != "run") {
-            return;
-        }
-        let own = words.iter().take_while(|word| *word != "--");
-        let Some(at) = own
-            .into_iter()
-            .position(|word| word == "--example" || word.starts_with("--example="))
-        else {
-            return;
-        };
-        if let Some(name) = words[at].strip_prefix("--example=") {
-            let name = name.to_owned();
-            words.splice(at..=at, ["--example".to_owned(), name]);
-        }
-        if at + 1 < words.len() {
-            words[2..=at + 1].rotate_right(2);
-        }
     }
 }
 

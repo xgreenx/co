@@ -299,7 +299,7 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
     let mut desk = Desk::open("")?;
     let lanes = desk.build.path().join("lanes.toml");
     let settings = "programs = [\"cargo test\", \"cargo fmt\", \"pnpm test\", \"pnpm -C ts test\", \
-                    \"cargo run --example\", \"cargo build\"]\n";
+                    \"cargo build\"]\n";
     fs::write(&lanes, settings)?;
     assert_eq!(desk.answer("cargo test")?, None, "no list, no refusal");
     fs::write(&lanes, format!("{settings}by_hand = [\"cargo fmt\"]\n"))?;
@@ -338,11 +338,11 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         ("/bin/bash -c 'cargo test'", "cargo test"),
         (
             "cargo run -q -p engine --example turns -- 3",
-            "cargo run --example turns -q -p engine -- 3",
+            "cargo build -q -p engine --example turns",
         ),
         (
             "cargo run -p engine --example=turns",
-            "cargo run --example turns -p engine",
+            "cargo build -p engine --example=turns",
         ),
         ("cargo run", "cargo build"),
         ("cargo run -p engine -- --example turns", "cargo build -p engine"),

@@ -293,11 +293,21 @@ fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
         ("cargo run", true),
         ("cargo run -p engine -- serve --help", true),
         ("cargo run --help", false),
-        ("cargo run --example turns", false),
+        ("cargo run -p engine --example turns -- 3", true),
     ] {
         assert_eq!(read(builds).queued_only(&words(line)), queued, "{line}");
     }
-    let refused = read(builds).admits(&words("cargo run --release --bin engine serve --port 1"));
-    let why = refused.expect_err("a refusal").to_string();
-    assert!(why.contains("`cargo build --release --bin engine`"), "{why}");
+    for (line, build) in [
+        (
+            "cargo run --release --bin engine serve --port 1",
+            "cargo build --release --bin engine",
+        ),
+        (
+            "cargo run --example turns -p engine -- 3",
+            "cargo build --example turns -p engine",
+        ),
+    ] {
+        let why = read(builds).admits(&words(line)).expect_err("a refusal").to_string();
+        assert!(why.contains(&format!("`{build}`")), "{why}");
+    }
 }

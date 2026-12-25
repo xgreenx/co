@@ -287,7 +287,7 @@ impl<'c> Cargo<'c> {
     }
 }
 
-/// A `cargo run` of a program: a build, and the start of what it made. One of an example is a run of its own.
+/// A `cargo run` of a program: a build, and the start of what it made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProgramRun {
     /// The build in it.
@@ -302,9 +302,6 @@ impl ProgramRun {
         let mut words = words.iter();
         // The first word that is none of cargo's own begins the program's.
         while let Some(word) = words.next().filter(|word| word.starts_with('-') && *word != "--") {
-            if word.split('=').next() == Some("--example") {
-                return None;
-            }
             build.push(word.clone());
             if VALUED.contains(&word.as_str()) {
                 build.extend(words.next().cloned());
