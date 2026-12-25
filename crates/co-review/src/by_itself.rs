@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::slice;
 
-use co_core::{At, ByHand, Changed, Decision, PrState, PullRequestRef, Refusal, Repo, RunRef, Sha};
+use co_core::{At, ByHand, Changed, PrState, PullRequestRef, Refusal, Repo, RunRef, Sha};
 use co_github::{
     Act, Committed, Ended, Gate, GitHub, GitHubError, Login, MainRow, MergeStatus, Note, RequiredChecks, RollupState,
     Touched,
@@ -358,20 +358,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let subject = pr.into();
         let thread = task.thread(&subject);
         let last = thread.iter().rfind(|entry| entry.verdict().is_some());
-        let noted = thread.iter().rev().find_map(|entry| {
-            let verdict = entry
-                .verdict()
-                .filter(|verdict| verdict.decision == Decision::Approve)?;
-            let by = task.member_id(&entry.event.session);
-            let noted = Some(by) != author.map(String::as_str) && !verdict.findings.is_empty();
-            noted.then(|| (task.reviewer(by, verdict).to_owned(), entry.event.at))
-        });
         let merge = act.map(|act| Complete {
             line: line.clone(),
             act,
             approved: state.approved.by,
             judged: last.map(|entry| entry.event.at),
-            noted,
             wait: self.config.approvals.merge.wait_by_itself(),
         });
         Ok(Found {
