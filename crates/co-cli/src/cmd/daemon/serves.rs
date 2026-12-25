@@ -1,0 +1,134 @@
+//! What a daemon serves, and what it may reach from there.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use co_core::{Build, Env, Home, Refusal};
+use co_github::{FetchLogin, Gh, Source};
+
+use super::BUILD;
+use crate::cmd::reading::AppReads;
+
+/// Where a rehearsal looks for `gh`: no program can stand there.
+const NO_GH: &str = "/dev/null/gh";
+/// Where a rehearsal fetches from: no repository can stand there.
+const NO_REPOSITORY: &str = "file:///dev/null/";
+
+/// What a daemon serves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Serves {
+    /// The company's own store, with everything a daemon does.
+    Company,
+    /// A copy of a store, for a test: it takes the owner's words, tells nobody and runs no duty.
+    Copy(PathBuf),
+    /// A copy that the watcher's duties run over, before the program serves the company.
+    Rehearsal(Rehearsal),
+}
+
+impl Serves {
+    /// The copy; none for the company's own store.
+    pub fn copy(&self) -> Option<&Path> {
+        match self {
+            Serves::Company => None,
+            Serves::Copy(tasks) => Some(tasks),
+            Serves::Rehearsal(rehearsal) => Some(&rehearsal.0),
+        }
+    }
+
+    /// GitHub through the real `gh` of the main checkout `main`, past the shims, read as the App where it is installed;
+    /// for a rehearsal a `gh` that never starts.
+    pub fn github(&self, main: &Path) -> Arc<Gh> {
+        Arc::new(match self {
+            Serves::Company | Serves::Copy(_) => {
+                AppReads(Build::at(main.join(BUILD))).github(Env::current().real_tool("gh", main))
+            }
+            Serves::Rehearsal(_) => Gh::new(NO_GH),
+        })
+    }
+
+    /// Where git fetches from, signed in as `login`; for a rehearsal nowhere, and nobody signs in.
+    pub fn source(&self, login: FetchLogin) -> Source {
+        match self {
+            Serves::Company | Serves::Copy(_) => Source::github(login),
+            Serves::Rehearsal(_) => Source {
+                address: NO_REPOSITORY.to_owned(),
+                protocol: "file",
+                login: FetchLogin::Nobody,
+            },
+        }
+    }
+}
+
+/// A copy of a store that stands by itself, in a home that the company does not live in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rehearsal(PathBuf);
+
+impl Rehearsal {
+    /// The copy `tasks`, whose daemon keeps its folders under `home`. Refused where it lies in the main checkout `main`,
+    /// where `main` lies under `home`, which then holds the company's sessions and sign-ins, and where the copy is a work
+    /// tree of another repository or a link in it leads outside it.
+    pub fn of(tasks: PathBuf, home: &Home, main: &Path) -> Result<Rehearsal, Refusal> {
+        let (copy, home, main) = (Real::of(&tasks)?, Real::of(home.path())?, Real::of(main)?);
+        // The store may lie elsewhere, behind a link; a checkout that has none yet is a company without one.
+        let store = main.0.join(STORE);
+        let store = if store.try_exists().is_ok_and(|there| !there) {
+            main.0.clone()
+        } else {
+            Real::of(&store)?.0
+        };
+        if copy.0.starts_with(&main.0) || copy.0.starts_with(&store) || store.starts_with(&copy.0) {
+            return Err(refused(
+                &tasks,
+                "holds the company's own store, or lies in its checkout",
+            ));
+        }
+        if main.0.starts_with(&home.0) {
+            return Err(refused(&home.0, "is the home that the company's checkout stands in"));
+        }
+        if !copy.0.join(".git").symlink_metadata().is_ok_and(|git| git.is_dir()) {
+            return Err(refused(&tasks, "has no repository of its own"));
+        }
+        if let Some(link) = copy.link_out(&copy.0)? {
+            return Err(refused(&link, "is a link that leads out of the copy"));
+        }
+        Ok(Rehearsal(tasks))
+    }
+}
+
+/// The store's folder in the main checkout.
+const STORE: &str = ".tasks";
+
+/// Why `path` ends a rehearsal before it begins.
+fn refused(path: &Path, why: &str) -> Refusal {
+    Refusal::new(format!("co daemon --rehearse: {} {why}", path.display()))
+}
+
+/// A path with every link in it followed.
+struct Real(PathBuf);
+
+impl Real {
+    fn of(path: &Path) -> Result<Real, Refusal> {
+        let real = fs::canonicalize(path).map_err(|error| refused(path, &format!("does not read: {error}")))?;
+        Ok(Real(real))
+    }
+
+    /// The first link in `folder` that leads out of this folder, or nowhere.
+    fn link_out(&self, folder: &Path) -> Result<Option<PathBuf>, Refusal> {
+        let unread = |error: io::Error| refused(folder, &format!("does not read: {error}"));
+        for entry in fs::read_dir(folder).map_err(unread)? {
+            let entry = entry.map_err(unread)?;
+            let (path, kind) = (entry.path(), entry.file_type().map_err(unread)?);
+            if kind.is_symlink() && !fs::canonicalize(&path).is_ok_and(|to| to.starts_with(&self.0)) {
+                return Ok(Some(path));
+            }
+            if kind.is_dir()
+                && let Some(link) = self.link_out(&path)?
+            {
+                return Ok(Some(link));
+            }
+        }
+        Ok(None)
+    }
+}

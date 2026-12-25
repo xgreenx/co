@@ -35,6 +35,7 @@ use co_watch::prs::Hears;
 use co_watch::selfmerge::{Judged, Judges as LineJudges, SelfMerging};
 
 use super::Daemon;
+use super::serves::Serves;
 use crate::cmd::doers::CompanyDoers;
 use crate::main_head::MainHead;
 
@@ -169,7 +170,7 @@ impl Daemon {
     /// What the page's buttons do, for the company's daemon alone: one over a copy of the store must start nothing on
     /// GitHub. None, with an error in the log, where nobody can tell who does an act.
     pub fn buttons(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: Arc<dyn Staff>) -> Option<Pressing> {
-        if !self.company {
+        if self.serves != Serves::Company {
             return None;
         }
         self.pressing(room, github, &staff)
