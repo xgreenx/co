@@ -39,8 +39,8 @@ use co_messages::word::AnswerRoomRoute;
 use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
-use co_store::store::{Store, StoreError};
-use co_store::task::{Step, TaskFile, Tasks};
+use co_store::store::{Store, StoreError, Writer};
+use co_store::task::{LoadError, NoCarry, Step, TaskFile, Tasks};
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -483,6 +483,45 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take() {
     assert_eq!((ran.code, ran.out.as_str()), (Some(0), "No row is free for you now.\n"));
     let ran = case.co("dev-9", &["take", &case.task], "");
     assert_eq!(ran.code, Some(2), "a task needs its row: {}", ran.err);
+}
+
+/// Break: print the free rows alone, and nobody hears of a merged pull request to read.
+#[test]
+fn a_take_without_a_row_names_the_merged_requests_to_read() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("arch-9", "architect");
+    let linked = PrLinked {
+        url: pull(URL),
+        author: String::new(),
+    };
+    let merged = PrSettled {
+        url: pull(URL),
+        state: PrState::Merged,
+    };
+    // The command reads the clock of the machine, so the merge is as new as that says.
+    let store = Store::folder(case.folder.root());
+    for body in [Body::PrLinked(linked), Body::PrSettled(merged)] {
+        let writer = Writer {
+            session: &session("local_developer"),
+            routing: case.folder.routing(),
+            carry: &mut NoCarry,
+        };
+        store
+            .append(&case.task, |_| Ok::<_, LoadError>(body), writer, None)
+            .expect("the merge");
+    }
+    let ran = case.co("arch-9", &["take"], "");
+    let line = format!(
+        "\n- `co pr diff {URL}`, then `co verdict {} {URL} --findings <file> --sha ",
+        case.task
+    );
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(
+        ran.out.starts_with("No row is free for you now.\nOr read one") && ran.out.contains(&line),
+        "{}",
+        ran.out
+    );
 }
 
 /// A member whose last row ends is woken with the rows it can take next. Breaks: send it as a notice, and the member
