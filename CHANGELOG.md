@@ -4,6 +4,23 @@ What each version changes for a company, and what the company has to do. `co --v
 
 The middle number grows when a company has to do something: a settings file, a command or a stored line it relies on has changed or gone. The last one grows for all else.
 
+## 0.3.3
+
+**What you may add**
+
+- **`co pr merge` can approve and merge in one step where GitHub requires no check:** `[act.passed_checks]` in `acts/acts.toml` names, by repository, the checks from GitHub Actions that must have passed at that commit, such as `"acme/site" = ["Rust"]`. A required check that was skipped counts there too. In every repository that `approves_as_owner` names, a check that failed or still runs now stops the approval, also one the merger has read.
+- **Three more checks of `co`'s own for `checks.toml`:** `role_pin` tells that the commit your roles are written from trails its branch, `[check.mcp_server]` that a session which starts now does not get an MCP server of this machine, and `[check.deployed_image]` that a deployment does not run its newest image, or that the image falls behind its base.
+
+**Changed**
+
+- **`co run add` says what a waiting run needs of its folder:** one that a repository's script starts takes the files as
+  they are now, and any other starts in the folder itself, so an edit there before its turn keeps it from starting. The
+  folder of each stays until its run ends.
+- **The daemon takes less memory for each message and each transcript entry:** what the usage count knows of a message,
+  the place of its line in the log, and the ids of a transcript's entries stand in lists by their ids, without spare
+  room.
+- `co hook write` now also puts right two more forms zsh misreads where the meaning is certain: an unquoted word or assignment value starting with `=` that cannot be a command name (`echo ====`, `[ "$a" == "$b" ]`, `SEP=====`) is escaped (`\====`, `\==`), and a `for x in $LIST` loop over a literal multi-word scalar assigned in the same line runs with `${=LIST}`. Ambiguous forms such as command-like `=git`, `==`/`=~` inside `[[ … ]]`, process substitution `=(…)`, arrays and command output stay untouched.
+
 ## 0.3.2
 
 **What you may add**

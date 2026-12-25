@@ -274,7 +274,7 @@ impl Names {
 
     /// The names of the skills under `home`; one of a single word is a word like any other.
     fn skills(home: &Home) -> Result<HashSet<String>, NamesError> {
-        let path = home.path().join(".claude/skills");
+        let path = home.claude_skills();
         let read = |source| NamesError::Read {
             path: path.clone(),
             source,

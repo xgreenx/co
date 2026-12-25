@@ -3,6 +3,7 @@
 
 pub mod check;
 mod checkout;
+mod commands;
 mod expected;
 
 use std::collections::BTreeMap;
