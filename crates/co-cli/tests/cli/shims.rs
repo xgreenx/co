@@ -113,7 +113,7 @@ impl Copied {
         let copied = Command::new("cp").arg("-R").args([whole, build.clone()]).status()?;
         assert!(copied.success(), "the settings are not copied");
         let questions = "author = \"Answer.\"\nasked_at_once = { small = 3, large = 5, lines = 100 }\n\
-                         [[set]]\nname = \"any\"\nany = true\n[[set.question]]\nname = \"why\"\ntext = \"Why?\"\n";
+                         [[set]]\nname = \"any\"\nany = true\n[[set.question]]\nname = \"why\"\ntext = \"Why?\"\ncard = \"cards/developer.md:5\"\n";
         fs::write(build.join("questions.toml"), questions)?;
         Ok(())
     }
