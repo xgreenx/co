@@ -326,9 +326,10 @@ impl Company<'_, Store> {
             Some(questions) => {
                 let mut weighed = self.weigh_by(github, asked, &questions)?;
                 if weighed.refused.is_none() {
-                    let (said, rows) = self.weigh_own(github, asked, &questions);
-                    weighed.said.push_str(&said);
-                    weighed.judged.extend(rows);
+                    let owned = self.weigh_own(github, asked, &questions);
+                    weighed.said.push_str(&owned.said);
+                    weighed.judged.extend(owned.rows);
+                    weighed.refused = owned.refused;
                 }
                 weighed
             }
@@ -472,7 +473,7 @@ impl Company<'_, Store> {
 pub struct Weighed {
     /// What the reviewer reads beside its verdict; empty for nothing.
     pub said: String,
-    /// Why the approve is not recorded.
+    /// Why the verdict is not recorded.
     pub refused: Option<Refusal>,
     /// Whom the refusal waits for, and what it is told.
     pub rings: Option<Ring>,

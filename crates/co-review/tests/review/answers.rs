@@ -206,22 +206,22 @@ const HELD: [Entry; 2] = [
 struct Own<'e> {
     #[serde(flatten)]
     doc: Doc<'e>,
-    own: &'e [OwnEntry],
+    own: &'e [OwnEntry<'e>],
 }
 
 /// One of them.
 #[derive(Clone, Copy, Serialize)]
-pub(crate) struct OwnEntry {
-    pub(crate) question: &'static str,
+pub(crate) struct OwnEntry<'q> {
+    pub(crate) question: &'q str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) shown: Option<&'static str>,
+    pub(crate) shown: Option<&'q str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) cannot: Option<&'static str>,
+    pub(crate) cannot: Option<&'q str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) finding: Option<usize>,
 }
 
-const READS: OwnEntry = OwnEntry {
+const READS: OwnEntry<'static> = OwnEntry {
     question: "reads",
     shown: Some("src/net.rs:1"),
     cannot: None,
@@ -294,16 +294,28 @@ impl Case {
     }
 
     /// What the approve of `key` with `findings` prints of `own`, once it is recorded.
-    pub(crate) fn own(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry]) -> Outcome<String> {
+    pub(crate) fn own(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry<'_>]) -> Outcome<String> {
+        let weighed = self.own_weighed(key, findings, own)?;
+        if let Some(refused) = weighed.refused {
+            return Err(format!("refused: {refused}").into());
+        }
+        Ok(weighed.said)
+    }
+
+    /// Why the approve with `findings` and the answers `own` is refused.
+    pub(crate) fn own_refused(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry<'_>]) -> Outcome<String> {
+        let weighed = self.own_weighed(key, findings, own)?;
+        Ok(weighed.refused.ok_or("the verdict went through")?.to_string())
+    }
+
+    fn own_weighed(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry<'_>]) -> Outcome<Weighed> {
         let review = Own {
             doc: Doc::of("approve", findings),
             own,
         };
         let path = self.suite.root().join("review.json");
         std::fs::write(&path, serde_json::to_string(&review)?)?;
-        let weighed = self.weighed(key, &path, &[])?;
-        assert!(weighed.refused.is_none(), "no verdict waits for an answer");
-        Ok(weighed.said)
+        self.weighed(key, &path, &[])
     }
 
     /// The lines of the record of `kind`.
@@ -950,16 +962,26 @@ fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
     Ok(())
 }
 
-/// Breaks: refuse a verdict for a missing or a wrong answer; keep an answer whose line or finding is not there; leave
-/// out the finding that an answer led to; ask again, or record twice, what is answered at the same head.
+/// Breaks: record a verdict with one question open; lose the answers of a refused verdict; keep an answer whose line or
+/// finding is not there; ask again what is answered at the same head, or at an earlier head of the same request; ask a
+/// role that has no questions.
 #[test]
-fn a_verdict_records_its_reviewer_s_own_answers_and_waits_for_none() -> Outcome {
-    let case = Case::by_role()?;
-    let said = case.own("peer", &[], &[])?;
+fn a_verdict_waits_for_its_reviewer_s_own_answers() -> Outcome {
+    let mut case = Case::by_role()?;
+    let refused = case.own_refused("peer", &[], &[])?;
     assert!(
-        said.starts_with("the verdict stands; 2 question(s) of your role have no answer."),
-        "{said}"
+        refused.starts_with("no verdict is recorded: 2 question(s) of your role have no answer."),
+        "{refused}"
     );
+    assert!(
+        refused.contains("\n- reads (stored-shape: src/net.rs:1): Who reads it?\n"),
+        "{refused}"
+    );
+    let again = format!(
+        "`co verdict {} {URL} --sha {} --findings <file>`",
+        case.desk.task, case.head
+    );
+    assert!(refused.ends_with(&format!("{again}.")), "{refused}");
     assert_eq!(case.recorded("review-asked")?.len(), 1, "it is asked by its verdict");
     assert!(case.recorded("review-answered")?.is_empty());
 
@@ -981,8 +1003,8 @@ fn a_verdict_records_its_reviewer_s_own_answers_and_waits_for_none() -> Outcome 
             ..READS
         },
     ];
-    let said = case.own("peer", &[found], &wrong)?;
-    let lines: Vec<&str> = said.lines().take(3).collect();
+    let refused = case.own_refused("peer", &[found], &wrong)?;
+    let lines: Vec<&str> = refused.lines().take(4).collect();
     let at = &case.head;
     assert_eq!(
         lines,
@@ -990,32 +1012,57 @@ fn a_verdict_records_its_reviewer_s_own_answers_and_waits_for_none() -> Outcome 
             "your answer is not recorded: reads: this review has no finding 2".to_owned(),
             format!("your answer is not recorded: reads: shown src/net.rs:9 is no line with text at {at}"),
             "your answer is not recorded: past is no question of your role here".to_owned(),
+            "no verdict is recorded: 2 question(s) of your role have no answer. \"cannot\" with its reason is an \
+             answer."
+                .to_owned(),
         ]
     );
 
-    let right = [
-        READS,
-        OwnEntry {
-            question: "case",
-            shown: None,
-            cannot: Some("a test holds each"),
-            finding: None,
-        },
-    ];
-    assert_eq!(case.own("peer", &[found], &right)?, "", "nothing is open");
+    let refused = case.own_refused("peer", &[found], &[READS])?;
+    assert!(
+        refused.starts_with("no verdict is recorded: 1 question(s)"),
+        "{refused}"
+    );
+    assert!(!refused.contains("- reads"), "{refused}");
+    assert_eq!(case.recorded("review-answered")?.len(), 1, "the answer it gave is kept");
+
+    let case_answer = OwnEntry {
+        question: "case",
+        shown: None,
+        cannot: Some("a test holds each"),
+        finding: None,
+    };
+    assert_eq!(case.own("peer", &[found], &[case_answer])?, "", "nothing is open");
     assert_eq!(
         case.own("peer", &[], &[])?,
         "",
         "the answers stand for a verdict given anew"
     );
-    assert_eq!(case.own("peer", &[found], &right)?, "", "the same file again");
-    let again = case.before("peer")?.ok_or("asked nothing")?;
-    assert!(again.starts_with("you answered each question of the "), "{again}");
-    let [answered] = &case.recorded("review-answered")?[..] else {
-        return Err("one line of answers".into());
-    };
+    let asked = case.before("peer")?.ok_or("asked nothing")?;
+    assert!(asked.starts_with("you answered each question of the "), "{asked}");
+    let answered = case.recorded("review-answered")?.join("\n");
     assert!(answered.contains("\"finding\": 1"), "{answered}");
     assert!(answered.contains("a test holds each"), "{answered}");
+
+    case.push(&"c".repeat(40), &["#[derive(Clone, Serialize)]", "struct Row;"]);
+    let later = case.own_refused("peer", &[], &[])?;
+    assert!(later.starts_with("no verdict is recorded: 1 question(s)"), "{later}");
+    assert!(later.contains("\n- past: "), "only what is new: {later}");
+    let past = OwnEntry {
+        question: "past",
+        shown: None,
+        cannot: Some("nothing stands past it"),
+        finding: None,
+    };
+    assert_eq!(
+        case.own("peer", &[], &[past])?,
+        "",
+        "the rest stand from the first head"
+    );
+
+    let none = Case::with_sets("told")?;
+    let said = none.own("peer", &[], &[])?;
+    assert!(!said.contains("of your role"), "no set is for a reviewer: {said}");
     Ok(())
 }
 

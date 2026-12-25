@@ -5,45 +5,26 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use co_core::{Build, CompanySession, DecisionId, Presence, Refusal};
-use co_ledger::LogError;
-use co_ledger::decisions::Ledger;
+use co_core::{Build, CompanySession, Presence, Refusal};
 use co_messages::messages::record::Wake;
 use co_review::allowance::InWork;
 use co_review::company::Company;
 use co_review::free::FreeRow;
 use co_review::passed_on::PassedOn;
 use co_review::plan::Freed;
-use co_staff::card::RECENT_ASK;
 use co_store::Row;
 use co_store::called::{self, called};
-use co_store::order::Orders;
 use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, Store};
 use co_watch::duty::Tell;
 use co_watch::resolved::{Offer, Offering, Vacancy};
 use co_watch::ring::{Cuts, Processes as _};
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 
 use super::daemon::pressing::LiveLooks;
 use super::msg::ring::Machine;
 
-/// How long a decision the owner took marks the offers of the rows citing it as a recent ask.
-const ASKED: SignedDuration = SignedDuration::from_hours(24);
-
-/// The owner's recent asks, by the store that records them.
-pub trait RecentAsks {
-    /// The decisions the owner took in the last [`ASKED`] before `now`, with those they replaced.
-    fn recent_asks(&self, now: Timestamp) -> Result<BTreeSet<DecisionId>, LogError>;
-}
-
-impl RecentAsks for ReadStore {
-    fn recent_asks(&self, now: Timestamp) -> Result<BTreeSet<DecisionId>, LogError> {
-        Ok(Ledger::of(self)?.said_between(now.checked_sub(ASKED).unwrap_or(Timestamp::MIN), now))
-    }
-}
-
-/// The offer of a freed row: the owner's recent asks it cites, then the row, its role and its take line, then the row
+/// The offer of a freed row: the row, its role and its take line, then the row
 /// as written, then the small rows for the same pull request.
 pub struct Offered<'a> {
     /// The row's task.
@@ -59,10 +40,6 @@ pub struct Offered<'a> {
 impl fmt::Display for Offered<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (task, row) = (self.task, &self.freed.row);
-        if !self.freed.asks.is_empty() {
-            let asks: Vec<String> = self.freed.asks.iter().map(ToString::to_string).collect();
-            write!(f, "{RECENT_ASK} ({}): ", asks.join(", "))?;
-        }
         write!(
             f,
             "{task} row {} is free for a {}: run `{} take {task} {}`.\n{}",
@@ -141,7 +118,7 @@ pub struct LiveOffers {
     pub looks: LiveLooks,
     /// The company's build folder, for its members' limits.
     pub build: Build,
-    /// The tasks, the decisions and the roster.
+    /// The tasks and the roster.
     pub store: Arc<Store>,
     /// The sessions of this computer.
     pub machine: Machine,
@@ -153,10 +130,6 @@ impl Offering for LiveOffers {
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
         let store = self.store.reading();
         let roster = Roster::of(&**store)?;
-        let asked = store.recent_asks(Timestamp::now()).unwrap_or_else(|error| {
-            tracing::warn!(%error, "co daemon: an offer carries no mark of the owner's asks");
-            BTreeSet::new()
-        });
         let limits = self.build.limits()?;
         let mut company = self.looks.company();
         let mut round = Round {
@@ -165,21 +138,13 @@ impl Offering for LiveOffers {
             told: BTreeSet::new(),
             given: BTreeSet::new(),
         };
-        let freed = |one: &Vacancy<'_>| Freed::of(one.row.clone(), one.task, &roster, &asked, &limits);
-        let mut offers: Vec<(usize, Option<Freed>)> = rows.iter().map(freed).enumerate().collect();
-        // Fewer members may rest than rows are free: before the first order, those the owner asked for lately go out first.
-        if !Orders::of(&**store).map_err(Refusal::of)?.stand() {
-            offers.sort_by_key(|(_, freed)| freed.as_ref().is_none_or(|freed| freed.asks.is_empty()));
-        }
-        let offer = |(at, freed): (usize, Option<Freed>)| {
-            let offer = match (rows.get(at), freed) {
-                (Some(one), Some(freed)) => self.offer(one, &freed, &mut round, &mut company),
-                _ => Offer::Nobody(None),
-            };
-            (at, offer)
-        };
-        let offers: BTreeMap<usize, Offer> = offers.into_iter().map(offer).collect();
-        Ok(offers.into_values().collect())
+        let offers = rows
+            .iter()
+            .map(|one| match Freed::of(one.row.clone(), one.task, &roster, &limits) {
+                Some(freed) => self.offer(one, &freed, &mut round, &mut company),
+                None => Offer::Nobody(None),
+            });
+        Ok(offers.collect())
     }
 }
 

@@ -1,6 +1,5 @@
 //! What `co plan` tells the members a written row names, and to whom a row it frees goes.
 
-use std::collections::BTreeSet;
 use std::{fs, slice};
 
 use co_core::company::OWNER_WORD;
@@ -37,7 +36,7 @@ impl Frees for Task {
     fn free(&self, line: &str, roster: &Roster, limits: &StaffLimits) -> Result<Freed, String> {
         let rows = Plan::from(format!("{OWNED}{line}\n").as_str()).open_rows();
         let row = rows.into_iter().next_back().ok_or("no row")?;
-        Freed::of(row, self, roster, &BTreeSet::new(), limits).ok_or_else(|| "the row is not free".to_owned())
+        Freed::of(row, self, roster, limits).ok_or_else(|| "the row is not free".to_owned())
     }
 }
 

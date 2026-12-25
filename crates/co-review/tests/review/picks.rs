@@ -1,6 +1,8 @@
 //! Which of its role's questions a reviewer is asked as a row of the plan goes on: at a later head, beside another
 //! reviewer, on another pull request.
 
+use std::iter;
+
 use co_core::{Assigned, PrLinked, PrRow, Sha, Verdict};
 use co_fixtures::tasks::{HEAD, URL, pull};
 use co_review::answers::AskedAt;
@@ -130,8 +132,8 @@ fn two_reviewers_at_one_head_share_no_question_but_the_closing_one() -> Outcome 
     assert_eq!(case.names("second", URL)?, ["simpler", "names", "hack", "claim"]);
 
     let case = Case::picks()?;
-    let peer = names(&case.weigh("peer", &[], &[])?.said);
-    let second = names(&case.weigh("second", &[], &[])?.said);
+    let peer = names(&case.own_refused("peer", &[], &[])?);
+    let second = names(&case.own_refused("second", &[], &[])?);
     assert_eq!(peer, ["caller", "same", "shape", "claim"]);
     assert_eq!(second, ["simpler", "names", "hack", "claim"]);
     Ok(())
@@ -182,7 +184,7 @@ fn a_reviewer_keeps_its_questions_at_one_head() -> Outcome {
     let first = case.names("peer", URL)?;
     case.names("second", URL)?;
     assert_eq!(case.names("peer", URL)?, first);
-    assert_eq!(names(&case.weigh("peer", &[], &[])?.said), first);
+    assert_eq!(names(&case.own_refused("peer", &[], &[])?), first);
     assert_eq!(case.recorded("review-asked")?.len(), 2, "once for each reviewer");
     Ok(())
 }
@@ -201,8 +203,15 @@ fn a_question_that_led_to_a_finding_comes_back_once() -> Outcome {
         cannot: None,
         finding: Some(1),
     };
-    case.names("peer", URL)?;
-    case.own("peer", &[found], &[led])?;
+    let asked = case.names("peer", URL)?;
+    let rest = asked.iter().filter(|name| *name != "same").map(|name| OwnEntry {
+        question: name.as_str(),
+        shown: None,
+        cannot: Some("no line shows it"),
+        finding: None,
+    });
+    let answers: Vec<OwnEntry<'_>> = iter::once(led).chain(rest).collect();
+    case.own("peer", &[found], &answers)?;
     let at = case.head.clone();
     case.push(&head(1), SHAPE);
     let said = case.before("second")?.ok_or("nothing")?;
@@ -211,7 +220,8 @@ fn a_question_that_led_to_a_finding_comes_back_once() -> Outcome {
     assert!(said.contains(&mended), "{said}");
     assert_eq!(names(&said), ["same", "simpler", "names", "claim"]);
     assert_eq!(case.before("second")?, Some(said), "the same head");
-    assert_eq!(case.names("peer", URL)?, ["hack", "caller", "shape", "claim"]);
+    // It picks "hack", "caller", "shape" and "claim"; all but "hack" stand answered from the first head.
+    assert_eq!(case.names("peer", URL)?, ["hack"]);
     case.approved("second", &case.head)?;
     case.push(&head(2), SHAPE);
     let later = case.before("peer")?.ok_or("nothing")?;
