@@ -1,6 +1,6 @@
-//! `co page live`: the newest commit of the page whose checks passed goes live. Each run goes on from where things stand,
-//! as GitHub, the main checkout and the page's server say: it writes the request that names the commit, merges it once
-//! its approvals are in, pulls it, and asks the server for it.
+//! `co page live`: the newest commit of the page whose checks passed goes live. Each run goes on from where things
+//! stand, as GitHub, the main checkout and the page's server say: it writes the request that names the commit, merges it
+//! once its approvals are in, pulls it, and asks the server for it.
 
 use std::env;
 use std::io::Write;
@@ -260,8 +260,8 @@ impl Live<'_> {
             if !more.is_empty() {
                 let more = more.join(", ");
                 return Err(Refusal::new(format!(
-                    "the pull brings more than the page, and that restarts every service: {more}. Once a manager pulled \
-                     it, run this again"
+                    "the pull brings more than the page, and that restarts every service: {more}. Once a manager \
+                     pulled it, run this again"
                 )));
             }
             self.git(&["merge", "--ff-only", "--quiet", head.as_str()])?;
@@ -348,8 +348,8 @@ impl Next {
             "The page gets its newest checked version.\n\n**Changes**\n- `{WEB}` names {url}/commit/{rev} in place of \
              `{old}`.\n- It brings, newest first:\n{brings}\n**Verified**\n- The commit comes after the old one on \
              `main`, and its checks passed there: `co page live` asked GitHub.\n\n**Not verified**\n- The page in a \
-             browser. `co update` asks the page's server for this commit and goes back to the old one without the right \
-             answer.\n"
+             browser. `co update` asks the page's server for this commit and goes back to the old one without the \
+             right answer.\n"
         )
     }
 }

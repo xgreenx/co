@@ -2923,8 +2923,8 @@ impl Origin {
     }
 }
 
-/// The page's newest commit whose checks passed gets a request that changes the one line which names it, and a newer one
-/// whose checks have not is named. With the approvals in, the same command merges the request, pulls it and hears the
+/// The page's newest commit whose checks passed gets a request that changes the one line which names it, and a newer
+/// one whose checks have not is named. With the approvals in, the same command merges the request, pulls it and hears the
 /// server; once more, it opens nothing. Break: take the newest commit without a look at its checks.
 #[test]
 fn a_page_goes_live_once_its_request_has_its_approvals() {
@@ -2998,7 +2998,8 @@ fn a_page_does_not_go_live_by_a_pull_that_brings_settings() {
     assert_eq!(origin.main(), before);
 }
 
-/// A server that serves another commit after the pull is a failure that names both. Break: take any answer for the page.
+/// A server that serves another commit after the pull is a failure that names both. Break: take any answer for the
+/// page.
 #[test]
 fn a_page_that_the_server_put_back_is_not_live() {
     let mut origin = Origin::open();
