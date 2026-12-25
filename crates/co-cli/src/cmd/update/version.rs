@@ -38,6 +38,8 @@ use crate::{Checked, Command as CliCommand, Context};
 const FILE: &str = "version.toml";
 /// The lock file of the pin's workspace.
 const LOCKED: &str = "build/co/Cargo.lock";
+/// What a trial passed on, in the folder of its version.
+const TRIAL: &str = "tried.json";
 /// How long one command of a trial or a look may take.
 const TRIED: Duration = Duration::from_secs(60 * 60);
 /// The variable that names a trial's command the program under trial.
@@ -163,6 +165,8 @@ impl Trials {
 struct Tried {
     /// The commit of the request that names the version.
     head: Sha,
+    /// Whether the request takes the version after it back.
+    back: bool,
 }
 
 /// The way of a version into the main checkout and onto its services.
@@ -225,26 +229,31 @@ impl Way<'_> {
         let main = self.main();
         let head = main.fetched().at(Stage::Checks)?;
         let named = Way::pin(&main.git(&["show", &format!("{head}:{PIN}")])?).at(Stage::Checks)?;
-        // A pin that merged and does not serve yet goes first: `back` would else be read from it as if it did.
-        if !self.serves(&named).at(Stage::Checks)? {
-            out.print(format_args!("main names {named} already\n"))?;
-            return self.install(&head, &named, to, out);
+        let serves = self.serves(&named).at(Stage::Checks)?;
+        // Once main is back at a version, the one before main's last move is the one it left.
+        let went_back = *to == To::Back && self.tried(&named).at(Stage::Checks)?.is_some_and(|tried| tried.back);
+        if !went_back {
+            let next = Next::of(to, &main, (&head, &named)).at(Stage::Checks)?;
+            if next.commit != named {
+                return self.requested(&next, to, out);
+            }
         }
-        let next = Next::of(to, &main, (&head, &named)).at(Stage::Checks)?;
-        if next.commit == named {
-            return self.look(None, &named, to, out);
+        if serves {
+            self.look(&named, to, out)
+        } else {
+            self.install(&head, &named, to, out)
         }
+    }
+
+    /// Opens the request of `next`, or merges the open one and installs what it names.
+    fn requested(&self, next: &Next, to: &To, out: &mut dyn Write) -> Result<(), Refusal> {
+        let main = self.main();
         let ours = main.repository()?;
-        let own = self.own(&next.commit);
         if let Some(request) = self.update.github.open_pr(&ours, &next.branch).at(Stage::Request)? {
             let request = request.to_string();
             let open = self.update.github.pull_request(Some(&request), None, main.main);
             let open = open.at(Stage::Request)?;
-            let tried = fs::read(own.join("tried.json")).if_there().at(Stage::Merge)?;
-            let tried: Option<Tried> = tried
-                .map(|text| serde_json::from_slice(&text))
-                .transpose()
-                .at(Stage::Merge)?;
+            let tried = self.tried(&next.commit).at(Stage::Merge)?;
             if tried.is_none_or(|tried| tried.head != open.head_sha) {
                 let why = format!(
                     "{request} stands at {}, which no trial of this machine passed: close it and call again",
@@ -258,7 +267,7 @@ impl Way<'_> {
             return self.install(&head, &next.commit, to, out);
         }
         next.commit.prove(self.update.github).at(Stage::Checks)?;
-        let link = self.offered(&next, out)?;
+        let link = self.offered(next, out)?;
         out.print(format_args!(
             "{link} names {}\nonce the approvals that `co pr state {link}` asks for are in, run `co version {to}` again: \
              it merges the request and installs the version\n",
@@ -274,6 +283,15 @@ impl Way<'_> {
     /// The folder of the trial of `version`.
     fn own(&self, version: &Commit) -> PathBuf {
         self.folder().join(version.rev.as_str())
+    }
+
+    /// What the last trial of `version` on this machine passed on; none without one that passed.
+    fn tried(&self, version: &Commit) -> Result<Option<Tried>, Refusal> {
+        let file = self.own(version).join(TRIAL);
+        let unread = |why: String| Refusal::new(format!("{}: {why}", file.display()));
+        let text = fs::read(&file).if_there().map_err(|e| unread(e.to_string()))?;
+        text.map(|text| serde_json::from_slice(&text).map_err(|e| unread(e.to_string())))
+            .transpose()
     }
 
     fn main(&self) -> MainGit<'_> {
@@ -335,9 +353,14 @@ impl Way<'_> {
                 self.ran(&cargo, &checkout.join(FOLDER), &[]).at(Stage::Pin)?;
             }
             Made::Merge(merge) => {
-                there
-                    .git(&["checkout", "--quiet", &format!("{merge}^"), "--", PIN, LOCKED])
-                    .at(Stage::Pin)?;
+                // A merge is undone against its first parent; git takes no `-m` for a squash, which has one.
+                let mut revert = vec!["revert", "--no-commit"];
+                let parents = there.git(&["rev-list", "--parents", "-1", merge.as_str()]);
+                if parents.at(Stage::Pin)?.split_whitespace().count() > 2 {
+                    revert.extend(["-m", "1"]);
+                }
+                revert.push(merge.as_str());
+                there.git(&revert).at(Stage::Pin)?;
                 let before = self
                     .update
                     .checkout
@@ -372,8 +395,12 @@ impl Way<'_> {
                 .at(Stage::Trial)?;
             out.print(format_args!("passed: {}\n", command.join(" ")))?;
         }
-        let record = serde_json::to_vec(&Tried { head: tried.clone() }).at(Stage::Trial)?;
-        own.join("tried.json").replace_with(&record).at(Stage::Trial)?;
+        let record = serde_json::to_vec(&Tried {
+            head: tried.clone(),
+            back: matches!(next.made, Made::Merge(_)),
+        });
+        let record = record.at(Stage::Trial)?;
+        own.join(TRIAL).replace_with(&record).at(Stage::Trial)?;
         let to = format!("+{tried}:refs/heads/{}", next.branch);
         main.git(&["push", "--quiet", &main.address()?, &to])
             .at(Stage::Request)?;
@@ -400,7 +427,6 @@ impl Way<'_> {
         if branch.trim() != "main" {
             return Err(format!("the main checkout is on {:?}, not main", branch.trim())).at(Stage::Install);
         }
-        let began = Timestamp::now();
         main.git(&["merge", "--ff-only", "--quiet", head.as_str()])
             .at(Stage::Install)?;
         // The hook of the merge may update too: this waits for that one and finds its work done.
@@ -411,12 +437,12 @@ impl Way<'_> {
             .at(Stage::Install)?;
         out.print(format_args!("installed {version}\n"))?;
         self.leave(&self.own(version).join("checkout"))?;
-        self.look(Some(began), version, to, out)
+        self.look(version, to, out)
     }
 
-    /// Looks at `version`, which serves: its own word on the settings, the company's looks, and, for one installed at
-    /// `began`, the faults in the log that the time before has not.
-    fn look(&self, began: Option<Timestamp>, version: &Commit, to: &To, out: &mut dyn Write) -> Result<(), Refusal> {
+    /// Looks at `version`, which serves: its own word on the settings, the company's looks, and the faults in the log
+    /// since it serves that the same time before has not. A later call finds the same faults.
+    fn look(&self, version: &Commit, to: &To, out: &mut dyn Write) -> Result<(), Refusal> {
         let checkout = &self.update.checkout;
         let program = checkout.join("bin").join(CURRENT);
         let trials = Trials::of(&Build::at(checkout.join(BUILT))).at(Stage::Look)?;
@@ -425,10 +451,14 @@ impl Way<'_> {
             self.ran(command, checkout, &[(PROGRAM, program.as_os_str().to_owned())])
                 .at(Stage::Look)?;
         }
-        if let (Some(log), Some(began)) = (&trials.log, began) {
-            out.print(format_args!("serves; its log is read in {:#}\n", log.after))?;
+        if let Some(log) = &trials.log {
+            let began = self.serves_since().at(Stage::Look)?;
             // Nothing tells that a fault stays away: the time has to pass.
-            SystemClock.sleep(log.after.try_into().unwrap_or_default());
+            let left = (began + log.after).duration_since(Timestamp::now());
+            if left.is_positive() {
+                out.print(format_args!("serves; its log is read in {left:#}\n"))?;
+                SystemClock.sleep(left.unsigned_abs());
+            }
             let new = log.new_faults(self.work, began).at(Stage::Look)?;
             let (start, other): (Vec<_>, Vec<_>) = new
                 .into_iter()
@@ -454,6 +484,14 @@ impl Way<'_> {
         out.print(format_args!("live: {version}\n"))
     }
 
+    /// When the program that serves took its place: the time of its link.
+    fn serves_since(&self) -> Result<Timestamp, Refusal> {
+        let link = self.update.checkout.join("bin").join(CURRENT);
+        let unread = |why: String| Refusal::new(format!("{}: {why}", link.display()));
+        let laid = fs::symlink_metadata(&link).and_then(|link| link.modified());
+        Timestamp::try_from(laid.map_err(|e| unread(e.to_string()))?).map_err(|e| unread(e.to_string()))
+    }
+
     /// Runs `command` in `folder` with `vars`; its words where it fails.
     fn ran(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
         let mut env = self.update.env.clone().real();
@@ -466,13 +504,13 @@ impl Way<'_> {
 }
 
 impl Log {
-    /// The faults since `began` that the same time before it has not, each with its count.
+    /// The faults in the time after `began` that the same time before it has not, each with its count.
     fn new_faults(&self, work: &Path, began: Timestamp) -> Result<Vec<String>, Refusal> {
         let file = work.join(&self.file);
         let log = fs::read(&file).map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
         let log = String::from_utf8_lossy(&log);
         let before = Faults::between(&log, began - self.after, began);
-        let since = Faults::between(&log, began, Timestamp::now());
+        let since = Faults::between(&log, began, began + self.after);
         let new = since.new_since(&before);
         Ok(new
             .into_iter()
@@ -526,13 +564,21 @@ impl Next {
                 })
             }
             To::Back => {
-                let moved = main.git(&["log", "-1", "--first-parent", "--format=%H", head.as_str(), "--", PIN])?;
-                let moved = main.commit(moved.trim())?;
-                let before = main.git(&["show", &format!("{moved}^:{PIN}")])?;
+                let touched = main.git(&["log", "--first-parent", "--format=%H", head.as_str(), "--", PIN])?;
+                let moved = touched.lines().find_map(|merge| {
+                    let before = main.git(&["show", &format!("{merge}^:{PIN}")]);
+                    match before.and_then(|text| Way::pin(&text)) {
+                        Ok(before) if before == *named => None,
+                        before => Some(before.map(|before| (merge, before))),
+                    }
+                });
+                let (moved, before) =
+                    moved.ok_or_else(|| Refusal::new(format!("main never named another version than {named}")))??;
+                let moved: Sha = moved.parse().map_err(|e| Refusal::new(format!("{moved}: {e}")))?;
                 Ok(Next {
                     on: head.clone(),
                     named: named.clone(),
-                    commit: Way::pin(&before)?,
+                    commit: before,
                     branch: format!("co-back-{}", moved.short_sha()),
                     made: Made::Merge(moved),
                 })
@@ -549,9 +595,15 @@ impl Next {
     }
 
     fn body(&self, trials: &Trials) -> String {
-        let why = match &self.made {
-            Made::Release(version) => format!("The company's `co` moves to version {version}."),
-            Made::Merge(merge) => format!("The company's `co` goes back to the version before {merge}."),
+        let (why, changes) = match &self.made {
+            Made::Release(version) => (
+                format!("The company's `co` moves to version {version}."),
+                format!("`{LOCKED}` goes with it."),
+            ),
+            Made::Merge(merge) => (
+                format!("The company's `co` goes back to the version before {merge}."),
+                format!("All else that {merge} changed is undone with it."),
+            ),
         };
         let passed: String = trials
             .trial
@@ -559,7 +611,7 @@ impl Next {
             .map(|command| format!("- `{}`: passed.\n", command.join(" ")))
             .collect();
         format!(
-            "{why}\n\n**Changes**\n- `{PIN}` names {}/commit/{} in place of `{}`; `{LOCKED}` goes with it.\n\n\
+            "{why}\n\n**Changes**\n- `{PIN}` names {}/commit/{} in place of `{}`. {changes}\n\n\
              **Verified**\n- The commit is on `main` of its repository, and its checks passed there.\n- The program reads \
              the settings of this request.\n{passed}\n**Not verified**\n- The program on the live store: `co version` \
              looks at it once it serves.\n",
