@@ -307,8 +307,8 @@ fn a_first_link_that_routes_a_task_says_so_and_tells_its_team_lead_once() {
     assert_eq!(case.inbox("team-lead"), [told]);
 }
 
-/// Break: tell the linker or the manager beside the lead, or drop the notice from the link. The staffed task holds one
-/// open PR of the developer already.
+/// Break: tell the linker or the manager beside the lead, drop the notice from the link, or leave its take of the row
+/// untold. The staffed task holds one open PR of the developer already.
 #[test]
 fn a_link_for_a_members_last_row_tells_its_team_lead() {
     let case = Case::new();
@@ -331,12 +331,13 @@ fn a_link_for_a_members_last_row_tells_its_team_lead() {
     case.gh(&head, &"b".repeat(40));
     let ran = case.co("developer", &["pr", "link", &case.task, NEW], &checkout.path());
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let took = format!("{}: dry-developer took row A.", case.task);
     let last = format!(
         "{}: dry-developer owns 1 open row and has 2 open pull requests; no other row waits for them. Free rows that \
          fit: none.",
         case.task
     );
-    assert_eq!(case.inbox("team-lead"), [last]);
+    assert_eq!(case.inbox("team-lead"), [took, last]);
     assert_eq!((case.inbox("developer"), case.inbox("manager")), (vec![], vec![]));
     let none = format!(
         "{}: no other row of yours is left to work on. No row is free for you now.\n",

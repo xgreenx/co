@@ -339,7 +339,7 @@ fn a_plan_body_built_before_a_take_is_refused() -> Outcome {
     Ok(())
 }
 
-/// Break: let another member take the row, let one of several owners take it, or give an unassign the taker's name alone.
+/// Break: let another member take the row, or let one of several owners take it.
 #[test]
 fn a_row_that_names_one_member_is_taken_by_that_member_alone() -> Outcome {
     let desk = Desk::open()?;
@@ -366,8 +366,6 @@ fn a_row_that_names_one_member_is_taken_by_that_member_alone() -> Outcome {
         assert_eq!(task.role_of(&member("dev-9")), Some("developer"));
         assert!(desk.file("plan.md").contains(cell), "{}", desk.file("plan.md"));
     }
-    desk.co("manager").unassign(desk.id(), "dev-9")?;
-    assert_eq!(desk.file("plan.md"), table);
     Ok(())
 }
 

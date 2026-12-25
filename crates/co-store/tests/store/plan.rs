@@ -319,4 +319,11 @@ fn an_owner_cell_says_whose_the_row_is() {
         let whose = OwnerCell::try_from(cell).expect("an owner");
         assert_eq!(whose.to_string(), cell);
     }
+    let plan = |owner: &str| Plan::from(format!("| row | owner |\n|---|---|\n| A | {owner} |\n").as_str()).open_rows();
+    let named = &plan("dev-1; dev-2 the test")[0];
+    let taken = &plan(&named.taken_by("dev-1"))[0];
+    assert_eq!(
+        (taken.taker(), taken.took("dev-1")),
+        (Some("dev-1"), Some("dev-1; dev-2 the test"))
+    );
 }
