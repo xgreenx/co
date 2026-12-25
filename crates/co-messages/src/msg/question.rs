@@ -1076,15 +1076,16 @@ impl Answer<AskRoute> for Questioning {
             return Err(QuestionError::Closed(task.clone()).into());
         }
         scene.one_subtask(&ask.about)?;
-        let mut rows = [&ask.needs, &ask.told]
+        let plan = scene.plan.rows();
+        let unknown = [&ask.needs, &ask.told]
             .into_iter()
             .flatten()
             .filter_map(|whom| match whom {
                 Whom::Row(row) => Some(row),
                 Whom::Member(_) | Whom::Role(_) => None,
-            });
-        let plan = scene.plan.rows();
-        if let Some(row) = rows.find(|name| !plan.iter().any(|row| name.names(row))) {
+            })
+            .find(|name| !plan.iter().any(|row| name.names(row)));
+        if let Some(row) = unknown {
             return Err(QuestionError::NoRow {
                 task: task.clone(),
                 row: row.to_string(),

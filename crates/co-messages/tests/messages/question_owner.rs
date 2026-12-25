@@ -244,6 +244,7 @@ impl Office {
                 takes: Some("one press".to_owned()),
                 ..beside()
             },
+            row: None,
             button: None,
             unlike: unlike.to_vec(),
         };
@@ -1078,6 +1079,7 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
                 holds: Some(vec!["dry-developer".parse().expect("a member")]),
                 ..beside()
             },
+            row: None,
             button: None,
             unlike: office.numbers(),
         };
@@ -1275,6 +1277,7 @@ fn an_answer_to_an_item_that_left_the_list_meanwhile_says_so() {
             holds: Some(vec!["dry-peer".parse().expect("a member")]),
             ..beside()
         },
+        row: None,
         button: None,
         unlike: Vec::new(),
     };

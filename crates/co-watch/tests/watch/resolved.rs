@@ -287,7 +287,7 @@ fn a_row_is_offered_once_whenever_somebody_can_take_it_who_could_not_before() {
 /// wrote them.
 #[test]
 fn free_rows_without_points_are_asked_for_once_and_offered_once_they_have_them() {
-    let desk = Desk::waits(&[]);
+    let desk = Desk::waits(&["| Later | free (developer) | | held (next week) |"]);
     assert_eq!(desk.heard(), []);
     let [first, second] = ["First", "Second"].map(|id| format!("| {id} | free (developer) | | open |"));
     desk.after(&[&format!("{first} |"), &format!("{second} |")]);
