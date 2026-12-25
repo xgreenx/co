@@ -10,7 +10,7 @@ use co_messages::messages::record::Wake;
 use co_session::transcript::Transcript;
 use co_watch::duty::{Duty as _, Tell};
 use co_watch::safeguards::{Row, Staffed};
-use co_watch::toolless::{Given, Toolless, ToollessTold};
+use co_watch::toolless::{Given, Read, Toolless, ToollessTold};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -59,6 +59,7 @@ impl Shop {
             duty: Toolless {
                 staff: Desks(vec![("ada", ada)]),
                 given: Till,
+                read: Read::default(),
             },
             folder,
             told: ToollessTold::default(),
@@ -114,4 +115,24 @@ fn the_leads_hear_once_of_a_member_whose_session_stays_without_a_given_tool() {
         []
     );
     assert_eq!(shop.pass().len(), 2, "lost again");
+}
+
+/// Breaks: read a transcript again that did not grow; keep what one said that grew.
+#[test]
+fn a_transcript_that_did_not_grow_is_not_read_again() {
+    let mut shop = Shop::open();
+    let path = shop.folder.path().join("ada.jsonl");
+    let (with, without) = (
+        r#""addedNames":["mcp__till__open"]"#,
+        r#""addedNames":["mcp__tray__open"]"#,
+    );
+    assert_eq!(shop.after(&listed(with)), []);
+
+    // As long as before, so only a read would show the other tool.
+    fs::write(&path, format!("{}\n", listed(without))).expect("the transcript");
+    assert_eq!(shop.pass(), []);
+    assert_eq!(shop.pass(), [], "it says what it said");
+
+    assert_eq!(shop.after(""), [], "read again, it may be late");
+    assert_eq!(shop.pass().len(), 2, "it lacks the tool");
 }
