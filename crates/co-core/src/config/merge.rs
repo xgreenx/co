@@ -6,8 +6,7 @@ mod ruling;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use thiserror::Error;
 
 use super::Group;
@@ -201,17 +200,8 @@ pub struct PinnedLine {
     pub key: String,
     /// The repository whose commit the line names.
     pub of: Repo,
-    /// The review groups a move of the line needs, in place of all others: one at least, each with a role.
-    #[serde(deserialize_with = "asked")]
-    pub requires: Vec<Group>,
-}
-
-fn asked<'de, D: Deserializer<'de>>(groups: D) -> Result<Vec<Group>, D::Error> {
-    let groups = Vec::<Group>::deserialize(groups)?;
-    match groups.is_empty() || groups.iter().any(Vec::is_empty) {
-        true => Err(D::Error::custom("a pinned line names no review, or one without a role")),
-        false => Ok(groups),
-    }
+    /// The roles of which one must approve a move of the line, in place of every other review.
+    pub requires: Group,
 }
 
 /// How each repository merges (`[gate.merge]`).

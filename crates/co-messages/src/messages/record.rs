@@ -10,12 +10,13 @@ use std::ops::Not;
 use std::str::FromStr;
 
 use co_core::details::{Details, Say};
-use co_core::{At, Lenient, OneLine as _, PullRequestRef, RunRef, StoreJson, TooLong, WordId};
+use co_core::{At, Lenient, OneLine as _, PullRequestRef, RunRef, Sha, StoreJson, TooLong, WordId};
 use co_github::{Act, Before, Seen};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
+use crate::files::Attached;
 use crate::messages::lists::ListLine;
 use crate::messages::questions::{self, Asked, Ended, Passed, PutToOwner};
 use crate::messages::shown::DecisionsShown;
@@ -133,6 +134,9 @@ pub struct Sent {
     pub address: String,
     /// Its words.
     pub text: String,
+    /// The files that go with an answer to the owner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attached>,
     /// The meeting it belongs to: such a message is answered in the meeting, never by a private reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meeting: Option<MeetingId>,
@@ -733,6 +737,9 @@ pub struct Pressed {
     pub button: Option<Act>,
     /// Which of its steps this is, from 0.
     pub step: usize,
+    /// The commit it is done at where that isn't the button's: one that only takes the base in since then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<Sha>,
     /// What stood on GitHub then.
     pub before: Before,
 }

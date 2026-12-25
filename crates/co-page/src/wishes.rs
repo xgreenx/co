@@ -127,6 +127,7 @@ impl Serves for WishList {
         let cells: Vec<String> = cells.collect();
         let places = self.staff.read(|index, _| Places::of(index))?;
         let plans = Plans::of(&self.store, cells.iter().flat_map(|cell| tasks(cell)));
+        let plans = self.staff.read(|index, _| plans.beside(&[], index, self.store.now()))?;
         let keeper = path.split('/').next().unwrap_or_default();
         let wishes = list.lines().filter_map(|line| {
             // A bare `#7` in a line is a pull request of the task that keeps the list or of one the line names.
@@ -175,7 +176,7 @@ impl Reader {
                         .screen
                         .names([task.as_str(), &written.line], &places.repos(task.as_str())) => {}
                 Some(written) => {
-                    let state = self.row_state(written, &plan.open);
+                    let state = self.row_state(written, &plan.rows, plans);
                     rows.extend(row.map(|row| TaskRow { task, row, state }));
                 }
             }

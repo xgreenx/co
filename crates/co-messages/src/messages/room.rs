@@ -54,7 +54,7 @@ pub enum Part {
     Buttons,
     /// Which pull requests conflict with their base, and who mends them.
     Conflicts,
-    /// The owner's answers to the items of the list.
+    /// The owner's answers to the items of the list, and how far they read each talk.
     Answers,
     /// What the owner's page never shows.
     Unnamed,

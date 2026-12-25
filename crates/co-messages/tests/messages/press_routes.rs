@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
-use co_core::{At, Refusal, Way};
+use co_core::{At, Refusal, TaskId, Way};
 use co_docker::{OwnersMachine, Stands, Wish};
 use co_fixtures::tasks::AT;
 use co_github::Seen;
@@ -17,7 +17,7 @@ use co_messages::door::{Encoded, Let, Pass, Signed, Through};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{ByItself, MergeLine, PrHold, Record, Sent as Message, Wake};
 use co_messages::msg::buttons::KeptButtons;
-use co_messages::msg::press::routes::{Became, Challenges, FreesDisk, FromBrowser, Presses, Unanswered};
+use co_messages::msg::press::routes::{Became, Challenges, FreesDisk, FromBrowser, KeepsSeen, Presses, Unanswered};
 use co_messages::msg::press::words_alone::WordsAlone;
 use co_messages::queue::SelfMergeSwitch;
 use co_messages::word::{Asked, FileRoom, FileRooms, Form, Word, Worded};
@@ -63,6 +63,18 @@ impl FreesDisk for Disk {
     }
 }
 
+/// Marks of one task, as far as the first moment alone.
+pub(crate) struct Marked;
+
+impl KeepsSeen for Marked {
+    fn seen(&self, task: &TaskId, place: &str) -> Result<(), Refusal> {
+        match (task.as_str(), place) {
+            ("T-0001", "first") => Ok(()),
+            _ => Err(Refusal::new("no such place")),
+        }
+    }
+}
+
 /// A machine that can be held, and not let go.
 struct Docker;
 
@@ -95,6 +107,7 @@ impl Office {
             pressing: self.page.pressing.clone(),
             buttons: Arc::new(KeptButtons::of(self.page.pressing.clone())),
             words: Arc::clone(&self.post.mail),
+            seen: Arc::new(Marked),
             judges: self.screened.judges(),
             disk: Arc::new(Disk),
             docker: Some(Arc::new(Docker)),
@@ -449,6 +462,7 @@ fn a_copy_takes_the_owner_s_words_and_starts_nothing() {
     let copy = WordsAlone {
         door: Arc::clone(&office.desk.page),
         words: Arc::clone(&office.post.mail),
+        seen: Arc::new(Marked),
         judges: office.screened.judges(),
     };
     let takes = |pass: &Pass, sent| {
@@ -490,6 +504,7 @@ fn a_copy_takes_the_owner_s_words_and_starts_nothing() {
         Sent::PressList(office.page.press(&[1, 2])),
         Sent::GoOn { list, press: one },
         Sent::Skip { list, item: 1 },
+        Sent::TakeBack { item: 1 },
         Sent::End { list },
         free,
         Sent::Docker { wish: Wish::Hold },
@@ -505,6 +520,46 @@ fn a_copy_takes_the_owner_s_words_and_starts_nothing() {
         );
     }
     assert!(office.page.started().is_empty());
+}
+
+/// Breaks: mark what the owner read by the pass that looks, or not over a copy.
+#[test]
+fn what_the_owner_read_is_marked_by_a_browser_that_signed_in() {
+    let office = Office::new();
+    let Let { look, press, .. } = office.desk.inside("Safari");
+    let copy = WordsAlone {
+        door: Arc::clone(&office.desk.page),
+        words: Arc::clone(&office.post.mail),
+        seen: Arc::new(Marked),
+        judges: office.screened.judges(),
+    };
+    let read = |place: &str| Sent::Seen {
+        task: "T-0001".parse().expect("a task"),
+        place: place.to_owned(),
+    };
+    let on_copy = |pass: &Pass, sent| {
+        let pass = pass.clone();
+        let ask = FromBrowser {
+            pass,
+            sent,
+            signed: None,
+        };
+        copy.serve(Through { way: Way::Inside, ask }).expect("an answer")
+    };
+    for (pass, place, marked) in [
+        (&look, "first", None),
+        (&press, "first", Some(true)),
+        (&press, "second", Some(false)),
+    ] {
+        for became in [office.takes(pass, read(place)), on_copy(pass, read(place))] {
+            let told = became.map(|became| match became {
+                Became::Seen { seen } => seen.as_str() == "T-0001",
+                Became::Word(Worded::Refused(why)) => why != "no such place",
+                other => panic!("{other:?}"),
+            });
+            assert_eq!(told, marked, "{place}");
+        }
+    }
 }
 
 /// Break: send only as a word comes in, and one whose message failed waits for the next word or a restart.

@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::error::Error;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixStream;
@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use clap::Parser;
 use co_cli::NO;
+use co_cli::cmd::msg::outbox::Outbox;
 use co_cli::cmd::msg::{
     BodyFile, EmptyPlaces, Inbox, Mail, MarkRead, MergeFolder, Msg, Opener, Prompt, Send, Show, Since, Take, Timeout,
     Unread, Wait,
@@ -35,6 +36,7 @@ use co_messages::envelope::{
     Arrived, ByItself, Delivery, Envelope, InboxAsk, InboxRoute, Kind, MergeAsk, Message, MessageId, Outgoing,
     ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute, WaitAsk, WaitRoute,
 };
+use co_messages::files::{Files, LARGEST};
 use co_messages::msg::taken::Marked;
 use co_messages::queue::{Resolve, ResolveRoute, Resolved};
 use co_roles::knowledge::Checkout;
@@ -129,6 +131,7 @@ struct Member {
     session: CompanySession,
     github: Box<Opener<'static>>,
     places: Box<EmptyPlaces<'static>>,
+    outbox: Box<dyn Fn() -> Result<Outbox, Refusal>>,
     /// The folder its merge lines are sent from.
     from: MergeFolder,
     /// Whether its command's output runs through a filter.
@@ -157,6 +160,7 @@ impl Member {
                 Err(Refusal::new("this member reads no GitHub"))
             }),
             places: Box::new(|_, _| Ok(Some(Vec::new()))),
+            outbox: Box::new(|| Err(Refusal::new("this member sends no files"))),
             from: MergeFolder {
                 folder: Checkout::on_disk("/"),
                 company: Checkout::on_disk("/"),
@@ -206,6 +210,7 @@ impl Member {
             merges: &merges,
             from: &self.from,
             places: &*self.places,
+            outbox: &*self.outbox,
             home: &self.home,
             session: &self.session,
             filtered: self.filtered,
@@ -294,6 +299,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         joint: false,
         by_itself: false,
         after: Vec::new(),
+        file: Vec::new(),
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -337,6 +343,7 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         joint: false,
         by_itself: false,
         after: Vec::new(),
+        file: Vec::new(),
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -409,6 +416,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         joint: false,
         by_itself: false,
         after: Vec::new(),
+        file: Vec::new(),
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(ran.code, ExitCode::SUCCESS);
@@ -471,6 +479,7 @@ impl<'a> Merging<'a> {
             notice: false,
             no_deadline: false,
             re: None,
+            file: Vec::new(),
             ask: false,
             merge: Some(pr),
             sha: Some(head[..self.digits].to_owned()),
@@ -634,6 +643,7 @@ fn a_line_that_waits_for_its_own_merge_is_not_sent() {
         notice: false,
         no_deadline: false,
         re: None,
+        file: Vec::new(),
         ask: false,
         merge: Some(part(7)),
         sha: Some("1".repeat(40)),
@@ -937,6 +947,7 @@ fn a_merge_line_whose_head_github_does_not_hold_is_refused_unsent() {
         joint: false,
         by_itself: false,
         after: Vec::new(),
+        file: Vec::new(),
     };
     let refused = member.run(Msg::Send(send)).err().expect("the send refuses");
     assert!(
@@ -981,6 +992,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         joint: false,
         by_itself: false,
         after: Vec::new(),
+        file: Vec::new(),
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -1009,6 +1021,7 @@ fn a_send_whose_body_file_is_missing_refuses_before_asking() {
         joint: false,
         by_itself: false,
         after: Vec::new(),
+        file: Vec::new(),
     };
     let refused = member.run(Msg::Send(send)).err().expect("a missing body refuses");
     assert!(refused.to_string().starts_with("cannot read --body-file "), "{refused}");
@@ -1534,6 +1547,7 @@ fn a_refusal_of_the_daemon_is_the_command_s() {
         joint: false,
         by_itself: false,
         after: Vec::new(),
+        file: Vec::new(),
     };
     let refused = member.run(Msg::Send(send)).err().expect("the daemon refuses");
     assert_eq!(refused.to_string(), "no member, session name or role 'dev-99'");
@@ -1562,6 +1576,7 @@ fn a_send_with_no_deadline_asks_with_it() {
         joint: false,
         by_itself: false,
         after: Vec::new(),
+        file: Vec::new(),
     };
     member.run(Msg::Send(send)).expect("the send answers");
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
@@ -1592,6 +1607,7 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
             joint: false,
             by_itself: false,
             after: Vec::new(),
+            file: Vec::new(),
         };
         let ran = member.run(Msg::Send(send)).expect("the answer goes out");
         let (asked, _) = member.daemon.asked::<ResolveRoute>(0);
@@ -1666,6 +1682,7 @@ fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
         joint: false,
         by_itself: false,
         after: Vec::new(),
+        file: Vec::new(),
     };
     let member = Member::with(Scripted::new().then(&Resolved::Sent(sent)));
     let ran = member.run(Msg::Send(send)).expect("the answer goes out");
@@ -1704,9 +1721,123 @@ fn an_answer_to_the_owner_names_no_member_and_no_flag() {
         joint: false,
         by_itself: false,
         after: Vec::new(),
+        file: Vec::new(),
     };
     let ran = member.run(Msg::Send(send)).expect("the answer goes out");
     assert_eq!(ran.out, "sent M-0002 to owner\n");
+}
+
+/// Breaks: check the path as it is spelled, and a link in the folder leads out; take a file with a second name; look for
+/// the dot at the last name alone; store before the checks; or store without asking for room.
+#[test]
+fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
+    let root = tempfile::tempdir().expect("a folder");
+    let path = |name: &str| root.path().join(name);
+    fs::create_dir_all(path("own/.oven")).expect("the folders");
+    for name in [
+        "elsewhere.txt",
+        "own/note.txt",
+        "own/.plan",
+        "own/.oven/plan.txt",
+        "own/twice.txt",
+    ] {
+        fs::write(path(name), "text").expect("a file");
+    }
+    fs::write(path("own/oven.png"), b"\x89PNG\r\n\x1a\n").expect("a picture");
+    symlink(path("elsewhere.txt"), path("own/link.txt")).expect("a link");
+    symlink(root.path(), path("own/up")).expect("a link");
+    fs::hard_link(path("own/twice.txt"), path("own/other.txt")).expect("a second name");
+    let long = File::create(path("own/long.bin")).expect("a file");
+    long.set_len(LARGEST + 1).expect("its length");
+
+    let files = Files::beside(root.path());
+    let outbox = || Outbox {
+        folder: path("own"),
+        files: files.clone(),
+    };
+    for (name, why) in [
+        ("elsewhere.txt", "is not in"),
+        ("own/up/elsewhere.txt", "is not in"),
+        ("own/link.txt", "is a link"),
+        ("own/.plan", "begins with a dot"),
+        ("own/.oven/plan.txt", "begins with a dot"),
+        ("own/twice.txt", "has a second name"),
+        ("own/long.bin", "has more than"),
+        ("own/.oven", "is no regular file"),
+        ("own/none.txt", "cannot read"),
+    ] {
+        let refused = outbox().store(&path(name)).expect_err(why).to_string();
+        assert!(refused.contains(why), "{name}: {refused}");
+    }
+    assert!(!path("files").exists(), "a refused file is stored");
+
+    let sent = SentTo {
+        id: id("M-0002"),
+        to: Vec::new(),
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+        question: None,
+        line: None,
+    };
+    let (own, kept) = (path("own"), files.clone());
+    let member = Member {
+        outbox: Box::new(move || {
+            Ok(Outbox {
+                folder: own.clone(),
+                files: kept.clone(),
+            })
+        }),
+        ..Member::with(
+            Scripted::new()
+                .then(&false)
+                .then(&true)
+                .then(&true)
+                .then(&Resolved::Sent(sent)),
+        )
+    };
+    let send = |to: &str, file: Vec<PathBuf>| {
+        member.run(Msg::Send(Send {
+            to: to.to_owned(),
+            body_file: body("files", "It is off."),
+            notice: false,
+            no_deadline: false,
+            re: Some(id("M-0001")),
+            ask: false,
+            merge: None,
+            sha: None,
+            joint: false,
+            by_itself: false,
+            after: Vec::new(),
+            file,
+        }))
+    };
+    let note = path("own/note.txt");
+    for (to, files, why) in [
+        ("dev-1", vec![note.clone()], "owner alone"),
+        ("owner", vec![note.clone(); 11], "at most 10 files"),
+    ] {
+        let refused = send(to, files).err().expect(why).to_string();
+        assert!(refused.contains(why), "{refused}");
+    }
+    let refused = send("owner", vec![note.clone()]).err().expect("no room").to_string();
+    assert!(refused.contains("no room for a file"), "{refused}");
+    assert!(!path("files").exists(), "stored without room");
+    let ran = send("owner", vec![path("own/oven.png"), note]).expect("the answer goes out");
+    assert_eq!(
+        ran.out,
+        "sent M-0002 to owner\nwith a picture (oven.png, 8 bytes): nobody looked in it for a key or a name\n"
+    );
+    let (asked, _) = member.daemon.asked::<ResolveRoute>(3);
+    let Resolve::Re { files: picked, .. } = asked else {
+        panic!("an answer: {asked:?}")
+    };
+    let names: Vec<String> = picked.iter().map(|file| file.name.to_string()).collect();
+    assert_eq!(names, ["oven.png", "note.txt"]);
+    assert!(
+        picked
+            .iter()
+            .all(|file| files.get(&file.sum).is_ok_and(|kept| kept.is_some()))
+    );
 }
 
 #[test]

@@ -50,6 +50,7 @@ use co_page::disk::DiskRoute;
 use co_page::follow::FollowRoute;
 use co_page::history::HistoryRoute;
 use co_page::look::LookRoute;
+use co_page::mail::MailRoute;
 use co_page::members::{Crew, Crews, MembersRoute};
 use co_page::merges::{MergeTitlesRoute, MergesRoute};
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
@@ -113,6 +114,7 @@ fn main() -> Outcome<ExitCode> {
         (DayRoute::NAME, json(&day::sample()?)?),
         (HistoryRoute::NAME, json(&history::sample()?)?),
         (TalkRoute::NAME, json(&talk::sample()?)?),
+        (MailRoute::NAME, json(&talk::mail()?)?),
         (WishesRoute::NAME, json(&wishes::sample()?)?),
         (TrafficRoute::NAME, json(&traffic::sample()?)?),
         (DeploysRoute::NAME, json(&deploys::sample()?)?),
@@ -511,6 +513,7 @@ impl Company {
             since: None,
             since_bytes: 0,
             unled: false,
+            beside: None,
         };
         self.log(task, "2026-05-04T09:30:00+00:00", author, verdict("developer").into())?;
         if approved {
@@ -752,6 +755,7 @@ impl Mail<'_> {
             reply: None,
             moved_from: None,
             asks_back: false,
+            files: Vec::new(),
             follows: None,
             offer: false,
             wake: None,

@@ -37,6 +37,7 @@ use serde::de::IgnoredAny;
 
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
+use crate::cmd::hook::unlisted::AsksToml;
 use crate::cmd::msg::Print;
 use crate::{Checked, Command, Context};
 
@@ -134,6 +135,8 @@ pub enum Setting {
     App,
     /// Who approves and merges, and what a secret looks like.
     Approvals,
+    /// Whose replies to the owner a judge reads.
+    Asks,
     /// Where the weekly budget's use is read.
     Budget,
     /// What the acts behind the page's buttons do.
@@ -192,11 +195,12 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 31] = [
+    pub const ALL: [Setting; 32] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
+        Setting::Asks,
         Setting::Budget,
         Setting::Buttons,
         Setting::Checks,
@@ -233,6 +237,7 @@ impl Setting {
             Setting::Alerts => "alerts.toml",
             Setting::App => "app.toml",
             Setting::Approvals => "approvals.toml",
+            Setting::Asks => "asks.toml",
             Setting::Budget => "budget.toml",
             Setting::Buttons => "buttons.toml",
             Setting::Checks => "checks.toml",
@@ -268,7 +273,8 @@ impl Setting {
     pub fn at_start(self) -> bool {
         !matches!(
             self,
-            Setting::Buttons
+            Setting::Asks
+                | Setting::Buttons
                 | Setting::Disk
                 | Setting::Harness
                 | Setting::Lanes
@@ -331,6 +337,7 @@ impl Setting {
             Setting::Alerts => drop(AlertSource::of(build)?),
             Setting::App => drop(AppConfig::load(build)?),
             Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
+            Setting::Asks => drop(AsksToml::of(build)?),
             Setting::Budget => drop(Budget::of(build)?),
             Setting::Buttons => drop(Buttons::of(build)?),
             Setting::Checks => drop(Check::all(build)?),

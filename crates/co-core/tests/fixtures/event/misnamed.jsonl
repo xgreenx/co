@@ -1,4 +1,5 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr","session":"local_s","url":"https://github.com/o/r","author":""}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-row","session":"local_s","url":"https://github.com/o/r","row":"A1"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"outside","session":"local_s","url":"https://github.com/o/r","author":"someone"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"settled","session":"local_s","url":"https://github.com/o/r","state":"merged"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"held","session":"local_s","url":"https://github.com/o/r","until":"https://github.com/o/r/pull/2"}

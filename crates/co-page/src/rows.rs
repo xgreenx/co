@@ -90,10 +90,11 @@ impl Serves for TaskPlan {
             .ok_or_else(|| Refusal::new(format!("page.rows: the plan of {task} cannot be read")))?;
         let clauses = plan.rows.iter().flat_map(|row| &row.after);
         let plans = Plans::of(&self.store, clauses.flat_map(|clause| tasks(&clause.text)));
-        let taken = self.staff.read(|index, _| {
+        let (taken, plans) = self.staff.read(|index, _| {
             let known = index.task(&task);
             let since = |row| known.and_then(|known| known.take_of(row)).map(|take| take.at);
-            plan.rows.iter().map(since).collect()
+            let taken = plan.rows.iter().map(since).collect();
+            (taken, plans.beside(&plan.rows, index, self.store.now()))
         })?;
         let sources = Sources {
             task: &task,
@@ -155,7 +156,7 @@ impl Reader {
                 text: label.and_then(|label| Passage::of(&label.text, &[], &self.screen, repos).ok()),
                 owners: self.owners(row),
                 taken: *taken,
-                state: self.row_state(row, &sources.plan.open),
+                state: self.row_state(row, &sources.plan.rows, sources.plans),
                 after: first.filter_map(|first| self.line(&first.id, &first.repos)).collect(),
                 elsewhere: self.elsewhere(row, sources),
                 words: row
@@ -183,7 +184,7 @@ impl Reader {
             let first = shown.and_then(|written| {
                 Some(TaskRow {
                     row: self.line(&name.id, &repos)?,
-                    state: self.row_state(written, &plan.open),
+                    state: self.row_state(written, &plan.rows, sources.plans),
                     task: name.task,
                 })
             });

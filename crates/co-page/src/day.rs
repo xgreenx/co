@@ -278,6 +278,7 @@ impl Reader {
                     since: _,
                     since_bytes: _,
                     unled: _,
+                    beside: _,
                 } = verdict;
                 let did = Did::Judged {
                     pr: subject.pull_request().cloned(),
@@ -330,6 +331,7 @@ impl Reader {
             | Body::LearnedOwed(_)
             | Body::Learned(_)
             | Body::PrOutside(_)
+            | Body::PrRow(_)
             | Body::PrHeld(_)
             | Body::PrTagged(_)
             | Body::PrUntagged(_)
@@ -347,6 +349,7 @@ impl Reader {
             | Body::DispatchStarted(_)
             | Body::Deployed(_)
             | Body::ActGranted(_)
+            | Body::Finished(_)
             | Body::LastRows(_) => return None,
         })
     }

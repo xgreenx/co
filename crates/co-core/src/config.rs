@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::slice;
 use std::time::Duration;
 use toml::de::Error as TomlError;
 
@@ -512,7 +513,7 @@ impl Config {
         for pin in &self.approvals.merge.pins {
             refuse(
                 format!("gate.merge.pins of approvals.toml, for {}", pin.path),
-                &pin.requires,
+                slice::from_ref(&pin.requires),
             )?;
         }
         Ok(())
@@ -537,7 +538,7 @@ impl Config {
             named.extend(&gate.owners);
             named.extend(gate.requires.values().flatten().flatten());
         }
-        named.extend(self.approvals.merge.pins.iter().flat_map(|pin| &pin.requires).flatten());
+        named.extend(self.approvals.merge.pins.iter().flat_map(|pin| &pin.requires));
         let unknown: Vec<&&String> = named.iter().filter(|r| !roles.contains(**r)).collect();
         if !unknown.is_empty() {
             return Err(ConfigError::Unknown {

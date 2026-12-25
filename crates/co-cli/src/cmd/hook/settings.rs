@@ -27,7 +27,7 @@ const LINES: [Line; 9] = [
         .only("Bash|Monitor|mcp__terminal__run_in_terminal|Write|Edit|MultiEdit"),
     Line::on(Event::PostToolUse, "hook post", 10),
     Line::on(Event::PostToolUseFailure, "hook failed", 10).only("Bash"),
-    Line::on(Event::Stop, "hook stop", 15),
+    Line::on(Event::Stop, "hook stop", 30),
 ];
 
 /// One hook: what it runs for, and co's arguments.

@@ -1,6 +1,7 @@
 //! The rows of a task's `plan.md` tables: each row's label, owner cell and state.
 
 mod label;
+mod waits;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -12,6 +13,7 @@ use jiff::civil::Date;
 use regex::{Captures, Regex};
 
 pub use label::{Label, unmarked};
+pub use waits::{Need, Needed, Outside, Stands, Wait, Waits, What};
 
 use crate::task::Take;
 
@@ -54,6 +56,8 @@ const BESIDE: [&str; 5] = [
 ];
 /// Those under which each row a cell names comes first.
 const WAITED_FOR: [&str; 3] = ["waits for", "after", "starts after"];
+/// The column that lists what a row waits for, each by its name alone.
+const NEEDS: &str = WAITED_FOR[1];
 /// The columns whose text says nothing of a row's order, beside its first: the files it owns.
 const FILES: [&str; 2] = ["files it owns", "files"];
 /// What a cell says a row comes after, to the end of the clause: `after Mark and Runs`, `waits on Mark`.
@@ -137,6 +141,8 @@ pub struct Row {
     pub beside: String,
     /// What its cells, but for the first and the files, say it comes after.
     pub after: Vec<After>,
+    /// What its `after` column lists; empty in a table without one.
+    pub needs: Vec<Need>,
 }
 
 impl Row {
@@ -186,13 +192,19 @@ impl Row {
     /// goes before or the one row it cannot run beside.
     fn beside_names(&self, other: &Row) -> bool {
         let cell = PARENS.replace_all(&self.beside, "");
-        whole(&NOT_FIRST.replace_all(&cell, ""), other.id(), name_char).is_some()
+        other.named_in(&NOT_FIRST.replace_all(&cell, ""))
     }
 
     /// Whether it says that it comes after `other`, another row of its plan.
     fn comes_after(&self, other: &Row) -> bool {
-        let named = |clause: &After| whole(&clause.names, other.id(), name_char).is_some();
-        self.id() != other.id() && self.after.iter().any(named)
+        self.id() != other.id() && self.after.iter().any(|clause| other.named_in(&clause.names))
+    }
+
+    /// Whether `prose` names it. An id in small letters alone is the first word of a label without a name, such as
+    /// `the`, and says nothing there.
+    fn named_in(&self, prose: &str) -> bool {
+        let plain = self.id().chars().all(char::is_lowercase);
+        !plain && whole(prose, self.id(), name_char).is_some()
     }
 
     /// Whether it waits for `other`, a row of its plan: it says so, or names that row beside it and is not named back,
@@ -208,9 +220,11 @@ impl Row {
         LAST.is_match(named) || LAST.is_match(rest)
     }
 
-    /// Its state where that says the row waits: `parked (…)`, `held`, or `open (…)` with what it waits for.
+    /// Its state where a person holds the row by it: `parked (…)`, `held`, or `open (…)` with what it waits for. Not
+    /// `waiting`, which [`Row::wait`] reads with what the row names.
     pub fn on_hold(&self) -> Option<&str> {
-        self.state.as_deref().filter(|state| !AT_WORK.is_match(state))
+        let state = self.state.as_deref().filter(|state| !AT_WORK.is_match(state));
+        state.filter(|_| !self.is_waiting())
     }
 
     /// The ids of the rows it waits for among `rows`, the open ones of its plan.
@@ -307,6 +321,11 @@ impl Row {
     /// A row that names an owner is open until its state is one of the closed states.
     pub fn open(&self) -> bool {
         ANY_WORD.is_match(&self.owner) && !self.closed()
+    }
+
+    /// Whether it is open with something left to do: one that is done or dropped with a note behind it has nothing.
+    pub fn unfinished(&self) -> bool {
+        self.open() && !self.half_closed()
     }
 
     /// Whether its state is one of the closed states, done or dropped.
@@ -518,6 +537,7 @@ impl Plan {
                         .filter(|(name, _)| !FILES.contains(&name.as_str()))
                         .flat_map(|(name, cell)| clauses(name, cell))
                         .collect(),
+                    needs: get(NEEDS).map(|cell| Need::listed(&cell)).unwrap_or_default(),
                 });
             }
         }
@@ -540,10 +560,9 @@ impl Plan {
         self.rows().into_iter().filter(Row::open).collect()
     }
 
-    /// The open rows with something left to do: one that is done or dropped with a note behind it has nothing.
+    /// The open rows with something left to do ([`Row::unfinished`]).
     pub fn unfinished(&self) -> Vec<Row> {
-        let open = self.open_rows().into_iter();
-        open.filter(|row| !row.half_closed()).collect()
+        self.rows().into_iter().filter(Row::unfinished).collect()
     }
 
     /// Ids of the rows that read otherwise here than in `planned`: changed, added or removed.
@@ -562,13 +581,24 @@ impl Plan {
     /// The text with the owner cell of each table row whose line, as [`Row::line`] holds it, is a key replaced by
     /// its value; every other character stays as written.
     pub fn with_owners(&self, owners: &HashMap<String, String>) -> String {
+        self.with_cells("owner", owners)
+    }
+
+    /// The text with the state cell of `row`, one of its rows, reading `state`; as it is where the row's table has no
+    /// `state` column.
+    pub fn with_state(&self, row: &Row, state: &str) -> String {
+        self.with_cells("state", &HashMap::from([(row.line.clone(), state.to_owned())]))
+    }
+
+    /// The text with the cell under `heading` of each table row whose line is a key of `written` replaced by its value.
+    fn with_cells(&self, heading: &str, written: &HashMap<String, String>) -> String {
         let mut lines: Vec<String> = self.text.split_inclusive('\n').map(str::to_owned).collect();
         for table in &self.tables {
-            let Some(column) = table.header.iter().position(|h| h == "owner") else {
+            let Some(column) = table.header.iter().position(|h| h == heading) else {
                 continue;
             };
             for (i, line) in &table.body {
-                let Some(owner) = owners.get(line.trim()) else {
+                let Some(cell) = written.get(line.trim()) else {
                     continue;
                 };
                 let edges: Vec<usize> = pipes(line).collect();
@@ -576,7 +606,7 @@ impl Plan {
                     continue;
                 };
                 let ending = &lines[*i][line.len()..];
-                lines[*i] = format!("{} {owner} {}{ending}", &line[..start + 1], &line[end..]);
+                lines[*i] = format!("{} {cell} {}{ending}", &line[..start + 1], &line[end..]);
             }
         }
         lines.concat()

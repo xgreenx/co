@@ -26,7 +26,7 @@ repo = "ada/company"
 path = "build/company.toml"
 key = "commit"
 of = "acme/site"
-requires = [["team-lead"]]
+requires = ["team-lead"]
 "#;
 
 /// A pull request, and what GitHub says of the commit it names.

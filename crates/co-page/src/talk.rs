@@ -1,20 +1,22 @@
-//! `page.talk`: everything said about one task: the owner's words, what came back, and the decisions that stand on them.
+//! `page.talk`: everything said about one task: the owner's words, what came back, the decisions that stand on them, the
+//! questions that wait on the owner, and what merged each day.
 
-mod pieces;
+pub(crate) mod pieces;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{
-    At, Build, Clock, DecisionId, MemberName, Presence, Refusal, Repo, StaffRoute, StaffRow, TaskId, WordId,
+    At, Build, Clock, DecisionId, MemberName, Presence, PullRequestRef, Refusal, Repo, StaffRoute, StaffRow, TaskId,
+    WordId,
 };
 use co_ledger::decisions::{Decision, Ledger, Saying};
 use co_ledger::{Day, Projects};
 use co_messages::files::Attached;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::MailroomError;
-use co_messages::messages::record::{Sent, Until};
+use co_messages::messages::record::{Awaited, Sent, Until};
 use co_messages::messages::room::Room;
 use co_messages::word::{Said, Word, Words};
 use co_shown::{Line, Passage, Screens};
@@ -24,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::decisions::Places;
 use crate::place::{Number, Place};
-use crate::reader::Reader;
+use crate::reader::{Links as _, Reader};
 use pieces::{Piece, Pieces, Recorded};
 
 /// `page.talk`: what was said about a task, the newest first.
@@ -115,6 +117,23 @@ pub enum What {
         by: Option<MemberName>,
         /// What it says; none where the page may not show it.
         text: Option<Passage>,
+        /// The files that go with it; none beside a text that is not shown.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<Attached>,
+    },
+    /// A question of the task that waits on the owner. It leaves the talk once it ends.
+    Question {
+        /// Its number on the owner's list.
+        n: u32,
+        /// Who asks; none for a member without a name.
+        by: Option<MemberName>,
+        /// The question; none where the page may not show it.
+        text: Option<Line>,
+    },
+    /// What merged on one day. It stands at the first merge of the day, so a day is unread once.
+    Merged {
+        /// The pull requests, in the order merged.
+        prs: Vec<PullRequestRef>,
     },
 }
 
@@ -219,10 +238,12 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
     fn serve(&self, Ask { task, before }: Ask) -> Result<Talk, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let projects = Projects::of(&self.build)?;
-        let (title, places) = self.staff.read(|index, _| {
+        let (known, places) = self.staff.read(|index, _| {
             let known = task.as_ref().and_then(|task| index.task(task));
-            (known.map(|known| known.title.clone()), Places::of(index, projects))
+            let known = known.map(|known| (known.title.clone(), known.merges()));
+            (known, Places::of(index, projects))
         })?;
+        let (title, merges) = known.unzip();
         let repos = task
             .as_ref()
             .and_then(|task| places.of_task(task.as_str()))
@@ -244,6 +265,10 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
         };
         let mut all = pieces.placed();
         self.add_answers(&mut all)?;
+        if let Some(task) = &task {
+            all.extend(self.questions(task));
+        }
+        all.extend(Piece::by_day(reader.shown_merges(merges.unwrap_or_default(), repos)));
 
         let list = self.at_work.serve(()).map_err(Refusal::of)?;
         let judge = Judge {
@@ -266,7 +291,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
 
 impl<S> TaskTalk<S> {
     /// The words of `all` that belong to `task`, or to no task.
-    fn of_task<'w>(&self, task: Option<&TaskId>, all: &'w [Said]) -> Vec<&'w Said> {
+    pub(crate) fn of_task<'w>(&self, task: Option<&TaskId>, all: &'w [Said]) -> Vec<&'w Said> {
         let mut tasks: BTreeMap<WordId, TaskId> = BTreeMap::new();
         self.room.read(|mailroom| {
             for said in all {
@@ -285,18 +310,33 @@ impl<S> TaskTalk<S> {
     }
 
     /// Puts each answer to a word among `pieces` beside them.
-    fn add_answers<'p>(&self, pieces: &mut BTreeMap<Place, Piece<'p>>) -> Result<(), Refusal> {
+    pub(crate) fn add_answers<'p>(&self, pieces: &mut BTreeMap<Place, Piece<'p>>) -> Result<(), Refusal> {
         let words: Vec<&'p Said> = pieces.values().filter_map(Piece::word).collect();
         for word in words {
             // The lines are found under the mailroom's lock and read off the disk without it.
             let (_, answers) = self.room.read(|mailroom| mailroom.word_lines(word.id));
             for line in answers {
-                let message = line.message().map_err(|error| Self::unread(word, &error))?;
+                let message = Box::new(line.message().map_err(|error| Self::unread(word, &error))?);
                 let place = Place::logged(message.at, Number::Message(message.id));
                 pieces.entry(place).or_insert(Piece::Answer { to: word, message });
             }
         }
         Ok(())
+    }
+
+    /// The questions of `task` to the owner that are open.
+    pub(crate) fn questions<'p>(&self, task: &TaskId) -> Vec<(Place, Piece<'p>)> {
+        self.room.read(|mailroom| {
+            let open = mailroom.questions().open();
+            let asked = open
+                .filter(|open| open.question.about.task == *task)
+                .filter_map(|open| {
+                    let item = mailroom.awaited_item(open.item?)?;
+                    let place = Place::logged(open.since, Number::Item(item.n));
+                    Some((place, Piece::Question(Box::new(item.clone()))))
+                });
+            asked.collect()
+        })
     }
 
     /// The entry of `piece`; none where the page may not show it.
@@ -320,7 +360,8 @@ impl<S> TaskTalk<S> {
             }
             Piece::Saying { saying, recorded } => (saying.said.moment(), judge.saying(saying, recorded)),
             Piece::Decided { first, recorded } => (first.said.moment(), judge.decided(first, recorded)),
-            Piece::Answer { to, message } => (Some(message.at), judge.answer(to, message)),
+            Piece::Answer { message, .. } => (Some(message.at), judge.mail(piece)),
+            Piece::Question(_) | Piece::Merged(_) => (Some(place.at()), judge.mail(piece)),
         };
         Ok(what.map(|what| Entry {
             day: place.day(),
@@ -374,14 +415,14 @@ impl<S> TaskTalk<S> {
 }
 
 /// Judges what the page may show of the entries of one talk.
-struct Judge<'j> {
-    reader: &'j Reader,
+pub(crate) struct Judge<'j> {
+    pub(crate) reader: &'j Reader,
     /// The members and what each does now.
-    staff: &'j [StaffRow],
-    places: &'j Places,
+    pub(crate) staff: &'j [StaffRow],
+    pub(crate) places: &'j Places,
     /// The repositories of the talk's task.
-    repos: &'j [Repo],
-    task: Option<&'j TaskId>,
+    pub(crate) repos: &'j [Repo],
+    pub(crate) task: Option<&'j TaskId>,
 }
 
 impl Judge<'_> {
@@ -415,12 +456,37 @@ impl Judge<'_> {
         })
     }
 
+    /// `piece` where it is one the owner reads as mail; none for their own words, and where the page may not show it.
+    pub(crate) fn mail(&self, piece: &Piece<'_>) -> Option<What> {
+        match piece {
+            Piece::Answer { to, message } => self.answer(to, message),
+            Piece::Question(item) => self.question(item),
+            Piece::Merged(prs) => Some(What::Merged { prs: prs.clone() }),
+            Piece::Word { .. } | Piece::Saying { .. } | Piece::Decided { .. } => None,
+        }
+    }
+
+    fn question(&self, item: &Awaited) -> Option<What> {
+        let mut repos = self.repos.to_vec();
+        self.reader.item(item, &[], &mut repos).ok()?;
+        Some(What::Question {
+            n: item.n,
+            by: self.reader.member(&item.by),
+            text: self.reader.line(&item.what, &repos),
+        })
+    }
+
     fn answer(&self, to: &Said, message: &Sent) -> Option<What> {
         self.word(to)?;
+        let text = self.passage(&message.text, &[], self.repos);
+        let shown =
+            |file: &&Attached| text.is_some() && self.passage(&file.name.to_string(), &[], self.repos).is_some();
+        let files = message.files.iter().filter(shown).cloned().collect();
         Some(What::Answer {
             to: to.id,
             by: self.reader.member(&message.sender),
-            text: self.passage(&message.text, &[], self.repos),
+            text,
+            files,
         })
     }
 

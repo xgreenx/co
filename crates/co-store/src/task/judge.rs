@@ -131,7 +131,7 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
             rev: to,
         };
         match commit.prove(self.github) {
-            Ok(_) => Ok(Some(line.requires.clone())),
+            Ok(_) => Ok(Some(vec![line.requires.clone()])),
             Err(CommitError::Unread { error, .. }) => Err(*error),
             Err(why) => {
                 tracing::info!(%why, "the pinned commit is not proven");

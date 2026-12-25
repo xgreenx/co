@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::PrLinked;
+use co_core::{PrLinked, PrRow};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_store::roster::Roster;
@@ -37,6 +37,36 @@ fn busy(rows: &str, linked: bool) -> Outcome<bool> {
         "{busy:?}"
     );
     Ok(!busy.is_empty())
+}
+
+/// Two requests for row T leave row U to work on. Break: count the requests and not the rows they name, and dev-row
+/// hears of a further row beside U.
+#[test]
+fn a_request_takes_off_the_row_it_names() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-row", "developer", "claude")?;
+    let rows = "| T. the docs | dev-row | t.rs | any | open |\n| U. more | dev-row | u.rs | any | open |\n";
+    fs::write(desk.path("plan.md"), format!("{HEAD}{rows}"))?;
+    let busy = || -> Outcome<bool> { Ok(!desk.co("manager").busy(&Roster::of(desk.store())?)?.is_empty()) };
+    for url in [pull(pr!(21)), pull(pr!(22))] {
+        let link = PrLinked {
+            url: url.clone(),
+            author: String::new(),
+        };
+        desk.write_as("dev-row", link)?;
+        desk.write_as("dev-row", PrRow { url, row: "T".into() })?;
+    }
+    assert!(busy()?, "U is left");
+    let row = "U".to_owned();
+    desk.write_as(
+        "dev-row",
+        PrRow {
+            url: pull(pr!(22)),
+            row,
+        },
+    )?;
+    assert!(!busy()?, "each has its request");
+    Ok(())
 }
 
 /// The owner cell of a row dev-row took.

@@ -111,7 +111,7 @@ impl Followed {
                     .flatten()
                     .is_some_and(|owner| owner.id == task.id);
                 let thread = task.thread(&pr.into());
-                let last = thread.iter().rev().find_map(|entry| entry.verdict());
+                let last = thread.iter().rev().find_map(|entry| entry.counted());
                 if !owner || last.is_none_or(|last| last.decision != Decision::Approve) {
                     continue;
                 }
