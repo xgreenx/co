@@ -1,6 +1,7 @@
 //! `daemon`: the server that answers co's requests on the company store's socket, one handler per route.
 
 pub mod deciding;
+mod givesback;
 pub mod hearing;
 pub mod managers;
 pub mod now;
