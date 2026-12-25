@@ -537,7 +537,8 @@ fn a_reviewer_s_diff_starts_with_what_it_is_for_and_prints_without_it_too() {
     let size = "you read the whole of it as developer; files: 1, lines added: 1, removed: 1\n";
     assert!(handed.contains(size), "{handed}");
     let plan = case.folder.root().join(&case.task).join("plan.md");
-    fs::create_dir(plan).expect("a folder where the plan should be");
+    fs::remove_file(&plan).expect("the plan goes");
+    fs::create_dir(&plan).expect("a folder in its place");
     let bare = read();
     assert!(bare.contains("what this change is for did not read: "), "{bare}");
 }
