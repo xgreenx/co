@@ -50,7 +50,7 @@ struct Standing {
 
 /// Items on the owner's list that may ask what a new one asks, of which its asker said nothing.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub struct StandsAlready(Vec<Standing>);
+pub(crate) struct StandsAlready(Vec<Standing>);
 
 impl Refuses for StandsAlready {}
 
