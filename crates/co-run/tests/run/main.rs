@@ -535,7 +535,9 @@ fn a_run_that_another_machine_does_not_take_waits_for_its_turn_here() {
         ..machine.apart("behind")
     };
     let behind = machine.add_with(behind, &[(AWAY, &takes)]);
+    let lock = File::open(machine.path(&format!("runs/{back}.lock"))).expect("a lock");
     machine.go("asked");
+    lock.lock_shared().expect("those behind it look again");
     machine.started("behind");
     let seen = machine.runs.one(back).expect("the run");
     assert_eq!((seen.entry.what.lane, seen.state), (Lane::Main, State::Waiting));
