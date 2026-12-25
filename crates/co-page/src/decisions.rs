@@ -204,6 +204,7 @@ impl Reader {
             wanted,
             word,
             at: _,
+            by: _,
             said: _,
             reach: _,
         } = decision;
