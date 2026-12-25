@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use co_core::{Branch, Command, CommandRunner, Env, Left, QuestionId, Refusal, Repo, Summary, TaskId};
+use co_core::{Command, CommandRunner, Env, Left, PushRef, QuestionId, Refusal, Repo, Summary, TaskId};
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row};
 
@@ -20,7 +20,7 @@ const GIT_DEADLINE: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leaving {
     summary: Summary,
-    branch: Option<Branch>,
+    branch: Option<PushRef>,
     waits: Vec<String>,
 }
 
@@ -95,11 +95,11 @@ impl Leaving {
                 folder.display()
             )));
         }
-        let name = text(&["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
+        let branch = text(&["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
         let origin = text(&["remote", "get-url", "origin"]).unwrap_or_default();
         self.branch = Repo::of_remote(&origin)
-            .filter(|_| !name.is_empty())
-            .map(|repo| Branch { repo, name });
+            .filter(|_| !branch.is_empty())
+            .map(|repo| PushRef { repo, branch });
         Ok(self)
     }
 }

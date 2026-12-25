@@ -16,7 +16,7 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
-    Acts, Body, Branch, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, QuestionId, Refusal, RoleKey,
+    Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
     Routing, Sha, ShortSha, Subject, Summary, System, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
@@ -617,8 +617,8 @@ impl BeforeCode<'_> {
         writeln!(f, "  Tried and failed: {tried}")?;
         writeln!(f, "  Known from the work: {known}")?;
         writeln!(f, "  What each answer changes: {changes}")?;
-        if let Some(Branch { repo, name }) = &left.branch {
-            writeln!(f, "  Branch: {name} of {repo}")?;
+        if let Some(PushRef { repo, branch }) = &left.branch {
+            writeln!(f, "  Branch: {branch} of {repo}")?;
         }
         for waits in &left.waits {
             let id = waits

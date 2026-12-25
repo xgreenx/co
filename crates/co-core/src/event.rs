@@ -25,7 +25,7 @@ use crate::pr_state::PrState;
 use crate::role::RoleKey;
 use crate::row_id::{DecisionId, NoteId, WordId};
 use crate::sha::Sha;
-use crate::subject::{PullRequestRef, Repo, RunRef, Subject};
+use crate::subject::{PullRequestRef, PushRef, RunRef, Subject};
 
 /// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
 pub fn json_lines(text: &str) -> Vec<&str> {
@@ -238,18 +238,9 @@ pub struct Left {
     pub waits: Vec<String>,
     /// The branch the work stands on, pushed; none for work in no clone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch: Option<Branch>,
+    pub branch: Option<PushRef>,
     /// How far it came.
     pub summary: Summary,
-}
-
-/// A pushed branch of a repository.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Branch {
-    /// Its repository.
-    pub repo: Repo,
-    /// Its name.
-    pub name: String,
 }
 
 /// How far a member came with a row, in its own words, for the one who goes on with it.

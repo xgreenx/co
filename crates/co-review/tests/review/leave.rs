@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use co_core::{Body, Branch, Left, QuestionId, Summary, System};
+use co_core::{Body, Left, PushRef, QuestionId, Summary, System};
 use co_fixtures::store::git;
 use co_review::leave::Leaving;
 use co_store::raised::Stands;
@@ -11,7 +11,7 @@ use co_store::raised::Stands;
 use crate::fixture::{Desk, LATER, Outcome, Refused, question, unanswered};
 
 /// A plan with one row free for a developer.
-const PLAN: &str = "| row | owner | state |\n|---|---|---|\n| A. the gate | free (developer) | open |\n";
+const PLAN: &str = "| row | owner | state |\n|---|---|---|\n| A. the gate | free (developer) | open |\n| B. the door | free (developer) | open |\n";
 
 /// How far a member came, each part said.
 fn summary() -> Summary {
@@ -24,13 +24,14 @@ fn summary() -> Summary {
     }
 }
 
-/// The plan written, dev-9 and dev-10 standing developers, and dev-9 holding row A.
+/// The plan written, dev-9 and dev-10 standing developers, dev-9 holding row A and dev-10 row B.
 fn desk() -> Outcome<Desk> {
     let desk = Desk::open()?;
     fs::write(desk.path("plan.md"), PLAN)?;
     desk.hire("dev-9", "developer", "claude")?;
     desk.hire("dev-10", "developer", "claude")?;
     desk.co("dev-9").take(desk.id(), "A")?;
+    desk.co("dev-10").take(desk.id(), "B")?;
     Ok(desk)
 }
 
@@ -184,9 +185,9 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     let pushed = Leaving::of(summary())?.from_clone(&clone, &System::default())?;
     let desk = desk()?;
     let (task, _) = desk.co("dev-9").leave(desk.id(), "A", pushed)?;
-    let branch = Branch {
+    let branch = PushRef {
         repo: "o/r".parse()?,
-        name: "reader".to_owned(),
+        branch: "reader".to_owned(),
     };
     assert_eq!(
         task.row_lefts.get("A").and_then(|left| left.branch.as_ref()),
