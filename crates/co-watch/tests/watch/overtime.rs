@@ -57,6 +57,27 @@ impl Desk {
         self.logs(clock, "pr-row", &format!(r#""url":"{URL}","row":"{row}""#));
     }
 
+    /// The owner stops all but another row.
+    fn holds(&self, clock: &str) {
+        let held = Change::Held {
+            at: format!("2026-12-17T{clock}:00+00:00").parse().unwrap(),
+            entry: format!("stop {clock}"),
+            words: "stop".to_owned(),
+            except: Except::from([format!("{TASK}/Flour")]),
+        };
+        self.roster(held, "held");
+    }
+
+    fn lifts(&self, clock: &str) {
+        let lifted = Change::Lifted {
+            at: format!("2026-12-17T{clock}:00+00:00").parse().unwrap(),
+            entry: format!("lift {clock}"),
+            words: "go on".to_owned(),
+            stops: None,
+        };
+        self.roster(lifted, "lifted");
+    }
+
     /// What a pass at `clock` asked the cook, where three points have 40 minutes.
     fn asks(&self, clock: &str) -> Vec<String> {
         self.at(&format!("2026-12-17T{clock}:00Z"));
@@ -97,8 +118,8 @@ fn a_member_is_asked_once_at_half_of_the_time_and_once_at_its_end() {
     assert_eq!(
         half,
         [
-            "T-0001/Oven has used 20 min of its 40 min, and no request of it is open. What holds it up, and is there a quicker \
-          way? `co` saw 0 min in reviews and 0 min in queues. Name each other blocker: `co gripe \"<one line>\" --lost 20m \
+            "The time of T-0001/Oven is half over: 20 min used of 40 min, and no request is open. What holds it up, and is \
+             there a quicker way? `co` saw 0 min in reviews and 0 min in queues. Name each other blocker: `co gripe \"<one line>\" --lost 20m \
           --row T-0001/Oven`, so that it is mended for everybody. Leave out no review and no test for the time."
         ]
     );
@@ -134,22 +155,27 @@ fn whoever_takes_a_row_that_was_let_go_has_the_whole_time() {
     desk.takes("10:50", "Oven");
 
     assert_eq!(desk.asks("11:09"), [""; 0]);
-    assert!(desk.asks("11:10")[0].starts_with("T-0001/Oven has used 20 min of its 40 min"));
+    assert!(desk.asks("11:10")[0].starts_with("The time of T-0001/Oven is half over: 20 min used of 40 min"));
     assert!(desk.asks("11:30")[0].starts_with("The time of T-0001/Oven is over: 40 min used of 40 min."));
 }
 
-/// Break: give each row of one take its own time alone.
+/// Breaks: give each row of one take its own time alone; or ask once for each of them.
 #[test]
 fn rows_taken_together_have_their_times_together() {
     let desk = Desk::kitchen(&[OVEN, DOOR]);
     desk.takes("10:00", "Oven");
     desk.takes("10:00", "Door");
     assert_eq!(desk.asks("10:39"), [""; 0]);
-    assert_eq!(desk.asks("10:40").len(), 2);
+    let half = desk.asks("10:40");
+    assert_eq!(half.len(), 1);
+    assert!(
+        half[0].starts_with("The time of T-0001/Oven, T-0001/Door is half over: 40 min used of 1 h 20 min"),
+        "{half:?}"
+    );
 }
 
 /// Breaks, each in turn: ask about a row that waits for another; one whose merged request waits to be seen live; or the time
-/// that the owner's hold took.
+/// that the owner's hold took; or forget over a hold that it was asked.
 #[test]
 fn nobody_is_asked_about_a_row_that_is_not_in_their_hands() {
     let waits = OVEN.replace("–", "Flour");
@@ -166,23 +192,15 @@ fn nobody_is_asked_about_a_row_that_is_not_in_their_hands() {
 
     let desk = Desk::kitchen(&[OVEN]);
     desk.takes("10:00", "Oven");
-    let held = Change::Held {
-        at: "2026-12-17T10:10:00+00:00".parse().unwrap(),
-        entry: "M-0001".to_owned(),
-        words: "stop".to_owned(),
-        except: Except::from([format!("{TASK}/Flour")]),
-    };
-    desk.roster(held, "held");
+    desk.holds("10:10");
     assert_eq!(desk.asks("11:00"), [""; 0], "the owner holds it");
-    let lifted = Change::Lifted {
-        at: "2026-12-17T11:00:00+00:00".parse().unwrap(),
-        entry: "M-0002".to_owned(),
-        words: "go on".to_owned(),
-        stops: None,
-    };
-    desk.roster(lifted, "lifted");
+    desk.lifts("11:00");
     assert_eq!(desk.asks("11:09"), [""; 0], "it had 19 minutes");
     assert_eq!(desk.asks("11:10").len(), 1);
+    desk.holds("11:11");
+    assert_eq!(desk.asks("11:12"), [""; 0]);
+    desk.lifts("11:13");
+    assert_eq!(desk.asks("11:14"), [""; 0], "it was asked before the hold");
 }
 
 /// Break: ask at the first pass about the time that went before it.

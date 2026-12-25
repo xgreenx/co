@@ -52,37 +52,45 @@ enum Gone {
 /// What the duty keeps between passes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OvertimeTold {
-    /// The rows in work whose member was asked, by task, row and take, each with how much of the time was gone. None before the
+    /// The takes in work whose member was asked, by task, moment and rows, each with how much of the time was gone. None before the
     /// first pass, which asks nobody about the time that went before it.
     #[serde(default)]
     asked: Option<BTreeMap<String, Gone>>,
 }
 
-/// A row in work, against its time.
-struct Used<'r> {
-    row: &'r Subtask,
+/// What one take gave, against its time.
+struct Used {
+    /// Its rows that are in work, in the plan's order.
+    rows: Vec<Subtask>,
     given: Minutes,
     clock: Clock,
     gone: Gone,
 }
 
 /// The question to its member.
-impl fmt::Display for Used<'_> {
+impl fmt::Display for Used {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Used {
-            row,
+            rows,
             given,
             clock,
             gone,
         } = self;
+        let Some(row) = rows.first() else {
+            return Ok(());
+        };
+        let names = rows.iter().map(Subtask::to_string).collect::<Vec<_>>().join(", ");
         let used = Minutes::from(clock.used());
         match gone {
             Gone::Half => write!(
                 f,
-                "{row} has used {used} of its {given}, and no request of it is open. What holds it up, and is there a \
+                "The time of {names} is half over: {used} used of {given}, and no request is open. What holds it up, and is there a \
                  quicker way?"
             )?,
-            Gone::All => write!(f, "The time of {row} is over: {used} used of {given}. What held it up?")?,
+            Gone::All => write!(
+                f,
+                "The time of {names} is over: {used} used of {given}. What held it up?"
+            )?,
         }
         write!(
             f,
@@ -102,7 +110,7 @@ struct Look {
 }
 
 impl Look {
-    /// Whether `row` of `task` is in its member's hands: no hold of the owner's, no wait, no question of its member that
+    /// Whether the unfinished `row` of `task` is in its member's hands: no hold of the owner's, no wait, no question of its member that
     /// nobody has answered, and no merged request that waits to be seen live.
     fn in_hands(&self, task: &Task, row: &Row) -> bool {
         let taker = match row.cell() {
@@ -118,7 +126,7 @@ impl Look {
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if asker == session);
         let asks = self.questions.asked(&task.id).any(|raised| asks(&raised.stands));
         let merged = task.merged_rows(None).contains_key(row.id()) && !Look::open_request(task, row);
-        row.unfinished() && task.paused.is_none() && !(held || waits || asks || merged)
+        task.paused.is_none() && !(held || waits || asks || merged)
     }
 
     /// Whether a request of `row` is open.
@@ -159,37 +167,41 @@ impl Duty for Overtime {
                 continue;
             };
             let rows = look.waits.rows(&task.id);
-            for row in rows {
-                let Some(take) = task.take_of(row) else {
+            // Rows taken together have one time, and one question.
+            let mut takes: BTreeMap<Vec<&str>, Vec<&Row>> = BTreeMap::new();
+            for row in rows.iter().filter(|row| row.unfinished()) {
+                takes.entry(task.taken_with(row.id())).or_default().push(row);
+            }
+            for (together, mut own) in takes {
+                let taken = own.iter().filter_map(|row| task.take_of(row));
+                let Some(take) = taken.min_by_key(|take| take.at) else {
                     continue;
                 };
-                let name = Subtask {
-                    task: id.clone(),
-                    row: row.id().to_owned(),
-                };
-                // Whoever takes it next has a time of their own.
-                let key = format!("{name} {}", take.at);
+                // Whoever takes them next has a time of their own.
+                let key = format!("{id} {} {}", take.at, together.join(","));
                 let last = told.asked.as_ref().and_then(|asked| asked.get(&key)).copied();
+                // A mark outlasts a wait of its rows.
                 asked.extend(last.map(|gone| (key.clone(), gone)));
-                if !look.in_hands(task, row) {
-                    continue;
-                }
-                let together = task.taken_with(row.id());
+                own.retain(|row| look.in_hands(task, row));
                 let given = times
                     .given(rows.iter().filter(|one| together.contains(&one.id())))
                     .minutes;
-                let mut beside = Beside {
-                    turns: Vec::new(),
-                    held: look.roster.held_times(&task.id, row.id()),
-                };
-                let own = take.at.into()..now;
                 let whole = SignedDuration::from_mins(i64::from(given.0));
-                let used = task.clock(row.id(), &own, &beside).used();
+                let since = take.at.into()..now;
+                let clock = |row: &Row, turns| {
+                    let held = look.roster.held_times(&task.id, row.id());
+                    task.clock(row.id(), &since, &Beside { turns, held })
+                };
+                // The one that waited least tells how long its member could work.
+                let clocks = own.iter().map(|row| (*row, clock(row, Vec::new()).used()));
+                let Some((longest, used)) = clocks.max_by_key(|(_, used)| *used) else {
+                    continue;
+                };
                 let gone = if given == Minutes::default() {
                     continue;
                 } else if used >= whole {
                     Gone::All
-                } else if used + used >= whole && !Look::open_request(task, row) {
+                } else if used + used >= whole && !own.iter().any(|row| Look::open_request(task, row)) {
                     Gone::Half
                 } else {
                     continue;
@@ -201,12 +213,15 @@ impl Duty for Overtime {
                 if told.asked.is_none() {
                     continue;
                 }
-                // It reads the files of the runs, so only for a row to ask about.
-                beside.turns = self.runs.turns(task, row.id())?;
+                let name = |row: &&Row| Subtask {
+                    task: id.clone(),
+                    row: row.id().to_owned(),
+                };
+                // It reads the files of the runs, so only for a take to ask about.
                 let used = Used {
-                    row: &name,
+                    rows: own.iter().map(name).collect(),
                     given,
-                    clock: task.clock(row.id(), &own, &beside),
+                    clock: clock(longest, self.runs.turns(task, longest.id())?),
                     gone,
                 };
                 tells.push(Tell::notice(take.name.clone(), used.to_string(), Wake::Ride));
