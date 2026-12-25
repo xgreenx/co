@@ -129,6 +129,40 @@ impl Mirrors {
         let mends = mirror.only_takes_the_base(covered, &head, &mirror.base(base)?)?;
         Ok(mends.then_some(head))
     }
+
+    /// Why merging `head`, the newest commit of `pr`, into `base` is more than taking back the merge of `undone`, as
+    /// `github` and the copy show the two. None where it leaves the very files that git's own revert of that merge does.
+    pub fn takes_back(
+        &self,
+        github: &Gh,
+        (pr, head): (&PullRequestRef, &Sha),
+        base: &str,
+        undone: &PullRequestRef,
+    ) -> Result<Option<String>> {
+        let pull = github.pulled(undone)?;
+        let here = pull.merged && undone.repo == pr.repo && pull.base.name == base;
+        let Some(landed) = pull.merge_commit_sha.filter(|_| here) else {
+            return Ok(Some(format!("{undone} is not merged into {base} of {}", pr.repo)));
+        };
+        let mirror = self.of(&pr.repo);
+        mirror.fetch(&BTreeSet::from([base.to_owned()]), &BTreeSet::from([pr.number]))?;
+        let (newest, tip) = (mirror.head(pr.number)?, mirror.base(base)?);
+        if newest != *head {
+            return Ok(Some(format!("its newest commit is {newest} now")));
+        }
+        if mirror.fork(&tip, &landed)?.as_ref() != Some(&landed) {
+            return Ok(Some(format!("{landed}, which merged {undone}, is not on {base}")));
+        }
+        let Merging::Clean(without) = Merging::without(&mirror.path, tip.as_str(), landed.as_str())? else {
+            return Ok(Some(format!(
+                "later commits changed the lines of {undone}, so git alone can't take it back"
+            )));
+        };
+        Ok(match mirror.merge(&tip, head)? {
+            Merging::Clean(gives) if gives == without => None,
+            _ => Some(format!("it does not leave what git's own revert of {undone} does")),
+        })
+    }
 }
 
 /// The copy of one repository.

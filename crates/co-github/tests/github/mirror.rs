@@ -5,6 +5,7 @@ use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
+use co_core::PullRequestRef;
 use co_fixtures::Suite;
 use co_fixtures::github::{Answer, Repo as _, ScriptedGh};
 use co_github::{FetchLogin, Merging, Mirrors, Source};
@@ -125,6 +126,93 @@ fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
         let request = "https://github.com/acme/site/pull/12".parse().expect("a pull request");
         let found = mirrors.mended(&script.gh(), &request, &sha(&pressed), "main");
         assert_eq!(found.expect("git answers"), covered.then(|| sha(head)), "{why}");
+    }
+}
+
+/// Breaks, each in turn: compare the files that differ and not what is in them; try the revert on the merge's own commit,
+/// not on the base as it stands; or take a request for merged that isn't.
+#[test]
+fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
+    let suite = Suite::open().expect("a folder");
+    let at = suite.root().join("work");
+    at.init("main");
+    let commit = |files: &[(&str, &str)]| {
+        for (file, text) in files {
+            fs::write(at.join(file), text).expect("a file");
+        }
+        at.run(&["add", "-A"]);
+        at.run(&["commit", "-q", "-m", "a step"]);
+        at.run(&["rev-parse", "HEAD"])
+    };
+    let on = |start: &str| at.run(&["checkout", "-q", "--detach", start]);
+    let start = commit(&[("a.txt", "a\n"), ("b.txt", "b\n"), ("d.txt", "d\n")]);
+    let squashed = commit(&[("a.txt", "bad\n"), ("b.txt", "bad\n")]);
+    commit(&[("c.txt", "c\n")]);
+    on(&start);
+    let side = commit(&[("d.txt", "bad\n")]);
+    at.run(&["checkout", "-q", "main"]);
+    at.run(&["merge", "-q", "--no-ff", "-m", "a merge", &side]);
+    let joined = at.run(&["rev-parse", "HEAD"]);
+    let tip = commit(&[("c.txt", "more\n")]);
+
+    let whole = commit(&[("a.txt", "a\n"), ("b.txt", "b\n")]);
+    let more = commit(&[("c.txt", "hidden\n")]);
+    on(&tip);
+    let part = commit(&[("a.txt", "a\n")]);
+    on(&tip);
+    let otherwise = commit(&[("a.txt", "a\n"), ("b.txt", "else\n")]);
+    on(&squashed);
+    let from_below = commit(&[("a.txt", "a\n"), ("b.txt", "b\n")]);
+    on(&tip);
+    let of_the_joined = commit(&[("d.txt", "d\n")]);
+    at.run(&["branch", "-f", "main", &tip]);
+
+    let origin = suite.root().join("acme/site.git");
+    fs::create_dir_all(&origin).expect("a folder");
+    at.run(&["clone", "-q", "--bare", ".", &origin.display().to_string()]);
+    let mirrors = Mirrors {
+        folder: suite.root().join("mirrors"),
+        source: Source {
+            address: format!("file://{}/", suite.root().display()),
+            protocol: "file",
+            login: FetchLogin::Nobody,
+        },
+    };
+    let request: PullRequestRef = "https://github.com/acme/site/pull/12".parse().expect("a pull request");
+    let undone = "https://github.com/acme/site/pull/11";
+    let elsewhere = "https://github.com/acme/other/pull/11";
+    let cases = [
+        ("the whole of it", &whole, undone, &squashed, true, true),
+        ("from an older base", &from_below, undone, &squashed, true, true),
+        ("of a merge commit", &of_the_joined, undone, &joined, true, true),
+        ("a line more", &more, undone, &squashed, true, false),
+        ("a part of it", &part, undone, &squashed, true, false),
+        (
+            "other lines in the same files",
+            &otherwise,
+            undone,
+            &squashed,
+            true,
+            false,
+        ),
+        ("another merge", &whole, undone, &joined, true, false),
+        ("an open one", &whole, undone, &squashed, false, false),
+        ("a commit beside the base", &whole, undone, &more, true, false),
+        ("another repository's", &whole, elsewhere, &squashed, true, false),
+    ];
+    for (why, head, undone, landed, merged, takes_back) in cases {
+        let to = format!("+{head}:refs/pull/12/head");
+        at.run(&["push", "-q", &origin.display().to_string(), &to]);
+        let state = if merged { "closed" } else { "open" };
+        let script = ScriptedGh::new(&[Answer::ok(format!(
+            r#"{{"state":"{state}","merged":{merged},"merged_by":null,"merge_commit_sha":"{landed}",
+                "head":{{"sha":"{side}","repo":{SITE}}},"base":{{"ref":"main"}},"mergeable_state":"unknown","draft":false,
+                "node_id":"PR_11"}}"#
+        ))]);
+        let undone = undone.parse().expect("a pull request");
+        let found = mirrors.takes_back(&script.gh(), (&request, &sha(head)), "main", &undone);
+        let found = found.expect("git answers");
+        assert_eq!(found.is_none(), takes_back, "{why}: {found:?}");
     }
 }
 

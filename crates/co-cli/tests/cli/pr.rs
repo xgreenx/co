@@ -540,6 +540,7 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
         unnamed: None,
         read: None,
         decision: None,
+        reverts: None,
     };
     let lines = [
         line("M-0001", URL, &head, false),
@@ -568,7 +569,13 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
     };
     assert_eq!(args.requests(&lines).0, slice::from_ref(&said));
     let args = Merging::of(&[URL, "--at", &head, "--decision", "P-0003"]).expect("a PR without a line");
-    assert_eq!(args.requests(&[]).0, [said]);
+    assert_eq!(args.requests(&[]).0, slice::from_ref(&said));
+
+    let undone = ["--at", &head, "--reverts", FIRST];
+    let args = Merging::of(&[&[URL][..], &undone, &["--decision", "P-0003"]].concat()).expect("a revert");
+    let reverts = FIRST.parse().ok();
+    assert_eq!(args.requests(&[]).0, [MergeRequest { reverts, ..said }]);
+    assert!(Merging::of(&[&[URL][..], &undone].concat()).is_err(), "nobody's word");
 }
 
 /// Break: compare what two lines of one merge leave out, and the pull request merges twice.

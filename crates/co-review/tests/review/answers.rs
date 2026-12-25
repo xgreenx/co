@@ -589,6 +589,7 @@ fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
         unnamed: None,
         read: Some(LATER.parse()?),
         decision: None,
+        reverts: None,
     };
     let stops = |case: &Case| -> Outcome<Vec<String>> {
         let mut co = case.desk.co("manager");
@@ -623,6 +624,7 @@ fn sets_that_do_not_read_are_told_of_and_the_calls_still_hold() -> Outcome {
         unnamed: None,
         read: Some(LATER.parse()?),
         decision: None,
+        reverts: None,
     };
     let mut co = case.desk.co("manager");
     let state = co.state(&case.github, &request.pr)?;

@@ -46,6 +46,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             unnamed: None,
             read: None,
             decision: None,
+            reverts: None,
         };
         Ok(Act::Merge {
             how: self.method(&request, &standing.merge)?,
@@ -149,6 +150,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             unnamed: Some(Vec::new()),
             read: None,
             decision: None,
+            reverts: None,
         };
         let stops = self.stops(github, &request, &state)?;
         let files = state.files(github)?;
