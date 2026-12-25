@@ -2491,7 +2491,8 @@ fn the_update_after_one_that_ended_early_asks_for_the_page() {
     assert_eq!(paged.update(&loaded, &[&good]).stopped(), None);
     paged.name(&bad);
     checkout.ends.store(true, Ordering::SeqCst);
-    thread::scope(|scope| scope.spawn(|| paged.update(&loaded, &[&bad])).join()).expect_err("it ended");
+    let ended = thread::scope(|scope| scope.spawn(|| paged.update(&loaded, &[&bad])).join().is_err());
+    assert!(ended);
     checkout.ends.store(false, Ordering::SeqCst);
     assert_eq!(paged.serves(&one), Some((format!("web-{bad}"), "bad".to_owned())));
 
