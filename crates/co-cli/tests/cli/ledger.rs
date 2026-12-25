@@ -278,6 +278,7 @@ fn decision(words: &str) -> DecisionAdd {
         keeps: None,
         feature: Some(Touches(Vec::new())),
         features: None,
+        split_file: None,
     }
 }
 
@@ -459,6 +460,7 @@ fn a_decision_on_a_feature_no_row_builds_says_so() -> Outcome {
         id: built.decision.id,
         feature: Some(format!("{}/Files", desk.task).parse()?),
         features: None,
+        split_file: None,
     };
     let worked = desk.by("manager", |pen| work.run(pen, || MAIN.parse()))?;
     let line = line.replace(&id.to_string(), &built.decision.id.to_string());
@@ -482,6 +484,7 @@ fn a_tasks_lead_says_later_what_a_decision_builds() -> Outcome {
             id,
             feature: None,
             features: desk.asks_for(task, row)?.features,
+            split_file: None,
         };
         Ok(desk.by(key, |pen| work.run(pen, || MAIN.parse())))
     };

@@ -16,6 +16,7 @@ use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::{QueueCheck, Stop};
 use co_review::company::{Merges, NewTask, Pin};
 use co_review::decided::Holdings as _;
+use co_review::split::{Splits as _, UNREAD};
 use co_store::Plan;
 use co_store::board::{BoardRoute, Form};
 use co_store::origin::Origin;
@@ -229,7 +230,24 @@ impl ShowArgs {
         let page = Page::of(store, &task, github, questions.as_ref().ok()).map_err(|e| refused(&e))?;
         let projects = Projects::of(company.build()).map_err(|e| refused(&e))?;
         let decided = store.whole_task(&task, &projects).map_err(|e| refused(&e))?;
-        Ok(format!("{page}{}", decided.page()))
+        let split = match task.last_split() {
+            Some(last) => {
+                let plan = store.text(id, TaskFile::Plan).map_err(|e| refused(&e))?;
+                let split = company.looking()?.split_of(&self.id, &plan);
+                let split = split.inspect_err(|error| tracing::warn!(%error, "co task show: the counts of its split"));
+                let split = split.map_or(UNREAD.to_owned(), |split| split.to_string());
+                let answer = match &last.answer {
+                    Some(why) => format!(
+                        "- First: {}\n- Side by side: {}\n- Tests: {}\n",
+                        why.first, why.beside, why.tests
+                    ),
+                    None => "- Nobody said yet why no other split is faster.\n".to_owned(),
+                };
+                format!("The split of its rows, as the plan stands:\n{split}What its planner said of it:\n{answer}")
+            }
+            None => String::new(),
+        };
+        Ok(format!("{page}{split}{}", decided.page()))
     }
 }
 
