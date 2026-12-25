@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
+use co_core::company::claude_env;
 use co_core::{Acts, Build, Config, Refusal, SettingsReader};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
@@ -35,6 +36,7 @@ use co_watch::runwatch::Watched;
 use co_watch::weekly::WeeklyRuns;
 use co_web::{WebPage, sample};
 use serde::de::IgnoredAny;
+use thiserror::Error;
 
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
@@ -134,9 +136,21 @@ impl Command for SettingsArgs {
                 ctx.out.print(format_args!("{setting}\n"))?;
             }
         }
+        let refused = |e: &dyn Error| Refusal::new(format!("co settings: build/company.toml: {e}"));
+        let approvals = Config::load(&build).map_err(|e| refused(&e))?.approvals;
+        for (name, value) in claude_env() {
+            if approvals.note_secret(value).is_some() {
+                return Err(refused(&SecretValue(name)));
+            }
+        }
         Ok(ExitCode::SUCCESS)
     }
 }
+
+/// A variable of `[claude] env` whose value has the shape of a credential, by its name alone.
+#[derive(Debug, Error)]
+#[error("the value of {0} in `env` under `[claude]` looks like a credential")]
+struct SecretValue(&'static str);
 
 /// A file of `build/` a new version of which must read before anybody meets it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

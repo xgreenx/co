@@ -14,8 +14,11 @@ use thiserror::Error;
 use toml::de::Error as TomlError;
 use toml::value::Datetime;
 
+pub use self::session::NoVariable;
 use crate::IfThere as _;
 use crate::text::Hex as _;
+
+mod session;
 
 /// The settings this program was built with.
 const BUILT_IN: &str = include_str!(env!("CO_SETTINGS"));
@@ -99,6 +102,15 @@ pub enum SettingsError {
         file: PathBuf,
         /// Why.
         source: Box<TomlError>,
+    },
+    /// A variable of `[claude] env` is none that a company sets. The error of the file's reader would show its line, and
+    /// so the value.
+    #[error("{} does not read: {source}", .file.display())]
+    Variable {
+        /// The file.
+        file: PathBuf,
+        /// Why.
+        source: NoVariable,
     },
     /// The file beside it holds the sample's settings, whose owner is no word of a company's store.
     #[error("{} holds the sample's settings and no company's", .0.display())]
@@ -226,6 +238,12 @@ impl Settings {
             file: file.to_owned(),
             source: Box::new(source),
         })?;
+        for (name, value) in &document.claude.env {
+            session::admits(name, value).map_err(|source| SettingsError::Variable {
+                file: file.to_owned(),
+                source,
+            })?;
+        }
         Ok(document.into())
     }
 }

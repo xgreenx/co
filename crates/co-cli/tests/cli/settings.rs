@@ -126,6 +126,66 @@ fn one_program_serves_the_company_of_the_file_beside_it() -> Outcome {
     Ok(())
 }
 
+/// A company sets a proxy's variables alone for the claude that `co` starts, each in its own form. The refusal names the
+/// variable and never its value. Breaks: take any name; take any value; let the file's reader refuse, which shows the line.
+#[test]
+fn a_claude_starts_with_a_proxy_s_variables_alone() -> Outcome {
+    let ran = |name: &str, value: &str| {
+        let env = format!("program = \"claude\"\nenv = {{ {name} = \"{value}\" }}");
+        Installed::with(&settings("office").replace("program = \"claude\"", &env))
+    };
+    for (name, value) in [
+        ("HTTPS_PROXY", "http://127.0.0.1:8080"),
+        ("HTTP_PROXY", "https://proxy.office.example/"),
+        ("HTTPS_PROXY", "http://[::1]:8080"),
+        ("NO_PROXY", "127.0.0.1,localhost,*.office.example"),
+        ("NODE_EXTRA_CA_CERTS", "~/.proxy/tls/ca.pem"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "placeholder"),
+    ] {
+        let done = ran(name, value)?.hooks()?;
+        assert!(
+            done.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+    }
+    for name in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_BASE_URL",
+        "BASH_ENV",
+        "CLAUDE_CONFIG_DIR",
+        "DYLD_INSERT_LIBRARIES",
+        "HOME",
+        "NODE_OPTIONS",
+        "PATH",
+        "https_proxy",
+    ] {
+        let said = ran(name, "a-value-to-hide")?.refusal()?;
+        assert!(
+            said.contains(&format!("a proxy's variables alone, and {name} is none")),
+            "{said}"
+        );
+        assert!(!said.contains("a-value-to-hide"), "{said}");
+    }
+    for (name, value) in [
+        ("HTTPS_PROXY", "http://lin:{}@proxy.example:8080"),
+        ("HTTP_PROXY", "http://{}@proxy.example"),
+        ("HTTPS_PROXY", "http://proxy.example/?token={}"),
+        ("HTTPS_PROXY", "socks5://{}.example"),
+        ("NO_PROXY", "localhost,lin:{}@proxy.example"),
+        ("NODE_EXTRA_CA_CERTS", "{}/ca.pem"),
+        ("NODE_EXTRA_CA_CERTS", "/tls/ca.pem\\n--require={}"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "{}-token"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "placeholder-{}"),
+        ("HTTPS_PROXY", ""),
+    ] {
+        let said = ran(name, &value.replace("{}", "hidden"))?.refusal()?;
+        assert!(said.contains(&format!("the value of {name} in `env` is not")), "{said}");
+        assert!(!said.contains("hidden"), "{said}");
+    }
+    Ok(())
+}
+
 /// The App's settings beside the program alone make a company with an App, so that a checkout that lost them moves no
 /// call to the owner's account. Break: ask the checkout's folder alone.
 #[test]
