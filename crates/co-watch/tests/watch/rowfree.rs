@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use co_core::{
-    At, Body, Build, Config, Event, Left, Paused, PrLinked, PrRow, Presence, PushRef, Refusal, StaffRow, System, Taken,
-    TaskId, WATCHER,
+    At, Body, Build, Config, Event, Left, Paused, PrLinked, PrRow, PrSettled, PrState, Presence, PushRef, Refusal,
+    StaffRow, System, Taken, TaskId, WATCHER,
 };
 use co_fixtures::store::{Clones, git};
 use co_fixtures::tasks::{AT, pull, session, step};
@@ -449,9 +449,24 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         author: String::new(),
     });
     requested.log(PrRow {
-        url: request,
+        url: request.clone(),
         row: "Menu".to_owned(),
         beside: Vec::new(),
+    });
+
+    let merged = Case::new();
+    merged.log(PrLinked {
+        url: request.clone(),
+        author: String::new(),
+    });
+    merged.log(PrRow {
+        url: request.clone(),
+        row: "Menu".to_owned(),
+        beside: Vec::new(),
+    });
+    merged.log(PrSettled {
+        url: request,
+        state: PrState::Merged,
     });
 
     let waits = Case::with(
@@ -471,6 +486,7 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         ("a commit", committed),
         ("a changed file", wrote),
         ("a request", requested),
+        ("a merged request", merged),
         ("a wait", waits),
         ("a day", due),
         ("a hold", held),

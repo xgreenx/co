@@ -45,6 +45,9 @@ static FENCE: LazyLock<Regex> = pattern!(r"^\s{0,3}(`{3,}|~{3,})");
 static LINK: LazyLock<Regex> = pattern!(r"\[[^\]]*\]\([^)]*\)|<?https?://[^\s>]+>?");
 /// A path or glob in a files cell, `build/co/task.py` or `docs/*.md`, or a file name with its extension.
 static PATHS: LazyLock<Regex> = pattern!(r"[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*");
+/// What a files cell names in turn: a repository before its colon, `owner/name: ` or `name: `, else a path of [`PATHS`].
+static IN_TURN: LazyLock<Regex> =
+    pattern!(r"(?<repo>[\w.-]+(?:/[\w.-]+)?):(?:\s|$)|[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*");
 /// Parenthesised text in an owner cell, a note beside its owners.
 static PARENS: LazyLock<Regex> = pattern!(r"\([^()]*\)");
 /// A day a row is due on, `due 2026-12-24` in any case, bold and italic marks between the two passed over, or a day
@@ -180,6 +183,11 @@ impl Row {
         LAST.is_match(named) || LAST.is_match(rest)
     }
 
+    /// What of it says who does which part of the work, and when.
+    fn split(&self) -> (&str, &str, Option<Points>, &[Need]) {
+        (&self.owner, &self.files, self.points, &self.needs)
+    }
+
     /// Its state where that holds the row: `held (…)`, or any other word than those for work that goes on. Not
     /// `waiting`, which [`Row::wait`] reads with what the row names.
     pub fn on_hold(&self) -> Option<&str> {
@@ -241,6 +249,36 @@ impl Row {
     pub fn paths(&self) -> Vec<String> {
         let files = LINK.replace_all(&self.files, "");
         PATHS.find_iter(&files).map(|m| m.as_str().to_owned()).collect()
+    }
+
+    /// Those paths, each with the name of the repository that stands before it in the cell; the only one of `repos`, those
+    /// of its task, where none does, and nothing where that leaves it open.
+    pub fn paths_in(&self, repos: &[String]) -> Vec<(Option<String>, String)> {
+        let name = |repo: &str| repo.rsplit('/').next().unwrap_or(repo).to_lowercase();
+        let known = |said: &str| {
+            let mut repos = repos.iter();
+            repos.any(|repo| repo.eq_ignore_ascii_case(said) || name(repo) == said.to_lowercase())
+        };
+        let mut within = match repos {
+            [only] => Some(name(only)),
+            _ => None,
+        };
+        let files = LINK.replace_all(&self.files, "");
+        let mut paths = Vec::new();
+        for found in IN_TURN.captures_iter(&files) {
+            let label = found.name("repo").map(|repo| repo.as_str());
+            let said = label.unwrap_or_else(|| found.get_match().as_str());
+            // The file of a folder may stand before a colon too: `docs/flow.md: `.
+            let other = label
+                .and_then(|label| label.split_once('/'))
+                .is_some_and(|(_, name)| !name.contains('.'));
+            if known(said) || other {
+                within = Some(name(said));
+            } else if PATHS.is_match(said) {
+                paths.push((within.clone(), said.to_owned()));
+            }
+        }
+        paths
     }
 
     /// Whether the row names the branch whole, as its owner cell or a stacked-on note does.
@@ -766,6 +804,17 @@ impl Plan {
                 })
             })
             .collect()
+    }
+
+    /// The open rows here that `before` did not hold open, or held with another owner, other files or points, or
+    /// something else to wait for. A row is matched as [`Plan::new_to`] matches one.
+    pub fn split_since(&self, before: &Plan) -> Vec<Row> {
+        let old = before.open_rows();
+        let key = Key::of(before, self);
+        let held: BTreeMap<&str, &Row> = old.iter().map(|row| (key.row(row), row)).collect();
+        let mut rows = self.open_rows();
+        rows.retain(|row| held.get(key.row(row)).is_none_or(|old| row.split() != old.split()));
+        rows
     }
 
     /// The open rows here that `before` did not hold open and that wait for other open rows here, each with those
