@@ -163,6 +163,11 @@ impl<'r> Crew<'r> {
             hold: roster.hold.as_ref(),
         }
     }
+
+    /// Those, as if no hold of the owner's stood.
+    pub(crate) fn past_hold(self) -> Crew<'r> {
+        Crew { hold: None, ..self }
+    }
 }
 
 /// The open tasks as one read has them, in the order of the company's list.
