@@ -9,6 +9,7 @@ use std::io::{self, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
+use std::process::Command as Spawn;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
