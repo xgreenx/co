@@ -28,6 +28,9 @@ const LARGEST: u64 = 500_000_000;
 /// The workflow file that builds the program of each release.
 const WORKFLOW: &str = ".github/workflows/release.yml";
 
+/// The pin's table that names a release.
+const TABLE: &str = "[package.metadata.co]";
+
 /// The release that holds the program of a pinned commit, as the pin's `[package.metadata.co]` names it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -217,6 +220,24 @@ impl Release {
         })
     }
 
+    /// `manifest`, which pins `named`, as one that pins this release: its commit in the old one's place, and its lines in
+    /// place of those of the release before.
+    pub(crate) fn pinned_in(&self, manifest: &str, named: &Commit) -> Result<String, String> {
+        if manifest.matches(named.rev.as_str()).count() == 0 {
+            return Err(format!("the manifest does not name {named}"));
+        }
+        let mut old = false;
+        let kept = manifest.lines().filter(|line| {
+            if line.starts_with('[') {
+                old = line.trim_end() == TABLE;
+            }
+            !old
+        });
+        let kept: String = kept.map(|line| format!("{line}\n")).collect();
+        let kept = kept.replace(named.rev.as_str(), self.commit.as_str());
+        Ok(format!("{}\n\n{self}", kept.trim_end()))
+    }
+
     /// The program of `rev` for this platform out of the releases of `repo`, asked with `env`. One of another SHA-256
     /// is fetched once more, and is the answer unless the right one comes then.
     fn fetch(&self, repo: &Repo, rev: &Sha, env: &Env) -> Result<Program, FetchError> {
@@ -300,7 +321,7 @@ impl Release {
 /// The lines by which a pin names it.
 impl fmt::Display for Release {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "[package.metadata.co]")?;
+        writeln!(f, "{TABLE}")?;
         writeln!(f, "version = \"{}\"", self.version)?;
         writeln!(f, "commit = \"{}\"", self.commit)?;
         for (platform, sum) in &self.sha256 {
