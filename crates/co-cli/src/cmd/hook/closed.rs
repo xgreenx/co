@@ -2,8 +2,8 @@
 //!
 //! It judges a line as it is written. A path that no program may reach is closed in the system.
 
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -15,19 +15,22 @@ use std::sync::LazyLock;
 
 use co_core::{Globs, IfThere as _, Refusal, pattern};
 use co_usage::shell::{Heredoc, Ran, Script, Then};
+use jiff::Timestamp;
 use regex::{NoExpand, Regex};
 use serde::Deserialize;
 use thiserror::Error;
 
 mod find;
+mod places;
 
 use find::{Find, NAMES, PATHS, Pattern, RUNNERS};
+pub use places::Places;
 
 use crate::cmd::hook::heard::{Asked, SAYS, SHELLS, is_interpreter};
 use crate::cmd::hook::write::at;
 
 /// The settings in a company's main checkout.
-const SETTINGS: &str = ".claude/settings.json";
+pub const SETTINGS: &str = ".claude/settings.json";
 /// What a path can follow inside a word, as in `--file=PATH`, `@PATH` and `<PATH`.
 const LEADS: [char; 7] = ['=', '@', ':', ',', '<', '>', '('];
 /// The programs that change or remove each file they name.
@@ -224,7 +227,11 @@ const MATCHERS: [&str; 12] = [
 const SHOWN: usize = 1_000;
 
 /// The closed paths.
-pub struct Closed(Vec<Rule>);
+pub struct Closed {
+    rules: Vec<Rule>,
+    /// The daemon's folder, which has the list of [`Places`].
+    state: Option<PathBuf>,
+}
 
 /// What a line names of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -275,16 +282,22 @@ impl Closed {
         };
         let rules = settings.permissions.deny.into_iter();
         let rules = rules.filter_map(|spelled| Rule::of(spelled, main, home).transpose());
-        Ok(Closed(
-            rules
+        Ok(Closed {
+            rules: rules
                 .collect::<Result<_, RuleError>>()
                 .map_err(|e| unread(e.to_string()))?,
-        ))
+            state: None,
+        })
+    }
+
+    /// The same with the list of places that the daemon keeps in its folder `state`; none where that is not known.
+    pub fn listed_in(self, state: Option<PathBuf>) -> Closed {
+        Closed { state, ..self }
     }
 
     /// The first closed path that `line`, run in `folder`, reads or changes.
     pub fn named(&self, line: &str, folder: &Path, home: &Path) -> Option<Named> {
-        let disk = Disk::beside(&self.0);
+        let disk = Disk::beside(self);
         let mut named = self.first(line, folder, home, &disk)?;
         named.mended = self.mended(line, &named, |line| self.first(line, folder, home, &disk));
         named.left_out = self.left_out(line, &named);
@@ -309,7 +322,7 @@ impl Closed {
     /// `line` with the path `named` left out of its search, in the form that its program matches; none for a line with
     /// another number of searches than one.
     fn without(&self, line: &str, named: &Named) -> Option<String> {
-        let rule = self.0.iter().find(|rule| rule.spelled == named.rule)?;
+        let rule = self.rules.iter().find(|rule| rule.spelled == named.rule)?;
         if line.len() > SHOWN {
             return None;
         }
@@ -331,7 +344,7 @@ impl Closed {
 
     /// What leaves `named` out of each search of `line`, by its program; none for a line with fewer than two.
     fn left_out(&self, line: &str, named: &Named) -> Option<String> {
-        let rule = self.0.iter().find(|rule| rule.spelled == named.rule)?;
+        let rule = self.rules.iter().find(|rule| rule.spelled == named.rule)?;
         let programs: Vec<&str> = SEARCH
             .captures_iter(line)
             .filter_map(|search| search.get(1).or_else(|| search.get(2)))
@@ -708,6 +721,8 @@ const MOST_ASKED: usize = 4_000;
 
 /// The most names that are read for one line to find what lies at any depth.
 const MOST_WALKED: usize = 40_000;
+/// The same where the daemon's list says what lies there: the look then finds what was made since, near the folder.
+const MOST_BESIDE: usize = 5_000;
 
 /// Whose wildcards a path has.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -727,8 +742,8 @@ type Paths = Rc<[PathBuf]>;
 struct Disk {
     lacks: RefCell<HashMap<PathBuf, bool>>,
     filled: RefCell<HashMap<(String, Stars), Option<Paths>>>,
-    /// All that lies below a folder.
-    below: RefCell<HashMap<PathBuf, Option<Paths>>>,
+    /// What lies below a folder, the nearest first, by how many names might be read, and whether it is all.
+    below: RefCell<HashMap<(PathBuf, usize), (Paths, bool)>>,
     /// How many names were read for `below`.
     walked: Cell<usize>,
     /// The files that were seen: nothing lies below them.
@@ -737,15 +752,35 @@ struct Disk {
     asked: Cell<usize>,
     /// The folders closed with all that is in them, in small letters: no name in them is read.
     shut: Vec<String>,
+    /// The daemon's folder, which has the list of [`Places`].
+    state: Option<PathBuf>,
+    /// The list, once it was asked for.
+    places: OnceCell<Option<Places>>,
 }
 
 impl Disk {
-    fn beside(rules: &[Rule]) -> Disk {
-        let shut = rules.iter().filter(|rule| rule.reads && rule.whole && rule.folder);
+    fn beside(closed: &Closed) -> Disk {
+        let shut = closed
+            .rules
+            .iter()
+            .filter(|rule| rule.reads && rule.whole && rule.folder);
         Disk {
             shut: shut.map(|rule| rule.stem.clone()).collect(),
+            state: closed.state.clone(),
             ..Disk::default()
         }
+    }
+
+    /// Whether the names in `folder` may be read: no rule closes it with all that is in it.
+    fn is_open(&self, folder: &Path) -> bool {
+        let folder = folder.to_string_lossy().to_lowercase();
+        !self.shut.iter().any(|shut| Path::new(&folder).starts_with(shut))
+    }
+
+    /// The daemon's list; none where it has none that is young enough.
+    fn places(&self) -> Option<&Places> {
+        let read = || Places::read(self.state.as_deref()?, Timestamp::now());
+        self.places.get_or_init(read).as_ref()
     }
 
     /// Whether it may be asked once more for this line.
@@ -804,20 +839,16 @@ impl Disk {
                 continue;
             }
             if stars == Stars::Rule && is_deep(part) {
-                let rest = parts.collect::<Vec<_>>().join("/").to_lowercase();
+                let rest = parts.collect::<Vec<_>>().join("/");
                 return self.deep(&paths, &rest);
             }
             let Ok(globs) = Globs::try_from(vec![part.to_owned()]) else {
                 return Some(Vec::new());
             };
             let dots = stars == Stars::Rule || part.starts_with('.');
-            let open = |folder: &&PathBuf| {
-                let folder = folder.to_string_lossy().to_lowercase();
-                !self.shut.iter().any(|shut| Path::new(&folder).starts_with(shut))
-            };
             let fits = |name: &str| (!name.starts_with('.') || dots) && globs.holds(name);
             let (mut read, mut found) = (0, Vec::new());
-            for folder in paths.iter().filter(open) {
+            for folder in paths.iter().filter(|folder| self.is_open(folder)) {
                 if !self.answers() {
                     return None;
                 }
@@ -852,49 +883,60 @@ impl Disk {
         Some(paths)
     }
 
-    /// The paths at any depth below `folders` that end in `rest`, in small letters.
+    /// The paths at any depth below `folders` that end in `rest`. None where neither a look at the disk nor the
+    /// daemon's list says all of them.
     fn deep(&self, folders: &[PathBuf], rest: &str) -> Option<Vec<PathBuf>> {
-        let Ok(ends) = Globs::try_from(vec![format!("**/{rest}")]) else {
+        let Ok(ends) = places::ending(&rest.to_lowercase()) else {
             return Some(Vec::new());
         };
         let mut found = Vec::new();
         for folder in folders {
-            let below = self.below(folder)?;
+            let listed = self.places().and_then(|places| places.below(folder, rest));
+            let most = if listed.is_some() { MOST_BESIDE } else { MOST_WALKED };
+            let (below, all) = self.below(folder, most);
             let fits = |path: &&PathBuf| {
                 let path = path.strip_prefix(folder).unwrap_or(path);
                 ends.holds(&path.to_string_lossy().to_lowercase())
             };
             found.extend(below.iter().filter(fits).cloned());
+            if !all {
+                let mut listed = listed?;
+                listed.retain(|place| !self.lacks(place.clone()));
+                found.extend(listed);
+            }
         }
         Some(found)
     }
 
-    /// All that lies below `folder`; what a link leads to is no part of it.
-    fn below(&self, folder: &Path) -> Option<Paths> {
-        if let Some(below) = self.below.borrow().get(folder) {
-            return below.clone();
+    /// What lies below `folder`, the nearest first, and whether it is all that is there: no more than `most` names are
+    /// read for one line. What a link leads to is no part of it.
+    fn below(&self, folder: &Path, most: usize) -> (Paths, bool) {
+        let asked = (folder.to_owned(), most);
+        if let Some((below, all)) = self.below.borrow().get(&asked) {
+            return (Rc::clone(below), *all);
         }
-        let below = self.walk(folder).map(Rc::from);
-        self.below.borrow_mut().insert(folder.to_owned(), below.clone());
-        below
+        let (below, all) = self.walk(folder, most);
+        let below = Paths::from(below);
+        self.below.borrow_mut().insert(asked, (Rc::clone(&below), all));
+        (below, all)
     }
 
-    fn walk(&self, folder: &Path) -> Option<Vec<PathBuf>> {
-        let (mut below, mut left) = (Vec::new(), vec![folder.to_owned()]);
-        while let Some(folder) = left.pop() {
+    fn walk(&self, folder: &Path, most: usize) -> (Vec<PathBuf>, bool) {
+        let (mut below, mut left) = (Vec::new(), VecDeque::from([folder.to_owned()]));
+        while let Some(folder) = left.pop_front() {
             // What doesn't read shows a search nothing either.
             for file in fs::read_dir(folder).into_iter().flatten().flatten() {
                 self.walked.set(self.walked.get() + 1);
-                if self.walked.get() > MOST_WALKED {
-                    return None;
+                if self.walked.get() > most {
+                    return (below, false);
                 }
-                if file.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    left.push(file.path());
+                if file.file_type().is_ok_and(|kind| kind.is_dir()) && self.is_open(&file.path()) {
+                    left.push_back(file.path());
                 }
                 below.push(file.path());
             }
         }
-        Some(below)
+        (below, true)
     }
 }
 
@@ -1186,7 +1228,7 @@ impl Look<'_> {
 
     /// The closed path below a folder whose files `ran` searches or takes along.
     fn above(&self, ran: &Ran) -> Option<Named> {
-        self.above_of(ran, &self.closed.0)
+        self.above_of(ran, &self.closed.rules)
     }
 
     /// [`above`](Self::above) for `rules` alone.
@@ -1292,7 +1334,7 @@ impl Look<'_> {
                     shown = format!("{shown}/{}", parts.next()?);
                 }
             };
-            let mut rules = self.closed.0.iter().filter(|rule| rule.reads);
+            let mut rules = self.closed.rules.iter().filter(|rule| rule.reads);
             rules.find_map(|rule| {
                 if rule.whole {
                     return listed(rule);
@@ -1425,7 +1467,7 @@ impl Look<'_> {
         let spelled = at(self.home, &self.folder, path);
         let spelled = spelled.to_string_lossy();
         let whole = spelled.to_lowercase();
-        let mut rules = self.closed.0.iter().filter(|rule| rule.reads || changes);
+        let mut rules = self.closed.rules.iter().filter(|rule| rule.reads || changes);
         let wild = whole.contains(WILDCARDS);
         // A `.*` in quotes is a pattern of some program, which no shell fills in.
         let asked = path.contains(char::is_alphanumeric) || self.asks.as_ref().is_some_and(|asks| asks.spells(path));

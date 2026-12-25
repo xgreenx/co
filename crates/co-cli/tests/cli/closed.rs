@@ -3,10 +3,16 @@
 
 use std::error::Error;
 use std::fs::{self, Permissions};
-use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use co_cli::cmd::daemon::closedplaces::ClosedPlaces;
+use co_cli::cmd::hook::closed::{Closed, Places};
+use co_core::Home;
+use co_core::daemon::StoreId;
+use co_watch::duty::Duty as _;
+use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -1155,6 +1161,72 @@ fn where_the_disk_has_too_many_names_a_closed_folder_may_lie_at_any_depth() -> O
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }
+    Ok(())
+}
+
+/// Breaks: leave the list out of `deep`; take a list for one that knows a folder made after its walk; or keep a place on
+/// it that is gone.
+#[test]
+fn the_daemon_s_list_says_what_lies_deeper_than_a_line_looks() -> Outcome {
+    let settings = |name: &str| format!(r#"{{"permissions":{{"deny":["Read(~/work/**/{name}/**)"]}}}}"#);
+    let desk = Desk::open(&settings(".box"))?;
+    let home = desk.home.path();
+    let (many, place) = (home.join("work/a/many"), home.join("work/a/1/2/3/4/.box"));
+    fs::create_dir_all(&many)?;
+    fs::create_dir_all(&place)?;
+    for name in 0..=40_000 {
+        fs::write(many.join(name.to_string()), "")?;
+    }
+    let state = Home::at(home).state_dir(&StoreId::of(desk.tasks.path())?);
+    fs::create_dir_all(&state)?;
+    let listed = |began: Timestamp| Closed::of(desk.main.path(), home)?.places(began)?.save(&state);
+    let search = "grep -r key ~/work/a";
+
+    let now = Timestamp::now();
+    listed(now)?;
+    assert!(Places::read(&state, now + SignedDuration::from_hours(3)).is_none());
+    assert!(desk.refuses(search)?);
+    assert!(!desk.refuses("grep -r --exclude-dir=.box key ~/work/a")?);
+    fs::remove_dir(&place)?;
+    for line in [search, "find ~/work/a -name b | xargs grep -r key"] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+
+    // A walk that began before the folder was made knows nothing of it.
+    listed(now - SignedDuration::from_mins(30))?;
+    assert!(desk.refuses(search)?);
+
+    listed(now)?;
+    fs::write(desk.main.path().join(".claude/settings.json"), settings(".pail"))?;
+    assert!(desk.refuses(search)?);
+    Ok(())
+}
+
+/// Break: keep the list where the last daemon left it, without a walk.
+#[test]
+fn the_daemon_lists_the_closed_places_for_its_owner_alone() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
+    let place = desk.home.path().join("work/b/1/.box");
+    fs::create_dir_all(&place)?;
+    let state = tempfile::tempdir()?;
+    let mut duty = ClosedPlaces {
+        main: desk.main.path().to_owned(),
+        home: Home::at(desk.home.path()),
+        state: state.path().to_owned(),
+        walk: None,
+    };
+    assert_eq!(duty.pass(&mut (), Timestamp::now())?, []);
+    let walk = duty.walk.take().ok_or("no walk")?;
+    walk.join().map_err(|_| "it panicked")??;
+    let places = Places::read(state.path(), Timestamp::now()).ok_or("no list")?;
+    let work = desk.home.path().join("work");
+    assert_eq!(places.below(&work, ".box"), Some(vec![place]));
+    let files = fs::read_dir(state.path())?.collect::<Result<Vec<_>, _>>()?;
+    let modes: Vec<_> = files
+        .iter()
+        .map(|file| file.metadata().map(|file| file.mode() & 0o777))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(modes, [0o600]);
     Ok(())
 }
 

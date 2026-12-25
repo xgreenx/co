@@ -151,7 +151,8 @@ impl PreInput {
         }
         let home = ctx.company.home()?.path();
         let folder = self.call.tool_input.cwd.as_deref().unwrap_or(&self.cwd);
-        let named = Closed::of(&ctx.company.main_checkout()?, home)?.named(line, folder, home);
+        let closed = Closed::of(&ctx.company.main_checkout()?, home)?.listed_in(ctx.company.state_dir().ok());
+        let named = closed.named(line, folder, home);
         Ok(named.map(|named| match shell.instead.get(&named.rule) {
             Some(instead) => format!("{named} {instead}"),
             None => named.to_string(),
