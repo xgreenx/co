@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use co_core::{Branch, Command, CommandRunner, Env, Left, QuestionId, Refusal, Repo, Summary, TaskId};
-use co_store::task::{Task, TaskFile};
+use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row};
 
 use crate::company::{Company, CompanyError};

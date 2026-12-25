@@ -542,7 +542,10 @@ impl Company<'_> {
                 if let Some(refusal) = task.take_refusal(&taker, &row) {
                     return Err(task.refused_take(refusal, &plan, &taker));
                 }
-                if let Some(refusal) = waits.as_ref().and_then(|waits| Company::unanswered(waits, &task, &row)) {
+                if let Some(refusal) = waits
+                    .as_ref()
+                    .and_then(|waits| Company::awaits_answer(waits, &task, &row))
+                {
                     return Err(refusal);
                 }
                 Ok(plan.with_owners(&HashMap::from([(row.line.clone(), row.taken_by(&name))])))
@@ -566,7 +569,7 @@ impl Company<'_> {
     }
 
     /// Why nobody takes `row` of `task` yet: a question it waits for since its member let it go is open.
-    fn unanswered(waits: &Waits, task: &Task, row: &Row) -> Option<Refusal> {
+    fn awaits_answer(waits: &Waits, task: &Task, row: &Row) -> Option<Refusal> {
         let left = task.row_lefts.get(row.id())?;
         let needed = waits.needed(&task.id, row);
         let open: Vec<String> = needed

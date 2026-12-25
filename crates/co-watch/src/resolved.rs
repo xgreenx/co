@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use co_core::{Body, FileStamp, Finished, MANAGER, PrState, Refusal};
+use co_core::{Body, FileStamp, Finished, MANAGER, PrState, Refusal, TaskId};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_store::raised::{TaskQuestions, TellsQuestions as _};
@@ -112,10 +112,10 @@ struct Look {
 impl Look {
     fn of(store: &ReadStore, room: &Room, now: Timestamp) -> Result<Look, ResolvedError> {
         let tasks = store.tasks()?.tasks;
-        let open: Vec<_> = tasks
+        let open: Vec<TaskId> = tasks
             .iter()
             .filter(|task| task.open())
-            .map(|task| task.id.clone())
+            .filter_map(|task| task.id.parse().ok())
             .collect();
         let questions = room.of(&open).map_err(ResolvedError::Questions)?;
         let waits = Waits::of(&tasks, |id| store.text(id, TaskFile::Plan), now)?.told(&questions);
