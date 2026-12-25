@@ -289,38 +289,49 @@ impl Ground {
         })
     }
 
-    /// `text` with each blank filled; refused for a blank that nothing fills.
+    /// `text` with each blank filled, `role` for `{role}`. A brace around anything but small letters, digits and `:/-` is
+    /// no blank; a blank that nothing fills is refused.
     fn filled(&self, text: &str, role: &str) -> Result<String, String> {
         let mut said = String::new();
         let mut rest = text;
-        while let Some(at) = rest.find('{') {
-            let (before, from) = rest.split_at(at);
+        while let Some((before, from)) = rest.split_once('{') {
             said.push_str(before);
-            let end = from
-                .find('}')
-                .ok_or_else(|| format!("{text:?} has a blank without an end"))?;
-            let blank = &from[1..end];
-            let value = match blank.split_once(':') {
-                Some(("part", path)) => self.part(path)?,
-                Some(("hex", length)) => some("0a1b2c3d", length)?,
-                None if blank.chars().all(|c| c.is_ascii_digit()) => some(LETTERS, blank)?,
-                _ => match blank {
-                    "pin" => PIN.to_owned(),
-                    "personality" => PERSONALITY.to_owned(),
-                    "pr" => PR.to_owned(),
-                    "home" => HOME.to_owned(),
-                    "role" => role.to_owned(),
-                    "checkout" => CHECKOUT.to_string(),
-                    "work" => WORK.to_string(),
-                    "owner" => OWNER.to_string(),
-                    "" => return Err(format!("{text:?} has an empty blank")),
-                    _ => return Err(format!("nothing fills the blank {{{blank}}}")),
-                },
-            };
-            said.push_str(&value);
-            rest = &from[end + 1..];
+            let in_blank = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, ':' | '/' | '-');
+            match from.split_once('}') {
+                Some((blank, behind)) if !blank.is_empty() && blank.chars().all(in_blank) => {
+                    said.push_str(&self.blank(blank, role)?);
+                    rest = behind;
+                }
+                _ => {
+                    said.push('{');
+                    rest = from;
+                }
+            }
         }
         Ok(said + rest)
+    }
+
+    /// What `blank` stands for.
+    fn blank(&self, blank: &str, role: &str) -> Result<String, String> {
+        match blank.split_once(':') {
+            Some(("part", path)) => return self.part(path),
+            Some(("hex", length)) => return some("0a1b2c3d", length),
+            _ => {}
+        }
+        if blank.chars().all(|c| c.is_ascii_digit()) {
+            return some(LETTERS, blank);
+        }
+        Ok(match blank {
+            "pin" => PIN.to_owned(),
+            "personality" => PERSONALITY.to_owned(),
+            "pr" => PR.to_owned(),
+            "home" => HOME.to_owned(),
+            "role" => role.to_owned(),
+            "checkout" => CHECKOUT.to_string(),
+            "work" => WORK.to_string(),
+            "owner" => OWNER.to_string(),
+            _ => return Err(format!("nothing fills the blank {{{blank}}}")),
+        })
     }
 
     /// The shared part of a brief at `path`, without its ending.
