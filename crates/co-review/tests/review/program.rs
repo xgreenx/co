@@ -9,7 +9,6 @@ use co_ledger::notes::{
     End, Ending, Form, Line, Move, Moving, Needed, Notes, Place, Program, Source, State, Topic, Without,
 };
 use co_review::finish::{How, Proof};
-use co_review::plan::HandFile;
 use co_review::program::{HEADING, SmallTask, built};
 use co_store::Plan;
 
