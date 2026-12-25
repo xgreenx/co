@@ -1313,6 +1313,11 @@ mod announced {
         kept.hear(News::Push(TRUNK));
         kept.at(2 * FRESH + SECOND);
         assert_eq!(asked(), 2);
+        // GitHub may not know the push yet when it says no a second later: that no is asked for once more, and then stands.
+        kept.at(3 * FRESH + 2 * SECOND);
+        assert_eq!(asked(), 3);
+        kept.at(4 * FRESH + 3 * SECOND);
+        assert_eq!(asked(), 3);
     }
 }
 

@@ -699,12 +699,13 @@ impl<'d> Routes<'d> {
             publish_log: home.state_dir(id).join(LOG),
             told: Arc::default(),
         };
+        // The carry first: those after it read a PR's base as they hear of it.
         let mut hears: Vec<Arc<dyn Hears>> = vec![
+            self.carry.clone(),
             prs.clone(),
             presses,
             self.followed.runs.clone(),
             self.followed.conflicts.clone(),
-            self.carry.clone(),
             Arc::new(self.followed.offers.clone()),
             Arc::new(self.followed.merges.clone()),
         ];
