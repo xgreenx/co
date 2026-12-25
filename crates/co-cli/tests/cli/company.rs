@@ -528,11 +528,11 @@ impl Case {
         offers
     }
 
-    /// The offer of row `id`, written `line`, `ask` its opening.
-    fn offer(&self, ask: &str, id: &str, line: &str) -> String {
+    /// The offer of row `id`, written `line`.
+    fn offer(&self, id: &str, line: &str) -> String {
         let co = self.home.path().join(&*CHECKOUT).join("bin/co");
         format!(
-            "{ask}{task} row {id} is free for a developer: run `{} take {task} {id}`.\n{line}",
+            "{task} row {id} is free for a developer: run `{} take {task} {id}`.\n{line}",
             co.display(),
             task = self.task
         )
@@ -1176,7 +1176,7 @@ fn a_free_row_is_offered_by_the_daemon_alone_to_one_developer_who_can_take_it() 
     for key in ["dev-ring", "dev-two"] {
         assert_eq!(post.inbox(key), Vec::<String>::new(), "the command offers nothing");
     }
-    let offer = case.offer("", "C", row);
+    let offer = case.offer("C", row);
     assert_eq!(offers.next(), [("dev-ring".to_owned(), offer)]);
     assert_eq!(offers.next(), []);
 }
@@ -1193,7 +1193,7 @@ fn a_free_row_goes_to_the_next_member_as_the_turn_of_the_one_before_ends_without
     }
     let mut offers = case.offers();
     let rows = ["C", "D"].map(|id| format!("| {id}. ring | free (developer) | `build/co/{id}.py` | 5 | open |"));
-    let (c, d) = (case.offer("", "C", &rows[0]), case.offer("", "D", &rows[1]));
+    let (c, d) = (case.offer("C", &rows[0]), case.offer("D", &rows[1]));
     case.plan(&format!("{POINTED}{}\n", rows.join("\n")));
     case.commit_plan();
     assert_eq!(
@@ -1224,7 +1224,7 @@ fn a_free_row_goes_to_the_next_member_ten_minutes_after_the_last_one_heard_of_it
     }
     let mut offers = case.offers();
     let row = "| C. ring | free (developer) | `build/co/C.py` | 5 | open |";
-    let offer = case.offer("", "C", row);
+    let offer = case.offer("C", row);
     case.plan(&format!("{POINTED}{row}\n"));
     case.commit_plan();
     let before = Timestamp::now();
@@ -1243,79 +1243,6 @@ fn a_free_row_goes_to_the_next_member_ten_minutes_after_the_last_one_heard_of_it
     assert_eq!(offers.overdue(due + SignedDuration::from_hours(1)), (Vec::new(), None));
 }
 
-/// Breaks: drop the mark, and its offer reads like the rest; read every decision as recent, and row C,
-/// citing one from 30 h ago, is marked too; match an id as a prefix, and row D's P-00021 reads as P-0002; offer the
-/// rows as the plan has them, and the first at rest hears row C before the one the owner asked for.
-#[test]
-fn a_free_row_citing_a_decision_of_late_is_offered_with_a_mark() {
-    let case = Case::new();
-    case.daemon();
-    for key in ["dev-a", "dev-b", "dev-c"] {
-        case.hire(key, "developer");
-    }
-    let mut offers = case.offers();
-    let now = Timestamp::now();
-    for (hours, source, settles, words) in [
-        (30, "chat:1", "an older ask", "then"),
-        (1, "chat:2", "a recent ask", "now"),
-    ] {
-        let said = (now - SignedDuration::from_hours(hours))
-            .strftime("%Y-%m-%dT%H:%MZ")
-            .to_string();
-        let args = [
-            "decision",
-            "add",
-            "--said",
-            &said,
-            "--source",
-            source,
-            "--settles",
-            settles,
-            "--words",
-            words,
-            "--for",
-            "company",
-            "--ends",
-            "replaced",
-            "--replaces",
-            "none",
-            "--feature",
-            "none",
-        ];
-        let ran = case.co("manager", &args, "");
-        assert_eq!(ran.code, Some(0), "{}", ran.err);
-    }
-    let rows = [
-        "| C. older | free (developer) | `build/co/cli.py`, P-0001 | 5 | open |",
-        "| D. plain | free (developer) | `build/co/plan.py`, P-00021 | 5 | open |",
-        "| E. asked | free (developer) | `build/co/staff.py`, the owner's P-0002 | 5 | open |",
-    ];
-    case.plan(&format!("{POINTED}{}\n", rows.join("\n")));
-    let marked = format!("{OWNER}'s recent ask (P-0002): ");
-    let offered = [
-        ("dev-b", "", "C", rows[0]),
-        ("dev-c", "", "D", rows[1]),
-        ("dev-a", marked.as_str(), "E", rows[2]),
-    ]
-    .map(|(key, mark, id, row)| (key.to_owned(), case.offer(mark, id, row)));
-    assert_eq!(offers.next(), offered);
-}
-
-/// Break: refuse the offers over a ledger that does not read, and the row reaches nobody.
-#[test]
-fn a_ledger_that_does_not_read_marks_no_offer_and_still_offers_the_row() {
-    let case = Case::new();
-    case.daemon();
-    case.hire("dev-ring", "developer");
-    let mut offers = case.offers();
-    let ledger = case.folder.root().join("decisions/events.jsonl");
-    fs::create_dir_all(ledger.parent().expect("a folder")).expect("the ledger's folder");
-    fs::write(&ledger, "{\"v\": 2, \"kind\": \"added\", \"id\": \"P-0001\"}\n").expect("a ledger");
-    let row = "| C. ring | free (developer) | `build/co/cli.py`, P-0001 | 5 | open |";
-    case.plan(&format!("{POINTED}{row}\n"));
-    assert_eq!(offers.next(), [("dev-ring".to_owned(), case.offer("", "C", row))]);
-}
-
 /// test_an_offer_skips_a_member_a_person_stopped. Break: drop the stop from the filter, and dev-a gets row C while a
 /// person's stop stands.
 #[test]
@@ -1329,7 +1256,7 @@ fn an_offer_skips_a_member_a_person_stopped() {
     let mut offers = case.offers();
     let row = "| C. ring | free (developer) | `build/co/cli.py` | 5 | open |";
     case.plan(&format!("{POINTED}{row}\n"));
-    assert_eq!(offers.next(), [("dev-c".to_owned(), case.offer("", "C", row))]);
+    assert_eq!(offers.next(), [("dev-c".to_owned(), case.offer("C", row))]);
 }
 
 /// Breaks: leave the small rows out of the offer, or name them without the sum; offer them again by themselves, and
@@ -1350,7 +1277,7 @@ fn an_offer_ends_with_the_small_rows_for_the_same_pull_request() {
     case.commit_plan();
     let beside = format!(
         "{}\nThe take gives you these small ones for the same pull request too, 3 points in all: `B`.",
-        case.offer("", "A", row)
+        case.offer("A", row)
     );
     assert_eq!(offers.next(), [("dev-ring".to_owned(), beside)]);
 }
@@ -1372,7 +1299,7 @@ fn small_rows_offered_together_pass_on_together_and_one_take_gives_both() {
     case.commit_plan();
     let both = format!(
         "{}\nThe take gives you these small ones for the same pull request too, 3 points in all: `B`.",
-        case.offer("", "A", row)
+        case.offer("A", row)
     );
     assert_eq!(offers.next(), [("dev-ring".to_owned(), both.clone())]);
     assert_eq!(offers.over("dev-ring"), [("dev-two".to_owned(), both)]);
@@ -1432,7 +1359,7 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     let row = "| D. docs | free (developer) | `docs/flow.md` | 2 | open |";
     case.plan(&format!("{held}{row}\n"));
     case.commit_plan();
-    let offer = case.offer("", "D", row);
+    let offer = case.offer("D", row);
     assert_eq!(offers.next(), [("dev-pr".to_owned(), offer.clone())]);
     assert_eq!(offers.over("dev-pr"), [("dev-idle".to_owned(), offer.clone())]);
     assert_eq!(offers.over("dev-idle"), [("dev-rest".to_owned(), offer)]);
@@ -1456,7 +1383,7 @@ fn a_row_an_unassign_gives_back_is_offered_to_all_but_the_member_it_removed() {
     assert!(ran.out.contains("is no longer its developer"), "{}", ran.err);
     let plan = case.file("plan.md");
     let freed = plan.lines().find(|line| line.starts_with("| C.")).expect("the row");
-    assert_eq!(offers.next(), [("dev-ring".to_owned(), case.offer("", "C", freed))]);
+    assert_eq!(offers.next(), [("dev-ring".to_owned(), case.offer("C", freed))]);
 }
 
 /// Break: wait for a taker to come to rest, and no lead learns that only the member who lost the row could take it.

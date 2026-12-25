@@ -64,7 +64,7 @@ impl Part {
     /// How a member takes a free row.
     pub const TAKE: Part = Part {
         path: "card/take.md",
-        blanks: &["co", "recent_ask", "hours"],
+        blanks: &["co"],
     };
     /// Which processes the member may stop.
     pub const STOP: Part = Part {

@@ -1,10 +1,9 @@
 //! The free rows a member can take now, over every open task, as `co take` lists them and as a member whose last row
 //! ends hears them.
 
-use std::collections::BTreeSet;
 use std::fmt;
 
-use co_core::{DecisionId, StaffLimits};
+use co_core::StaffLimits;
 use co_store::roster::{Member, Roster, Session};
 use co_store::store::ReadStore;
 use co_store::task::Task;
@@ -108,9 +107,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The rows that `co take` gives `member` now, that wait for nothing and have points: the free ones before those that name another
-    /// member; of each, in the one order of [`co_store::order::Orders::placed_all`]. As long as no order was written, those
-    /// citing a decision of `asked` come first.
-    pub fn free_rows(&self, member: &Member, asked: &BTreeSet<DecisionId>) -> Result<FreeRows, CompanyError> {
+    /// member; of each, in the one order of [`co_store::order::Orders::placed_all`].
+    pub fn free_rows(&self, member: &Member) -> Result<FreeRows, CompanyError> {
         let limits = self.build.limits()?;
         let store = self.store.as_ref();
         let snapshot = store.snapshot()?;
@@ -119,8 +117,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let roster = Roster::of(store)?;
         let board = Board::of(self.crew(&roster), open, |id| snapshot.planned(id), store.now(), &told)?;
         let mut rows = board.free(member, &limits, self.sharing(&roster, store.now()));
-        let recent = |free: &FreeRow| !board.ordered && asked.iter().any(|id| free.row.cites(*id));
-        rows.sort_by_key(|free| (free.meant_for().is_some(), !recent(free)));
+        rows.sort_by_key(|free| free.meant_for().is_some());
         Ok(FreeRows(rows))
     }
 }
