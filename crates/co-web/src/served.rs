@@ -3,15 +3,13 @@
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use co_core::daemon::Restart;
-use co_core::{NotASha, Sha};
+use co_core::{Deadline as _, NotASha, Sha};
 
 use crate::server::COMMIT;
 
-/// How long one answer may take.
-const ANSWER: Duration = Duration::from_secs(5);
 /// More than the server's whole answer.
 const MOST: u64 = 4096;
 
@@ -32,12 +30,14 @@ pub struct PageSocket(pub PathBuf);
 
 impl PageSocket {
     /// What the server that starts there says, once it serves `commit` or names none; for `within` at most, and then
-    /// what it said last. It sleeps until a server binds the socket, never on a clock.
+    /// what it said last. It sleeps until a server binds the socket, never on a clock; one that is slow to answer has
+    /// the whole time.
     pub fn serves(&self, commit: &Sha, within: Duration) -> io::Result<Served> {
         let folder = self.0.parent().ok_or(io::ErrorKind::NotFound)?;
+        let until = Instant::now().checked_add(within);
         let mut restart = Restart::of(folder, within)?;
         loop {
-            let served = self.ask().unwrap_or(Served::Nobody);
+            let served = self.ask(until).unwrap_or(Served::Nobody);
             let settled = match &served {
                 Served::Commit(serves) => serves == commit,
                 Served::Unnamed => true,
@@ -49,11 +49,14 @@ impl PageSocket {
         }
     }
 
-    /// Asks once.
-    fn ask(&self) -> io::Result<Served> {
+    /// Asks once, and takes the answer that comes before `until`.
+    fn ask(&self, until: Option<Instant>) -> io::Result<Served> {
         let mut stream = UnixStream::connect(&self.0)?;
-        stream.set_read_timeout(Some(ANSWER))?;
-        stream.set_write_timeout(Some(ANSWER))?;
+        if let Some(until) = until {
+            let left = until.left().ok_or(io::ErrorKind::TimedOut)?;
+            stream.set_read_timeout(Some(left))?;
+            stream.set_write_timeout(Some(left))?;
+        }
         write!(stream, "GET {COMMIT} HTTP/1.1\r\nHost: co\r\nConnection: close\r\n\r\n")?;
         let mut answer = String::new();
         stream.take(MOST).read_to_string(&mut answer)?;

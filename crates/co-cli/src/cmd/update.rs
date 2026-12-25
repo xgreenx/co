@@ -380,6 +380,8 @@ pub enum Step {
     Page,
     /// The page's server did not answer with the page laid beside it, so the one before stands again.
     PutBack,
+    /// The page's server did not answer with the page laid beside it, and the binary does not read the one before.
+    Unanswered,
     /// A launchd job did not restart onto the new binary.
     Restart(Job),
     /// Anything else: a git read, a file of `bin`, the disk's free space unread.
@@ -442,6 +444,13 @@ impl fmt::Display for Failed {
                     f,
                     "co update: the page that {WEB} names did not answer, so the page before it stands again until \
                      {WEB} names another commit"
+                );
+            }
+            Step::Unanswered => {
+                return write!(
+                    f,
+                    "co update: the page that {WEB} names did not answer, and {tree} does not read the page before it: \
+                     the owner may have no page until {WEB} names one that answers"
                 );
             }
             Step::Restart(job) => {
@@ -655,7 +664,9 @@ impl Update<'_> {
         }
         let restarted = self.restart(&bin, &tree, out, err);
         let answered = match &laid {
-            Some(laid) if restarted.contains(&Job::Page) => self.answered(&tree, laid, err),
+            Some(laid) if restarted.contains(&Job::Page) => self.answered(&tree, &binary, laid, err),
+            // launchd has no page's server to ask. One that did not restart keeps its marker, and is asked next time.
+            Some(_) if !bin.join(Job::Page.marker()).exists() => Update::settle_page(&bin, &tree),
             _ => Ok(()),
         };
         if answered.is_err() {

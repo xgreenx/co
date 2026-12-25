@@ -4,7 +4,7 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use co_core::daemon::Reply;
@@ -107,6 +107,24 @@ fn a_question_waits_for_the_server_that_takes_over() {
         let served = PageSocket(socket.clone()).serves(&commit, Duration::from_secs(20));
         assert_eq!(served.expect("an answer"), Served::Commit(commit.clone()));
     });
+}
+
+/// A server that took the question has as long to answer as the caller gives it, and no longer. Break: give each answer
+/// five seconds.
+#[test]
+fn a_question_gives_a_slow_server_all_of_its_time_and_no_more() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let socket = folder.path().join("page.sock");
+    let _silent = UnixListener::bind(&socket).expect("a socket");
+    let commit = "1".repeat(40).parse().expect("a commit");
+    let started = Instant::now();
+    let served = PageSocket(socket).serves(&commit, Duration::from_millis(300));
+    assert_eq!(served.expect("a folder"), Served::Nobody);
+    let took = started.elapsed();
+    assert!(
+        (Duration::from_millis(300)..Duration::from_secs(4)).contains(&took),
+        "{took:?}"
+    );
 }
 
 /// Takes one question and answers it with `body`.
