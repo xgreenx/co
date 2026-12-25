@@ -49,6 +49,13 @@ impl FromStr for Minutes {
     }
 }
 
+impl From<SignedDuration> for Minutes {
+    /// Its whole minutes; none of a negative time.
+    fn from(time: SignedDuration) -> Minutes {
+        Minutes(u32::try_from(time.as_mins()).unwrap_or_default())
+    }
+}
+
 impl fmt::Display for Minutes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (self.0 / 60, self.0 % 60) {

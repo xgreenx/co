@@ -151,6 +151,35 @@ impl Company<'_> {
         Ok(lines)
     }
 
+    /// Why `rewrite` is not written over `held`: the company asks for the steps of each new row, and it gives none for one.
+    pub(crate) fn stepless(&self, rewrite: &Rewrite<'_>, held: &str) -> Option<Refusal> {
+        if !self.config.routing.asks_steps || rewrite.file != HandFile::Plan {
+            return None;
+        }
+        let mut new = Plan::from(rewrite.text).new_rows(&Plan::from(held));
+        new.retain(|row| rewrite.steps.iter().all(|given| given.row != row.id()));
+        let first = new.first()?;
+        let wanted = StepList::wanted(first.points);
+        let ids: Vec<String> = new.iter().map(|row| format!("`{}`", row.id())).collect();
+        let example = match wanted.contains(&1) {
+            true => "- live: <how one sees that it works>",
+            false => {
+                "- <what is done first>\n- merged: <what the pull request brings>\n- live: <how one sees that it works>"
+            }
+        };
+        Some(Refusal::new(format!(
+            "a new row comes with the steps in which it is built, and {} came without: write them into a file and add \
+             `--steps-file <the file>`. `{}` takes {} to {}, a line each:\n{example}\nWith a whole plan.md the row's name \
+             stands on a line above its steps, and in a file of features they are the row's `steps`. A row that had \
+             another name takes its steps along: `- from {}/<the name before>` alone.",
+            ids.join(", "),
+            first.id(),
+            wanted.start(),
+            wanted.end(),
+            rewrite.task_id
+        )))
+    }
+
     /// The steps that the write `planned` of a plan of `task` left behind: those of each row that was open, that it
     /// dropped or whose name it took out, and whose steps no other row of the plan took over.
     pub fn steps_left(&self, task: &TaskId, planned: &Planned) -> Result<Vec<(String, Steps)>, CompanyError> {

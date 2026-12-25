@@ -32,7 +32,6 @@ use crate::allowance::InWork;
 use crate::beside::{Area, Group};
 use crate::free::FreeRow;
 use crate::holds::Holds;
-use crate::last_row::{Board, Open};
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
 use crate::sets::QuestionsError;
 use crate::split::{SplitAnswer, Unanswered};
@@ -436,6 +435,9 @@ impl Company<'_> {
             if let Some(refusal) = rewrite.typed(held, others)? {
                 return Err(refusal.into());
             }
+            if let Some(refusal) = self.stepless(rewrite, held) {
+                return Err(refusal.into());
+            }
             Ok(rewrite.keyed(text, &names))
         };
         if rewrite.file == HandFile::Plan
@@ -663,13 +665,7 @@ impl Company<'_> {
         let store = self.store;
         let told = self.questions_of(&store.tasks()?.tasks)?;
         store.write(|write| {
-            let board = Board::of(
-                self.crew(&roster),
-                Open::of(write)?,
-                |id| write.text(id, TaskFile::Plan),
-                write.now(),
-                &told,
-            )?;
+            let board = self.board_in(write, &roster, &told)?;
             let taking = Taking {
                 member,
                 limits: &limits,
@@ -790,6 +786,7 @@ impl Company<'_> {
                         && plan.named(&[row.id()]).len() == 1
                         && Company::awaits_answer(waits, &task, row).is_none()
                         && board.goes_on(&task, row)
+                        && board.listed(&task, row)
                         && !on_offer.contains(&(task.id.clone(), row.id().to_owned()))
                         && !rows().any(|one| one.line == row.line)
                 });

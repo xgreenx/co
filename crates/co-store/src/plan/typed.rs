@@ -54,7 +54,7 @@ pub enum Untyped {
     },
     /// A take added, changed or taken away.
     Took,
-    /// A name in its `after` cell that is no row of any plan, nor a request, release, day or question.
+    /// A name in its `after` cell that is no row of any plan, nor a request, release, run, day or question.
     Unnamed(String),
     /// The owner in its `after` cell, with no question.
     Unasked,
@@ -117,7 +117,7 @@ impl fmt::Display for Untyped {
             Untyped::Unnamed(name) => write!(
                 f,
                 "`after` names `{name}`, which no plan has: a row of this plan by its first word, `T-0001 Row` of \
-                 another, a request's or a release's link, a day or a question, `Q-0001`."
+                 another, a request's or a release's link, a run, `run 128`, a day or a question, `Q-0001`."
             ),
             Untyped::Unasked => write!(
                 f,
@@ -341,6 +341,17 @@ impl Plan {
             });
         }
         Ok(found)
+    }
+
+    /// Its unfinished rows, of tables with the column `after`, that go on from none of `before`: a row of another name and
+    /// text is a new one, and so is one that opens again under the word of an ended row.
+    pub fn new_rows(&self, before: &Plan) -> Vec<Row> {
+        let (rows, was) = (self.rows(), before.rows());
+        let olds = Plan::olds(&was, &rows);
+        let new = rows.iter().zip(olds).filter(|(row, old)| {
+            row.unfinished() && waits(self.table_of(row)) && old.is_none_or(|old| RowState::ended(old).is_some())
+        });
+        new.map(|(row, _)| row.clone()).collect()
     }
 
     /// For each of `rows` the one of `was` it goes on from, none for a new row: the same line, else the same first cell,

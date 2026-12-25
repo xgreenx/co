@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
 
-use co_core::ConfigError;
+use co_core::{ConfigError, Refusal};
 use co_ledger::gripes::Minutes;
 use co_ledger::times::Times;
 use co_run::{Entry, Runs, RunsError};
+use co_store::roster::{Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Clock, Task, TaskFile, Tasks as _};
+use co_store::task::{Beside, Clock, Task, TaskFile, Tasks as _};
 use co_store::{Plan, Points};
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
@@ -23,9 +24,47 @@ pub enum CountError {
     /// The tasks or a plan did not read.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The roster did not read.
+    #[error(transparent)]
+    Roster(#[from] RosterError),
+    /// The open questions did not read.
+    #[error(transparent)]
+    Questions(#[from] Refusal),
     /// The queue of runs did not read.
     #[error(transparent)]
     Runs(#[from] RunsError),
+}
+
+/// The waits of a row's runs for their turns.
+pub(crate) trait RowTurns {
+    /// When a run of the member that took `row` of `task` waited for its turn since that take.
+    fn turns(&self, task: &Task, row: &str) -> Result<Vec<Range<Timestamp>>, RunsError>;
+}
+
+impl RowTurns for Runs {
+    fn turns(&self, task: &Task, row: &str) -> Result<Vec<Range<Timestamp>>, RunsError> {
+        let Some(take) = task.row_takes.get(row) else {
+            return Ok(Vec::new());
+        };
+        let entries = self.added_since(take.at)?;
+        Ok(entries.iter().filter_map(|entry| entry.turn(task, row)).collect())
+    }
+}
+
+/// The wait of a run.
+trait EntryTurn {
+    /// When it waited, for one that the member that took `row` of `task` asked for, and that names no other row.
+    fn turn(&self, task: &Task, row: &str) -> Option<Range<Timestamp>>;
+}
+
+impl EntryTurn for Entry {
+    fn turn(&self, task: &Task, row: &str) -> Option<Range<Timestamp>> {
+        let what = &self.what;
+        let own = what.owner == task.row_takes.get(row)?.name
+            && what.task.as_ref().is_some_and(|id| id.as_str() == task.id)
+            && what.row.as_deref().is_none_or(|named| named == row);
+        own.then_some(self.added.into()..self.started?.into())
+    }
 }
 
 /// A row that ended: its time until its last merge, and from there to its end.
@@ -51,6 +90,7 @@ impl RowTimes {
         week: &Range<Timestamp>,
     ) -> Result<RowTimes, CountError> {
         let mut rows: BTreeMap<Option<Points>, Vec<Took>> = BTreeMap::new();
+        let roster = Roster::of(store)?;
         let tasks = store.tasks()?.tasks;
         let ended = tasks.iter().map(|task| (task, task.ended_in(week)));
         let ended: Vec<_> = ended.filter(|(_, ended)| !ended.is_empty()).collect();
@@ -65,10 +105,11 @@ impl RowTimes {
         for (task, ended) in ended {
             let plan = Plan::from(store.text(&task.id, TaskFile::Plan)?.as_str()).rows();
             for row in ended {
-                let turns = RowTimes::turns(task, row.row, &entries);
-                let Some(clock) = task.clock(row.row, row.merged, &turns) else {
-                    continue;
+                let beside = Beside {
+                    turns: entries.iter().filter_map(|entry| entry.turn(task, row.row)).collect(),
+                    held: roster.held_times(&task.id, row.row),
                 };
+                let clock = task.clock(row.row, &(row.took..row.merged), &beside);
                 let points = plan.iter().find(|one| one.id() == row.row).and_then(|one| one.points);
                 rows.entry(points).or_default().push(Took {
                     clock,
@@ -79,27 +120,11 @@ impl RowTimes {
         Ok(RowTimes { rows, times })
     }
 
-    /// When a run of the member that took `row` waited for its turn, but for one that names another row.
-    fn turns(task: &Task, row: &str, entries: &[Entry]) -> Vec<Range<Timestamp>> {
-        let Some(take) = task.row_takes.get(row) else {
-            return Vec::new();
-        };
-        let own = entries.iter().filter(|entry| {
-            let what = &entry.what;
-            what.owner == take.name
-                && what.task.as_ref().is_some_and(|id| id.as_str() == task.id)
-                && what.row.as_deref().is_none_or(|named| named == row)
-        });
-        own.filter_map(|entry| Some(entry.added.into()..entry.started?.into()))
-            .collect()
-    }
-
     /// The median of `of` over `rows`, in whole minutes.
     fn median(rows: &[Took], of: impl Fn(&Took) -> SignedDuration) -> Minutes {
-        let mut all: Vec<i64> = rows.iter().map(|row| of(row).as_mins()).collect();
+        let mut all: Vec<Minutes> = rows.iter().map(|row| of(row).into()).collect();
         all.sort_unstable();
-        let middle = all.get(all.len() / 2).copied().unwrap_or_default();
-        Minutes(u32::try_from(middle).unwrap_or_default())
+        all.get(all.len() / 2).copied().unwrap_or_default()
     }
 }
 
