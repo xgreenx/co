@@ -402,6 +402,10 @@ impl Rule {
     }
 }
 
+/// A star for each folder and all below it: the end of a pattern in most lines. A shell fills it in with the entries at
+/// the root, as it does `/*`.
+const EVERY_FOLDER: &str = "/**";
+
 /// Whether a part of `path` is hidden.
 fn is_hidden(path: &str) -> bool {
     path.split('/').any(|part| part.starts_with('.'))
@@ -726,7 +730,8 @@ impl Look<'_> {
         let run_in = self.folder.to_string_lossy();
         let folders = mem::take(&mut search.folders);
         folders.into_iter().flat_map(braced).find_map(|spelled| {
-            let folder = at(self.home, &self.folder, start(&spelled));
+            let path = if spelled == EVERY_FOLDER { "/" } else { start(&spelled) };
+            let folder = at(self.home, &self.folder, path);
             let folder = folder.to_string_lossy();
             let small = folder.to_lowercase();
             let mut rules = self.closed.0.iter().filter(|rule| rule.reads && rule.whole);
@@ -914,6 +919,9 @@ impl Look<'_> {
             return None;
         }
         let path = start(path);
+        if path == EVERY_FOLDER {
+            return None;
+        }
         let whole = at(self.home, &self.folder, path);
         let whole = whole.to_string_lossy().to_lowercase();
         let mut rules = self.closed.0.iter().filter(|rule| rule.reads || changes);
