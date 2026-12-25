@@ -195,7 +195,7 @@ fn a_run_for_another_machine_alone_is_never_queued_for_this_one() {
         ("joan/clone", false, None),
         ("joanna/clone", true, None),
         ("ada/clone", true, None),
-        ("joan/clone", false, Some(gone)),
+        ("joan/other", false, Some(gone)),
     ] {
         if let Some(gone) = left {
             case.staff(gone);
