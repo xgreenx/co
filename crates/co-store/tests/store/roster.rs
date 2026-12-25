@@ -12,7 +12,8 @@ use co_fixtures::store::GitStore;
 use co_session::prompt::Prompted;
 use co_store::log::LogRow as _;
 use co_store::roster::{
-    CLAUDE, Change, FOLDER, Hire, Hold, Member, Proof, Roster, RosterError, Session, SessionError, Standing, Stops,
+    Began, CLAUDE, Change, FOLDER, Hire, Hold, Member, Proof, Roster, RosterError, Running, Session, SessionError,
+    Standing, Stops,
 };
 use co_store::store::StoreError;
 use jiff::Timestamp;
@@ -24,7 +25,7 @@ const PAUSES: [&str; 2] = [
 ];
 
 /// One line of each kind as the staff log holds it: a member's change in ASCII, the owner's words as said.
-const WRITTEN: [&str; 10] = [
+const WRITTEN: [&str; 11] = [
     r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_a1", "name": "dev-9", "role": "developer"}"#,
     r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_moss-9", "name": "zo\u00eb-9", "role": "developer", "harness": "codex"}"#,
     r#"{"v": 1, "kind": "persona", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9", "by": "manager", "reason": "hired", "text": "You test first, caf\u00e9 \u2028 \u2713."}"#,
@@ -35,6 +36,7 @@ const WRITTEN: [&str; 10] = [
     r#"{"v": 1, "kind": "fired", "at": "2026-12-17T10:33:00+00:00", "name": "zo\u00eb-9"}"#,
     r#"{"v": 1, "kind": "quiet", "at": "2026-12-17T10:33:00+00:00", "on": true, "by": "manager"}"#,
     r#"{"v": 1, "kind": "quiet", "at": "2026-12-17T10:33:00+00:00", "on": false, "by": "owner", "word": "W-0001"}"#,
+    r#"{"v": 1, "kind": "began", "at": "2026-12-17T10:33:00+00:00", "session": "local_a1", "conversation": "c-1", "empty": true}"#,
 ];
 
 /// When each change in these tests was made, but where a test needs its own.
@@ -127,6 +129,33 @@ fn every_kind_writes_back_byte_for_byte() {
         assert_ne!(change, Change::Other, "{line}");
         assert_eq!(change.line().expect("a line"), line);
     }
+}
+
+/// Break: let every new conversation move `since`, and a member that goes on in another one with its memory forgets that
+/// a row of its own ended.
+#[test]
+fn a_session_runs_its_newest_conversation_since_its_last_empty_one() {
+    let began = |when: &str, conversation: &str, empty: bool| {
+        Change::Began(Began {
+            at: at(when),
+            session: "local_a1".to_owned(),
+            conversation: conversation.to_owned(),
+            empty,
+        })
+    };
+    let (heard, went_on) = ("2026-12-17T11:00:00+00:00", "2026-12-17T12:00:00+00:00");
+    let mut log = vec![began(heard, "c-1", false), began(went_on, "c-2", false)];
+    let runs = |log: &[Change]| log.roster().running.remove("local_a1");
+    let running = |conversation: &str, since: &str| {
+        Some(Running {
+            conversation: conversation.to_owned(),
+            since: at(since),
+        })
+    };
+    assert_eq!(runs(&log), running("c-2", heard));
+    let cleared = "2026-12-17T13:00:00+00:00";
+    log.push(began(cleared, "c-3", true));
+    assert_eq!(runs(&log), running("c-3", cleared));
 }
 
 #[test]
