@@ -44,7 +44,8 @@ impl Epic {
                     | Door: it opens | free (developer) | | open |\n\
                     | Sign: it hangs | free (developer) | Door | open |\n";
         std::fs::write(folder.root().join(&task).join(TaskFile::Plan.to_string()), plan).expect("a plan");
-        let list = "Write the type\nPrint it\nLook at it live".parse().expect("steps");
+        let list = ["Write the type", "Print it", "Look at it live"].map(|step| step.parse().expect("a step"));
+        let list = Vec::from(list).try_into().expect("steps");
         let at = AT.parse().expect("a moment");
         let steps = [
             StepRow::written(at, AUTHOR, "Oven", list),
@@ -141,6 +142,31 @@ fn github() -> FakeGitHub {
     }
 }
 
+/// Has `github` tell that the request at `url`, one of the program, merged, and whether this program `holds` that; which
+/// read asks the second.
+fn merge(github: &mut FakeGitHub, url: &str, holds: bool) -> Asked {
+    let settlement = Settlement {
+        state: PrState::Merged,
+        title: Title {
+            text: "An oven".to_owned(),
+            outside: false,
+        },
+        at: None,
+        by: String::new(),
+        branch: "oven".to_owned(),
+        fork: false,
+        head: commit_id(HEAD),
+        commit: Some(commit_id(MERGE)),
+    };
+    github.settled.insert(url.to_owned(), settlement);
+    let of = (PROGRAM_REPOSITORY.to_string(), MERGE.to_owned(), BUILT.to_owned());
+    match holds {
+        true => github.holds.insert(of.clone()),
+        false => github.lacks.insert(of.clone()),
+    };
+    Asked::Contains(of.0, of.1, of.2)
+}
+
 fn stage(stages: &Stages, row: &str) -> Option<Stage> {
     let found = stages.rows.iter().find(|(key, _)| key.row == row);
     found.map(|(_, standing)| standing.stage)
@@ -179,32 +205,14 @@ fn a_merge_of_the_program_waits_for_its_version() {
         epic.links(&program);
         epic.merges(&program);
         let mut github = github();
-        let settlement = Settlement {
-            state: PrState::Merged,
-            title: Title {
-                text: "An oven".to_owned(),
-                outside: false,
-            },
-            at: None,
-            by: String::new(),
-            branch: "oven".to_owned(),
-            fork: false,
-            head: commit_id(HEAD),
-            commit: Some(commit_id(MERGE)),
-        };
-        github.settled.insert(program.clone(), settlement);
-        let of = (PROGRAM_REPOSITORY.to_string(), MERGE.to_owned(), BUILT.to_owned());
-        match holds {
-            true => github.holds.insert(of.clone()),
-            false => github.lacks.insert(of.clone()),
-        };
+        let of = merge(&mut github, &program, holds);
         let reads = epic.reads(github);
         for _ in 0..2 {
             let stages = reads.serve(Ask::default()).expect("the store reads");
             assert_eq!(stage(&stages, "Oven"), Some(expected), "{stages:#?}");
         }
         reads.learn().expect("the merges");
-        assert_eq!(reads.github.count(&Asked::Contains(of.0, of.1, of.2)), 1);
+        assert_eq!(reads.github.count(&of), 1);
     }
 }
 
@@ -233,7 +241,9 @@ fn an_ask_reads_nothing_of_github() {
     let program = format!("https://github.com/{PROGRAM_REPOSITORY}/pull/7");
     epic.links(&program);
     epic.merges(&program);
-    let reads = epic.unread(github());
+    let mut github = github();
+    merge(&mut github, &program, true);
+    let reads = epic.unread(github);
     let changes = verdict_of("team-lead", Decision::Changes);
     epic.folder
         .append(
