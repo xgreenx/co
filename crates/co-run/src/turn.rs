@@ -18,7 +18,7 @@ use signal_hook::iterator::Signals;
 
 use crate::entry::{End, Entry};
 use crate::lanes::{Lane, Places};
-use crate::runs::{GRACE, Runs, RunsError, Standing};
+use crate::runs::{GRACE, Over, Runs, RunsError, Standing};
 use crate::tree::Files;
 
 /// The exit code by which a repository's script says that it ran nothing: sysexits' `EX_TEMPFAIL`.
@@ -66,7 +66,7 @@ impl Ends {
         }
     }
 
-    /// Waits until one of `ahead` is gone from its lane.
+    /// Waits until one of `ahead` is gone from its lane. The end of another one, watched for an earlier look, is passed over.
     fn next(&mut self, ahead: &[(u64, Lane)]) -> Result<(), TurnError> {
         for &(id, lane) in ahead {
             if self.watched.insert(id) {
@@ -75,9 +75,11 @@ impl Ends {
             }
         }
         // This value holds a sender itself, so an end always comes.
-        if let Ok((id, gone)) = self.heard.recv() {
+        while let Ok((id, gone)) = self.heard.recv() {
             self.watched.remove(&id);
-            gone?;
+            if ahead.iter().any(|(watched, _)| *watched == id) {
+                return Ok(gone?);
+            }
         }
         Ok(())
     }
@@ -156,11 +158,12 @@ impl Turn {
         }
         let places = places.of(self.lane());
         let mut ends = Ends::of(self.runs.clone());
+        let mut over = Over::default();
         loop {
             if self.runs.taken_out(self.entry.id)?.is_some() {
                 return Ok(false);
             }
-            if let Standing::Behind(ahead) = self.runs.standing(&self.entry, places)? {
+            if let Standing::Behind(ahead) = self.runs.standing(&self.entry, places, &mut over)? {
                 ends.next(&ahead)?;
                 continue;
             }
@@ -169,7 +172,7 @@ impl Turn {
                 continue;
             }
             let order = self.runs.order()?;
-            if let Standing::First(place) = self.runs.standing(&self.entry, places)?
+            if let Standing::First(place) = self.runs.standing(&self.entry, places, &mut over)?
                 && !stop.holds()
                 && self.runs.taken_out(self.entry.id)?.is_none()
             {

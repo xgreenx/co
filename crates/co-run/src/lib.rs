@@ -20,6 +20,6 @@ mod turn;
 pub use entry::{End, Entry, Out, Shut, State, What};
 pub use lanes::{Ci, Front, Lane, Lanes, NamedTests, Places};
 pub use parts::Parts;
-pub use runs::{GRACE, Place, Runs, RunsError, Seen};
+pub use runs::{GRACE, Over, Place, Runs, RunsError, Seen, Standing};
 pub use tree::{Files, TreeError};
 pub use turn::{Follow, Stop, Turn, TurnError};

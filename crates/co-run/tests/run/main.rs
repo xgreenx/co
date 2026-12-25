@@ -4,6 +4,7 @@
 
 mod lanes;
 
+use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::num::NonZeroUsize;
@@ -18,7 +19,10 @@ use std::time::Duration;
 use co_core::{At, Clock as _, Refusal, SystemClock};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo as _;
-use co_run::{End, Entry, Files, Follow, GRACE, Lane, Out, Places, Runs, RunsError, State, Stop, Turn, What};
+use co_run::{
+    End, Entry, Files, Follow, GRACE, Lane, Out, Over, Place, Places, Runs, RunsError, Standing, State, Stop, Turn,
+    What,
+};
 use jiff::{SignedDuration, Timestamp};
 use nix::sys::signal::{Signal, kill};
 use nix::sys::stat::Mode;
@@ -403,6 +407,113 @@ fn only_the_runs_asked_for_are_read() {
         read.iter().map(|seen| seen.entry.id).collect::<Vec<_>>(),
         [first, third]
     );
+}
+
+/// Breaks: name every run ahead in `standing`, and each end wakes all that wait; or name the first clones, not the last.
+#[test]
+fn an_end_wakes_the_runs_it_may_let_go_and_no_other() {
+    const PLACES: usize = 2;
+    let machine = Machine::new();
+    let places = NonZeroUsize::new(PLACES).expect("not zero");
+    let mut waiting: VecDeque<Place> = (0..40)
+        .map(|n| {
+            let clone = machine.path(&format!("clone {n}"));
+            let what = What {
+                clone,
+                ..machine.what(&["true"])
+            };
+            machine.runs.add(what, SystemClock.now().into()).expect("a place")
+        })
+        .collect();
+    let mut looks: Vec<Over> = waiting.iter().map(|_| Over::default()).collect();
+    for _ in 0..10 {
+        let gone = waiting.front().expect("a run").id();
+        let mut woken = 0;
+        for (at, place) in waiting.iter().enumerate() {
+            let over = &mut looks[usize::try_from(place.id()).expect("a number") - 1];
+            match machine.runs.standing(place.entry(), places, over).expect("a look") {
+                Standing::First(_) => assert!(at < PLACES, "{at}"),
+                Standing::Behind(ahead) => {
+                    assert!(at >= PLACES, "{at}");
+                    woken += usize::from(ahead.iter().any(|(id, _)| *id == gone));
+                }
+            }
+        }
+        // The next in line alone.
+        assert_eq!(woken, 1);
+        drop(waiting.pop_front());
+    }
+}
+
+/// Break: let a run that bars be one of several that a run waits for.
+#[test]
+fn a_run_waits_for_the_last_one_of_its_clone_alone() {
+    let machine = Machine::new();
+    let add = |clone: &str| {
+        let what = What {
+            clone: machine.path(clone),
+            ..machine.what(&["true"])
+        };
+        machine.runs.add(what, SystemClock.now().into()).expect("a place")
+    };
+    let runs = ["mine", "other", "mine", "another", "mine"].map(add);
+    let [.., last, _, mine] = &runs;
+    let places = NonZeroUsize::new(3).expect("not zero");
+    let standing = machine.runs.standing(mine.entry(), places, &mut Over::default());
+    assert_eq!(
+        standing.expect("a look"),
+        Standing::Behind(vec![(last.id(), Lane::Main)])
+    );
+}
+
+/// Break: name the last run alone in `standing`.
+#[test]
+fn a_further_part_hears_that_the_part_before_it_was_taken_out() {
+    let machine = Machine::new();
+    let add = |what| machine.runs.add(what, SystemClock.now().into()).expect("a place");
+    let part = || What {
+        front: Some("measurement".to_owned()),
+        alone: true,
+        ..machine.what(&["true"])
+    };
+    let longest = add(machine.what(&["true"]));
+    let (first, second) = (add(part()), add(part()));
+    let look = || {
+        let standing = machine
+            .runs
+            .standing(second.entry(), NonZeroUsize::MIN, &mut Over::default());
+        standing.expect("a look")
+    };
+    let behind = [longest.id(), first.id()].map(|id| (id, Lane::Main));
+    assert_eq!(look(), Standing::Behind(behind.to_vec()));
+    drop(first);
+    assert_eq!(look(), Standing::First(1));
+}
+
+/// Break: remember no run that is over.
+#[test]
+fn a_run_that_is_over_is_read_once() {
+    let machine = Machine::new();
+    let over = machine.add(machine.what(&["true"]));
+    machine.ended(over);
+    let mine = machine
+        .runs
+        .add(machine.what(&["true"]), SystemClock.now().into())
+        .expect("a place");
+    let (runs, entry) = (machine.runs.clone(), mine.entry().clone());
+    let mut known = Over::default();
+    let first = runs.standing(&entry, NonZeroUsize::MIN, &mut known);
+    assert_eq!(first.expect("a look"), Standing::First(1));
+    // Whoever opens a pipe without a writer waits for one.
+    let file = format!("runs/{over}.json");
+    fs::remove_file(machine.path(&file)).expect("its file");
+    machine.pipe(&file);
+    let (told, heard) = mpsc::channel();
+    thread::spawn(move || told.send(runs.standing(&entry, NonZeroUsize::MIN, &mut known)));
+    let second = heard
+        .recv_timeout(Duration::from_secs(10))
+        .expect("no wait for the pipe");
+    assert_eq!(second.expect("a look"), Standing::First(1));
 }
 
 #[test]
