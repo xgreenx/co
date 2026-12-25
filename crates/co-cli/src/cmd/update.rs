@@ -50,6 +50,7 @@ mod noted;
 mod pin;
 mod stopped;
 mod swapped;
+pub mod trial;
 pub mod version;
 pub(crate) mod web;
 
