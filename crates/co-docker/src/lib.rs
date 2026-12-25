@@ -14,6 +14,7 @@ mod containers;
 mod disk;
 mod holds;
 mod kernel;
+mod leftovers;
 mod machine;
 mod routes;
 mod rules;
@@ -22,6 +23,7 @@ pub use containers::{Container, Docker, DockerError};
 pub use disk::{GaveBack, Kept, NoSize, Size, TRIMMER, TrimError, UNHURRIED};
 pub use holds::{Due, Hold, HoldError, Holder, Holds};
 pub use kernel::KernelSeen;
+pub use leftovers::{ContainerId, Label, Labels, Leftover, Leftovers, LeftoversError, NoContainerId};
 pub use machine::{Machine, MachineError};
 pub use routes::{
     AskExtend, AskHold, Because, DoneRoute, ExtendRoute, Given, Held, HoldRoute, LookRoute, NoReason, NotHeld,

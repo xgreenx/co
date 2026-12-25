@@ -10,20 +10,19 @@ use std::time::Duration;
 
 use clap::Args;
 use co_core::{
-    Command, CommandRunner as _, Done, Env, GitDir, ORIGIN_MAIN, PrState, PullRequestRef, Refusal, Repo, Sha,
-    ShortSha as _, System,
+    Command, CommandRunner as _, Done, Env, PrState, PullRequestRef, Refusal, Repo, Sha, ShortSha as _, System,
 };
 use co_github::{Commit, CommitError, GitHub, Landed, PullRequest};
 use co_store::store::Store;
 use co_web::Served;
 
 use super::beside::ACTS;
+use super::main_git::MainGit;
 use super::web::{Page, WEB, Web};
 use super::{CompanyDaemon, FOLDER};
 use crate::Context;
 use crate::cmd::msg::Print as _;
 use crate::cmd::settings::Setting;
-use crate::main_head::MainHead;
 
 /// How long one call of git or gh may take.
 const CALL: Duration = Duration::from_secs(60);
@@ -70,9 +69,11 @@ pub trait Requests {
 }
 
 /// The company's own: gh as its shim runs it, and `co pr merge`.
-struct CompanyRequests<'a> {
-    main: &'a Path,
-    env: &'a Env,
+pub(crate) struct CompanyRequests<'a> {
+    /// The main checkout.
+    pub(crate) main: &'a Path,
+    /// The environment gh and co run with.
+    pub(crate) env: &'a Env,
 }
 
 impl Requests for CompanyRequests<'_> {
@@ -138,11 +139,10 @@ impl Live<'_> {
             return self.pull(&head, &named, out);
         };
         let newest = &next.newest;
-        let ours = GitDir::of(&self.main).and_then(|git| git.origin());
-        let ours = ours.ok_or_else(|| Refusal::new("the main checkout's origin is no repository on GitHub"))?;
+        let ours = self.here().repository()?;
         let Some(request) = self.asked(&ours, &next)? else {
             let branch = next.branch();
-            if self.tip(&self.address()?, &branch)?.is_none() {
+            if self.here().tip(&self.here().address()?, &branch)?.is_none() {
                 self.push(&head, &next)?;
             }
             let link = self.requests.open(&ours, &branch, &next.title(), &next.body())?;
@@ -164,7 +164,9 @@ impl Live<'_> {
     /// The open request that a run before made for one of the commits of `next`, the newest first: it goes in before a
     /// newer commit gets its own. Refused where the newest commit's was closed.
     fn asked(&self, ours: &Repo, next: &Next) -> Result<Option<PullRequest>, Refusal> {
-        let pushed = self.git(&["ls-remote", &self.address()?, &format!("refs/heads/{BRANCH}*")])?;
+        let pushed = self
+            .here()
+            .git(&["ls-remote", &self.here().address()?, &format!("refs/heads/{BRANCH}*")])?;
         let mut closed = None;
         for one in &next.brings {
             let branch = branch(&one.commit);
@@ -194,20 +196,14 @@ impl Live<'_> {
 
     /// The commit of origin's main after a fetch now, and the page that it names.
     fn fetched(&self) -> Result<(Sha, Commit), Refusal> {
-        self.git(&[
-            "fetch",
-            "--quiet",
-            &self.address()?,
-            "+refs/heads/main:refs/remotes/origin/main",
-        ])?;
-        let head = self.commit(ORIGIN_MAIN)?;
+        let head = self.here().fetched()?;
         let page = self.page_at(&head)?;
         Ok((head, page))
     }
 
     /// The page that `commit` of the main checkout names.
     fn page_at(&self, commit: &Sha) -> Result<Commit, Refusal> {
-        let web = self.git(&["show", &format!("{commit}:{WEB}")])?;
+        let web = self.here().git(&["show", &format!("{commit}:{WEB}")])?;
         let web: Web = web
             .parse()
             .map_err(|e| Refusal::new(format!("{WEB} at {commit} does not read: {e}")))?;
@@ -218,7 +214,7 @@ impl Live<'_> {
     /// not is said on `out`.
     fn next(&self, named: &Commit, out: &mut dyn Write) -> Result<Option<Next>, Refusal> {
         let unread = |e| Refusal::new(format!("cannot read what {} merged: {e}", named.repo));
-        let tip = self.tip(&named.url(), "main")?;
+        let tip = self.here().tip(&named.url(), "main")?;
         let tip = tip.ok_or_else(|| Refusal::new(format!("{} has no main", named.repo)))?;
         let held = self.github.contains(&named.repo, &named.rev, tip.as_str());
         if !held.map_err(unread)? {
@@ -251,47 +247,52 @@ impl Live<'_> {
     /// line. It is made of git's objects alone, so nothing in the main checkout moves.
     fn push(&self, head: &Sha, next: &Next) -> Result<(), Refusal> {
         let Next { named, newest, .. } = next;
-        let web = self.git(&["show", &format!("{head}:{WEB}")])?;
+        let web = self.here().git(&["show", &format!("{head}:{WEB}")])?;
         if web.matches(named.rev.as_str()).count() != 1 {
             return Err(Refusal::new(format!("{WEB} does not hold {} once", named.rev)));
         }
         let web = web.replace(named.rev.as_str(), newest.rev.as_str());
         let id = |told: String| told.trim().to_owned();
-        let mut made = id(self.fed(&["hash-object", "-w", "--stdin"], &web)?);
+        let mut made = id(self.here().fed(&["hash-object", "-w", "--stdin"], &web)?);
         // From the file up: each folder is written anew with the new id in the old one's place.
         for (folder, entry) in [(format!("{head}:build"), WEB), (head.to_string(), "build")] {
-            let old = id(self.git(&["rev-parse", &format!("{head}:{entry}")])?);
-            let tree = self.git(&["ls-tree", "-z", &folder])?;
+            let old = id(self.here().git(&["rev-parse", &format!("{head}:{entry}")])?);
+            let tree = self.here().git(&["ls-tree", "-z", &folder])?;
             let name = entry.rsplit('/').next().unwrap_or(entry);
             let (was, is) = (format!("{old}\t{name}\0"), format!("{made}\t{name}\0"));
-            made = id(self.fed(&["mktree", "-z"], &tree.replace(&was, &is))?);
+            made = id(self.here().fed(&["mktree", "-z"], &tree.replace(&was, &is))?);
         }
-        let who = self.git(&["var", "GIT_COMMITTER_IDENT"])?;
+        let who = self.here().git(&["var", "GIT_COMMITTER_IDENT"])?;
         let who = who.split_inclusive('>').next().unwrap_or_default();
         let message = format!("{}\n\nSigned-off-by: {who}\n", next.title());
-        let commit = id(self.fed(&["commit-tree", &made, "-p", head.as_str()], &message)?);
-        self.git(&[
-            "push",
-            "--quiet",
-            &self.address()?,
-            &format!("{commit}:refs/heads/{}", next.branch()),
-        ])
-        .map(drop)
+        let commit = id(self
+            .here()
+            .fed(&["commit-tree", &made, "-p", head.as_str()], &message)?);
+        self.here()
+            .git(&[
+                "push",
+                "--quiet",
+                &self.here().address()?,
+                &format!("{commit}:refs/heads/{}", next.branch()),
+            ])
+            .map(drop)
     }
 
     /// Brings `head`, which names `page`, into the main checkout, whose hook starts the update, and waits until the
     /// page's server serves it. Refused where the pull brings more than the page: that restarts every service.
     fn pull(&self, head: &Sha, page: &Commit, out: &mut dyn Write) -> Result<(), Refusal> {
-        let here = self.commit("HEAD")?;
+        let here = self.here().commit("HEAD")?;
         if self.page_at(&here)?.rev != page.rev {
-            let branch = self.git(&["branch", "--show-current"])?;
+            let branch = self.here().git(&["branch", "--show-current"])?;
             if branch.trim() != "main" {
                 return Err(Refusal::new(format!(
                     "the main checkout is on {:?}, not main",
                     branch.trim()
                 )));
             }
-            let changed = self.git(&["diff", "--name-only", "-z", here.as_str(), head.as_str(), "--", "build"])?;
+            let changed =
+                self.here()
+                    .git(&["diff", "--name-only", "-z", here.as_str(), head.as_str(), "--", "build"])?;
             let more: Vec<&str> = changed
                 .split_terminator('\0')
                 .filter(|file| more_than_page(file))
@@ -303,7 +304,7 @@ impl Live<'_> {
                      pulled it, run this again"
                 )));
             }
-            self.git(&["merge", "--ff-only", "--quiet", head.as_str()])?;
+            self.here().git(&["merge", "--ff-only", "--quiet", head.as_str()])?;
             out.print(format_args!("pulled {head}\n"))?;
         }
         match self.page.serves(&page.rev, SERVES)? {
@@ -318,42 +319,12 @@ impl Live<'_> {
         }
     }
 
-    /// The commit that `rev` names in the main checkout.
-    fn commit(&self, rev: &str) -> Result<Sha, Refusal> {
-        let told = self.git(&["rev-parse", "--verify", &format!("{rev}^{{commit}}")])?;
-        told.trim().parse().map_err(|e| Refusal::new(format!("{rev}: {e}")))
-    }
-
-    /// The commit at the end of `branch` of `remote` now; none without that branch.
-    fn tip(&self, remote: &str, branch: &str) -> Result<Option<Sha>, Refusal> {
-        let told = self.git(&["ls-remote", remote, &format!("refs/heads/{branch}")])?;
-        let tip = told.split_whitespace().next();
-        tip.map(|tip| {
-            tip.parse()
-                .map_err(|e| Refusal::new(format!("{remote}, {branch}: {e}")))
-        })
-        .transpose()
-    }
-
-    /// Where the main checkout's pushes and fetches go: the company's address, checked against its settings.
-    fn address(&self) -> Result<String, Refusal> {
-        MainHead::address(&self.main, self.env)
-    }
-
-    fn git(&self, args: &[&str]) -> Result<String, Refusal> {
-        self.fed(args, "")
-    }
-
-    /// What git prints in the main checkout, given `input`.
-    fn fed(&self, args: &[&str], input: &str) -> Result<String, Refusal> {
-        let argv = ["git"].iter().chain(args).map(|&arg| arg.to_owned());
-        let git = Command::new(argv, CALL)
-            .cwd(&self.main)
-            .env(self.env.clone())
-            .input(input);
-        let failed = |why: String| Refusal::new(format!("git {}: {why}", args.join(" ")));
-        let done = System::default().run(&git).and_then(Done::checked);
-        String::from_utf8(done.map_err(|e| failed(e.to_string()))?.stdout).map_err(|e| failed(e.to_string()))
+    /// The main checkout, as git reads and writes it.
+    fn here(&self) -> MainGit<'_> {
+        MainGit {
+            main: &self.main,
+            env: self.env,
+        }
     }
 }
 

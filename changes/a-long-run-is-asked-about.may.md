@@ -1,1 +1,0 @@
-- **A member whose own command ran long in the background is asked what took so long.** `[long_run]` in `triggers.toml` names the length and the question; without it nobody is asked. A command that waits, serves or was stopped is not asked about.

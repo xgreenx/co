@@ -40,6 +40,7 @@ use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
 use crate::cmd::hook::unlisted::AsksToml;
 use crate::cmd::msg::Print;
+use crate::cmd::update::version::Trials;
 use crate::{Checked, Command, Context};
 
 /// `co settings`: reads every setting, and prints those the services read at their start, one name a line, as
@@ -205,13 +206,15 @@ pub enum Setting {
     Slack,
     /// The hints a session gets at a certain command or output.
     Triggers,
+    /// How a version of `co` is tried, and looked at once it serves.
+    Version,
     /// The tool servers of a woken member.
     Wake,
 }
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 33] = [
+    pub const ALL: [Setting; 34] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -244,6 +247,7 @@ impl Setting {
         Setting::Shell,
         Setting::Slack,
         Setting::Triggers,
+        Setting::Version,
         Setting::Wake,
     ];
 
@@ -282,6 +286,7 @@ impl Setting {
             Setting::Shell => "shell.toml",
             Setting::Slack => "slack.toml",
             Setting::Triggers => "triggers.toml",
+            Setting::Version => "version.toml",
             Setting::Wake => "wake.toml",
         }
     }
@@ -307,6 +312,7 @@ impl Setting {
                 | Setting::Shell
                 | Setting::Slack
                 | Setting::Triggers
+                | Setting::Version
         )
     }
 
@@ -386,6 +392,7 @@ impl Setting {
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
             Setting::Triggers => drop(Table::of(build)?),
+            Setting::Version => drop(Trials::of(build)?),
             Setting::Wake => drop(WakeServers::of(build)?),
         }
         Ok(())
