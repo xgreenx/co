@@ -104,6 +104,27 @@ impl Git<'_> {
         Ok(done.stdout)
     }
 
+    /// What `commit` changes in the files of `base`, byte for byte, as `git apply` takes it. The clone's settings and
+    /// attributes start no program for it.
+    pub(crate) fn difference(&self, base: &Sha, commit: &Sha) -> Result<Vec<u8>, Stays> {
+        let words = [
+            "diff",
+            "--binary",
+            "--full-index",
+            "--no-renames",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            base.as_str(),
+            commit.as_str(),
+        ];
+        let done = self.run(&words, "", None)?.checked();
+        let done = done.map_err(|error| Stays::Here(format!("git does not write the commit's changes: {error}")))?;
+        Ok(done.stdout)
+    }
+
     /// The tree of `commit`.
     pub(crate) fn tree_of(&self, commit: &Sha) -> Result<Sha, Stays> {
         self.sha(&format!("{commit}^{{tree}}"))

@@ -4,11 +4,11 @@ use std::io::Write;
 use std::path::Path;
 use std::thread;
 
-use co_core::{At, System};
+use co_core::{At, Sha, System};
 
 use super::git::Git;
 use super::macos::MacCode;
-use super::{Away, Goes, Job, Leaves, Machine, Search, Stays};
+use super::{Away, Goes, Job, Leaves, Machine, Parcel, Search, Stays};
 use crate::entry::What;
 
 /// All it takes to send a run: what may leave is asked again at the turn, since a branch can be hidden, or what was public
@@ -49,7 +49,11 @@ impl Sends<'_> {
             clone: &what.clone,
             runner: &System::default(),
         };
-        let files = git.archive(&job.commit)?;
+        // Its difference where the clone holds the commit that the machine has, else all files.
+        let files = |held: Option<&Sha>| match held {
+            Some(held) if git.holds(held)? => git.difference(held, &job.commit).map(Parcel::Difference),
+            _ => git.archive(&job.commit).map(Parcel::Tar),
+        };
         thread::scope(|both| {
             // Looked up while the job runs: it takes seconds, and the line stands at the end.
             let unbuilt = both.spawn(|| {

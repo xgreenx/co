@@ -116,11 +116,11 @@ impl Bench {
         self.folder.path()
     }
 
-    fn shown(&self) -> PathBuf {
+    pub(crate) fn shown(&self) -> PathBuf {
         self.folder.path().join("github/acme/tool")
     }
 
-    fn git_in(folder: &Path, words: &[&str]) -> Outcome<String> {
+    pub(crate) fn git_in(folder: &Path, words: &[&str]) -> Outcome<String> {
         let done = Command::new("git").arg("-C").arg(folder).args(words).output()?;
         if !done.status.success() {
             return Err(format!("git {words:?}: {}", String::from_utf8_lossy(&done.stderr)).into());
@@ -128,18 +128,18 @@ impl Bench {
         Ok(String::from_utf8(done.stdout)?.trim().to_owned())
     }
 
-    fn git(&self, words: &[&str]) -> Outcome<String> {
+    pub(crate) fn git(&self, words: &[&str]) -> Outcome<String> {
         Bench::git_in(&self.clone, words)
     }
 
-    fn put(&self, file: &str, text: impl AsRef<[u8]>) -> Outcome {
+    pub(crate) fn put(&self, file: &str, text: impl AsRef<[u8]>) -> Outcome {
         let path = self.clone.join(file);
         fs::create_dir_all(path.parent().ok_or("no folder")?)?;
         Ok(fs::write(path, text)?)
     }
 
     /// Commits these files.
-    fn commit(&self, files: &[(&str, &str)]) -> Outcome<Sha> {
+    pub(crate) fn commit(&self, files: &[(&str, &str)]) -> Outcome<Sha> {
         for (file, text) in files {
             self.put(file, text)?;
             self.git(&["add", file])?;
@@ -148,12 +148,12 @@ impl Bench {
         self.head()
     }
 
-    fn head(&self) -> Outcome<Sha> {
+    pub(crate) fn head(&self) -> Outcome<Sha> {
         Ok(self.git(&["rev-parse", "HEAD"])?.parse()?)
     }
 
     /// Pushes the clone's commit to `branch`.
-    fn push(&self, branch: &str) -> Outcome {
+    pub(crate) fn push(&self, branch: &str) -> Outcome {
         let to = self.shown().display().to_string();
         self.git(&["push", "-q", "--no-verify", &to, &format!("HEAD:refs/heads/{branch}")])?;
         Ok(())

@@ -15,6 +15,16 @@ use super::{Machine as Queue, THERE};
 const STARTED: &str = "echo 'started 7 0123456789abcdef0123456789abcdef'";
 const PASSED: &str = "echo 'test result: ok. 3 passed; 0 failed; 0 ignored'";
 
+/// What keeps the call's order in `sent`, tells a job of a public commit that the machine holds `base`, and keeps what
+/// follows.
+fn hears(bench: &Bench, base: &str) -> String {
+    let sent = bench.folder().join("sent");
+    let sent = sent.display();
+    format!(
+        "read -r order; echo \"$order\" > '{sent}'\ncase $order in *'\"send\":\"diff\"'*) echo 'base {base}'; esac\ncat >> '{sent}'"
+    )
+}
+
 /// The line and the exit code by which a job ends with `code`.
 fn ends(code: i32) -> String {
     format!("echo 'ended 0123456789abcdef0123456789abcdef {code} 9'\nexit {code}")
@@ -33,7 +43,7 @@ fn the_files_go_as_they_were_when_the_run_was_added() -> Outcome {
     let what = bench.of(bench.edited("kept.txt", "as it was added\n")?)?;
     bench.edited("kept.txt", "of a later edit\n")?;
     let files = bench.folder().join("sent");
-    let call = format!("cat > '{}'\n{STARTED}\n{PASSED}\n{}", files.display(), ends(0));
+    let call = format!("{}\n{STARTED}\n{PASSED}\n{}", hears(&bench, "none"), ends(0));
     let id = sent(&queue, &bench, what, &call)?;
     assert_eq!(queue.ended(id), State::Ended(End::Passed), "{}", queue.output(id));
     let sent = String::from_utf8_lossy(&fs::read(files)?).into_owned();
@@ -52,7 +62,7 @@ fn a_red_job_is_a_failed_run_whatever_its_code() -> Outcome {
     let bench = Bench::open()?;
     for code in [101, 75, 77] {
         let queue = Queue::new();
-        let call = format!("cat > /dev/null\n{STARTED}\n{PASSED}\n{}", ends(code));
+        let call = format!("{}\n{STARTED}\n{PASSED}\n{}", hears(&bench, "none"), ends(code));
         let id = sent(&queue, &bench, bench.run(&TEST)?, &call)?;
         assert_eq!(queue.ended(id), State::Ended(End::Failed(Some(code))));
     }
@@ -102,7 +112,10 @@ fn whoever_takes_a_run_out_ends_its_call() -> Outcome {
     let line = bench.folder().join("line");
     mkfifo(&line, Mode::S_IRWXU)?;
     // What the call starts holds the line too, so it ends once the last of them is gone.
-    let call = format!("exec 3> '{}'\necho up >&3\n{STARTED}\nexec sleep 600", line.display());
+    let call = format!(
+        "exec 3> '{}'\necho up >&3\necho 'base none'\n{STARTED}\nexec sleep 600",
+        line.display()
+    );
     let id = sent(&queue, &bench, bench.run(&TEST)?, &call)?;
     let mut line = fs::File::open(line)?;
     line.read_exact(&mut [0; 3])?;
@@ -114,5 +127,54 @@ fn whoever_takes_a_run_out_ends_its_call() -> Outcome {
     assert!(queue.runs.take_out(id, &out, GRACE)?);
     assert_eq!(line.read_to_end(&mut Vec::new())?, 0);
     assert_eq!(queue.ended(id), State::Out { out, building: false });
+    Ok(())
+}
+
+/// Breaks: send the tar where the clone holds the machine's commit; leave out `--binary`; or send changes before a push as a
+/// difference.
+#[test]
+fn a_public_commit_goes_as_its_difference_from_what_the_machine_holds() -> Outcome {
+    let bench = Bench::open()?;
+    let base = bench.head()?;
+    bench.put("picture.bin", (0..=255).collect::<Vec<u8>>())?;
+    bench.git(&["add", "picture.bin"])?;
+    bench.commit(&[("kept.txt", "changed\n")])?;
+    bench.push("work")?;
+    let ran = |what: What, base: &str| -> Outcome<Vec<u8>> {
+        let queue = Queue::new();
+        let call = format!("{}\n{STARTED}\n{PASSED}\n{}", hears(&bench, base), ends(0));
+        let id = sent(&queue, &bench, what, &call)?;
+        assert_eq!(queue.ended(id), State::Ended(End::Passed), "{}", queue.output(id));
+        let sent = fs::read(bench.folder().join("sent"))?;
+        let order = sent.iter().position(|byte| *byte == b'\n').ok_or("no order")?;
+        Ok(sent[order + 1..].to_vec())
+    };
+    let sent = ran(bench.run(&TEST)?, base.as_str())?;
+    let diff = sent.strip_prefix(b"diff\n").ok_or("no difference went")?;
+    // A checkout that holds the machine's commit alone takes it, and has the commit's files then.
+    let there = bench.folder().join("there");
+    fs::create_dir(&there)?;
+    let patch = bench.folder().join("patch");
+    fs::write(&patch, diff)?;
+    let [from, patch] = [bench.shown(), patch].map(|path| path.display().to_string());
+    for words in [
+        &["init", "-q"][..],
+        &["fetch", "-q", &from, "main"],
+        &["read-tree", base.as_str()],
+        &["apply", "--cached", &patch],
+    ] {
+        Bench::git_in(&there, words)?;
+    }
+    assert_eq!(
+        Bench::git_in(&there, &["write-tree"])?,
+        bench.git(&["rev-parse", "HEAD^{tree}"])?
+    );
+    for unknown in ["none", "ffffffffffffffffffffffffffffffffffffffff"] {
+        let sent = ran(bench.run(&TEST)?, unknown)?;
+        assert!(sent.starts_with(b"tar\n"), "{unknown}");
+    }
+    let changes = ran(bench.of(bench.edited("kept.txt", "not pushed\n")?)?, base.as_str())?;
+    // Their order asks for no commit of the machine's, so the tar stands right behind it: git begins one with this name.
+    assert!(changes.starts_with(b"pax_global_header"));
     Ok(())
 }

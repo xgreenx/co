@@ -22,6 +22,8 @@ static WAITS: LazyLock<Regex> = pattern!(r"^waits ([0-9]{1,4})$");
 /// The machine's first line of a job and its last. Both hold one word, new for each job, that the job never sees: it could
 /// print an end of its own.
 static STARTED: LazyLock<Regex> = pattern!(r"^started [0-9]+ ([0-9a-f]{32})$");
+/// The machine's answer to a job that may go as a difference: the commit whose files it holds, where it knows.
+static BASE: LazyLock<Regex> = pattern!(r"^base (?:([0-9a-f]{40})|none)$");
 static ENDED: LazyLock<Regex> = pattern!(r"^ended ([0-9a-f]{32}) ([0-9]{1,3}) [0-9]+$");
 
 /// How each test runner tells what it ran: every number of a match counts.
@@ -39,12 +41,21 @@ const LONGEST_LINE: u64 = 20_000;
 /// How many lines are read ahead of the log.
 const AHEAD: usize = 256;
 
+/// The files of a job, as they go over.
+pub enum Parcel {
+    /// The difference from a commit that the machine holds, as `git apply` takes it.
+    Difference(Vec<u8>),
+    /// All of them, as a tar.
+    Tar(Vec<u8>),
+}
+
 /// The first line of a call, which asks for the job; the files follow it.
 #[derive(Serialize)]
 struct Asked<'a> {
     repository: &'a Repo,
     commit: &'a Sha,
     command: &'a [String],
+    send: &'static str,
 }
 
 /// Another machine, as the words of the call that reaches it.
@@ -120,13 +131,24 @@ impl Machine {
         })
     }
 
-    /// Runs `job` over `files`, a tar of its commit, and gives the exit code of its command. The log goes to `log`;
-    /// `waits` stands while the job waits for a place there. The call is of this process's group, and ends with it.
-    pub fn run(&self, job: &Job, files: Vec<u8>, waits: &Path, log: &mut impl Write) -> Result<i32, Stays> {
+    /// Runs `job` and gives the exit code of its command. `files` makes what goes over, told which commit the machine holds
+    /// where it says one. The log goes to `log`; `waits` stands while the job waits for a place there. The call is of this
+    /// process's group, and ends with it.
+    pub fn run(
+        &self,
+        job: &Job,
+        files: impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
+        waits: &Path,
+        log: &mut impl Write,
+    ) -> Result<i32, Stays> {
         let asked = Asked {
             repository: &job.repo,
             commit: &job.commit,
             command: &job.command,
+            send: match job.public {
+                true => "diff",
+                false => "tar",
+            },
         };
         let mut sent =
             serde_json::to_vec(&asked).map_err(|error| Stays::Here(format!("the job is not written: {error}")))?;
@@ -145,20 +167,50 @@ impl Machine {
             .spawn()
             .map_err(|error| Stays::Here(format!("the call does not start: {error}")))?;
         let mut call = Call(child);
-        if let Some(mut to) = call.0.stdin.take() {
-            // A machine that is closed ends the call before it read all.
-            thread::spawn(move || to.write_all(&sent).and_then(|()| to.write_all(&files)));
-        }
-        let said = Said {
-            lines: call.lines()?,
-            patience: self.opens,
-        };
-        Heard {
+        let mut heard = Heard {
             job,
-            said,
+            said: Said {
+                lines: call.lines()?,
+                patience: self.opens,
+                silent: self.silent,
+            },
             log: Log::of(log, self.kept),
-        }
-        .end(&mut call, waits, self.silent)
+        };
+        let mut to = call
+            .0
+            .stdin
+            .take()
+            .ok_or_else(|| Stays::here("the call hears nothing"))?;
+        // A machine that is closed ends the call before it read all, and says so by its silence.
+        let told = to.write_all(&sent);
+        let parcel = match job.public {
+            true => {
+                let first = told
+                    .ok()
+                    .and_then(|()| heard.place(waits))
+                    .ok_or_else(Machine::closed)?;
+                let base = BASE.captures(&first).ok_or_else(Machine::closed)?;
+                let base = base.get(1).and_then(|base| base.as_str().parse().ok());
+                files(base.as_ref())?
+            }
+            false => files(None)?,
+        };
+        let public = job.public;
+        thread::spawn(move || {
+            let (kind, bytes) = match &parcel {
+                Parcel::Difference(bytes) => ("diff\n", bytes),
+                Parcel::Tar(bytes) => ("tar\n", bytes),
+            };
+            if public {
+                to.write_all(kind.as_bytes())?;
+            }
+            to.write_all(bytes)
+        });
+        heard.end(&mut call, waits)
+    }
+
+    fn closed() -> Stays {
+        Stays::Shut("the other machine is closed or silent".to_owned())
     }
 }
 
@@ -205,13 +257,18 @@ impl Drop for Call {
 /// The lines that come, each within the time the machine has for it.
 struct Said {
     lines: Receiver<String>,
+    /// The time for the next one.
     patience: Duration,
+    /// The time for each after the first.
+    silent: Duration,
 }
 
 impl Said {
     /// The next line; none once the call has ended or was silent for too long.
     fn next(&mut self) -> Result<String, RecvTimeoutError> {
-        self.lines.recv_timeout(self.patience)
+        let line = self.lines.recv_timeout(self.patience);
+        self.patience = self.silent;
+        line
     }
 }
 
@@ -234,7 +291,7 @@ struct Heard<'a, W: Write> {
 }
 
 impl<W: Write> Heard<'_, W> {
-    /// The word of the machine's first line, once the job has its place.
+    /// What the machine says next beside how many calls stand before this one.
     fn place(&mut self, waits: &Path) -> Option<String> {
         let mut before = None;
         let mut stands = None;
@@ -244,7 +301,7 @@ impl<W: Write> Heard<'_, W> {
                 .captures(&line)
                 .map(|found| found[1].parse::<u16>().unwrap_or(u16::MAX))
             else {
-                return STARTED.captures(&line).map(|found| found[1].to_owned());
+                return Some(line);
             };
             if stands.is_none() && fs::write(waits, "").is_ok() {
                 stands = Some(Waits(waits));
@@ -257,10 +314,10 @@ impl<W: Write> Heard<'_, W> {
         }
     }
 
-    fn end(mut self, call: &mut Call, waits: &Path, silent: Duration) -> Result<i32, Stays> {
-        let closed = || Stays::Shut("the other machine is closed or silent".to_owned());
-        let word = self.place(waits).ok_or_else(closed)?;
-        self.said.patience = silent;
+    fn end(mut self, call: &mut Call, waits: &Path) -> Result<i32, Stays> {
+        let started = self.place(waits).ok_or_else(Machine::closed)?;
+        let started = STARTED.captures(&started).ok_or_else(Machine::closed)?;
+        let word = &started[1];
         self.log
             .say(&format!("away: on the other machine, commit {}", self.job.commit));
         let mut ran = Ran::default();
@@ -282,7 +339,7 @@ impl<W: Write> Heard<'_, W> {
         self.log.end();
         let end = last.as_deref().and_then(|last| ENDED.captures(last));
         let code = end
-            .filter(|end| end[1] == word)
+            .filter(|end| end[1] == *word)
             .and_then(|end| end[2].parse::<u8>().ok())
             .map(i32::from);
         // The call ends with the job's code too.

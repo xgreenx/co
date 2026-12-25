@@ -19,7 +19,7 @@ mod seen;
 mod sends;
 
 use git::{Change, Git};
-pub use machine::Machine;
+pub use machine::{Machine, Parcel};
 use macos::MacCode;
 use seen::{GitHub, Shown};
 pub use sends::Sends;
@@ -123,6 +123,9 @@ pub struct Job {
     pub repo: Repo,
     /// The commit whose files it tests: a public one, or changes on such a one that no branch holds.
     pub commit: Sha,
+    /// Whether GitHub shows that commit to strangers. Its difference may then go in place of all files: one of changes
+    /// could hold a file's bytes as git packs them, which the search before a push does not read.
+    pub public: bool,
     /// The words of the command.
     pub command: Vec<String>,
 }
@@ -197,7 +200,8 @@ impl Away<'_> {
         };
         self.unseen(&files)?;
         let public = files.public()?;
-        let goes = match git.tree_of(&public)? == *tree {
+        let shows = git.tree_of(&public)? == *tree;
+        let goes = match shows {
             true => public,
             false if !self.leaves.unpushed.contains(repo) => {
                 return Err(Stays::Here(format!(
@@ -220,6 +224,7 @@ impl Away<'_> {
         Ok(Job {
             repo: repo.clone(),
             commit: goes,
+            public: shows,
             command,
         })
     }

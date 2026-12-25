@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use co_fixtures::Program as _;
-use co_run::{Job, Machine, Stays};
+use co_run::{Job, Machine, Parcel, Stays};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -30,6 +30,7 @@ impl Bench {
             job: Job {
                 repo: "acme/tool".parse()?,
                 commit: COMMIT.parse()?,
+                public: false,
                 command: command.iter().map(|word| (*word).to_owned()).collect(),
             },
             kept: 2_000_000,
@@ -68,7 +69,12 @@ impl Bench {
 
     fn run(&self, machine: &Machine) -> Outcome<(Result<i32, Stays>, String)> {
         let mut log = Vec::new();
-        let ended = machine.run(&self.job, b"the files".to_vec(), &self.waits(), &mut log);
+        let ended = machine.run(
+            &self.job,
+            |_| Ok(Parcel::Tar(b"the files".to_vec())),
+            &self.waits(),
+            &mut log,
+        );
         Ok((ended, String::from_utf8(log)?))
     }
 }
@@ -98,7 +104,7 @@ fn the_job_and_its_files_go_and_nothing_of_the_session() -> Outcome {
     let bench = Bench::cargo()?;
     let (end, _) = bench.says(&[STARTED, PASSED, &ended(0)], 0)?;
     assert_eq!(end, Ok(0));
-    let asked = format!(r#"{{"repository":"acme/tool","commit":"{COMMIT}","command":["cargo","test"]}}"#);
+    let asked = format!(r#"{{"repository":"acme/tool","commit":"{COMMIT}","command":["cargo","test"],"send":"tar"}}"#);
     let sent = fs::read_to_string(bench.folder.path().join("sent"))?;
     assert_eq!(sent, format!("{asked}\nthe files"));
     let env = fs::read_to_string(bench.folder.path().join("env"))?;
@@ -190,6 +196,22 @@ fn a_machine_that_is_closed_or_silent_ran_nothing() -> Outcome {
         ..bench.machine(&format!("echo '{STARTED}'\nexec sleep 30\n"))?
     };
     assert_eq!(bench.run(&stops)?.0, lost());
+    Ok(())
+}
+
+/// Break: give each line before the job's start the time of the first one.
+#[test]
+fn a_run_waits_for_its_place_longer_than_a_machine_has_to_open() -> Outcome {
+    let bench = Bench::cargo()?;
+    let script = format!(
+        "echo 'waits 1'\nsleep 1\necho '{STARTED}'\necho '{PASSED}'\necho '{}'\n",
+        ended(0)
+    );
+    let slow = Machine {
+        opens: Duration::from_millis(500),
+        ..bench.machine(&script)?
+    };
+    assert_eq!(bench.run(&slow)?.0, Ok(0));
     Ok(())
 }
 
