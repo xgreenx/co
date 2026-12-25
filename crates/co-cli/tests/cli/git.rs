@@ -111,7 +111,8 @@ impl Office {
 
 /// Each item of the shim's list goes straight to git, and so with no `co` there; each other call goes to `co`, and with
 /// none there it doesn't run. Breaks: take an item off the list; add a command that writes, an option that starts a
-/// program or writes a file, or letters written together; or run git where `co` is missing.
+/// program or writes a file, or letters written together; take `-c` or a last `-C` before a read; or run git where `co`
+/// is missing.
 #[test]
 fn reads_of_the_list_alone_go_past_co() -> Outcome {
     let office = Office::open()?;
@@ -148,10 +149,20 @@ fn reads_of_the_list_alone_go_past_co() -> Outcome {
     let mut plain: Vec<Vec<&str>> = commands.iter().map(|command| vec![*command]).collect();
     plain.extend(options.split_whitespace().map(|option| vec!["log", option, "a b"]));
     plain.push(vec!["diff", "main", "--", "--output=x", "-O"]);
+    plain.push(vec!["-C", "x", "status"]);
+    plain.push(vec!["-C", "x", "--no-replace-objects", "-C", "a b", "log", "-1"]);
     let judged = [
         &[][..],
         &["--version"],
-        &["-C", "x", "status"],
+        &["-C"],
+        &["-C", "status"],
+        &["-C", "x"],
+        &["-Cx", "status"],
+        &["-C", "x", "push"],
+        &["-C", "x", "-c", "a.b=c", "status"],
+        &["-C", "x", "diff", "--output=x"],
+        &["--no-replace-objects"],
+        &["--no-replace-objects", "commit"],
         &["-c", "a.b=c", "status"],
         &["--config-env=a.b=HOME", "log"],
         &["--config-env", "a.b=HOME", "log"],
@@ -211,7 +222,7 @@ fn reads_of_the_list_alone_go_past_co() -> Outcome {
 fn git_runs_with_two_transports_and_traces_that_hide_credentials() -> Outcome {
     let office = Office::open()?;
     let path = office.echoing()?;
-    for args in [&["status"][..], &["-C", ".", "status"], &["--", "x"]] {
+    for args in [&["status"][..], &["-c", "a.b=c", "status"], &["--", "x"]] {
         for set in [&[("GIT_ALLOW_PROTOCOL", "ext:ssh"), ("GIT_TRACE_REDACT", "0")][..], &[]] {
             for program in ["main/bin/shims/git", "main/bin/co"] {
                 let words = match program {
@@ -262,6 +273,39 @@ fn a_read_finds_the_real_git_behind_each_spelling_of_the_shims_folder() -> Outco
             .output()?;
         let said = String::from_utf8(out.stdout)?;
         assert_eq!(said, "git https:file hidden status\n", "{folders:?}: {}", out.status);
+    }
+    Ok(())
+}
+
+/// On macOS both ways start the git of the developer tools and not the system's stub, which sets variables of the tools for
+/// what it starts. Break: take the look for the tools out of the shim, or `real` out of `co git`.
+#[cfg(target_os = "macos")]
+#[test]
+fn git_starts_without_the_system_s_stub() -> Outcome {
+    let selected = Path::new("/var/db/xcode_select_link");
+    let tools = match selected.is_symlink() {
+        true => selected,
+        false => Path::new("/Applications/Xcode.app/Contents/Developer"),
+    };
+    assert!(tools.join("usr/bin/git").is_file(), "no git in {}", tools.display());
+    let office = Office::open()?;
+    office
+        .path("told")
+        .script("#!/bin/sh\necho \"by ${SDKROOT:+the stub}\"\n")?;
+    fs::write(office.path("clone/a"), "one\n")?;
+    assert_eq!(office.refused("clone", &["add", "a"])?, None);
+    fs::write(office.path("clone/a"), "two\n")?;
+    for args in [&["diff"][..], &["-c", "a.b=c", "diff"]] {
+        let out = office
+            .command(office.path("main/bin/shims/git"), "clone", args)
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", office.path("main/bin/shims").display()),
+            )
+            .env("GIT_EXTERNAL_DIFF", office.path("told"))
+            .env_remove("SDKROOT")
+            .output()?;
+        assert_eq!(String::from_utf8(out.stdout)?, "by \n", "{args:?}");
     }
     Ok(())
 }
