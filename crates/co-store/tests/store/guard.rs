@@ -112,6 +112,23 @@ fn the_hook_goes_where_the_repositorys_settings_send_git() {
     assert!(fixture.root().join("elsewhere/reference-transaction").is_file());
 }
 
+/// Break: read a relative `core.hooksPath` against the main checkout alone, and a commit in the store's own work tree,
+/// where git reads it, passes.
+#[test]
+fn a_relative_hooks_path_guards_the_store_and_the_checkout() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    git(&main, &["config", "core.hooksPath", "own-hooks"]);
+    written(&clones.store(&main, Writers::Any));
+    let tasks = main.join(".tasks");
+    let committed = member_git(&tasks, &["commit", "-q", "--allow-empty", "-m", "trial"], None);
+    assert!(!committed.status.success(), "a commit in the store's work tree");
+    let head = git(&tasks, &["rev-parse", "HEAD"]);
+    let moved = member_git(&main, &["update-ref", "refs/heads/tasks", "HEAD"], None);
+    assert!(!moved.status.success(), "an update from the checkout");
+    assert_eq!(git(&tasks, &["rev-parse", "HEAD"]), head);
+}
+
 /// Break: let co write wherever a `.git` leads, and a copy that kept the file commits onto the store's branch.
 #[test]
 fn co_writes_in_no_copy_whose_git_file_names_the_store() {
