@@ -2,7 +2,7 @@
 //! the member reads.
 
 use std::error::Error;
-use std::fs::{self, Permissions};
+use std::fs::{self, File, Permissions};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -16,6 +16,8 @@ use co_core::Home;
 use co_core::daemon::StoreId;
 use co_watch::duty::Duty as _;
 use jiff::{SignedDuration, Timestamp};
+#[cfg(target_os = "macos")]
+use rustix::fs::{CWD, CloneFlags, fclonefileat};
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -1589,7 +1591,7 @@ fn a_folder_moved_in_is_new_to_the_list() -> Outcome {
     }
     fs::create_dir_all(tree.join("1/2/3/.box"))?;
     // Linux may stamp its last new name and its move alike, and the move is what is tried.
-    fs::File::open(&tree)?.set_modified(SystemTime::UNIX_EPOCH)?;
+    File::open(&tree)?.set_modified(SystemTime::UNIX_EPOCH)?;
     // The moment by the clock that stamps the files: Linux's lags behind the one a program reads.
     let clock = home.join("clock");
     fs::write(&clock, "")?;
@@ -1666,7 +1668,110 @@ fn the_daemon_lists_the_closed_places_for_its_owner_alone() -> Outcome {
         .iter()
         .map(|file| file.metadata().map(|file| file.mode() & 0o777))
         .collect::<Result<_, _>>()?;
-    assert_eq!(modes, [0o600]);
+    assert_eq!(modes, [0o600; 2]);
+    Ok(())
+}
+
+/// A closed folder that is new, was moved or got its name lies in a folder that changed; those above it did not. Breaks:
+/// go by the folder above, or by the time a program can set; or leave the folders below one that did not change unasked.
+#[test]
+fn a_walk_finds_what_came_below_a_folder_that_did_not_change() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
+    let work = desk.home.path().join("work");
+    let depth = |name: &str| work.join(name).join("1/2/3");
+    let elsewhere = desk.home.path().join("elsewhere");
+    for folder in [
+        depth("new"),
+        depth("moved"),
+        depth("named").join("box"),
+        elsewhere.join("in/.box"),
+    ] {
+        fs::create_dir_all(folder)?;
+    }
+    // The folders were made just now: a walk that begins as they change keeps none of them.
+    let calm = |seconds| Timestamp::now() + SignedDuration::from_secs(seconds);
+    let state = desk.listed(calm(10))?;
+    let closed = Closed::of(desk.main.path(), desk.home.path())?.listed_in(Some(state.clone()));
+    let found = |now: Timestamp| -> Result<_, Box<dyn Error>> {
+        let mut walk = closed.places(now)?;
+        walk.save(&state)?;
+        let mut places = Places::read(&state, now)
+            .ok_or("no list")?
+            .below(&work, ".box")
+            .ok_or("unknown")?;
+        places.sort();
+        Ok((places, walk.counts().1))
+    };
+    assert_eq!(found(calm(20))?, (vec![], 0));
+
+    let times = fs::metadata(depth("new"))?.modified()?;
+    fs::create_dir(depth("new").join(".box"))?;
+    File::open(depth("new"))?.set_modified(times)?;
+    fs::rename(elsewhere.join("in"), depth("moved").join("in"))?;
+    fs::rename(depth("named").join("box"), depth("named").join(".box"))?;
+    let all = vec![
+        depth("moved").join("in/.box"),
+        depth("named").join(".box"),
+        depth("new").join(".box"),
+    ];
+    // The three that changed, and the one that was moved in.
+    assert_eq!(found(calm(30))?, (all.clone(), 4));
+    assert_eq!(found(calm(40))?, (all.clone(), 0));
+
+    fs::remove_dir(depth("new").join(".box"))?;
+    assert_eq!(found(calm(50))?, (all.get(..2).ok_or("fewer")?.to_vec(), 1));
+    Ok(())
+}
+
+/// A folder cloned in whole leaves the time of the one it comes into as it was. Break: go by the time alone.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_walk_finds_what_lies_in_a_folder_that_was_cloned_in() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
+    let (work, from) = (desk.home.path().join("work"), desk.home.path().join("from"));
+    fs::create_dir_all(work.join("a"))?;
+    fs::create_dir_all(from.join(".box"))?;
+    let calm = |seconds| Timestamp::now() + SignedDuration::from_secs(seconds);
+    let state = desk.listed(calm(10))?;
+    let changed = |folder: PathBuf| fs::metadata(folder).map(|stands| (stands.ctime(), stands.ctime_nsec()));
+    let before = changed(work.join("a"))?;
+    fclonefileat(File::open(from)?, CWD, work.join("a/in"), CloneFlags::empty())?;
+    assert_eq!(changed(work.join("a"))?, before);
+
+    desk.listed(calm(20))?;
+    let places = Places::read(&state, calm(20)).ok_or("no list")?;
+    assert_eq!(places.below(&work, ".box"), Some(vec![work.join("a/in/.box")]));
+    Ok(())
+}
+
+/// Breaks: keep a folder that changed as the walk began; or go by a tree that other rules made, or by any other than the
+/// one that the list names: one that somebody changed hides a folder.
+#[test]
+fn a_walk_opens_every_folder_where_the_last_one_says_nothing_sure() -> Outcome {
+    let settings = |name: &str| format!(r#"{{"permissions":{{"deny":["Read(~/work/**/{name}/**)"]}}}}"#);
+    let desk = Desk::open(&settings(".box"))?;
+    let home = desk.home.path();
+    fs::create_dir_all(home.join("work/a/.pail"))?;
+    let later = |seconds| Timestamp::now() + SignedDuration::from_secs(seconds);
+    let state = desk.listed(Timestamp::now())?;
+    let opened = |seconds| -> Result<usize, Box<dyn Error>> {
+        let mut walk = Closed::of(desk.main.path(), home)?
+            .listed_in(Some(state.clone()))
+            .places(later(seconds))?;
+        walk.save(&state)?;
+        Ok(walk.counts().1)
+    };
+    assert_eq!(opened(10)?, 3);
+    assert_eq!(opened(20)?, 0);
+
+    fs::write(desk.main.path().join(".claude/settings.json"), settings(".pail"))?;
+    assert_eq!(opened(30)?, 2);
+    assert_eq!(opened(40)?, 0);
+
+    let tree = state.join("walked-folders.json");
+    let hides = fs::read_to_string(&tree)?.replace(r#"["a","#, r#"["b","#);
+    fs::write(&tree, hides)?;
+    assert_eq!(opened(50)?, 2);
     Ok(())
 }
 
