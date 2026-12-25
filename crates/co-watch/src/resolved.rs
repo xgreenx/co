@@ -608,15 +608,16 @@ impl News for PlanNews {
     fn wait(&mut self) -> io::Result<()> {
         loop {
             let (seen, now) = (self.moves, Instant::now());
-            let owes = self.owes.load(Ordering::SeqCst);
-            let resting = self.due.filter(|due| owes && *due > now);
+            let resting = self.due.filter(|due| *due > now);
             let moves = self.room.wait(resting.unwrap_or(now + IDLE), |mailroom| {
+                // A pass on another thread may begin to owe an offer while this waits.
+                let owes = self.owes.load(Ordering::SeqCst);
                 let followed = seen.and_then(|seen| seen.sessions);
                 let moves = Followed {
                     store: self.room.moves(Part::Store),
                     // A change that comes while they rest stays unseen, so it is news once they are due.
                     sessions: match resting {
-                        Some(_) => followed,
+                        Some(_) => followed.filter(|_| owes),
                         None => owes.then(|| self.room.moves(Part::Staff)),
                     },
                     questions: mailroom.questions().ends(),

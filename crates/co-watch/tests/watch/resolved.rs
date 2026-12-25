@@ -2,7 +2,8 @@
 
 use std::fs;
 use std::slice;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::{Finished, Paused, PrLinked, PrSettled, PrState, Refusal, Resumed};
@@ -316,6 +317,29 @@ fn a_free_row_is_offered_once_a_member_comes_to_rest() {
     news.wait().unwrap();
     assert_eq!(desk.heard(), [told(PEER, "T-0001 Last is free")]);
     assert_eq!(desk.heard(), []);
+}
+
+/// Break: ask whether an offer is owed before the wait and not at each look, and the row waits for the next change of a
+/// plan.
+#[test]
+fn a_wait_that_began_before_an_offer_was_owed_ends_with_the_sessions() {
+    let desk = Desk::waits(&[]);
+    assert_eq!(desk.heard(), []);
+    desk.after(&["| Last | free (developer) | | open |"]);
+    let mut busy = desk.duty(AtWork);
+    let mut news = busy.news().unwrap().unwrap();
+    news.wait().unwrap();
+    let (says, heard) = mpsc::channel();
+    let waiting = thread::spawn(move || {
+        says.send(()).unwrap();
+        news.wait().unwrap();
+        says.send(()).unwrap();
+    });
+    heard.recv().unwrap();
+    assert_eq!(desk.duties.turn(&mut busy), Passed::Told(Vec::new()));
+    desk.room.moved(Part::Staff);
+    heard.recv_timeout(Duration::from_secs(10)).unwrap();
+    waiting.join().unwrap();
 }
 
 /// Breaks: bring a pass at each change of the sessions, forget one that came while they rested, or let a change of the
