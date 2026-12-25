@@ -151,7 +151,7 @@ pub(crate) struct World {
 impl World {
     pub(crate) fn new() -> Outcome<World> {
         let shelf = Shelf::open()?;
-        let first = shelf.product().run(&["rev-parse", "HEAD"]);
+        let first = shelf.product().head();
         Ok(World { shelf, first })
     }
 

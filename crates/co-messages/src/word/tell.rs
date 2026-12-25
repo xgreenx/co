@@ -4,10 +4,8 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
-use co_core::{Body, Clock, MANAGER, Refusal, TEAM_LEAD, Whole as _, WordId};
-use co_store::Plan;
-use co_store::store::ReadStore;
-use co_store::task::{Task, TaskFile, Tasks as _};
+use co_core::{Body, Clock, MANAGER, Refusal, Whole as _, WordId};
+use co_store::task::Task;
 
 use super::Said;
 use crate::envelope::SentTo;
@@ -22,8 +20,6 @@ pub struct PauseNotices {
     pub room: Arc<Room>,
     /// Who the members are, and which of them manage.
     pub staff: Arc<dyn Staff>,
-    /// The tasks.
-    pub store: Arc<ReadStore>,
     /// The daemon's clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// One word at a time: nothing else logs these texts, so the log's answer stays true until the post.
@@ -40,11 +36,10 @@ struct Turned<'t> {
 
 impl PauseNotices {
     /// Tells the members of `task` and the managers what `said` did to its pause, but who heard it already; none for a
-    /// word that did nothing to it. At its end the managers and the task's team leads also hear which rows are free:
-    /// nobody was offered one that was freed meanwhile.
-    pub fn tell(&self, said: &Said, task: &Task) -> Result<Vec<SentTo>, Refusal> {
+    /// word that did nothing to it.
+    pub fn tell(&self, said: &Said, task: &Task) -> Result<Option<SentTo>, Refusal> {
         let Some(turned) = Turned::by(said.id, task) else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let text = turned.text();
         let reach = self.staff.reach()?;
@@ -64,51 +59,19 @@ impl PauseNotices {
         let working: BTreeSet<&String> = directory.roles.values().flatten().collect();
         let members = task.members.keys().filter(|member| working.contains(member));
         let hear: BTreeSet<&String> = managers.chain(members).filter(|m| !heard.contains(*m)).collect();
-        let (leads, others): (Vec<&String>, Vec<&String>) = hear.into_iter().partition(|member| {
-            directory.is_manager(member) || task.members.get(*member).is_some_and(|role| role == TEAM_LEAD)
-        });
-        let free = match turned.paused {
-            true => None,
-            false => self.free(task)?,
-        };
-        let with_rows = free.map_or_else(|| text.clone(), |free| format!("{text} {free}"));
-        let mut sent = Vec::new();
-        for (to, text) in [(leads, with_rows), (others, text)] {
-            if to.is_empty() {
-                continue;
-            }
-            let notice = WatcherNotice {
-                address: format!("the members of {}", task.id),
-                to: to.into_iter().cloned().collect(),
-                text,
-                at: self.clock.now().into(),
-                wake: Wake::Now,
-            };
-            let posted = notice.post(&self.room, directory);
-            sent.push(posted?);
+        if hear.is_empty() {
+            return Ok(None);
         }
+        let notice = WatcherNotice {
+            address: format!("the members of {}", task.id),
+            to: hear.into_iter().cloned().collect(),
+            text,
+            at: self.clock.now().into(),
+            wake: Wake::Now,
+        };
+        let posted = notice.post(&self.room, directory);
         drop(turn);
-        Ok(sent)
-    }
-
-    /// The free rows of `task`, as its leads hear them; none where it has none.
-    fn free(&self, task: &Task) -> Result<Option<String>, Refusal> {
-        let path = format!("{}/{}", task.id, TaskFile::Plan);
-        let plan = self.store.read(&path)?;
-        let plan = Plan::from(String::from_utf8_lossy(&plan.unwrap_or_default()).as_ref());
-        let rows = plan.rows();
-        let free: Vec<&str> = rows
-            .iter()
-            .filter(|row| row.free_for().is_some())
-            .map(|row| row.id())
-            .collect();
-        Ok((!free.is_empty()).then(|| {
-            format!(
-                "Free in it: {}. Nobody was offered a row that was freed meanwhile: please send each to a member who \
-                 can take it.",
-                free.join(", ")
-            )
-        }))
+        Ok(Some(posted?))
     }
 }
 

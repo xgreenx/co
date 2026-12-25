@@ -270,17 +270,11 @@ impl Checkout {
         Checkout { folder }
     }
 
-    /// What `git <args>` prints in the checkout.
-    fn git(&self, args: &[&str]) -> String {
-        self.folder.path().run(args)
-    }
-
     /// `text` committed as `file`: the new head.
     fn commit(&self, file: &str, text: &str) -> String {
         fs::write(self.folder.path().join(file), text).expect("the file");
-        self.git(&["add", file]);
-        self.git(&["commit", "-q", "-m", file]);
-        self.git(&["rev-parse", "HEAD"])
+        self.folder.path().commit_paths(&[file], file);
+        self.folder.path().head()
     }
 
     fn path(&self) -> PathBuf {

@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex, mpsc};
@@ -15,9 +15,11 @@ use std::{env, time::Instant};
 
 use co_core::{Build, Clock, Command, CommandRunner, Config, Done, RunError, System};
 use co_fixtures::Program;
+use co_fixtures::github::Repo as _;
 use co_fixtures::logs::Warnings;
 use co_fixtures::store::{Clones, GitStore, command, git};
 use co_store::log::LogRow;
+use co_store::publish::Spawn;
 use co_store::roster::Roster;
 use co_store::store::{CURRENT, HELD, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
 use co_store::task::{TaskFile, Tasks};
@@ -197,8 +199,7 @@ impl Task for GitStore {
         for name in ["intake.md", "plan.md"] {
             fs::write(folder.join(name), format!("# {name}\n")).expect("a hand file");
         }
-        fixture.git(&["add", "-A"]);
-        fixture.git(&["commit", "-q", "-m", "task"]);
+        fixture.root().commit_paths(&["."], "task");
         fixture.base = fixture.head();
         fixture
     }
@@ -410,6 +411,46 @@ fn a_commit_git_refuses_takes_the_write_back() {
     assert_eq!(fixture.subjects().len(), 1);
 }
 
+/// git fails during the commit, and what HEAD holds can't be read either: the write answers that it may stand and
+/// leaves its files, readers hear of them, and the next write finds HEAD as the commit left it, committed or not.
+/// Breaks: take the files back whatever HEAD holds, answer well, or return before the journal or the publisher.
+#[test]
+fn a_write_whose_commit_cannot_be_told_may_stand() {
+    for commits in [true, false] {
+        let fixture = GitStore::opened();
+        let failing = Arc::new(AtomicBool::new(true));
+        let fails = Arc::clone(&failing);
+        let (publish, started) = Started::of(fixture.root());
+        let store = fixture.store_with(Watched::new(move |call| {
+            let failing = fails.load(Ordering::SeqCst);
+            if failing && call.sub == "commit" && !commits {
+                return Err(refused());
+            }
+            let done = call.run()?;
+            if failing && (call.sub == "commit" || call.sub == "ls-tree") {
+                return Err(given_up());
+            }
+            Ok(done)
+        }));
+        let store = store.publishing(publish);
+        let before = store.written().expect("the journal");
+        assert!(
+            matches!(store.send_back(), Err(StoreError::MayStand { .. })),
+            "{commits}"
+        );
+        assert_ne!(
+            store.written().expect("the journal"),
+            before,
+            "{commits}: readers hear of the files"
+        );
+        assert!(started.heard(), "{commits}: the publisher starts");
+        failing.store(false, Ordering::SeqCst);
+        fixture.next_write();
+        assert_eq!(fixture.committed(LOG).contains(VERDICT), commits, "{commits}");
+        assert_eq!(fixture.status(), "", "{commits}");
+    }
+}
+
 #[test]
 fn a_git_given_up_on_after_it_committed_keeps_the_write() {
     let fixture = GitStore::opened();
@@ -447,6 +488,55 @@ fn a_write_says_what_waits_once_the_oldest_waited_a_minute() {
         });
         written.expect("the write");
         assert_eq!(said.contains("commits wait for co publish"), says, "{age}: {said}");
+    }
+}
+
+/// A write whose look at what waits for co publish fails says so and starts the publisher all the same, since the
+/// commits may stay on this machine. Breaks: return on that error unheard, or return after saying it.
+#[test]
+fn a_write_says_when_it_cannot_tell_what_waits_and_publishes() {
+    let fixture = GitStore::open();
+    let remote = fixture.root().join(".git/refs/remotes/origin");
+    fs::create_dir_all(&remote).expect("the remote's refs");
+    fs::write(remote.join("tasks"), format!("{}\n", "1".repeat(40))).expect("a ref to no object");
+    let (publish, started) = Started::of(fixture.root());
+    let store = fixture.store().publishing(publish);
+    let (written, said) =
+        Warnings::during(|| store.log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()])));
+    written.expect("the write");
+    assert!(
+        said.contains("co-store: what waits for co publish is unknown"),
+        "{said}"
+    );
+    assert!(started.heard());
+}
+
+/// A stand-in publisher's word that it started, on a pipe in the store's own git folder, which no write reads.
+struct Started {
+    pipe: PathBuf,
+}
+
+impl Started {
+    /// The publisher of the store at `root`, and its word.
+    fn of(root: &Path) -> (Spawn, Started) {
+        let folder = root.join(".git");
+        let pipe = folder.join("started");
+        let made = process::Command::new("/usr/bin/mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo runs");
+        assert!(made.success());
+        let program = folder.join("publish");
+        fs::write(&program, format!("#!/bin/sh\necho started > '{}'\n", pipe.display())).expect("the publisher");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("it runs");
+        (Spawn::new(program, folder.join("publish.log")), Started { pipe })
+    }
+
+    /// Whether the publisher started within half a minute: the pipe opens once it writes to it.
+    fn heard(self) -> bool {
+        let (heard, hears) = mpsc::channel();
+        thread::spawn(move || drop(heard.send(fs::read_to_string(&self.pipe))));
+        matches!(hears.recv_timeout(Duration::from_secs(30)), Ok(Ok(word)) if word == "started\n")
     }
 }
 
@@ -612,8 +702,7 @@ fn an_edit_of_an_older_message_log_is_dropped() {
     let older = fixture.root().join("messages/1.jsonl");
     fs::create_dir(older.parent().expect("its folder")).expect("the messages folder");
     fs::write(&older, "{}\n").expect("an older log");
-    fixture.git(&["add", "-A"]);
-    fixture.git(&["commit", "-q", "-m", "rotated"]);
+    fixture.root().commit_paths(&["."], "rotated");
     fs::write(&older, "{\"forged\": 1}\n").expect("an edit");
     fs::write(fixture.root().join("messages/2.jsonl"), "{\"forged\": 2}\n").expect("a new older log");
     fixture.next_write();
@@ -956,8 +1045,7 @@ fn a_staged_repository_its_own_settings_hide() {
         "[submodule \"x\"]\n\tpath = T-0777\n\turl = x\n\tignore = all\n",
     )
     .expect("the modules");
-    fixture.git(&["add", "-A"]);
-    fixture.git(&["commit", "-q", "-m", "modules"]);
+    fixture.root().commit_paths(&["."], "modules");
     fixture.base = fixture.head();
     let head = fixture.head();
     fixture.git(&["update-index", "--add", "--cacheinfo", &format!("160000,{head},T-0777")]);
@@ -1013,8 +1101,7 @@ fn a_merge_or_a_cherry_pick_left_unfinished() {
     ]);
     fixture.git(&["checkout", "-q", "tasks"]);
     fs::write(fixture.root().join("note.md"), "x").expect("a note");
-    fixture.git(&["add", "-A"]);
-    fixture.git(&["commit", "-q", "-m", "ours"]);
+    fixture.root().commit_paths(&["."], "ours");
     fixture.git(&["merge", "-q", "-s", "ours", "--no-commit", "theirs"]);
     fixture.assert_the_write_alone(&[]);
     fixture.git(&["update-ref", "CHERRY_PICK_HEAD", "theirs"]);
@@ -1077,8 +1164,7 @@ fn a_write_leaves_what_it_left_with_a_reset_before_each() {
     for (folder, head, ..) in &states {
         put(folder, *head);
     }
-    fixture.git(&["add", "-A"]);
-    fixture.git(&["commit", "-q", "-m", "held"]);
+    fixture.root().commit_paths(&["."], "held");
     let held = fixture.head();
     for (folder, _, index, tree) in &states {
         leave(folder, *index, *tree);
@@ -1204,8 +1290,7 @@ fn a_folder_or_a_link_holding_the_next_number_is_numbered_past() {
     let messages = fixture.root().join(MESSAGES);
     fs::create_dir(messages.join("0001.jsonl")).expect("a folder");
     symlink("elsewhere", messages.join("0002.jsonl")).expect("a link");
-    fixture.git(&["add", "messages/0002.jsonl"]);
-    fixture.git(&["commit", "-q", "-m", "a link"]);
+    fixture.root().commit_paths(&["messages/0002.jsonl"], "a link");
     store.send(&[big("b")]);
     assert!(messages.join("0003.jsonl").is_file());
     assert!(messages.join("0002.jsonl").is_symlink());

@@ -68,6 +68,11 @@ impl Index {
         self.tasks.values().map(|task| &**task)
     }
 
+    /// The same, each shared with the index, for a reader that lets the index go first.
+    pub fn shared(&self) -> Vec<Arc<Task>> {
+        self.tasks.values().map(Arc::clone).collect()
+    }
+
     /// The task `id`; none where there is none or its log does not load.
     pub fn task(&self, id: &TaskId) -> Option<&Task> {
         self.tasks.get(id.as_str()).map(|task| &**task)

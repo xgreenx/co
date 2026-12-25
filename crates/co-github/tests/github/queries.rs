@@ -8,7 +8,7 @@ use std::slice;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
-use co_core::{At, MainRow, PrState, PullRequestRef};
+use co_core::{At, Clock as _, MainRow, PrState, PullRequestRef, SystemClock};
 use co_fixtures::Program as _;
 use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
 use co_github::{
@@ -1010,6 +1010,63 @@ fn the_newest_run_of_a_check_speaks_for_it() {
     );
     assert!(checks[&prs[0]].failing.is_empty(), "{:?}", checks[&prs[0]]);
     assert!(script.query(0).contains("workflowRun { event workflow { id } }"));
+}
+
+/// A made-up answer for PRs 61 to 66 and 68, each head with a sign-off check that passed: a workflow that has listed no job
+/// yet; one whose listed job passed while others are to come; one through while a second waits; all through beside
+/// another app's suite that never runs; an older run of a workflow left open beside its newer one; a first workflow and
+/// no check at all; and one whose listed job runs.
+const TO_COME: &str = include_str!("../checks/workflows-to-come.json");
+
+/// A head has passed only once each workflow started for it has ended, also one of which the rollup lists nothing yet.
+/// Break: take the rollup's word; count another app's suite; judge every run of a workflow; or name one
+/// beside its own job that runs.
+#[test]
+fn a_head_passes_once_each_of_its_workflows_ended() {
+    let prs =
+        [61, 62, 63, 64, 65, 66, 68].map(|number| reference(&format!("https://github.com/acme/site/pull/{number}")));
+    let script = ScriptedGh::new(&[Answer::ok(TO_COME)]);
+    let checks = script.gh().checks(&prs).expect("the checks");
+    let stands: Vec<_> = prs
+        .iter()
+        .map(|pr| (checks[pr].required_checks().to_string(), checks[pr].outcome()))
+        .collect();
+    let stood = |says: &str, outcome| (says.to_owned(), outcome);
+    assert_eq!(
+        stands,
+        [
+            stood("still running: workflow CI", None),
+            stood("still running: workflow CI", None),
+            stood("still running: workflow Browsers", None),
+            stood("passed", Some(Outcome::Passed)),
+            stood("passed", Some(Outcome::Passed)),
+            stood("still running: workflow CI", None),
+            stood("still running: tests", None),
+        ]
+    );
+}
+
+/// A check of another app may end before GitHub has made the push's first workflow. Break: call a head without a
+/// workflow passed while its checks are fresh; or wait for a workflow for ever.
+#[test]
+fn a_fresh_head_waits_for_its_first_workflow() {
+    let pr = reference("https://github.com/acme/site/pull/67");
+    let ended_ago = |ago: Duration| {
+        let ended = SystemClock.now() - ago;
+        let script = ScriptedGh::new(&[Answer::ok(
+            include_str!("../checks/signed-off-alone.json").replace("2026-12-25T05:08:16Z", &ended.to_string()),
+        )]);
+        let checks = script.gh().checks(slice::from_ref(&pr)).expect("the checks");
+        (checks[&pr].required_checks().to_string(), checks[&pr].outcome())
+    };
+    assert_eq!(
+        ended_ago(Duration::ZERO),
+        ("still running: the first workflow".to_owned(), None)
+    );
+    assert_eq!(
+        ended_ago(Duration::from_secs(120)),
+        ("passed".to_owned(), Some(Outcome::Passed))
+    );
 }
 
 /// The required checks alone say how a head stands: the ones the rules require; without rules `ci`, or every check of

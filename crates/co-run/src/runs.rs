@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File, TryLockError};
-use std::io::{self, Read as _, Seek as _, Write as _};
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::num::NonZeroUsize;
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use co_core::{At, Home, IfThere as _, Refuses, Replace as _};
+use co_core::{At, Home, IfThere as _, Refuses, Replace as _, TaskId};
 use co_sys::{NewSession as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use rustix::io::Errno;
@@ -21,7 +21,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::entry::{Entry, Out, State, VERSION, What};
+use crate::entry::{End, Entry, Out, Shut, State, VERSION, What};
 use crate::lanes::Lane;
 use crate::parts::Parts;
 
@@ -32,6 +32,8 @@ const ORDER: &str = "order";
 pub const GRACE: Duration = Duration::from_secs(10);
 /// How long the files of a run that is over stay.
 const KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
+/// The most of a run's output that is read, from its end, in bytes.
+const OUTPUT: u64 = 4 << 20;
 /// The queue's folder, among the members' clones.
 const FOLDER: &str = "runs";
 
@@ -156,6 +158,20 @@ impl Runs {
         self.file(id, "log")
     }
 
+    /// The end of a run's output; what is no text in it is replaced.
+    pub fn output(&self, id: u64) -> Result<String, RunsError> {
+        let path = self.log(id);
+        let mut bytes = Vec::new();
+        File::open(&path)
+            .and_then(|mut log| {
+                let length = log.metadata()?.len();
+                log.seek(SeekFrom::Start(length.saturating_sub(OUTPUT)))?;
+                log.take(OUTPUT).read_to_end(&mut bytes)
+            })
+            .map_err(RunsError::io(&path))?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
     fn own(path: &Path) -> Result<File, RunsError> {
         File::options()
             .create(true)
@@ -210,6 +226,7 @@ impl Runs {
             process: None,
             started: None,
             place: None,
+            shut: None,
             ended: None,
             end: None,
         };
@@ -352,6 +369,15 @@ impl Runs {
         self.only(|_| true)
     }
 
+    /// The tasks for which a run of the member named `owner` waits or goes on; none among them for a run that names no
+    /// task.
+    pub fn queued(&self, owner: &str) -> Result<BTreeSet<Option<TaskId>>, RunsError> {
+        let stands = |state: &State| matches!(state, State::Waiting | State::AtLock | State::Running);
+        let of = self.all()?.into_iter().filter(|run| stands(&run.state));
+        let of = of.map(|run| run.entry.what).filter(|what| what.owner == owner);
+        Ok(of.map(|what| what.task).collect())
+    }
+
     /// The runs whose number `asked` names, as [`Runs::all`] reads them; no other run's file is opened.
     pub fn only(&self, asked: impl Fn(u64) -> bool) -> Result<Vec<Seen>, RunsError> {
         let read = self.ids()?.into_iter().filter(|id| asked(*id)).filter_map(|id| {
@@ -383,7 +409,10 @@ impl Runs {
             let same_lane = entry.what.lane == mine.what.lane;
             let away = [entry.what.lane, mine.what.lane].contains(&Lane::Away);
             let alone = (entry.what.alone || mine.what.alone) && !away;
-            if !alive || !(same_lane || alone) || !(entry.started.is_some() || parts.place(&entry) < parts.place(mine))
+            if !alive
+                || entry.shut.is_some()
+                || !(same_lane || alone)
+                || !(entry.started.is_some() || parts.place(&entry) < parts.place(mine))
             {
                 continue;
             }
@@ -402,14 +431,47 @@ impl Runs {
         })
     }
 
-    /// Waits until the process of run `id`, and what a dead one started, is gone, or until the run leaves `lane`.
+    /// A try of run `id` on another machine that begins at `at`, for when that runs nothing of it.
+    pub(crate) fn shut(&self, id: u64, at: At) -> Result<Shut, RunsError> {
+        let newest = self.ids()?.last().copied().unwrap_or(id);
+        let others = self.only(|other| other != id)?.into_iter();
+        let others = others.filter(|seen| seen.state.open() && seen.entry.what.lane == Lane::Away);
+        let others = others.map(|seen| seen.entry.id).collect();
+        Ok(Shut { at, newest, others })
+    }
+
+    /// `tried` as one that ended at `at`: a run that was added meanwhile is one of the others.
+    pub(crate) fn refused(&self, tried: Shut, at: At) -> Result<Shut, RunsError> {
+        let ids = self.ids()?;
+        let mut others = tried.others;
+        others.extend(ids.iter().filter(|id| **id > tried.newest));
+        let newest = ids.last().copied().unwrap_or(tried.newest);
+        Ok(Shut { at, newest, others })
+    }
+
+    /// Whether the other machine may answer since that try: a run was added, or one of the others ended there.
+    pub(crate) fn answers(&self, shut: &Shut) -> Result<bool, RunsError> {
+        let newer = self.ids()?.last().is_some_and(|last| *last > shut.newest);
+        let ran = |Seen { entry, state, .. }: &Seen| {
+            entry.what.lane == Lane::Away && matches!(state, State::Ended(End::Passed | End::Failed(_)))
+        };
+        Ok(newer || self.only(|id| shut.others.contains(&id))?.iter().any(ran))
+    }
+
+    /// Waits until the process of run `id`, and what a dead one started, is gone, or until the run leaves `lane` or
+    /// waits for the other machine.
     pub(crate) fn gone(&self, id: u64, lane: Lane) -> Result<(), RunsError> {
+        self.left(id, |entry| entry.what.lane != lane || entry.shut.is_some())
+    }
+
+    /// Waits until the process of run `id`, and what a dead one started, is gone, or until `moved` holds for it.
+    fn left(&self, id: u64, moved: impl Fn(&Entry) -> bool) -> Result<(), RunsError> {
         let path = self.file(id, "lock");
         let Some(lock) = File::open(&path).if_there().map_err(RunsError::io(&path))? else {
             return Ok(());
         };
-        // The lane is read after the lock is opened: a run that moved between the two shows its new one here.
-        if self.one(id).is_ok_and(|seen| seen.entry.what.lane != lane) {
+        // Its file is read after the lock is opened: a run that moved between the two shows it here.
+        if self.one(id).is_ok_and(|seen| moved(&seen.entry)) {
             return Ok(());
         }
         lock.lock_shared().map_err(RunsError::io(&path))?;
@@ -458,7 +520,7 @@ impl Runs {
             }
             let (runs, lane) = (self.clone(), seen.entry.what.lane);
             let (told, gone) = mpsc::channel();
-            thread::spawn(move || told.send(runs.gone(id, lane)));
+            thread::spawn(move || told.send(runs.left(id, |entry| entry.what.lane != lane)));
             if gone.recv_timeout(grace).is_ok() {
                 return Ok(true);
             }

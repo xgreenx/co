@@ -1,5 +1,5 @@
-//! Why `co take` gives or refuses a task's open plan row to a standing member, as the row offers of `co plan` and
-//! `co unassign` read it too, so nobody is offered a row a take refuses.
+//! Why `co take` gives or refuses a task's open plan row to a standing member. The daemon's offers read it too, so
+//! nobody is offered a row a take refuses.
 
 use co_core::company::OWNER;
 use co_core::{CODE_OWNER, CompanyRoles, MANAGER, REVIEWER, Refusal, StaffLimits, Work};

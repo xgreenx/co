@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use co_core::{AskedMethod, At, Changed, PrState, PullRequestRef, Sha, company};
 use indexmap::IndexSet;
@@ -516,7 +517,8 @@ pub struct Ci {
     pub last_owed: Option<At>,
     /// The name of each check that was cancelled and never failed otherwise: some of `failing`.
     pub cancelled: Vec<String>,
-    /// The name of each check that has not ended.
+    /// The name of each check that has not ended, and what is still to list its own: a workflow, as `workflow CI`, or the
+    /// head's first one.
     pub running: Vec<String>,
     /// The name of each check the base branch's rules require, whether the head runs it or not.
     pub required: Vec<String>,
@@ -597,6 +599,27 @@ impl fmt::Display for RequiredChecks {
 impl Ci {
     /// The check a head must pass where its base branch's rules require none.
     const USUAL: &'static str = "ci";
+    /// What a head without any workflow waits for while its checks are fresh.
+    pub const FIRST_WORKFLOW: &'static str = "the first workflow";
+    /// How long after its last check ended such a head may still get one.
+    const FRESH: Duration = Duration::from_secs(60);
+
+    /// When a head without any workflow, whose last check ended at `last`, waits for none any more.
+    pub(crate) fn settled(last: At) -> At {
+        last + Self::FRESH
+    }
+
+    /// When this answer changes with no event at GitHub: the head's wait for its first workflow ends.
+    pub fn settles(&self) -> Option<At> {
+        if !self.running.iter().any(|name| name == Self::FIRST_WORKFLOW) {
+            return None;
+        }
+        let ended = self.checks.iter().filter_map(|check| match check.stands {
+            CheckStands::Ended { ended, .. } => ended,
+            CheckStands::Waits(_) | CheckStands::Runs(_) => None,
+        });
+        ended.max().map(Self::settled)
+    }
 
     /// The name of each check that has started, or waits to, at the head.
     fn run(&self) -> IndexSet<&String> {

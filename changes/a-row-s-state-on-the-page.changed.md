@@ -1,0 +1,1 @@
+- **The page says of a row what `co` says:** it is begun once a member took it and nothing it names is left to come. Before, a row that only named a member showed as begun, and so did one a closed task had left open.

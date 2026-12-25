@@ -16,7 +16,7 @@ use co_shown::{Line, Screens};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::store::ReadStore;
 use co_store::task::{Place, Step, Take, Task, TaskFile, Tasks as _};
-use co_store::{Plan, Row, unmarked};
+use co_store::{Plan, Row, RowState, unmarked};
 use indexmap::IndexMap;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -27,7 +27,7 @@ pub use decisions::Decided;
 pub use prs::{Next, OpenPr};
 
 use crate::decisions::Places;
-use crate::plans::{Plans, RowState, ids};
+use crate::plans::ids;
 use crate::reader::{Links as _, Reader};
 use crate::written::Written;
 
@@ -290,16 +290,14 @@ impl Reader {
         let mut open = Vec::new();
         let mut filled = Filled { done: 0, all: 0 };
         let rows = plan.rows();
-        // Whether an open row waits shows in none of what is told of it here.
-        let others = Plans::default();
         for (row, id) in rows.iter().zip(ids(&rows)) {
             let names = self.screen.names([head.id.as_str(), &row.line], &head.repos);
             if names {
                 continue;
             }
-            match self.row_state(row, &rows, &others) {
-                RowState::Done => filled.done += 1,
-                RowState::Held | RowState::Waiting if row.open() => open.push(self.row(
+            match RowState::ended(row) {
+                Some(RowState::Done) => filled.done += 1,
+                None if row.open() => open.push(self.row(
                     &Numbered {
                         row,
                         id: &id,
@@ -307,7 +305,7 @@ impl Reader {
                     },
                     head,
                 )),
-                RowState::Held | RowState::Waiting | RowState::Dropped => continue,
+                _ => continue,
             }
             filled.all += 1;
         }
