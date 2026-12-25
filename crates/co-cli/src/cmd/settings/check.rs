@@ -21,7 +21,7 @@ use super::expected::{Expected, FILE};
 use super::{SecretValue, Setting};
 use crate::Cli;
 use crate::cmd::hook::closed::SETTINGS;
-use crate::cmd::hook::settings::{Standing, Standings};
+use crate::cmd::hook::settings::{Printed, Standings};
 use crate::cmd::update::beside::Folder;
 use crate::cmd::update::web::{WEB, Web};
 
@@ -176,11 +176,11 @@ impl Found {
             self.wrong
                 .push(format!("{SETTINGS}: `disableAllHooks` turns each hook off"));
         }
-        let (printed, stand) = (Standing::printed(&company.checkout), hooks.all());
-        let missing = printed.iter().filter(|hook| !stand.contains(hook));
+        let (printed, stand) = (Printed::of(&company.checkout), hooks.all());
+        let missing = printed.iter().filter(|own| !stand.iter().any(|hook| own.is(hook)));
         self.wrong
-            .extend(missing.map(|hook| format!("{SETTINGS}: no hook as `co hook settings` prints it: {hook}")));
-        let own = stand.iter().filter(|hook| !printed.contains(hook));
+            .extend(missing.map(|own| format!("{SETTINGS}: no hook as `co hook settings` prints it: {}", own.hook)));
+        let own = stand.iter().filter(|hook| !printed.iter().any(|own| own.is(hook)));
         self.told
             .extend(own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")));
     }
