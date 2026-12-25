@@ -20,7 +20,7 @@ fn at(s: u32) -> At {
         .unwrap()
 }
 
-/// Names: a park's moment is any full RFC 3339 time, kept in co's own form of it. Breaks: read co's form alone, and a
+/// Names: a park's moment is any full RFC 3339 time, kept in co's own form of it, or a day. Breaks: read co's form alone, and a
 /// time that ends in Z is refused; read a time without its zone, and nobody can say which moment it is.
 #[test]
 fn a_park_s_moment_is_any_full_time() {
@@ -34,7 +34,8 @@ fn a_park_s_moment_is_any_full_time() {
     }
     let east = "2026-12-22T09:15:00+03:00";
     assert_eq!(read(east).as_deref(), Some(east));
-    for text in ["2026-12-22T09:15:00", "2026-12-22", "tomorrow", "09:15Z"] {
+    assert_eq!(read("2026-12-22").as_deref(), Some("2026-12-22"), "a day");
+    for text in ["2026-12-22T09:15:00", "tomorrow", "09:15Z"] {
         assert_eq!(read(text), None, "{text}");
     }
 }
@@ -80,7 +81,7 @@ fn a_line_of_each_kind_comes_out_byte_equal() {
         assert_eq!(record.line().unwrap(), line);
         kinds.insert(mem::discriminant(&record));
     }
-    assert_eq!(kinds.len(), 21, "a line of each kind");
+    assert_eq!(kinds.len(), 23, "a line of each kind");
 }
 
 #[test]
@@ -318,5 +319,9 @@ fn a_quiet_window_still_running_is_a_prompt_of_its_whole_seconds_left() {
         named.line().unwrap(),
         r#"{"ids": [], "wait_s": 0, "reminder": "from Gr\u00fcn"}"#,
         "escaped as json.dumps does"
+    );
+    assert_eq!(
+        Prompt::clearing("Read next.md".into()).line().unwrap(),
+        r#"{"ids": [], "wait_s": 0, "reminder": "", "clear": "Read next.md"}"#
     );
 }

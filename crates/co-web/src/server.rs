@@ -17,7 +17,7 @@ use co_shown::{Site, Speech};
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
 
-use crate::answer::{Answer, Answers as _};
+use crate::answer::{Answer, Answers as _, Told};
 use crate::door::{Door, STEPS};
 use crate::question::{NoAnswer, Question, Shared};
 use crate::site::Admits as _;
@@ -82,7 +82,7 @@ trait Asks {
     /// Whether it takes gzip. Whoever names it with a weight gets the answer as it is.
     fn takes_gzip(&self) -> Result<bool, RequestError>;
 
-    /// Whether it holds the file that carries `tag`; none carries no tag.
+    /// Whether it holds what carries `tag`; none carries no tag.
     fn holds(&self, tag: Option<&str>) -> Result<bool, RequestError>;
 }
 
@@ -345,16 +345,27 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         {
             return Ok(shut);
         }
-        Ok(answer.map_or_else(
-            |reason| {
+        let text = match answer {
+            Ok(text) => text,
+            Err(reason) => {
                 tracing::debug!(question = question.name, %reason, "co web: a question has no answer");
-                Answer::Without(reason)
-            },
-            |text| {
-                let page_sum = self.server.page.as_ref().map(|page| page.sum().to_owned());
-                Answer::Json { text, gzip, page_sum }
-            },
-        ))
+                return Ok(Answer::Without(reason));
+            }
+        };
+        let told = Told {
+            page_sum: self.server.page.as_ref().map(|page| page.sum().to_owned()),
+            speechless: self.server.microphone.is_none(),
+        };
+        let tagged = question.shares();
+        if tagged && head.holds(Some(text.tag()))? {
+            return Ok(Answer::SameJson { text, told });
+        }
+        Ok(Answer::Json {
+            text,
+            gzip,
+            tagged,
+            told,
+        })
     }
 
     /// Begins, feeds, ends or stops the owner's recording, for a browser that holds a pass alone.

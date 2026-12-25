@@ -10,12 +10,14 @@ use std::time::Duration;
 use co_core::daemon::Route;
 use co_core::details::{Details, Draft, Say};
 use co_core::{At, PullRequestRef, QuestionId, Refusal, Refuses, RunRef, Sha, TaskId};
+use co_ledger::decisions::RowName;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::button::{Act, Mark};
 use crate::envelope::WaitRoute;
 use crate::messages::record::Awaited;
+use crate::question::Whom;
 
 /// The version of the list's JSON line.
 const VERSION: u8 = 1;
@@ -261,9 +263,45 @@ pub struct Add {
     /// missing.
     #[serde(default)]
     pub details: Draft,
+    /// The row of its task that it belongs to; none for an item of no task, and of a task without open rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<RowName>,
     /// What its button does; none for an item without one. A daemon older than buttons refuses an item with one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub button: Option<Act>,
+    /// The open items that the manager read and that ask something else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlike: Vec<u32>,
+}
+
+/// `wait.join`: a member who would ask what an item on the owner's list asks already hears that item's answer too.
+pub struct JoinRoute;
+
+impl Route for JoinRoute {
+    const NAME: &'static str = "wait.join";
+    type Ask = Join;
+    type Answer = Item;
+}
+
+/// Whom an item's answer goes to beside those it names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Join {
+    /// The item's number.
+    pub n: u32,
+    /// Who hears it beside the caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub others: Option<Others>,
+}
+
+/// Members whom a member of a task names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Others {
+    /// The task whose roles and rows they are named by.
+    pub task: TaskId,
+    /// The members.
+    pub whom: Vec<Whom>,
 }
 
 /// `wait.edit`: a manager writes an item on the owner's list anew, whichever manager added it.
@@ -287,6 +325,9 @@ pub struct Edit {
     pub recommend: Option<Say>,
     /// What the owner needs to decide on it.
     pub details: Draft,
+    /// The row of the task it goes to; none where the task stays, for none, and for a task without open rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<RowName>,
     /// What its button does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub button: Option<Act>,

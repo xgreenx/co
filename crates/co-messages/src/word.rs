@@ -2,10 +2,13 @@
 //! once, under a number, with the browser it came from; that number, looked up in the daemon's own log, is its proof.
 
 use std::fmt;
+use std::num::NonZeroUsize;
 
 use co_core::daemon::Route;
 use co_core::{At, Hex as _, Lenient, MANAGER, MemberName, Orbit, Refuses, TaskId, Way, WordId};
+use co_ledger::decisions::RowName;
 use co_store::called::called;
+use co_store::order::Base;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -23,7 +26,7 @@ pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use mail::WordMail;
 pub use said::{Answered, Came, Company, FileRooms, LONGEST, NotSaid, Speakers, Words};
-pub use tell::PauseNotices;
+pub use tell::WorkNotices;
 
 /// What the owner says with a form of the page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +97,62 @@ pub enum Word {
         /// Its new orbit.
         to: Orbit,
     },
+    /// Says how soon a row of a task's plan is wanted.
+    RowOrbit {
+        /// The task.
+        task: TaskId,
+        /// The row.
+        row: RowName,
+        /// Its new orbit.
+        to: Orbit,
+    },
+    /// Gives a row of a task's plan up.
+    Cancel {
+        /// The task.
+        task: TaskId,
+        /// The row.
+        row: RowName,
+    },
+    /// Wants a task at a place among the open ones.
+    PlaceTask {
+        /// The task.
+        task: TaskId,
+        /// The place, the first one being 1.
+        at: NonZeroUsize,
+        /// The order that the owner read.
+        base: Base,
+    },
+    /// Wants a row at a place among the open ones of its task.
+    PlaceRow {
+        /// The task.
+        task: TaskId,
+        /// The row.
+        row: RowName,
+        /// The place, the first one being 1.
+        at: NonZeroUsize,
+        /// The order of the task's rows that the owner read.
+        base: Base,
+    },
+    /// Wants a row at a place of its own among the open ones of all tasks, whatever the place of its task.
+    SetRow {
+        /// The task.
+        task: TaskId,
+        /// The row.
+        row: RowName,
+        /// The place, the first one being 1.
+        at: NonZeroUsize,
+        /// The list of such rows that the owner read.
+        base: Base,
+    },
+    /// Wants a row back where the orders put it.
+    UnsetRow {
+        /// The task.
+        task: TaskId,
+        /// The row.
+        row: RowName,
+        /// The list of such rows that the owner read.
+        base: Base,
+    },
     /// Stops all work.
     Stop,
     /// Lets all work go on after a stop.
@@ -149,6 +208,12 @@ impl Word {
             | Word::Assign { .. }
             | Word::Free { .. }
             | Word::Orbit { .. }
+            | Word::RowOrbit { .. }
+            | Word::Cancel { .. }
+            | Word::PlaceTask { .. }
+            | Word::PlaceRow { .. }
+            | Word::SetRow { .. }
+            | Word::UnsetRow { .. }
             | Word::Stop
             | Word::GoOn
             | Word::Later { .. }
@@ -166,6 +231,12 @@ impl Word {
             | Word::Assign { task, .. }
             | Word::Free { task, .. }
             | Word::Orbit { task, .. }
+            | Word::RowOrbit { task, .. }
+            | Word::Cancel { task, .. }
+            | Word::PlaceTask { task, .. }
+            | Word::PlaceRow { task, .. }
+            | Word::SetRow { task, .. }
+            | Word::UnsetRow { task, .. }
             | Word::Pause { task, .. } => Some(task),
             Word::Answer { .. }
             | Word::AskBack { .. }
@@ -183,9 +254,12 @@ impl Word {
     /// Whether the owner can take it back: it changed a record alone, which held something else before.
     pub fn undoable(&self) -> bool {
         match self {
-            Word::Free { .. } | Word::Orbit { .. } | Word::Later { .. } | Word::Pause { .. } | Word::Quiet { .. } => {
-                true
-            }
+            Word::Free { .. }
+            | Word::Orbit { .. }
+            | Word::RowOrbit { .. }
+            | Word::Later { .. }
+            | Word::Pause { .. }
+            | Word::Quiet { .. } => true,
             Word::Answer { .. }
             | Word::AskBack { .. }
             | Word::Task { .. }
@@ -193,6 +267,11 @@ impl Word {
             | Word::About { .. }
             | Word::Staff { .. }
             | Word::Assign { .. }
+            | Word::Cancel { .. }
+            | Word::PlaceTask { .. }
+            | Word::PlaceRow { .. }
+            | Word::SetRow { .. }
+            | Word::UnsetRow { .. }
             | Word::Stop
             | Word::GoOn
             | Word::Undo { .. } => false,
@@ -220,6 +299,17 @@ impl Word {
             Word::Free { task, on: true } => format!("In {task}, ask me only about critical pull requests."),
             Word::Free { task, on: false } => format!("In {task}, ask me before every merge."),
             Word::Orbit { task, to } => format!("Move {task} to {}.", Place(*to)),
+            Word::RowOrbit { task, row, to } => format!("Move {row} of {task} to {}.", Place(*to)),
+            Word::Cancel { task, row } => format!("Cancel {row} of {task}."),
+            // The base is what `co order` asks for, which refuses one that is not the newest.
+            Word::PlaceTask { task, at, base } => format!("Put {task} at place {at} of all tasks (base {base})."),
+            Word::PlaceRow { task, row, at, base } => format!("Put {row} at place {at} in {task} (base {base})."),
+            Word::SetRow { task, row, at, base } => {
+                format!("Set {row} of {task} to place {at} of all subtasks (base {base}).")
+            }
+            Word::UnsetRow { task, row, base } => {
+                format!("Take the place of its own back from {row} of {task} (base {base}).")
+            }
             Word::Stop => "Stop all work.".to_owned(),
             Word::GoOn => "Let all work go on.".to_owned(),
             Word::Later { item, until } => {

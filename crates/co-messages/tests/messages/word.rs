@@ -320,6 +320,37 @@ fn each_form_makes_its_sentence() {
     assert_eq!(desk.sentence(15, quiet(false)), "This Mac builds at full speed.");
     let undo = Word::Undo { word: id("W-0009") };
     assert_eq!(desk.sentence(16, undo), "Undo: Move T-0001 to Next.");
+    let cancel = Word::Cancel {
+        task: "T-0001".parse().expect("a task"),
+        row: "Fee".parse().expect("a row"),
+    };
+    assert!(!cancel.by_program());
+    assert_eq!(desk.sentence(19, cancel), "Cancel Fee of T-0001.");
+    let orders = [
+        (
+            r#"{"says":"place_task","task":"T-0001","at":3,"base":4}"#,
+            "Put T-0001 at place 3 of all tasks (base 4).",
+        ),
+        (
+            r#"{"says":"place_row","task":"T-0001","row":"Fee","at":2,"base":0}"#,
+            "Put Fee at place 2 in T-0001 (base none).",
+        ),
+        (
+            r#"{"says":"set_row","task":"T-0001","row":"Fee","at":1,"base":1}"#,
+            "Set Fee of T-0001 to place 1 of all subtasks (base 1).",
+        ),
+        (
+            r#"{"says":"unset_row","task":"T-0001","row":"Fee","base":2}"#,
+            "Take the place of its own back from Fee of T-0001 (base 2).",
+        ),
+    ];
+    for (form, (text, sentence)) in (20..).zip(orders) {
+        let word: Word = serde_json::from_str(text).expect("a word");
+        assert!(!word.by_program(), "the manager writes the orders: {text}");
+        assert_eq!(desk.sentence(form, word), sentence);
+    }
+    let zeroth = r#"{"says":"place_task","task":"T-0001","at":0,"base":4}"#;
+    assert!(serde_json::from_str::<Word>(zeroth).is_err(), "places begin at 1");
 }
 
 /// Break: quote a pressed sentence as the owner's text.

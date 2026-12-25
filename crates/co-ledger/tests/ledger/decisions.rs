@@ -8,13 +8,14 @@ use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::Arc;
 
 use co_core::company::OWNER;
 use co_core::{Approvals, At, Build, Config, DecisionId};
 use co_fixtures::Suite;
 use co_ledger::decisions::{
-    Asker, Decision, Draft, Ends, Hold, Ledger, Level, Moment, Over, Reach, Recall, Said, SaidError, Sorting, Source,
-    SourceError, Unit, WORDS_DECIDE,
+    Asker, Decision, Draft, Ends, Hold, KeptLedger, Ledger, Level, Moment, Over, Reach, Recall, Said, SaidError,
+    Sorting, Source, SourceError, Unit, WORDS_DECIDE, Wanted,
 };
 use co_ledger::{LogError, Projects, Signature};
 use co_store::log::LogRow as _;
@@ -49,6 +50,7 @@ struct Row<'r> {
     task: Option<&'r str>,
     supersedes: Option<DecisionId>,
     reach: Option<Reach>,
+    wanted: Option<Wanted>,
 }
 
 fn row<'r>(said: &'r str, source: &'r str, settles: &'r str, words: &'r str) -> Row<'r> {
@@ -60,6 +62,7 @@ fn row<'r>(said: &'r str, source: &'r str, settles: &'r str, words: &'r str) -> 
         task: None,
         supersedes: None,
         reach: None,
+        wanted: None,
     }
 }
 
@@ -67,6 +70,14 @@ impl<'r> Row<'r> {
     fn task(self, task: &'r str) -> Self {
         Row {
             task: Some(task),
+            ..self
+        }
+    }
+
+    /// As the owner's page records it: what its words ask to be built, nobody has said.
+    fn page_said(self) -> Self {
+        Row {
+            wanted: Some(Wanted::Unsaid),
             ..self
         }
     }
@@ -96,6 +107,7 @@ impl<'r> Row<'r> {
             reach: self.reach.clone(),
             word: None,
             keeps: None,
+            wanted: self.wanted.clone(),
         })
     }
 }
@@ -223,6 +235,17 @@ impl Records {
             .add(checked, "2026-12-17T10:00:00+00:00".parse::<At>()?)?;
         self.log.push_str(&format!("{}\n", line.line()?));
         Ok(decision)
+    }
+
+    /// The line by the lead that says what decision `id` asks to be built, appended to the log.
+    fn want(&mut self, id: DecisionId, wanted: Wanted) -> Outcome {
+        let by = Signature {
+            by: "local_lead",
+            at: "2026-12-19T00:30:00+00:00".parse()?,
+        };
+        let line = self.ledger()?.want(id, wanted, by)?;
+        self.log.push_str(&format!("{}\n", line.line()?));
+        Ok(())
     }
 
     /// Decision `id` said at `said`, corrected; the correction's line appended to the log.
@@ -773,8 +796,6 @@ fn a_quote_no_row_records_prints_once() -> Outcome {
     Ok(())
 }
 
-/// test_a_decision_counts_as_said_lately_by_its_time_or_its_whole_day
-///
 /// By the UTC calendar day, a decision taken at 23:40 lost its mark 20 min later, and a future
 /// date kept it for a year. Breaks: compare dates, and the 23:40 one is left out after midnight; read a bare date as
 /// its midnight, and one from yesterday is left out at 00:20; drop the upper bound, and next year's counts now.
@@ -788,20 +809,15 @@ fn a_decision_counts_as_said_lately_by_its_time_or_its_whole_day() -> Outcome {
     let day = records.add(row("2026-12-17", "chat:2", "a day", "a day"))?;
     let stale = records.add(row("2026-12-16T23:40", "chat:3", "stale", "stale"))?;
     let ahead = records.add(row("2027-12-17", "chat:4", "ahead", "ahead"))?;
-    let old = records.add(row("2026-11-01", "chat:5", "first", "first"))?;
-    let again = records.add(row("2026-12-18T00:10Z", "chat:6", "again", "again").supersedes(old.id))?;
-    let lately = records.ledger()?.said_between(start, end);
-    assert_eq!(lately, BTreeSet::from([late.id, day.id, again.id, old.id]));
-    assert!(!lately.contains(&stale.id));
-    assert!(!lately.contains(&ahead.id));
+    let lately = [late, day, stale, ahead].map(|one| one.said.between(start, end));
+    assert_eq!(lately, [true, true, false, false]);
     Ok(())
 }
 
 /// Decisions recorded with a time minutes after the owner spoke. A correction is a row of its
-/// own: the decision's row stays as written, and the current decision, the one it replaced and the window of
-/// `said_between` read the corrected time. Breaks: rewrite the added row, and the log is no longer append-only; correct
-/// only the current decisions, and a replaced one prints its old time under the one that replaced it; leave the
-/// correction out of the fold, and the window misses the decision.
+/// own: the decision's row stays as written, and the current decision and the one it replaced read the
+/// corrected time. Breaks: rewrite the added row, and the log is no longer append-only; correct
+/// only the current decisions, and a replaced one prints its old time under the one that replaced it.
 #[test]
 fn a_corrected_time_is_read_over_the_row_that_stays_as_written() -> Outcome {
     let mut records = Records::new();
@@ -832,16 +848,32 @@ fn a_corrected_time_is_read_over_the_row_that_stays_as_written() -> Outcome {
             .collect::<Vec<_>>(),
         ["2026-10-31"]
     );
-    let spoke: Timestamp = "2026-12-18T22:05:00Z".parse()?;
-    let window = SignedDuration::from_mins(5);
-    assert_eq!(
-        ledger.said_between(spoke.checked_sub(window)?, spoke.checked_add(window)?),
-        BTreeSet::from([late.id, old.id])
-    );
-    let recorded: Timestamp = "2026-12-18T22:40:00Z".parse()?;
-    assert_eq!(
-        ledger.said_between(recorded.checked_sub(window)?, recorded.checked_add(window)?),
-        BTreeSet::new()
+    Ok(())
+}
+
+/// Breaks: refuse a row of a later version's kind, and no decision reads; or pass over what a decision asks to be built.
+#[test]
+fn a_later_versions_rows_leave_the_decisions_readable() -> Outcome {
+    let log = [
+        r#"{"v": 1, "kind": "added", "id": "P-0001", "at": "2026-12-17T10:00:00+00:00", "said": "2026-11-27", "words": "v", "settles": "t", "task": "", "source": "chat:2", "supersedes": "", "wanted": "unsaid"}"#,
+        r#"{"v": 1, "kind": "weighed", "id": "P-0001", "weight": {"grams": 3}, "at": "2026-12-17T11:00:00+00:00"}"#,
+    ]
+    .join("\n");
+    let wanted = |log: &str| -> Result<Option<Wanted>, Box<dyn Error>> {
+        let ledger: Ledger = log.parse()?;
+        let decision = ledger.recorded("P-0001".parse()?).ok_or("no such decision")?;
+        Ok(decision.wanted.clone())
+    };
+    assert_eq!(wanted(&log)?, Some(Wanted::Unsaid));
+
+    let said = r#"{"v": 1, "kind": "wanted", "id": "P-0001", "wanted": {"features": ["T-0002/Files"]}, "by": "ada", "at": "2026-12-17T12:00:00+00:00"}"#;
+    let files = "T-0002/Files".into();
+    assert_eq!(wanted(&format!("{log}\n{said}"))?, Some(Wanted::Features(vec![files])));
+
+    let torn = said.replace("\"by\": \"ada\", ", "");
+    assert!(
+        wanted(&format!("{log}\n{torn}")).is_err(),
+        "a known kind without its fields"
     );
     Ok(())
 }
@@ -874,6 +906,47 @@ fn a_correction_of_no_decision_or_of_its_own_time_is_refused() -> Outcome {
     Ok(())
 }
 
+/// A decision from the owner's page waits for whoever says what its words ask to be built; the last word counts, and
+/// one that is over waits for nobody. Breaks: list one whose words were said to ask for something; take the first word
+/// over the last; refuse no word that says it again; or list one that is replaced or ended.
+#[test]
+fn a_page_decision_waits_until_somebody_says_what_it_asks() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0001", "Chat", &[]);
+    let page = |n: &'static str| row("2026-12-18", "chat:1", n, n).task("T-0001").page_said();
+    let worked = records.add(page("worked"))?;
+    let replaced = records.add(page("replaced"))?;
+    let ended = records.add(page("ended"))?;
+    let waits = records.add(page("waits"))?;
+    records.add(
+        row("2026-12-18", "chat:2", "new", "new")
+            .task("T-0001")
+            .supersedes(replaced.id),
+    )?;
+    let line = records.ledger()?.end(
+        ended.id,
+        "it happened",
+        Signature {
+            by: "local_manager",
+            at: "2026-12-19T00:00:00+00:00".parse()?,
+        },
+        &records.approvals,
+    )?;
+    records.log.push_str(&format!("{}\n", line.line()?));
+    let unsaid = |records: &Records| -> Result<Vec<DecisionId>, LogError> {
+        Ok(records.ledger()?.unsaid("T-0001").map(|decision| decision.id).collect())
+    };
+    assert_eq!(unsaid(&records)?, [worked.id, waits.id]);
+
+    records.want(worked.id, Wanted::Nothing)?;
+    assert_eq!(unsaid(&records)?, [waits.id]);
+    records.want(worked.id, Wanted::Unsaid)?;
+    assert_eq!(unsaid(&records)?, [worked.id, waits.id]);
+    let again = records.want(worked.id, Wanted::Unsaid).map_err(|e| e.to_string());
+    assert_eq!(again, Err(format!("{} says so already", worked.id)));
+    Ok(())
+}
+
 /// test_a_row_of_another_version_is_refused
 #[test]
 fn a_row_of_another_version_is_refused() {
@@ -900,6 +973,24 @@ fn a_row_that_names_its_id_twice_is_refused() {
         matches!(&refused, Err(LogError::Unread { line: 1, source, .. }) if source.to_string().contains("duplicate field `id`")),
         "{refused:?}"
     );
+}
+
+/// Breaks: read the log at each call; keep the first read for good, one from before the log included.
+#[test]
+fn a_kept_ledger_is_read_again_only_once_its_log_changed() -> Outcome {
+    let disk = Disk::open()?;
+    let kept = KeptLedger::of(Arc::clone(disk.store.reading()));
+    let none = kept.read()?;
+    assert_eq!((none.ledger.newest().len(), none.stamp), (0, None));
+
+    let first = disk.add(row("2026-11-26", "chat:1", "s", "w"))?;
+    let one = kept.read()?.ledger;
+    assert_eq!(one.newest(), [&first]);
+    assert!(Arc::ptr_eq(&one, &kept.read()?.ledger));
+
+    let second = disk.add(row("2026-11-26", "chat:2", "s", "w"))?;
+    assert_eq!(kept.read()?.ledger.newest(), [&first, &second]);
+    Ok(())
 }
 
 /// test_a_task_id_spelt_unlike_its_folder_is_refused
@@ -955,6 +1046,7 @@ fn a_source_in_a_task_folder_spelt_unlike_it_is_refused() -> Outcome {
         word: None,
         asked: None,
         keeps: None,
+        wanted: None,
     };
     assert!(cited.source.check(&disk.store, &cited.words).is_err());
     cited.source = ".tasks/T-0014/intake.md:1".parse()?;

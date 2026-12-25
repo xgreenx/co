@@ -39,6 +39,8 @@ enum Action {
     Reopened,
     /// A pull request's branch was pushed to.
     Synchronize,
+    /// A draft was made ready.
+    ReadyForReview,
     /// Any other, such as `created`.
     #[serde(other)]
     Other,
@@ -49,6 +51,7 @@ impl From<Action> for PrChange {
         match action {
             Action::Closed | Action::Reopened => PrChange::State,
             Action::Synchronize => PrChange::Pushed,
+            Action::ReadyForReview => PrChange::Ready,
             Action::Completed | Action::Other => PrChange::Aside,
         }
     }

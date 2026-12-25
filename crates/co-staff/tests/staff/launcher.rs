@@ -10,7 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use co_adapters::usage::{ReadUsage, UsageRead};
 use co_adapters::{Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Output, Turn, Vendor, Written};
@@ -44,6 +44,13 @@ said() { [ -e "$HOME/$1" ] && wc -l < "$HOME/$1" || echo 0; }
 n=$(wc -l < "$HOME/starts") no=$(said no) breaks=$(said breaks)
 if [ $n -le $no ]; then echo "no sign-in" >&2; echo "ended failed"; exit 1; fi
 [ $n -gt $((no + breaks)) ] || exit 3
+cat > /dev/null
+echo "ended done"
+"#;
+
+/// A CLI that says twice that it holds no sign-in before each turn it ends.
+const WAVERING: &str = r#"echo x >> "$HOME/starts"
+if [ $(($(wc -l < "$HOME/starts") % 3)) -ne 0 ]; then echo "no sign-in" >&2; echo "ended failed"; exit 1; fi
 cat > /dev/null
 echo "ended done"
 "#;
@@ -106,25 +113,10 @@ struct Script {
     mailbox: Mailbox,
 }
 
-impl Adapter for Script {
-    fn vendor(&self) -> Vendor {
-        Vendor::Kimi
-    }
-
-    fn env(&self) -> Vec<(&'static str, String)> {
-        vec![("ZV_ENV", "set".to_owned())]
-    }
-
-    fn setup(&mut self, card: &Card, _home: &Path) -> Result<Vec<Written>, AdapterError> {
-        Ok(vec![Written {
-            path: PathBuf::from("agent/card.md"),
-            text: card.text.clone(),
-        }])
-    }
-
-    /// By `$HOME/status`: `stands`, `missing`, or no answer.
-    fn signed_in(&self, _card: &Card, home: &Path) -> Result<(), AdapterError> {
-        match fs::read_to_string(home.join("status")).expect("the status").as_str() {
+impl Script {
+    /// What the CLI's status answers: `stands`, `missing`, or nothing in time.
+    fn says(status: &str) -> Result<(), AdapterError> {
+        match status {
             "stands" => Ok(()),
             "missing" => Err(AdapterError::SignIn {
                 vendor: Vendor::Kimi,
@@ -138,6 +130,34 @@ impl Adapter for Script {
                 },
             }),
         }
+    }
+}
+
+impl Adapter for Script {
+    fn vendor(&self) -> Vendor {
+        Vendor::Kimi
+    }
+
+    fn env(&self) -> Vec<(&'static str, String)> {
+        vec![("ZV_ENV", "set".to_owned())]
+    }
+
+    /// As `$HOME/setups` says, a status a line, each for one setup; done once none is left.
+    fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError> {
+        let path = home.join("setups");
+        if let Some((status, left)) = fs::read_to_string(&path).unwrap_or_default().split_once('\n') {
+            fs::write(&path, left).expect("the setups left");
+            Script::says(status)?;
+        }
+        Ok(vec![Written {
+            path: PathBuf::from("agent/card.md"),
+            text: card.text.clone(),
+        }])
+    }
+
+    /// By `$HOME/status`: `stands`, `missing`, or no answer.
+    fn signed_in(&self, _card: &Card, home: &Path) -> Result<(), AdapterError> {
+        Script::says(&fs::read_to_string(home.join("status")).expect("the status"))
     }
 
     fn skills(&self) -> PathBuf {
@@ -355,6 +375,13 @@ impl Place {
         record.bind(card);
         record.conversation = "c-kept".to_owned();
         record.save(&self.folder()).expect("the record written");
+    }
+
+    /// Writes a file of the CLI's home.
+    fn keep_state(&self, file: &str, text: &str) {
+        let home = self.folder().join("state");
+        fs::create_dir_all(&home).expect("the CLI's home");
+        fs::write(home.join(file), text).expect("a file of the CLI's home");
     }
 
     fn record(&self) -> LauncherRecord {
@@ -612,6 +639,38 @@ fn a_count_of_the_whole_conversation_is_written_as_what_each_turn_added() {
     }
 }
 
+/// Breaks: leave `counted` out of the record's file; or keep it as a changed card starts a new conversation.
+#[test]
+fn a_count_goes_on_after_a_restart_and_begins_at_zero_on_another_card() {
+    for (card, second) in [
+        ("the red team's card", tokens(30, 50, 2)),
+        ("a newer card", tokens(130, 90, 9)),
+    ] {
+        let place = Place::new();
+        for (turn, card) in [(1, "the red team's card"), (2, card)] {
+            let mailbox = Mailbox::holding(&[turn]);
+            let mut launch = place.launch(GROWING, &mailbox);
+            launch.card.text = card.to_owned();
+            let launcher = launch.open().expect("the launcher opens");
+            let stop = StopOnDrop(launcher.stopper());
+            thread::scope(|scope| {
+                scope.spawn(|| {
+                    let stop = stop;
+                    mailbox.over(1);
+                    drop(stop);
+                });
+                launcher.run()
+            });
+        }
+
+        let turns = [
+            (vec!["M-0001".to_owned()], tokens(100, 40, 7)),
+            (vec!["M-0002".to_owned()], second),
+        ];
+        assert_eq!(place.turns(), turns, "started again on {card:?}");
+    }
+}
+
 #[test]
 fn a_conversation_started_on_another_card_is_not_resumed() {
     for (card, resumed) in [("the red team's card", "c-kept"), ("an older card", "")] {
@@ -706,11 +765,9 @@ fn failed_summons_in_a_row_halt_the_member_with_one_notice() {
 /// then breaks `breaks` times and then ends its turns: once it halted or a turn was done.
 fn told_after(status: &str, no: usize, breaks: usize) -> Vec<String> {
     let place = Place::new();
-    let home = place.folder().join("state");
-    fs::create_dir_all(&home).expect("the CLI's home");
-    fs::write(home.join("status"), status).expect("the CLI's status");
+    place.keep_state("status", status);
     for (file, times) in [("no", no), ("breaks", breaks)] {
-        fs::write(home.join(file), "x\n".repeat(times)).expect("the CLI's script");
+        place.keep_state(file, &"x\n".repeat(times));
     }
     let mailbox = Mailbox::holding(&[1]);
     let launcher = place.launch(ASKED, &mailbox).open().expect("the launcher opens");
@@ -776,6 +833,101 @@ fn a_sign_in_the_status_does_not_miss_halts_nobody_and_is_told_once() {
             )),
             "{told:?}"
         );
+    }
+}
+
+/// Break: summon again after the backoff of a failed summon.
+#[test]
+fn a_summon_after_one_the_status_does_not_miss_waits_the_longest_backoff() {
+    let place = Place::new();
+    place.keep_state("status", "stands");
+    place.keep_state("no", "x\nx\n");
+    let mailbox = Mailbox::holding(&[1]);
+    let longest = Duration::from_millis(400);
+    let launcher = Launch {
+        timing: Timing {
+            backoff_max: longest,
+            ..FAST
+        },
+        ..place.launch(ASKED, &mailbox)
+    }
+    .open()
+    .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    let began = Instant::now();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.over(1);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    let took = began.elapsed();
+    assert!(took >= longest * 2, "two refused summons and a done turn took {took:?}");
+}
+
+/// Break: keep the count of such summons as a turn is done.
+#[test]
+fn a_done_turn_ends_the_row_of_summons_that_asked_for_a_sign_in() {
+    let place = Place::new();
+    place.keep_state("status", "stands");
+    let mailbox = Mailbox::holding(&[1]);
+    let launcher = place.launch(WAVERING, &mailbox).open().expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.over(1);
+            mailbox.hold(&[1, 2]);
+            place.ring();
+            mailbox.over(2);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    assert_eq!(place.state("starts").lines().count(), 6);
+    assert_eq!(mailbox.told(), [] as [String; 0]);
+}
+
+/// Break: halt on such a setup, as on one that can't write its files.
+#[test]
+fn a_setup_without_a_sign_in_or_an_answer_counts_as_one_failed_summon() {
+    for status in ["missing", "late"] {
+        for (setups, halted) in [(2, false), (3, true)] {
+            let place = Place::new();
+            place.keep_state("setups", &format!("{status}\n").repeat(setups));
+            let mailbox = Mailbox::holding(&[1]);
+            let launcher = place.launch(DONE, &mailbox).open().expect("the launcher opens");
+            let stop = StopOnDrop(launcher.stopper());
+
+            thread::scope(|scope| {
+                scope.spawn(|| {
+                    let stop = stop;
+                    mailbox.wait("a halt or a done turn", |steps| {
+                        !steps.told.is_empty() || steps.over > 0
+                    });
+                    drop(stop);
+                });
+                launcher.run()
+            });
+
+            let told = mailbox.told();
+            assert_eq!(
+                told.len(),
+                usize::from(halted),
+                "{setups} setups said {status}: {told:?}"
+            );
+            assert_eq!(
+                place.state("starts").is_empty(),
+                halted,
+                "{setups} setups said {status}"
+            );
+        }
     }
 }
 

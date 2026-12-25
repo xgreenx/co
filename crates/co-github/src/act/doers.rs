@@ -9,15 +9,17 @@ use std::slice;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, OWNER_LOGIN};
-use co_core::{Account, At, Clock, Doer, PullRequestRef, Repo, RunError};
+use co_core::{Account, At, Clock, Doer, PrState, PullRequestRef, Repo, RunError, Sha};
 use co_sys::FileLock;
 use jiff::Timestamp;
 
 use crate::act::program::{Programs, Runnable as _};
-use crate::act::pull_request::OnPull;
+use crate::act::pull_request::{Approvals as _, OnPull};
 use crate::act::release::OnRelease;
 use crate::act::workflow::OnRun;
-use crate::act::{Act, ActError, Acting, Before, Ended, HeldBack, OnGitHub, Rules, Seen, Stood, WaitsOn};
+use crate::act::{
+    Act, ActError, Acting, Before, Ended, HeldBack, OnGitHub, Prepared, Ready, Rules, Seen, Stood, WaitsOn,
+};
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
 use crate::{AskAgain, Gh, GitHub as _};
@@ -76,15 +78,24 @@ impl Act {
 }
 
 impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
-    /// The lock of `act`'s page; none while another start holds it.
-    fn lock(&self, act: &Act) -> io::Result<Option<FileLock>> {
+    /// The lock of `name`, such as an act's page; none while another holds it.
+    fn lock(&self, name: &str) -> io::Result<Option<FileLock>> {
         fs::create_dir_all(&self.locks)?;
-        let name: String = act
-            .page()
+        FileLock::try_open(&self.lock_file(name))
+    }
+
+    /// The file of the lock of `name`, which stays once it was taken.
+    fn lock_file(&self, name: &str) -> PathBuf {
+        let name: String = name
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
             .collect();
-        FileLock::try_open(&self.locks.join(name))
+        self.locks.join(name)
+    }
+
+    /// The name of the lock that a run holds while it approves `pr` from the owner's account and merges it.
+    fn approval(pr: &PullRequestRef) -> String {
+        format!("approval {pr}")
     }
 
     /// A token of the App for `repo` alone.
@@ -112,9 +123,9 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         };
         // With 405 and 409 GitHub answers how the pull request stands; any other no is to the call itself.
         let refuses = |status| (400..500).contains(&status) && ![405, 409].contains(&status);
-        match on.prepare(self.github, self.again, sign, before) {
-            Ok(None) => {}
-            Ok(Some(why)) => return Ended::HeldBack(why),
+        let text = match on.prepare(self.github, self.again, sign, before) {
+            Ok(Prepared::Goes { text }) => text,
+            Ok(Prepared::Stopped(why)) => return Ended::HeldBack(why),
             Err(e) => {
                 let why = format!("GitHub did not make it ready for the act: {e}");
                 return match e.refused(refuses) {
@@ -123,8 +134,8 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
                     false => Ended::HeldBack(why),
                 };
             }
-        }
-        match on.send(self.github, self.again, sign) {
+        };
+        match on.send(self.github, self.again, sign, Ready { before, text }) {
             Ok(link) => Ended::Took { link },
             Err(e @ GitHubError::Paused { .. }) => Ended::Limited(e.to_string()),
             Err(ref e @ GitHubError::Failed { ref stderr, .. }) => {
@@ -218,7 +229,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         let Some(on) = act.on_github() else {
             return not_done(ActError::NoStart.to_string());
         };
-        let lock = match self.lock(act) {
+        let lock = match self.lock(&act.page()) {
             Ok(Some(lock)) => lock,
             Ok(None) => return not_done("an earlier press on it is still running, so nothing was started".into()),
             Err(e) => return not_done(format!("it couldn't be started. Press again: {e}")),
@@ -234,6 +245,54 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
             rules: ruled.and_then(|pr| self.rules(pr)),
             ..back
         })
+    }
+
+    fn reserve(&self, pr: &PullRequestRef) -> Result<FileLock, ActError> {
+        // Each start inside it takes the lock of the page.
+        match self.lock(&Self::approval(pr)) {
+            Ok(Some(lock)) => Ok(lock),
+            Ok(None) => Err(ActError::Stands("another run approves it now".to_owned())),
+            Err(e) => Err(ActError::Stands(format!("it couldn't be reserved: {e}"))),
+        }
+    }
+
+    fn withdraw(&self, act: &Act) -> Result<(), ActError> {
+        let on = OnPull::of(act).ok_or(ActError::NoStart)?;
+        let lock = match self.lock(&act.page()) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return Err(ActError::Stands("another act on it still runs".to_owned())),
+            Err(e) => return Err(ActError::Stands(format!("its lock can't be had: {e}"))),
+        };
+        let sign = Sign {
+            token: None,
+            lock: lock.file().as_fd(),
+        };
+        on.withdraw(self.github, sign)
+    }
+
+    fn take_back_left(&self, pr: &PullRequestRef) -> Result<Vec<Sha>, ActError> {
+        let unread = |e: io::Error| ActError::Stands(format!("the lock of its approval can't be had: {e}"));
+        let name = Self::approval(pr);
+        // Every approval takes the lock first, and its file stays: without one GitHub isn't asked.
+        if !self.lock_file(&name).try_exists().map_err(unread)? || pr.by_company(self.github)?.is_empty() {
+            return Ok(Vec::new());
+        }
+        // The run that holds it takes its own approval back.
+        let Some(lock) = self.lock(&name).map_err(unread)? else {
+            return Ok(Vec::new());
+        };
+        let left = pr.by_company(self.github)?;
+        if left.is_empty() || self.github.pulled(pr)?.state != PrState::Open {
+            return Ok(Vec::new());
+        }
+        for (id, _) in &left {
+            let sign = Sign {
+                token: None,
+                lock: lock.file().as_fd(),
+            };
+            pr.dismiss(self.github, *id, sign)?;
+        }
+        Ok(left.into_iter().map(|(_, head)| head).collect())
     }
 
     fn seen(&self, act: &Act, before: &Before, link: Option<&str>) -> Seen {

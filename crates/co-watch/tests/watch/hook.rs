@@ -361,6 +361,7 @@ fn a_pull_request_s_event_says_what_it_did() {
         ("closed", PrChange::State),
         ("reopened", PrChange::State),
         ("synchronize", PrChange::Pushed),
+        ("ready_for_review", PrChange::Ready),
         ("opened", PrChange::Aside),
         ("edited", PrChange::Aside),
         ("review_requested", PrChange::Aside),

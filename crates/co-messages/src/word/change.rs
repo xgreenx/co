@@ -1,15 +1,19 @@
-//! What a word of the owner's changes: whether all work is held, a task's orbit, the switch over its merges, its pause,
+//! What a word of the owner's changes: whether all work is held, the orbit of a task or of a row, the switch over its merges, its pause,
 //! how this machine's builds go, when an item of the owner's list comes back, and each of them but the hold taken back:
 //! another word ends that. The line it writes carries the word's number.
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{
-    At, Body, Event, MergesWithoutOwner, Moved, Paused, Refusal, Refuses, Resumed, Routing, TaskId, Unplaced, WordId,
+    At, Body, Event, MergesWithoutOwner, Moved, Paused, Refusal, Refuses, Resumed, Routing, RowMoved, TaskId, Unplaced,
+    WordId,
 };
 use co_github::NoCarry;
+use co_ledger::decisions::RowName;
+use co_store::order::{Base, OrderError, Orders, Stamp};
 use co_store::roster::{Change, Hold, Proof, Quieted, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Writer};
-use co_store::task::{LoadError, Task, Tasks as _};
+use co_store::task::{LoadError, Task, TaskFile, Tasks as _};
+use co_store::{Plan, Row};
 use thiserror::Error;
 
 use crate::awaited::{Item, NotListed};
@@ -38,6 +42,13 @@ pub enum Applied {
     Nothing,
     /// The task, as it stands then.
     Task(Box<Task>),
+    /// Where a row stands.
+    Row {
+        /// Its task, as it stands then.
+        task: Box<Task>,
+        /// The row, as the plan has it then; none where it closed since the word.
+        row: Option<Box<Row>>,
+    },
     /// The item of the owner's list, as it stands then.
     Item(Box<Item>),
     /// Whether all work is held.
@@ -58,6 +69,14 @@ pub enum NotChanged {
     /// The task is closed.
     #[error("{0} is closed")]
     Closed(TaskId),
+    /// The plan has no such row open.
+    #[error("{task} has no open row {row}")]
+    NoRow {
+        /// The task.
+        task: TaskId,
+        /// The row.
+        row: RowName,
+    },
     /// The word changed nothing that could be taken back.
     #[error("{0} changed nothing: it was already like that")]
     Idle(WordId),
@@ -78,6 +97,9 @@ pub enum NotChanged {
     /// The staff log does not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
+    /// The orders of the work do not read.
+    #[error(transparent)]
+    Order(#[from] OrderError),
     /// A line of the staff log was not written.
     #[error("the staff log's line: {0}")]
     Line(#[from] serde_json::Error),
@@ -97,12 +119,14 @@ impl NotChanged {
     pub(crate) fn passes(&self) -> bool {
         match self {
             NotChanged::Closed(_)
+            | NotChanged::NoRow { .. }
             | NotChanged::Idle(_)
             | NotChanged::Since { .. }
             | NotChanged::Lift(_)
             | NotChanged::Word(NotSaid::Gone(_)) => false,
             NotChanged::Word(_)
             | NotChanged::Roster(_)
+            | NotChanged::Order(_)
             | NotChanged::Line(_)
             | NotChanged::Task(_)
             | NotChanged::Mailroom(_)
@@ -115,17 +139,20 @@ impl Refuses for NotChanged {}
 
 /// What a word can change in a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Thing {
+enum Thing<'w> {
     Orbit,
+    /// The orbit of the row with this id.
+    Row(&'w RowName),
     Free,
     Pause,
 }
 
-impl Thing {
+impl<'w> Thing<'w> {
     /// What `word` changes, and in which task; none for a word that changes no task's log.
-    fn of(word: &Word) -> Option<(Thing, &TaskId)> {
+    fn of(word: &'w Word) -> Option<(Thing<'w>, &'w TaskId)> {
         match word {
             Word::Orbit { task, .. } => Some((Thing::Orbit, task)),
+            Word::RowOrbit { task, row, .. } => Some((Thing::Row(row), task)),
             Word::Free { task, .. } => Some((Thing::Free, task)),
             Word::Pause { task, .. } => Some((Thing::Pause, task)),
             Word::Answer { .. }
@@ -135,6 +162,11 @@ impl Thing {
             | Word::About { .. }
             | Word::Staff { .. }
             | Word::Assign { .. }
+            | Word::Cancel { .. }
+            | Word::PlaceTask { .. }
+            | Word::PlaceRow { .. }
+            | Word::SetRow { .. }
+            | Word::UnsetRow { .. }
             | Word::Stop
             | Word::GoOn
             | Word::Later { .. }
@@ -143,14 +175,26 @@ impl Thing {
         }
     }
 
-    /// What `body` changed, and the word it came from.
-    fn changed(body: &Body) -> Option<(Thing, Option<WordId>)> {
+    /// Whether `body` changed this.
+    fn changed(self, body: &Body) -> bool {
+        match (self, body) {
+            (Thing::Orbit, Body::Moved(_) | Body::Unplaced(_))
+            | (Thing::Free, Body::MergesWithoutOwner(_))
+            | (Thing::Pause, Body::Paused(_) | Body::Resumed(_)) => true,
+            (Thing::Row(row), Body::RowMoved(moved)) => moved.row == row.to_string(),
+            _ => false,
+        }
+    }
+
+    /// The word that `body` came from; none for a change that no word can make, and for one from a command.
+    fn word(body: &Body) -> Option<WordId> {
         match body {
-            Body::Moved(moved) => Some((Thing::Orbit, moved.word)),
-            Body::Unplaced(unplaced) => Some((Thing::Orbit, Some(unplaced.word))),
-            Body::MergesWithoutOwner(set) => Some((Thing::Free, set.word)),
-            Body::Paused(paused) => Some((Thing::Pause, Some(paused.word))),
-            Body::Resumed(resumed) => Some((Thing::Pause, Some(resumed.word))),
+            Body::Moved(moved) => moved.word,
+            Body::Unplaced(unplaced) => Some(unplaced.word),
+            Body::RowMoved(moved) => moved.word,
+            Body::MergesWithoutOwner(set) => set.word,
+            Body::Paused(paused) => Some(paused.word),
+            Body::Resumed(resumed) => Some(resumed.word),
             _ => None,
         }
     }
@@ -176,6 +220,15 @@ impl Thing {
                 .into(),
                 _ => Unplaced { word }.into(),
             },
+            Thing::Row(row) => RowMoved {
+                row: row.to_string(),
+                to: match before {
+                    Some(Body::RowMoved(moved)) => moved.to,
+                    _ => None,
+                },
+                word: Some(word),
+            }
+            .into(),
             Thing::Free => MergesWithoutOwner {
                 on: match before {
                     Some(Body::MergesWithoutOwner(set)) => set.on,
@@ -199,11 +252,11 @@ trait Changed {
     fn changed_by(&self, word: WordId) -> bool;
 
     /// The changes of `thing`, the last first, each with the word it came from.
-    fn changes(&self, thing: Thing) -> impl Iterator<Item = (&Event, Option<WordId>)>;
+    fn changes(&self, thing: Thing<'_>) -> impl Iterator<Item = (&Event, Option<WordId>)>;
 
     /// Refuses `said` once a later word or a member has changed `thing` after it: the form of a word that changed
     /// nothing can come again, and what was said since stands.
-    fn not_overtaken(&self, said: &Said, thing: Thing) -> Result<(), NotChanged>;
+    fn not_overtaken(&self, said: &Said, thing: Thing<'_>) -> Result<(), NotChanged>;
 
     /// The refusal of `word`, after which `event`, of the word `by`, changed the same thing.
     fn since(&self, word: WordId, event: &Event, by: Option<WordId>) -> NotChanged;
@@ -211,15 +264,13 @@ trait Changed {
 
 impl Changed for Task {
     fn changed_by(&self, word: WordId) -> bool {
-        let mut words = self.events.iter().filter_map(|event| Thing::changed(&event.body)?.1);
+        let mut words = self.events.iter().filter_map(|event| Thing::word(&event.body));
         words.any(|by| by == word)
     }
 
-    fn changes(&self, thing: Thing) -> impl Iterator<Item = (&Event, Option<WordId>)> {
-        self.events.iter().rev().filter_map(move |event| {
-            let (changed, word) = Thing::changed(&event.body)?;
-            (changed == thing).then_some((event, word))
-        })
+    fn changes(&self, thing: Thing<'_>) -> impl Iterator<Item = (&Event, Option<WordId>)> {
+        let changed = self.events.iter().rev().filter(move |event| thing.changed(&event.body));
+        changed.map(|event| (event, Thing::word(&event.body)))
     }
 
     fn since(&self, word: WordId, event: &Event, by: Option<WordId>) -> NotChanged {
@@ -233,7 +284,7 @@ impl Changed for Task {
         NotChanged::Since { word, by }
     }
 
-    fn not_overtaken(&self, said: &Said, thing: Thing) -> Result<(), NotChanged> {
+    fn not_overtaken(&self, said: &Said, thing: Thing<'_>) -> Result<(), NotChanged> {
         match self.changes(thing).next() {
             Some((event, by)) if by.map_or(event.at > said.at, |by| by > said.id) => {
                 Err(self.since(said.id, event, by))
@@ -275,13 +326,26 @@ impl Changes<'_> {
         let Some((thing, id)) = names.and_then(Thing::of) else {
             return Ok(Applied::Nothing);
         };
-        let task = self.store.write(|write| {
+        let (task, row) = self.store.write(|write| {
             let task = write.load(&id.to_string())?;
+            let row = match thing {
+                Thing::Row(row) => {
+                    let plan = Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str());
+                    plan.unfinished_row(&row.to_string()).map(Box::new)
+                }
+                _ => None,
+            };
             if task.changed_by(said.id) {
-                return Ok(task);
+                return Ok((task, row));
             }
             if !task.open() {
                 return Err(NotChanged::Closed(id.clone()));
+            }
+            if let (Thing::Row(name), None) = (thing, &row) {
+                return Err(NotChanged::NoRow {
+                    task: id.clone(),
+                    row: name.clone(),
+                });
             }
             let body = match &undone {
                 Some(undone) => Some(thing.back(&task, undone.id, said.id)?),
@@ -290,7 +354,7 @@ impl Changes<'_> {
                     word.body(&task, said.id)
                 }
             };
-            let Some(body) = body else { return Ok(task) };
+            let Some(body) = body else { return Ok((task, row)) };
             let writer = Writer {
                 session: &Session {
                     id: OWNER_WORD.to_owned(),
@@ -299,9 +363,22 @@ impl Changes<'_> {
                 routing: self.routing,
                 carry: &mut NoCarry,
             };
-            Ok::<_, NotChanged>(write.append(&task.id, body, writer, None)?)
+            let written = Stamp {
+                at: write.now().into(),
+                by: OWNER_WORD.to_owned(),
+                base: Base::default(),
+            };
+            let orders = Orders::of(write)?;
+            if let Some(moved) = orders.moved(write, &task, &body, written)? {
+                write.add_rows(&[moved], "order")?;
+            }
+            Ok::<_, NotChanged>((write.append(&task.id, body, writer, None)?, row))
         })?;
-        Ok(Applied::Task(Box::new(task)))
+        let task = Box::new(task);
+        Ok(match thing {
+            Thing::Row(_) => Applied::Row { task, row },
+            Thing::Orbit | Thing::Free | Thing::Pause => Applied::Task(task),
+        })
     }
 
     /// Writes the owner's hold of all work under the number of `said`, also while one stands, so that nothing the owner
@@ -318,6 +395,7 @@ impl Changes<'_> {
                 at: At::exact(write.now()),
                 entry,
                 words: said.sentence.clone(),
+                except: Default::default(),
             };
             write.add_rows(&[Change::from(hold)], "held")?;
             Ok(true)
@@ -449,6 +527,14 @@ impl Word {
             Word::Orbit { to, .. } => Some(
                 Moved {
                     to: *to,
+                    word: Some(word),
+                }
+                .into(),
+            ),
+            Word::RowOrbit { row, to, .. } => Some(
+                RowMoved {
+                    row: row.to_string(),
+                    to: Some(*to),
                     word: Some(word),
                 }
                 .into(),

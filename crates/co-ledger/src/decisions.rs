@@ -8,6 +8,7 @@
 //! each term as a phrase and by its words: four with the owner's words, then one without.
 
 mod asker;
+mod kept;
 mod near;
 mod page;
 mod reach;
@@ -18,8 +19,10 @@ mod settles;
 mod source;
 mod spoken;
 mod unseen;
+mod wanted;
 
 pub use asker::Asker;
+pub use kept::{KeptLedger, ReadLedger};
 pub use page::{Held, Holding, PAGE, WORDS_DECIDE};
 pub use reach::{Ends, EndsError, Hold, Level, LevelError, Moment, Over, Reach, ReachError, RowName, RowNameError};
 pub use recall::{Hits, Numbered, Recall, Tier, Unit};
@@ -29,9 +32,10 @@ pub use settles::Settles;
 pub use source::{Source, SourceError};
 pub use spoken::Spoken;
 pub use unseen::{OwnRows, Since};
+pub use wanted::Wanted;
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::mem;
 use std::str::FromStr;
 
@@ -40,7 +44,6 @@ use co_core::{Approvals, At, ClosedTasks, DecisionId, OneLine as _, Refusal, Ref
 use co_store::log::LogRow;
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -77,6 +80,9 @@ pub struct Decision {
     /// What stays the owner's to decide where it holds, in one line: a question about it goes straight to the owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keeps: Option<String>,
+    /// What the words ask to be built; none where nobody was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wanted: Option<Wanted>,
     /// The word from the owner's page that holds the words; none for words the owner said elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<Spoken>,
@@ -105,6 +111,8 @@ pub struct Draft {
     pub reach: Option<Reach>,
     /// What stays the owner's to decide where it holds.
     pub keeps: Option<String>,
+    /// What the words ask to be built.
+    pub wanted: Option<Wanted>,
     /// The word from the owner's page that holds the words, looked up in this Mac's own log.
     pub word: Option<Spoken>,
 }
@@ -172,6 +180,13 @@ enum Row {
         by: String,
         at: At,
     },
+    /// What the words of decision `id` ask to be built, said after it was recorded. The last one counts.
+    Wanted {
+        id: DecisionId,
+        wanted: Wanted,
+        by: String,
+        at: At,
+    },
     /// Decision `id` over, because its event happened or it fell away.
     Ended {
         id: DecisionId,
@@ -179,6 +194,9 @@ enum Row {
         by: String,
         at: At,
     },
+    /// A kind this version does not know.
+    #[serde(other)]
+    Other,
 }
 
 /// Why a draft or a decision's source does not check against the store.
@@ -307,8 +325,19 @@ impl FromStr for Ledger {
                         ended.remove(&id);
                     }
                 }
+                Row::Wanted { id, wanted, .. } => {
+                    if let Some(decision) = every.get_mut(&id) {
+                        decision.wanted = Some(wanted);
+                    }
+                }
                 Row::Ended { id, why, .. } => {
                     ended.insert(id, why);
+                }
+                Row::Other => {
+                    tracing::warn!(
+                        row = lines,
+                        "co_ledger::decisions: a row of a kind this version does not know"
+                    );
                 }
             }
         }
@@ -411,15 +440,6 @@ impl Ledger {
         held
     }
 
-    /// The ids of the current decisions the owner said between `start` and `end`, each with the ids it replaced: a row
-    /// citing a decision taken again in that time cites its ask too.
-    pub fn said_between(&self, start: Timestamp, end: Timestamp) -> BTreeSet<DecisionId> {
-        self.current()
-            .filter(|d| d.said.between(start, end))
-            .flat_map(|d| [d.id].into_iter().chain(self.replaced(d.id).iter().map(|o| o.id)))
-            .collect()
-    }
-
     /// The current decisions, the one the owner said last first.
     pub fn newest(&self) -> Vec<&Decision> {
         let mut newest: Vec<&Decision> = self.current().collect();
@@ -457,6 +477,7 @@ impl Ledger {
             supersedes: draft.supersedes,
             reach: draft.reach,
             keeps: draft.keeps,
+            wanted: draft.wanted,
             word: draft.word,
             asked: None,
         };
@@ -515,6 +536,32 @@ impl Ledger {
                 by: signature.by.to_owned(),
                 at: signature.at,
             },
+        })
+    }
+
+    /// The line that says `wanted`, what the words of decision `id` ask to be built, signed `signature`. Refused when the
+    /// ledger records no decision `id`, or when it reads so already.
+    pub fn want(&self, id: DecisionId, wanted: Wanted, signature: Signature<'_>) -> Result<Line, Refusal> {
+        if self.known(id)?.wanted.as_ref() == Some(&wanted) {
+            return Err(Refusal::new(format!("{id} says so already")));
+        }
+        Ok(Line {
+            v: Version,
+            row: Row::Wanted {
+                id,
+                wanted,
+                by: signature.by.to_owned(),
+                at: signature.at,
+            },
+        })
+    }
+
+    /// The decisions `task` recorded of which nobody has said yet what they ask to be built; none that is over.
+    pub fn unsaid<'l>(&'l self, task: &'l str) -> impl Iterator<Item = &'l Decision> {
+        self.current.values().filter(move |decision| {
+            decision.task.as_deref() == Some(task)
+                && decision.wanted == Some(Wanted::Unsaid)
+                && !self.ended.contains_key(&decision.id)
         })
     }
 

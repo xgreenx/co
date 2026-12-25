@@ -7,10 +7,11 @@ use co_core::daemon::Serves as _;
 use co_core::{Body, Build, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
 use co_fixtures::store::{GitStore, command};
 use co_fixtures::tasks::step;
-use co_page::tasks::{Filled, OpenTask, OpenTasks};
+use co_page::tasks::{Bases, Filled, OpenRow, OpenTask, OpenTasks, Stand, Work};
 use co_page::written::Written;
 use co_shown::Line;
 use co_store::log::LogRow as _;
+use co_store::order::Base;
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use co_store::task::Step;
@@ -57,6 +58,16 @@ impl Page {
         self.tasks().serve(()).expect("an answer").tasks
     }
 
+    /// The log of the orders, a line for each of `lines`, which leave out who wrote it and when.
+    fn orders(&self, lines: &[&str]) {
+        let folder = self.home.path().join("tasks/order");
+        fs::create_dir_all(&folder).expect("a folder");
+        let line =
+            |line: &&str| format!(r#"{{"v":1,"at":"2026-12-18T10:00:00+00:00","by":"local_manager",{line}}}"#) + "\n";
+        let lines: String = lines.iter().map(line).collect();
+        fs::write(folder.join("events.jsonl"), lines).expect("the orders");
+    }
+
     /// The route over this company.
     pub(crate) fn tasks(&self) -> OpenTasks {
         OpenTasks {
@@ -91,6 +102,53 @@ fn a_piece_that_is_done_with_a_note_is_done() {
 
     assert_eq!(texts(task.rows.iter().map(|row| &row.id)), ["Sign"]);
     assert_eq!(task.filled, Some(Filled { done: 1, all: 2 }));
+}
+
+/// Breaks: add up all pieces as one; count a dropped one, or one that names what is listed; or call a piece that waits
+/// one to begin.
+#[test]
+fn a_task_says_how_much_work_it_is_and_where_each_piece_stands() {
+    let page = Page::open();
+    page.hire("local_dev", "dev-1");
+    let rows = [
+        "Cart | dev-1 | any | 3 | done",
+        "Bell | dev-1 | any | | done",
+        "Till | dev-1 (took; was free (developer)) | any | 5 | open",
+        "Sign | dev-1 | Till | 8 | open",
+        "Shelf | free (developer) | any | | open",
+        "Oven | dev-1 | any | 2 | held (the paint dries)",
+        "Lamp of T-0008 | dev-1 | any | 13 | open",
+        "Attic | dev-1 | any | 21 | dropped",
+    ];
+    let rows = rows.map(|row| format!("| {row} |\n")).concat();
+    let head = "| task | owner | after | points | state |\n|---|---|---|---|---|\n";
+    page.write("T-0001", "plan.md", &format!("{head}{rows}"));
+
+    let task = page.standing().remove(0);
+
+    assert_eq!(
+        task.points,
+        Work {
+            open: 15,
+            done: 3,
+            open_without: 1,
+            done_without: 1
+        }
+    );
+    let rows: Vec<_> = task
+        .rows
+        .iter()
+        .map(|row| (row.points.map(u8::from), row.state))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (Some(5), Stand::Taken),
+            (Some(8), Stand::Waits),
+            (None, Stand::Open),
+            (Some(2), Stand::Held)
+        ]
+    );
 }
 
 /// The name of a piece and the sentence on it are whole, and a piece that names what is listed is missing. Break: show the
@@ -309,6 +367,9 @@ fn a_row_says_when_its_line_was_last_written() {
         assert!(done.expect("git").success());
     }
 
+    fs::create_dir(git.root().join("order")).expect("the folder");
+    fs::write(git.root().join("order/events.jsonl"), "").expect("no order yet");
+
     let first = written();
     fs::rename(git.root().join(".git"), git.root().join("away")).expect("no history");
     fs::write(&file, plan(&["Cart | dev-1 | open", "Till | dev-1 | in review"])).expect("the plan");
@@ -319,4 +380,94 @@ fn a_row_says_when_its_line_was_last_written() {
     let days = days.map(|day| Some(day.parse().expect("a moment")));
     assert_eq!(first, [days[0], days[0]]);
     assert_eq!(written(), days);
+}
+
+/// A plan of `rows`, each `task | owner | after | state`.
+fn waiting_plan(rows: &[&str]) -> String {
+    let head = "| task | owner | after | state |\n|---|---|---|---|\n";
+    let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
+    format!("# Plan\n\n{head}{rows}")
+}
+
+/// What the page is to show of the orders it takes from the answer and works out none itself. Breaks: count a place from
+/// 0; number the second row of one word; say a row is set for its place alone; answer the base of another order; or call
+/// a row that waits an open one.
+#[test]
+fn each_task_and_each_row_says_where_it_stands() {
+    let page = Page::open();
+    page.hire("local_dev", "dev-1");
+    for task in ["T-0002", "T-0003"] {
+        page.log(task, 0, "local_manager", created());
+    }
+    let rows = [
+        "Menu | free (developer) | any | open",
+        "Till | dev-1 (took; was free (developer)) | any | open",
+        "Till again | dev-1 | any | open",
+        "Sign | dev-1 | Menu | open",
+        "Gate | dev-1 | any | held (the owner thinks it over)",
+        "Attic | dev-1 | any | done",
+    ];
+    page.write("T-0001", "plan.md", &waiting_plan(&rows));
+    page.write("T-0002", "plan.md", &waiting_plan(&["Core | dev-1 | any | open"]));
+
+    let before = page.tasks().serve(()).expect("an answer");
+    assert_eq!(before.bases, Bases::default());
+    assert!(
+        before
+            .tasks
+            .iter()
+            .all(|task| !task.new && task.rows.iter().all(|row| !row.new))
+    );
+
+    page.orders(&[
+        r#""kind":"tasks","base":0,"keys":["T-0002","T-0001"]"#,
+        r#""kind":"subtasks","base":0,"of":"T-0001","keys":["T-0001/Till","T-0001/Menu","T-0001/Sign"]"#,
+        r#""kind":"set","base":0,"keys":[{"key":"T-0001/Sign","ahead":[]}]"#,
+    ]);
+    let standing = page.tasks().serve(()).expect("an answer");
+
+    let one: Base = "1".parse().expect("a base");
+    assert_eq!((standing.bases.board, standing.bases.global), (one, one));
+    let tasks = standing
+        .tasks
+        .iter()
+        .map(|task| (task.id.as_str(), task.place, task.new, task.base));
+    let none = Base::default();
+    assert_eq!(
+        tasks.collect::<Vec<_>>(),
+        [
+            ("T-0002", Some(1), false, none),
+            ("T-0001", Some(2), false, one),
+            ("T-0003", Some(3), true, none)
+        ]
+    );
+    let rows = standing.tasks.iter().flat_map(|task| &task.rows);
+    let rows = rows.map(|row| {
+        let key = row.key.as_ref().map(ToString::to_string);
+        (key, row.place, row.global, row.set, row.new, row.state)
+    });
+    let key = |key: &str| Some(key.to_owned());
+    assert_eq!(
+        rows.collect::<Vec<_>>(),
+        [
+            (key("T-0002/Core"), Some(1), Some(2), false, false, Stand::Open),
+            (key("T-0001/Menu"), Some(2), Some(4), false, false, Stand::Open),
+            (key("T-0001/Till"), Some(1), Some(3), false, false, Stand::Taken),
+            (None, None, None, false, false, Stand::Open),
+            (key("T-0001/Sign"), Some(3), Some(1), true, false, Stand::Waits),
+            (key("T-0001/Gate"), Some(4), Some(5), false, true, Stand::Held),
+        ]
+    );
+}
+
+/// A page and a daemon of two versions stand side by side for a while. Break: refuse a state this version does not know,
+/// or an answer from before the orders.
+#[test]
+fn an_answer_of_another_version_still_reads() {
+    let page = Page::open();
+    page.write("T-0001", "plan.md", &plan(&["Menu | dev-1 | open"]));
+    let text = serde_json::to_string(&page.standing()[0].rows[0]).expect("a row");
+    let newer = text.replace(r#""state":"open""#, r#""state":"asleep""#);
+    let read: OpenRow = serde_json::from_str(&newer).expect("a state of a newer version");
+    assert_eq!(read.state, Stand::Other);
 }

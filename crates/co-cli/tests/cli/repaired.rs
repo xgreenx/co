@@ -6,9 +6,10 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 
 use co_cli::cmd::hook::repaired::Repaired;
-use co_cli::cmd::hook::write::LINE;
-use co_core::Home;
+use co_cli::cmd::hook::write::{CRASHED, LINE};
+use co_core::{Clock, Home};
 use co_fixtures::tasks::{TaskFolder, assigned, session};
+use jiff::Timestamp;
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -255,5 +256,117 @@ fn a_refusal_wins_and_both_forms_are_judged_alike() -> Outcome {
         };
         assert_eq!(desk.answer(line)?, Some(expected), "{line}");
     }
+    Ok(())
+}
+
+/// A clock that crashes what asks it for the time, as a fault in the hook's own check would.
+struct Broken;
+
+impl Clock for Broken {
+    fn now(&self) -> Timestamp {
+        panic!("a made-up fault")
+    }
+}
+
+/// Breaks: judge the call outside what catches a crash, or refuse without the setting.
+#[test]
+fn a_command_whose_check_crashes_is_refused() -> Outcome {
+    let desk = Desk::open(&format!("{ON}refuse_crashed = true\n"))?;
+    let input = |line: &str| {
+        format!(
+            r#"{{"hook_event_name":"PreToolUse","cwd":"/work","tool_name":"Bash","tool_input":{{"command":"{line}"}}}}"#
+        )
+    };
+    let by_broken = |line: &str| desk.member().hook_by(desk.build.path(), &input(line), Broken);
+    let answer = serde_json::from_slice::<Answer>(&by_broken("git show $REV:crates/a.rs"))?.hook_specific_output;
+    let refused = Decision {
+        hook_event_name: "PreToolUse".to_owned(),
+        permission_decision: Some("deny".to_owned()),
+        permission_decision_reason: Some(CRASHED.to_owned()),
+        ..Decision::default()
+    };
+    assert_eq!(answer, refused);
+    assert_eq!(by_broken("ls"), b"", "its check ends without the time");
+    assert_eq!(desk.log()?, []);
+    fs::write(desk.build.path().join("shell.toml"), ON)?;
+    assert_eq!(by_broken("git show $REV:crates/a.rs"), b"", "the setting is off");
+    Ok(())
+}
+
+/// Breaks: read the line's first command alone; leave a `$(…)` in quotes unread; judge a session that is no member's; let a list that does not read refuse.
+#[test]
+fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_queues_it() -> Outcome {
+    let mut desk = Desk::open("")?;
+    let lanes = desk.build.path().join("lanes.toml");
+    let settings = "programs = [\"cargo test\", \"cargo fmt\", \"pnpm test\", \"pnpm -C ts test\"]\n";
+    fs::write(&lanes, settings)?;
+    assert_eq!(desk.answer("cargo test")?, None, "no list, no refusal");
+    fs::write(&lanes, format!("{settings}by_hand = [\"cargo fmt\"]\n"))?;
+    for (line, queued) in [
+        (
+            "cd engine && cargo test -p engine 'a turn'",
+            "cargo test -p engine 'a turn'",
+        ),
+        ("bash -c \"cargo test\"", "cargo test"),
+        ("cargo test | tail -5", "cargo test"),
+        (
+            "/usr/local/bin/cargo +nightly --locked t engine",
+            "cargo test --locked engine",
+        ),
+        ("timeout -k 5 90 cargo test", "cargo test"),
+        ("ls crates | xargs -n 1 cargo test -p", "cargo test -p"),
+        ("rustup run nightly cargo test", "cargo test"),
+        ("zsh -lc 'cd engine && cargo test'", "cargo test"),
+        ("bash -eo pipefail -c 'cargo test'", "cargo test"),
+        ("bash --norc -c -e 'cargo test'", "cargo test"),
+        ("timeout --signal KILL 10 cargo test", "cargo test"),
+        ("pnpm --dir ts test", "pnpm -C ts test"),
+        ("pnpm --dir=ts run test", "pnpm -C ts test"),
+        ("pnpm run test", "pnpm test"),
+        ("\"$(command -v cargo)\" test", "cargo test"),
+        ("`which cargo` test engine", "cargo test engine"),
+        ("echo \"$(which cargo) of today\"; cargo test", "cargo test"),
+        ("out=\"$(cargo test 2>&1)\"", "cargo test"),
+        ("python3 - <<'END'\nprint(1)\nEND\ncargo test", "cargo test"),
+        ("echo \"$(cat <<'END'\nnotes\nEND\ncargo test)\"", "cargo test"),
+        ("echo \"$(cd engine; cargo test)\"", "cargo test"),
+    ] {
+        let decision = desk.answer(line)?.ok_or_else(|| format!("{line}: a refusal"))?;
+        assert_eq!(decision.permission_decision.as_deref(), Some("deny"), "{line}");
+        let why = decision.permission_decision_reason.ok_or("a reason")?;
+        assert!(
+            why.contains(&format!("`co run add --task <task> -- {queued}`")),
+            "{why}"
+        );
+    }
+    for line in [
+        "cargo fmt",
+        "co run add --task T-1 -- cargo test",
+        "timeout 90 co run add --task T-1 -- cargo test",
+        "ls | xargs -0 grep cargo test",
+        "cargo test --list",
+        "bash build/run.sh engine 'cargo test'",
+        "echo 'cargo test'",
+        "git commit -m 'cargo test'",
+        "bash -o pipefail build/run.sh cargo test",
+        "echo '$(cargo test)'",
+        "which cargo",
+        "git commit -m \"$(cat <<'END'\nran:\ncargo test\nEND\n)\"",
+        "grep \"\\$(\" notes; cat > case.txt <<'END'\n(cd engine; cargo test)\nEND",
+    ] {
+        assert_eq!(desk.answer(line)?, None, "{line}");
+    }
+    let set = desk.answer("CI=1 SIZE='a b' cargo test")?.ok_or("a refusal")?;
+    let why = set.permission_decision_reason.ok_or("a reason")?;
+    assert!(
+        why.contains("`CI=1 SIZE='a b' co run add --task <task> -- cargo test`"),
+        "{why}"
+    );
+    assert!(why.contains("a run on this machine alone"), "{why}");
+    desk.session = "local_nobody";
+    assert_eq!(desk.answer("cargo test")?, None, "no member's session");
+    desk.session = "local_developer";
+    fs::write(&lanes, "programs = 1\n")?;
+    assert_eq!(desk.answer("cargo test")?, None, "a list that does not read");
     Ok(())
 }

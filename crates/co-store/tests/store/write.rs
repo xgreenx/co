@@ -21,7 +21,7 @@ use co_fixtures::store::{Clones, GitStore, command, git};
 use co_store::log::LogRow;
 use co_store::publish::Spawn;
 use co_store::roster::Roster;
-use co_store::store::{CURRENT, HELD, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
+use co_store::store::{CURRENT, HELD, MARK, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
 use co_store::task::{TaskFile, Tasks};
 use serde::ser::Error as _;
 use serde::{Serialize, Serializer};
@@ -306,6 +306,7 @@ impl Task for GitStore {
     fn each_cut(&self, work: &str, check: impl Fn(usize, bool)) {
         for at in 0..200 {
             self.git(&["reset", "-q", "--hard", &self.base]);
+            self.git(&["update-ref", MARK, "HEAD"]);
             self.git(&["clean", "-ffdxq"]);
             let exit = self.cut_writer(at, work).status().expect("the writer runs").code();
             if exit == Some(0) {
@@ -1173,6 +1174,7 @@ fn a_write_leaves_what_it_left_with_a_reset_before_each() {
     fixture.next_write();
     let expected: Vec<_> = states.iter().map(|(folder, ..)| left(folder)).collect();
     fixture.git(&["reset", "-q", "--hard", &held]);
+    fixture.git(&["update-ref", MARK, "HEAD"]);
     for ((folder, head, index, tree), expected) in states.iter().zip(expected) {
         leave(folder, *index, *tree);
         fixture.next_write();
@@ -1184,8 +1186,9 @@ fn a_write_leaves_what_it_left_with_a_reset_before_each() {
     }
 }
 
+/// Break: lay the guard at each write, or read the branch against the mark more than once, and each write starts more.
 #[test]
-fn a_write_with_nothing_staged_starts_five_gits() {
+fn a_write_with_nothing_staged_starts_seven_gits() {
     let fixture = GitStore::opened();
     let ran = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&ran);
@@ -1193,12 +1196,28 @@ fn a_write_with_nothing_staged_starts_five_gits() {
         seen.lock().expect("the gits").push(call.sub.to_owned());
         call.run()
     }));
-    store
-        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
-        .expect("the write");
+    let write = || {
+        store
+            .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+            .expect("the write")
+    };
+    write();
+    ran.lock().expect("the gits").clear();
+    write();
     let ran = ran.lock().expect("the gits").clone();
-    assert_eq!(ran[..5], ["ls-files", "status", "add", "diff-index", "commit"]);
-    assert_eq!(ran[5..], ["log"], "what is unpublished, after the lock");
+    assert_eq!(
+        ran[..7],
+        [
+            "for-each-ref",
+            "ls-files",
+            "status",
+            "add",
+            "diff-index",
+            "commit",
+            "update-ref"
+        ]
+    );
+    assert_eq!(ran[7..], ["log"], "what is unpublished, after the lock");
 }
 
 #[test]
@@ -2159,4 +2178,37 @@ fn the_store_is_excluded_on_a_line_of_its_own() {
         b"# theirs \xff\n*.swp\n/.tasks/\n"
     );
     assert_eq!(git(&main, &["status", "--porcelain", "--untracked-files=all"]), "");
+}
+
+/// Break: commit by the repository's settings, as before, and a `git config user.name` in any worktree names every
+/// later commit of co's.
+#[test]
+fn co_commits_by_the_users_own_name_not_the_repositorys() {
+    let fixture = GitStore::opened();
+    fixture.git(&["config", "user.name", "trial"]);
+    fixture.git(&["config", "user.email", "trial@example.com"]);
+    let own = Watched::new(|call: &Call<'_>| {
+        let done = call.run();
+        if call.sub == "config" && call.names("--global") {
+            let value: &[u8] = if call.names("user.name") {
+                b"Owner\n"
+            } else {
+                b"owner@example.com\n"
+            };
+            return Ok(Done {
+                code: Some(0),
+                stdout: value.to_vec(),
+                ..done.unwrap_or_else(|e| panic!("{e}"))
+            });
+        }
+        done
+    });
+    let store = fixture.store_with(own);
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+        .expect("the write");
+    assert_eq!(
+        fixture.git(&["log", "-1", "--format=%an <%ae>"]).trim(),
+        "Owner <owner@example.com>"
+    );
 }

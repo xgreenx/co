@@ -9,25 +9,28 @@ use co_core::company::OWNER;
 use co_core::daemon::{self, Daemon, Unanswered};
 use co_core::{
     At, Build, Clock, CompanySession, Home, HookRoom, LauncherRecord, MANAGER, MemberName, PlanLimit, Refusal,
-    SessionRecords, StaffRoute, TaskId, WordId,
+    SessionRecords, StaffRoute, TEAM_LEAD, TaskId, WordId,
 };
 use co_messages::envelope::{Delivery, HeldRoute, Kind, Outgoing, PromptRoute, SendRoute, StandsRoute, Told};
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::queue::{Item, QueueCheck, Stop};
 use co_messages::word::{NoQuote, Said, ShowRoute};
+use co_review::fresh::{FreshStart, HandOver};
 use co_session::prompt::Prompted;
 use co_staff::card::Card;
 use co_staff::doorbell::Doorbell;
 use co_staff::harness::launcher::{Exit, Launch, Mail, Timing, Unread};
 use co_staff::wake::{BESIDE, WAKE};
 use co_staff::wakes::Wakes;
+use co_store::Plan;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions as _};
-use co_store::roster::{Change, Directory, Hire, Proof, Quieted, Roster, Session};
+use co_store::roster::{Began, Change, Directory, Hire, Proof, Quieted, Roster, Session};
 use co_store::store::{ReadStore, Store};
+use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
@@ -140,6 +143,8 @@ impl CliCommand for StaffArgs {
     fn queue(&self) -> QueueCheck {
         match self {
             // Every member reads its card at session start, whatever waits in its queue.
+            // At a session's start it writes which conversation began.
+            StaffArgs::Staff(StaffCommand::Card(card)) if card.hook => QueueCheck::Resolve,
             StaffArgs::Staff(StaffCommand::Card(_)) => QueueCheck::Read,
             StaffArgs::Staff(StaffCommand::List(_)) => QueueCheck::Read,
             StaffArgs::Staff(StaffCommand::Hire(_) | StaffCommand::Fire(_) | StaffCommand::Quiet(_)) => {
@@ -180,6 +185,11 @@ impl CliCommand for StaffArgs {
                 // Under `$HOME`, where `co hook post` reads the marks; the records home can be the user database's.
                 let lines = Lines::of(company.home()?);
                 let main = company.main_checkout()?;
+                let input = card.hook.then(StartInput::read).flatten().unwrap_or_default();
+                let start = match card.hook {
+                    true => input.start(company, &checked)?,
+                    false => Start::Same,
+                };
                 let desk = Desk {
                     store: company.reader()?,
                     session: company.session()?,
@@ -187,6 +197,7 @@ impl CliCommand for StaffArgs {
                     home: &home,
                     in_wake: company.env().0.contains_key(OsStr::new(WAKE)),
                     stands: company,
+                    start,
                 };
                 let co = card
                     .co
@@ -203,7 +214,7 @@ impl CliCommand for StaffArgs {
                     tracing::warn!(%error, "co staff card: the session's shell keeps zsh's nomatch");
                 }
                 if card.hook
-                    && let Some(conversation) = StartInput::read().and_then(|input| input.session_id)
+                    && let Some(conversation) = input.session_id
                     && let Err(error) = lines.renew(&conversation, read.role.as_deref())
                 {
                     tracing::warn!(%error, "co staff card: the conversation keeps the marks of its lines");
@@ -214,20 +225,27 @@ impl CliCommand for StaffArgs {
             StaffArgs::Staff(StaffCommand::Fire(fire)) => fire.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Quiet(quiet)) => quiet.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Hold(hold)) => {
-                let words = Words::of(ctx, &checked, &hold.words, "a hold belongs", Said::quote)?;
-                let held = words.change(HOLD, Roster::hold);
+                let words = {
+                    // Words that let rows go on are read as a lift's: a line to one member never loosens the stop of all.
+                    match hold.except.is_empty() {
+                        true => Words::of(ctx, &checked, &hold.words, HOLDING, Said::quote)?,
+                        false => Words::of(ctx, &checked, &hold.words, HOLDING_BUT, Said::lifts)?,
+                    }
+                };
+                let except = words.excepted(&hold.except)?;
+                let held = words.change(HOLD, |roster, proof, now| roster.hold(proof, except, now));
                 let held = held.map(|hold| hold.to_string());
                 let told = words.tell(ctx);
                 Words::print(ctx, held, told)
             }
             StaffArgs::Staff(StaffCommand::Lift(lift)) if lift.members.is_empty() => {
-                let words = Words::of(ctx, &checked, &lift.words, "a lift belongs", Said::lifts)?;
+                let words = Words::of(ctx, &checked, &lift.words, LIFTING, Said::lifts)?;
                 let lifted = words.change(LIFT, Roster::lift);
                 let told = words.tell(ctx);
                 Words::print(ctx, lifted.map(|_| "lifted".to_owned()), told)
             }
             StaffArgs::Staff(StaffCommand::Lift(lift)) => {
-                let words = Words::of(ctx, &checked, &lift.words, "a lift belongs", Said::lifts)?;
+                let words = Words::of(ctx, &checked, &lift.words, LIFTING_STOPS, Said::lifts)?;
                 let stops = words.stops(&lift.members)?;
                 words.change(LIFT, |roster, proof, now| roster.lift_stops(proof, &stops, now))?;
                 let line = format!(
@@ -245,12 +263,21 @@ impl Company<'_> {
     /// The members of `store` and the one this session runs as; refused when it manages nothing: `what` belongs to
     /// the manager.
     fn managing(&self, store: &ReadStore, what: &str) -> Result<(Directory, String), Refusal> {
+        self.seated(store, &[MANAGER], what)
+    }
+
+    /// The members of `store` and the one this session runs as; refused unless it holds one of `roles`: `what` belongs
+    /// to them.
+    fn seated(&self, store: &ReadStore, roles: &[&str], what: &str) -> Result<(Directory, String), Refusal> {
         let session = self.session()?;
         let directory = Directory::load(store)?;
         let me = directory
             .member(session)
-            .filter(|_| directory.manages(session))
-            .ok_or_else(|| Refusal::new(format!("{what} to the {}", called(MANAGER))))?
+            .filter(|me| directory.held_by(me).any(|role| roles.contains(&role)))
+            .ok_or_else(|| {
+                let seats: Vec<String> = roles.iter().map(|role| called(role).to_string()).collect();
+                Refusal::new(format!("{what} to the {}", seats.join(" or the ")))
+            })?
             .to_owned();
         Ok((directory, me))
     }
@@ -259,9 +286,46 @@ impl Company<'_> {
 /// The staff log's kind of a hire's line, and of a fire's.
 const HIRE: &str = "hire";
 const FIRE: &str = "fire";
+/// Who may change the staff log on the owner's words, and what a refusal says belongs to them.
+#[derive(Clone, Copy)]
+struct Seat {
+    /// The roles that may.
+    roles: &'static [&'static str],
+    /// What belongs to them.
+    what: &'static str,
+    /// Whether a member who manages nothing needs a word from the owner's page: words typed in a member's own session
+    /// may be meant for its own work, which never ends or loosens the stop of all.
+    paged: bool,
+}
+
+/// The owner's stop of all work, held and lifted by a manager or a team lead.
+const HOLDING: Seat = Seat {
+    roles: &[MANAGER, TEAM_LEAD],
+    what: "a hold belongs",
+    paged: false,
+};
+/// A hold that lets rows go on, which may loosen the standing one.
+const HOLDING_BUT: Seat = Seat {
+    roles: &[MANAGER, TEAM_LEAD],
+    what: "a hold belongs",
+    paged: true,
+};
+const LIFTING: Seat = Seat {
+    roles: &[MANAGER, TEAM_LEAD],
+    what: "a lift belongs",
+    paged: true,
+};
+/// The stop of named members, lifted by the manager.
+const LIFTING_STOPS: Seat = Seat {
+    roles: &[MANAGER],
+    what: "a lift belongs",
+    paged: false,
+};
 /// The staff log's kind of a hold's line, and of a lift's.
 const HOLD: &str = "hold";
 const LIFT: &str = "lift";
+/// The staff log's kind of a conversation that began.
+const BEGAN: &str = "began";
 /// The staff log's kind of a line on how the builds go.
 const QUIET: &str = "quiet";
 /// The list of its open work a member keeps in its folder of [`Home::work`].
@@ -376,12 +440,15 @@ impl FireArgs {
     }
 }
 
-/// `co staff hold`: stops all work on the owner's words.
+/// `co staff hold`: stops all work on the owner's words, or all but the rows it excepts.
 #[derive(Debug, Args)]
 pub struct HoldArgs {
     /// where the owner said it
     #[command(flatten)]
     pub words: SpokenArgs,
+    /// a row that goes on, `T-0001/Row`; with any, turns run and only other rows wait
+    #[arg(long, value_name = "TASK/ROW")]
+    pub except: Vec<String>,
 }
 
 /// `co staff lift`: ends the hold, or a person's stops of members, on the owner's words.
@@ -450,19 +517,42 @@ struct Words<'w> {
 }
 
 impl<'w> Words<'w> {
+    /// The rows `named`, each `T-0001/Row` as its task's plan has it; refused for any other, so a misspelt row is never
+    /// said to go on while it is held.
+    fn excepted(&self, named: &[String]) -> Result<BTreeSet<String>, Refusal> {
+        let reading = self.store.reading();
+        named
+            .iter()
+            .map(|name| {
+                let Some((task, row)) = name.split_once('/') else {
+                    return Err(Refusal::new(format!("--except {name}: a row is named as T-0001/Row")));
+                };
+                let text = reading
+                    .text(task, TaskFile::Plan)
+                    .map_err(|error| Refusal::new(format!("--except {name}: {error}")))?;
+                let rows = Plan::from(text.as_str()).rows();
+                match rows.iter().any(|planned| planned.id() == row) {
+                    true => Ok(name.clone()),
+                    false => Err(Refusal::new(format!(
+                        "--except {name}: the plan of {task} has no row {row}"
+                    ))),
+                }
+            })
+            .collect()
+    }
+
     /// The words `args` name, read by `quote` where they are a word from the page; refused when they hold a credential,
-    /// since the staff log is pushed, or when the caller manages nothing: `what` belongs to the manager. They change the
-    /// store `checked` opened.
+    /// since the staff log is pushed, or when the caller holds no role of `seat`. They change the store `checked` opened.
     fn of(
         ctx: &'w Context<'_>,
         checked: &Checked<StaffArgs>,
         args: &SpokenArgs,
-        what: &str,
+        seat: Seat,
         quote: impl FnOnce(&Said) -> Result<&str, NoQuote>,
     ) -> Result<Words<'w>, Refusal> {
         let company = &ctx.company;
         let store = company.store(checked)?;
-        let (directory, me) = company.managing(store, what)?;
+        let (directory, me) = company.seated(store, seat.roles, seat.what)?;
         let hearing = company.hearing(store.reading())?;
         let spoken = match (&args.word, &args.body_file) {
             (Some(id), _) => {
@@ -472,6 +562,13 @@ impl<'w> Words<'w> {
                     at: said.at,
                     typed: quote(&said)?.to_owned(),
                 }
+            }
+            (None, Some(_)) if seat.paged && !directory.is_manager(&me) => {
+                return Err(Refusal::new(format!(
+                    "{} belongs to the {} on a word from {OWNER}'s page alone: give --word",
+                    seat.what.trim_end_matches(" belongs"),
+                    called(TEAM_LEAD)
+                )));
             }
             (None, Some(body)) => Spoken::Prompt {
                 words: body.read()?,
@@ -619,7 +716,8 @@ impl RunArgs {
         let session: CompanySession = member.session.parse().map_err(|e| refused(&e))?;
         let name: MemberName = member.name.parse().map_err(|e| refused(&e))?;
         let config = HarnessToml::of(&build).map_err(|e| refused(&e))?;
-        let work = home.path().join(&config.member(&name).map_err(|e| refused(&e))?.work);
+        let row = config.member(&name).map_err(|e| refused(&e))?;
+        let work = home.path().join(&row.work);
         let folder = home.launchers().join(name.as_str());
         let install = config
             .install(vendor, home.path(), folder.clone())
@@ -628,7 +726,7 @@ impl RunArgs {
         let main = company.main_checkout()?;
         let pin = MainHead::of(company.env(), &main).pin()?;
         let co = home.co().display().to_string();
-        let text = Card::of(member, &build).map_err(|e| refused(&e))?.text(&pin, &co, true);
+        let text = row.card(Card::of(member, &build).map_err(|e| refused(&e))?.text(&pin, &co, true));
         let skills = home.claude_skills();
         let mail = DaemonMail(company.daemon()?);
         let doorbell = Doorbell::of(home);
@@ -700,16 +798,112 @@ impl Mail for DaemonMail<'_> {
     }
 }
 
-/// Claude Code's SessionStart hook input, the field the card reads: the conversation that starts, resumes, clears or
-/// compacts, named as `co hook post`'s input names it.
+/// Claude Code's SessionStart hook input, the fields the card reads: the conversation that starts, resumes, clears or
+/// compacts, named as `co hook post`'s input names it, and which of these it does.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartInput {
     /// The Claude conversation.
     #[serde(default)]
     pub session_id: Option<String>,
+    /// What started it.
+    #[serde(default)]
+    pub source: Source,
+}
+
+/// What starts a conversation, as Claude Code's SessionStart hook says it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    /// A new session.
+    Startup,
+    /// `/clear`: an empty conversation in the same session.
+    Clear,
+    /// A conversation that goes on.
+    Resume,
+    /// A copy of a conversation, with all that was said in it.
+    Fork,
+    /// A compaction of the conversation that runs.
+    Compact,
+    /// One this version does not know, or none.
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+impl Source {
+    /// Whether nothing is said yet in the conversation it starts; none where it starts no other one.
+    fn empty(self) -> Option<bool> {
+        match self {
+            Source::Startup | Source::Clear => Some(true),
+            Source::Resume | Source::Fork => Some(false),
+            Source::Compact | Source::Other => None,
+        }
+    }
+}
+
+/// What a session's start changed for its member.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// Nothing `co` keeps: the same conversation goes on, or `co` tells this session of none.
+    Same,
+    /// Another conversation began that remembers what the member did.
+    Other,
+    /// An empty one began; its member's last one ran since the time given.
+    Empty(At),
+    /// Another one began, and the staff log does not say so, for the reason given.
+    Unwritten(String),
 }
 
 impl StartInput {
+    /// The conversation that `session` began at `at` with this input; none where nothing changed for it, where the
+    /// company does not name its member for a fresh start, and where the staff log names no conversation of it yet. The
+    /// session's plugin writes the first one with its question whether to begin anew: until then nothing shows that the
+    /// session can clear, and a member counted as one that will would wait for new rows for good.
+    pub fn began(&self, fresh: &FreshStart<'_>, session: &str, at: At) -> Option<Began> {
+        let (conversation, empty) = (self.session_id.as_ref()?, self.source.empty()?);
+        let member = fresh.roster.by_session(session)?;
+        let running = fresh.roster.running.get(session)?;
+        let another = running.conversation != *conversation && fresh.served.serves(&member.name);
+        another.then(|| Began {
+            at,
+            session: session.to_owned(),
+            conversation: conversation.clone(),
+            empty,
+        })
+    }
+
+    /// Writes to the staff log which conversation the caller's session began. A claude started inside the member's own
+    /// carries the member's session, and its start writes nothing.
+    fn start(&self, company: &Company<'_>, checked: &Checked<StaffArgs>) -> Result<Start, Refusal> {
+        let roster = Roster::of(&**company.reader()?)?;
+        let session = &company.session()?.id;
+        let Some(running) = roster.running.get(session) else {
+            return Ok(Start::Same);
+        };
+        let written = || -> Result<Option<Began>, Refusal> {
+            let served = &company.config()?.routing.fresh_start;
+            let fresh = FreshStart {
+                served,
+                roster: &roster,
+            };
+            let Some(began) = self.began(&fresh, session, company.now().into()) else {
+                return Ok(None);
+            };
+            if company.nested()? {
+                return Ok(None);
+            }
+            let store = company.store(checked)?;
+            store.write(|write| write.add_rows(&[Change::Began(began.clone())], BEGAN))?;
+            Ok(Some(began))
+        };
+        Ok(match written() {
+            Ok(None) => Start::Same,
+            Ok(Some(began)) if began.empty => Start::Empty(running.since),
+            Ok(Some(_)) => Start::Other,
+            Err(why) => Start::Unwritten(why.to_string()),
+        })
+    }
+
     /// The input on standard input; none from a terminal or an empty input, and none, logged, from one that does not
     /// read or parse.
     fn read() -> Option<StartInput> {
@@ -769,6 +963,8 @@ pub struct Desk<'d> {
     pub in_wake: bool,
     /// What the daemon tells of the session.
     pub stands: &'d dyn Stands,
+    /// What this start of the session changed.
+    pub start: Start,
 }
 
 /// What the daemon tells of the session a card is for: a person's stop of it, and its open items.
@@ -848,7 +1044,19 @@ impl CardArgs {
                 if desk.waking(&member.session) {
                     text.push_str(BESIDE);
                 }
+                if let Start::Unwritten(why) = &desk.start {
+                    text.push_str(&format!(
+                        "`co` could not write that this conversation began: {why}. Until it does, no new row reaches \
+                         you: tell your team lead now.\n\n"
+                    ));
+                }
                 text.push_str(&Card::of(member, desk.build)?.text(&pin, co, desk.in_wake));
+                if let Some(note) = desk.note(&member.name) {
+                    text.push_str(&format!(
+                        "\n\nThis conversation is empty. Your last one left you a note: read `{}` first.\n",
+                        note.display()
+                    ));
+                }
                 if let Some(open) = desk.open_work(&member.name) {
                     text.push_str(&format!(
                         "\n\nYour own list of open work: read `{}` next, before anything new.\n",
@@ -916,6 +1124,15 @@ impl Desk<'_> {
                 "the daemon did not say whether a stop of yours stands: {why}; wait for {OWNER}"
             ))
         })
+    }
+
+    /// The note `member` wrote in its last conversation for this one, which began empty; none for any other start.
+    fn note(&self, member: &str) -> Option<PathBuf> {
+        let Start::Empty(since) = self.start else {
+            return None;
+        };
+        let note = HandOver::of(&self.home.work(), member);
+        note.written_since(since).then_some(note.0)
     }
 
     /// The list of open work that `member` keeps in its work folder; none when it keeps none, or an empty one.

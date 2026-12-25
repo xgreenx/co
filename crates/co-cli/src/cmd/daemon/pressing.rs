@@ -29,6 +29,7 @@ use co_review::holds::Holds;
 use co_store::roster::Session;
 use co_store::store::Store;
 use co_watch::event::GitHubEvent;
+use co_watch::leftapprovals::LeftApprovalsDuty;
 use co_watch::offers::{Judges, OfferNews};
 use co_watch::prs::Hears;
 use co_watch::selfmerge::{Judged, Judges as LineJudges, SelfMerging};
@@ -216,6 +217,23 @@ impl Daemon {
         })
     }
 
+    /// What takes back an approval that a dead run left; none where the company approves in no repository.
+    pub fn left_approvals(&self) -> Result<Option<LeftApprovalsDuty<CompanyDoers>>, ActsError> {
+        let repos = Acts::installed(&self.build)?.approves_as_owner().to_vec();
+        if repos.is_empty() {
+            return Ok(None);
+        }
+        let folder = self.home.state_dir(&self.id);
+        let approvals = &self.config.approvals;
+        let acting = CompanyDoers::installed(&self.github(), &self.build, approvals, &self.home, &folder)?;
+        Ok(Some(LeftApprovalsDuty {
+            acting,
+            repos,
+            store: Arc::clone(self.store.reading()),
+            tried: Vec::new(),
+        }))
+    }
+
     fn pressing(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: &Arc<dyn Staff>) -> Result<Pressing, ActsError> {
         let approvals = &self.config.approvals;
         let folder = self.home.state_dir(&self.id);
@@ -230,7 +248,7 @@ impl Daemon {
             acting: Arc::new(doers),
             secrets: Arc::new(self.config.approvals.clone()),
             busy: Busy::default(),
-            waiting: Waiting::default(),
+            waiting: Waiting::open(folder.join(Waiting::FILE)),
         })
     }
 }
@@ -246,6 +264,11 @@ impl PressNews {
     pub fn of(room: Arc<Room>) -> (PressNews, Receiver<()>) {
         let (news, heard) = mpsc::sync_channel(1);
         (PressNews { room, news }, heard)
+    }
+
+    /// What wakes the thread that goes on with the presses and the words.
+    pub fn wakes(&self) -> SyncSender<()> {
+        self.news.clone()
     }
 }
 

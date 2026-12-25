@@ -1,24 +1,26 @@
 //! `co leave`: a member lets go of a row it took, with how far it came and the question the row waits for; the row
 //! reads free again, and nobody takes it before the answer.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use co_core::{Body, Left, PrLinked, PrRow, PushRef, QuestionId, System, TaskId};
+use co_core::{Body, Left, PrLinked, PrRow, PrRowLeft, PrSettled, PrState, PushRef, QuestionId, System, TaskId};
 use co_fixtures::pr;
 use co_fixtures::store::git;
 use co_fixtures::tasks::pull;
+use co_review::company::Took;
 use co_review::leave::{HowFar, Leaving};
 use co_review::pr_row::RowOfPr;
 use co_store::raised::{Answer, Stands};
+use co_store::roster::Change;
 use co_store::roster::Roster;
-use co_store::task::Tasks as _;
+use co_store::task::{Task, Tasks as _};
 
 use crate::fixture::{Desk, LATER, Outcome, Refused, question, unanswered};
 
 /// A plan with one row free for a developer.
-const PLAN: &str = "| row | owner | state |\n|---|---|---|\n| A. the gate | free (developer) | open |\n| B. the door | free (developer) | open |\n";
+const PLAN: &str = "| row | owner | state | points |\n|---|---|---|---|\n| A. the gate | free (developer) | open | 1 |\n| B. the door | free (developer) | open | 1 |\n";
 
 /// How far a member came, each part said.
 fn summary() -> HowFar {
@@ -165,16 +167,16 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     )]);
     let roster = Roster::of(desk.store())?;
     let co = desk.co("dev-10");
-    let free = co.free_rows(co.standing(&roster)?, &BTreeSet::new())?.to_string();
+    let free = co.free_rows(co.standing(&roster)?)?.to_string();
     assert!(free.contains("`co take T-0001 A`"), "{free}");
     let busy = || -> Outcome<bool> {
         Ok(desk
             .co("manager")
             .busy(&Roster::of(desk.store())?)?
-            .contains("local_dev-9"))
+            .contains_key("local_dev-9"))
     };
     assert!(!busy()?, "dev-9 holds no row");
-    let (_, row) = desk.co("dev-9").take(desk.id(), "A")?;
+    let Took { row, .. } = desk.co("dev-9").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-9 (took; was free (developer))");
     assert!(busy()?, "dev-9 is at rest with the row it took back");
     Ok(())
@@ -192,7 +194,7 @@ fn a_question_taken_back_frees_the_row() -> Outcome {
     desk.questions
         .1
         .replace(vec![("Q-0012".parse::<QuestionId>()?, Answer::TakenBack)]);
-    let (_, row) = desk.co("dev-10").take(desk.id(), "A")?;
+    let Took { row, .. } = desk.co("dev-10").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-10 (took; was free (developer))");
     Ok(())
 }
@@ -208,7 +210,15 @@ fn a_row_let_go_with_an_open_request_is_taken_once_answered() -> Outcome {
         author: String::new(),
     };
     desk.write_to(&desk.task, "dev-9", link)?;
-    desk.write_to(&desk.task, "dev-9", PrRow { url, row: "A".into() })?;
+    desk.write_to(
+        &desk.task,
+        "dev-9",
+        PrRow {
+            url,
+            row: "A".into(),
+            beside: Vec::new(),
+        },
+    )?;
     desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
     desk.questions
         .0
@@ -217,9 +227,9 @@ fn a_row_let_go_with_an_open_request_is_taken_once_answered() -> Outcome {
     desk.questions.1.replace(vec![("Q-0012".parse::<QuestionId>()?, words)]);
     let roster = Roster::of(desk.store())?;
     let co = desk.co("dev-10");
-    let free = co.free_rows(co.standing(&roster)?, &BTreeSet::new())?.to_string();
+    let free = co.free_rows(co.standing(&roster)?)?.to_string();
     assert!(free.contains(&format!("`co take {} A`", desk.task)), "{free}");
-    let (_, row) = desk.co("dev-10").take(desk.id(), "A")?;
+    let Took { row, .. } = desk.co("dev-10").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-10 (took; was free (developer))");
     Ok(())
 }
@@ -255,6 +265,95 @@ fn a_link_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
             )
         )
     );
+    Ok(())
+}
+
+/// Breaks: keep the row in the request; take the only row out of one; or take one out of a request that merged.
+#[test]
+fn a_row_let_go_leaves_the_open_request_that_is_for_others_too() -> Outcome {
+    let desk = desk()?;
+    let [shared, merged] = [pr!(31), pr!(32)].map(pull);
+    for url in [&shared, &merged] {
+        let link = PrLinked {
+            url: url.clone(),
+            author: String::new(),
+        };
+        desk.write_to(&desk.task, "dev-9", link)?;
+        let named = PrRow {
+            url: url.clone(),
+            row: "B".into(),
+            beside: vec!["A".into()],
+        };
+        desk.write_to(&desk.task, "dev-9", named)?;
+    }
+    let state = PrState::Merged;
+    desk.write_as(
+        "manager",
+        PrSettled {
+            url: merged.clone(),
+            state,
+        },
+    )?;
+    let let_go = || -> Outcome<Task> { Ok(desk.co("dev-9").leave(desk.id(), "A", Leaving::of(summary())?)?.0) };
+    let task = let_go()?;
+    assert_eq!(
+        (task.rows_of(&shared), task.rows_of(&merged)),
+        (["B".to_owned()].as_slice(), ["A".to_owned(), "B".to_owned()].as_slice())
+    );
+    let alone = PrRow {
+        url: shared.clone(),
+        row: "A".into(),
+        beside: Vec::new(),
+    };
+    let gone = PrRowLeft {
+        url: shared.clone(),
+        row: "B".into(),
+    };
+    desk.write_to(&desk.task, "dev-9", alone)?;
+    desk.write_to(&desk.task, "dev-9", gone)?;
+    desk.co("dev-9").take(desk.id(), "A")?;
+    assert_eq!(
+        let_go()?.rows_of(&shared),
+        ["A"],
+        "it stays the row's request for the next taker"
+    );
+    Ok(())
+}
+
+/// Without the held row the request would merge with that row's work in it. Breaks: let it go; or refuse a row that the
+/// stop leaves out.
+#[test]
+fn a_row_the_stop_holds_stays_in_the_request_it_shares() -> Outcome {
+    for (except, goes) in [("A", true), ("B", false)] {
+        let desk = desk()?;
+        let url = pull(pr!(31));
+        let link = PrLinked {
+            url: url.clone(),
+            author: String::new(),
+        };
+        desk.write_to(&desk.task, "dev-9", link)?;
+        let named = PrRow {
+            url: url.clone(),
+            row: "B".into(),
+            beside: vec!["A".into()],
+        };
+        desk.write_to(&desk.task, "dev-9", named)?;
+        desk.staff(Change::Held {
+            at: "2026-12-17T10:00:00+00:00".parse()?,
+            entry: "P-1".to_owned(),
+            words: "stop all but one".to_owned(),
+            except: [format!("{}/{except}", desk.task)].into(),
+        })?;
+        let before = desk.file("plan.md");
+        let left = desk.co("dev-9").leave(desk.id(), "A", Leaving::of(summary())?);
+        assert_eq!(left.is_ok(), goes, "but for {except}");
+        assert_eq!(desk.file("plan.md") != before, goes);
+        if let Err(why) = left {
+            let why = why.to_string();
+            let says = format!("{url} stays for row A of {}, since all work is held by", desk.task);
+            assert!(why.starts_with(&says), "{why}");
+        }
+    }
     Ok(())
 }
 
@@ -391,8 +490,7 @@ fn a_row_waits_for_a_question_of_another_task() -> Outcome {
     desk.questions
         .2
         .replace(BTreeMap::from([("Q-0099".parse::<QuestionId>()?, another)]));
-    let plan =
-        "| row | owner | after | state |\n|---|---|---|---|\n| A. the gate | free (developer) | Q-0099 | open |\n";
+    let plan = "| row | owner | after | state | points |\n|---|---|---|---|---|\n| A. the gate | free (developer) | Q-0099 | open | 1 |\n";
     fs::write(desk.path("plan.md"), plan)?;
     desk.hire("dev-9", "developer", "claude")?;
     let ended = Stands::Ended(LATER.parse()?);

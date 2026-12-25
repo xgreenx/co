@@ -1,7 +1,7 @@
 //! The mailroom as the daemon's answers share it: one lock around it, and every waiter woken after each change. A
 //! daemon serves before its log is open; every answer waits until it is.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -9,9 +9,10 @@ use std::time::Instant;
 
 use co_core::{At, Deadline as _, PullRequestRef, Refusal, RunRef, Sha, TaskId, Whole as _};
 use co_store::raised::{TaskQuestions, TellsQuestions};
+use co_store::{Needed, Stands};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
-use super::record::{Ending, MessageId, Record, RunNow, Sent, Settling};
+use super::record::{Ending, MessageId, Met, Record, RunNow, Sent, Settling, Until};
 
 /// The daemon's [`Mailroom`], shared by every `msg.*` answer.
 pub struct Room {
@@ -289,15 +290,44 @@ impl Room {
     /// member's queue and answers or ends each open merge line naming it; whether it logged. A pull request no ask
     /// waits on logs nothing.
     pub fn settle(&self, pr: &PullRequestRef, at: At, how: Settling) -> Result<bool, MailroomError> {
+        self.settle_beside(pr, at, how, &BTreeSet::new())
+    }
+
+    /// The same, with no notice of the merge to those of `asked`, whom another message tells of it.
+    pub fn settle_beside(
+        &self,
+        pr: &PullRequestRef,
+        at: At,
+        how: Settling,
+        asked: &BTreeSet<String>,
+    ) -> Result<bool, MailroomError> {
         self.append(
             |mailroom| {
-                let records = mailroom.settling(pr, at, how);
+                let records = mailroom.settling(pr, at, how, asked);
                 let logged = !records.is_empty();
                 Ok((records, logged))
             },
             |_, logged| logged,
         )
         .map_err(Unappended::flat)
+    }
+
+    /// Logs how each of `needs` stands that has come or never comes, as read at `at`, which returns each ask parked until
+    /// it to its member's queue. One that no ask waits for, or that is still open, logs nothing.
+    pub fn meet(&self, needs: &[Needed], at: At) -> Result<(), MailroomError> {
+        let staged = |mailroom: &Mailroom| {
+            let over = needs.iter().filter(|one| one.stands != Stands::Open);
+            let waited = over.filter(|one| mailroom.needs().any(|need| *need == one.need));
+            let met = waited.map(|one| {
+                Record::Met(Met {
+                    until: Until::Need(one.need.clone()),
+                    at,
+                    stands: one.stands,
+                })
+            });
+            Ok((met.collect(), ()))
+        };
+        self.append(staged, |_, ()| ()).map_err(Unappended::flat)
     }
 
     /// Logs that `ending` of `pr` came at `at`, which takes each item waiting on it off the owner's list and tells the

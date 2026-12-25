@@ -26,6 +26,46 @@ fn a_line_reads_as_the_commands_it_runs() {
     );
 }
 
+/// Breaks: end a command at the bracket of a `$(…)` among its words; or take what stands right behind one for a word.
+#[test]
+fn a_command_goes_on_behind_what_runs_among_its_words() {
+    let ran = |line: &str| -> Vec<String> {
+        Ran::all(line)
+            .into_iter()
+            .map(|ran| [vec![ran.program], ran.args].concat().join(" "))
+            .collect()
+    };
+    assert_eq!(
+        ran("grep -rn key $(git ls-files) notes | wc -l"),
+        ["grep -rn key $ notes", "git ls-files", "wc -l"]
+    );
+    assert_eq!(ran("cat $(a $(b) c)/x.md y; d"), ["cat $/x.md y", "a $ c", "b", "d"]);
+    assert_eq!(ran("diff <(a) <(b) notes"), ["diff notes", "a", "b"]);
+    assert_eq!(ran("(a) && b; f() { c; }"), ["a", "b", "f", "c", "}"]);
+    let then = |line: &str| Ran::all(line).into_iter().map(|ran| ran.then).collect::<Vec<_>>();
+    assert_eq!(then("a $(b) c | d"), [Then::Pipe, Then::Other, Then::Other]);
+}
+
+/// Breaks: read a list's name without its brackets; or keep the quotes round all its words.
+#[test]
+fn the_words_of_a_list_stand_where_they_are_read() {
+    for read in ["${a[@]}", "\"${a[@]}\"", "${a[*]}", "${a[1]}", "$a"] {
+        assert_eq!(
+            Ran::with_variables(&format!("a=(x 'y z'); cat {read} w"), "/home").trim_end(),
+            "a=(x 'y z'); cat x 'y z' w",
+            "{read}"
+        );
+    }
+}
+
+/// Break: count a `$` behind a backslash as the start of `$(`.
+#[test]
+fn a_bracket_behind_an_escaped_dollar_opens_nothing() {
+    let line = "grep \"\\$(\" notes; cat > case <<'END'\n(cd a; make b)\nEND\nls";
+    let programs: Vec<String> = Ran::all(line).into_iter().map(|ran| ran.program).collect();
+    assert_eq!(programs, ["grep", "cat", "ls"]);
+}
+
 /// Break: take the program for the first word whatever stands before it, or pass over a `(`.
 #[test]
 fn a_command_knows_whether_anything_stands_before_its_program() {

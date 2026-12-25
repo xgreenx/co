@@ -2,24 +2,30 @@
 
 mod label;
 mod owner;
+mod points;
 mod state;
+mod typed;
 mod waits;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::iter;
 use std::sync::LazyLock;
 
-use co_core::{Beginning as _, Cell as _, DecisionId, pattern};
+use co_core::{Beginning as _, Cell as _, pattern};
 use indexmap::IndexMap;
 use jiff::civil::Date;
-use regex::{Captures, Regex};
+use regex::Regex;
 
 pub use label::{Label, unmarked};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
+pub use points::{OffScale, Points};
 pub use state::RowState;
+pub use typed::{Typed, Untyped};
 pub use waits::{Need, Needed, Outside, Stands, Wait, Waits, What};
 
+use crate::spec::FeatureName;
 use crate::task::Take;
 
 /// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
@@ -44,29 +50,14 @@ static PARENS: LazyLock<Regex> = pattern!(r"\([^()]*\)");
 /// A day a row is due on, `due 2026-12-24` in any case, bold and italic marks between the two passed over, or a day
 /// written short or wrong in its place, such as `due 12-24`.
 static DUE: LazyLock<Regex> = pattern!(r"(?i)\bdue[\s*_]+((?:\d{4}-)?\d{1,2}-\d{1,2})\b");
-/// What a cell on the rows beside a row says of rows it does not wait for: `before C1`, `every row but Core`, `not with
-/// M`.
-static NOT_FIRST: LazyLock<Regex> = pattern!(r"(?i)\b(?:before|but|not)\b[^;]*");
-/// The names of the column on the rows beside a row.
-const BESIDE: [&str; 5] = [
-    "runs in parallel with",
-    "parallel with",
-    WAITED_FOR[0],
-    WAITED_FOR[1],
-    WAITED_FOR[2],
-];
-/// Those under which each row a cell names comes first.
-const WAITED_FOR: [&str; 3] = ["waits for", "after", "starts after"];
 /// The column that lists what a row waits for, each by its name alone.
-const NEEDS: &str = WAITED_FOR[1];
-/// The columns whose text says nothing of a row's order, beside its first: the files it owns.
+const NEEDS: &str = "after";
+/// The column of how much work a row is.
+const POINTS: &str = "points";
+/// The column of which features of its task a row serves.
+pub(crate) const FEATURE: &str = "feature";
+/// The columns of the files a row owns.
 const FILES: [&str; 2] = ["files it owns", "files"];
-/// What a cell says a row comes after, to the end of the clause: `after Mark and Runs`, `waits on Mark`.
-static AFTER: LazyLock<Regex> = pattern!(r"(?i)\b(?:after|waits? (?:for|on))\b([^;]*)");
-/// The names such a clause starts with, up to the first word that joins no further one: `Mark, Runs and Core merge`.
-static NAMED: LazyLock<Regex> = pattern!(
-    r"^\W*(?:(?:rows?|tasks?|both) )?[\w-]+(?:[*_`]*(?:\s*[,/&+–]\s*(?:and )?|\s+and\s+)(?:rows? )?[*_`]*[\w-]+)*"
-);
 /// A row's name that calls it a release or a report, whose own work starts once the others' is in.
 static LAST: LazyLock<Regex> = pattern!(r"(?i)^\W*(?:release|report)\b");
 /// The state of an open row somebody can work on or has in a pull request: `open` or a word for work that goes on, alone
@@ -95,33 +86,6 @@ fn whole(text: &str, name: &str, beside: fn(char) -> bool) -> Option<usize> {
         .map(|(at, _)| at)
 }
 
-/// What the cell under `name` says the row comes after.
-fn clauses(name: &str, cell: &str) -> Vec<After> {
-    let cell = LINK.replace_all(cell, "");
-    let cell = match WAITED_FOR.contains(&name) {
-        true => format!("after {cell}"),
-        false => cell.into_owned(),
-    };
-    let clause = |found: Captures<'_>| {
-        let text = found.get(1)?.as_str();
-        let clause = PARENS.replace_all(text, "");
-        NAMED.find(&clause).map(|names| After {
-            names: names.as_str().to_owned(),
-            text: text.trim().to_owned(),
-        })
-    };
-    AFTER.captures_iter(&cell).filter_map(clause).collect()
-}
-
-/// One clause of a row's cells on what it comes after, links left out.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct After {
-    /// The names it starts with, notes in parentheses left out.
-    names: String,
-    /// The whole of it, to its `;`.
-    pub text: String,
-}
-
 /// How many characters of a row's label a list of rows shows.
 const LISTED: usize = 100;
 
@@ -138,12 +102,12 @@ pub struct Row {
     pub state: Option<String>,
     /// The `files it owns` or `files` cell, empty in a table with neither.
     pub files: String,
-    /// The `runs in parallel with` cell: the rows it runs beside, or those it waits for. Empty in a table without one.
-    pub beside: String,
-    /// What its cells, but for the first and the files, say it comes after.
-    pub after: Vec<After>,
-    /// What its `after` column lists; empty in a table without one.
+    /// What it waits for, as its `after` column lists it; empty in a table without one.
     pub needs: Vec<Need>,
+    /// How much work it is; none where its `points` cell says none of the scale, or its table has no such column.
+    pub points: Option<Points>,
+    /// The features it serves; empty in a table without that column.
+    pub features: Vec<FeatureName>,
 }
 
 impl Row {
@@ -178,6 +142,15 @@ impl Row {
         !name.is_empty() && whole(&self.own_part(), name, name_char).is_some()
     }
 
+    /// Whether `other` says the same in its cells, but for the empty ones: a column its table got changes the line alone.
+    pub(crate) fn says_as(&self, other: &Row) -> bool {
+        let said = |row: &Row| -> Vec<String> {
+            let cells = row.line.split('|').map(str::trim).filter(|cell| !cell.is_empty());
+            cells.map(str::to_owned).collect()
+        };
+        said(self) == said(other)
+    }
+
     /// Whose the row is; none where its owner cell says it in no form [`OwnerCell`] reads.
     pub fn cell(&self) -> Option<OwnerCell<'_>> {
         OwnerCell::try_from(self.owner.as_str()).ok()
@@ -188,29 +161,11 @@ impl Row {
         !name.is_empty() && whole(&self.owner, name, name_char).is_some()
     }
 
-    /// Whether its `runs in parallel with` cell names `other`, by its id, as more than a note in parentheses, a row it
-    /// goes before or the one row it cannot run beside.
-    fn beside_names(&self, other: &Row) -> bool {
-        let cell = PARENS.replace_all(&self.beside, "");
-        other.named_in(&NOT_FIRST.replace_all(&cell, ""))
-    }
-
-    /// Whether it says that it comes after `other`, another row of its plan.
-    fn comes_after(&self, other: &Row) -> bool {
-        self.id() != other.id() && self.after.iter().any(|clause| other.named_in(&clause.names))
-    }
-
-    /// Whether `prose` names it. An id in small letters alone is the first word of a label without a name, such as
-    /// `the`, and says nothing there.
-    fn named_in(&self, prose: &str) -> bool {
-        let plain = self.id().chars().all(char::is_lowercase);
-        !plain && whole(prose, self.id(), name_char).is_some()
-    }
-
-    /// Whether it waits for `other`, a row of its plan: it says so, or names that row beside it and is not named back,
-    /// as two rows that run side by side name each other.
-    fn waits_for(&self, other: &Row) -> bool {
-        self.comes_after(other) || self.id() != other.id() && self.beside_names(other) && !other.beside_names(self)
+    /// Whether its `after` cell names `other`, a row of its plan.
+    pub fn waits_for(&self, other: &Row) -> bool {
+        self.needs
+            .iter()
+            .any(|need| matches!(&need.what, What::Row { task: None, id } if id == other.id()))
     }
 
     /// Whether its name, with or without its id, starts with `release` or `report`.
@@ -220,17 +175,11 @@ impl Row {
         LAST.is_match(named) || LAST.is_match(rest)
     }
 
-    /// Its state where a person holds the row by it: `parked (…)`, `held`, or `open (…)` with what it waits for. Not
+    /// Its state where that holds the row: `held (…)`, or any other word than those for work that goes on. Not
     /// `waiting`, which [`Row::wait`] reads with what the row names.
     pub fn on_hold(&self) -> Option<&str> {
         let state = self.state.as_deref().filter(|state| !AT_WORK.is_match(state));
         state.filter(|_| !self.is_waiting())
-    }
-
-    /// The ids of the rows it waits for among `rows`, the open ones of its plan.
-    pub fn first_of<'a>(&self, rows: &'a [Row]) -> Vec<&'a str> {
-        let first = rows.iter().filter(|other| self.waits_for(other));
-        first.map(Row::id).collect()
     }
 
     /// Whether the files cell names the repository, in any case, by its `owner/name` or its name alone, though not as
@@ -251,13 +200,6 @@ impl Row {
             true => repos.to_vec(),
             false => repos.iter().filter(|repo| self.names_repo(repo)).cloned().collect(),
         }
-    }
-
-    /// Whether it cites the decision `id`: the id with no digit after it.
-    pub fn cites(&self, id: DecisionId) -> bool {
-        let id = id.to_string();
-        let mut found = self.line.match_indices(&id);
-        found.any(|(at, _)| !self.line[at + id.len()..].starts_with(|c: char| c.is_ascii_digit()))
     }
 
     /// Whether its files cell names none of `repos`.
@@ -421,6 +363,16 @@ struct Table {
     body: Vec<(usize, String)>,
 }
 
+/// The heading it stands under, or its own header where none stands above it.
+impl fmt::Display for Table {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.under {
+            Some(under) => f.write_str(under.trim_start_matches('#').trim()),
+            None => write!(f, "`| {} |`", self.header.join(" | ")),
+        }
+    }
+}
+
 /// A line of a table, its cells by the heading of their column.
 #[derive(Clone, Debug)]
 pub struct TableLine<'p> {
@@ -543,16 +495,9 @@ impl Plan {
                         .any(|h| h == "state")
                         .then(|| get("state").unwrap_or_default()),
                     files: first(&FILES),
-                    beside: first(&BESIDE),
-                    after: table
-                        .header
-                        .iter()
-                        .zip(&cells)
-                        .skip(1)
-                        .filter(|(name, _)| !FILES.contains(&name.as_str()))
-                        .flat_map(|(name, cell)| clauses(name, cell))
-                        .collect(),
                     needs: get(NEEDS).map(|cell| Need::listed(&cell)).unwrap_or_default(),
+                    points: get(POINTS).and_then(|cell| cell.parse().ok()),
+                    features: get(FEATURE).map(|cell| FeatureName::listed(&cell)).unwrap_or_default(),
                 });
             }
         }
@@ -580,6 +525,11 @@ impl Plan {
         self.rows().into_iter().filter(Row::unfinished).collect()
     }
 
+    /// The unfinished row with the id `id`; none for a closed one and for a name of no row.
+    pub fn unfinished_row(&self, id: &str) -> Option<Row> {
+        self.rows().into_iter().find(|row| row.unfinished() && row.id() == id)
+    }
+
     /// Ids of the rows that read otherwise here than in `planned`: changed, added or removed.
     pub fn differing(&self, planned: &Plan) -> Vec<String> {
         let (mine, theirs) = (self.rows(), planned.rows());
@@ -605,6 +555,21 @@ impl Plan {
         self.with_cells("state", &HashMap::from([(row.line.clone(), state.to_owned())]))
     }
 
+    /// The text with the cell under `heading` of the table line `line` reading `cell`; none where no table with that
+    /// column holds the line.
+    pub fn with_cell(&self, line: &str, heading: &str, cell: &str) -> Option<String> {
+        let line = line.trim();
+        let holds = |table: &Table| {
+            let has = table.header.iter().any(|name| name == heading);
+            has && table.body.iter().any(|(_, held)| held.trim() == line)
+        };
+        let written = HashMap::from([(line.to_owned(), cell.cell())]);
+        self.tables
+            .iter()
+            .any(holds)
+            .then(|| self.with_cells(heading, &written))
+    }
+
     /// The text with the cell under `heading` of each table row whose line is a key of `written` replaced by its value.
     fn with_cells(&self, heading: &str, written: &HashMap<String, String>) -> String {
         let mut lines: Vec<String> = self.text.split_inclusive('\n').map(str::to_owned).collect();
@@ -616,12 +581,11 @@ impl Plan {
                 let Some(cell) = written.get(line.trim()) else {
                     continue;
                 };
-                let edges: Vec<usize> = pipes(line).collect();
-                let (Some(&start), Some(&end)) = (edges.get(column), edges.get(column + 1)) else {
+                let Some(spliced) = spliced(line, column, cell) else {
                     continue;
                 };
                 let ending = &lines[*i][line.len()..];
-                lines[*i] = format!("{} {cell} {}{ending}", &line[..start + 1], &line[end..]);
+                lines[*i] = format!("{spliced}{ending}");
             }
         }
         lines.concat()
@@ -630,20 +594,24 @@ impl Plan {
     /// The text with `cells` as the last row of the first table under `heading`, whose columns are `header`; that
     /// table and its heading are added at the end where the plan has none. Every other line stays as written.
     pub fn with_row(&self, heading: &str, header: &[&str], cells: &[&str]) -> String {
-        let row = |cells: &[&str]| {
-            let cells: Vec<String> = cells.iter().map(|cell| cell.cell()).collect();
-            format!("| {} |\n", cells.join(" | "))
-        };
         let same = |table: &&Table| table.under.as_deref() == Some(heading) && table.header == header;
-        let Some(table) = self.tables.iter().find(same) else {
-            let rule = format!("|{}\n", "---|".repeat(header.len()));
-            return format!(
-                "{}\n\n{heading}\n\n{}{rule}{}",
-                self.text.trim_end(),
-                row(header),
-                row(cells)
-            );
-        };
+        match self.tables.iter().find(same) {
+            Some(table) => self.with_line_in(table, cells),
+            None => {
+                let rule = format!("|{}\n", "---|".repeat(header.len()));
+                let text = self.text.trim_end();
+                let gap = if text.is_empty() { "" } else { "\n\n" };
+                format!(
+                    "{text}{gap}{heading}\n\n{}{rule}{}",
+                    table_row(header),
+                    table_row(cells)
+                )
+            }
+        }
+    }
+
+    /// The text with `cells` as the last row of `table`, one of its tables.
+    fn with_line_in(&self, table: &Table, cells: &[&str]) -> String {
         let last = table.body.last().map_or(table.rule, |(at, _)| *at);
         let mut text = String::new();
         for (at, line) in self.text.split_inclusive('\n').enumerate() {
@@ -652,10 +620,30 @@ impl Plan {
                 if !line.ends_with('\n') {
                     text.push('\n');
                 }
-                text += &row(cells);
+                text += &table_row(cells);
             }
         }
         text
+    }
+
+    /// The text with a row more, `cells` by the headings they stand under and `label` in its first column: the last of
+    /// the last table that has a column for each of them, or of one added at the end. A column that `cells` leaves out
+    /// is empty.
+    pub fn with_new_row(&self, label: &str, cells: &[(&str, &str)]) -> String {
+        let heads = |name: &str, held: &str| name == held || [name, held].iter().all(|name| FILES.contains(name));
+        let has = |table: &&Table| {
+            let mut names = cells.iter().map(|(name, _)| *name);
+            names.all(|name| table.header.iter().any(|held| heads(name, held)))
+        };
+        let Some(table) = self.tables.iter().rfind(has) else {
+            let header: Vec<&str> = iter::once("task").chain(cells.iter().map(|(name, _)| *name)).collect();
+            let row: Vec<&str> = iter::once(label).chain(cells.iter().map(|(_, cell)| *cell)).collect();
+            return self.with_row("## Rows", &header, &row);
+        };
+        let given = |held: &str| cells.iter().find(|(name, _)| heads(name, held));
+        let rest = table.header.iter().skip(1);
+        let rest = rest.map(|held| given(held).map_or("", |(_, cell)| *cell));
+        self.with_line_in(table, &iter::once(label).chain(rest).collect::<Vec<_>>())
     }
 
     /// The text with the first table row whose line, as [`Row::line`] holds it, is `line` replaced by `with`.
@@ -677,8 +665,18 @@ impl Plan {
     /// Each table row whose cell count differs from its header's, by its first words and both counts: a `|` left
     /// unescaped inside a cell splits it, so every cell after it reads from the wrong column.
     pub fn misshapen(&self) -> Vec<String> {
+        Plan::split(self.tables.iter())
+    }
+
+    /// Those of [`Plan::misshapen`] in its tables with a column of that heading.
+    pub(crate) fn misshapen_with(&self, heading: &str) -> Vec<String> {
+        let with = |table: &&Table| table.header.iter().any(|name| name == heading);
+        Plan::split(self.tables.iter().filter(with))
+    }
+
+    fn split<'t>(tables: impl Iterator<Item = &'t Table>) -> Vec<String> {
         let mut found = Vec::new();
-        for table in &self.tables {
+        for table in tables {
             for (_, line) in &table.body {
                 let cells = cells(line);
                 if cells.len() != table.header.len() {
@@ -706,12 +704,16 @@ impl Plan {
     /// The first words of each `|` line with an `owner` cell that renders as text, with no `|---|` rule under it or
     /// inside a code fence: its table's rows are never read.
     pub fn unread_tables(&self) -> Vec<String> {
+        self.loose_with("owner").collect()
+    }
+
+    /// The first words of each `|` line that renders as text and has a cell reading `heading`.
+    pub(crate) fn loose_with(&self, heading: &str) -> impl Iterator<Item = String> {
         self.loose
             .iter()
             .map(|line| cells(line).into_iter().map(|c| c.to_lowercase()).collect::<Vec<_>>())
-            .filter(|cells| cells.iter().any(|c| c == "owner"))
+            .filter(move |cells| cells.iter().any(|c| c == heading))
             .map(|cells| format!("\"{}\"", first_words(&cells)))
-            .collect()
     }
 
     /// The rows whose `owner` cell names a member by its session name, as written.
@@ -761,7 +763,7 @@ impl Plan {
             .collect()
     }
 
-    /// The open rows here that `before` did not hold open and that come after other open rows here, each with those
+    /// The open rows here that `before` did not hold open and that wait for other open rows here, each with those
     /// rows' ids; without a release or a report, which has nothing to start with before the others end. A row is
     /// matched as [`Plan::new_to`] matches one.
     pub fn waiting_since(&self, before: &Plan) -> Vec<(Row, BTreeSet<String>)> {
@@ -773,7 +775,7 @@ impl Plan {
             .filter(|row| !held.contains(key.row(row)) && !row.comes_last());
         opened
             .map(|row| {
-                let first = rows.iter().filter(|other| row.comes_after(other));
+                let first = rows.iter().filter(|other| row.waits_for(other));
                 (
                     row.clone(),
                     first.map(|other| other.id().to_owned()).collect::<BTreeSet<_>>(),
@@ -841,6 +843,19 @@ impl<'r> FromIterator<&'r str> for Counts<'r> {
         }
         Counts(counts)
     }
+}
+
+/// `cells` as a line of a table, each on one line and its pipes escaped.
+fn table_row(cells: &[&str]) -> String {
+    let cells: Vec<String> = cells.iter().map(|cell| cell.cell()).collect();
+    format!("| {} |\n", cells.join(" | "))
+}
+
+/// `line` with its cell at `column` reading `cell`; none where it has no such cell.
+fn spliced(line: &str, column: usize, cell: &str) -> Option<String> {
+    let edges: Vec<usize> = pipes(line).collect();
+    let (start, end) = (*edges.get(column)?, *edges.get(column + 1)?);
+    Some(format!("{} {cell} {}", &line[..start + 1], &line[end..]))
 }
 
 /// Where each pipe markdown does not escape as `\|` stands in `line`.

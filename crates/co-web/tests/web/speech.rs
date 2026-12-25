@@ -12,12 +12,13 @@ use co_core::Way;
 use co_core::attached::Sum;
 use co_core::daemon::Reply;
 use co_messages::word::SpeakerRoute;
+use co_page::follow::{FollowRoute, Followed};
 use co_shown::Speech;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
 
-use crate::{Answered, Company, Page, cookie};
+use crate::{Answered, Company, Page, cookie, marks};
 
 /// A stand-in for the speech program: it leaves a mark beside its model that it ran, then prints how many bytes it
 /// heard, its temporary folder, its home where it has one, and the file it runs from.
@@ -77,7 +78,9 @@ impl Microphone {
             sandbox_sum: sandbox_sum.unwrap_or_else(|| of(OPEN)),
             idle,
         };
-        let company = Company::default().replies::<SpeakerRoute>(&Reply::Answer(owner));
+        let company = Company::default()
+            .replies::<SpeakerRoute>(&Reply::Answer(owner))
+            .replies::<FollowRoute>(&Reply::Answer(Followed::Marks(marks(1))));
         let page = Page::serving(Way::Inside, None, company, Some(speech));
         Microphone { page, folder }
     }
@@ -136,6 +139,20 @@ fn told(text: &str) -> Told {
         home: next(),
         runs_from: PathBuf::from(next()),
     }
+}
+
+/// Break: tell it always, or never.
+#[test]
+fn a_page_hears_that_no_speech_program_is_here() {
+    let company = Company::default().replies::<FollowRoute>(&Reply::Answer(Followed::Marks(marks(1))));
+    let without = Page::serving(Way::Inside, None, company, None);
+    let answer = without.get("/answers/page.follow");
+    assert_eq!(answer.status, "HTTP/1.1 200 OK");
+    assert_eq!(answer.headers["Speech"], "none");
+    let with = Microphone::of(true);
+    let answer = with.page.get("/answers/page.follow");
+    assert_eq!(answer.status, "HTTP/1.1 200 OK");
+    assert!(!answer.headers.contains_key("Speech"));
 }
 
 /// Breaks: leave the sound open at the end, and the program waits for more; give the program the server's environment,

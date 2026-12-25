@@ -3,16 +3,18 @@
 
 use co_cli::cmd::ledger::decision::{Added, DecisionAdd, ReachFlags, Replaces};
 use co_cli::cmd::ledger::{Office, Pen};
-use co_cli::cmd::staff::{CardArgs, CardText, Desk, Stands};
+use co_cli::cmd::staff::{CardArgs, CardText, Desk, Stands, Start, StartInput};
 use co_core::company::{OWNER, OWNER_WORD};
-use co_core::{At, Blocker, Config, Home, HookRoom, Joined, MANAGER, Refusal, TaskId};
+use co_core::{At, Blocker, Config, Every, ForWhom, Home, HookRoom, Joined, MANAGER, Refusal, TaskId};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, session, step};
 use co_messages::messages::record::Wake;
 use co_messages::queue::Item;
+use co_review::fresh::FreshStart;
+use co_review::new_features::Touches;
 use co_store::log::LogRow as _;
 use co_store::raised::{self, Raised, RaisedId, TaskQuestions};
-use co_store::roster::{Change, FOLDER, Session};
+use co_store::roster::{Began, Change, FOLDER, Roster, Session};
 use co_store::store::CURRENT;
 use co_store::task::Step;
 use std::cell::Cell;
@@ -125,6 +127,11 @@ impl Hall {
 
     /// What `co staff card` prints for `session` and whether it is a standing member's, or its refusal.
     fn card_of(&self, session: &Session, hook: bool) -> Result<CardText, Refusal> {
+        self.started(session, hook, Start::Same)
+    }
+
+    /// As [`Hall::card_of`], for a start of the session that changed `start`.
+    fn started(&self, session: &Session, hook: bool, start: Start) -> Result<CardText, Refusal> {
         let desk = Desk {
             store: self.folder.shared().reading(),
             session,
@@ -132,6 +139,7 @@ impl Hall {
             home: &self.home,
             in_wake: false,
             stands: &self.daemon,
+            start,
         };
         let card = CardArgs { hook, co: None };
         card.text(&desk, CO, || Ok(PIN.to_owned()))
@@ -159,6 +167,8 @@ impl Hall {
             words_file: None,
             word: None,
             keeps: None,
+            feature: Some(Touches(Vec::new())),
+            features: None,
         }
     }
 
@@ -178,7 +188,7 @@ impl Hall {
             store,
             config: &Config::load(self.folder.build())?,
         };
-        match add.run(&pen, &Scripted::new())? {
+        match add.run(&pen, &Scripted::new(), || Err(Refusal::new("no task is opened")))? {
             Added::Recorded(_) => Ok(()),
             Added::Asked(asked) => Err(asked.to_string().into()),
         }
@@ -402,6 +412,7 @@ fn a_member_reads_the_owners_hold_before_its_card() -> Outcome {
         at,
         entry: "u-1".into(),
         words: "stop all".into(),
+        except: Default::default(),
     };
     hall.staff(held, "staff hold")?;
     let held = CardText {
@@ -460,6 +471,93 @@ fn a_member_reads_where_its_own_open_work_stands() -> Outcome {
     let card = hall.card("developer", true)?.text;
     let line = card.strip_prefix(&bare).ok_or("the card comes first")?;
     assert!(line.contains(&format!("`{}`", list.display())), "{line}");
+    Ok(())
+}
+
+/// A member whose conversation began empty reads its note from the last one, before its list of open work; and one whose
+/// new conversation the staff log does not hold hears it, or nobody would know why no row reaches it.
+/// Breaks: name the note at every start, or one written before the last conversation; leave the failed write out.
+#[test]
+fn a_card_names_the_note_of_the_last_conversation_and_a_start_that_was_not_written() -> Outcome {
+    let hall = Hall::open();
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
+    let member = session("local_developer");
+    let work = hall.home.work().join("dev-1");
+    fs::create_dir_all(&work)?;
+    fs::write(work.join("open.md"), "- a watch to start again\n")?;
+    let bare = hall.card("developer", true)?.text;
+    let since: At = "2026-12-17T11:00:00+00:00".parse()?;
+    let empty = |since| hall.started(&member, true, Start::Empty(since));
+    assert_eq!(empty(since)?.text, bare, "no note");
+
+    let note = work.join("next.md");
+    fs::write(&note, "the row ended; nothing is left\n")?;
+    let named = format!("read `{}` first", note.display());
+    let card = empty(since)?.text;
+    let (first, then) = (card.find(&named), card.find("open.md"));
+    assert!(first.is_some() && first < then, "{card}");
+    for start in [
+        Start::Same,
+        Start::Other,
+        Start::Empty("2999-01-01T00:00:00+00:00".parse()?),
+    ] {
+        assert_eq!(hall.started(&member, true, start.clone())?.text, bare, "{start:?}");
+    }
+
+    let failed = hall.started(&member, true, Start::Unwritten("the disk is full".to_owned()))?;
+    assert!(failed.text.contains("began: the disk is full."), "{}", failed.text);
+    Ok(())
+}
+
+/// Breaks, each in turn: take a resumed conversation for an empty one, or a compaction for a new one; write it for a
+/// member the settings do not name, for one whose conversation is not known, or for the conversation that runs.
+#[test]
+fn a_session_s_start_tells_which_conversation_began() -> Outcome {
+    let hall = Hall::open();
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
+    let at: At = NOW.parse()?;
+    let began = |conversation: &str, empty| Began {
+        at,
+        session: "local_developer".to_owned(),
+        conversation: conversation.to_owned(),
+        empty,
+    };
+    let start = |json: &str, served: &ForWhom| -> Result<Option<Began>, Box<dyn Error>> {
+        let roster = Roster::of(&**hall.folder.shared().reading())?;
+        let fresh = FreshStart {
+            served,
+            roster: &roster,
+        };
+        let input: StartInput = serde_json::from_str(json)?;
+        Ok(input.began(&fresh, "local_developer", at))
+    };
+    let all = ForWhom::Every(Every::All);
+    let clear = r#"{"session_id": "c-2", "source": "clear"}"#;
+    assert_eq!(start(clear, &all)?, None, "no conversation of it is known");
+
+    hall.staff(Change::Began(began("c-1", false)), "began")?;
+    for (source, empty) in [
+        ("startup", Some(true)),
+        ("clear", Some(true)),
+        ("resume", Some(false)),
+        ("fork", Some(false)),
+        ("compact", None),
+        ("another", None),
+    ] {
+        let json = format!(r#"{{"session_id": "c-2", "source": "{source}"}}"#);
+        assert_eq!(start(&json, &all)?, empty.map(|empty| began("c-2", empty)), "{source}");
+    }
+    assert_eq!(start(r#"{"session_id": "c-2"}"#, &all)?, None, "no source");
+    assert_eq!(
+        start(r#"{"session_id": "c-1", "source": "clear"}"#, &all)?,
+        None,
+        "the same one"
+    );
+    assert_eq!(
+        start(clear, &ForWhom::Members(vec!["dev-3".to_owned()]))?,
+        None,
+        "not named"
+    );
     Ok(())
 }
 

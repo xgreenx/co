@@ -23,6 +23,8 @@ pub struct OpenPr {
     pub next: Next,
     /// Since when.
     pub since: At,
+    /// The plan rows it is for, by their ids, in the order named.
+    pub rows: Vec<String>,
 }
 
 /// Who acts next on an open pull request, as the task's log tells: an approval that a merge of the base carries over
@@ -71,6 +73,8 @@ impl Reader {
                 continue;
             }
             let PrLink { owner, repo, number } = PrLink::from(pr.clone());
+            let rows = task.rows_of(pr).iter();
+            let rows = rows.filter(|row| !self.screen.names([row.as_str()], repos));
             open.push(OpenPr {
                 owner,
                 repo,
@@ -78,6 +82,7 @@ impl Reader {
                 registered_by,
                 next,
                 since: turn.since,
+                rows: rows.cloned().collect(),
             });
         }
         open

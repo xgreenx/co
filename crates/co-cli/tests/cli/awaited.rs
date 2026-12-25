@@ -4,13 +4,14 @@ use crate::msg::Scripted;
 use clap::Parser;
 use co_cli::cmd::awaited::button::{Acts, ButtonArgs, Wanted};
 use co_cli::cmd::awaited::{DetailsArgs, WaitAdd, WaitCommand, WaitDone, WaitList, WaitShow};
+use co_cli::cmd::question::AlikeArgs;
 use co_core::daemon::Unanswered;
-use co_core::details::{Choice, Details, Draft, Say};
+use co_core::details::{Belongs, Choice, Details, Draft, Say};
 use co_core::{Build, Refusal};
 use co_github::MergeMethod;
 use co_messages::awaited::{
-    Add, AddRoute, BlockerRef, DoneRoute, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link, ListRoute,
-    OwnersBlocker,
+    Add, AddRoute, BlockerRef, DoneRoute, EditRoute, Follow, FollowRoute, Followed, Item, Join, JoinRoute, Line, Link,
+    ListRoute, OwnersBlocker,
 };
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Meaning, Shown};
@@ -163,13 +164,16 @@ fn an_added_item_is_printed_with_what_ends_it() {
             pr: link.map(|link| link.parse().expect("a PR")),
             run: None,
             button: ButtonArgs::default(),
+            alike: AlikeArgs::default(),
         };
         let asked = Add {
             what: add.what.clone(),
             recommend: "yes".parse().expect("an answer"),
             details: Draft::default(),
             link: add.pr.clone().map(Link::PullRequest),
+            row: None,
             button: None,
+            unlike: Vec::new(),
         };
         let shown = link.map(|link| format!(" {link}")).unwrap_or_default();
         let said = format!(
@@ -277,7 +281,7 @@ fn an_item_that_may_make_the_owner_ask_back_is_added_with_a_hint() {
         };
         let details = edit
             .details
-            .draft(edit.task)
+            .draft(Some(Belongs::None))
             .over(None, &"yes".parse().expect("an answer"));
         let item = Item {
             details: Some(details.expect("whole details")),
@@ -313,7 +317,7 @@ fn an_item_that_names_nobody_who_waits_is_written_with_a_hint() {
         };
         let details = edit
             .details
-            .draft(edit.task)
+            .draft(Some(Belongs::None))
             .over(None, &"yes".parse().expect("an answer"));
         let item = Item {
             details: Some(details.expect("whole details")),
@@ -349,18 +353,23 @@ fn an_edit_carries_what_was_given_alone() {
         assert!(now.starts_with("on the owner's list now: 4. "), "{now}");
         let edit = daemon.asked::<EditRoute>(0).0;
         assert_eq!((edit.n, &edit.what, &edit.recommend), (4, &None, &None));
-        edit.details
+        (edit.details, edit.row.map(|row| row.to_string()))
     };
     let why = Draft {
         why: Some("The printer left.".to_owned()),
         ..Draft::default()
     };
-    assert_eq!(edited(&["--why", "The printer left."]), why);
+    assert_eq!(edited(&["--why", "The printer left."]), (why, None));
     let free = Draft {
         holds: Some(Vec::new()),
         ..Draft::default()
     };
-    assert_eq!(edited(&["--holds-nothing"]), free);
+    assert_eq!(edited(&["--holds-nothing"]), (free, None));
+    let menu = Draft {
+        task: Some(Belongs::Task("T-0001".parse().expect("a task"))),
+        ..Draft::default()
+    };
+    assert_eq!(edited(&["--task", "T-0001/Menu"]), (menu, Some("Menu".to_owned())));
 }
 
 #[test]
@@ -609,4 +618,19 @@ fn an_item_is_shown_with_what_its_button_does_now() {
         closed.ends_with("\nbutton, closed now: the pull request is at another commit\n"),
         "{closed}"
     );
+}
+
+/// Break: send an item that the list asks already as a new one.
+#[test]
+fn an_item_that_the_list_asks_already_is_joined() {
+    let add = ["wait", "add", "Merge the menu.", "--recommend", "yes", "--same-as", "4"];
+    let typed = Typed::try_parse_from(add).expect("an item to join");
+    let daemon = Scripted::new().then(&item(4, None));
+    let said =
+        "nothing is added: item 4 of the owner's list asks it, and its answer goes to you too: Merge the menu.\n";
+    assert_eq!(daemon.printed(typed.command), Ok((ExitCode::SUCCESS, said.to_owned())));
+    assert_eq!(daemon.asked::<JoinRoute>(0).0, Join { n: 4, others: None });
+
+    let both = add.into_iter().chain(["--unlike", "5"]);
+    assert!(Typed::try_parse_from(both).is_err());
 }

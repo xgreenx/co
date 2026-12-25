@@ -240,6 +240,14 @@ impl Desk {
         }
     }
 
+    /// A desk of its own at the store in `root`, as another process has one.
+    pub(crate) fn beside(root: &Path, task: &str) -> Outcome<Desk> {
+        let mut desk = Desk::empty()?;
+        desk.later = Some(Store::folder(root));
+        task.clone_into(&mut desk.task);
+        Ok(desk)
+    }
+
     /// The task store.
     pub(crate) fn store(&self) -> &Store {
         if let Some(later) = &self.later {
@@ -254,6 +262,41 @@ impl Desk {
     /// The config the company reads.
     pub(crate) fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// A second task as far as this one, with the same members.
+    pub(crate) fn staffed_beside(&self) -> Outcome<String> {
+        match &self.place {
+            Place::Folder(folder) => Ok(folder.staffed().id),
+            Place::Branch { .. } => Err("a desk on a branch has one task".into()),
+        }
+    }
+
+    /// The manager's orders as the store's log holds them: `tasks` on the board, and the rows of each of `lists` in its
+    /// task.
+    pub(crate) fn ordered(&self, tasks: &[&str], lists: &[(&str, &[&str])]) -> Outcome {
+        let folder = self.store().root().join("order");
+        fs::create_dir_all(&folder)?;
+        let line = |kind: &str, keys: Vec<String>| {
+            let keys = keys.join(",");
+            format!(r#"{{"v":1,"kind":{kind},"at":"{LATER}","by":"local_manager","base":0,"keys":[{keys}]}}"#) + "\n"
+        };
+        let mut log = line(r#""tasks""#, tasks.iter().map(|task| format!(r#""{task}""#)).collect());
+        for (task, rows) in lists {
+            let rows = rows.iter().map(|row| format!(r#""{task}/{row}""#)).collect();
+            log += &line(&format!(r#""subtasks","of":"{task}""#), rows);
+        }
+        Ok(fs::write(folder.join("events.jsonl"), log)?)
+    }
+
+    /// After [`Desk::ordered`]: the row `key` set to the first place among those of all tasks.
+    pub(crate) fn sets_first(&self, key: &str) -> Outcome {
+        let path = self.store().root().join("order/events.jsonl");
+        let set = format!(
+            r#"{{"v":1,"kind":"set","at":"{LATER}","by":"local_manager","base":0,"keys":[{{"key":"{key}","ahead":[]}}]}}"#
+        );
+        let log = fs::read_to_string(&path)? + &set + "\n";
+        Ok(fs::write(path, log)?)
     }
 
     /// A new task `title` on the company's repo, which the manager opens; its id.
@@ -299,14 +342,15 @@ impl Desk {
         Ok(self)
     }
 
-    /// The same desk where one of `role` alone reviews a move of the line in `path` that names another repo's commit.
-    pub(crate) fn with_a_line_pinned(mut self, path: &str, role: &str) -> Outcome<Desk> {
+    /// The same desk where one of `requires` alone reviews a move of the line in `path` that names a commit of `of`,
+    /// and none where it is empty.
+    pub(crate) fn with_a_line_pinned(mut self, repo: &str, path: &str, of: &str, requires: &[&str]) -> Outcome<Desk> {
         self.config.approvals.merge.pins.push(PinnedLine {
-            repo: REPO.parse()?,
+            repo: repo.parse()?,
             path: path.to_owned(),
             key: "commit".to_owned(),
-            of: SECOND_REPO.parse()?,
-            requires: vec![role.to_owned()],
+            of: of.parse()?,
+            requires: requires.iter().map(|role| (*role).to_owned()).collect(),
         });
         Ok(self)
     }
@@ -329,9 +373,27 @@ impl Desk {
         self
     }
 
+    /// The same desk where the company names the news of their tasks to `served`.
+    pub(crate) fn telling(mut self, served: ForWhom) -> Desk {
+        self.config.routing.news = served;
+        self
+    }
+
+    /// The same desk where `served` begin an empty conversation once a row of theirs has ended.
+    pub(crate) fn starting_fresh(mut self, served: ForWhom) -> Desk {
+        self.config.routing.fresh_start = served;
+        self
+    }
+
     /// The same desk where a row that names a member who has not begun it is open to the others of its role.
     pub(crate) fn sharing(mut self) -> Desk {
         self.config.routing.named_rows_free = Some(Timestamp::UNIX_EPOCH.into());
+        self
+    }
+
+    /// The same desk where a member may hold `points`.
+    pub(crate) fn allowing(mut self, points: u8) -> Desk {
+        self.config.routing.allowance = points;
         self
     }
 
@@ -447,6 +509,7 @@ impl Desk {
             file,
             text,
             base,
+            same: &[],
         }
     }
 

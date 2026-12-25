@@ -7,7 +7,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
-use co_core::{At, Clock, MANAGER, Refusal, Whole as _};
+use co_core::{At, Clock, MANAGER, Refusal, TEAM_LEAD, Whole as _};
 use co_store::called::called;
 use co_store::roster::Roster;
 use co_store::store::ReadStore;
@@ -18,7 +18,7 @@ use crate::envelope::{HeldRoute, Told};
 use crate::members::Staff;
 use crate::messages::record::Wake;
 use crate::messages::room::Room;
-use crate::messages::{HELD, LIFTED, WatcherNotice};
+use crate::messages::{HELD, LIFTED, WatcherNotice, held_but, tells_hold};
 
 /// Which members run now, as their session records and the watcher's state say.
 pub trait Present: Send + Sync {
@@ -46,19 +46,19 @@ pub struct HoldNotices {
 }
 
 impl Answer<HeldRoute> for HoldNotices {
-    /// Tells the members for a manager, who knows it already.
+    /// Tells the members for a manager or a team lead, who knows it already.
     fn answer(&self, asking: &Asking, (): ()) -> Result<Option<Told>, Refusal> {
         let reach = self.staff.reach()?;
         let me = asking.member.as_str();
         if !reach
             .directory
-            .roles
-            .get(MANAGER)
-            .is_some_and(|managers| managers.contains(me))
+            .held_by(me)
+            .any(|role| role == MANAGER || role == TEAM_LEAD)
         {
             return Err(Refusal::new(format!(
-                "the word of {OWNER}'s hold belongs to the {}",
-                called(MANAGER)
+                "the word of {OWNER}'s hold belongs to the {} or a {}",
+                called(MANAGER),
+                called(TEAM_LEAD)
             )));
         }
         self.tell(Some(me))
@@ -66,9 +66,9 @@ impl Answer<HeldRoute> for HoldNotices {
 }
 
 impl HoldNotices {
-    /// Under a hold, tells it to every live member and each member a wake runs for; after the lift, tells it to every
-    /// live member and each one told of the hold; never the member with session `knows`. None when this word went out
-    /// already or reaches no one.
+    /// Under a hold, tells it, with the rows it lets go on, to every live member and each member a wake runs for; after
+    /// the lift, tells it to every live member and each one told of a hold; never the member with session `knows`. None
+    /// when this word is the last the watcher gave of the hold, or reaches no one.
     pub fn tell(&self, knows: Option<&str>) -> Result<Option<Told>, Refusal> {
         let now: At = self.clock.now().into();
         let reach = self.staff.reach()?;
@@ -79,16 +79,20 @@ impl HoldNotices {
             .ok_or_else(|| Refusal::new(format!("{OWNER} has held no work to tell of")))?;
         // A notice is logged to the second and a hold to the microsecond: one told in the hold's own second counts.
         let since = At::from(Timestamp::from(held_at));
+        let text = match &roster.hold {
+            None => LIFTED.clone(),
+            Some(hold) if hold.of_every_turn() => HELD.clone(),
+            Some(hold) => held_but(&hold.except),
+        };
         let held = roster.hold.is_some();
-        let text: &str = if held { &HELD } else { &LIFTED };
         let unread = |e: &dyn fmt::Display| Refusal::new(format!("the daemon cannot read its log: {e}"));
         let turn = self.turn.lock().whole();
-        let told = self
-            .room
-            .read(|mailroom| mailroom.watcher_lines(since))
-            .heard()
+        let lines = self.room.read(|mailroom| mailroom.watcher_lines(since));
+        let told = lines.heard().map_err(|e| unread(&e))?;
+        let last = lines
+            .last(|said| tells_hold(said) || said == *LIFTED)
             .map_err(|e| unread(&e))?;
-        if told.contains_key(text) {
+        if last.as_deref() == Some(text.as_str()) {
             return Ok(None);
         }
         let members: BTreeSet<String> = reach.directory.roles.values().flatten().cloned().collect();
@@ -96,7 +100,11 @@ impl HoldNotices {
         // Under a hold a wake may have read its messages, and a session may have ended: the lift reaches both.
         let more: HashSet<String> = match held {
             true => self.present.wakes()?.into_iter().collect(),
-            false => told.get(HELD.as_str()).cloned().unwrap_or_default(),
+            false => told
+                .iter()
+                .filter(|(said, _)| tells_hold(said))
+                .flat_map(|(_, heard)| heard.iter().cloned())
+                .collect(),
         };
         let hear: Vec<String> = members
             .iter()
@@ -111,7 +119,7 @@ impl HoldNotices {
         let notice = WatcherNotice {
             address: address.clone(),
             to: hear,
-            text: text.to_owned(),
+            text,
             at: now,
             wake: Wake::Now,
         };

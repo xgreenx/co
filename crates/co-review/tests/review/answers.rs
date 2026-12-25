@@ -9,10 +9,10 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
 use co_review::answers::{AskedAt, GivenAnswers, Weighed};
 use co_review::findings::Findings;
-use co_review::live::Live;
+use co_review::live::{Live, Reads};
 use co_review::merge::MergeRequest;
 use co_review::verdict::Judgment;
-use co_store::task::{TaskFile, Tasks};
+use co_store::task::{NoReviews, TaskFile, Tasks};
 use serde::Serialize;
 
 use crate::findings::{DROPPED, Doc, Found};
@@ -75,6 +75,40 @@ files = ['\.rs$']
 added = ['Serialize']
 removed = ['Serialize']
 "#;
+/// Two questions at one time for a developer that reviews, and one for a security auditor.
+const ROLES: &str = r#"
+author = "Show each."
+reviewer = "Before your verdict."
+asked_at_once = { small = 3, large = 4, lines = 10, review = 2 }
+[[set]]
+name = "own-reads"
+role = "developer"
+scopes = ["stored-shape"]
+[[set.question]]
+name = "reads"
+text = "Who reads it?"
+card = "cards/developer.md:4"
+[[set.question]]
+name = "case"
+text = "Which input is untried?"
+card = "cards/developer.md:5"
+[[set]]
+name = "own-general"
+role = "developer"
+any = true
+[[set.question]]
+name = "past"
+text = "What stands past the limit?"
+card = "cards/developer.md:6"
+[[set]]
+name = "own-guard"
+role = "security-auditor"
+any = true
+[[set.question]]
+name = "blank"
+text = "The guard is empty?"
+card = "cards/auditor.md:4"
+"#;
 /// A branch whose name draws the sets' questions, and one whose name draws the lot's own.
 const BRANCHES: [&str; 2] = ["one", "three"];
 /// The file the change adds, with one call and the line that bounds it.
@@ -92,7 +126,7 @@ const UNBOUND: &[&str] = &["fn go() {", "    http.get(first);", "    http.get(se
 
 /// An entry of the list, as each side writes it.
 #[derive(Clone, Copy, Serialize)]
-struct Entry {
+pub(crate) struct Entry {
     set: &'static str,
     place: Place,
     question: &'static str,
@@ -111,7 +145,7 @@ struct Entry {
 /// The calls an entry speaks of, by their numbers.
 #[derive(Clone, Copy, Serialize)]
 #[serde(untagged)]
-enum Place {
+pub(crate) enum Place {
     One(usize),
     Several(&'static [usize]),
 }
@@ -167,12 +201,39 @@ const HELD: [Entry; 2] = [
     },
 ];
 
+/// A review with the answers to the questions of its reviewer's role.
+#[derive(Serialize)]
+struct Own<'e> {
+    #[serde(flatten)]
+    doc: Doc<'e>,
+    own: &'e [OwnEntry],
+}
+
+/// One of them.
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct OwnEntry {
+    pub(crate) question: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) shown: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cannot: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) finding: Option<usize>,
+}
+
+const READS: OwnEntry = OwnEntry {
+    question: "reads",
+    shown: Some("src/net.rs:1"),
+    cannot: None,
+    finding: Some(1),
+};
+
 /// PR 9, which adds `src/net.rs`, on a desk whose settings ask in a mode.
-struct Case {
-    desk: Desk,
-    github: FakeGitHub,
+pub(crate) struct Case {
+    pub(crate) desk: Desk,
+    pub(crate) github: FakeGitHub,
     nine: Subject,
-    head: Sha,
+    pub(crate) head: Sha,
     suite: Suite,
 }
 
@@ -213,6 +274,45 @@ impl Case {
         Ok(case)
     }
 
+    /// The same with questions for reviewers alone.
+    pub(crate) fn by_role() -> Outcome<Case> {
+        let mut case = Case::open("told")?;
+        case.set("questions.toml", ROLES)?;
+        case.set("scopes.toml", SCOPES)?;
+        case.push(HEAD, &["#[derive(Serialize)]", "struct Row;"]);
+        Ok(case)
+    }
+
+    /// What `co verdict` without a decision prints for `key`.
+    pub(crate) fn before(&self, key: &str) -> Outcome<Option<String>> {
+        let at = AskedAt {
+            task_id: &self.desk.task,
+            pr: &pull(URL),
+            sha: &self.head,
+        };
+        Ok(self.desk.co(key).ask_reviewer(&self.github, at, None)?)
+    }
+
+    /// What the approve of `key` with `findings` prints of `own`, once it is recorded.
+    pub(crate) fn own(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry]) -> Outcome<String> {
+        let review = Own {
+            doc: Doc::of("approve", findings),
+            own,
+        };
+        let path = self.suite.root().join("review.json");
+        std::fs::write(&path, serde_json::to_string(&review)?)?;
+        let weighed = self.weighed(key, &path, &[])?;
+        assert!(weighed.refused.is_none(), "no verdict waits for an answer");
+        Ok(weighed.said)
+    }
+
+    /// The lines of the record of `kind`.
+    pub(crate) fn recorded(&self, kind: &str) -> Outcome<Vec<String>> {
+        let record = self.desk.store().text(&self.desk.task, TaskFile::Answers)?;
+        let of_kind = record.lines().filter(|line| line.contains(kind));
+        Ok(of_kind.map(str::to_owned).collect())
+    }
+
     /// The branch of `url` is `branch`.
     fn branch(&mut self, url: &str, branch: &str) {
         let pr = self.github.prs.get_mut(url).expect("the request");
@@ -220,7 +320,7 @@ impl Case {
     }
 
     /// The settings file `name` holds `text`, in place of the example's.
-    fn set(&self, name: &str, text: &str) -> Outcome {
+    pub(crate) fn set(&self, name: &str, text: &str) -> Outcome {
         let file = self.suite.root().join("build").join(name);
         std::fs::remove_file(&file)?;
         std::fs::write(file, text)?;
@@ -228,7 +328,7 @@ impl Case {
     }
 
     /// The change at `head` adds `src/net.rs` with `lines`.
-    fn push(&mut self, head: &str, lines: &[&str]) {
+    pub(crate) fn push(&mut self, head: &str, lines: &[&str]) {
         self.head = commit_id(head);
         self.github.add(URL, head, &["src/net.rs"]);
         let added: String = lines.iter().map(|line| format!("+{line}\n")).collect();
@@ -258,7 +358,7 @@ impl Case {
     }
 
     /// An approve of `key` with `findings` and `answers`, weighed.
-    fn weigh(&self, key: &str, findings: &[Found<'_>], answers: &[Entry]) -> Outcome<Weighed> {
+    pub(crate) fn weigh(&self, key: &str, findings: &[Found<'_>], answers: &[Entry]) -> Outcome<Weighed> {
         let review = Review {
             doc: Doc::of("approve", findings),
             answers,
@@ -271,7 +371,12 @@ impl Case {
     /// The verdict of `review` weighed, and recorded where it judges an answer and nothing refuses it.
     fn weighed(&self, key: &str, review: &Path, checks: &[String]) -> Outcome<Weighed> {
         let typed = Findings::load(review)?;
-        let live = Live::read(&self.github, self.desk.config(), &pull(URL), Some(&self.head));
+        let reads = Reads {
+            github: &self.github,
+            config: self.desk.config(),
+            approvals: &NoReviews,
+        };
+        let live = Live::read(&reads, &pull(URL), Some(&self.head));
         let judgment = Judgment {
             task_id: &self.desk.task,
             subject: &self.nine,
@@ -777,6 +882,103 @@ fn an_answer_about_the_whole_change_holds_until_a_new_line_is_in_its_scope() -> 
     let expected = "1. the change (stored-shape: src/net.rs without `#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash,…` and 1 more): \
                     old-reader, old-rows";
     assert_eq!(places(&gone), [expected, "2. the change: simpler"]);
+    Ok(())
+}
+
+/// Breaks: put a role's questions to the author, or another role's to a reviewer; print more than the limit; record a
+/// second time what one reviewer was asked at one head.
+#[test]
+fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
+    let mut case = Case::by_role()?;
+    assert_eq!(case.link("developer", None)?, "", "the author is asked none of them");
+    let asked = case.before("peer")?.ok_or("asked nothing")?;
+    let two = "Before your verdict.\n- reads (stored-shape: src/net.rs:1): Who reads it?\n- case (stored-shape: \
+               src/net.rs:1): Which input is untried?\nAnswer in the findings file";
+    assert!(asked.starts_with(two), "{asked}");
+    assert!(asked.ends_with("No verdict is recorded yet.\n"), "{asked}");
+    let auditor = case.before("security-auditor")?.ok_or("asked nothing")?;
+    assert!(auditor.contains("\n- blank: The guard is empty?\n"), "{auditor}");
+    assert!(!auditor.contains("reads"), "{auditor}");
+    let own = case.before("developer").expect_err("the author").to_string();
+    assert!(own.starts_with("you wrote "), "{own}");
+
+    assert_eq!(case.before("peer")?, Some(asked));
+    assert_eq!(case.recorded("review-asked")?.len(), 2, "once for each reviewer");
+    case.push(&"c".repeat(40), &["#[derive(Clone, Serialize)]", "struct Row;"]);
+    case.before("peer")?;
+    assert_eq!(case.recorded("review-asked")?.len(), 3, "and at each head");
+
+    let none = Case::with_sets("told")?;
+    assert_eq!(none.before("peer")?, None, "no set is for a reviewer");
+    Ok(())
+}
+
+/// Breaks: refuse a verdict for a missing or a wrong answer; keep an answer whose line or finding is not there; leave
+/// out the finding that an answer led to; ask again, or record twice, what is answered at the same head.
+#[test]
+fn a_verdict_records_its_reviewer_s_own_answers_and_waits_for_none() -> Outcome {
+    let case = Case::by_role()?;
+    let said = case.own("peer", &[], &[])?;
+    assert!(
+        said.starts_with("the verdict stands; 2 question(s) of your role have no answer."),
+        "{said}"
+    );
+    assert_eq!(case.recorded("review-asked")?.len(), 1, "it is asked by its verdict");
+    assert!(case.recorded("review-answered")?.is_empty());
+
+    let found = Found {
+        place: "src/net.rs:1",
+        ..DROPPED
+    };
+    let wrong = [
+        OwnEntry {
+            finding: Some(2),
+            ..READS
+        },
+        OwnEntry {
+            shown: Some("src/net.rs:9"),
+            ..READS
+        },
+        OwnEntry {
+            question: "past",
+            ..READS
+        },
+    ];
+    let said = case.own("peer", &[found], &wrong)?;
+    let lines: Vec<&str> = said.lines().take(3).collect();
+    let at = &case.head;
+    assert_eq!(
+        lines,
+        [
+            "your answer is not recorded: reads: this review has no finding 2".to_owned(),
+            format!("your answer is not recorded: reads: shown src/net.rs:9 is no line with text at {at}"),
+            "your answer is not recorded: past is no question of your role here".to_owned(),
+        ]
+    );
+
+    let right = [
+        READS,
+        OwnEntry {
+            question: "case",
+            shown: None,
+            cannot: Some("a test holds each"),
+            finding: None,
+        },
+    ];
+    assert_eq!(case.own("peer", &[found], &right)?, "", "nothing is open");
+    assert_eq!(
+        case.own("peer", &[], &[])?,
+        "",
+        "the answers stand for a verdict given anew"
+    );
+    assert_eq!(case.own("peer", &[found], &right)?, "", "the same file again");
+    let again = case.before("peer")?.ok_or("asked nothing")?;
+    assert!(again.starts_with("you answered each question of the "), "{again}");
+    let [answered] = &case.recorded("review-answered")?[..] else {
+        return Err("one line of answers".into());
+    };
+    assert!(answered.contains("\"finding\": 1"), "{answered}");
+    assert!(answered.contains("a test holds each"), "{answered}");
     Ok(())
 }
 

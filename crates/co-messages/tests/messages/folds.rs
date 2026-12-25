@@ -10,9 +10,10 @@ use co_core::At;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{
-    Called, Decided, MeetingId, MessageId, Parked, Read, Record, Sent, Settling, Until, Wake,
+    Called, Decided, MeetingId, MessageId, Met, Parked, Read, Record, Sent, Settling, Until, Wake,
 };
 use co_messages::messages::room::Room;
+use co_store::Stands;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use tempfile::TempDir;
@@ -43,7 +44,7 @@ impl Log {
     /// the same few texts and addresses so some repeat, moments that mostly step on and now and then back; read marks
     /// by any member of any message and a few of the next one; replies to any message and the next; meetings called,
     /// each decided once, which only a start's history holds; parks of any message and the next, by any member, until
-    /// an answer to any message, a moment either side of the log's or one of two pull requests.
+    /// an answer to any message, a moment either side of the log's, one of two pull requests or a row; and rows that end.
     fn of(seed: u64, length: u32) -> Log {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut records = Vec::new();
@@ -81,17 +82,26 @@ impl Log {
                 continue;
             }
             if last > 0 && roll < 36 {
-                let until = match rng.random_range(0..3) {
+                let until = match rng.random_range(0..4) {
                     0 => Until::Answer(id(rng.random_range(1..=last + 1))),
                     1 => Until::Time(at + Duration::from_secs(rng.random_range(0..=600)) - Duration::from_secs(300)),
+                    2 => "T-0002 Menu".parse().expect("a row"),
                     _ => Until::Settled(PRS[rng.random_range(0..PRS.len())].parse().expect("a pull request")),
                 };
-                records.push(Record::Parked(Parked {
+                records.push(Record::from(Parked {
                     id: id(rng.random_range(1..=last + 1)),
                     by: member(&mut rng),
                     at,
                     until,
                     reason: "Waits on the base.".into(),
+                }));
+                continue;
+            }
+            if roll == 36 {
+                records.push(Record::Met(Met {
+                    until: "T-0002 Menu".parse().expect("a row"),
+                    at,
+                    stands: Stands::Done,
                 }));
                 continue;
             }
@@ -333,7 +343,7 @@ impl Queues {
                         queues.settled(&Until::Answer(reply));
                     }
                 }
-                Record::Parked(park) => {
+                Record::Parked(park) | Record::ParkedNeed(park) => {
                     let answered = matches!(park.until, Until::Answer(id) if queues.answered.contains(&id));
                     let parked = (!answered).then(|| park.until.clone());
                     if let Some(ask) = queues.of_member(&park.by).iter_mut().find(|(m, _)| m.id == park.id) {
@@ -341,6 +351,7 @@ impl Queues {
                     }
                 }
                 Record::Settled(settled) => queues.settled(&Until::Settled(settled.pr.clone())),
+                Record::Met(met) => queues.settled(&met.until),
                 Record::Read(_)
                 | Record::MergeLine(_)
                 | Record::Merged(_)
@@ -359,6 +370,7 @@ impl Queues {
                 | Record::Awaited(_)
                 | Record::AwaitedChoice(_)
                 | Record::AwaitedEdited(_)
+                | Record::AwaitedJoined(_)
                 | Record::AwaitedLater(_)
                 | Record::AwaitedDone(_)
                 | Record::AwaitedRunDone(_)

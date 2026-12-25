@@ -1,6 +1,7 @@
 //! `co run`: the machine's one queue of builds and tests.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -161,13 +162,15 @@ impl Stop for StaffHold {
     fn holds(&self) -> bool {
         Roster::of(&*self.store)
             .inspect_err(|error| tracing::warn!(%error, "co run: the staff log did not read, so the queue holds"))
-            .map_or(true, |roster| roster.hold.is_some())
+            .map_or(true, |roster| roster.full_hold().is_some())
     }
 
     fn lifted(&self) -> Result<(), Refusal> {
         // The run's log says why nothing happens. A roster that does not read has its warning there.
         if !self.said.get()
-            && let Some(hold) = Roster::of(&*self.store).ok().and_then(|roster| roster.hold)
+            && let Some(hold) = Roster::of(&*self.store)
+                .ok()
+                .and_then(|roster| roster.full_hold().cloned())
         {
             self.said.set(true);
             writeln!(io::stdout(), "{hold}; the run starts by itself after the lift")
@@ -395,6 +398,11 @@ impl ListArgs {
         let mut seen = queue.runs.all()?;
         let parts = Parts::of(&seen);
         seen.retain(|seen| self.all || seen.state.open());
+        let away = seen.iter().filter(|seen| seen.state.open()).map(|seen| &seen.entry);
+        let away = away.filter(|entry| entry.what.lane == Lane::Away);
+        let (going, waiting): (Vec<_>, Vec<_>) = away.partition(|entry| entry.started.is_some());
+        let turns = parts.fair(going, waiting).into_iter().map(|entry| entry.id);
+        let turns: BTreeMap<_, _> = turns.zip(0_usize..).collect();
         // What runs, then what waits, in the order the turns come.
         seen.sort_by_key(|seen| {
             let started = seen.entry.started.is_some();
@@ -404,7 +412,7 @@ impl ListArgs {
             } else {
                 parts.place(&seen.entry)
             };
-            (!seen.state.open(), !started, place)
+            (!seen.state.open(), !started, turns.get(&seen.entry.id).copied(), place)
         });
         if seen.is_empty() {
             return Ok("the queue is empty\n".to_owned());

@@ -34,6 +34,7 @@ hex.workspace = true
 hmac.workspace = true
 # httparse: the head of an HTTP/1.1 request.
 httparse.workspace = true
+indexmap.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 # libc: the pid_t type, the ESRCH constant, and the open flags O_NOFOLLOW, O_NONBLOCK and O_EVTONLY; the workspace
 # forbids `unsafe` calls.

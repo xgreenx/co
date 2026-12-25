@@ -4,7 +4,6 @@
 use std::ffi::OsStr;
 use std::process::Command;
 
-use co_core::Orbit;
 use co_core::daemon::Request;
 use co_fixtures::tasks::{REPO, TaskFolder, session};
 use co_messages::queue::Item;
@@ -45,11 +44,6 @@ impl Case {
             tasks: self.folder.root(),
         };
         stand_in.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
-    }
-
-    /// `co task move <staffed task> <orbit>` run by the member `local_<key>`.
-    fn place(&self, key: &str, orbit: &str) -> Ran {
-        self.co(key, &["task", "move", self.staffed.as_str()], &[orbit])
     }
 
     /// `co task repos <staffed task> <action> <repos>` run by the member `local_<key>`.
@@ -96,36 +90,6 @@ impl Case {
     fn held(&self) -> Vec<String> {
         self.folder.store().load(&self.staffed).expect("the task").repos
     }
-
-    /// Where the staffed task's last move placed it.
-    fn orbit(&self) -> Option<Orbit> {
-        let task = self.folder.store().load(&self.staffed).expect("the task");
-        task.moved.map(|place| place.orbit)
-    }
-}
-
-/// Break: write another orbit than the one named, or print nothing.
-#[test]
-fn the_manager_places_a_task() {
-    let case = Case::new();
-    for (name, orbit) in [("now", Orbit::Now), ("later", Orbit::Later)] {
-        let moved = case.place("manager", name);
-        assert_eq!((moved.code, moved.err.as_str()), (Some(0), ""), "{}", moved.err);
-        assert_eq!(moved.out, format!("{name:<5}  {}\n", case.staffed));
-        assert_eq!(case.orbit(), Some(orbit));
-    }
-}
-
-/// Break: drop the manager check, and the developer's move is written.
-#[test]
-fn only_the_manager_places_a_task() {
-    let case = Case::new();
-    let refused = case.place("developer", "now");
-    assert_eq!(
-        (refused.code, refused.err.as_str(), refused.out.as_str()),
-        (Some(1), "co: the manager places the tasks\n", "")
-    );
-    assert_eq!(case.orbit(), None);
 }
 
 /// Breaks: let `on` go without a decision; take `--by` with `off`; print the setting asked for, not the one that stands.

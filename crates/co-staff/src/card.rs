@@ -1,30 +1,10 @@
 //! The card a standing member reads at start and after each compaction: its role card at main's head, its loop, and
 //! its persona when it has one.
 
-use std::fmt;
-
-use co_core::company::OWNER;
 use co_core::{Build, CompanyRoles, ConfigError, MANAGER, Never};
 use co_roles::roles::{Part, Templates};
 use co_store::called::called;
 use co_store::roster::{CLAUDE, Member};
-
-/// The words a free row's offer opens with when it cites a decision the owner took within [`ASKED_HOURS`].
-pub const RECENT_ASK: RecentAsk = RecentAsk;
-
-/// [`RECENT_ASK`], printed with the owner's name.
-#[derive(Clone, Copy, Debug)]
-pub struct RecentAsk;
-
-impl fmt::Display for RecentAsk {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{OWNER}'s recent ask")
-    }
-}
-
-/// How recently the owner took a decision for a free row citing it to go first: a day, so one taken late on a UTC day
-/// keeps its place past midnight.
-pub const ASKED_HOURS: u32 = 24;
 
 /// A standing member's card, with what the build's tables say of its role.
 #[derive(Clone, Debug)]
@@ -197,12 +177,7 @@ impl<'m> Card<'m> {
         if self.member.harness != CLAUDE {
             return "With nothing in your inbox, ".to_owned();
         }
-        let values = [
-            ("co", co),
-            ("recent_ask", &RECENT_ASK.to_string()),
-            ("hours", &ASKED_HOURS.to_string()),
-        ];
-        self.part(Part::TAKE, &values)
+        self.part(Part::TAKE, &[("co", co)])
     }
 
     /// How the member takes its messages and does what `act` says with each, and what it does with none. Claude Code's
@@ -215,8 +190,9 @@ impl<'m> Card<'m> {
             );
         }
         let wait = format!(
-            "Run `{co} msg wait` as a background command, with no `--timeout`: it exits on a message, while a member's \
-             notice rides with the next one. When it exits, "
+            "Run `{co} msg wait` as a background command, with no `--timeout`, if none of yours runs yet (one outlives \
+             a cleared conversation): it exits on a message, while a member's notice rides with the next one. When it \
+             exits, "
         );
         let run = match self.member.harness == CLAUDE {
             true => format!(

@@ -4,8 +4,8 @@ use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Config, Env, GitDir, MainRow, ORIGIN_MAIN, Refusal, Repo, System};
-use co_github::{Git, GitReads};
+use co_core::{Command, CommandRunner, Config, Env, GitDir, ORIGIN_MAIN, Refusal, Repo, System};
+use co_github::{Git, GitReads, MainRow};
 use co_page::merges::MergesAlone;
 use co_store::origin::{Origin, REWRITES};
 

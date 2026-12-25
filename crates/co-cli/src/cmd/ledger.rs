@@ -24,10 +24,11 @@ use co_ledger::{Day, Guide, Projects};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::queue::QueueCheck;
+use co_review::plan::Planned;
 use co_store::called::called;
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::{ReadStore, Store};
-use co_store::task::{Judge, Listing, Task, TaskFile, Tasks};
+use co_store::task::{Judge, Listing, NoReviews, Task, TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -163,9 +164,24 @@ impl Command for LedgerArgs {
         let company = &ctx.company;
         let writes = || Pen::of(company, company.store(&checked)?);
         let reads = || Office::of(company, company.reader()?);
+        // What was written stands: a failure to tell of it never reads as one that wrote nothing.
+        let built = |planned: Option<&(TaskId, Vec<Planned>)>| -> Result<String, Refusal> {
+            let Some((task, planned)) = planned else {
+                return Ok(String::new());
+            };
+            let mut told = Vec::new();
+            let post = company.tell_planned(&mut told, company.store(&checked)?, task, planned);
+            let mut printed = String::from_utf8_lossy(&told).into_owned();
+            if let Err(error) = post {
+                printed.push_str(&format!(
+                    "the rows of {task} stand, and their members are not told: {error}\n"
+                ));
+            }
+            Ok(printed)
+        };
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
-                let recorded = match add.run(&writes()?, company.daemon()?)? {
+                let recorded = match add.run(&writes()?, company.daemon()?, || company.new_pin())? {
                     Added::Asked(asked) => {
                         ctx.out.write_all(asked.to_string().as_bytes()).ok();
                         return Ok(ExitCode::FAILURE);
@@ -173,13 +189,26 @@ impl Command for LedgerArgs {
                     Added::Recorded(recorded) => recorded,
                 };
                 let mut printed = recorded.to_string();
+                printed.push_str(&built(recorded.planned.as_ref())?);
                 for member in recorded.woken.iter().filter(|_| company.copy_folder().is_none()) {
                     printed.push_str(&match recorded.wake(member, company) {
                         Ok(sent) => format!("woken: {sent}\n"),
                         Err(error) => format!("not woken: {member}: {error}\n"),
                     });
                 }
+                if let Some(lead) = recorded.lead.as_ref().filter(|_| company.copy_folder().is_none()) {
+                    printed.push_str(&match recorded.tell_lead(lead, company) {
+                        Ok(sent) => format!("told: {sent}\n"),
+                        Err(error) => {
+                            format!("the task's lead is not told that it asks for nothing to be built: {error}\n")
+                        }
+                    });
+                }
                 printed
+            }
+            LedgerArgs::Decision(DecisionCommand::Work(work)) => {
+                let worked = work.run(&writes()?, || company.new_pin())?;
+                format!("{worked}{}", built(worked.planned.as_ref())?)
             }
             LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,
@@ -472,7 +501,7 @@ impl NeedsArgs {
         };
         let staffed = Staffed::of(office.store, office.build)?;
         let needs = Needs::of(&reads, office.now, |pr, said| {
-            Ok(Judge { table, github }.ruling(pr, said)? != Ruling::Company)
+            Ok(Judge { table, github }.ruling(pr, said, &NoReviews)? != Ruling::Company)
         })?
         .shown(|task| staffed.shows(task, office.session));
         let waits = ask::<ListRoute>(daemon, &(), ANSWER)

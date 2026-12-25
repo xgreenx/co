@@ -3,6 +3,7 @@
 use std::fs;
 
 use co_core::{Assigned, DEVELOPER, Joined, Learned, MANAGER, SessionRecords, TEAM_LEAD};
+use co_review::company::Took;
 use co_review::plan::HandFile;
 use co_store::roster::CLAUDE;
 use co_store::task::{Step, Tasks};
@@ -116,7 +117,7 @@ fn a_conversation_that_joined_as_a_member_that_left_takes_a_row_as_the_standing_
         )),
         "{refused}"
     );
-    let (taken, _) = now.take(&task.parse()?, "A")?;
+    let Took { task: taken, .. } = now.take(&task.parse()?, "A")?;
     assert_eq!(taken.members.get("local_new").map(String::as_str), Some(DEVELOPER));
     assert_eq!(taken.names.get("local_new").map(String::as_str), Some("dev-1"));
     assert!(

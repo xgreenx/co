@@ -1,7 +1,7 @@
 //! A reviewed release whose runs on GitHub ended: the release operator who approved its commit, and how the runs of its
 //! tag ended.
 
-use crate::hook::notices::{Linked, Present};
+use crate::hook::linked::{Linked, Present};
 use co_core::{CompanyRoles, Decision, RELEASE_OPERATOR, ReleaseRef, Sha, Subject};
 use co_github::ActionsRun;
 use co_store::index::Index;

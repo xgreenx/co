@@ -23,8 +23,9 @@ use crate::messages::record::{Awaited, Record, Sent, Wake};
 use crate::question::{About, Answered, Asking, Placed, Whom};
 use crate::word::{Said, Word, Words};
 
-/// How long an answer of the owner's may stay without its decision before the managers hear of it.
-const UNDECIDED: SignedDuration = SignedDuration::from_mins(10);
+/// How long an answer of the owner's may stay without its decision before the managers hear of it: the third try fails
+/// then.
+const UNDECIDED: SignedDuration = SignedDuration::from_mins(2);
 
 /// Puts the owner's answers on record.
 pub trait Decides: Send + Sync {
@@ -92,6 +93,8 @@ pub(crate) struct ToOwner {
     pub(crate) advice: String,
     pub(crate) details: Draft,
     pub(crate) recommend: Option<Say>,
+    /// The items its asker read and that ask something else.
+    pub(crate) unlike: Vec<u32>,
 }
 
 impl Question {
@@ -150,6 +153,8 @@ struct Listing {
     recommend: Say,
     /// The items it holds up.
     held: Vec<u32>,
+    /// The items that ask something else.
+    unlike: Vec<u32>,
 }
 
 impl Listing {
@@ -174,6 +179,7 @@ impl Listing {
             details: Some(self.details),
             button: None,
         };
+        mailroom.asked_once(&item, &self.unlike)?;
         let put = PutToOwner {
             id: question.id,
             by: by.member.to_string(),
@@ -227,6 +233,7 @@ impl Questioning {
             advice: ask.because.clone().unwrap_or_default(),
             details: ask.owner.as_deref().cloned().unwrap_or_default(),
             recommend: None,
+            unlike: ask.unlike.clone(),
         };
         let at = self.now();
         let me = by.member.as_str();
@@ -270,6 +277,7 @@ impl Questioning {
             advice,
             details,
             recommend,
+            unlike,
         } = put;
         self.sending.check(&advice)?;
         let recommend = recommend
@@ -283,6 +291,7 @@ impl Questioning {
         Ok(Listing {
             advice,
             held,
+            unlike,
             details: details.over(None, &recommend)?,
             recommend,
         })
@@ -396,6 +405,7 @@ impl Questioning {
             said: self.deciding.words.told(said, &text),
             struck: &[],
             listed: read.then_some(item.what),
+            joins: None,
             how: How::Owner {
                 word: said.id,
                 settles,
@@ -478,12 +488,19 @@ impl Questioning {
             said: format!("{decision}, {}", taken.settles),
             struck: &[],
             listed,
+            joins: None,
             how: How::Decision {
                 decision,
                 words: Some(taken.words.clone()),
             },
         };
         self.settle(by.into(), scene, open, given)
+    }
+
+    /// Whether an answer of the owner's is no decision yet.
+    pub(crate) fn undecided(&self) -> bool {
+        let room = &self.sending.room;
+        room.read(|mailroom| mailroom.questions().undecided().next().is_some())
     }
 
     /// Puts each answer of the owner's that is no decision yet on record as one. One that fails is tried again

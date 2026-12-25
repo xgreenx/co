@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 use co_core::attached::{Attached, FileKind, FileName, Sum};
 use co_core::company::OWNER;
@@ -21,7 +21,7 @@ use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::question::About;
 use co_messages::send::{Sending, Settlements};
-use co_messages::word::{Came, Company as WordCompany, Form, PauseNotices, Word, WordMail, Worded, Words};
+use co_messages::word::{Came, Company as WordCompany, Form, Word, WordMail, Worded, Words, WorkNotices};
 use co_page::mail::{Mail as Signs, Unread};
 use co_page::seen::Seen;
 use co_page::talk::{Ask, Talk, TaskTalk};
@@ -137,7 +137,7 @@ impl Desk {
             room: Arc::clone(&room),
             staff: company.staff(),
             limits,
-            pause: PauseNotices {
+            notices: WorkNotices {
                 room,
                 staff: company.staff(),
                 clock: clock.clone(),
@@ -146,6 +146,7 @@ impl Desk {
             questions,
             routing,
             clock: clock.clone(),
+            wakes: mpsc::sync_channel(1).0,
         };
         Ok(Desk { mail, clock })
     }
@@ -313,6 +314,7 @@ fn told() -> Outcome<Told> {
             reach: None,
             word: None,
             keeps: None,
+            wanted: None,
         })
     };
     // The page shows no mail address.

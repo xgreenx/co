@@ -2,12 +2,13 @@
 
 use std::iter;
 use std::sync::Arc;
+use std::sync::mpsc::SyncSender;
 
 use co_core::company::OWNER_WORD;
 use co_core::{At, Clock, MANAGER, MemberName, Refusal, Routing, StaffLimits};
 use co_store::store::Store;
 
-use super::{Applied, Came, Changes, Form, NotChanged, PauseNotices, Said, Word, Worded, Words};
+use super::{Applied, Came, Changes, Form, NotChanged, Said, Word, Worded, Words, WorkNotices};
 use crate::awaited::NotListed;
 use crate::files::Picked;
 use crate::members::Staff;
@@ -30,14 +31,16 @@ pub struct WordMail {
     pub staff: Arc<dyn Staff>,
     /// Which members are off: a line to one goes to the managers.
     pub limits: Arc<StaffLimits>,
-    /// Who hears that a task is paused, and the tasks.
-    pub pause: PauseNotices,
+    /// Tells those at work what a word changed for them.
+    pub notices: WorkNotices,
     /// The questions of the tasks, which an answer to their item ends.
     pub questions: Questioning,
     /// The routing, for a task's changes.
     pub routing: Routing,
     /// The time each message is logged at.
     pub clock: Arc<dyn Clock + Send + Sync>,
+    /// Wakes what calls [`WordMail::tend`]: putting an answer on record waits for the store, and the owner does not.
+    pub wakes: SyncSender<()>,
 }
 
 /// A message of a word: whom it is addressed to, whom that names, whether it asks for an answer, and what co adds above
@@ -59,7 +62,8 @@ impl WordMail {
     }
 
     /// Writes down the word that the owner sent, as it `came` in, changes what it says, and sends it to who reads it.
-    /// One that is done and did not go is said all the same: the next [`WordMail::deliver`] sends it.
+    /// One that is done and did not go is said all the same: the next [`WordMail::deliver`] sends it, and puts an answer
+    /// on record as a decision.
     pub fn say(&self, came: Came<'_>, form: &Form) -> Worded {
         let said = match self.words.say(came, form.clone()) {
             Ok(said) => said,
@@ -82,7 +86,10 @@ impl WordMail {
             Err(why) => Worded::Refused(why.to_string()),
         };
         let finished = self.finish(&said, done);
-        self.questions.decide();
+        if self.questions.undecided() {
+            // A wake that waits already covers this one.
+            let _ = self.wakes.try_send(());
+        }
         match finished {
             Ok(None) => answer,
             Ok(Some(NotListed(n))) => Worded::Refused(format!(
@@ -131,11 +138,8 @@ impl WordMail {
     /// that had left the owner's list.
     fn finish(&self, said: &Said, done: Result<Applied, NotChanged>) -> Result<Option<NotListed>, Refusal> {
         match done {
-            Ok(Applied::Task(task)) => {
-                self.pause.tell(said, &task)?;
-                self.send(said, &said.sentence)
-            }
-            Ok(Applied::Nothing | Applied::Item(_) | Applied::Work { .. } | Applied::Builds { .. }) => {
+            Ok(applied) => {
+                self.notices.tell(said, &applied)?;
                 self.send(said, &said.sentence)
             }
             Err(why) if why.passes() => Err(why.into()),

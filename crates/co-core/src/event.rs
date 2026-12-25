@@ -271,6 +271,21 @@ pub struct PieceNamed {
     pub row: String,
 }
 
+/// A member heard of the task's news up to this line's time, which it is to tell the owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewsNamed {
+    /// The member's session.
+    pub member: String,
+}
+
+/// The sentences of features in the task's `spec.md` changed in what they ask for: what was built before is no longer all
+/// of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeatureSaid {
+    /// The features, by their names there.
+    pub names: BTreeSet<String>,
+}
+
 /// The task was placed on an orbit, last of those there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moved {
@@ -286,6 +301,19 @@ pub struct Moved {
 pub struct Unplaced {
     /// The owner's word that says so.
     pub word: WordId,
+}
+
+/// An open row of the task's plan was placed on an orbit, last of those there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowMoved {
+    /// The row's id.
+    pub row: String,
+    /// The orbit it stands on since; none where the owner took back its first move, and it stands where the plan has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<Orbit>,
+    /// The owner's word that says so; none from a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<WordId>,
 }
 
 /// The owner paused the task: nothing new starts in it.
@@ -455,9 +483,21 @@ pub struct PrLinked {
     pub author: String,
 }
 
-/// The plan row a linked PR is for.
+/// The plan rows a linked PR is for, in place of those named before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrRow {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The row's id.
+    pub row: String,
+    /// The ids of its other rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<String>,
+}
+
+/// A plan row that leaves a linked PR, which goes on for its other rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrRowLeft {
     /// The PR's link.
     pub url: PullRequestRef,
     /// The row's id.
@@ -624,6 +664,14 @@ impl Verdict {
             .map(|id| id.parse::<DecisionId>().ok());
         let one = named.next()??;
         (self.decision == Decision::Approve && named.all(|id| id == Some(one))).then_some(one)
+    }
+
+    /// The checks it claims as they stand behind its decision wherever that is shown, on one line: nothing without any.
+    pub fn claims(checks: &[String]) -> String {
+        if checks.is_empty() {
+            return String::new();
+        }
+        format!(", checks {}", checks.join(", ").replace(|c: char| c.is_control(), " "))
     }
 
     /// What stands behind its decision wherever that is shown: nothing for a verdict that counts.
@@ -887,25 +935,15 @@ struct Head {
 /// What a line is on and the commits it names, as their texts.
 #[derive(Deserialize)]
 struct Named {
-    #[serde(default)]
     url: Option<String>,
-    #[serde(default)]
     until: Option<String>,
-    #[serde(default)]
     subject: Option<String>,
-    #[serde(default)]
     sha: Option<String>,
-    #[serde(default)]
     base_sha: Option<String>,
-    #[serde(default)]
     since_base: Option<String>,
-    #[serde(default)]
     since: Option<String>,
-    #[serde(default)]
     commit: Option<String>,
-    #[serde(default)]
     head: Option<String>,
-    #[serde(default)]
     release: Option<String>,
 }
 
@@ -920,7 +958,9 @@ impl Named {
             text.as_ref().is_some_and(|text| !text.is_empty()) && names_no::<Sha>(text)
         }
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
-            "pr" | "pr-row" | "outside" | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
+            "pr" | "pr-row" | "pr-row-left" | "outside" | "settled" | "tagged" | "untagged" => {
+                names_no::<PullRequestRef>(&named.url)
+            }
             "held" => names_no::<PullRequestRef>(&named.url) || names_no::<PullRequestRef>(&named.until),
             "published" => names_no::<ReleaseRef>(&named.release),
             "act-granted" => names_no::<PullRequestRef>(&named.subject),
@@ -1007,6 +1047,7 @@ bodies! {
     Learned => "learned",
     PrLinked => "pr",
     PrRow => "pr-row",
+    PrRowLeft => "pr-row-left",
     PrOutside => "outside",
     PrSettled => "settled",
     Published => "published",
@@ -1035,10 +1076,13 @@ bodies! {
     Left => "left",
     LastRows => "last-rows",
     PieceNamed => "piece-named",
+    NewsNamed => "news-named",
+    FeatureSaid => "feature-said",
     Moved => "moved",
     Paused => "paused",
     Resumed => "resumed",
     Unplaced => "unplaced",
+    RowMoved => "row-moved",
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",
     KeptBack => "kept-back",

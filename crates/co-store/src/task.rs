@@ -33,7 +33,7 @@ use crate::roster::{Roster, Session};
 pub use ahead::Ahead;
 pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
-pub use judge::{Judge, KeptFiles, Said};
+pub use judge::{Approvals, Judge, KeptFiles, MergedAlready, NoReviews, Pin, Proven, Said};
 pub(crate) use judged::Judged;
 pub use missing::{MissingError, OwnChecks};
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};
@@ -287,8 +287,10 @@ pub struct Task {
     pub prs: IndexMap<PullRequestRef, String>,
     /// Each linked PR someone outside the company opened, with its GitHub login: no member self-reviews it.
     pub outside: IndexMap<PullRequestRef, String>,
-    /// The plan row each linked PR is for, by its id, where its link names one.
-    pub pr_rows: IndexMap<PullRequestRef, String>,
+    /// The plan rows each linked PR is for, by their ids in the order named, where its link names one.
+    pub pr_rows: IndexMap<PullRequestRef, Vec<String>>,
+    /// The plan rows each linked PR was last for, whoever linked it: a link by another member names none itself.
+    pub last_rows: IndexMap<PullRequestRef, Vec<String>>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
     /// Each release its plan names that GitHub showed as published.
@@ -308,6 +310,9 @@ pub struct Task {
     pub resolutions: IndexMap<String, Recorded<Resolved>>,
     /// Where its last move placed it, which counts while it is open.
     pub moved: Option<Place>,
+    /// Where its last move placed each plan row, by row id; a row that the plan has no more, or as closed, stands there
+    /// no longer.
+    pub row_places: IndexMap<String, Place>,
     /// The owner's pause that stands; none while it goes on.
     pub paused: Option<Pause>,
     /// The last setting of whether its pull requests merge without the owner; none before the first.
@@ -487,7 +492,16 @@ impl Task {
                 self.outside.insert(outside.url.clone(), outside.author.clone());
             }
             Body::PrRow(named) => {
-                self.pr_rows.insert(named.url.clone(), named.row.clone());
+                let rows: Vec<String> = named.beside.iter().chain([&named.row]).cloned().collect();
+                self.last_rows.insert(named.url.clone(), rows.clone());
+                self.pr_rows.insert(named.url.clone(), rows);
+            }
+            Body::PrRowLeft(left) => {
+                for rows in [&mut self.pr_rows, &mut self.last_rows] {
+                    if let Some(rows) = rows.get_mut(&left.url) {
+                        rows.retain(|row| *row != left.row);
+                    }
+                }
             }
             Body::PrSettled(settled) if settled.state == PrState::Open => {
                 self.settled.shift_remove(&settled.url);
@@ -534,6 +548,17 @@ impl Task {
                 });
             }
             Body::Unplaced(_) => self.moved = None,
+            Body::RowMoved(moved) => {
+                let row = Row::id_of(&moved.row).to_owned();
+                match moved.to {
+                    Some(orbit) => {
+                        self.row_places.insert(row, Place { orbit, since: event.at });
+                    }
+                    None => {
+                        self.row_places.shift_remove(&row);
+                    }
+                }
+            }
             Body::Paused(paused) => {
                 self.paused.get_or_insert(Pause {
                     since: event.at,
@@ -568,6 +593,8 @@ impl Task {
             | Body::Finished(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
+            | Body::NewsNamed(_)
+            | Body::FeatureSaid(_)
             | Body::Message(_) => {}
         }
         if let Some(subject) = Entry::threaded(&event) {
@@ -658,9 +685,35 @@ impl Task {
         key(self).cmp(&key(other)).then_with(|| self.id.cmp(&other.id))
     }
 
+    /// Where a move placed `row`; none where it stands as the plan has it, and none once it is closed.
+    pub fn row_place(&self, row: &Row) -> Option<Place> {
+        self.row_places.get(row.id()).copied().filter(|_| row.unfinished())
+    }
+
+    /// The order in which its rows are taken: by orbit, on each the longest placed first. One that nobody placed comes
+    /// after those placed on the first orbit. Rows that tie keep the plan's order in a stable sort.
+    pub fn by_row_orbit(&self, one: &Row, other: &Row) -> Ordering {
+        let key = |row: &Row| {
+            let place = self.row_place(row);
+            (place.map_or(Orbit::Now, |place| place.orbit), place.is_none(), place)
+        };
+        key(one).cmp(&key(other))
+    }
+
     /// Each PR of it that neither merged nor closed.
     pub fn unsettled(&self) -> impl Iterator<Item = &PullRequestRef> {
         self.unsettled_links().map(|(pr, _)| pr)
+    }
+
+    /// The ids of the plan rows that the linked `pr` is for; none where its link names no row.
+    pub fn rows_of(&self, pr: &PullRequestRef) -> &[String] {
+        self.pr_rows.get(pr).map_or(&[], Vec::as_slice)
+    }
+
+    /// When `pr` was last linked to it.
+    pub fn linked_at(&self, pr: &PullRequestRef) -> Option<At> {
+        let linked = |event: &&Event| matches!(&event.body, Body::PrLinked(linked) if linked.url == *pr);
+        self.events.iter().rev().find(linked).map(|event| event.at)
     }
 
     /// Each PR of it that neither merged nor closed, and the member who linked it.

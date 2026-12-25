@@ -2,15 +2,18 @@
 
 use std::fmt;
 use std::io;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
-use co_core::{ChatTaskId, DecisionId, Home, Orbit, Refusal, TaskId, daemon};
+use co_core::{ChatTaskId, DecisionId, Home, Refusal, TaskId, daemon};
 use co_github::github::GitHub;
+use co_ledger::Projects;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::{QueueCheck, Stop};
 use co_review::company::{Merges, NewTask, Pin};
+use co_review::decided::Holdings as _;
 use co_store::board::{BoardRoute, Form};
 use co_store::origin::Origin;
 use co_store::page::Page;
@@ -23,6 +26,7 @@ use co_store::task::{NoCarry, Task, Tasks, Telling};
 use co_watch::kernel::Kernel;
 use co_watch::watcher::{Input, Next, Watch};
 
+use crate::cmd::order::{MoveArgs, OrderArgs};
 use crate::cmd::slack::handed::HandedFile;
 use crate::main_head::MainHead;
 use crate::{Checked, Command, Company, Context};
@@ -44,6 +48,9 @@ pub enum TaskArgs {
     Task(TaskCommand),
     /// for each review seat type, the PRs waiting on it, the oldest wait first, and how many no member holds
     Queue(QueueArgs),
+    /// the open tasks in the order their work is offered, or one task's open rows; the first line is the base that a new
+    /// order is made from
+    Order(OrderArgs),
     /// Push the task store's commits to origin's `tasks` branch as the company's App while any wait, then exit. Each
     /// write that leaves commits unpublished starts it; a second one exits at once.
     Publish,
@@ -52,11 +59,11 @@ pub enum TaskArgs {
 /// `co task`: the task store.
 #[derive(Debug, Subcommand)]
 pub enum TaskCommand {
-    /// every task with its step, open ones by orbit: now, next, later, then those without a place
+    /// every task with its step, open ones in the manager's order; before the first one, by orbit
     List(ListArgs),
     /// one task on one screen: its step, members, open PRs, blockers and open rows
     Show(ShowArgs),
-    /// place an open task on an orbit, last of those there: how soon it is wanted (manager)
+    /// put an open task first or last among the tasks, or an open row of one first or last in it (manager)
     Move(MoveArgs),
     /// let a task be told of in the chat (its manager or team lead)
     Release(TellArgs),
@@ -68,6 +75,16 @@ pub enum TaskCommand {
     Repos(ReposArgs),
     /// open a task folder; this session becomes its manager (the manager of an open task, or anyone in an empty store)
     New(NewArgs),
+    /// copy the task store for a trial: its last commit, as a repository of its own in a missing or empty folder that
+    /// no git run there can take back to the company's tasks
+    Copy(CopyArgs),
+}
+
+/// `co task copy <folder>`.
+#[derive(Debug, Args)]
+pub struct CopyArgs {
+    /// the folder of the copy: missing or empty
+    pub to: PathBuf,
 }
 
 /// `co task new <title> --repo <owner/name>… [--pin <commit>] [--slack <S-…>]`.
@@ -94,7 +111,7 @@ impl NewArgs {
         let head = MainHead::of(company.env(), &main);
         let pin = match self.pin {
             Some(pin) => pin,
-            None => head.fetched()?.parse::<Pin>()?,
+            None => company.head_pin(&head)?,
         };
         let mut co = company.acting(store)?;
         let handed = |id| HandedFile::of(&company.state_dir()?).read()?.chatted(id);
@@ -107,6 +124,26 @@ impl NewArgs {
         };
         let task = co.new_task(&new, head.git(), &main)?;
         Ok((task, pin))
+    }
+}
+
+impl Company<'_> {
+    /// Main's head, fetched now, as the pin of a task to open.
+    pub(crate) fn new_pin(&self) -> Result<Pin, Refusal> {
+        let main = self.main_checkout()?;
+        let head = MainHead::of(self.env(), &main);
+        let pin = self.head_pin(&head)?;
+        pin.merged(head.git(), &main)?;
+        Ok(pin)
+    }
+
+    /// Main's head as `head` fetches it. Beside a `CO_STORE` folder nothing is fetched: a clone of `co` itself with the
+    /// sample's settings has an `origin` that is not the sample company's.
+    fn head_pin(&self, head: &MainHead) -> Result<Pin, Refusal> {
+        match self.copy_folder() {
+            Some(_) => head.pin()?.parse(),
+            None => head.fetched()?.parse(),
+        }
     }
 }
 
@@ -160,9 +197,9 @@ pub struct ShowArgs {
 }
 
 impl ShowArgs {
-    /// The task's page. One whose texts stay with its members is refused to any other caller, a
-    /// member that left the staff too.
-    fn page(&self, company: &Company<'_>) -> Result<Page, Refusal> {
+    /// The task's page, with what the owner decided for all of it. One whose texts stay with its members is refused to
+    /// any other caller, a member that left the staff too.
+    fn page(&self, company: &Company<'_>) -> Result<String, Refusal> {
         let refused = |e: &dyn fmt::Display| Refusal::new(format!("co task show: {e}"));
         let store = company.reader()?;
         let id = self.id.as_str();
@@ -180,7 +217,10 @@ impl ShowArgs {
             .map_err(|e| refused(&e))
             .and_then(|id| company.of(&[id]));
         let questions = questions.inspect_err(|error| tracing::warn!(%error, "co task show: the questions"));
-        Page::of(store, &task, github, questions.as_ref().ok()).map_err(|e| refused(&e))
+        let page = Page::of(store, &task, github, questions.as_ref().ok()).map_err(|e| refused(&e))?;
+        let projects = Projects::of(company.build()).map_err(|e| refused(&e))?;
+        let decided = store.whole_task(&task, &projects).map_err(|e| refused(&e))?;
+        Ok(format!("{page}{}", decided.page()))
     }
 }
 
@@ -216,24 +256,6 @@ impl QueueArgs {
             return Ok(format!("{json}\n"));
         }
         Ok(queue.to_string())
-    }
-}
-
-/// `co task move`.
-#[derive(Debug, Args)]
-pub struct MoveArgs {
-    /// the task
-    pub id: TaskId,
-    /// now, next or later
-    pub to: Orbit,
-}
-
-impl MoveArgs {
-    /// Writes the move through `store` as the caller's, refused unless it runs as a manager.
-    fn write(&self, company: &Company<'_>, store: &Store) -> Result<(), Refusal> {
-        let mut co = company.acting(store)?;
-        co.place(self.id.as_str(), self.to)?;
-        Ok(())
     }
 }
 
@@ -302,12 +324,14 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::List(_)) => QueueCheck::Read,
             TaskArgs::Task(TaskCommand::Show(_)) => QueueCheck::Read,
             TaskArgs::Queue(_) => QueueCheck::Read,
+            TaskArgs::Order(order) => order.queue(),
             TaskArgs::Task(TaskCommand::Move(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Repos(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::KeepBack(_)) => QueueCheck::Stop(Stop::Hold),
             TaskArgs::Task(TaskCommand::Release(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Merges(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::New(_)) => QueueCheck::Forward,
+            TaskArgs::Task(TaskCommand::Copy(_)) => QueueCheck::Read,
             // A process each write starts, which waits on no one's queue.
             TaskArgs::Publish => QueueCheck::Read,
         }
@@ -327,7 +351,7 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::Show(show)) => {
                 let page = show.page(&ctx.company)?;
                 ctx.out
-                    .write_all(page.to_string().as_bytes())
+                    .write_all(page.as_bytes())
                     .map_err(|e| Refusal::new(format!("co task show: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
@@ -336,6 +360,13 @@ impl Command for TaskArgs {
                 ctx.out
                     .write_all(printed.as_bytes())
                     .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
+            TaskArgs::Order(order) => {
+                let printed = order.run(&ctx.company, &checked)?;
+                ctx.out
+                    .write_all(printed.as_bytes())
+                    .map_err(|e| Refusal::new(format!("co order: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Task(TaskCommand::Repos(repos)) => {
@@ -364,10 +395,22 @@ impl Command for TaskArgs {
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Task(TaskCommand::Move(moved)) => {
-                moved.write(&ctx.company, ctx.company.store(&checked)?)?;
+                let said = moved.write(&ctx.company, ctx.company.store(&checked)?)?;
                 ctx.out
-                    .write_all(format!("{:<5}  {}\n", moved.to, moved.id.as_str()).as_bytes())
+                    .write_all(said.as_bytes())
                     .map_err(|e| Refusal::new(format!("co task move: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
+            TaskArgs::Task(TaskCommand::Copy(copy)) => {
+                let commit = ctx.company.reader()?.copy(&copy.to)?;
+                let said = format!(
+                    "{to}: the task store at {commit}, a repository of its own; nothing done there reaches the company's \
+                     tasks. Run co on it with CO_STORE={to}\n",
+                    to = copy.to.display()
+                );
+                ctx.out
+                    .write_all(said.as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task copy: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Publish => Heard(Watch::new()).publish(&ctx.company, ctx.company.reader()?),

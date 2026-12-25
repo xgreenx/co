@@ -718,6 +718,7 @@ dependencies = [
  "co-ledger",
  "co-messages",
  "co-store",
+ "co-sys",
  "indexmap",
  "jiff",
  "regex",
@@ -728,6 +729,7 @@ dependencies = [
  "similar",
  "tempfile",
  "thiserror 2.0.21",
+ "toml",
  "tracing",
 ]
 
@@ -807,6 +809,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
@@ -932,6 +935,7 @@ dependencies = [
  "hex",
  "hmac",
  "httparse",
+ "indexmap",
  "jiff",
  "kqueue",
  "libc",

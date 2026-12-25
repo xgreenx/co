@@ -12,7 +12,7 @@ use std::{fs, thread};
 
 use crate::traffic::Screened;
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::details::{Details, Draft};
+use co_core::details::{Belongs, Details, Draft};
 use co_core::{At, Build, Clock, LONGEST_TEXT, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::nothing_before;
@@ -46,6 +46,7 @@ use co_messages::send::{Secrets, Sending, Settlements};
 use co_store::called::called;
 use co_store::roster::Directory;
 use co_store::store::CURRENT;
+use co_store::{Need, Needed, Stands};
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -195,7 +196,7 @@ pub(crate) struct Desk {
 fn whole() -> Draft {
     let choices = ["yes: it goes live", "no: it waits"].map(|choice| choice.parse().expect("a choice"));
     Draft {
-        task: Some("T-0001".parse().expect("a task")),
+        task: Some(Belongs::Task("T-0001".parse().expect("a task"))),
         step: Some("Drawn.".to_owned()),
         why: Some("The printer waits.".to_owned()),
         act: Some(vec!["Open it.".to_owned(), "Press it.".to_owned()]),
@@ -246,11 +247,13 @@ impl OwnersList for Desk {
             what: what.to_owned(),
             recommend: "yes".parse().expect("an answer"),
             details: whole(),
+            row: None,
             button: None,
             link: link.map(|link| {
                 link.parse()
                     .map_or_else(|_| Link::Run(link.parse().expect("a run")), Link::PullRequest)
             }),
+            unlike: self.listed(BOSS),
         };
         Desk::ask::<AddRoute, _>(self.sending.clone(), who, &add).map(|item| item.n)
     }
@@ -344,7 +347,9 @@ fn a_new_item_without_what_the_owner_needs_is_refused_naming_all_of_it() {
             recommend: "yes".parse().expect("an answer"),
             link: None,
             details,
+            row: None,
             button: None,
+            unlike: Vec::new(),
         };
         Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).map(|item| item.n)
     };
@@ -397,7 +402,9 @@ fn an_item_that_recommends_another_answer_is_logged_as_a_kind_of_its_own() {
                 choices: Some(choices.map(|choice| choice.parse().expect("a choice")).into()),
                 ..whole()
             },
+            row: None,
             button: None,
+            unlike: desk.listed(BOSS),
         };
         Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).expect("an item");
         let log = fs::read_to_string(desk.folder.path().join("messages").join(CURRENT)).expect("the log");
@@ -434,6 +441,7 @@ fn a_manager_writes_an_item_anew_and_it_keeps_its_number_and_its_moment() {
             what: None,
             recommend: None,
             details,
+            row: None,
             button: None,
             no_button: false,
         };
@@ -498,7 +506,9 @@ fn an_item_keeps_its_button_over_an_edit_and_a_restart_until_a_manager_names_ano
         recommend: "yes".parse().expect("an answer"),
         link: None,
         details: whole(),
+        row: None,
         button: Some(merge(12, 'a')),
+        unlike: Vec::new(),
     };
     let added = Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).expect("an item");
     assert_eq!(added.button, Some(merge(12, 'a')));
@@ -510,6 +520,7 @@ fn an_item_keeps_its_button_over_an_edit_and_a_restart_until_a_manager_names_ano
             what: what.map(str::to_owned),
             recommend: None,
             details: Draft::default(),
+            row: None,
             button,
             no_button,
         };
@@ -539,7 +550,9 @@ fn a_button_about_something_else_than_its_item_is_refused() {
             recommend: "yes".parse().expect("an answer"),
             link: link.map(|link| Link::PullRequest(link.parse().expect("a PR"))),
             details: whole(),
+            row: None,
             button,
+            unlike: desk.listed(BOSS),
         };
         Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).map(|item| item.n)
     };
@@ -555,6 +568,7 @@ fn a_button_about_something_else_than_its_item_is_refused() {
             what: None,
             recommend: None,
             details: Draft::default(),
+            row: None,
             button: Some(merge(16, 'a')),
             no_button: false,
         };
@@ -576,6 +590,7 @@ fn a_button_that_holds_a_credential_is_refused() {
         recommend: "yes".parse().expect("an answer"),
         link: None,
         details: whole(),
+        row: None,
         button: Some(Act::StartWorkflow {
             repo: "ada/company".parse().expect("a repository"),
             workflow: "release.yml".parse().expect("a workflow's file"),
@@ -583,6 +598,7 @@ fn a_button_that_holds_a_credential_is_refused() {
             head: "a".repeat(40).parse().expect("a sha"),
             inputs: [("key".to_owned(), "hunter2".to_owned())].into(),
         }),
+        unlike: Vec::new(),
     };
     let refused = Desk::ask::<AddRoute, _>(sending, BOSS, &add).expect_err("a credential");
     assert!(refused.contains("a password"), "{refused}");
@@ -1432,6 +1448,82 @@ fn a_park_returns_the_ask_at_its_moment_its_awaited_answer_or_its_pr_s_settle() 
         desk.open(ME),
         [lead_s(timed, asked), lead_s(waits, asked), lead_s(settles, asked)]
     );
+}
+
+/// Breaks: write no notice with the park, and the asker waits without a word; read a row's name without its task, and an
+/// ask waits for a row of no plan.
+#[test]
+fn a_park_until_a_plans_need_tells_the_asker_why_and_comes_back_with_how_it_stands() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let items = ["the row", "the answer", "the release"].map(|text| desk.send(LEAD, "me", text));
+    let needs = ["T-0002 Menu", "Q-0007 yes", "release:acme/web@v1.2"];
+    let heard = desk.room.read(|mailroom| mailroom.traffic().reached(LEAD)).len();
+    for (item, need) in items.into_iter().zip(needs) {
+        let until: Until = need.parse().expect("a need");
+        assert_eq!(until.to_string(), need);
+        let park = Resolve::Park {
+            item,
+            until: until.clone(),
+            reason: "It decides which base.".to_owned(),
+        };
+        assert_eq!(desk.resolve(ME, park), Ok(Resolved::Parked(until)));
+    }
+    assert_eq!(desk.open(ME), []);
+    let texts = |member: &str| -> Vec<String> {
+        let reached = desk.room.read(|mailroom| mailroom.traffic().reached(member));
+        reached.into_iter().map(|id| desk.room.logged(id).text).collect()
+    };
+    assert_eq!(
+        texts(LEAD)[heard],
+        format!(
+            "me answers {} later: It decides which base.\nIt waits for T-0002 Menu and comes back to their queue then, so \
+             you need not ask again.",
+            items[0]
+        )
+    );
+
+    let stands = [Stands::Done, Stands::Dropped, Stands::Open];
+    let needed: Vec<Needed> = needs
+        .into_iter()
+        .zip(stands)
+        .map(|(need, stands)| Needed {
+            need: Need::of(need),
+            stands,
+        })
+        .collect();
+    desk.room.meet(&needed, desk.at()).expect("the needs");
+    assert_eq!(
+        desk.open(ME),
+        [lead_s(items[0], desk.at()), lead_s(items[1], desk.at())]
+    );
+    let back = texts(ME);
+    let back: Vec<&String> = back.iter().filter(|text| text.contains("Back in your queue")).collect();
+    assert_eq!(
+        back,
+        [
+            &format!(
+                "`Q-0007 yes` (answered otherwise) never comes. Back in your queue, parked until then: {}.",
+                items[1]
+            ),
+            &format!(
+                "`T-0002 Menu` is done. Back in your queue, parked until then: {}.",
+                items[0]
+            ),
+        ]
+    );
+    for text in [
+        "Menu",
+        "T-0002 ",
+        "soon",
+        "https://github.com/acme/web/releases/tag/untagged-1a",
+    ] {
+        let refused = text.parse::<Until>().expect_err("no need").to_string();
+        assert!(
+            refused.starts_with(&format!("{text:?} names nothing a park waits for: ")),
+            "{refused}"
+        );
+    }
 }
 
 /// Break: drop the checks before the park's line, and an ask parks for no reason, until a past moment or an answer

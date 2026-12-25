@@ -1,13 +1,17 @@
 //! How a record of the store goes out to the page.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use co_core::{At, MemberName, PrState, PullRequestRef, Refusal, Repo, TaskId};
+use co_core::{At, Build, MemberName, PrState, PullRequestRef, Refusal, Repo, TaskId};
+use co_ledger::Projects;
 use co_messages::members::{KeptStaff, Members};
 use co_shown::{Line, PageScreen, Screens};
 use co_store::index::Index;
 use co_store::roster::Directory;
 use co_store::task::Task;
+
+use crate::decisions::Places;
 
 /// Reads the store's records as the page shows them.
 pub(crate) struct Reader {
@@ -73,6 +77,21 @@ impl Reader {
     pub(crate) fn line(&self, text: &str, repos: &[Repo]) -> Option<Line> {
         Line::of(text, &self.screen, repos).ok()
     }
+}
+
+/// The open tasks that the page never shows, by their ids, under the list as it stands now.
+pub fn hidden_tasks(staff: &KeptStaff, screens: &dyn Screens, build: &Build) -> Result<BTreeSet<String>, Refusal> {
+    let reader = Reader::of(staff, screens)?;
+    let projects = Projects::of(build)?;
+    let hidden = staff.read(|index, _| {
+        let places = Places::of(index, projects);
+        let hides = |task: &&Task| {
+            let repos = places.of_task(&task.id).unwrap_or_default();
+            reader.screen.names([task.id.as_str(), task.title.as_str()], repos)
+        };
+        index.open().filter(hides).map(|task| task.id.clone()).collect()
+    })?;
+    Ok(hidden)
 }
 
 /// What a task names on GitHub.

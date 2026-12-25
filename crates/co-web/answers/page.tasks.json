@@ -5,6 +5,9 @@
       "title": "Garden shop",
       "goal": "Customers can order seeds for a day they choose.",
       "step": "execution",
+      "place": 1,
+      "new": false,
+      "base": 0,
       "orbit": "now",
       "placed": "2026-05-01T08:00:00+00:00",
       "paused": null,
@@ -20,7 +23,14 @@
           "taken": "2026-05-04T09:35:00+00:00",
           "written": null,
           "free_for": null,
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0001/Calendar",
+          "place": 1,
+          "new": false,
+          "global": 1,
+          "set": false,
+          "points": null,
+          "state": "taken"
         },
         {
           "id": "Basket",
@@ -33,7 +43,14 @@
           "taken": null,
           "written": null,
           "free_for": null,
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0001/Basket",
+          "place": 2,
+          "new": false,
+          "global": 2,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Receipt",
@@ -43,7 +60,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0001/Receipt",
+          "place": 3,
+          "new": false,
+          "global": 3,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Search",
@@ -53,7 +77,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0001/Search",
+          "place": 4,
+          "new": false,
+          "global": 4,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Labels",
@@ -63,7 +94,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0001/Labels",
+          "place": 5,
+          "new": false,
+          "global": 5,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Opening",
@@ -73,7 +111,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0001/Opening",
+          "place": 6,
+          "new": false,
+          "global": 6,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Stock",
@@ -83,13 +128,27 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0001/Stock",
+          "place": 7,
+          "new": false,
+          "global": 7,
+          "set": false,
+          "points": null,
+          "state": "open"
         }
       ],
       "filled": {
         "done": 18,
         "all": 25
       },
+      "points": {
+        "open": 0,
+        "done": 36,
+        "open_without": 7,
+        "done_without": 0
+      },
+      "spec": null,
       "prs": [
         {
           "owner": "acme",
@@ -97,7 +156,8 @@
           "number": 12,
           "registered_by": "dev-1",
           "move": "merge",
-          "since": "2026-05-04T09:40:00+00:00"
+          "since": "2026-05-04T09:40:00+00:00",
+          "rows": []
         }
       ],
       "decisions": [
@@ -120,6 +180,9 @@
       "title": "Bus times",
       "goal": "Each stop shows the next three buses.",
       "step": "execution",
+      "place": 2,
+      "new": false,
+      "base": 0,
       "orbit": "now",
       "placed": "2026-05-02T08:00:00+00:00",
       "paused": null,
@@ -135,7 +198,14 @@
           "taken": null,
           "written": null,
           "free_for": null,
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0002/Stops",
+          "place": 1,
+          "new": false,
+          "global": 8,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Routes",
@@ -145,7 +215,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0002/Routes",
+          "place": 2,
+          "new": false,
+          "global": 9,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Delays",
@@ -155,7 +232,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0002/Delays",
+          "place": 3,
+          "new": false,
+          "global": 10,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Holidays",
@@ -165,7 +249,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0002/Holidays",
+          "place": 4,
+          "new": false,
+          "global": 11,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Night",
@@ -175,7 +266,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0002/Night",
+          "place": 5,
+          "new": false,
+          "global": 12,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Map",
@@ -185,7 +283,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0002/Map",
+          "place": 6,
+          "new": false,
+          "global": 13,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Screen",
@@ -195,7 +300,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0002/Screen",
+          "place": 7,
+          "new": false,
+          "global": 14,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Sound",
@@ -205,7 +317,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0002/Sound",
+          "place": 8,
+          "new": false,
+          "global": 15,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Tickets",
@@ -215,7 +334,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0002/Tickets",
+          "place": 9,
+          "new": false,
+          "global": 16,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Colours",
@@ -225,7 +351,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0002/Colours",
+          "place": 10,
+          "new": false,
+          "global": 17,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Print",
@@ -235,13 +368,27 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0002/Print",
+          "place": 11,
+          "new": false,
+          "global": 18,
+          "set": false,
+          "points": null,
+          "state": "open"
         }
       ],
       "filled": {
         "done": 9,
         "all": 20
       },
+      "points": {
+        "open": 0,
+        "done": 18,
+        "open_without": 11,
+        "done_without": 0
+      },
+      "spec": null,
       "prs": [
         {
           "owner": "acme",
@@ -249,7 +396,8 @@
           "number": 7,
           "registered_by": "dev-1",
           "move": "reviewers",
-          "since": "2026-05-04T09:30:00+00:00"
+          "since": "2026-05-04T09:30:00+00:00",
+          "rows": []
         }
       ],
       "decisions": [],
@@ -269,6 +417,9 @@
       "title": "Recipe book",
       "goal": "Families keep their recipes in one place.",
       "step": "execution",
+      "place": 3,
+      "new": false,
+      "base": 0,
       "orbit": "next",
       "placed": "2026-05-03T08:00:00+00:00",
       "paused": null,
@@ -278,6 +429,13 @@
         "done": 8,
         "all": 8
       },
+      "points": {
+        "open": 0,
+        "done": 16,
+        "open_without": 0,
+        "done_without": 0
+      },
+      "spec": null,
       "prs": [],
       "decisions": [],
       "blockers": [],
@@ -288,6 +446,9 @@
       "title": "Old maps",
       "goal": "The town's old maps can be seen online.",
       "step": "execution",
+      "place": 4,
+      "new": false,
+      "base": 0,
       "orbit": "later",
       "placed": "2026-05-04T08:00:00+00:00",
       "paused": null,
@@ -301,7 +462,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0004/Scans",
+          "place": 1,
+          "new": false,
+          "global": 19,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Names",
@@ -311,7 +479,14 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0004/Names",
+          "place": 2,
+          "new": false,
+          "global": 20,
+          "set": false,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Paper",
@@ -321,13 +496,27 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "key": "T-0004/Paper",
+          "place": 3,
+          "new": false,
+          "global": 21,
+          "set": false,
+          "points": null,
+          "state": "open"
         }
       ],
       "filled": {
         "done": 3,
         "all": 6
       },
+      "points": {
+        "open": 0,
+        "done": 6,
+        "open_without": 3,
+        "done_without": 0
+      },
+      "spec": null,
       "prs": [],
       "decisions": [],
       "blockers": [],
@@ -338,17 +527,34 @@
       "title": "Choir plan",
       "goal": null,
       "step": "discovery",
+      "place": 5,
+      "new": false,
+      "base": 0,
       "orbit": null,
       "placed": null,
       "paused": null,
       "merges_without_owner": true,
       "rows": [],
       "filled": null,
+      "points": {
+        "open": 0,
+        "done": 0,
+        "open_without": 0,
+        "done_without": 0
+      },
+      "spec": null,
       "prs": [],
       "decisions": [],
       "blockers": [],
       "last": "2026-05-01T07:00:00+00:00"
     }
   ],
-  "unread": 1
+  "bases": {
+    "board": 0,
+    "global": 0
+  },
+  "unread": 1,
+  "unread_in": [
+    "T-0006"
+  ]
 }

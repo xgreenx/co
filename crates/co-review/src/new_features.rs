@@ -1,0 +1,400 @@
+//! The features a member writes with the work that builds them: each a line of the task's `spec.md` and a row of its
+//! plan, in a task that stands or in one opened for them, all in one write.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::path::Path;
+use std::str::FromStr;
+
+use co_core::{DecisionId, OneLine as _, Refusal, TaskId};
+use co_store::spec::{Building, COLUMNS, FeatureName, Spec};
+use co_store::store::Write;
+use co_store::task::{TaskFile, Tasks as _};
+use co_store::{Plan, Points, Row};
+use serde::Deserialize;
+
+use crate::company::{Company, CompanyError, NewTask, Pin};
+use crate::plan::{HandFile, Planned, Rewrite};
+
+/// A file of new features, and whose work they are.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewFeatures {
+    task: Whose,
+    feature: Vec<NewFeature>,
+}
+
+/// The task whose work features are.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(
+    untagged,
+    expecting = "`task` is the task they are a subtask of, \"T-0001\", or a new one, { title = \"…\", repos = [\"owner/name\"] }"
+)]
+enum Whose {
+    /// One that stands: each feature is a subtask of it.
+    Standing(TaskId),
+    /// One of its own.
+    New(Opening),
+}
+
+/// A task to open for features.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Opening {
+    title: String,
+    repos: Vec<String>,
+}
+
+/// A feature a task gets, or a new sentence for one it has.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewFeature {
+    /// The heading it stands under; none for one that stands.
+    area: Option<String>,
+    name: String,
+    /// What the task is able to do, once it is finished.
+    feature: String,
+    row: BuiltBy,
+}
+
+/// The row that builds a feature.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(
+    untagged,
+    expecting = "`row` is the word of an open row, or a new row's `word`, `text`, `owner`, `files`, `after` and `points`"
+)]
+enum BuiltBy {
+    /// An open row of the plan, by its first word.
+    Standing(String),
+    /// A new one.
+    New(NewRow),
+}
+
+/// A row a plan gets.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewRow {
+    word: String,
+    text: String,
+    owner: String,
+    files: String,
+    after: String,
+    points: Points,
+}
+
+/// What the owner's words touch, as a command says it: `Talk, T-0002/Files`, or `none`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Touches(pub Vec<FeatureName>);
+
+/// The features a member names for the owner's words: those that stand, and those written with them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    /// Each with its task.
+    pub features: Vec<FeatureName>,
+    /// The task of the new ones; none where all stand.
+    pub task: Option<TaskId>,
+    /// Those that stand and that no open row builds.
+    pub unbuilt: Vec<FeatureName>,
+}
+
+impl fmt::Display for Touches {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<String> = self.0.iter().map(ToString::to_string).collect();
+        f.write_str(
+            match names.is_empty() {
+                true => "none".to_owned(),
+                false => names.join(", "),
+            }
+            .as_str(),
+        )
+    }
+}
+
+impl FromStr for Touches {
+    type Err = Refusal;
+
+    fn from_str(text: &str) -> Result<Touches, Refusal> {
+        match text.trim().is_empty() {
+            true => Err(Refusal::new("name features as `Talk, Files`, or say `none`.")),
+            false => Ok(Touches(FeatureName::listed(text))),
+        }
+    }
+}
+
+impl FromStr for NewFeatures {
+    type Err = Refusal;
+
+    fn from_str(text: &str) -> Result<NewFeatures, Refusal> {
+        let given: NewFeatures =
+            toml::from_str(text).map_err(|error| Refusal::new(format!("the features do not read: {error}")))?;
+        if given.feature.is_empty() {
+            return Err(Refusal::new("the file holds no `[[feature]]`."));
+        }
+        let mut names = BTreeSet::new();
+        for NewFeature { area, name, row, .. } in &given.feature {
+            if !names.insert(name) {
+                return Err(Refusal::new(format!("the file names the feature `{name}` twice.")));
+            }
+            if let Some(area) = area
+                && (area.trim().is_empty() || area.contains('\n'))
+            {
+                return Err(Refusal::new(format!(
+                    "the `area` of `{name}` is a heading of one line."
+                )));
+            }
+            if let BuiltBy::New(NewRow { word, .. }) = row
+                && word.split_whitespace().count() != 1
+            {
+                return Err(Refusal::new(format!("a row is called by one word, not `{word}`.")));
+            }
+        }
+        Ok(given)
+    }
+}
+
+impl NewFeatures {
+    /// Those in the file at `path`.
+    pub fn read(path: &Path) -> Result<NewFeatures, Refusal> {
+        let text = std::fs::read_to_string(path);
+        let text = text.map_err(|error| Refusal::new(format!("{}: {error}", path.display())))?;
+        text.parse()
+            .map_err(|refusal: Refusal| Refusal::new(format!("{}: {}", path.display(), refusal.reason())))
+    }
+
+    /// Whether they get a task of their own.
+    pub fn opens(&self) -> bool {
+        matches!(self.task, Whose::New(_))
+    }
+
+    /// `held`, a task's `spec.md`, with each of them in it: a new one last of its area, whose table is added at the end
+    /// where there is none, and a sentence in the place of the one that stood.
+    fn spec_over(&self, held: &str) -> Result<String, Refusal> {
+        let mut text = held.to_owned();
+        for feature in &self.feature {
+            let NewFeature {
+                area, name, feature, ..
+            } = feature;
+            let spec = Spec::from_str(&text).map_err(|error| Refusal::new(format!("spec.md: {error}.")))?;
+            let plan = Plan::from(text.as_str());
+            text = match (spec.feature(name), area) {
+                (Some(old), Some(area)) if old.area != *area => {
+                    return Err(Refusal::new(format!(
+                        "`{name}` stands under `{}`, not `{area}`: leave `area` out for a feature that stands.",
+                        old.area
+                    )));
+                }
+                (Some(_), _) => {
+                    let line = plan.lines().find(|line| line.cell(COLUMNS[0]) == Some(name));
+                    line.and_then(|line| plan.with_cell(line.text(), COLUMNS[1], feature))
+                        .ok_or_else(|| Refusal::new(format!("spec.md: the line of `{name}` does not read.")))?
+                }
+                (None, None) => {
+                    return Err(Refusal::new(format!(
+                        "`{name}` is a new feature: name its `area`, the heading it stands under."
+                    )));
+                }
+                (None, Some(area)) => {
+                    let under = |line: &str| line.trim_start_matches('#').trim() == area;
+                    let stands = plan
+                        .lines()
+                        .map(|line| line.under().to_owned())
+                        .find(|line| under(line));
+                    let heading = stands.unwrap_or_else(|| format!("## {area}"));
+                    plan.with_row(&heading, &COLUMNS, &[name, feature, ""])
+                }
+            };
+        }
+        Ok(text)
+    }
+
+    /// `held`, a task's plan, with the row that builds each of them; a new row names `decision`, which asks for it.
+    fn plan_over(&self, held: &str, decision: Option<DecisionId>) -> Result<String, Refusal> {
+        let mut text = held.to_owned();
+        for feature in &self.feature {
+            let (name, plan) = (&feature.name, Plan::from(text.as_str()));
+            text = match &feature.row {
+                BuiltBy::Standing(word) => {
+                    let row = plan.unfinished_row(Row::id_of(word)).ok_or_else(|| {
+                        Refusal::new(format!("`{name}`: the plan has no open row `{word}` to build it."))
+                    })?;
+                    let mut names = row.features.clone();
+                    let new = FeatureName::from(name.as_str());
+                    if !names.contains(&new) {
+                        names.push(new);
+                    }
+                    let cell: Vec<String> = names.iter().map(ToString::to_string).collect();
+                    plan.with_cell(&row.line, COLUMNS[1], &cell.join(", ")).ok_or_else(|| {
+                        Refusal::new(format!(
+                            "row {word} stands in a table without a column `feature`, so it can't say that it builds \
+                             `{name}`: give the table one."
+                        ))
+                    })?
+                }
+                BuiltBy::New(row) => {
+                    let id = Row::id_of(&row.word);
+                    if plan.unfinished_row(id).is_some() {
+                        return Err(Refusal::new(format!(
+                            "`{name}`: the plan has an open row `{id}`. Say `row = \"{id}\"` where it builds this too, \
+                             or take another word."
+                        )));
+                    }
+                    let points = row.points.to_string();
+                    let cells = [
+                        ("owner", row.owner.as_str()),
+                        ("files", &row.files),
+                        ("after", &row.after),
+                        ("points", &points),
+                        (COLUMNS[1], name),
+                        ("state", "open"),
+                    ];
+                    plan.with_new_row(&row.label(decision), &cells)
+                }
+            };
+        }
+        Ok(text)
+    }
+}
+
+impl NewRow {
+    /// Its first cell: its word and first sentence in bold, then the rest, and `decision`, which asks for it.
+    fn label(&self, decision: Option<DecisionId>) -> String {
+        let text = self.text.one_line();
+        let (first, rest) = text.split_once(". ").unwrap_or((&text, ""));
+        let mut label = format!("**{}: {}**", Row::id_of(&self.word), first.trim_end_matches('.'));
+        if let Some(id) = decision {
+            label += &format!(" ({id})");
+        }
+        label += ".";
+        if !rest.is_empty() {
+            label += &format!(" {rest}");
+        }
+        label
+    }
+}
+
+impl Company<'_> {
+    /// Writes new features with their rows to `task_id`, for its manager or team lead: its `spec.md`, then its plan.
+    pub fn plan_features(&mut self, task_id: &TaskId, new: &NewFeatures) -> Result<Vec<Planned>, CompanyError> {
+        if new.task != Whose::Standing(task_id.clone()) {
+            return Err(Refusal::new(format!(
+                "the file names another task than {task_id}. A task of its own comes with the decision that asks for \
+                 it, by `co decision add --features <file>`."
+            ))
+            .into());
+        }
+        let store = self.store;
+        store.write(|write| self.write_features(write, task_id, new, None))
+    }
+
+    /// The features that words recorded for `own` name: `stays`, which stand, and `new`, whose task is opened in
+    /// `write` at `pin` where they get one of their own. A name that stands nowhere is refused.
+    pub fn name_features(
+        &mut self,
+        write: &mut Write<'_>,
+        own: Option<&TaskId>,
+        stays: &[FeatureName],
+        new: Option<(&NewFeatures, Option<&Pin>)>,
+    ) -> Result<Named, CompanyError> {
+        let mut features = Vec::new();
+        for name in stays {
+            let Some(task) = name.task.as_ref().or(own) else {
+                return Err(Refusal::new(format!("name the task of `{name}`: `T-…/{name}`, or `--task`.")).into());
+            };
+            let spec = Spec::from_str(&write.text(task.as_str(), TaskFile::Spec)?);
+            let spec = spec.map_err(|error| Refusal::new(format!("{task} spec.md: {error}.")))?;
+            if spec.feature(&name.name).is_none() {
+                return Err(Refusal::new(format!(
+                    "{task} has no feature `{}`: a new one comes with its work, by `--features <file>`.",
+                    name.name
+                ))
+                .into());
+            }
+            features.push(FeatureName {
+                task: Some(task.clone()),
+                name: name.name.clone(),
+            });
+        }
+        let unbuilt = Company::unbuilt_of(write, &features)?;
+        let Some((new, pin)) = new else {
+            return Ok(Named {
+                features,
+                task: None,
+                unbuilt,
+            });
+        };
+        let task = match (&new.task, pin) {
+            (Whose::Standing(task), _) => task.clone(),
+            (Whose::New(opening), Some(pin)) => {
+                let task = NewTask {
+                    title: &opening.title,
+                    repos: &opening.repos,
+                    pin,
+                    chatted: None,
+                };
+                self.open_task(write, &task)?.id.parse().map_err(Refusal::of)?
+            }
+            (Whose::New(_), None) => return Err(Refusal::new("a new task needs the commit it is pinned to.").into()),
+        };
+        features.extend(new.feature.iter().map(|feature| FeatureName {
+            task: Some(task.clone()),
+            name: feature.name.clone(),
+        }));
+        Ok(Named {
+            features,
+            task: Some(task),
+            unbuilt,
+        })
+    }
+
+    /// Those of `features`, each named with its task, that no open row of the tasks in `write` builds.
+    fn unbuilt_of(write: &Write<'_>, features: &[FeatureName]) -> Result<Vec<FeatureName>, CompanyError> {
+        let of: BTreeSet<&str> = features
+            .iter()
+            .filter_map(|feature| feature.task.as_ref().map(TaskId::as_str))
+            .collect();
+        if of.is_empty() {
+            return Ok(Vec::new());
+        }
+        let tasks = write.tasks()?.tasks;
+        let building = Building::of(&of, &tasks, |id| write.text(id, TaskFile::Plan))?;
+        let idle = |feature: &&FeatureName| {
+            let task = feature.task.as_ref().map_or("", TaskId::as_str);
+            building.open(task, &feature.name).next().is_none()
+        };
+        Ok(features.iter().filter(idle).cloned().collect())
+    }
+
+    /// Writes `new` into the `spec.md` and the plan of `task_id`, each by the checks of a hand write; a new row names
+    /// `decision`, which asks for it. A closed task gets none, as nobody works there.
+    pub fn write_features(
+        &mut self,
+        write: &mut Write<'_>,
+        task_id: &TaskId,
+        new: &NewFeatures,
+        decision: Option<DecisionId>,
+    ) -> Result<Vec<Planned>, CompanyError> {
+        if !write.load(task_id.as_str())?.open() {
+            return Err(Refusal::new(format!(
+                "{task_id} is closed, so nobody would build it there: name an open task, or give it a task of its own."
+            ))
+            .into());
+        }
+        let mut planned = Vec::new();
+        for file in [HandFile::Spec, HandFile::Plan] {
+            let held = write.text(task_id.as_str(), file.file())?;
+            let text = match file {
+                HandFile::Spec => new.spec_over(&held)?,
+                _ => new.plan_over(&held, decision)?,
+            };
+            let rewrite = Rewrite {
+                task_id,
+                file,
+                text: &text,
+                base: None,
+                same: &[],
+            };
+            planned.push(self.planned(write, &rewrite)?);
+        }
+        Ok(planned)
+    }
+}

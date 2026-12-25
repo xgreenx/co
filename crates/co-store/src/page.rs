@@ -3,20 +3,78 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::{Plan, Row};
+use crate::{Plan, Row, RowState};
 use co_core::EveryLine as _;
 use co_github::github::GitHub;
 
 use crate::board::Links;
 use crate::called::{self, called};
+use crate::order::{OrderError, Orders};
 use crate::raised::TaskQuestions;
 use crate::roster::{Directory, DirectoryError};
+use crate::spec::{Building, Spec};
 use crate::store::{ReadStore, StoreError};
-use crate::task::Task;
+use crate::task::{Task, TaskFile, Tasks as _};
 
 /// A task's step and title, its members by role, how many of its PRs are open and whose move each of those waits on, its
-/// open blockers, and the open rows of the plan `co plan` last wrote, each with its owner.
+/// open blockers and how much work its subtasks are. Then the open ones, the rows of the plan `co plan` last wrote, as
+/// `co order` orders them, each with its owner and its points, and the features of its `spec.md` that no row builds.
 pub struct Page(String);
+
+/// How much work a task's subtasks are: its open rows and the done ones, each with the sum of their points. A dropped
+/// row counts in neither.
+struct Work {
+    open: Sum,
+    done: Sum,
+}
+
+/// Rows, with the sum of their points.
+struct Sum {
+    rows: usize,
+    points: u32,
+    /// How many of the rows say no points.
+    unpointed: usize,
+}
+
+impl Work {
+    fn of(plan: &Plan) -> Work {
+        let mut done = plan.rows();
+        done.retain(|row| RowState::ended(row) == Some(RowState::Done));
+        Work {
+            open: Sum::from(&plan.open_rows()[..]),
+            done: Sum::from(&done[..]),
+        }
+    }
+}
+
+impl From<&[Row]> for Sum {
+    fn from(rows: &[Row]) -> Sum {
+        let points = rows.iter().filter_map(|row| row.points);
+        Sum {
+            rows: rows.len(),
+            points: points.map(|one| u32::from(u8::from(one))).sum(),
+            unpointed: rows.iter().filter(|row| row.points.is_none()).count(),
+        }
+    }
+}
+
+impl fmt::Display for Work {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("subtasks")?;
+        for (sum, state) in [(&self.open, "open"), (&self.done, "done")] {
+            let Sum {
+                rows,
+                points,
+                unpointed,
+            } = sum;
+            write!(f, ", {rows} {state} with {points} points")?;
+            if *unpointed > 0 {
+                write!(f, ", {unpointed} of them without points")?;
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Why a task has no page.
 #[derive(Debug, thiserror::Error)]
@@ -27,6 +85,9 @@ pub enum PageError {
     /// Its plan does not read.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The order of its subtasks does not read.
+    #[error(transparent)]
+    Order(#[from] OrderError),
 }
 
 impl Page {
@@ -39,7 +100,9 @@ impl Page {
         questions: Option<&TaskQuestions>,
     ) -> Result<Page, PageError> {
         let directory = Directory::load(store)?;
-        let plan = Plan::from(store.snapshot()?.planned(&task.id)?.as_str());
+        let snapshot = store.snapshot()?;
+        let plan = Plan::from(snapshot.planned(&task.id)?.as_str());
+        let orders = Orders::of(&snapshot)?;
         let mut page = format!("{}  {}  {}\n", task.id, task.step(), task.title);
         if let Some(telling) = task.telling {
             page += &format!("in a chat: {telling}\n");
@@ -74,10 +137,34 @@ impl Page {
                 blocker.what().unwrap_or_default().every_line().join(" ")
             );
         }
-        let rows = plan.open_rows();
-        page += &format!("open rows, {}\n", rows.len());
+        page += &format!("{}\n", Work::of(&plan));
+        let mut rows = plan.open_rows();
+        rows.sort_by(|one, other| orders.by_row(task, one, other));
         for row in rows {
-            page += &format!("  {}  {}\n", Row::cut(&row.label), called::row(&row.owner));
+            let points = row
+                .points
+                .map(|points| format!("  points {points}"))
+                .unwrap_or_default();
+            page += &format!("  {}  {}{points}\n", Row::cut(&row.label), called::row(&row.owner));
+        }
+        let own = task.id.as_str();
+        let spec: Result<Spec, _> = snapshot.text(own, TaskFile::Spec)?.parse();
+        let unread = spec.is_err();
+        let spec = spec.unwrap_or_default();
+        let features = spec.features().len();
+        if features > 0 {
+            let text = |id: &str| snapshot.text(id, TaskFile::Plan);
+            let building = Building::of(&BTreeSet::from([own]), &snapshot.tasks()?.tasks, text)?;
+            let missing: Vec<&str> = building
+                .missing(own, &spec)
+                .map(|feature| feature.name.as_str())
+                .collect();
+            page += &format!("features that no row builds, {} of {features}\n", missing.len());
+            if !missing.is_empty() {
+                page += &format!("  {}\n", missing.join(", "));
+            }
+        } else if unread {
+            page += "features that no row builds are not known: spec.md does not read\n";
         }
         Ok(Page(page))
     }

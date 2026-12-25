@@ -1,9 +1,9 @@
 //! What `co plan` tells the members a written row names, and to whom a row it frees goes.
 
-use std::collections::BTreeSet;
-use std::fs;
+use std::{fs, slice};
 
-use co_core::{Limit, Never, StaffLimits};
+use co_core::company::OWNER_WORD;
+use co_core::{Limit, Never, ReposAdded, StaffLimits};
 use co_fixtures::member_name;
 use co_review::plan::{Freed, HandFile, Planned};
 use co_review::take::{Taker, Takes};
@@ -11,7 +11,7 @@ use co_store::Plan;
 use co_store::roster::{Roster, Session};
 use co_store::task::{Task, Tasks};
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{Desk, Outcome, SECOND_REPO};
 
 /// A plan whose row A the developer owns.
 const OWNED: &str = "| task | owner | files it owns |\n|---|---|---|\n\
@@ -36,7 +36,7 @@ impl Frees for Task {
     fn free(&self, line: &str, roster: &Roster, limits: &StaffLimits) -> Result<Freed, String> {
         let rows = Plan::from(format!("{OWNED}{line}\n").as_str()).open_rows();
         let row = rows.into_iter().next_back().ok_or("no row")?;
-        Freed::of(row, self, roster, &BTreeSet::new(), limits).ok_or_else(|| "the row is not free".to_owned())
+        Freed::of(row, self, roster, limits).ok_or_else(|| "the row is not free".to_owned())
     }
 }
 
@@ -53,18 +53,13 @@ fn a_write_names_the_rows_it_leaves_open_and_the_owners_no_brief_reaches() -> Ou
     let said = |before: &str, after: &str| planned(before, after).undone(&task, &roster);
     let row = |owner: &str, state: &str| format!("{head}| B. two | {owner} | {state} |\n");
     let open = |state: &str| said(&row("dry-developer", "open"), &row("dry-developer", state));
-    let stays = "B stays open: write its state as `done` or `dropped` alone, and the rest into its text";
-    for state in [
-        "done (https://github.com/o/r/pull/1)",
-        "Done: merged",
-        "dropped, by P-1",
-    ] {
-        assert_eq!(open(state), [stays], "{state}");
-    }
-    for state in ["done", "dropped", "Done", "in review", "done-ish"] {
+    let stays = "B stays open: write its state as `dropped` alone, and the rest into its text";
+    assert_eq!(open("dropped, by P-1"), [stays]);
+    for state in ["done", "dropped", "Done", "in review"] {
         assert_eq!(open(state), Vec::<String>::new(), "{state}");
     }
-    let kept = row("dry-developer", "done: merged");
+    assert!(!open("dropped-ish").contains(&stays.to_owned()));
+    let kept = row("dry-developer", "dropped: merged");
     assert_eq!(said(&kept, &kept.replace("two", "two, edited")), Vec::<String>::new());
 
     let off = "B names dev-ring, who is not on the task, so no brief reaches them: write `free (<role>)` for a take, or \
@@ -82,6 +77,36 @@ fn a_write_names_the_rows_it_leaves_open_and_the_owners_no_brief_reaches() -> Ou
         ..planned(head, &named)
     };
     assert_eq!(discovery.undone(&task, &roster), Vec::<String>::new());
+    Ok(())
+}
+
+/// Breaks: say nothing of a hold; name no question where the owner is waited for; take a day, a request or a question for
+/// nothing; or say it again of a hold the write left as it was.
+#[test]
+fn a_hold_that_names_nothing_to_see_end_is_told_to_its_writer_once() -> Outcome {
+    let desk = Desk::open()?;
+    let (task, roster) = (desk.store().load(&desk.task)?, Roster::of(desk.store())?);
+    let row = |text: &str, state: &str| {
+        format!("| task | owner | state |\n|---|---|---|\n| B. {text} | free (developer) | {state} |\n")
+    };
+    let said = |before: &str, after: &str| planned(before, after).undone(&task, &roster);
+    let hold = |state: &str| said(&row("two", "open"), &row("two", state));
+
+    let nothing = "B is held for nothing that `co` can see end, so nobody hears when it may go on: name the request, \
+                   release, day or question, as in `held (until 2026-12-24)`";
+    assert_eq!(hold("held (the trials end first)"), [nothing]);
+    let owner = hold(&format!("held ({OWNER_WORD} looks at the page)"));
+    let asks = format!("ask it with `co ask {}`", desk.task);
+    assert!(matches!(&owner[..], [one] if one.contains(&asks)), "{owner:?}");
+    for names in [
+        "until 2026-12-31",
+        "https://github.com/o/r/pull/1 merges first",
+        "Q-0001, which the owner answers",
+    ] {
+        assert_eq!(hold(&format!("held ({names})")), Vec::<String>::new(), "{names}");
+    }
+    let kept = "held (the trials end first)";
+    assert_eq!(said(&row("two", kept), &row("two, edited", kept)), Vec::<String>::new());
     Ok(())
 }
 
@@ -143,6 +168,44 @@ fn a_free_row_naming_no_repo_of_a_multi_repo_task_is_told_to_its_writer_and_offe
     assert_eq!(said(&written, &edited), Vec::<String>::new());
     let named = written.replace("`build", &format!("{}: `build", task.repos[0]));
     assert_eq!(said(OWNED, &named), Vec::<String>::new());
+    Ok(())
+}
+
+/// Breaks: take a repository of the task for a foreign one; compare no row before, and each later write says it again;
+/// name a task that is not the only one with it.
+#[test]
+fn a_row_that_names_a_repo_of_another_task_is_told_once() -> Outcome {
+    let desk = Desk::open()?;
+    let other = desk.open_task("Bus times")?;
+    let more = ReposAdded {
+        repos: vec![SECOND_REPO.to_owned()],
+    };
+    desk.write_to(&other, "manager", more.clone())?;
+    let task = desk.store().load(&desk.task)?;
+    let said = |before: &str, after: &str| -> Outcome<Vec<String>> {
+        Ok(planned(before, after).astray(&task, &desk.store().tasks()?.tasks))
+    };
+    let told = |holder: &str| {
+        format!(
+            "C names {SECOND_REPO}, which {0} does not have{holder}. Where the row changes it, the manager adds it: `co \
+             task repos {0} add {SECOND_REPO}`",
+            task.id
+        )
+    };
+    let alone = told(&format!("; {other} has it"));
+    let row = |files: &str| format!("{OWNED}| C. ring | free (developer) | {files} |\n");
+    let named = row(&format!("`src` of {SECOND_REPO}"));
+    let linked = row(&format!("https://github.com/{SECOND_REPO}/pull/7"));
+    for written in [&named, &linked] {
+        assert_eq!(said(OWNED, written)?, slice::from_ref(&alone));
+    }
+    assert_eq!(said(&named, &linked)?, Vec::<String>::new(), "it was told");
+    let own = row(&format!("`src` of {}", task.repos[0]));
+    assert_eq!(said(OWNED, &own)?, Vec::<String>::new());
+
+    let third = desk.open_task("Recipe book")?;
+    desk.write_to(&third, "manager", more)?;
+    assert_eq!(said(OWNED, &named)?, [told("")], "two tasks have it");
     Ok(())
 }
 

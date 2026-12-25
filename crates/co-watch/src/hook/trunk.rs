@@ -6,13 +6,13 @@
 //! that; one that was cancelled or skipped says nothing. What was told is read from the watcher's log, so a restart
 //! tells nothing twice.
 
-use crate::hook::logged::Logged;
-use crate::hook::notices::{Linked, Present, Untold};
+use crate::hook::linked::{Linked, Present};
+use crate::hook::logged::{Logged, Untold};
 use crate::hook::reach::Reach;
 use crate::listed::FirstFew;
 use crate::runwatch::{Failure, JobLog};
-use co_core::{MANAGER, MainRow, PullRequestRef, Repo, Sha, StaffLimits, TEAM_LEAD};
-use co_github::{Conclusion, Ended, Gate, GitHub, GitHubError, JobAttempt, Landed, WorkflowRun};
+use co_core::{MANAGER, PullRequestRef, Repo, Sha, StaffLimits, TEAM_LEAD};
+use co_github::{Conclusion, Ended, Gate, GitHub, GitHubError, JobAttempt, Landed, MainRow, WorkflowRun};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_store::called::called;

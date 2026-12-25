@@ -15,6 +15,7 @@ use serde::de::DeserializeOwned;
 
 use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
+use crate::heard::{Seen, heard};
 use crate::home::Home;
 use crate::process::{Command, CommandRunner, Done, Env, RunError};
 use crate::realpath::Realpath;
@@ -30,7 +31,6 @@ mod merge;
 mod notes;
 mod roles;
 mod routing;
-mod runs;
 
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
@@ -46,7 +46,6 @@ pub use roles::{Effort, RoleSettings};
 use roles::{RolePrompt, Roles};
 use routing::RoutingFile;
 pub use routing::{Every, ForWhom, PathRule, Question, Route, Routing};
-pub use runs::MainRow;
 
 /// One group of roles: an approval from any of them satisfies it.
 pub type Group = Vec<String>;
@@ -71,8 +70,6 @@ const LIMITS: &str = "limits.toml";
 const APPROVALS: &str = "approvals.toml";
 /// The table of who reviews which path.
 const ROUTING: &str = "routing.toml";
-/// The workflow runs and the main branches that are watched.
-const RUNS: &str = "runs.toml";
 /// How long git has to name the main checkout.
 const GIT_DEADLINE: Duration = Duration::from_secs(60);
 
@@ -262,9 +259,18 @@ impl Build {
     pub fn text(&self, name: &str) -> Result<String, ConfigError> {
         let path = self.root.join(name);
         if let Some(text) = self.pinned.get(&path.realpath()) {
+            heard(&path, Seen::Text(text.as_bytes()));
             return Ok(text.clone());
         }
-        Build::on_disk(name, &path)
+        let read = Build::on_disk(name, &path);
+        match &read {
+            Ok(text) => heard(&path, Seen::Text(text.as_bytes())),
+            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                heard(&path, Seen::Missing)
+            }
+            Err(_) => {}
+        }
+        read
     }
 
     /// The build file `name` as a `T`, as pinned where this build pinned it.
@@ -318,6 +324,7 @@ impl Build {
             .run(&command)
             .and_then(Done::checked)
             .map_err(|error| Refusal::new(format!("{name} on origin's main is not read: {error}")))?;
+        heard(&self.root.join(name), Seen::Main(&shown.stdout));
         Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
     }
 
@@ -504,7 +511,8 @@ impl Config {
                 refuse(format!("gate.{} of approvals.toml, for {repo}", gate.name), groups)?;
             }
         }
-        for pin in &self.approvals.merge.pins {
+        // A pin that requires no review is a group of nobody's to give.
+        for pin in self.approvals.merge.pins.iter().filter(|pin| !pin.requires.is_empty()) {
             refuse(
                 format!("gate.merge.pins of approvals.toml, for {}", pin.path),
                 slice::from_ref(&pin.requires),

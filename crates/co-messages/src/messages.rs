@@ -1,5 +1,6 @@
 //! Posts and deliveries between members, and what wakes a member's session.
 
+mod by_id;
 pub mod ended;
 pub mod inbox;
 mod lately;
@@ -24,6 +25,7 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, Refusal, StoreJson, WordId};
 use co_store::roster::Directory;
+use co_store::{Need, Needed, Stands};
 use serde::Serialize;
 
 use record::{Awaited, AwaitedLater, Ending, Merge, MergeLine, MessageId, Sent, Until, Wake};
@@ -37,6 +39,24 @@ pub static HELD: LazyLock<String> =
 /// The watcher's word when the owner lifts the hold.
 pub static LIFTED: LazyLock<String> =
     LazyLock::new(|| format!("{OWNER} lifts the hold: go on with your work. What came meanwhile is in your inbox."));
+/// How the watcher's word of a hold that lets rows go on begins.
+static HELD_BUT: LazyLock<String> = LazyLock::new(|| format!("{OWNER} stops all work but "));
+
+/// The watcher's word when the owner holds all work but the rows `except`, each `T-0001/Row`.
+pub fn held_but<'r>(except: impl IntoIterator<Item = &'r String>) -> String {
+    let rows: Vec<&str> = except.into_iter().map(String::as_str).collect();
+    format!(
+        "{}{}: go on with those alone and start nothing else until the lift.",
+        *HELD_BUT,
+        rows.join(", ")
+    )
+}
+
+/// Whether `text` is the watcher's word of a hold, of either kind.
+pub fn tells_hold(text: &str) -> bool {
+    text == *HELD || text.starts_with(HELD_BUT.as_str())
+}
+
 /// How long the same text to the same address, unanswered, is the earlier message rather than a new one.
 pub const RESENT: Duration = Duration::from_secs(120);
 
@@ -147,6 +167,13 @@ pub(crate) enum Came {
     },
     /// A message needs no answer any more.
     Answered(MessageId),
+    /// Another thing that a plan's row can wait for too came, or never does.
+    Met {
+        /// The need, as its park names it.
+        until: String,
+        /// How it stands.
+        stands: Stands,
+    },
 }
 
 impl Came {
@@ -155,6 +182,7 @@ impl Came {
         match self {
             Came::Settled { pr, .. } => Until::Settled(pr.clone()),
             Came::Answered(id) => Until::Answer(*id),
+            Came::Met { until, .. } => Until::Need(Need::of(until)),
         }
     }
 
@@ -173,14 +201,24 @@ impl fmt::Display for Came {
             Came::Settled { pr, closed: false } => write!(f, "{pr} merged"),
             Came::Settled { pr, closed: true } => write!(f, "{pr} was closed unmerged"),
             Came::Answered(id) => write!(f, "{id} is settled"),
+            Came::Met { until, stands } => {
+                let needed = Needed {
+                    need: Need::of(until),
+                    stands: *stands,
+                };
+                match stands.never() {
+                    true => write!(f, "{needed} never comes"),
+                    false => write!(f, "{needed} {}", needed.need.what.come()),
+                }
+            }
         }
     }
 }
 
-/// Items that left the owner's list together, all of one member.
+/// Items that left the owner's list together, all heard of by one member.
 #[derive(Clone, Copy)]
 pub(crate) struct TakenOff<'a> {
-    /// Who added them.
+    /// Who added them, or joined them.
     pub(crate) by: &'a str,
     /// The items.
     pub(crate) items: &'a [&'a Awaited],
@@ -257,7 +295,7 @@ impl Sent {
         self.sender == PANEL
             || self.word().is_some()
             || self.answer
-            || self.sender == WATCHER && (self.text == *HELD || self.text == *LIFTED)
+            || self.sender == WATCHER && (tells_hold(&self.text) || self.text == *LIFTED)
             || directory.held_by(&self.sender).any(|role| role == MANAGER)
     }
 
@@ -289,7 +327,7 @@ impl Sent {
     /// Whether it asks its recipient for nothing: a notice or an offer, but for the watcher's word of the owner's hold,
     /// which no step may run over unread.
     pub fn quiet(&self) -> bool {
-        (self.notice || self.offer) && !(self.sender == WATCHER && self.text == *HELD)
+        (self.notice || self.offer) && !(self.sender == WATCHER && tells_hold(&self.text))
     }
 
     /// Its sender's name on the staff when it was logged, or its sender's session for a line that names none.
@@ -362,6 +400,8 @@ pub struct Prompt {
     pub wait: Duration,
     /// The visible prompt.
     pub reminder: String,
+    /// What the session is prompted with once its conversation is cleared; none where it goes on in the one it has.
+    pub clear: Option<String>,
 }
 
 /// The prompt as the mod reads it, its fields in the order the mod was written for.
@@ -370,6 +410,8 @@ struct PromptLine<'a> {
     ids: &'a [MessageId],
     wait_s: u64,
     reminder: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clear: Option<&'a str>,
 }
 
 impl Prompt {
@@ -387,6 +429,7 @@ impl Prompt {
                 named.len(),
                 named.join(", ")
             ),
+            clear: None,
         }
     }
 
@@ -398,6 +441,14 @@ impl Prompt {
         }
     }
 
+    /// No delivery before the conversation is cleared, whose empty one then reads `first`.
+    pub fn clearing(first: String) -> Self {
+        Self {
+            clear: Some(first),
+            ..Self::default()
+        }
+    }
+
     /// The JSON line `co msg prompt` prints for the mod: whole seconds of wait, rounded up.
     pub fn line(&self) -> Result<String, serde_json::Error> {
         let wait_s = self.wait.as_secs() + u64::from(self.wait.subsec_nanos() > 0);
@@ -405,6 +456,7 @@ impl Prompt {
             ids: &self.ids,
             wait_s,
             reminder: &self.reminder,
+            clear: self.clear.as_deref(),
         })
     }
 }

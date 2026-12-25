@@ -5,7 +5,7 @@ use std::sync::Arc;
 use co_core::{At, Clock as _};
 use co_core::{Build, Config, DecisionId, Refusal, SystemClock, WATCHER};
 use co_github::Carry;
-use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach, Spoken};
+use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach, Spoken, Wanted};
 use co_messages::msg::question::{Decides, OwnersAnswer};
 use co_messages::question::About;
 use co_review::company::Company;
@@ -72,6 +72,7 @@ impl Decides for LedgerDecides {
                     way: said.way,
                 }),
                 keeps: None,
+                wanted: Some(Wanted::Unsaid),
             };
             let checked = draft.checked(&self.config.approvals, &*write)?;
             let now: At = SystemClock.now().into();

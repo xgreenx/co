@@ -3,20 +3,22 @@
 mod named;
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use co_core::{MemberName, Refusal, Repo, TaskId};
 use co_messages::members::KeptStaff;
 use co_shown::Line;
 use co_store::index::Index;
-use co_store::raised::TellsQuestions;
+use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::store::ReadStore;
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Label, Plan, Row, RowState, Waits};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use named::{Named, named, tasks};
 
 use crate::reader::{Links as _, Reader};
+use crate::tasks::Stand;
 
 /// A row of a task's plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,14 +65,18 @@ impl RowsNow {
     pub(crate) fn of(store: &ReadStore, staff: &KeptStaff, questions: &dyn TellsQuestions) -> Result<RowsNow, Refusal> {
         // The questions have a lock of their own, and the plans are files: both are read once the staff is free again.
         let (ids, tasks) = staff.read(|index, _| (index.ids(), index.shared()))?;
-        let told = questions.of(&ids)?;
+        RowsNow::told(store, &tasks, &questions.of(&ids)?)
+    }
+
+    /// That of `tasks`, with their questions as `told` tells them. An open plan that cannot be read has no rows here.
+    pub(crate) fn told(store: &ReadStore, tasks: &[Arc<Task>], told: &TaskQuestions) -> Result<RowsNow, Refusal> {
         let text = |task: &str| {
             let text = store.text(task, TaskFile::Plan);
             Ok(text
                 .inspect_err(|error| tracing::warn!(%task, %error, "co-page: a task's plan is not read"))
                 .unwrap_or_default())
         };
-        Ok(RowsNow(Waits::of(&tasks, text, store.now(), &told)?))
+        Ok(RowsNow(Waits::of(tasks, text, store.now(), told)?))
     }
 
     /// How far `row` of `task` is. Nobody works on a row that a closed task left without an end.
@@ -78,6 +84,16 @@ impl RowsNow {
         if self.0.rows(task.as_str()).is_empty() {
             return RowState::ended(row).map_or(Progress::Waiting, Progress::from);
         }
+        self.0.state(task.as_str(), row).into()
+    }
+
+    /// The rows of the open task `task`.
+    pub(crate) fn rows(&self, task: &str) -> &[Row] {
+        self.0.rows(task)
+    }
+
+    /// Where `row`, an open one of the open `task`, stands.
+    pub(crate) fn stand(&self, task: &TaskId, row: &Row) -> Stand {
         self.0.state(task.as_str(), row).into()
     }
 }

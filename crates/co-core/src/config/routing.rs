@@ -91,14 +91,27 @@ pub struct Routing {
     pub ask_waits: bool,
     /// Whom `co` names the next piece of work as a turn ends.
     pub next_piece: ForWhom,
+    /// Whom `co` names, as a turn ends, each task it runs with news the owner has not been told.
+    pub news: ForWhom,
+    /// Whose session begins an empty conversation once a row of its own has ended.
+    pub fresh_start: ForWhom,
     /// From when a row that names a member is open to the others of its role; never where nothing says it.
     pub named_rows_free: Option<At>,
+    /// `co` calls the reviewers of each pull request linked from then on; of none where nothing says it.
+    pub reviewers_called: Option<At>,
+    /// The most points a member has in work, and that one take gives.
+    pub allowance: u8,
 }
 
 impl Routing {
     /// Whether at `now` a row that names a member who has not begun it is open to the others of its role.
     pub fn frees_named_rows(&self, now: Timestamp) -> bool {
         self.named_rows_free.is_some_and(|from| Timestamp::from(from) <= now)
+    }
+
+    /// Whether `co` calls the reviewers of a pull request linked at `linked`.
+    pub fn calls_reviewers(&self, linked: At) -> bool {
+        self.reviewers_called.is_some_and(|from| from <= linked)
     }
 }
 
@@ -218,7 +231,16 @@ pub(crate) struct RoutingFile {
     /// For nobody where the file does not hold it.
     #[serde(default)]
     next_piece: ForWhom,
+    /// For nobody where the file does not hold it.
+    #[serde(default)]
+    news: ForWhom,
+    /// For nobody where the file does not hold it.
+    #[serde(default)]
+    fresh_start: ForWhom,
     named_rows_free: Option<At>,
+    reviewers_called: Option<At>,
+    #[serde(default = "five")]
+    allowance: u8,
     triage: Triage,
     review: Review,
     escalation: Escalation,
@@ -255,6 +277,11 @@ struct Escalation {
     topic: IndexMap<String, String>,
 }
 
+/// What a member may hold where the file does not say.
+fn five() -> u8 {
+    5
+}
+
 impl TryFrom<RoutingFile> for Routing {
     type Error = ConfigError;
 
@@ -285,7 +312,11 @@ impl TryFrom<RoutingFile> for Routing {
             topic: raw.escalation.topic,
             ask_waits: raw.ask_waits,
             next_piece: raw.next_piece,
+            news: raw.news,
+            fresh_start: raw.fresh_start,
             named_rows_free: raw.named_rows_free,
+            reviewers_called: raw.reviewers_called,
+            allowance: raw.allowance,
         })
     }
 }

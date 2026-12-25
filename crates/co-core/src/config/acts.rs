@@ -16,6 +16,7 @@ use toml::de::Error as TomlError;
 use super::Build;
 use super::merge::{Account, ByRepo, ByRepoError, UnknownWord};
 use crate::company::{OWNER_WORD, running};
+use crate::heard::{Seen, heard};
 use crate::subject::Repo;
 
 /// The tables, in the folder of the programs.
@@ -235,6 +236,7 @@ struct Act {
     comment: Named,
     push: Named,
     only_co_merges: Vec<Repo>,
+    approves_as_owner: Vec<Repo>,
 }
 
 /// `[press]`.
@@ -329,6 +331,7 @@ pub struct Acts {
     comment: ByRepo<Account>,
     push: ByRepo<Account>,
     only_co_merges: Vec<Repo>,
+    approves_as_owner: Vec<Repo>,
     others: Account,
 }
 
@@ -358,7 +361,11 @@ impl Acts {
     /// them alone has the file, an App counts as there, so that no removal in a checkout moves an act to the owner's
     /// account.
     pub fn has_app(folder: &Path, build: &Path) -> Result<bool, ActsError> {
-        let stands = |path: PathBuf| path.try_exists().map_err(|source| ActsError::Unread { path, source });
+        let stands = |path: PathBuf| {
+            let seen = |&stands: &bool| heard(&path, if stands { Seen::Stands } else { Seen::Missing });
+            let stands = path.try_exists().inspect(seen);
+            stands.map_err(|source| ActsError::Unread { path, source })
+        };
         Ok(stands(folder.join(APP))? || stands(build.join(APP))?)
     }
 
@@ -377,7 +384,12 @@ impl Acts {
     /// The tables in `folder`, for a company that has an App or none.
     pub fn read(folder: &Path, app: bool) -> Result<Acts, ActsError> {
         let path = folder.join(ACTS);
-        let file: ActsFile = match fs::read_to_string(&path).if_there() {
+        let read = fs::read_to_string(&path).if_there();
+        if let Ok(text) = &read {
+            let text = text.as_deref().map(str::as_bytes);
+            heard(&path, text.map_or(Seen::Missing, Seen::Text));
+        }
+        let file: ActsFile = match read {
             Ok(Some(text)) => toml::from_str(&text).map_err(|source| ActsError::Unparsed {
                 path,
                 source: Box::new(source),
@@ -410,6 +422,7 @@ impl Acts {
             comment: act.comment.doers("[act] comment", members, account)?,
             push: act.push.doers("[act] push", members, account)?,
             only_co_merges: act.only_co_merges,
+            approves_as_owner: act.approves_as_owner,
             others: members,
         })
     }
@@ -427,6 +440,12 @@ impl Acts {
     /// The repositories where a member merges with `co pr merge` alone, and by no call of `gh`.
     pub fn only_co_merges(&self) -> &[Repo] {
         &self.only_co_merges
+    }
+
+    /// The repositories where a manager's `co pr merge` gives the approval that GitHub still asks for, from the owner's
+    /// account.
+    pub fn approves_as_owner(&self) -> &[Repo] {
+        &self.approves_as_owner
     }
 
     /// The account a member comments on in `repo`.

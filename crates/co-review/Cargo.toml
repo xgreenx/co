@@ -35,9 +35,13 @@ similar.workspace = true
 # tempfile: the borrowing bare repository a tree diff makes, removed on drop.
 tempfile.workspace = true
 thiserror.workspace = true
+# toml: the file of new features.
+toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# co-sys: the lock a doer in the tests hands out.
+co-sys.workspace = true
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 
 [lints]

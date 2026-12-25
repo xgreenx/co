@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
+use super::fresh::Freshness;
+use super::news::News;
 use super::own_runs::OwnRuns;
+use super::passing::Passing;
 use super::pieces::Pieces;
 use super::rests::Rests;
 use co_core::daemon::Handler;
@@ -15,6 +18,7 @@ use co_disk::RunLog;
 use co_docker::OwnersMachine;
 use co_github::{Carry, FetchLogin, Gh, KeptCarry, Mirrors, Source};
 use co_ledger::Projects;
+use co_ledger::decisions::KeptLedger;
 use co_ledger::notes::Showings;
 use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
@@ -53,7 +57,7 @@ use co_messages::queue::{
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::underway::Underway;
-use co_messages::word::{self, PauseNotices, WordMail, Words};
+use co_messages::word::{self, WordMail, Words, WorkNotices};
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
 use co_page::deploys::TaskDeploys;
@@ -65,7 +69,7 @@ use co_page::mail::Unread;
 use co_page::members::Crews;
 use co_page::merges::{ListedTitles, RequestMerges, Titles};
 use co_page::notes::LiveNotes;
-use co_page::roles::RoleSetups;
+use co_page::roles::{Commits, RoleSetups};
 use co_page::rows::TaskPlan;
 use co_page::runs::{KnownChecks, RecentRuns, RunQueue, ToldChecks};
 use co_page::seen::Seen;
@@ -81,11 +85,13 @@ use co_review::company::CompanyError;
 use co_review::decided::Holdings as _;
 use co_run::Runs;
 use co_shown::{Line, PageFile, Site};
+use co_staff::staff::Standings;
 use co_store::board::Boards;
 use co_store::publish::LOG;
 use co_store::queue::Queues;
 use co_store::task::KeptFiles;
 use co_usage::Tally;
+use co_watch::calls::{CallBoard, CallNews, CalledSends};
 use co_watch::conflicts::ConflictNews;
 use co_watch::conflicts::given::{GivenRoute, Givens};
 use co_watch::deploys::RunNews;
@@ -106,8 +112,10 @@ use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
 use super::managers::Managers;
 use super::now::Now;
+use super::present::{AtLimits, Present, RestingAtLimits};
 use super::pressing::{PressNews, Takes, Tended};
 use super::{BUILD, Daemon, MIRRORS};
+use crate::cmd::msg::ring::Machine;
 use crate::cmd::slack::members::Members;
 use crate::cmd::slack::released::ReleasedTasks;
 use crate::cmd::slack::shelf::{ShelfSources, ToldPages};
@@ -163,6 +171,8 @@ pub struct Routes<'d> {
     followed: Followed,
     /// The pinned versions.
     versions: Arc<Versions<Gh>>,
+    /// Who wrote to whom, as the page shows it.
+    carried: Arc<Carried>,
 }
 
 /// What the routes hear for the duties that follow GitHub, and show of theirs.
@@ -177,6 +187,10 @@ pub struct Followed {
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.
     pub merges: OfferNews,
+    /// What hears of the requests whose reviewers are called.
+    pub calls: CallNews,
+    /// Their open seats, by which an ask by hand is refused.
+    pub board: CallBoard,
     /// Where members ask for Docker's machine; none where no settings describe one.
     pub docker: Option<DockerDesk>,
 }
@@ -214,8 +228,17 @@ impl<'d> Routes<'d> {
             screens.clone(),
             clock.clone(),
         );
+        let carried = Carried {
+            room: Arc::clone(&room),
+            staff: staff.clone(),
+            works: staff.clone(),
+            screens: screens.clone(),
+            clock: clock.clone(),
+            judged: Mutex::default(),
+        };
         Ok(Routes {
             versions: Arc::new(versions),
+            carried: Arc::new(carried),
             words: Arc::new(words),
             seen: Arc::new(seen),
             room,
@@ -320,15 +343,15 @@ impl<'d> Routes<'d> {
         }
     }
 
-    /// What carries out the owner's words and sends them to who reads them.
-    pub fn word_mail(&self) -> WordMail {
+    /// What carries out the owner's words and sends them to who reads them; `wakes` tells what tends to them.
+    pub fn word_mail(&self, wakes: SyncSender<()>) -> WordMail {
         WordMail {
             store: Arc::clone(&self.daemon.store),
             words: Arc::clone(&self.words),
             room: Arc::clone(&self.room),
             staff: self.staff.clone(),
             limits: Arc::clone(&self.limits),
-            pause: PauseNotices {
+            notices: WorkNotices {
                 room: Arc::clone(&self.room),
                 staff: self.staff.clone(),
                 clock: self.clock.clone(),
@@ -337,6 +360,7 @@ impl<'d> Routes<'d> {
             questions: self.questioning(),
             routing: self.daemon.config.routing.clone(),
             clock: self.clock.clone(),
+            wakes,
         }
     }
 
@@ -381,7 +405,7 @@ impl<'d> Routes<'d> {
         let challenges = door.map(|door| Arc::new(Challenges(Arc::clone(door))) as Arc<dyn Handler>);
         let disk = self.disk();
         let pressing = self.daemon.buttons(&self.room, &self.github, self.staff.clone());
-        let words = Arc::new(self.word_mail());
+        let words = Arc::new(self.word_mail(news.wakes()));
         let takes = match (pressing, door) {
             (Some(pressing), door) => Some(Takes::All(Presses {
                 door: door.map(Arc::clone),
@@ -535,14 +559,6 @@ impl<'d> Routes<'d> {
             sending: sending.clone(),
             files,
         };
-        let carried = Carried {
-            room: self.room.clone(),
-            staff: self.staff.clone(),
-            works: self.staff.clone(),
-            screens: self.screens.clone(),
-            clock: self.clock.clone(),
-            judged: Mutex::default(),
-        };
         let following = Following {
             sending: sending.clone(),
             blockers: Arc::new(KeptBlockers {
@@ -558,11 +574,30 @@ impl<'d> Routes<'d> {
         };
         let questioning = self.questioning();
         let runs = Arc::new(OwnRuns::of(home.clone()));
+        let passing = Passing {
+            offers: self.daemon.offers(&self.room, &self.staff),
+            sends: WatcherSends {
+                room: self.room.clone(),
+                staff: Arc::<KeptStaff>::clone(&self.staff),
+                clock: self.clock.clone(),
+                limits: self.limits.clone(),
+            },
+            identify: identify.clone(),
+        };
         let pieces = Pieces {
             looks: self.daemon.looks(&self.room, &self.github),
             store: Arc::clone(&self.daemon.store),
             runs: Arc::clone(&runs),
             identify: identify.clone(),
+            on_the_way: Mutex::default(),
+        };
+        let news = News {
+            looks: self.daemon.looks(&self.room, &self.github),
+            store: Arc::clone(&self.daemon.store),
+            identify: identify.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
         };
         let rests = Rests {
             looks: self.daemon.looks(&self.room, &self.github),
@@ -571,6 +606,13 @@ impl<'d> Routes<'d> {
             runs,
             identify: identify.clone(),
             said: Mutex::default(),
+        };
+        let freshness = Freshness {
+            looks: self.daemon.looks(&self.room, &self.github),
+            room: self.room.clone(),
+            store: Arc::clone(&self.daemon.store),
+            identify: identify.clone(),
+            work: self.daemon.home.work(),
         };
         let nexts = Nexts {
             store: Arc::clone(store.reading()),
@@ -582,8 +624,13 @@ impl<'d> Routes<'d> {
             items: Arc::new(reading.clone()),
             questions: Arc::new(questioning.clone()),
             raised: Arc::new(questioning.clone()),
+            ledger: KeptLedger::of(Arc::clone(store.reading())),
             taken: Arc::new(reading.clone()),
             records: Records::of(home, id),
+        };
+        let called = CalledSends {
+            sending: sending.clone(),
+            board: self.followed.board.clone(),
         };
         let givens = Givens {
             records: Records::of(home, id),
@@ -598,7 +645,8 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<DecisionsRoute, _>::of(decisions, identify.clone())),
             Arc::new(Served::<StandsRoute, _>::of(standing, identify.clone())),
             Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
-            Arc::new(Served::<SendRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
+            Arc::new(self.followed.board.clone()),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
             Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
@@ -613,7 +661,10 @@ impl<'d> Routes<'d> {
                 questioning.clone(),
                 identify.clone(),
             )),
-            Arc::new(Served::<awaited::EditRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<awaited::EditRoute, _>::of(
+                questioning.clone(),
+                identify.clone(),
+            )),
             Arc::new(Served::<awaited::DoneRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::ListRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::BlockersRoute, _>::of(
@@ -621,7 +672,7 @@ impl<'d> Routes<'d> {
                 identify.clone(),
             )),
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
-            Arc::new(carried),
+            self.carried.clone(),
             Arc::new(Served::<word::ShowRoute, _>::of(self.words.clone(), identify.clone())),
             Arc::new(Served::<word::AnswerRoomRoute, _>::of(
                 self.words.clone(),
@@ -646,11 +697,18 @@ impl<'d> Routes<'d> {
                 questioning.clone(),
                 identify.clone(),
             )),
+            Arc::new(Served::<awaited::JoinRoute, _>::of(
+                questioning.clone(),
+                identify.clone(),
+            )),
             Arc::new(Served::<question::MineRoute, _>::of(questioning, identify.clone())),
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
             Arc::new(rests),
+            Arc::new(freshness),
             Arc::new(pieces),
+            Arc::new(passing),
+            Arc::new(news),
         ];
         if let Some(docker) = &self.followed.docker {
             handlers.extend::<Handlers>(vec![
@@ -715,21 +773,46 @@ impl<'d> Routes<'d> {
             self.followed.conflicts.clone(),
             Arc::new(self.followed.offers.clone()),
             Arc::new(self.followed.merges.clone()),
+            Arc::new(self.followed.calls.clone()),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
+        let approves = route.approves();
         let arrivals = Arrivals { route, hears, arrived };
         let titles = ListedTitles {
             merges: Arc::new(self.merges()),
             titles: Arc::new(OwnTitles(prs.clone())),
         };
+        let runs = Arc::new(runs);
         Ok(vec![
             Arc::new(arrivals),
+            Arc::new(approves),
             prs,
             self.versions.clone(),
             Arc::new(wakes),
             Arc::new(titles),
-            Arc::new(runs),
+            Arc::new(self.crews(Arc::clone(&runs))),
+            runs,
         ])
+    }
+
+    /// What each member does, and why one that does nothing stands still, which may wait for a test of `runs`.
+    fn crews(&self, runs: Arc<RecentRuns>) -> Crews<Standings, RecentRuns, Carried> {
+        let standings = || self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
+        let limits = AtLimits {
+            present: Present(standings()),
+            machine: Machine::of(self.daemon.home.clone(), Arc::clone(&self.staff), self.clock.clone()),
+        };
+        Crews {
+            staff: standings(),
+            screens: self.screens.clone(),
+            limits: Arc::new(RestingAtLimits::of(limits)),
+            kept: Arc::clone(&self.staff),
+            store: Arc::clone(self.daemon.store.reading()),
+            questions: self.room.clone(),
+            runs,
+            messages: Arc::clone(&self.carried),
+            clock: self.clock.clone(),
+        }
     }
 
     /// The list of the requests on hold and of those that merged by themselves.
@@ -757,6 +840,7 @@ impl<'d> Routes<'d> {
             skills: home.claude_skills(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
+            commits: Commits::default(),
         };
         let build = self.daemon.build.clone();
         let boards = Boards {
@@ -865,10 +949,6 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
         };
         let follows = Follows::of(self.room.clone(), self.clock.now().into());
-        let crews = Crews {
-            staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
-            screens: self.screens.clone(),
-        };
         let switched = Switched {
             staff: self.staff.clone(),
             quiet: self.daemon.quiet_file(),
@@ -889,7 +969,6 @@ impl<'d> Routes<'d> {
             Arc::new(looks),
             Arc::new(stumbles),
             Arc::new(follows),
-            Arc::new(crews),
             Arc::new(open),
             Arc::new(switched),
             Arc::new(waits),

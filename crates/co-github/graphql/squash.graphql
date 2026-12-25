@@ -1,0 +1,4 @@
+# What GitHub would write below the title of a pull request's squash, by the settings of its repository.
+query($id: ID!) {
+  node(id: $id) { ... on PullRequest { viewerMergeBodyText(mergeType: SQUASH) } }
+}

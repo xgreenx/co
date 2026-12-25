@@ -11,19 +11,19 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{
-    Account, Acts, AskedMethod, At, Decision, Doer, MergesWithoutOwner, PrLinked, PrState, PrTagged, PullRequestRef,
-    Sha, Verdict,
+    Account, Acts, AskedMethod, At, Decision, Doer, MergesWithoutOwner, PrLinked, PrRow, PrState, PrTagged,
+    PullRequestRef, Sha, Verdict,
 };
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at, opened};
 use co_fixtures::pr;
-use co_fixtures::tasks::{AT, HEAD, URL, commit_id, pull, step, subject, verdict_of};
+use co_fixtures::tasks::{AT, HEAD, REPO, URL, commit_id, pull, step, subject, verdict_of};
 use co_github::{
     Act, ActError, Acting, Activity, AskAgain, Association, Before, Ci, GitHubReview, Head, HeldBack, IssueText, Login,
     MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PR_FILES, ReviewDecision, ReviewState, RollupState, Seen,
     Tips,
 };
 use co_messages::queue::HeldPr;
-use co_review::merge::{Attempt, MergeRequest, Merging, Reading, StopKind};
+use co_review::merge::{Attempt, MergeRequest, Merging, Reading, StopKind, Trunk};
 use co_store::roster::Change;
 use co_store::task::{Carries, CarryError, Step, Turn};
 
@@ -39,7 +39,7 @@ const BETWEEN: &str = "2026-12-17T10:30:00+00:00";
 const FAR_AHEAD: &str = "2100-01-01T00:00:00+00:00";
 
 /// Asks GitHub again twice, without a wait.
-const AT_ONCE: AskAgain = AskAgain {
+pub(crate) const AT_ONCE: AskAgain = AskAgain {
     times: 2,
     apart: Duration::ZERO,
 };
@@ -54,6 +54,7 @@ pub(crate) trait Merges: Sized {
             acting: self,
             acts: Acts::read(Path::new("no folder"), true).expect("no table"),
             again: AT_ONCE,
+            trunk: Trunk::default(),
         }
     }
 }
@@ -189,7 +190,12 @@ pub(crate) fn github() -> FakeGitHub {
         notes: Vec::new(),
         opener: Login::app(),
     };
+    let text = IssueText {
+        opened: AT.parse().expect("a time"),
+        body: None,
+    };
     FakeGitHub {
+        issue_texts: BTreeMap::from([(URL.to_owned(), text)]),
         ci: BTreeMap::from([(URL.to_owned(), ci)]),
         merge_state: BTreeMap::from([(URL.to_owned(), merge)]),
         activities: BTreeMap::from([(URL.to_owned(), activity)]),
@@ -240,15 +246,15 @@ pub(crate) fn review(id: u64, state: ReviewState) -> GitHubReview {
 }
 
 /// A merge of PR 9 at [`HEAD`], with the moment `--read` names or none.
-struct Merge<'a> {
-    desk: &'a Desk,
-    github: &'a FakeGitHub,
-    read: Option<At>,
+pub(crate) struct Merge<'a> {
+    pub(crate) desk: &'a Desk,
+    pub(crate) github: &'a FakeGitHub,
+    pub(crate) read: Option<At>,
 }
 
 impl Merge<'_> {
     /// The method GitHub was asked to merge by when the member `key` asks, or why it was refused.
-    fn by(&self, key: &str) -> Outcome<Result<MergeMethod, String>> {
+    pub(crate) fn by(&self, key: &str) -> Outcome<Result<MergeMethod, String>> {
         let Merge { desk, github, read } = *self;
         let request = MergeRequest {
             pr: URL.parse()?,
@@ -946,11 +952,17 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
 #[test]
 fn the_authors_approve_never_stands_for_the_review_of_a_pinned_line() -> Outcome {
     let task = Desk::open()?.task;
-    let desk = Desk::open()?
-        .on_own_checks(vec![&task])?
-        .with_a_line_pinned("docs/site.toml", "team-lead")?;
+    let desk = Desk::open()?.on_own_checks(vec![&task])?.with_a_line_pinned(
+        REPO,
+        "docs/site.toml",
+        SECOND_REPO,
+        &["team-lead"],
+    )?;
     desk.write_as("developer", approve(URL, "developer", &["team-lead"]))?;
-    assert_eq!(desk.stops(None, &["docs/site.toml"])?, lacks("team-lead"));
+    let unproven = "since its pinned line's fact fails: it changes more than the `commit` line of docs/site.toml";
+    let [lacks] = lacks("team-lead");
+    let lacks = lacks.replace("team-lead.", &format!("team-lead, {unproven}."));
+    assert_eq!(desk.stops(None, &["docs/site.toml"])?, [lacks]);
     assert_eq!(desk.stops(None, &["docs/flow.md"])?, [""; 0]);
     Ok(())
 }
@@ -1522,6 +1534,7 @@ fn nothing_merges_while_the_owners_stop_of_all_work_stands() -> Outcome {
         at: BETWEEN.parse()?,
         entry: "p1".to_owned(),
         words: "stop all work".to_owned(),
+        except: Default::default(),
     })?;
     let second = attempts.next().ok_or("the second")?.merged;
     let refused = second.err().ok_or("a merge while all work is stopped")?.to_string();
@@ -1540,6 +1553,45 @@ fn nothing_merges_while_the_owners_stop_of_all_work_stands() -> Outcome {
         stops: None,
     })?;
     assert!(merge(&github())?.is_ok());
+    Ok(())
+}
+
+/// Breaks: merge while any row that a request is for is held; merge one that no row names; or merge nothing while a hold
+/// leaves rows out.
+#[test]
+fn a_hold_lets_a_request_merge_whose_rows_it_all_leaves_out() -> Outcome {
+    let merges = |rows: &[&str]| -> Outcome<Result<(), String>> {
+        let desk = Desk::open()?.approved(URL)?;
+        if let [row, beside @ ..] = rows {
+            desk.write_as(
+                "developer",
+                PrRow {
+                    url: URL.parse()?,
+                    row: (*row).to_owned(),
+                    beside: beside.iter().map(ToString::to_string).collect(),
+                },
+            )?;
+        }
+        desk.staff(Change::Held {
+            at: BETWEEN.parse()?,
+            entry: "p1".to_owned(),
+            words: "stop all but two".to_owned(),
+            except: ["Fee", "Page"].map(|row| format!("{}/{row}", desk.id())).into(),
+        })?;
+        let merge = Merge {
+            desk: &desk,
+            github: &github(),
+            read: None,
+        };
+        Ok(merge.by("team-lead")?.map(|_| ()))
+    };
+    for rows in [&["Fee"][..], &["Page", "Fee"]] {
+        assert_eq!(merges(rows)?, Ok(()), "{rows:?}");
+    }
+    for rows in [&[][..], &["Docs"], &["Fee", "Docs"]] {
+        let refused = merges(rows)?.err().ok_or("a merge of what is held")?;
+        assert!(refused.contains("held by"), "{rows:?}: {refused}");
+    }
     Ok(())
 }
 
@@ -1714,6 +1766,57 @@ fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
 
     desk.holds.0.replace(Some(Vec::new()));
     assert!(merged(&github, true)?.is_ok(), "nothing is held");
+    Ok(())
+}
+
+/// The request's own row goes on, and a part's does not, whether the merge names it joint or not. Breaks: ask the stop
+/// about the request alone; ask only a joint one; or take a part that no task links for one that goes on.
+#[test]
+fn a_request_stands_still_while_the_stop_holds_a_row_of_a_part() -> Outcome {
+    let part = pr!(10);
+    let cases = [(Some("Page"), true), (Some("Docs"), false), (None, false)];
+    for ((row, merges), joint) in cases.into_iter().flat_map(|case| [(case, true), (case, false)]) {
+        let desk = Desk::open()?.approved(URL)?;
+        let named = |url: &str, row: &str| -> Outcome<PrRow> {
+            Ok(PrRow {
+                url: url.parse()?,
+                row: row.to_owned(),
+                beside: Vec::new(),
+            })
+        };
+        desk.write_as("developer", named(URL, "Fee")?)?;
+        if let Some(row) = row {
+            let link = PrLinked {
+                url: part.parse()?,
+                author: String::new(),
+            };
+            desk.write_as("developer", link)?;
+            desk.write_as("developer", named(part, row)?)?;
+        }
+        desk.staff(Change::Held {
+            at: BETWEEN.parse()?,
+            entry: "p1".to_owned(),
+            words: "stop all but two".to_owned(),
+            except: ["Fee", "Page"].map(|row| format!("{}/{row}", desk.id())).into(),
+        })?;
+        let request = MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint,
+            unnamed: None,
+            read: None,
+            decision: None,
+            reverts: None,
+        };
+        let github = joining(&[part])?;
+        let mut co = desk.co("team-lead");
+        let mut attempts = co.merge(github.merging(), slice::from_ref(&request), |_, _| ());
+        let merged = attempts.next().ok_or("the attempt")?.merged;
+        let refused = merged.err().map(|why| why.to_string());
+        assert_eq!(refused.is_none(), merges, "{row:?}, joint {joint}: {refused:?}");
+        let says = format!("{URL} joins a stopped request: {part} is not merged, all work is held by");
+        assert!(refused.is_none_or(|why| why.starts_with(&says)), "{row:?}");
+    }
     Ok(())
 }
 

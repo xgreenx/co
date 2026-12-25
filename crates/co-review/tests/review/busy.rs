@@ -1,6 +1,5 @@
 //! A member is busy, and hears no row offer, while it has a row it can work on now.
 
-use std::collections::BTreeSet;
 use std::fs;
 
 use co_core::{PrLinked, PrRow};
@@ -11,7 +10,7 @@ use co_store::roster::Roster;
 use crate::fixture::{Desk, Outcome};
 
 /// The head of a plan's table.
-const HEAD: &str = "| row | owner | files | runs in parallel with | state |\n|---|---|---|---|---|\n";
+const HEAD: &str = "| row | owner | files | after | state |\n|---|---|---|---|---|\n";
 
 /// Whether dev-row is busy under a plan of `rows`, with a pull request open or none. Row T is one it took; dev-two and
 /// the row N of nobody's stand beside it.
@@ -32,10 +31,7 @@ fn busy(rows: &str, linked: bool) -> Outcome<bool> {
         desk.write_as("dev-row", link)?;
     }
     let busy = desk.co("manager").busy(&Roster::of(desk.store())?)?;
-    assert!(
-        busy.is_subset(&BTreeSet::from(["local_dev-row".to_owned()])),
-        "{busy:?}"
-    );
+    assert!(busy.keys().all(|member| member == "local_dev-row"), "{busy:?}");
     Ok(!busy.is_empty())
 }
 
@@ -54,7 +50,14 @@ fn a_request_takes_off_the_row_it_names() -> Outcome {
             author: String::new(),
         };
         desk.write_as("dev-row", link)?;
-        desk.write_as("dev-row", PrRow { url, row: "T".into() })?;
+        desk.write_as(
+            "dev-row",
+            PrRow {
+                url,
+                row: "T".into(),
+                beside: Vec::new(),
+            },
+        )?;
     }
     assert!(busy()?, "U is left");
     let row = "U".to_owned();
@@ -63,6 +66,7 @@ fn a_request_takes_off_the_row_it_names() -> Outcome {
         PrRow {
             url: pull(pr!(22)),
             row,
+            beside: Vec::new(),
         },
     )?;
     assert!(!busy()?, "each has its request");
@@ -95,7 +99,7 @@ fn a_row_to_work_on_now_keeps_its_member_busy() -> Outcome {
 /// that member hears of no free row.
 #[test]
 fn a_member_with_nothing_to_work_on_is_not_busy() -> Outcome {
-    let took = |beside: &str, state: &str| format!("| T. the docs | {TOOK} | t.rs | {beside} | {state} |\n");
+    let took = |after: &str, state: &str| format!("| T. the docs | {TOOK} | t.rs | {after} | {state} |\n");
     let first = "| A. first | dev-two (parked) | a.rs | any | parked (P-1) |\n";
     for (why, rows, linked) in [
         ("done with a note", took("any", "done: merged"), false),

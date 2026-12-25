@@ -7,29 +7,36 @@ use std::ffi::OsString;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::slice;
 use std::time::Duration;
 
 use co_core::company::OWNER_LOGIN;
+use co_core::daemon::Request;
 use co_core::{Acts, At, Build, Config, Decision, PrState, PullRequestRef, Refusal, TaskId};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, Repo as _, ci_at, opened};
 use co_fixtures::tasks::{HEAD, commit_id, pull, session, subject};
 use co_github::{Activity, AskAgain, Carry, Login, MergeMethod, MergeState, MergeStatus, RollupState};
-use co_messages::queue::HeldPr;
+use co_messages::queue::{HeldPr, Item};
 use co_review::company::{Assignment, Company, CompanyError};
 use co_review::holds::Holds;
 use co_review::link::{Link, LinkedFrom};
-use co_review::live::Live;
-use co_review::merge::{MergeRequest, Merging};
+use co_review::live::{Live, Reads};
+use co_review::merge::{MergeRequest, Merging, Trunk};
 use co_review::verdict::Judgment;
+use co_store::Plan;
 use co_store::log::LogRow as _;
 use co_store::origin::NAMED;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER};
+use co_store::spec::Spec;
 use co_store::store::{Store, StoreError};
-use co_store::task::{NoCarry, Tasks as _, Who};
+use co_store::task::{NoCarry, NoReviews, TaskFile, Tasks as _, Who};
+use serde::de::IgnoredAny;
 use tempfile::TempDir;
+
+use crate::ran::short_home;
+use crate::stand_in::{Answer, StandIn};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -60,12 +67,15 @@ impl TellsQuestions for Quiet {
 /// A copy of the small company with a program of its own, in a home where its address on GitHub leads to that copy.
 struct Small {
     home: TempDir,
+    /// Its manager's home, short enough for the daemon's socket under it.
+    user: TempDir,
 }
 
 impl Small {
     fn open() -> Outcome<Small> {
         let small = Small {
             home: tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?,
+            user: short_home(),
         };
         let root = small.root();
         let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample");
@@ -79,7 +89,7 @@ impl Small {
             "[url \"{}\"]\ninsteadOf = https://github.com/{REPO}.git\n",
             root.display()
         );
-        fs::write(small.home.path().join(".gitconfig"), here)?;
+        fs::write(small.user.path().join(".gitconfig"), here)?;
         Ok(small)
     }
 
@@ -151,27 +161,75 @@ impl Small {
         Ok(fs::remove_dir_all(&acts)?)
     }
 
+    /// One that serves: its settings filled in and its prompts written on `main`.
+    fn serving() -> Outcome<Small> {
+        let small = Small::open()?;
+        let commit = small.push(&["build", "docs", "agents"], "The company");
+        for (file, from, to) in [
+            ("roles.toml", NO_COMMIT, commit.as_str()),
+            ("company.toml", "sample = true\n", ""),
+        ] {
+            let path = small.root().join("build").join(file);
+            fs::write(&path, fs::read_to_string(&path)?.replace(from, to))?;
+        }
+        small.co(&["roles", "gen"])?;
+        small.push(&["build", ".claude"], "The prompts");
+        Ok(small)
+    }
+
+    /// `co decision add` of words that ask for `asked`, a file of features, and hold for all rows of the task that
+    /// records them, with `flags` beside it.
+    fn decides(&self, asked: Option<&str>, flags: &[&str]) -> Outcome<Output> {
+        let file = self.home.path().join("features.toml");
+        let mut args = vec!["decision", "add", "--said", "2026-12-17", "--source", "words.md:1"];
+        args.extend(["--words", "Show me the pictures", "--settles", "pictures are shown"]);
+        args.extend(["--for", "task", "--rows", "all", "--ends", "task", "--replaces", "none"]);
+        args.extend(flags);
+        if let Some(asked) = asked {
+            fs::write(&file, asked)?;
+            args.extend(["--features", file.to_str().ok_or("no text")?]);
+        }
+        self.run(&args)
+    }
+
+    /// Every file of its tasks with its text.
+    fn written(&self) -> Outcome<BTreeMap<PathBuf, String>> {
+        let mut written = BTreeMap::new();
+        let mut folders = vec![self.tasks()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder)? {
+                let path = entry?.path();
+                match path.is_dir() {
+                    true => folders.push(path),
+                    false => drop(written.insert(path.clone(), fs::read_to_string(path)?)),
+                }
+            }
+        }
+        Ok(written)
+    }
+
     /// What `bin/co <args>` prints for the manager; a refusal fails the test with its words.
     fn co(&self, args: &[&str]) -> Outcome<String> {
+        let ran = self.run(args)?;
+        match ran.status.success() {
+            true => Ok(String::from_utf8(ran.stdout)?),
+            false => Err(format!("co {args:?}: {}", String::from_utf8_lossy(&ran.stderr)).into()),
+        }
+    }
+
+    /// `bin/co <args>` run by the manager.
+    fn run(&self, args: &[&str]) -> Outcome<Output> {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let env: BTreeMap<&str, OsString> = BTreeMap::from([
             ("PATH", path),
-            ("HOME", self.home.path().into()),
+            ("HOME", self.user.path().into()),
             ("CO_STORE", self.tasks().into()),
             (NAMED, self.root().into()),
             ("CLAUDE_CODE_HOST_SESSION_ID", "local_manager".into()),
             ("CLAUDE_CODE_SESSION_ID", "claude-manager".into()),
         ]);
-        let ran = Command::new(self.root().join("bin/co"))
-            .args(args)
-            .current_dir(self.root())
-            .env_clear()
-            .envs(env)
-            .output()?;
-        match ran.status.success() {
-            true => Ok(String::from_utf8(ran.stdout)?),
-            false => Err(format!("co {args:?}: {}", String::from_utf8_lossy(&ran.stderr)).into()),
-        }
+        let mut co = Command::new(self.root().join("bin/co"));
+        Ok(co.args(args).current_dir(self.root()).env_clear().envs(env).output()?)
     }
 }
 
@@ -222,7 +280,12 @@ impl Office {
 
     /// The approve of `key` on the first request of `task_id` at its head.
     fn approve(&self, github: &FakeGitHub, key: &str, task_id: &str) -> Outcome<Result<(), CompanyError>> {
-        let live = Live::read(github, &self.config, &FIRST.parse()?, Some(&commit_id(HEAD)));
+        let reads = Reads {
+            github,
+            config: &self.config,
+            approvals: &NoReviews,
+        };
+        let live = Live::read(&reads, &FIRST.parse()?, Some(&commit_id(HEAD)));
         let judged = self.member(key).verdict(&Judgment {
             task_id,
             subject: &subject(FIRST),
@@ -266,6 +329,7 @@ impl Office {
                 times: 1,
                 apart: Duration::ZERO,
             },
+            trunk: Trunk::default(),
         };
         let mut manager = self.member(key);
         let attempt = manager
@@ -416,6 +480,103 @@ fn a_company_without_a_reviewer_has_a_developer_review() -> Outcome {
     assert!(
         prompt.contains(FIRST) && !prompt.contains("agents/reviewer.md"),
         "{prompt}"
+    );
+    Ok(())
+}
+
+/// A new row, as a file of features holds it.
+const FILEVIEW: &str = r#"{ word = "Fileview", text = "pictures open", owner = "free (developer)", files = "page/", after = "any", points = 3 }"#;
+
+/// A file of the features `(name, row)`, the work of `task`.
+fn features(task: &str, features: &[(&str, &str)]) -> String {
+    let mut file = format!("task = {task}\n");
+    for (name, row) in features {
+        file += &format!(
+            "[[feature]]\narea = \"Chat\"\nname = \"{name}\"\nfeature = \"{name} open in place.\"\nrow = {row}\n"
+        );
+    }
+    file
+}
+
+/// Words that ask for something new are recorded together with the task or subtask that builds it, or not at all.
+/// Breaks, each in turn: record the words without the answer; open the task before the rows are checked, and a refused
+/// file leaves it behind; ask for `--task` where the file opens one.
+#[test]
+fn the_owners_words_for_a_new_feature_come_with_its_work_or_not_at_all() -> Outcome {
+    let small = Small::serving()?;
+    let own = format!(r#"{{ title = "Pictures", repos = ["{REPO}"] }}"#);
+    small.co(&["task", "new", "--repo", REPO, "The first page"])?;
+    let tasks = small.tasks();
+    let daemon = StandIn {
+        home: small.user.path(),
+        tasks: &tasks,
+    };
+    daemon.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
+    let before = small.written()?;
+
+    let unsaid = small.decides(None, &["--task", "T-0001"])?;
+    let [asked, said] = [unsaid.stdout, unsaid.stderr].map(String::from_utf8);
+    let (asked, said) = (asked?, said?);
+    assert_eq!(unsaid.status.code(), Some(1), "{asked}");
+    assert!(asked.starts_with("Nothing is recorded yet."), "{asked}{said}");
+    let again = asked.trim_end().lines().last().ok_or("no line to send again")?;
+    assert!(
+        again.starts_with("bin/co decision add ") && again.ends_with(" --feature '…'"),
+        "{again}"
+    );
+    for wrong in [
+        features(&own, &[("Files", FILEVIEW), ("Albums", FILEVIEW)]),
+        features(&own, &[("Files", r#""Fileview""#)]),
+        features(&own, &[("Files", &FILEVIEW.replace("points = 3", "points = 4"))]),
+        features(r#""T-0009""#, &[("Files", FILEVIEW)]),
+        "[[feature]]\nname = \"Files\"\n".to_owned(),
+    ] {
+        let refused = small.decides(Some(&wrong), &[])?;
+        assert!(!refused.status.success(), "{wrong}");
+        assert_eq!(small.written()?, before, "{wrong}");
+    }
+
+    let asked = features(&own, &[("Files", FILEVIEW), ("Albums", r#""Fileview""#)]);
+    let recorded = small.decides(Some(&asked), &[])?;
+    let said = String::from_utf8_lossy(&recorded.stderr);
+    assert!(recorded.status.success(), "{said}");
+    let office = Office::of(&small.root().join("build"), &small.tasks())?;
+    let opened = office.store.load("T-0002")?;
+    assert_eq!(
+        (opened.title.as_str(), opened.repos),
+        ("Pictures", vec![REPO.to_owned()])
+    );
+    let row = |task: &str| -> Outcome<Vec<(String, String)>> {
+        let plan = Plan::from(office.store.text(task, TaskFile::Plan)?.as_str());
+        let row = plan.unfinished_row("Fileview").ok_or("no row")?;
+        Ok(row
+            .features
+            .iter()
+            .map(|feature| (row.owner.clone(), feature.to_string()))
+            .collect())
+    };
+    let built = |name: &str| ("free (developer)".to_owned(), name.to_owned());
+    assert_eq!(row("T-0002")?, [built("Files"), built("Albums")]);
+    let spec: Spec = office.store.text("T-0002", TaskFile::Spec)?.parse()?;
+    for name in ["Files", "Albums"] {
+        let stands = spec.feature(name).ok_or(name)?;
+        assert_eq!(
+            (stands.area.as_str(), stands.says.as_str()),
+            ("Chat", &*format!("{name} open in place."))
+        );
+    }
+
+    let asked = features(r#""T-0001""#, &[("Notes", FILEVIEW)]);
+    let recorded = small.decides(Some(&asked), &["--task", "T-0001"])?;
+    let said = String::from_utf8_lossy(&recorded.stderr);
+    assert!(recorded.status.success(), "{said}");
+    assert_eq!(row("T-0001")?, [built("Notes")]);
+    assert_eq!(
+        small
+            .co(&["decision", "list", "T-0001"])?
+            .matches("pictures are shown")
+            .count(),
+        1
     );
     Ok(())
 }

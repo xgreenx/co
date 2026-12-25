@@ -147,7 +147,7 @@ fn the_tasks_own_manager_or_team_lead_writes() -> Outcome {
 
 /// A plan is one of three files and holds text and no credential, with the intake a fourth.
 #[test]
-fn a_plan_is_one_of_four_files_and_holds_text_and_no_credential() -> Outcome {
+fn a_plan_is_one_of_five_files_and_holds_text_and_no_credential() -> Outcome {
     for name in [
         "questions.md",
         "lessons.md",
@@ -163,7 +163,7 @@ fn a_plan_is_one_of_four_files_and_holds_text_and_no_credential() -> Outcome {
             .unwrap_or_default();
         assert_eq!(
             refusal,
-            format!("'{name}' is not one of plan.md, discovery.md, threat-model.md, intake.md.")
+            format!("'{name}' is not one of plan.md, discovery.md, threat-model.md, intake.md, spec.md.")
         );
     }
     for file in HandFile::ALL {
@@ -256,9 +256,8 @@ fn a_free_owner_cell_with_notes_is_refused_where_the_write_adds_or_changes_it() 
     );
     assert_eq!(desk.file("plan.md"), format!("{head}{noted}"));
     for row in [
-        "| B. two | free (developer): busy | done |\n",
+        "| B. two | free (developer): busy | dropped |\n",
         "| B. two | free (developer) | open |\n",
-        "| B. two | dev-4 (took; was free (developer)) | open |\n",
     ] {
         let text = format!("{head}{noted}{row}");
         let planned = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &text, None))?;
@@ -276,7 +275,7 @@ fn a_plan_write_says_what_becomes_of_each_day_its_new_rows_are_due() -> Outcome 
     let head = "| row | owner | state |\n|---|---|---|\n| A. one, due 2026-12-30 | dev-1 | open |\n";
     fs::write(desk.path("plan.md"), head)?;
     let text = format!(
-        "{head}| B. two, due 2026-12-25 | dev-1 | open |\n| C. three, due 2026-12-24 | dev-1 | done |\n\
+        "{head}| B. two, due 2026-12-25 | dev-1 | open |\n| C. three, due 2026-12-24 | dev-1 | open |\n\
          | D. four, due 12-26 | dev-1 | open |\n| E. five, due 2026-12-25 | dev-1 | dropped |\n"
     );
     let planned = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &text, None))?;
@@ -299,8 +298,8 @@ fn a_plan_write_says_what_becomes_of_each_day_its_new_rows_are_due() -> Outcome 
 #[test]
 fn a_plan_write_asks_once_what_an_opened_row_needs_from_the_rows_it_waits_for() -> Outcome {
     let desk = Desk::open()?;
-    let head = "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n";
-    let text = format!("{head}| Core | dev-1 | any | open |\n| Api | dev-1 | after Core | open |\n");
+    let head = "| task | owner | after | points | state |\n|---|---|---|---|---|\n";
+    let text = format!("{head}| Core | dev-1 | any | 1 | open |\n| Api | dev-1 | after Core | 2 | open |\n");
     let planned = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &text, None))?;
     assert_eq!(
         planned.waits(),
@@ -309,7 +308,7 @@ fn a_plan_write_asks_once_what_an_opened_row_needs_from_the_rows_it_waits_for() 
              row with the simplest working body, and start both now. If it must wait, write why."
         ]
     );
-    let again = text.replace("| any |", "| any row |");
+    let again = text.replace("| Core |", "| Core: the types |");
     let again = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &again, None))?;
     assert_eq!(again.waits(), Vec::<String>::new());
     let discovery = desk
@@ -319,16 +318,55 @@ fn a_plan_write_asks_once_what_an_opened_row_needs_from_the_rows_it_waits_for() 
     Ok(())
 }
 
+/// Breaks: name a row the write left as it was, or one whose table has the column; read a discovery's table.
+#[test]
+fn a_write_names_the_rows_it_opens_in_a_table_without_after() -> Outcome {
+    let desk = Desk::open()?;
+    let bare = "| task | owner | state |\n|---|---|---|\n| Core | dev-1 | open |\n";
+    let unordered = |file: HandFile, text: &str| -> Outcome<Vec<String>> {
+        let planned = desk.co("manager").plan(&desk.rewrite(file, text, None))?;
+        Ok(planned.unordered())
+    };
+    assert_eq!(unordered(HandFile::Discovery, bare)?, Vec::<String>::new());
+    assert_eq!(unordered(HandFile::Plan, bare)?, ["Core"]);
+    let both = format!(
+        "{bare}| Api | dev-1 | open |\n\n\
+         | task | owner | after | points | state |\n|---|---|---|---|---|\n| Till | dev-1 | Core | 2 | open |\n"
+    );
+    assert_eq!(unordered(HandFile::Plan, &both)?, ["Api"]);
+    Ok(())
+}
+
+/// Breaks: read `–` as an empty cell, name a row the write left as it was, or pass over a table without the column.
+#[test]
+fn a_write_names_the_rows_that_say_nothing_of_a_feature() -> Outcome {
+    let desk = Desk::open()?;
+    let named = "| task | owner | feature | state |\n|---|---|---|---|\n| Core | dev-1 |  | open |\n";
+    let bare = "\n| task | owner | state |\n|---|---|---|\n| Api | dev-1 | open |\n";
+    let silent = |text: &str| -> Outcome<Vec<String>> {
+        Ok(desk
+            .co("manager")
+            .plan(&desk.rewrite(HandFile::Plan, text, None))?
+            .featureless())
+    };
+    assert_eq!(silent(named)?, ["Core"]);
+    let more = format!("{named}| Till | dev-1 | – | open |\n{bare}");
+    assert_eq!(silent(&more)?, ["Api"]);
+    Ok(())
+}
+
 /// Only the plan's rows are named.
 #[test]
 fn a_write_names_the_untouched_rows_whose_free_cell_carries_notes() -> Outcome {
     let desk = Desk::open()?;
-    let plan = "| task | owner | files it owns |\n|---|---|---|\n| A. x | dry-developer | `a` |\n";
-    let noted = "| C. notes | free (developer): after A | `b` |\n";
+    let plan = "| task | owner | files it owns | state |\n|---|---|---|---|\n| A. x | dry-developer | `a` | open |\n";
+    let noted = "| C. notes | free (developer): after A | `b` | open |\n";
     fs::write(desk.path("plan.md"), format!("{plan}{noted}"))?;
-    let planned =
-        desk.co("manager")
-            .plan(&desk.rewrite(HandFile::Plan, &format!("{plan}{noted}| B | x | y |\n"), None))?;
+    let planned = desk.co("manager").plan(&desk.rewrite(
+        HandFile::Plan,
+        &format!("{plan}{noted}| B | x | y | open |\n"),
+        None,
+    ))?;
     assert_eq!(planned.noted_free(), ["C"]);
     let bare = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, plan, None))?;
     assert_eq!(bare.noted_free(), Vec::<String>::new());
@@ -396,11 +434,11 @@ fn a_plan_of_a_paused_task_gives_no_row() -> Outcome {
         },
     )?;
 
-    let kept = plan("dev-9 | in review", "free (developer) | open");
+    let kept = plan("dev-9 | held (the owner reads it)", "free (developer) | open");
     write(&kept)?;
     for given in [
-        plan("dev-9, dev-8 | in review", "free (developer) | open"),
-        plan("dev-9 | in review", "dev-8 | open"),
+        plan("dev-9, dev-8 | held (the owner reads it)", "free (developer) | open"),
+        plan("dev-9 | held (the owner reads it)", "dev-8 | open"),
     ] {
         let refused = write(&given).refused();
         assert!(refused.contains("W-0001") && refused.contains("to dev-8"), "{refused}");

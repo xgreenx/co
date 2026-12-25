@@ -1,12 +1,13 @@
 //! The days a plan's row says it is due on, the rows new to a member, and a row's owner written in place.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 
-use co_store::{Label, OwnerCell, Plan};
+use co_store::{Label, Outside, OwnerCell, Plan, Row, Untyped};
 use jiff::civil::date;
 
 /// The one row of a plan whose label is `label` and state `state`.
-fn row(label: &str, state: &str) -> co_store::Row {
+fn row(label: &str, state: &str) -> Row {
     let text = format!("| task | owner | state |\n|---|---|---|\n| {label} | dev-1 | {state} |\n");
     Plan::from(text.as_str()).rows().remove(0)
 }
@@ -83,8 +84,40 @@ fn a_new_row_goes_under_the_last_one() {
     );
 }
 
+/// Break: take the last table whatever its columns are, read `files` apart from `files it owns`, or put the cells down
+/// in the order they are given.
+#[test]
+fn a_new_row_stands_under_its_headings_in_the_last_table_that_has_them() {
+    let cells = [("points", "3"), ("owner", "free | mine"), ("files", "src/")];
+    let text = "| task | owner | files it owns | with | points |\n|---|---|---|---|---|\n| A | ada | a/ | B | 1 |\n\n\
+                | task | owner |\n|---|---|\n| Old | ada |\n";
+    assert_eq!(
+        Plan::from(text).with_new_row("New", &cells),
+        text.replace("| 1 |\n", "| 1 |\n| New | free \\| mine | src/ |  | 3 |\n")
+    );
+    let added = "## Rows\n\n| task | points | owner | files |\n|---|---|---|---|\n| New | 3 | free \\| mine | src/ |\n";
+    assert_eq!(
+        Plan::from("# T\n").with_new_row("New", &cells),
+        format!("# T\n\n{added}")
+    );
+    assert_eq!(Plan::from("").with_new_row("New", &cells), added);
+}
+
+/// Break: answer the text as it was where no such cell stands, so a caller takes the write for done.
+#[test]
+fn a_cell_is_written_only_where_it_stands() {
+    let text = "| task | owner |\n|---|---|\n| A | ada |\n";
+    let plan = Plan::from(text);
+    assert_eq!(
+        plan.with_cell("| A | ada |", "owner", "bo"),
+        Some(text.replace("| ada |", "| bo |"))
+    );
+    assert_eq!(plan.with_cell("| A | ada |", "feature", "Talk"), None);
+    assert_eq!(plan.with_cell("| B | ada |", "owner", "bo"), None);
+}
+
 /// The one row of a plan whose owner cell is `owner` and files cell `files`.
-fn owned(owner: &str, files: &str) -> co_store::Row {
+fn owned(owner: &str, files: &str) -> Row {
     let text = format!("| task | owner | files | state |\n|---|---|---|---|\n| A | {owner} | {files} | open |\n");
     Plan::from(text.as_str()).rows().remove(0)
 }
@@ -144,66 +177,65 @@ fn a_row_names_a_branch_whole() {
     );
 }
 
-/// Break: read any name in the cell as a wait, though rows that run side by side name each other, a row it goes before
-/// waits for it, and a note in parentheses or the one row it cannot run beside says no order.
+/// Breaks: read an order from the column on the rows beside, from the owner or the state cell, or from the row's own
+/// words; or read a column under another name.
 #[test]
-fn a_row_waits_for_the_rows_it_names_beside_it_and_that_do_not_name_it() {
-    let rows = [
-        ("Mark", "any"),
-        ("Runs", "Mark"),
-        ("Bell", "after Mark and Runs"),
-        ("G1", "G2"),
-        ("G2", "G1"),
-        ("First", "before Bell"),
-        ("Alone", "every row but Mark"),
-        ("Free", "any (Mark waits for 501)"),
-        ("Apart", "not with Mark"),
-        ("Marker", "Mar"),
-    ];
-    let table = "| task | owner | files it owns | runs in parallel with | state |\n|---|---|---|---|---|\n".to_owned();
-    let lines = rows.map(|(id, beside)| format!("| **{id}: work** | dev-1 | a.rs | {beside} | open |\n"));
-    let rows = Plan::from((table + &lines.concat()).as_str()).open_rows();
-    let first = rows.iter().map(|row| (row.id(), row.first_of(&rows)));
-    let waiting: Vec<_> = first.filter(|(_, first)| !first.is_empty()).collect();
-    assert_eq!(waiting, [("Runs", vec!["Mark"]), ("Bell", vec!["Mark", "Runs"])]);
+fn a_row_waits_for_what_its_after_cell_names_alone() {
+    let first = |column: &str, row: &str| {
+        let text = format!(
+            "| task | owner | {column} | after | state |\n|---|---|---|---|---|\n| Core | dev-1 | | | open |\n{row}\n"
+        );
+        let plan = Plan::from(text.as_str());
+        let rows = plan.rows();
+        let waits = rows[1].waits_for(&rows[0]);
+        let needed = rows[1].needed(&rows, |_| None, &Outside::default());
+        assert_eq!(needed.len(), usize::from(waits), "{row}");
+        waits
+    };
+    assert!(first("files", "| Api | dev-1 | a.rs | Core | open |"));
+    for column in ["runs in parallel with", "parallel with", "waits for", "starts after"] {
+        for cell in ["Core", "after Core", "waits on **Core**"] {
+            assert!(
+                !first(column, &format!("| Api | dev-1 | {cell} | any | open |")),
+                "{column}: {cell}"
+            );
+        }
+    }
+    for row in [
+        "| Api after Core | dev-1 | any | any | open |",
+        "| Api | dev-1, after Core merges | any | any | open |",
+        "| Api | dev-1 | any | any | open (waits on Core) |",
+    ] {
+        assert!(!first("runs in parallel with", row), "{row}");
+    }
 }
 
-/// Break: read a release's wait, a wait of the files cell or the name, a closed row's name, a row named as running
-/// beside, or a row the plan held open already; stop at a link or a note between two names; take a row for another of
+/// Break: read a release's wait, a closed row's name, or a row the plan held open already; or take a row for another of
 /// its id.
 #[test]
-fn a_new_or_reopened_row_waits_for_the_open_rows_it_says_it_comes_after() {
-    let header = "| task | owner | files it owns | runs in parallel with | state |\n|---|---|---|---|---|\n";
+fn a_new_or_reopened_row_waits_for_the_open_rows_its_after_cell_names() {
+    let header = "| task | owner | after | state |\n|---|---|---|---|\n";
     let plan = |rows: &[&str]| Plan::from((header.to_owned() + &rows.join("\n")).as_str());
     let before = plan(&[
-        "| Core: the types | dev-1 | a.rs | any | open |",
-        "| Held | dev-1 | b.rs | after Core | open |",
-        "| Again | dev-1 | c.rs | after Core | done |",
-        "| Gone | dev-1 | d.rs | any | done |",
-        "| Twin: the first | dev-1 | d.rs | any | open |",
+        "| Core: the types | dev-1 | any | open |",
+        "| Held | dev-1 | Core | open |",
+        "| Again | dev-1 | Core | done |",
+        "| Gone | dev-1 | any | done |",
+        "| Twin: the first | dev-1 | any | open |",
     ]);
     let after = plan(&[
-        "| Core: the types | dev-1 | a.rs | any | open |",
-        "| Held | dev-1 | b.rs | after Core, still | open |",
-        "| Again | dev-1 | c.rs | after Core | open |",
-        "| Gone | dev-1 | d.rs | any | done |",
-        "| Api | dev-1 | a.rs | after Core and Again; parallel with Held | open |",
-        "| State | dev-1 | e.rs | any | open (waits on **Core**) |",
-        "| Owner | dev-1, after Core merges | e.rs | any | open |",
-        "| Prose | dev-1 | e.rs | after a day, when Core is in use | open |",
-        "| Linked | dev-1 | e.rs | after Core [7](https://github.com/acme/app/pull/7) and Held | open |",
-        "| Noted | dev-1 | e.rs | after Core (merged) and Held | open |",
-        "| Twin: the first | dev-1 | d.rs | any | open |",
-        "| Twin: the second | dev-1 | d.rs | after Core | open |",
-        "| Closed | dev-1 | e.rs | after Gone | open |",
-        "| Beside | dev-1 | e.rs | parallel with Core | open |",
-        "| Bare | dev-1 | e.rs | Core | open |",
-        "| Turned | dev-1 | e.rs | after Gone, not Core | open |",
-        "| Files | dev-1 | e.rs, after Core | any | open |",
-        "| Named after Core | dev-1 | e.rs | any | open |",
-        "| **R. Release 1.2** | dev-1 | e.rs | after Core | open |",
-        "| Report: the numbers | dev-1 | e.rs | after Core | open |",
-        "| Reporter | dev-1 | e.rs | after Core | open |",
+        "| Core: the types | dev-1 | any | open |",
+        "| Held | dev-1 | `Core` | open |",
+        "| Again | dev-1 | Core | open |",
+        "| Gone | dev-1 | any | done |",
+        "| Api | dev-1 | Core, Again | open |",
+        "| Twin: the first | dev-1 | any | open |",
+        "| Twin: the second | dev-1 | Core | open |",
+        "| Closed | dev-1 | Gone | open |",
+        "| Theirs | dev-1 | T-0002 Core | open |",
+        "| **R. Release 1.2** | dev-1 | Core | open |",
+        "| Report: the numbers | dev-1 | Core | open |",
+        "| Reporter | dev-1 | Core | open |",
     ]);
     let waiting = after.waiting_since(&before);
     let waiting: Vec<_> = waiting
@@ -215,10 +247,6 @@ fn a_new_or_reopened_row_waits_for_the_open_rows_it_says_it_comes_after() {
         [
             ("Again", "Core"),
             ("Api", "Again Core"),
-            ("State", "Core"),
-            ("Owner", "Core"),
-            ("Linked", "Core Held"),
-            ("Noted", "Core Held"),
             ("Twin", "Core"),
             ("Reporter", "Core")
         ]
@@ -227,24 +255,15 @@ fn a_new_or_reopened_row_waits_for_the_open_rows_it_says_it_comes_after() {
     assert!(after.waiting_since(&after).is_empty());
 }
 
-/// Break: read one name of the column alone, or a cell under `waits for` without the word.
+/// Break: name a closed row, or one whose table has the column.
 #[test]
-fn the_rows_that_come_first_stand_under_any_name_of_their_column() {
-    let first = |column: &str, cell: &str| {
-        let text = format!(
-            "| task | owner | {column} | state |\n|---|---|---|---|\n| Core | dev-1 | | open |\n| Api | dev-1 | {cell} | \
-             open |\n"
-        );
-        let waiting = Plan::from(text.as_str()).waiting_since(&Plan::from(""));
-        waiting.into_iter().flat_map(|(_, first)| first).collect::<Vec<_>>()
-    };
-    for column in ["waits for", "after", "starts after"] {
-        assert_eq!(first(column, "Core"), ["Core"], "{column}");
-    }
-    for column in ["runs in parallel with", "parallel with"] {
-        assert_eq!(first(column, "after Core"), ["Core"], "{column}");
-        assert!(first(column, "Core").is_empty(), "{column}");
-    }
+fn the_open_rows_of_a_table_without_after_are_named() {
+    let plan = Plan::from(
+        "| task | owner | state |\n|---|---|---|\n| Core | dev-1 | open |\n| Mark | dev-1 | done |\n\n\
+         | task | owner | after | state |\n|---|---|---|---|\n| Api | dev-1 | any | open |\n",
+    );
+    let rows = plan.unordered();
+    assert_eq!(rows.iter().map(Row::id).collect::<Vec<_>>(), ["Core"]);
 }
 
 /// Break: end the name inside its bold words, keep the id before a stop or before bold words, or show a part of a long
@@ -339,4 +358,408 @@ fn an_owner_cell_says_whose_the_row_is() {
         (taken.taker(), taken.took("dev-1")),
         (Some("dev-1"), Some("dev-1; dev-2 the test"))
     );
+}
+
+/// A plan of the rows `rows`, each `label | owner | after | state`.
+fn planned(rows: &[&str]) -> Plan {
+    let rows: String = rows.iter().map(|row| format!("| {row} | 3 |\n")).collect();
+    Plan::from(format!("| task | owner | after | state | points |\n|---|---|---|---|---|\n{rows}").as_str())
+}
+
+/// What `after`, written over `before` as the plan of T-0001, says that only `co` may, by row id, with the line as it
+/// should read; `T-0002` has the rows `others`.
+fn typed(before: &[&str], after: &[&str], others: &[&str]) -> Vec<(String, Vec<Untyped>, Option<String>)> {
+    let other = planned(others);
+    let plans = |task: &str| {
+        Ok::<_, Infallible>(if task == "T-0002" {
+            other.clone()
+        } else {
+            Plan::from("")
+        })
+    };
+    let Ok(typed) = planned(after).typed(&planned(before), "T-0001", plans);
+    typed.into_iter().map(|one| (one.id, one.why, one.line)).collect()
+}
+
+/// Breaks: let a hand write end a row, or take a finished row that moves or gains a note for one that ends now.
+#[test]
+fn a_hand_write_ends_no_row_as_done() {
+    let before = [
+        "Cart | dev-1 | any | open",
+        "Till | dev-1 | any | held (the paint dries)",
+        "Sign | dev-1 | any | dropped",
+        "Lamp | dev-1 | any | done",
+        "Gate | dev-1 | any | done",
+        "Gate anew | dev-1 | any | open",
+    ];
+    let after = [
+        "Cart | dev-1 | any | done",
+        "Till | dev-1 | any | done, but for the lid",
+        "Sign | dev-1 | any | done",
+        "Shelf | dev-1 | any | done",
+        "Lamp of brass | dev-1 | any | done (it shines)",
+        "Gate | dev-1 | any | done",
+        "Gate anew | dev-1 | any | done",
+    ];
+    let done = |row: &str, line: &str| {
+        let why = Untyped::Done {
+            task: "T-0001".to_owned(),
+            row: row.to_owned(),
+        };
+        (row.to_owned(), vec![why], Some(format!("| {line} | 3 |")))
+    };
+    assert_eq!(
+        typed(&before, &after, &[]),
+        [
+            done("Cart", "Cart | dev-1 | any | open"),
+            done("Till", "Till | dev-1 | any | held (the paint dries)"),
+            done("Sign", "Sign | dev-1 | any | open"),
+            done("Shelf", "Shelf | dev-1 | any | open"),
+            done("Gate", "Gate anew | dev-1 | any | open"),
+        ]
+    );
+}
+
+/// Breaks: let a row of a new state through, or refuse `held (<why>)`, a closed row or a state as it stood; let a take
+/// be written, changed or taken away by hand, or a taken row be left out; let an owner cell no offer reaches through;
+/// hold a finished row's take against a new row of its word, or against its leaving; let a new row copy a finished
+/// one's take, or give its word to another member by hand; compare a row with the other of its pair.
+#[test]
+fn a_hand_write_types_no_state_and_no_take_of_co_s() {
+    let took = "dev-1 (took; was free (developer))";
+    let before = [
+        "Cart | dev-1 | any | open".to_owned(),
+        "Till | dev-1 | any | open".to_owned(),
+        "Sign | dev-1 | any | open".to_owned(),
+        "Lamp | dev-1 | any | open".to_owned(),
+        "Door the old | dev-1 | any | in progress".to_owned(),
+        "Gate | free (developer) | any | open".to_owned(),
+        format!("Shelf | {took} | any | open"),
+        "Porch | dev-1 | any | open".to_owned(),
+        "Roof | dev-1 | any | open".to_owned(),
+        format!("Bench | {took} | any | open"),
+        "Stair | dev-1 | any | open".to_owned(),
+        format!("Kiln | {took} | any | done"),
+        format!("Vise | {took} | any | done"),
+        format!("Oven | {took} | any | done"),
+        format!("Mill | {took} | any | done"),
+        format!("Rail | {took} | any | open"),
+        "Rail | dev-2 | any | open".to_owned(),
+    ];
+    let after = [
+        "Cart | dev-1 | any | waiting".to_owned(),
+        "Till | dev-1 | any | in review".to_owned(),
+        "Sign | dev-1 | any | parked till Monday".to_owned(),
+        "Lamp | dev-1 | any | held (the owner thinks it over)".to_owned(),
+        "Door the new | dev-1 | any | in progress".to_owned(),
+        format!("Gate | {took} | any | open"),
+        "Shelf | dev-1 | any | open".to_owned(),
+        "Porch | whoever comes first | any | open".to_owned(),
+        "Roof | dev-1 | any | dropped".to_owned(),
+        "Kiln again | free (developer) | any | open".to_owned(),
+        format!("Rail | {took} | any | open"),
+        "Rail | dev-2 | any | held (the paint dries)".to_owned(),
+        format!("Oven | {took} | any | done"),
+        format!("Oven anew | {took} | any | open"),
+        "Mill anew | dev-2 (took; was free (developer)) | any | open".to_owned(),
+    ];
+    let [before, after] = [&before[..], &after[..]].map(|rows| rows.iter().map(String::as_str).collect::<Vec<_>>());
+    let line = |text: &str| Some(format!("| {text} | 3 |"));
+
+    assert_eq!(
+        typed(&before, &after, &[]),
+        [
+            (
+                "Cart".to_owned(),
+                vec![Untyped::State("waiting".to_owned())],
+                line("Cart | dev-1 | any | open")
+            ),
+            (
+                "Till".to_owned(),
+                vec![Untyped::State("in review".to_owned())],
+                line("Till | dev-1 | any | open")
+            ),
+            (
+                "Sign".to_owned(),
+                vec![Untyped::State("parked till Monday".to_owned())],
+                line("Sign | dev-1 | any | held (parked till Monday)")
+            ),
+            (
+                "Gate".to_owned(),
+                vec![Untyped::Took],
+                line("Gate | free (developer) | any | open")
+            ),
+            (
+                "Shelf".to_owned(),
+                vec![Untyped::Took],
+                line(&format!("Shelf | {took} | any | open"))
+            ),
+            ("Porch".to_owned(), vec![Untyped::Owner], None),
+            (
+                "Oven".to_owned(),
+                vec![Untyped::Took],
+                line("Oven anew | free (developer) | any | open")
+            ),
+            (
+                "Mill".to_owned(),
+                vec![Untyped::Took],
+                line("Mill anew | free (developer) | any | open")
+            ),
+            (
+                "Bench".to_owned(),
+                vec![Untyped::Left],
+                line(&format!("Bench | {took} | any | dropped"))
+            ),
+        ]
+    );
+    assert_eq!(typed(&after, &after, &[]), []);
+}
+
+/// Breaks: let a name no plan has through, or the owner with no question; refuse a row of another plan, a question, a
+/// request or a day; mend one fault of a row alone.
+#[test]
+fn an_after_cell_names_only_what_co_can_watch() {
+    let before = ["Core | dev-1 | any | open"];
+    let after = [
+        "Core | dev-1 | any | open",
+        "Cart | dev-1 | Core, T-0002 Ink, Q-0012, 2026-12-31, https://github.com/acme/shop/pull/7 | open",
+        "Till | dev-1 | Core, the paint dries | open",
+        "Sign | dev-1 | owner | open",
+        "Lamp | dev-1 | T-0002 Quill | open",
+        "Rack | dev-1 | Core, the rain stops | waiting",
+    ];
+    let cell = |text: &str| Some(format!("| {text} | 3 |"));
+
+    assert_eq!(
+        typed(&before, &after, &["Ink | dev-1 | any | open"]),
+        [
+            (
+                "Till".to_owned(),
+                vec![Untyped::Unnamed("the paint dries".to_owned())],
+                cell("Till | dev-1 | Core | open")
+            ),
+            (
+                "Sign".to_owned(),
+                vec![Untyped::Unasked],
+                cell("Sign | dev-1 | any | open")
+            ),
+            (
+                "Lamp".to_owned(),
+                vec![Untyped::Unnamed("T-0002 Quill".to_owned())],
+                cell("Lamp | dev-1 | any | open")
+            ),
+            (
+                "Rack".to_owned(),
+                vec![
+                    Untyped::State("waiting".to_owned()),
+                    Untyped::Unnamed("the rain stops".to_owned())
+                ],
+                cell("Rack | dev-1 | Core | open")
+            ),
+        ]
+    );
+}
+
+/// Breaks: look for a circle in the row's own plan alone, or follow a done row's waits; refuse a second open row of one
+/// word that the write did not touch, or one of a pair that stood before.
+#[test]
+fn a_circle_of_waits_and_a_second_row_of_one_word_are_refused() {
+    let before = [
+        "Cart | dev-1 | any | open",
+        "Till | dev-1 | any | open",
+        "Till | dev-2 | any | open",
+        "Roof | dev-1 | Sign | done",
+    ];
+    let after = [
+        "Cart | dev-1 | T-0002 Ink | open",
+        "Till | dev-1 | any | open",
+        "Till | dev-2 | any | held (the paint dries)",
+        "Sign | dev-1 | Till, Roof | open",
+        "Roof | dev-1 | Sign | done",
+        "Lamp | dev-1 | any | open",
+        "Lamp | dev-2 | any | open",
+    ];
+    let others = ["Ink | dev-1 | T-0001 Cart | open"];
+
+    assert_eq!(
+        typed(&before, &after, &others),
+        [
+            (
+                "Cart".to_owned(),
+                vec![Untyped::Circle(vec![
+                    "Cart".to_owned(),
+                    "T-0002 Ink".to_owned(),
+                    "Cart".to_owned()
+                ])],
+                None
+            ),
+            ("Lamp".to_owned(), vec![Untyped::Twice("Lamp".to_owned())], None),
+            ("Lamp".to_owned(), vec![Untyped::Twice("Lamp".to_owned())], None),
+        ]
+    );
+}
+
+/// Breaks: refuse a typed state in a table without `after`, or let a write take `after` out of a table; set a row's
+/// table beside the first table under its heading; refuse a finished row moved to a table without `after`.
+#[test]
+fn a_table_without_after_keeps_its_states_and_keeps_after_once_it_has_it() {
+    let old = Plan::from("## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | open |\n");
+    let waits =
+        Plan::from("## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | waiting on the paint |\n");
+    let none = |_: &str| Ok::<_, Infallible>(Plan::from(""));
+    let Ok(typed) = waits.typed(&old, "T-0001", none);
+    assert_eq!(typed, []);
+
+    let with =
+        Plan::from("## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Cart | dev-1 | any | open |\n");
+    let Ok(typed) = old.typed(&with, "T-0001", none);
+    let told: Vec<(String, Vec<Untyped>)> = typed.into_iter().map(|one| (one.id, one.why)).collect();
+    assert_eq!(told, [("Rows".to_owned(), vec![Untyped::Lost("after")])]);
+
+    let two = |state: &str| {
+        Plan::from(
+            format!(
+                "## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | open |\n\n\
+                 | task | owner | after | points | state |\n|---|---|---|---|---|\n| Bolt | dev-1 | any | 3 | {state} |\n"
+            )
+            .as_str(),
+        )
+    };
+    let Ok(typed) = two("held (the rain)").typed(&two("open"), "T-0001", none);
+    assert_eq!(typed, []);
+
+    let was = Plan::from(
+        "## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Bolt | dev-1 | any | open |\n\
+         | Cart | dev-1 | any | done |\n",
+    );
+    let moved = Plan::from(
+        "## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Bolt | dev-1 | any | open |\n\n\
+         ## Done\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | done |\n",
+    );
+    let Ok(typed) = moved.typed(&was, "T-0001", none);
+    assert_eq!(typed, []);
+}
+
+/// Breaks: compare a row with the first of its word; let a taken row leave while another of its word stays.
+#[test]
+fn taken_rows_of_one_word_are_compared_by_their_whole_first_cell() {
+    let table = |header: &str, rows: &[&str]| {
+        let rule = "---|".repeat(header.split('|').count());
+        Plan::from(format!("| {header} |\n|{rule}\n{}", rows.join("\n")).as_str())
+    };
+    let was = table(
+        "task | owner | after | points",
+        &[
+            "| Done on Monday: the shelf | dev-1 (took; was free (developer)) | any | 3 |",
+            "| Done on Friday: the lamp | dev-2 (took; was free (developer)) | any | 3 |",
+        ],
+    );
+    let with_state = |rows: &[&str]| table("task | owner | after | points | state", rows);
+    let shelf = "| Done on Monday: the shelf | dev-1 (took; was free (developer)) | any | 3 | open |";
+    let lamp = "| Done on Friday: the lamp | dev-2 (took; was free (developer)) | any | 3 | open |";
+    let none = |_: &str| Ok::<_, Infallible>(Plan::from(""));
+
+    let Ok(typed) = with_state(&[shelf, lamp]).typed(&was, "T-0001", none);
+    assert_eq!(typed, []);
+
+    let Ok(typed) = with_state(&[shelf]).typed(&was, "T-0001", none);
+    let told: Vec<(String, Vec<Untyped>)> = typed.into_iter().map(|one| (one.id, one.why)).collect();
+    assert_eq!(told, [("Done".to_owned(), vec![Untyped::Left])]);
+}
+
+/// Breaks: let a new or a changed open row stand in a table without `state`; refuse a write that touches no row of one.
+#[test]
+fn a_table_of_open_rows_has_a_column_for_their_state() {
+    let plan = |shelf: &str, more: &str| {
+        Plan::from(
+            format!("## Rows\n\n| task | owner |\n|---|---|\n| Shelf {shelf} | dev-1 |\n{more}\n\n## Notes\n\nNone.\n")
+                .as_str(),
+        )
+    };
+    let none = |_: &str| Ok::<_, Infallible>(Plan::from(""));
+    let told = |after: Plan, before: &Plan| {
+        let Ok(typed) = after.typed(before, "T-0001", none);
+        typed.into_iter().map(|one| (one.id, one.why)).collect::<Vec<_>>()
+    };
+    let before = plan("of oak", "");
+    let stateless = [("Rows".to_owned(), vec![Untyped::Stateless])];
+
+    assert_eq!(
+        told(plan("of oak", "| Lamp | dev-1 |\n| Vase | dev-1 |"), &before),
+        stateless
+    );
+    assert_eq!(told(plan("of pine", ""), &before), stateless);
+    let noted = Plan::from("## Rows\n\n| task | owner |\n|---|---|\n| Shelf of oak | dev-1 |\n\n## Notes\n\nOne.\n");
+    assert_eq!(told(noted, &before), []);
+
+    let bare = Plan::from("| Task | Owner |\n|---|---|\n| Shelf | dev-1 |\n");
+    let unheaded = [("`| task | owner |`".to_owned(), vec![Untyped::Stateless])];
+    assert_eq!(told(bare, &Plan::from("")), unheaded);
+}
+
+/// Break: read a plan that does not read as one with no rows.
+#[test]
+fn a_plan_that_does_not_read_ends_the_check_with_its_fault() {
+    let after = planned(&["Cart | dev-1 | T-0002 Ink | open"]);
+    let fault = "the plan of T-0002 does not read";
+    assert_eq!(after.typed(&planned(&[]), "T-0001", |_| Err(fault)), Err(fault));
+}
+/// A row a hand write adds or changes says how much work it is, in a number of the scale; one from before the column was
+/// there stays without it until it changes, and none gives its number up, nor a table its column. Breaks: ask an
+/// untouched row for its points, or let a new or a changed one go without; take a number off the scale; let a table lose
+/// `points`; read a finished row's points for those of a new row of its word.
+#[test]
+fn a_new_row_says_how_much_work_it_is() {
+    let table = |rows: &[&str]| {
+        let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
+        Plan::from(
+            format!("## Rows\n\n| task | owner | after | points | state |\n|---|---|---|---|---|\n{rows}").as_str(),
+        )
+    };
+    let told = |after: &Plan, before: &Plan| -> Vec<(String, Vec<String>)> {
+        let Ok(typed) = after.typed(before, "T-0001", |_| Ok::<_, Infallible>(Plan::from("")));
+        let texts = |why: Vec<Untyped>| why.iter().map(ToString::to_string).collect();
+        typed.into_iter().map(|one| (one.id, texts(one.why))).collect()
+    };
+    let before = table(&[
+        "Core | dev-1 | any |  | open",
+        "Dome | dev-1 | any |  | open",
+        "Mark | dev-1 | any | 3 | open",
+        "Lamp | dev-1 | any | 3 | open",
+        "Kiln | dev-1 | any |  | done",
+    ]);
+    let after = table(&[
+        "Core | dev-1 | Mark |  | open",
+        "Dome | dev-1 | any |  | open",
+        "Mark | dev-1 | any |  | open",
+        "Lamp | dev-1 | any | 34 | open",
+        "Kiln | dev-1 | any |  | open",
+        "Sign | dev-1 | any |  | open",
+        "Roof | dev-1 | any | 4 | open",
+        "Gate | dev-1 | any | 0 | open",
+        "Vane | dev-1 | any |  | dropped",
+    ]);
+    let scale = "0, 1, 2, 3, 5, 8, 13, 21, 34";
+    let missing = || vec![format!("its cell `points` says not how much work it is: {scale}.")];
+    assert_eq!(
+        told(&after, &before),
+        [
+            ("Core".to_owned(), missing()),
+            ("Mark".to_owned(), missing()),
+            ("Kiln".to_owned(), missing()),
+            ("Sign".to_owned(), missing()),
+            (
+                "Roof".to_owned(),
+                vec![format!("its cell `points`: `4` is none of {scale}.")]
+            ),
+        ]
+    );
+    let points: Vec<Option<u8>> = after.rows().iter().map(|row| row.points.map(u8::from)).collect();
+    assert_eq!(points, [None, None, None, Some(34), None, None, None, Some(0), None]);
+
+    let without =
+        Plan::from("## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Core | dev-1 | any | open |\n");
+    let lost = "the table loses its column `points`.".to_owned();
+    assert_eq!(told(&without, &before), [("Rows".to_owned(), vec![lost])]);
+    assert_eq!(told(&without, &Plan::from("")), [("Core".to_owned(), missing())]);
 }

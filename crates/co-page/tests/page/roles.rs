@@ -8,7 +8,7 @@ use co_core::{Build, Config, Effort, MemberName};
 use co_fixtures::github::Repo as _;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES};
 use co_page::link::PrLink;
-use co_page::roles::{ALWAYS, PromptPart, RoleSetup, RoleSetups, Setups};
+use co_page::roles::{ALWAYS, Commits, PromptPart, RoleSetup, RoleSetups, Setups};
 use co_shown::{Line, Passage};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER as STAFF};
@@ -86,19 +86,23 @@ impl Company {
     }
 
     fn setups(&self) -> Setups {
+        self.route().serve(()).expect("an answer")
+    }
+
+    fn route(&self) -> RoleSetups {
         let home = self.0.home.path();
         let mut routing = Config::load(&Build::compiled()).expect("the settings").routing;
         let either = vec!["developer".to_owned(), "reviewer-b".to_owned()];
         routing.importance["security"].push(either);
-        let route = RoleSetups {
+        RoleSetups {
             main: home.to_owned(),
             routing,
             build: Build::at(home.join("build")),
             skills: home.join("skills"),
             staff: Arc::clone(&self.0.days.staff),
             screens: Arc::clone(&self.0.days.screens),
-        };
-        route.serve(()).expect("an answer")
+            commits: Commits::default(),
+        }
     }
 
     /// The developer's setup.
@@ -236,6 +240,38 @@ fn a_member_that_read_another_prompt_says_so() {
         ("dev-4", None),
     ];
     assert_eq!(read, told);
+}
+
+/// Break: ask git at each answer, or keep the roles of the commit `main` left.
+#[test]
+fn a_commit_is_read_once_and_the_next_one_shows() {
+    let company = Company::open();
+    company.hire(&["dev-1", "dev-2"]);
+    let old = company.prompt("# Old\n", "Old");
+    let new = company.prompt(PROMPT, "New");
+    company.write("personality/.keep", &format!("{old} dev-1\n{new} dev-2\n"));
+    let route = company.route();
+    let first = route.serve(()).expect("an answer");
+    let git = company.0.home.path().join(".git");
+    fs::rename(git.join("objects"), git.join("aside")).expect("a move");
+    assert_eq!(route.serve(()).expect("an answer without git"), first);
+    fs::rename(git.join("aside"), git.join("objects")).expect("a move back");
+    company.prompt("# Newest\n", "Newest");
+    let next = route.serve(()).expect("an answer");
+    let developer = next
+        .roles
+        .iter()
+        .find(|role| role.id.as_str() == "developer")
+        .expect("the role");
+    assert_eq!(
+        texts(&[developer
+            .changed
+            .as_ref()
+            .and_then(|c| c.subject.clone())
+            .expect("a subject")]),
+        ["Newest"]
+    );
+    assert!(developer.members.iter().all(|member| member.current == Some(false)));
 }
 
 /// Break: take a merge's own subject for the change's, or show the number of a listed pull request.

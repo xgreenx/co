@@ -12,7 +12,7 @@ use std::slice;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{Decision, MANAGER, PrState, PullRequestRef, Refusal, Sha, ShortSha as _};
+use co_core::{Decision, MANAGER, PrState, PullRequestRef, Refusal, Routing, Sha, ShortSha as _};
 use co_github::github::{ByPr, GitHub};
 use co_github::{Carry, CarryError, GitHubError, Known};
 use co_messages::members::{KeptStaff, Staff as _};
@@ -49,6 +49,8 @@ pub struct LeadLast<G> {
     pub github: Arc<G>,
     /// The commits' parents, by which a merge of the base carries a verdict.
     pub known: Known,
+    /// Whose lead's verdict the reviewers' calls ask for: this duty asks of those only the changes to decide.
+    pub routing: Routing,
     /// What the passes before found.
     pub looked: Looked,
 }
@@ -227,13 +229,20 @@ struct Open {
     lead: String,
     /// How many events its task has.
     events: usize,
+    /// Whether its reviewers are called, its lead among them.
+    called: bool,
     /// Its task, where that changed since the last look.
     task: Option<Task>,
 }
 
 impl Open {
     /// The open requests of `index`, each once, by the task it belongs to.
-    fn all(index: &Index, roster: &Roster, questions: &TaskQuestions, looked: &Looked) -> Vec<Open> {
+    fn all(
+        (index, roster): (&Index, &Roster),
+        questions: &TaskQuestions,
+        routing: &Routing,
+        looked: &Looked,
+    ) -> Vec<Open> {
         let mut open = Vec::new();
         for task in index.tasks() {
             let events = task.events.len();
@@ -252,6 +261,7 @@ impl Open {
                         .unwrap_or(MANAGER)
                         .to_owned(),
                     events,
+                    called: task.linked_at(pr).is_some_and(|at| routing.calls_reviewers(at)),
                     task: (!same).then(|| task.clone()),
                 });
             }
@@ -266,7 +276,14 @@ impl<G: GitHub + Send + Sync + 'static> LeadLast<G> {
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         let mut waits = HashMap::new();
         let (mut wanted, mut unknown) = (BTreeMap::new(), HashSet::new());
-        for Open { pr, lead, events, task } in open {
+        for Open {
+            pr,
+            lead,
+            events,
+            called,
+            task,
+        } in open
+        {
             let wait = match task.map(|task| Wait::of(&task, &pr, &mut carry)) {
                 None => self.looked.waits.remove(&pr).and_then(|(_, wait)| wait),
                 Some(Ok(wait)) => wait,
@@ -276,6 +293,7 @@ impl<G: GitHub + Send + Sync + 'static> LeadLast<G> {
                     continue;
                 }
             };
+            let wait = wait.filter(|wait| !called || !wait.decide.is_empty());
             if let Some(wait) = &wait {
                 wanted.insert(pr.to_string(), (pr.clone(), wait.rung(&pr, &lead)));
             }
@@ -298,10 +316,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(TaskNews {
-            room: Arc::clone(&self.sends.room),
-            seen: None,
-        })))
+        Ok(Some(Box::new(TaskNews::of(&self.sends.room))))
     }
 
     fn pass(&mut self, told: &mut LeadLastTold, now: Timestamp) -> Result<Vec<Tell>, LeadLastError> {
@@ -310,7 +325,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
         let questions = self.sends.room.read(|mailroom| mailroom.questions().of(&ids));
         let open = self
             .staff
-            .read(|index, roster| Open::all(index, roster, &questions, &self.looked))?;
+            .read(|index, roster| Open::all((index, roster), &questions, &self.routing, &self.looked))?;
         let (mut wanted, unknown) = self.wanted(open);
         let waits = self.looked.waits.values().filter_map(|(_, wait)| wait.as_ref());
         self.looked.next = waits.map(|wait| wait.due).filter(|due| *due > now).min();
@@ -368,10 +383,20 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
 }
 
 /// What wakes the duty: a change of the tasks or the staff's folder.
-struct TaskNews {
+pub(crate) struct TaskNews {
     room: Arc<Room>,
     /// How many changes the last look followed.
     seen: Option<u64>,
+}
+
+impl TaskNews {
+    /// The changes `room` counts, from the first look on.
+    pub(crate) fn of(room: &Arc<Room>) -> TaskNews {
+        TaskNews {
+            room: Arc::clone(room),
+            seen: None,
+        }
+    }
 }
 
 impl News for TaskNews {

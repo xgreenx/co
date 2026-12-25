@@ -25,6 +25,7 @@ mod event;
 mod file_stamp;
 mod git_dir;
 mod globs;
+mod heard;
 mod home;
 mod hook_room;
 mod ids;
@@ -62,15 +63,16 @@ pub use config::*;
 pub use deadline::Deadline;
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Chatted, Created, Decision, Deployed, DispatchStarted, Dispatched, Event,
-    EventError, Finished, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed, Left, Merged,
-    MergesWithoutOwner, Message, Moved, Paused, PieceNamed, Pinned, PrHeld, PrLinked, PrOutside, PrRow, PrSettled,
-    PrTagged, PrUntagged, Published, Ran, Released, ReposAdded, ReposRemoved, Resolved, Resumed, RouteName, Routed,
-    RunGranted, Scope, Standing, StepTaken, Tags, Taken, Told, Trigger, Unassigned, Unplaced, Verdict, WindowGranted,
-    json_lines,
+    EventError, FeatureSaid, Finished, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed,
+    Left, Merged, MergesWithoutOwner, Message, Moved, NewsNamed, Paused, PieceNamed, Pinned, PrHeld, PrLinked,
+    PrOutside, PrRow, PrRowLeft, PrSettled, PrTagged, PrUntagged, Published, Ran, Released, ReposAdded, ReposRemoved,
+    Resolved, Resumed, RouteName, Routed, RowMoved, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Told, Trigger,
+    Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
 };
 pub use file_stamp::{FileStamp, LastChange};
 pub use git_dir::GitDir;
 pub use globs::Globs;
+pub use heard::{Seen, listen};
 pub use home::Home;
 pub use hook_room::HookRoom;
 pub use ids::{AccountNumber, CompanySession, IdError, MemberName, ProviderId, TaskId};
@@ -81,9 +83,9 @@ pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
-    Attendance, Callers, CliTokens, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
-    LauncherRecord, LauncherRoots, LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart, RunError,
-    SessionRecord, SessionRecords, Sessions, SessionsError, System, Wakes,
+    Attendance, CLAUDE_CHILD, Callers, CliTokens, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION,
+    HoldError, LauncherRecord, LauncherRoots, LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart,
+    RunError, SessionRecord, SessionRecords, Sessions, SessionsError, System, Wakes,
 };
 pub use realpath::Realpath;
 pub use refusal::{Refusal, Refuses};

@@ -74,6 +74,36 @@ pub struct Judge<'a, G: ?Sized> {
     pub github: &'a G,
 }
 
+/// What the company's reviews say of a merged pull request.
+pub trait Approvals {
+    /// Whether `pr` had at `head` the approvals of every seat it needed; the error says why they were not read.
+    fn approved(&self, pr: &PullRequestRef, head: &Sha) -> Result<bool, String>;
+}
+
+/// Approvals not read: where the store's reviews are not at hand, no pinned line moves on its own reviews.
+#[derive(Clone, Copy, Debug)]
+pub struct NoReviews;
+
+impl Approvals for NoReviews {
+    fn approved(&self, _: &PullRequestRef, _: &Sha) -> Result<bool, String> {
+        Err("the company's reviews are not read here".to_owned())
+    }
+}
+
+/// Approvals taken as given, for telling of a merge already made: whose merge it was by the four facts GitHub proves.
+/// Never for a merge to come.
+#[derive(Clone, Copy, Debug)]
+pub struct MergedAlready;
+
+impl Approvals for MergedAlready {
+    fn approved(&self, _: &PullRequestRef, _: &Sha) -> Result<bool, String> {
+        Ok(true)
+    }
+}
+
+/// The most commits [`GitHub::merged`] lists: a longer way from the old commit to the new one is not read to its end.
+const MERGED_MOST: usize = 100;
+
 impl<G: ?Sized> fmt::Debug for Judge<'_, G> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Judge")
@@ -85,13 +115,31 @@ impl<G: ?Sized> fmt::Debug for Judge<'_, G> {
 impl<G: GitHub + ?Sized> Judge<'_, G> {
     /// Whose merge `pr` is, when `said` holds the checks that count at its head. A list of files GitHub may have cut
     /// short leaves it to the owner.
-    pub fn ruling(&self, pr: &PullRequestRef, said: &Said) -> Result<Ruling, GitHubError> {
-        self.over(pr, said, self.github.whole_files(pr)?.as_deref())
+    pub fn ruling(&self, pr: &PullRequestRef, said: &Said, approvals: &dyn Approvals) -> Result<Ruling, GitHubError> {
+        self.over(pr, said, self.github.whole_files(pr)?.as_deref(), approvals)
     }
 
     /// Whose merge a change of `files` is, when `said` holds the checks that count; the owner's where the list may be cut
-    /// short. A pinned line that moves to a proven commit waits for no check of a reviewer.
-    pub fn over(&self, pr: &PullRequestRef, said: &Said, files: Option<&[FileDiff]>) -> Result<Ruling, GitHubError> {
+    /// short. A pinned line whose five facts hold, as `approvals` tells the fifth, waits for no check of a reviewer.
+    pub fn over(
+        &self,
+        pr: &PullRequestRef,
+        said: &Said,
+        files: Option<&[FileDiff]>,
+        approvals: &dyn Approvals,
+    ) -> Result<Ruling, GitHubError> {
+        self.ruled(pr, said, files, |files| self.pin(&pr.repo, files, approvals))
+    }
+
+    /// Whose merge a change of `files` is, as [`Judge::over`] has it, with the facts of a pinned line's move from `pin`,
+    /// asked only where the table leaves the merge to the owner.
+    pub fn ruled(
+        &self,
+        pr: &PullRequestRef,
+        said: &Said,
+        files: Option<&[FileDiff]>,
+        pin: impl FnOnce(&[FileDiff]) -> Result<Pin, GitHubError>,
+    ) -> Result<Ruling, GitHubError> {
         let Some(files) = files else {
             return Ok(Ruling::Owner(Critical::Unlisted));
         };
@@ -108,36 +156,161 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         );
         Ok(match ruling {
             Ruling::Company => said.company(),
-            _ if asked && self.pinned(&pr.repo, files)?.is_some() => said.company(),
+            _ if asked && pin(files)?.groups().is_some() => said.company(),
             ruling => ruling,
         })
     }
 
-    /// The review groups that a change of `files` in `repo` needs in place of all others, where it moves one pinned
-    /// line alone, to a later commit that GitHub proves. None for any other change.
-    pub fn pinned(&self, repo: &Repo, files: &[FileDiff]) -> Result<Option<Vec<Group>>, GitHubError> {
-        let [file] = files else {
-            return Ok(None);
+    /// The five facts on which a change of `files` in `repo` moves a pinned line on that line's reviews alone: the four
+    /// GitHub proves of the move and its new commit, and that each merge between its two commits had its reviews, as
+    /// `approvals` says.
+    pub fn pin(&self, repo: &Repo, files: &[FileDiff], approvals: &dyn Approvals) -> Result<Pin, GitHubError> {
+        let proven = match self.moved(repo, files)? {
+            Pin::Proven(proven) => proven,
+            other => return Ok(other),
         };
-        let Some(PinMove { line, from, to }) = PinMove::made(self.table, repo, file) else {
-            return Ok(None);
+        Ok(match self.unreviewed(&proven.commit, &proven.from, approvals)? {
+            Some(fact) => Pin::Unproven(fact),
+            None => Pin::Proven(proven),
+        })
+    }
+
+    /// The four facts GitHub proves of a pinned line's move: it changes that one line and nothing else, its new commit is
+    /// on main of the line's repository, only ahead of the one it named, and every check passed there.
+    fn moved(&self, repo: &Repo, files: &[FileDiff]) -> Result<Pin, GitHubError> {
+        let pinned = |file: &FileDiff| {
+            self.table
+                .pins
+                .iter()
+                .find(|pin| pin.repo == *repo && pin.path == file.filename)
+        };
+        let Some(line) = files.iter().find_map(pinned) else {
+            return Ok(Pin::Not);
+        };
+        let made = match files {
+            [file] => PinMove::made(self.table, repo, file),
+            _ => None,
+        };
+        let Some(PinMove { line, from, to }) = made else {
+            return Ok(Pin::Unproven(format!(
+                "it changes more than the `{}` line of {}",
+                line.key, line.path
+            )));
         };
         if !self.github.contains(&line.of, &from, to.as_str())? {
-            tracing::info!(of = %line.of, %from, %to, "the pinned commit does not follow");
-            return Ok(None);
+            return Ok(Pin::Unproven(format!("{}@{to} is not only ahead of {from}", line.of)));
         }
         let commit = Commit {
             repo: line.of.clone(),
             rev: to,
         };
         match commit.prove(self.github) {
-            Ok(_) => Ok(Some(vec![line.requires.clone()])),
-            Err(CommitError::Unread { error, .. }) => Err(*error),
-            Err(why) => {
-                tracing::info!(%why, "the pinned commit is not proven");
-                Ok(None)
+            Ok(_) => {}
+            Err(CommitError::Unread { error, .. }) => return Err(*error),
+            Err(why) => return Ok(Pin::Unproven(why.to_string())),
+        }
+        Ok(Pin::Proven(Proven {
+            path: line.path.clone(),
+            key: line.key.clone(),
+            from,
+            commit,
+            // `requires = []` asks for no review: an empty group would wait for an approve nobody can give.
+            groups: Some(line.requires.clone())
+                .filter(|group| !group.is_empty())
+                .into_iter()
+                .collect(),
+        }))
+    }
+
+    /// The merge into `commit`'s main after `from` that lacked its reviews, in words; none where each had them. A commit
+    /// that came through no request counts as one without them.
+    fn unreviewed(
+        &self,
+        commit: &Commit,
+        from: &Sha,
+        approvals: &dyn Approvals,
+    ) -> Result<Option<String>, GitHubError> {
+        let landed = self.github.merged(&commit.repo, &commit.rev, Some(from))?;
+        if landed.len() >= MERGED_MOST {
+            return Ok(Some(format!(
+                "{} holds {MERGED_MOST} commits or more after {from}, too many to read their reviews",
+                commit.rev
+            )));
+        }
+        let mut prs = Vec::new();
+        for one in &landed {
+            match &one.pr {
+                Some(pr) if !prs.contains(pr) => prs.push(pr.clone()),
+                Some(_) => {}
+                None => return Ok(Some(format!("{} came to main through no pull request", one.commit))),
             }
         }
+        let settled = self.github.settlements(&prs)?;
+        for pr in &prs {
+            let Some(merge) = settled.get(pr) else {
+                return Ok(Some(format!("GitHub did not say how {pr} merged")));
+            };
+            match approvals.approved(pr, &merge.head) {
+                Ok(true) => {}
+                Ok(false) => return Ok(Some(format!("{pr} merged without the reviews it needed"))),
+                Err(why) => return Ok(Some(format!("the reviews of {pr} were not read: {why}"))),
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// What [`Judge::pin`] found of a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pin {
+    /// It changes no pinned line's file.
+    Not,
+    /// It changes one, and a fact fails: which.
+    Unproven(String),
+    /// All five facts hold.
+    Proven(Proven),
+}
+
+impl Pin {
+    /// The review groups the change needs in place of all others; none unless all five facts hold.
+    pub fn groups(self) -> Option<Vec<Group>> {
+        match self {
+            Pin::Proven(proven) => Some(proven.groups),
+            Pin::Not | Pin::Unproven(_) => None,
+        }
+    }
+}
+
+/// A pinned line's move whose five facts hold, in the words its thread keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proven {
+    /// The line's file.
+    pub path: String,
+    /// The line's key.
+    pub key: String,
+    /// The commit it named.
+    pub from: Sha,
+    /// The commit it names now.
+    pub commit: Commit,
+    /// The review groups the move needs in place of all others.
+    pub groups: Vec<Group>,
+}
+
+impl fmt::Display for Proven {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Proven {
+            path,
+            key,
+            from,
+            commit,
+            ..
+        } = self;
+        writeln!(f, "It moves the `{key}` line of {path} to {commit}, as GitHub says:")?;
+        writeln!(f, "- it changes that line and nothing else;")?;
+        writeln!(f, "- {} is on main of {};", commit.rev, commit.repo)?;
+        writeln!(f, "- it is only ahead of {from}, the commit the line named;")?;
+        writeln!(f, "- every check passed there;")?;
+        write!(f, "- each merge since {from} had its reviews.")
     }
 }
 
@@ -157,21 +330,22 @@ struct Listed {
 }
 
 impl KeptFiles {
-    /// What `judge` rules on `pr` at `head`, by the files read there within the hour before `now`, else read by it.
+    /// What `judge` rules on `pr` at `head` where `said` and `approvals` tell its reviews, by the files read there
+    /// within the hour before `now`, else read by it.
     pub fn ruling<G: GitHub + ?Sized>(
         &self,
         judge: &Judge<'_, G>,
         (pr, head): (&PullRequestRef, Option<&Sha>),
-        said: &Said,
+        (said, approvals): (&Said, &dyn Approvals),
         now: Timestamp,
     ) -> Result<Ruling, GitHubError> {
         let mut kept = self.0.lock().whole();
         kept.retain(|_, listed| now.duration_since(listed.at).unsigned_abs() < KEPT);
         if let Some(listed) = kept.get(pr).filter(|listed| listed.head.as_ref() == head) {
-            return judge.over(pr, said, listed.files.as_deref());
+            return judge.over(pr, said, listed.files.as_deref(), approvals);
         }
         let files = judge.github.whole_files(pr)?;
-        let ruling = judge.over(pr, said, files.as_deref())?;
+        let ruling = judge.over(pr, said, files.as_deref(), approvals)?;
         let head = head.cloned();
         kept.insert(pr.clone(), Listed { head, at: now, files });
         drop(kept);

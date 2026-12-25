@@ -16,6 +16,7 @@ pub mod board;
 pub mod called;
 pub mod index;
 pub mod log;
+pub mod order;
 pub mod origin;
 pub mod page;
 mod plan;
@@ -23,12 +24,13 @@ pub mod publish;
 pub mod queue;
 pub mod raised;
 pub mod roster;
+pub mod spec;
 pub mod store;
 pub mod task;
 mod template;
 
 pub use plan::{
-    Label, Need, Needed, NoOwner, Outside, OwnerCell, Plan, Row, RowState, Stands, TableLine, Wait, Waits, What,
-    unmarked,
+    Label, Need, Needed, NoOwner, OffScale, Outside, OwnerCell, Plan, Points, Row, RowState, Stands, TableLine, Typed,
+    Untyped, Wait, Waits, What, unmarked,
 };
 pub use template::{Template, TemplateError};

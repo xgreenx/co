@@ -1,18 +1,17 @@
 //! The free rows a member can take now, over every open task, as `co take` lists them and as a member whose last row
 //! ends hears them.
 
-use std::collections::BTreeSet;
 use std::fmt;
 
-use co_core::{DecisionId, StaffLimits};
+use co_core::StaffLimits;
 use co_store::roster::{Member, Roster, Session};
 use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks as _};
+use co_store::task::Task;
 use co_store::{Label, OwnerCell, Row};
 use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError};
-use crate::last_row::Board;
+use crate::last_row::{Board, Open};
 use crate::take::{Taker, Takes as _};
 
 /// A row of an open task that a member can start.
@@ -25,6 +24,11 @@ pub struct FreeRow {
 }
 
 impl FreeRow {
+    /// Its task and its id.
+    pub(crate) fn id(&self) -> (String, String) {
+        (self.task.clone(), self.row.id().to_owned())
+    }
+
     /// The member its owner cell names, where nobody has begun it.
     pub(crate) fn meant_for(&self) -> Option<&str> {
         match self.row.cell() {
@@ -102,20 +106,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         self.config.routing.frees_named_rows(now).then_some(staff)
     }
 
-    /// The rows that `co take` gives `member` now and that wait for nothing: the free ones before those that name another
-    /// member; of each, those citing a decision of `asked` first, then in the order of the company's list of tasks, each
-    /// plan's as it has them.
-    pub fn free_rows(&self, member: &Member, asked: &BTreeSet<DecisionId>) -> Result<FreeRows, CompanyError> {
+    /// The rows that `co take` gives `member` now, that wait for nothing and have points: the free ones before those that name another
+    /// member; of each, in the one order of [`co_store::order::Orders::placed_all`].
+    pub fn free_rows(&self, member: &Member) -> Result<FreeRows, CompanyError> {
         let limits = self.build.limits()?;
         let store = self.store.as_ref();
         let snapshot = store.snapshot()?;
-        // Whose the rows are says nothing of the free ones.
-        let listing = snapshot.tasks()?;
-        let told = self.questions_of(&listing.tasks)?;
-        let board = Board::of(&[], listing, |id| snapshot.planned(id), store.now(), &told)?;
+        let open = Open::of(&snapshot)?;
+        let told = self.questions_of(open.tasks())?;
         let roster = Roster::of(store)?;
+        let board = Board::of(self.crew(&roster), open, |id| snapshot.planned(id), store.now(), &told)?;
         let mut rows = board.free(member, &limits, self.sharing(&roster, store.now()));
-        rows.sort_by_key(|free| (free.meant_for().is_some(), !asked.iter().any(|id| free.row.cites(*id))));
+        rows.sort_by_key(|free| free.meant_for().is_some());
         Ok(FreeRows(rows))
     }
 }

@@ -3,11 +3,9 @@
 use std::fs;
 use std::slice;
 use std::sync::Arc;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use co_core::{Finished, Paused, PrLinked, PrSettled, PrState, Refusal, Resumed};
+use co_core::{Finished, Moved, Orbit, Paused, PrLinked, PrSettled, PrState, Refusal, Resumed, RowMoved};
 use co_fixtures::pr;
 use co_fixtures::tasks::{pull, session, step};
 use co_messages::messages::record::Wake;
@@ -50,13 +48,13 @@ impl Offering for To {
 
 impl Offering for AtWork {
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
-        Ok(rows.iter().map(|_| Offer::AtWork).collect())
+        Ok(rows.iter().map(|_| Offer::Told(Vec::new())).collect())
     }
 }
 
 impl Desk {
     /// The desk with the staffed task's developer, peer and team lead on the staff, its plan the rows `lines`, each a
-    /// label, an owner, an `after` cell and a state.
+    /// label, an owner, an `after` cell and a state; each has one point.
     fn waits(lines: &[&str]) -> Desk {
         let desk = Desk::planned(&[]);
         desk.hire(PEER, "dry-peer", "developer");
@@ -66,9 +64,10 @@ impl Desk {
 
     /// Writes the plan's rows anew.
     fn after(&self, lines: &[&str]) {
+        let rows = lines.join("\n") + "\n";
         let text = format!(
-            "| task | owner | after | state |\n|---|---|---|---|\n{}\n",
-            lines.join("\n")
+            "| task | owner | after | state | points |\n|---|---|---|---|---|\n{}",
+            rows.replace(" |\n", " | 1 |\n")
         );
         fs::write(self.store.root().join(TASK).join("plan.md"), text).unwrap();
     }
@@ -83,6 +82,17 @@ impl Desk {
                 dropped: None,
             },
         );
+    }
+
+    /// The task links `url`, which then stands as `state`.
+    fn settled(&self, url: &str, state: PrState) {
+        let (linked, author) = (pull(url), String::new());
+        let link = PrLinked { url: linked, author };
+        self.tasks.append(TASK, &session(DEVELOPER), link.into(), None).unwrap();
+        let settled = PrSettled { url: pull(url), state };
+        self.tasks
+            .append(TASK, &session(MANAGER), settled.into(), None)
+            .unwrap();
     }
 
     fn log(&self, by: &str, finished: Finished) {
@@ -103,8 +113,6 @@ impl Desk {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(&self.room),
             offers,
-            owes: Arc::default(),
-            rest: Duration::ZERO,
         }
     }
 
@@ -208,7 +216,7 @@ fn a_row_that_was_given_up_and_a_name_of_no_row_are_asked_of_the_lead_once() {
 /// Break: say of a draft's page that it is a row of no plan, and the lead looks for a row.
 #[test]
 fn a_drafts_page_is_asked_of_the_lead_with_what_to_write() {
-    let desk = Desk::waits(&[]);
+    let desk = Desk::waits(&["| Core | dry-developer | | open |"]);
     assert_eq!(desk.heard(), []);
     desk.after(&["| Last | dry-peer | https://github.com/ada/engine/releases/tag/untagged-0a1b2c | open |"]);
     let heard = desk.heard();
@@ -275,16 +283,119 @@ fn a_row_is_offered_once_whenever_somebody_can_take_it_who_could_not_before() {
     assert_eq!(offers(&renamed), [free, "T-0001 Next is free"]);
 }
 
-/// Break: read who had the row from the last pass alone, and the member who lost it is offered it once at rest.
+/// Breaks: offer a row that has no points; ask for each row by itself or at each pass; or forget the row once its lead
+/// wrote them.
 #[test]
-fn an_offer_that_waits_keeps_who_had_the_row() {
-    let desk = Desk::waits(&["| New | dry-peer (took; was free (developer)) | | open |"]);
+fn free_rows_without_points_are_asked_for_once_and_offered_once_they_have_them() {
+    let desk = Desk::waits(&["| Later | free (developer) | | held (next week) |"]);
     assert_eq!(desk.heard(), []);
-    desk.after(&["| New | free (developer) | | open |"]);
-    for _ in 0..2 {
-        assert_eq!(desk.duties.turn(&mut desk.duty(AtWork)), Passed::Told(Vec::new()));
+    let [first, second] = ["First", "Second"].map(|id| format!("| {id} | free (developer) | | open |"));
+    desk.after(&[&format!("{first} |"), &format!("{second} |")]);
+    let [(to, _, text)] = &desk.heard()[..] else {
+        panic!("one message")
+    };
+    assert_eq!(to, LEAD);
+    assert!(text.ends_with("\n- T-0001 `First`\n- T-0001 `Second`"), "{text}");
+    assert_eq!(desk.heard(), []);
+    desk.after(&[&first, &format!("{second} |")]);
+    assert_eq!(desk.heard(), [told(PEER, "T-0001 First is free")]);
+}
+
+/// Break: offer the rows as the plan has them.
+#[test]
+fn the_rows_that_come_free_at_once_are_offered_by_their_orbit() {
+    let desk = Desk::waits(&["| Old | free (developer) | | open |"]);
+    assert_eq!(desk.heard(), []);
+    let moved = RowMoved {
+        row: "Second".to_owned(),
+        to: Some(Orbit::Now),
+        word: None,
+    };
+    desk.tasks.append(TASK, &session(MANAGER), moved.into(), None).unwrap();
+    let placed = Moved {
+        to: Orbit::Now,
+        word: None,
+    };
+    desk.tasks.append(TASK, &session(MANAGER), placed.into(), None).unwrap();
+    desk.after(&[
+        "| First | free (developer) | | open |",
+        "| Second | free (developer) | | open |",
+    ]);
+    let texts: Vec<String> = desk.heard().into_iter().map(|(_, _, text)| text).collect();
+    assert_eq!(texts, ["T-0001 Second is free", "T-0001 First is free"]);
+}
+
+/// Breaks: offer the rows as the plan has them, or the tasks by their numbers; or read the place a task or a row was given
+/// before.
+#[test]
+fn the_rows_that_come_free_at_once_are_offered_by_the_board_and_the_order_in_the_task() {
+    let desk = Desk::waits(&["| Old | free (developer) | | open |"]);
+    let second = desk.tasks.staffed().id;
+    let till = |state: &str| {
+        let head = "| task | owner | after | state | points |\n|---|---|---|---|---|\n";
+        let plan = format!("{head}| Till | free (developer) | | {state} | 1 |\n");
+        fs::write(desk.store.root().join(&second).join("plan.md"), plan).unwrap();
+    };
+    till("held (next week)");
+    assert_eq!(desk.heard(), []);
+    let placed = Moved {
+        to: Orbit::Now,
+        word: None,
+    };
+    desk.tasks.append(TASK, &session(MANAGER), placed.into(), None).unwrap();
+    let moved = RowMoved {
+        row: "First".to_owned(),
+        to: Some(Orbit::Now),
+        word: None,
+    };
+    desk.tasks.append(TASK, &session(MANAGER), moved.into(), None).unwrap();
+    let folder = desk.store.root().join("order");
+    fs::create_dir_all(&folder).unwrap();
+    let line = |kind: &str, keys: &str| {
+        format!(r#"{{"v":1,"kind":{kind},"at":"2026-12-18T10:00:00+00:00","by":"{MANAGER}","base":0,"keys":[{keys}]}}"#)
+            + "\n"
+    };
+    let board = line(r#""tasks""#, &format!(r#""{second}","{TASK}""#));
+    let rows = line(
+        &format!(r#""subtasks","of":"{TASK}""#),
+        &format!(r#""{TASK}/Second","{TASK}/First""#),
+    );
+    fs::write(folder.join("events.jsonl"), board + &rows).unwrap();
+    desk.after(&[
+        "| First | free (developer) | | open |",
+        "| Second | free (developer) | | open |",
+    ]);
+    till("open");
+    let texts: Vec<String> = desk.heard().into_iter().map(|(_, _, text)| text).collect();
+    let order = [
+        format!("{second} Till is free"),
+        format!("{TASK} Second is free"),
+        format!("{TASK} First is free"),
+    ];
+    assert_eq!(texts, order);
+}
+
+/// Breaks: tell it at each pass; tell it of a task that has an open row; or never again once it was told.
+#[test]
+fn a_task_without_an_open_row_is_told_to_its_lead_once() {
+    let desk = Desk::waits(&["| Old | dry-developer | | open |"]);
+    let told = || {
+        let told = desk.heard().into_iter();
+        let told = told.filter(|(_, _, text)| text.starts_with("These open tasks have no open subtask"));
+        told.map(|(to, _, text)| {
+            assert!(text.ends_with("\n- T-0001 Gate dry run"), "{text}");
+            to
+        })
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(told(), [""; 0]);
+    for name in ["Old", "New"] {
+        desk.after(&[&format!("| {name} | dry-developer | | open |")]);
+        assert_eq!(told(), [""; 0], "{name} is open");
+        desk.after(&[&format!("| {name} | dry-developer | | done |")]);
+        assert_eq!(told(), [LEAD], "{name} is done");
+        assert_eq!(told(), [""; 0], "a later pass");
     }
-    assert_eq!(desk.heard(), [told(PEER, "T-0001 New is free, dry-peer had it")]);
 }
 
 /// Break: tell nobody, and a member whose own row was let go by the one who took it never hears that it is theirs.
@@ -299,6 +410,7 @@ fn a_row_meant_for_a_member_is_told_to_them_when_another_lets_it_go() {
 }
 
 /// A record that names the waiting rows alone was written by a program whose commands offered every other free row.
+/// The rows it kept back for a member at rest are not offered again.
 /// Break: read it as none, or as one that knows no free row, and a restart offers each free row again.
 #[test]
 fn a_record_of_the_waiting_rows_alone_offers_none_but_those() {
@@ -306,7 +418,9 @@ fn a_record_of_the_waiting_rows_alone_offers_none_but_those() {
         "| Old | free (developer) | | open |",
         "| Last | free (developer) | | open |",
     ]);
-    let mut told: ResolvedTold = serde_json::from_str(r#"{"waiting": {"T-0001": ["Last"]}}"#).unwrap();
+    let record =
+        r#"{"waiting": {"T-0001": ["Last"]}, "owed": {"T-0001": ["Old"]}, "had": {"T-0001": {"Old": "dry-peer"}}}"#;
+    let mut told: ResolvedTold = serde_json::from_str(record).unwrap();
     let mut duty = desk.duty(To(&[PEER]));
     let now = NOW.parse().unwrap();
     let offer = Tell::notice(PEER, "T-0001 Last is free", Wake::Now);
@@ -314,76 +428,27 @@ fn a_record_of_the_waiting_rows_alone_offers_none_but_those() {
     assert_eq!(duty.pass(&mut told, now).unwrap(), []);
 }
 
-/// Breaks: tell the lead that no member can take the row, or forget it once nobody at rest heard of it; follow the
-/// store alone, and the last wait never ends.
+/// A member at work hears of its next piece as its turn ends. Breaks: tell the lead that no member can take the row; or
+/// offer it again at a later pass, and a member hears of it twice.
 #[test]
-fn a_free_row_is_offered_once_a_member_comes_to_rest() {
+fn a_row_that_comes_free_while_its_takers_work_is_offered_to_nobody() {
     let free = "| Last | free (developer) | Mark | waiting |";
     let desk = Desk::waits(&["| Mark | dry-developer | | open |", free]);
     assert_eq!(desk.heard(), []);
     desk.after(&["| Mark | dry-developer | | done |", free]);
-    let mut busy = desk.duty(AtWork);
-    let mut news = busy.news().unwrap().unwrap();
-    news.wait().unwrap();
-    assert_eq!(desk.duties.turn(&mut busy), Passed::Told(Vec::new()));
-    desk.room.moved(Part::Staff);
-    news.wait().unwrap();
-    assert_eq!(desk.heard(), [told(PEER, "T-0001 Last is free")]);
+    assert_eq!(desk.duties.turn(&mut desk.duty(AtWork)), Passed::Told(Vec::new()));
     assert_eq!(desk.heard(), []);
 }
 
-/// Break: ask whether an offer is owed before the wait and not at each look, and the row waits for the next change of a
-/// plan.
+/// Break: follow no change of the store, and a row that comes free is offered an hour later.
 #[test]
-fn a_wait_that_began_before_an_offer_was_owed_ends_with_the_sessions() {
+fn a_changed_plan_brings_a_pass() {
     let desk = Desk::waits(&[]);
-    assert_eq!(desk.heard(), []);
+    let mut news = desk.duty(AtWork).news().unwrap().unwrap();
+    news.wait().unwrap();
     desk.after(&["| Last | free (developer) | | open |"]);
-    let mut busy = desk.duty(AtWork);
-    let mut news = busy.news().unwrap().unwrap();
-    news.wait().unwrap();
-    let (says, heard) = mpsc::channel();
-    let waiting = thread::spawn(move || {
-        says.send(()).unwrap();
-        news.wait().unwrap();
-        says.send(()).unwrap();
-    });
-    heard.recv().unwrap();
-    let still = heard.recv_timeout(Duration::from_millis(200));
-    assert_eq!(still, Err(RecvTimeoutError::Timeout), "nothing ends the wait yet");
-    assert_eq!(desk.duties.turn(&mut busy), Passed::Told(Vec::new()));
-    desk.room.moved(Part::Staff);
-    heard.recv_timeout(Duration::from_secs(10)).unwrap();
-    waiting.join().unwrap();
-}
-
-/// Breaks: bring a pass at each change of the sessions, forget one that came while they rested, or let a change of the
-/// plan wait with them.
-#[test]
-fn the_sessions_bring_a_pass_once_in_their_rest_and_the_plan_at_once() {
-    let free = "| Last | free (developer) | | open |";
-    let desk = Desk::waits(&[]);
-    assert_eq!(desk.heard(), []);
-    desk.after(&[free]);
-    let mut busy = desk.duty(AtWork);
-    busy.rest = Duration::from_millis(300);
-    let mut news = busy.news().unwrap().unwrap();
-    assert_eq!(desk.duties.turn(&mut busy), Passed::Told(Vec::new()));
-    let first = Instant::now();
-    news.wait().unwrap();
-    desk.room.moved(Part::Staff);
-    news.wait().unwrap();
-    assert!(first.elapsed() >= busy.rest, "{:?}", first.elapsed());
-
-    busy.rest = Duration::from_secs(60 * 60);
-    let mut news = busy.news().unwrap().unwrap();
-    news.wait().unwrap();
-    desk.room.moved(Part::Staff);
-    desk.after(&[free, "| More | free (developer) | | open |"]);
     desk.room.moved(Part::Store);
-    let changed = Instant::now();
     news.wait().unwrap();
-    assert!(changed.elapsed() < busy.rest);
 }
 
 /// Break: tell the owner of a row that a person holds, or of an edit that took the name out as of an end.
@@ -530,7 +595,8 @@ fn a_pass_that_fails_tells_its_news_at_the_next_with_what_came_in_between() {
 /// Break: tell the lead of a row that was given up as of one that is done.
 #[test]
 fn a_row_that_somebody_gave_up_reaches_the_lead_with_the_reason() {
-    let desk = Desk::waits(&["| Mark | dry-developer | | open |"]);
+    let other = "| Last | dry-peer | | open |";
+    let desk = Desk::waits(&["| Mark | dry-developer | | open |", other]);
     assert_eq!(desk.heard(), []);
     desk.log(
         DEVELOPER,
@@ -540,7 +606,7 @@ fn a_row_that_somebody_gave_up_reaches_the_lead_with_the_reason() {
             dropped: Some("no use".to_owned()),
         },
     );
-    desk.after(&["| Mark | dry-developer | | dropped |"]);
+    desk.after(&["| Mark | dry-developer | | dropped |", other]);
     let text = "T-0001 row `Mark` was given up by dry-developer: no use";
     assert_eq!(desk.heard(), [told(LEAD, text)]);
 }
@@ -568,26 +634,64 @@ fn a_row_left_open_in_a_closed_task_is_asked_of_the_lead_once() {
 fn a_row_waits_for_a_request_until_it_is_merged() {
     let (one, two, three) = (pr!(31), pr!(32), pr!(33));
     let desk = Desk::waits(&[&format!("| Last | dry-peer | {one} | waiting |")]);
-    let settled = |url: &str, state| {
-        let (linked, author) = (pull(url), String::new());
-        let link = PrLinked { url: linked, author };
-        desk.tasks.append(TASK, &session(DEVELOPER), link.into(), None).unwrap();
-        let settled = PrSettled { url: pull(url), state };
-        desk.tasks
-            .append(TASK, &session(MANAGER), settled.into(), None)
-            .unwrap();
-    };
-    settled(one, PrState::Open);
+    desk.settled(one, PrState::Open);
     assert_eq!(desk.heard(), []);
-    settled(one, PrState::Merged);
+    desk.settled(one, PrState::Merged);
     let text = format!("T-0001 row `Last` waits for nothing now: go on with it.\n- `{one}` is merged.\nLast");
     assert_eq!(desk.heard(), [told(PEER, &text)]);
-    settled(two, PrState::Closed);
+    desk.settled(two, PrState::Closed);
     desk.after(&[&format!("| Last | dry-peer | {two}, {three} | waiting |")]);
     let heard: Vec<String> = desk.heard().into_iter().map(|(_, _, text)| text).collect();
     assert_eq!(heard.len(), 2, "{heard:?}");
     assert!(heard[0].starts_with(&format!("T-0001: `{two}` was closed without a merge, and `Last` waits")));
     assert!(heard[1].starts_with(&format!("T-0001: `{three}` is linked in no task, so nobody hears")));
+}
+
+/// Breaks: tell of the hold while one of the names has work left, of a request that no task links, or of a hold that
+/// names nothing; ask at each pass; or keep quiet of a request closed without a merge.
+#[test]
+fn a_hold_for_what_has_ended_is_asked_of_the_lead_once() {
+    let (one, two, three) = (pr!(31), pr!(32), pr!(33));
+    let held = format!("held ({one} waits for the owner, and it is not 2026-12-20)");
+    let desk = Desk::waits(&[
+        &format!("| Till | dry-peer | | {held} |"),
+        &format!("| Sign | dry-peer | | held (somebody reads {three}) |"),
+        "| Lamp | dry-peer | | held (the paint dries) |",
+        &format!("| Door | dry-peer | | held (until {two} is in) |"),
+    ]);
+    desk.settled(one, PrState::Merged);
+    desk.settled(two, PrState::Open);
+    assert_eq!(desk.heard(), []);
+    desk.settled(two, PrState::Closed);
+    let ask = |row: &str, state: &str, ended: &str| {
+        let text = format!(
+            "T-0001 row `{row}` is held for what has ended: {state}\n{ended}\nWrite `open` as its state, or what holds it now."
+        );
+        (LEAD.to_owned(), true, text)
+    };
+    let closed = ask(
+        "Door",
+        &format!("held (until {two} is in)"),
+        &format!("- `{two}` was closed without a merge."),
+    );
+    assert_eq!(desk.heard(), [closed]);
+    let ended = format!("- `{one}` is merged.\n- `2026-12-20` has begun.");
+    assert_eq!(desk.heard_at("2026-12-20T00:00:00Z"), [ask("Till", &held, &ended)]);
+    assert_eq!(desk.heard_at("2026-12-20T01:00:00Z"), []);
+}
+
+/// Breaks: judge only what rows wait for, and an ask parked until a row stays out for good; return what is open still.
+#[test]
+fn an_ask_parked_until_a_row_comes_back_as_the_row_ends_or_is_in_no_plan() {
+    let desk = Desk::waits(&["| Menu | dry-developer | | open |"]);
+    let asks = [("M-200101", "T-0001 Menu"), ("M-200102", "T-0001 Nowhere")].map(|(id, need)| desk.parks(id, need));
+    assert_eq!(desk.queue(), []);
+    desk.pass(&[]);
+    assert_eq!(desk.queue(), [asks[1]], "no plan has it");
+    desk.finished("Menu", "menu.md");
+    desk.after(&["| Menu | dry-developer | | done |"]);
+    desk.pass(&[]);
+    assert_eq!(desk.queue(), asks);
 }
 
 /// Break: read the day once at the start, or sleep over its first hour.

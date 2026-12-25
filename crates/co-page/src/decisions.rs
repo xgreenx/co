@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{Build, DecisionId, Refusal, Repo, TaskId};
-use co_ledger::decisions::{Decision, Ends, Ledger, Level, Reach};
+use co_ledger::decisions::{Decision, Ends, Ledger, Level, Reach, Wanted};
 use co_ledger::{Day, Projects};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
@@ -201,6 +201,7 @@ impl Reader {
             supersedes,
             asked,
             keeps,
+            wanted,
             word,
             at: _,
             said: _,
@@ -218,7 +219,15 @@ impl Reader {
             Some(Ends::Used | Ends::Rows | Ends::Task | Ends::On(_) | Ends::Replaced) | None => None,
         };
         let ids = [id.to_string(), source.to_string()].into_iter();
-        let made: Vec<String> = ids.chain(supersedes.map(|id| id.to_string())).chain(level).collect();
+        let features = match wanted {
+            Some(Wanted::Features(features)) => features.iter().map(ToString::to_string).collect(),
+            Some(Wanted::Nothing | Wanted::Unsaid) | None => Vec::new(),
+        };
+        let made: Vec<String> = ids
+            .chain(supersedes.map(|id| id.to_string()))
+            .chain(level)
+            .chain(features)
+            .collect();
         let texts = [words, settles].into_iter().map(String::as_str);
         let texts = texts
             .chain(task.as_deref())

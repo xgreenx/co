@@ -6,6 +6,8 @@
 
 mod alerts;
 mod approved;
+mod authorless;
+mod calls;
 mod checks;
 mod conflicts;
 mod deadline;
@@ -19,8 +21,10 @@ mod headchecks;
 mod hook;
 mod judge;
 mod kernel;
+mod lastmerge;
 mod leadlast;
 mod leadless;
+mod leftapprovals;
 mod moves;
 mod next;
 mod notesources;

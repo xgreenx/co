@@ -19,6 +19,7 @@ use co_fixtures::tasks::{commit_id, pull};
 use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, BoardError, Boards, Form, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
 use co_store::log::LogRow as _;
+use co_store::order::{Base, Change as Order, Stamp};
 use co_store::page::Page;
 use co_store::publish::LOG;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
@@ -410,7 +411,8 @@ fn the_table_lists_each_task_and_its_open_prs() -> Outcome {
 }
 
 /// A task's page: its members by role and name, the PRs neither merged nor closed with whose move they wait on, the
-/// blockers nobody answered, and the plan's open rows. Break: list a merged PR, an answered blocker or a done row.
+/// blockers nobody answered, and the plan's open rows. Breaks, each in turn: list a merged PR, an
+/// answered blocker or a done row; or keep the plan's order where the subtasks have one of their own.
 #[test]
 fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     let folder = Folder::open()?;
@@ -451,8 +453,13 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         decision: "8080".into(),
     };
     folder.append(&task, "manager", resolved, None)?;
-    let plan = "| task | owner | state |\n|---|---|---|\n| A the gate | ada | open |\n| B the lamp | bea | done |\n";
+    let plan = "| task | owner | points | feature | state |\n|---|---|---|---|---|\n\
+                | A the gate | ada | 3 | Gate | open |\n| B the lamp | bea |  | – | done |\n\
+                | C the oven | bea |  | – | open |\n";
     fs::write(folder.store.root().join(&task).join("plan.md"), plan)?;
+    let spec =
+        "## Yard\n\n| name | feature | state |\n|---|---|---|\n| Gate | It opens. |  |\n| Bell | It rings. |  |\n";
+    fs::write(folder.store.root().join(&task).join("spec.md"), spec)?;
     let mut github = FakeGitHub::new();
     github.states.insert(URL.into(), PrState::Merged);
     let loaded = folder.store.load(&task)?;
@@ -464,10 +471,27 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         page.to_string(),
         format!(
             "{task}  {step}  Gate dry run\nmembers\n  developer: ada, bea\n  manager: manager\npull requests, 1 open of \
-             2\n  {FIRST}  waiting on author since {since}\nopen blockers\n  B2 to team-lead: which name\nopen rows, \
-             1\n  A the gate  ada\n",
+             2\n  {FIRST}  waiting on author since {since}\nopen blockers\n  B2 to team-lead: which name\nsubtasks, \
+             2 open with 3 points, 1 of them without points, 1 done with 0 points, 1 of them without points\n  A the gate  ada  points 3\n  C the oven  bea\n\
+             features that no row builds, 1 of 2\n  Bell\n",
             step = loaded.step(),
         )
+    );
+    let written = Stamp {
+        at: at("10:00"),
+        by: "local_manager".to_owned(),
+        base: Base::default(),
+    };
+    let order = Order::Subtasks {
+        written,
+        of: task.parse()?,
+        keys: vec![format!("{task}/C").parse()?, format!("{task}/A").parse()?],
+    };
+    folder.store.write(|write| write.add_rows(&[order], "order"))?;
+    let ordered = Page::of(&folder.store, &loaded, None, None)?.to_string();
+    assert!(
+        ordered.contains("\n  C the oven  bea\n  A the gate  ada  points 3\n"),
+        "{ordered}"
     );
     Ok(())
 }
@@ -560,7 +584,7 @@ fn a_task_s_page_names_the_question_that_holds_it_or_says_it_is_not_known() -> O
     let task = folder.store.load(&task)?;
     let told = Page::of(&folder.store, &task, None, Asked::open()?.0.as_ref())?.to_string();
     assert!(
-        told.contains("open blockers\n  Q-0001 to team-lead: which lamp\nopen rows"),
+        told.contains("open blockers\n  Q-0001 to team-lead: which lamp\nsubtasks, 0 open"),
         "{told}"
     );
     let untold = Page::of(&folder.store, &task, None, None)?.to_string();
@@ -665,7 +689,8 @@ fn the_board_lists_every_task_at_its_step() -> Outcome {
     Ok(())
 }
 
-/// The board and the table list the open tasks by orbit, never by id, each with its place.
+/// The board and the table list the open tasks by orbit, never by id, each with its place, and by the manager's order once
+/// there is one. Break: go by the orbits after it too.
 #[test]
 fn the_board_lists_open_tasks_by_orbit() -> Outcome {
     let folder = Folder::open()?;
@@ -696,6 +721,28 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
     let table = Table::of(&folder.store, &FakeGitHub::new(), Path::new(LOG), &BTreeMap::new())?.to_string();
     let orbits: Vec<&str> = table.lines().take(3).map(|line| &line[..5]).collect();
     assert_eq!(orbits, ["now  ", "later", "-    "]);
+
+    let written = Stamp {
+        at: at("10:00"),
+        by: "local_manager".to_owned(),
+        base: Base::default(),
+    };
+    let order = Order::Tasks {
+        written,
+        keys: vec![ids[1].parse()?, ids[0].parse()?, ids[2].parse()?],
+    };
+    folder.store.write(|write| write.add_rows(&[order], "order"))?;
+    let table = Table::of(&folder.store, &FakeGitHub::new(), Path::new(LOG), &BTreeMap::new())?.to_string();
+    let lines = table.lines().take(3).map(|line| line.split_whitespace().take(2));
+    let places: Vec<String> = lines.map(|words| words.collect::<Vec<_>>().join(" ")).collect();
+    assert_eq!(
+        places,
+        [
+            format!("1 {}", ids[1]),
+            format!("2 {}", ids[0]),
+            format!("3 {}", ids[2])
+        ]
+    );
     Ok(())
 }
 

@@ -10,18 +10,22 @@
     clippy::unwrap_used
 )]
 
+pub mod allowance;
 pub mod answers;
 pub mod at_rest;
+pub mod beside;
 pub mod block;
 pub mod by_itself;
 pub mod change;
 pub mod company;
 pub mod decided;
 pub mod diff;
+mod features;
 pub mod fence;
 pub mod findings;
 pub mod finish;
 pub mod free;
+pub mod fresh;
 pub mod holds;
 pub mod last_row;
 pub mod learned;
@@ -30,9 +34,13 @@ mod lines;
 pub mod link;
 pub mod live;
 pub mod merge;
+pub mod new_features;
+pub mod news;
 pub mod next_piece;
 pub mod offer;
+pub mod order;
 pub mod outside;
+pub mod passed_on;
 pub mod plain;
 pub mod plan;
 pub mod pr_row;
