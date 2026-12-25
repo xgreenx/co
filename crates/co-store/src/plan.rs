@@ -844,7 +844,6 @@ impl<'r> FromIterator<&'r str> for Counts<'r> {
     }
 }
 
-/// Where each pipe markdown does not escape as `\|` stands in `line`.
 /// `line` with its cell at `column` reading `cell`; none where it has no such cell.
 fn spliced(line: &str, column: usize, cell: &str) -> Option<String> {
     let edges: Vec<usize> = pipes(line).collect();
@@ -852,6 +851,7 @@ fn spliced(line: &str, column: usize, cell: &str) -> Option<String> {
     Some(format!("{} {cell} {}", &line[..start + 1], &line[end..]))
 }
 
+/// Where each pipe markdown does not escape as `\|` stands in `line`.
 fn pipes(line: &str) -> impl Iterator<Item = usize> + '_ {
     line.char_indices()
         .filter(|&(at, c)| c == '|' && !line[..at].ends_with('\\'))
