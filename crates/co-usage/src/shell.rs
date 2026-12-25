@@ -322,11 +322,15 @@ impl Heredoc {
         !operator.trim_start_matches(['-', ' ', '\t']).starts_with(['"', '\''])
     }
 
-    /// The commands that read it: the one it is opened on, and those its pipe leads to.
+    /// The commands that read it, without the operators of heredocs among their arguments: the one it is opened on, and
+    /// those its pipe leads to.
     pub fn readers(&self) -> Vec<Ran> {
         let opener = Ran::all(&self.line[..self.at]).len().saturating_sub(1);
         let mut piped = true;
-        Ran::all(&self.line)
+        let line = HEREDOC.replace_all(&self.line, |found: &Captures<'_>| {
+            found[0].split_once("<<").map_or("", |(before, _)| before).to_owned() + " "
+        });
+        Ran::all(&line)
             .into_iter()
             .skip(opener)
             .take_while(|ran| mem::replace(&mut piped, ran.then == Then::Pipe))

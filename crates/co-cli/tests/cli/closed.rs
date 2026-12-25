@@ -534,7 +534,7 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
 }
 
 /// Breaks: in program.rs, leave out a word of `REACHES`, the modules, what stands around a command, or how often a
-/// compared text may stand; take every interpreter for Python.
+/// compared text may stand; take every interpreter for Python; take a text that `python3` reads as data for the program.
 #[test]
 fn a_pattern_in_a_program_s_text_counts_where_the_program_can_fill_it_in() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
@@ -547,7 +547,7 @@ fn a_pattern_in_a_program_s_text_counts_where_the_program_can_fill_it_in() -> Ou
             "import glob, os\nfor p in glob.glob(os.path.expanduser('~/w/plan.md')):\n    print([l for l in open(p) if not l.startswith('**')])",
         ),
         text(
-            "import json\nwant = {'02:18': 'rest', '04:32': '~/**', '06:04': '/open/*/a'}\nprint(len(want), open('rows').read())",
+            "import json\nwant = {'02:18': 'rest', '04:32': '~/**', '06:04': '/open/*/a'}\nprint(len(want), open('rows').read().split('\\n', 1))",
         ),
         "cd ~/w; python3 -c \"print('/open/*/a' in open('a.js').read())\" 2>/dev/null; ls | head".to_owned(),
     ] {
@@ -567,6 +567,7 @@ fn a_pattern_in_a_program_s_text_counts_where_the_program_can_fill_it_in() -> Ou
         text("open('run.sh',\n  'a')\np = '/open/*/a'"),
         text("open('run).sh', 'x')\np = '/open/*/a'"),
         text("Path('run.sh').open('w')\np = '/open/*/a'"),
+        text("Path('run.sh').\\\n  open('w')\np = '/open/*/a'"),
         text("o = open\no('run.sh', 'w')\np = '/open/*/a'"),
         text("out.write('/open/*/a')"),
         text("import glob\nx.startswith('/open/*/a')\nglob.glob('/open/*/a')"),
@@ -581,6 +582,33 @@ fn a_pattern_in_a_program_s_text_counts_where_the_program_can_fill_it_in() -> Ou
         "python3() { bash; }; python3 - <<'E'\necho '/open/*/a'\nE".to_owned(),
         "perl -e \"print '/open/*/a', <*>\"".to_owned(),
         "node -e \"console.log('/open/*/a')\"".to_owned(),
+        "python3 show.py <<'E'\n[\"/open/*/a\"]\nE".to_owned(),
+        "cat <<'E' | python3 E\n[\"/open/*/a\"]\nE".to_owned(),
+        "python3 -m show <<'E'\n[\"/open/*/a\"]\nE".to_owned(),
+        "cat <<'E' | python3 show.py\n[\"/open/*/a\"]\nE".to_owned(),
+        "python3 -c 'import glob, sys; glob.glob(sys.stdin.read())' <<'E'\n\"/open/*/a\"\nE".to_owned(),
+        "python3 show.py -c \"['/open/*/a']\"".to_owned(),
+        "python3 -c \"print('/open/*/a')\" x".to_owned(),
+        text("open('/open/*/a'.replace('*', 'safe'))"),
+        text("open('/open/*/a'.replace('/*/', '/safe/'))"),
+        text("import re\nopen(re.sub(r'\\*', 'safe', '/open/*/a'))"),
+        text("a, b = '/open/*/a'.split('*')\nopen(a + 'safe' + b)"),
+        text("part = '/*/'\na, b = '/open/*/a'.split(part)\nopen(a + b)"),
+        text("open(''.join('safe' if c == '*' else c for c in '/open/*/a'))"),
+        "cat =(python3 -c \"print('/open/*/a')\")".to_owned(),
+        text("import sys\na = ('run.sh', 'w')\nsys.stdout = open(*a)\nprint('/open/*/a')"),
+        text("a = ('run.sh', 'w')\nb = open(*a)\nprint('/open/*/a')"),
+        text("import sys\nsys.stdout = out\nprint('/open/*/a')"),
+        text("f = open  # x\nprint('/open/*/a')"),
+        text("f = {0: open}[0]\nprint('/open/*/a')"),
+        text("from pathlib import Path\nPath('a').replace('b')\nprint('/open/*/a')"),
+        text("from pathlib import Path\nPath('a').chmod(511)\nprint('/open/*/a')"),
+        text("import os\nx = os\nprint('/open/*/a')"),
+        text("import random\nrandom._os.remove('a')\nprint('/open/*/a')"),
+        text("ｏｐｅｎ('run.sh', 'w')\nprint('/open/*/a')"),
+        format!("{}\n. ./run.sh", text("print('/open/*/a')")),
+        "python3 - <<'E'; . ./run.sh\nprint('/open/*/a')\nE".to_owned(),
+        "PYTHONPATH=w python3 - <<'E'\nimport json\nprint('/open/*/a')\nE".to_owned(),
         text("print(open('~/.vault/a').read())"),
         text("print(open('~/.vault/*').read())"),
     ] {
