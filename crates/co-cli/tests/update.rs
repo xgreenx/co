@@ -4026,6 +4026,27 @@ fn a_log_s_faults_are_counted_by_their_words() {
     assert_eq!(since.new_since(&since), []);
 }
 
+/// Breaks: know a warning by its fields too; or an error by its words alone.
+#[test]
+fn a_warning_is_new_by_its_words_and_an_error_by_its_whole_line() {
+    let at = |time: &str| time.parse().expect("a time");
+    let faults = |lines: [&str; 2]| {
+        let log = lines.map(|line| format!("2026-12-25T18:10:00Z  {line}\n")).concat();
+        Faults::between(&log, at("2026-12-25T18:00:00Z"), at("2026-12-25T18:20:00Z"))
+    };
+    let before = faults([
+        "WARN co: a late answer route=msg.post",
+        "ERROR co: no page error=no file",
+    ]);
+
+    let since = faults([
+        "WARN co: a late answer route=msg.stands",
+        "ERROR co: no page error=no key",
+    ]);
+
+    assert_eq!(since.new_since(&before), [("ERROR co: no page error=no key", 1)]);
+}
+
 #[test]
 #[cfg_attr(
     not(target_os = "macos"),
