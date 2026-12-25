@@ -628,6 +628,47 @@ fn a_run_alone_waits_for_both_lanes_and_holds_both() {
     );
 }
 
+/// Breaks: let a quiet run go beside one of the other lane, wait for one that has not started, or wait for one on another
+/// machine.
+#[test]
+fn a_quiet_run_goes_once_nothing_else_runs_here() {
+    let machine = Machine::new();
+    let main = machine.add(machine.talking("main"));
+    machine.started("main");
+    let (waits, away) = (machine.what(&["true"]), machine.what(&["true"]));
+    let now = SystemClock.now().into();
+    // It waits behind the one that runs.
+    let _waits = machine.runs.add(waits, now).expect("a place");
+    let away = What {
+        lane: Lane::Away,
+        ..away
+    };
+    let away = machine.runs.add(away, now).expect("a place");
+    let mut there = away.entry().clone();
+    there.started = Some(now);
+    let file = machine.path(&format!("runs/{}.json", there.id));
+    fs::write(file, serde_json::to_string(&there).expect("a document")).expect("its file");
+
+    let short = What {
+        lane: Lane::Short,
+        ..machine.apart("short")
+    };
+    let short = machine.runs.add(short, now).expect("a place");
+    let standing = |quiet| {
+        let entry = Entry {
+            quiet,
+            ..short.entry().clone()
+        };
+        let stands = machine.runs.standing(&entry, NonZeroUsize::MIN, &mut Over::default());
+        stands.expect("a look")
+    };
+    assert_eq!(standing(false), Standing::First(1));
+    assert_eq!(standing(true), Standing::Behind(vec![(main, Lane::Main)]));
+    machine.go("main");
+    machine.ended(main);
+    assert_eq!(standing(true), Standing::First(1));
+}
+
 /// Breaks: count a run on another machine among those here; have a measurement here wait for it.
 #[test]
 fn a_run_on_another_machine_takes_no_turn_here() {

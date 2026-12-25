@@ -23,6 +23,8 @@ use tempfile::TempDir;
 
 /// The moment of each line of the staff log.
 const AT: &str = "2026-12-17T10:00:00+00:00";
+/// More GB than any disk has free.
+const FULL: u64 = 1_000_000_000;
 
 /// A company with a manager, a team lead and two developers, a clone, and a `cargo` that notes its words.
 struct Case {
@@ -99,6 +101,13 @@ impl Case {
             .expect("a program");
         fs::write(case.path("clone/Cargo.toml"), "[workspace]\n").expect("the manifest");
         (company, case)
+    }
+
+    /// Adds `more` to the settings of the queue.
+    fn settings(&self, company: &Renamed, more: &str) {
+        let lanes = company.at("build/lanes.toml");
+        let settings = fs::read_to_string(&lanes).expect("the settings");
+        fs::write(&lanes, format!("{settings}\n{more}")).expect("the settings");
     }
 
     /// The folder of a lane's copy, `lane` with its place.
@@ -772,6 +781,125 @@ fn a_clone_that_went_while_its_run_waited_costs_no_copy() {
     let listed = case.passes("ada", &["list", "--all"]);
     assert!(listed.contains("1 passed") && !listed.contains("2 passed"), "{listed}");
     assert_eq!(fs::metadata(&laid).expect("the copy stands").ino(), before);
+}
+
+/// Break: give one place the limits of another.
+#[test]
+fn the_build_output_at_a_place_goes_at_that_place_s_limit() {
+    let places = [("main", "main"), ("main-2", "beside"), ("short", "short")];
+    for (cleared, limited) in places {
+        let script = "for name; do :; done\n\
+                      echo \"$(ls ../../../target 2>&1 | grep -c old || true)\" > \"$name.up\"\n\
+                      read line < \"$name.go\"";
+        let (company, case) = Case::copied(script);
+        case.settings(&company, &format!("[copies.room]\n{limited} = {{ most_gb = 0 }}\n"));
+        let clone = case.path("clone");
+        let mut held = Vec::new();
+        for (id, (copy, _)) in (1..).zip(places) {
+            let target = case.copy(copy).join("target");
+            fs::create_dir_all(&target).expect("its output");
+            fs::write(target.join("old"), "built").expect("its output");
+            let name = case.path(&id.to_string());
+            let [up, go] = ["up", "go"].map(|pipe| name.with_extension(pipe));
+            for pipe in [&up, &go] {
+                mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+            }
+            // Two runs of one clone never go side by side.
+            let own = case.path(&format!("clone-{id}"));
+            clone.copy_to(&own);
+            let name = name.to_string_lossy();
+            let test: &[&str] = match copy {
+                "short" => &["add", "--", "cargo", "test", "-p", "engine", &name],
+                _ => &["add", "--mac", "macos", "--", "cargo", "test", &name],
+            };
+            assert!(case.run_in(&own, "ada", test).status.success());
+            held.push((copy, fs::read_to_string(up).expect("it goes") == "1\n", go));
+        }
+        for (id, (_, _, go)) in (1..).zip(&held) {
+            fs::write(go, "go\n").expect("it ends");
+            case.ended(id);
+        }
+        for (copy, held, _) in held {
+            assert_eq!(held, copy != cleared, "{limited}: {copy}");
+        }
+    }
+}
+
+/// Breaks: keep the output on a full disk before a run or after it; remove it where there is room; or give the run the
+/// end of the removal.
+#[test]
+fn a_full_disk_loses_the_build_output_before_a_run_and_after_it() {
+    let script = "ls ../../../target >> \"$HOME/journal\" 2>/dev/null || echo none >> \"$HOME/journal\"\n\
+                  mkdir -p ../../../target\necho built > ../../../target/new\nexit 3";
+    for (under, before, after) in [(0, "old\n", true), (FULL, "none\n", false)] {
+        let (company, case) = Case::copied(script);
+        case.settings(
+            &company,
+            &format!("[copies.room]\nshort = {{ clear_under_gb = {under} }}\n"),
+        );
+        let target = case.copy("short").join("target");
+        fs::create_dir_all(&target).expect("its output");
+        fs::write(target.join("old"), "built").expect("its output");
+        case.passes("ada", &["add", "--", "cargo", "test", "-p", "engine", "a_name"]);
+        case.ended(1);
+        assert_eq!(case.journal(), before);
+        assert_eq!(target.join("new").exists(), after, "under {under} GB");
+        let listed = case.passes("ada", &["list", "--all"]);
+        assert!(listed.contains("1 failed, exit code 3"), "{listed}");
+    }
+}
+
+/// Breaks: start the run; refuse it and keep the output, though that would have made room; or say nothing of why.
+#[test]
+fn no_run_starts_on_a_disk_under_its_floor() {
+    let (company, case) = Case::copied("echo ran >> \"$HOME/journal\"");
+    case.settings(&company, &format!("[copies.room]\nleast_gb = {FULL}\n"));
+    let target = case.copy("short").join("target");
+    fs::create_dir_all(&target).expect("its output");
+    case.passes("ada", &["add", "--", "cargo", "test", "-p", "engine", "a_name"]);
+    case.ended(1);
+    let listed = case.passes("ada", &["list", "--all"]);
+    let why = format!("GB free on the disk, and no run starts with fewer than {FULL}");
+    assert!(listed.contains("1 not run: ") && listed.contains(&why), "{listed}");
+    assert_eq!(case.journal(), "");
+    assert!(!target.exists());
+}
+
+/// Breaks: look for the file when the run is added; leave out a job, a thread, the words before it or a variable; go
+/// quietly without the file; or don't list it.
+#[test]
+fn a_run_goes_quietly_while_the_file_stands_at_its_turn() {
+    let script = "echo \"${CARGO_BUILD_JOBS-all} $RUST_TEST_THREADS ${SLOW-no} ${CACHE-no}\" >> \"$HOME/journal\"\n\
+                  echo up > \"$HOME/up\"\nread line < \"$HOME/go\"";
+    let (company, case) = Case::copied(script);
+    case.settings(
+        &company,
+        "[quiet]\nbefore = [\"env\", \"SLOW=yes\"]\nenv = { CACHE = \"own\" }\n",
+    );
+    let (page, quiet) = (company.at("build/page.toml"), case.path("quiet"));
+    let look = fs::read_to_string(&page).expect("the page's settings");
+    fs::write(&page, format!("quiet = {quiet:?}\n{look}")).expect("the page's settings");
+    let [up, go] = ["up", "go"].map(|name| case.path(name));
+    for pipe in [&up, &go] {
+        mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+    }
+    for id in 1..=2 {
+        case.passes("ada", &["add", "--", "cargo", "test", "-p", "engine", "a_name"]);
+        if id == 1 {
+            fs::read(&up).expect("the first goes");
+        }
+    }
+    // The second waits by now, or finds the file when it begins to: at its turn it stands.
+    fs::write(&quiet, "").expect("the file");
+    fs::write(&go, "go\n").expect("the first ends");
+    fs::read(&up).expect("the second goes");
+    fs::remove_file(&quiet).expect("the file goes");
+    fs::write(&go, "go\n").expect("the second ends");
+    case.ended(2);
+    assert_eq!(case.journal(), "all 6 no no\n1 1 yes own\n");
+    let listed = case.passes("ada", &["list", "--all"]);
+    let quiet: Vec<bool> = listed.lines().map(|line| line.contains(", quiet,")).collect();
+    assert_eq!(quiet, [false, true], "{listed}");
 }
 
 /// Break: let git look for the copy's repository, and it takes the one around it and writes over its files.

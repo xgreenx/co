@@ -1,5 +1,6 @@
-//! The run ends duty: tells each member once that its hold of the machine's queue began and how each run of its own ended,
-//! with how many tests ran and what failed, so nobody watches the queue or opens a log to learn that. What one pass finds
+//! The run ends duty: tells each member once that its hold of the machine's queue began, that a run of its own keeps the
+//! short ones waiting for long, and how each run of its own ended, with how many tests ran and what failed, so nobody
+//! watches the queue or opens a log to learn that. What one pass finds
 //! for a member is one message. It wakes the member, but for passed runs while another run of its own is not over: that
 //! one's end wakes it.
 
@@ -12,8 +13,8 @@ use co_core::{At, Refusal};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
-use co_run::{End, Entry, Runs, Seen, State};
-use jiff::Timestamp;
+use co_run::{End, Entry, Lane, Runs, Seen, State};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::duty::{Duty, Tell};
@@ -22,6 +23,10 @@ use crate::runwatch::JobLog;
 
 /// How long after a pass the next one looks for a run whose process died, which changes no file.
 const EVERY: Duration = Duration::from_secs(300);
+/// How long a run has the lane of the short ones before its owner hears of it.
+const LONG: SignedDuration = SignedDuration::from_mins(5);
+/// The same for a quiet run, which builds with one job.
+const LONG_QUIET: SignedDuration = SignedDuration::from_mins(20);
 /// How many failures a message names.
 const NAMED: usize = 5;
 
@@ -47,6 +52,9 @@ pub struct RunEndsTold {
     /// Those of them that are holds whose owner heard that their turn came.
     #[serde(default)]
     pub begun: BTreeSet<u64>,
+    /// Those of them that keep the short lane for long, as their owners heard.
+    #[serde(default)]
+    pub long: BTreeSet<u64>,
 }
 
 /// What a run's output says of its end.
@@ -115,6 +123,28 @@ impl RunEnds {
         )
     }
 
+    /// For how many minutes the run has had the lane of the short ones by `now`; none before that is long.
+    fn long(seen: &Seen, now: Timestamp) -> Option<i64> {
+        let entry = &seen.entry;
+        let started = entry.started.filter(|_| entry.what.lane == Lane::Short)?;
+        let had = now.duration_since(Timestamp::from(started));
+        let long = if entry.quiet { LONG_QUIET } else { LONG };
+        (had >= long).then(|| had.as_mins())
+    }
+
+    /// What the owner of a run reads that has had the lane of the short ones for `minutes`, with `behind` runs waiting.
+    fn hangs(entry: &Entry, minutes: i64, behind: usize) -> String {
+        let id = entry.id;
+        let behind = match behind {
+            1 => "1 run waits".to_owned(),
+            runs => format!("{runs} runs wait"),
+        };
+        format!(
+            "**Run {id} may hang:** it has had the short lane for {minutes} minutes, and {behind} behind it. Look at \
+             its output, and end it if it hangs: `co run out {id} --because …`."
+        )
+    }
+
     /// The path of each program that a run which passed built, as the message says it.
     fn built(&self, seen: &Seen) -> String {
         if seen.state != State::Ended(End::Passed) {
@@ -178,7 +208,7 @@ impl Duty for RunEnds {
         vec![self.runs.folder().to_owned()]
     }
 
-    fn pass(&mut self, told: &mut RunEndsTold, _: Timestamp) -> Result<Vec<Tell>, Refusal> {
+    fn pass(&mut self, told: &mut RunEndsTold, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
         self.room.moved(Part::Runs);
         // A run that was over at the last pass is over for good.
         let news = |id| told.open.contains(&id) || told.last.is_none_or(|last| id > last);
@@ -193,11 +223,22 @@ impl Duty for RunEnds {
         // A hold of the queue ends when its owner says so: nobody waits for its end.
         let awaited = open.iter().filter(|seen| !seen.entry.what.command.is_empty());
         let awaiting: BTreeSet<&String> = awaited.map(|seen| &seen.entry.what.owner).collect();
+        let long: BTreeMap<u64, (&Entry, i64)> = open
+            .iter()
+            .filter_map(|seen| Some((seen.entry.id, (&seen.entry, RunEnds::long(seen, now)?))))
+            .collect();
+        let short = open.iter().filter(|seen| seen.entry.what.lane == Lane::Short);
+        let behind = short.filter(|seen| seen.entry.started.is_none()).count();
         let tells = self.staff.read(|_, roster| {
             let began = begun
                 .iter()
                 .filter(|(id, _)| !told.begun.contains(id))
                 .map(|(_, (entry, started))| (&entry.what.owner, RunEnds::began(entry, *started), Wake::Now));
+            let hangs = long.iter().filter(|(id, _)| !told.long.contains(id));
+            let hangs = hangs.map(|(_, (entry, minutes))| {
+                let text = RunEnds::hangs(entry, *minutes, behind);
+                (&entry.what.owner, text, Wake::Now)
+            });
             let over = ended.iter().filter_map(|seen| {
                 let owner = &seen.entry.what.owner;
                 let passed = matches!(seen.state, State::Ended(End::Passed));
@@ -208,7 +249,11 @@ impl Duty for RunEnds {
                 Some((owner, self.told(seen)?, wake))
             });
             let mut texts: BTreeMap<&String, (Vec<String>, Wake)> = BTreeMap::new();
-            for (owner, text, wake) in began.chain(over).filter(|(owner, ..)| roster.member(owner).is_some()) {
+            for (owner, text, wake) in began
+                .chain(hangs)
+                .chain(over)
+                .filter(|(owner, ..)| roster.member(owner).is_some())
+            {
                 let (told, wakes) = texts.entry(owner).or_insert((Vec::new(), Wake::Ride));
                 told.push(text);
                 if wake == Wake::Now {
@@ -221,6 +266,7 @@ impl Duty for RunEnds {
                 .collect()
         })?;
         told.begun = begun.into_keys().collect();
+        told.long = long.into_keys().collect();
         told.last = open
             .iter()
             .chain(&over)
