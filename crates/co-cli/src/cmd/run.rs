@@ -271,7 +271,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     }
 }
 
-/// The line on GitHub under a run that was added; nothing where only this machine answers it.
+/// The line on GitHub above a run that was added; nothing where only this machine answers it.
 struct Told(Result<Option<Said>, Refusal>);
 
 impl fmt::Display for Told {
@@ -289,7 +289,7 @@ impl fmt::Display for Told {
             Ok(Some(Said::Silent(run))) => writeln!(f, "GitHub's jobs gave no answer to it: {run}"),
             Ok(Some(Said::Unseen)) => {
                 f.write_str(
-                    "GitHub has not tested these files: commit them and push a draft pull request; its answer ends this run if it comes before the turn\n",
+                    "GitHub has not tested these files, so this run does; once a draft pull request holds them, GitHub's answer ends it if it comes before the turn\n",
                 )
             }
             Err(error) => writeln!(f, "GitHub did not say whether it tested these files: {error}"),
@@ -360,7 +360,7 @@ impl AddArgs {
         let id = queue.start(what)?;
         let log = queue.runs.log(id);
         Ok(format!(
-            "run {id} waits in the {lane} lane, on the files as they are now, in {}; its output: {}\n{github}",
+            "{github}run {id} waits in the {lane} lane, on the files as they are now, in {}; its output: {}\n",
             starts.display(),
             log.display()
         ))
