@@ -206,7 +206,7 @@ impl Place {
     }
 
     fn daemon(&self) -> Result<Running<'_>, Refusal> {
-        let daemon = Running::start(self, &["daemon"])?;
+        let mut daemon = Running::start(self, &["daemon"])?;
         daemon.until(&["co daemon: serving on "])?;
         Ok(daemon)
     }
@@ -285,7 +285,7 @@ impl Place {
 
     /// The ringer sees the message of a member that no wake reaches.
     fn ringer(&self) -> Result<(), Refusal> {
-        let ringer = Running::start(self, &["msg", "ring"])?;
+        let mut ringer = Running::start(self, &["msg", "ring"])?;
         self.asked(Who::Second)?;
         ringer.until(&["no wake reaches this member", Who::Second.name()])
     }
@@ -372,6 +372,8 @@ struct Running<'a> {
     place: &'a Place,
     name: String,
     child: Child,
+    /// Whether the end of its log was heard, which comes once.
+    ended: bool,
     heard: Receiver<Heard>,
     says: mpsc::Sender<Heard>,
 }
@@ -399,6 +401,7 @@ impl<'a> Running<'a> {
         let running = Running {
             place,
             child,
+            ended: false,
             heard,
             says: says.clone(),
             name: name.clone(),
@@ -422,12 +425,12 @@ impl<'a> Running<'a> {
     }
 
     /// Waits for the line of its log that holds each of `words`.
-    fn until(&self, words: &[&str]) -> Result<(), Refusal> {
+    fn until(&mut self, words: &[&str]) -> Result<(), Refusal> {
         let says = self.says.clone();
         let signal = self.place.unwound.notify(move |signal| {
             says.send(Heard::Signal(signal)).ok();
         });
-        let (name, began) = (&self.name, Instant::now());
+        let began = Instant::now();
         let mut last = String::new();
         let why = loop {
             match self.heard.recv_timeout(START.saturating_sub(began.elapsed())) {
@@ -436,12 +439,15 @@ impl<'a> Running<'a> {
                     return Ok(());
                 }
                 Ok(Heard::Line(line)) => last = line,
-                Ok(Heard::End) => break "ended".to_owned(),
+                Ok(Heard::End) => {
+                    self.ended = true;
+                    break "ended".to_owned();
+                }
                 Ok(Heard::Signal(signal)) => break format!("is left, for signal {signal} came,"),
                 Err(_) => break format!("ran {START:?}"),
             }
         };
-        let words = words.join("…");
+        let (name, words) = (&self.name, words.join("…"));
         Err(Refusal::new(format!(
             "`{name}` {why} before it said `{words}`; its last line: {last}"
         )))
@@ -450,18 +456,19 @@ impl<'a> Running<'a> {
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        // One that ended already takes no signal.
-        kill_process(Pid::from_child(&self.child), Signal::TERM).ok();
+        if !self.ended {
+            kill_process(Pid::from_child(&self.child), Signal::TERM).ok();
+        }
         let began = Instant::now();
-        let ended = loop {
+        while !self.ended {
             match self.heard.recv_timeout(END.saturating_sub(began.elapsed())) {
-                Ok(Heard::End) => break true,
+                Ok(Heard::End) => self.ended = true,
                 Ok(_) => {}
-                Err(_) => break false,
+                Err(_) => {
+                    self.child.kill().ok();
+                    break;
+                }
             }
-        };
-        if !ended {
-            self.child.kill().ok();
         }
         self.child.wait().ok();
     }
