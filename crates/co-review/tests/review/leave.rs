@@ -82,7 +82,7 @@ fn a_row_let_go_reads_free_again_and_keeps_its_summary() -> Outcome {
 #[test]
 fn a_row_is_given_back_only_from_the_take_that_was_read() -> Outcome {
     let desk = desk()?;
-    let taken = desk.store().load(desk.id())?.row_takes.get("A").map(|take| take.at);
+    let taken = desk.store().load(&desk.task)?.row_takes.get("A").map(|take| take.at);
     let left = Left {
         name: "dev-9".to_owned(),
         row: "A".to_owned(),
