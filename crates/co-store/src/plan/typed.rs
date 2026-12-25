@@ -21,9 +21,9 @@ static REVIEW: LazyLock<Regex> = pattern!(r"(?i)^(?:in )?review\b");
 /// The state of a row that waits, which its `after` cell says.
 static WAITING: LazyLock<Regex> = pattern!(r"(?i)^waiting\b");
 /// The state of a row anybody it names may begin.
-pub(super) const OPEN: &str = "open";
+pub(crate) const OPEN: &str = "open";
 /// The cell of an `after` column that names nothing.
-pub(super) const NOTHING: &str = "any";
+pub(crate) const NOTHING: &str = "any";
 
 /// A row of a hand write that says what only `co` may, and the line that mends all of it where one can be told.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -143,7 +143,7 @@ fn take(row: &Row) -> Option<(&str, &str)> {
 }
 
 /// Whether `table` has the column that holds what its rows wait for.
-pub(super) fn waits(table: Option<&Table>) -> bool {
+pub(crate) fn waits(table: Option<&Table>) -> bool {
     has(table, NEEDS)
 }
 
@@ -338,7 +338,7 @@ impl Plan {
     }
 
     /// The table that holds `row`, one of its rows.
-    pub(super) fn table_of(&self, row: &Row) -> Option<&Table> {
+    pub(crate) fn table_of(&self, row: &Row) -> Option<&Table> {
         self.tables
             .iter()
             .find(|table| table.body.iter().any(|(_, at)| at.trim() == row.line))
