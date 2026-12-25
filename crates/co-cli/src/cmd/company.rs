@@ -494,6 +494,8 @@ impl Command for ForwardArgs {
                     let roster = Roster::of(&**store)?;
                     let undone = planned.undone(&task, &roster);
                     out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
+                    let astray = planned.astray(&task, &store.tasks()?.tasks);
+                    out.print(astray.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                     let mut post = Post { place, out };
                     post.brief_changed(&co, &id, &planned)?;
                     let ended = post.rows_ended(&mut co, &id, &planned);

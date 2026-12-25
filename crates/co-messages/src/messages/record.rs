@@ -12,6 +12,7 @@ use std::str::FromStr;
 use co_core::details::{Details, Say};
 use co_core::{At, Lenient, OneLine as _, PullRequestRef, RunRef, Sha, StoreJson, TooLong, WordId};
 use co_github::{Act, Before, Seen};
+use co_store::{Need, Stands};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
@@ -242,7 +243,7 @@ pub struct Imported {
 }
 
 /// What returns a parked ask to its member's queue, written as `co msg park --until` reads it: a message's id, a pull
-/// request's link or a moment.
+/// request's link, a moment, or what a plan's row can wait for beside these.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Until {
@@ -252,13 +253,16 @@ pub enum Until {
     Settled(PullRequestRef),
     /// This moment.
     Time(At),
+    /// A row of a named task done, a question of a task answered, a release out or a day begun, or that it never comes.
+    Need(Need),
 }
 
 /// A text that names no event a park waits for.
 #[derive(Debug, Error)]
 #[error(
-    "{0:?} names no message, pull request or time: give M-0001, https://github.com/<owner>/<repo>/pull/<n> or \
-         2026-12-17T18:00:00+00:00"
+    "{0:?} names nothing a park waits for: give a message (M-0001), a pull request's link, a time \
+         (2026-12-17T18:00:00+00:00), a day (2026-12-31), a row with its task (T-0001 Name), a question (Q-0001) or a \
+         release (release:<owner>/<repo>@<tag>)"
 )]
 pub struct UntilError(String);
 
@@ -273,10 +277,14 @@ impl FromStr for Until {
             return Ok(Until::Settled(pr));
         }
         // A member types any full RFC 3339 time, such as one that ends in Z; the log holds co's own form of it.
-        text.parse()
-            .or_else(|_| text.parse::<Timestamp>().map(At::from))
-            .map(Until::Time)
-            .map_err(|_| UntilError(text.to_owned()))
+        if let Ok(at) = text.parse().or_else(|_| text.parse::<Timestamp>().map(At::from)) {
+            return Ok(Until::Time(at));
+        }
+        let need = Need::of(text.trim());
+        match need.is_whole() {
+            true => Ok(Until::Need(need)),
+            false => Err(UntilError(text.to_owned())),
+        }
     }
 }
 
@@ -286,6 +294,7 @@ impl fmt::Display for Until {
             Until::Answer(id) => id.fmt(f),
             Until::Settled(pr) => pr.fmt(f),
             Until::Time(at) => at.fmt(f),
+            Until::Need(need) => f.write_str(&need.text),
         }
     }
 }
@@ -307,6 +316,16 @@ pub struct Parked {
     pub reason: String,
 }
 
+impl From<Parked> for Record {
+    /// Its line, of a kind of its own where what returns the ask is a plan's need.
+    fn from(parked: Parked) -> Record {
+        match parked.until {
+            Until::Need(_) => Record::ParkedNeed(parked),
+            Until::Answer(_) | Until::Settled(_) | Until::Time(_) => Record::Parked(parked),
+        }
+    }
+}
+
 /// The daemon's word that a pull request an ask waits for merged or closed, read from GitHub after `watch.github`
 /// reported it: each ask parked until it returns to its member's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -318,6 +337,18 @@ pub struct Settled {
     /// Whether it closed unmerged, which ends each open merge line naming it.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub closed: bool,
+}
+
+/// The daemon's word that what an ask waits for beside a message, a pull request and a moment has come, or never does:
+/// each ask parked until it returns to its member's queue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Met {
+    /// What the asks were parked until.
+    pub until: Until,
+    /// When it was read.
+    pub at: At,
+    /// How it stands.
+    pub stands: Stands,
 }
 
 /// How GitHub read a pull request settled.
@@ -810,8 +841,14 @@ pub enum Record {
     Decided(Decided),
     /// An ask parked.
     Parked(Parked),
+    /// One parked until a plan's need: a `co` that reads none in a `parked` line passes over this kind, its daemon
+    /// starts, and the ask stands in its member's queue.
+    #[serde(rename = "parked_need")]
+    ParkedNeed(Parked),
     /// A pull request an ask waits on merged or closed.
     Settled(Settled),
+    /// What an ask waits for came, or never comes.
+    Met(Met),
     /// An ask sent as a merge line.
     #[serde(rename = "merge_line")]
     MergeLine(MergeLine),

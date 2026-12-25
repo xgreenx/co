@@ -9,9 +9,10 @@ use std::time::Instant;
 
 use co_core::{At, Deadline as _, PullRequestRef, Refusal, RunRef, Sha, TaskId, Whole as _};
 use co_store::raised::{TaskQuestions, TellsQuestions};
+use co_store::{Needed, Stands};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
-use super::record::{Ending, MessageId, Record, RunNow, Sent, Settling};
+use super::record::{Ending, MessageId, Met, Record, RunNow, Sent, Settling, Until};
 
 /// The daemon's [`Mailroom`], shared by every `msg.*` answer.
 pub struct Room {
@@ -298,6 +299,24 @@ impl Room {
             |_, logged| logged,
         )
         .map_err(Unappended::flat)
+    }
+
+    /// Logs how each of `needs` stands that has come or never comes, as read at `at`, which returns each ask parked until
+    /// it to its member's queue. One that no ask waits for, or that is still open, logs nothing.
+    pub fn meet(&self, needs: &[Needed], at: At) -> Result<(), MailroomError> {
+        let staged = |mailroom: &Mailroom| {
+            let over = needs.iter().filter(|one| one.stands != Stands::Open);
+            let waited = over.filter(|one| mailroom.needs().any(|need| *need == one.need));
+            let met = waited.map(|one| {
+                Record::Met(Met {
+                    until: Until::Need(one.need.clone()),
+                    at,
+                    stands: one.stands,
+                })
+            });
+            Ok((met.collect(), ()))
+        };
+        self.append(staged, |_, ()| ()).map_err(Unappended::flat)
     }
 
     /// Logs that `ending` of `pr` came at `at`, which takes each item waiting on it off the owner's list and tells the

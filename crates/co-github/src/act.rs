@@ -380,9 +380,9 @@ pub(crate) trait OnGitHub {
     fn before(&self, github: &Gh, again: AskAgain, before: Before) -> Result<Before, ActError>;
 
     /// Brings what the act is done on from what stood there `before` to where GitHub takes it, on the account of `sign`,
-    /// right before [`OnGitHub::send`]; gives why the act still can't be done.
-    fn prepare(&self, _: &Gh, _: AskAgain, _: Sign<'_>, _: &Before) -> Result<Option<String>, GitHubError> {
-        Ok(None)
+    /// right before [`OnGitHub::send`].
+    fn prepare(&self, _: &Gh, _: AskAgain, _: Sign<'_>, _: &Before) -> Result<Prepared, GitHubError> {
+        Ok(Prepared::Goes { text: None })
     }
 
     /// What GitHub shows of the act since `before`. `link` is the run that its start gave.
@@ -410,14 +410,33 @@ pub(crate) trait OnGitHub {
     }
 
     /// Asks GitHub to do it, on the account of `sign`, and gives the run it started, where it starts one.
-    /// A run it has just made is asked for `again`. `before` is the look ahead of its start.
+    /// A run it has just made is asked for `again`.
     fn send(
         &self,
         github: &Gh,
         again: AskAgain,
         sign: Sign<'_>,
-        before: &Before,
+        ready: Ready<'_>,
     ) -> Result<Option<String>, GitHubError>;
+}
+
+/// What an act is sent with.
+pub(crate) struct Ready<'a> {
+    /// The look ahead of its start.
+    before: &'a Before,
+    /// What [`OnGitHub::prepare`] gave for it.
+    text: Option<String>,
+}
+
+/// Whether an act can be sent.
+pub(crate) enum Prepared {
+    /// It can.
+    Goes {
+        /// What a merge writes below the title of its commit; none where GitHub's own text stands.
+        text: Option<String>,
+    },
+    /// It can't, and why.
+    Stopped(String),
 }
 
 /// What GitHub shows of an act on what was there before.

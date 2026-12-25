@@ -12,6 +12,8 @@ use co_store::{Need, What};
 use co_watch::duty::{Duty as _, Tell};
 use co_watch::published::Releases;
 
+use crate::duties;
+
 const TASK: &str = "T-0001";
 const OUT: &str = "https://github.com/ada/engine/releases/tag/v1.2.0";
 const DRAFT: &str = "https://github.com/ada/engine/releases/tag/v1.3.0";
@@ -26,6 +28,8 @@ fn release(link: &str) -> ReleaseRef {
 /// A task whose rows wait for releases, and the duty that asks a GitHub for them.
 struct Desk {
     tasks: TaskFolder,
+    /// Whose messages the asks are.
+    company: duties::Desk,
     duty: Releases<FakeGitHub>,
     /// What the duty told before.
     told: BTreeSet<ReleaseRef>,
@@ -34,7 +38,7 @@ struct Desk {
 impl Desk {
     /// One row for each release of `named`, on `github`.
     fn open(named: &[&str], github: FakeGitHub) -> Desk {
-        let tasks = TaskFolder::open();
+        let (tasks, company) = (TaskFolder::open(), duties::Desk::new());
         tasks.create("a tool", &session("local_lead"));
         let rows: String = named
             .iter()
@@ -48,10 +52,12 @@ impl Desk {
         let duty = Releases {
             store: Arc::new(Store::folder(tasks.root())),
             github: Arc::new(github),
+            room: Arc::clone(&company.room),
             routing: config.routing,
         };
         Desk {
             tasks,
+            company,
             duty,
             told: BTreeSet::new(),
         }
@@ -86,6 +92,24 @@ fn a_release_is_recorded_once_it_is_out() {
     assert_eq!(desk.pass(), [release(OUT)]);
     let of = |link| desk.duty.github.count(&Asked::Published(release(link)));
     assert_eq!((of(OUT), of(DRAFT)), (1, 2));
+}
+
+/// Breaks: ask only for the releases that rows name, and an ask parked until another stays out for good; return one whose
+/// release is a draft still.
+#[test]
+fn an_ask_parked_until_a_release_no_row_names_comes_back_once_it_is_out_or_hidden() {
+    let github = FakeGitHub {
+        published: [release(OUT)].into(),
+        hidden: ["ada/secret".parse().expect("a repository")].into(),
+        ..FakeGitHub::new()
+    };
+    let mut desk = Desk::open(&[], github);
+    let secret = "https://github.com/ada/secret/releases/tag/v1";
+    let [out, _, hidden] =
+        [("M-200101", OUT), ("M-200102", DRAFT), ("M-200103", secret)].map(|(id, need)| desk.company.parks(id, need));
+    assert_eq!(desk.company.queue(), []);
+    assert_eq!(desk.pass(), [], "no task records it");
+    assert_eq!(desk.company.queue(), [out, hidden]);
 }
 
 /// Break: take a read that failed for a release that is out.

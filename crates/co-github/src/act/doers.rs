@@ -17,7 +17,9 @@ use crate::act::program::{Programs, Runnable as _};
 use crate::act::pull_request::{Approvals as _, OnPull};
 use crate::act::release::OnRelease;
 use crate::act::workflow::OnRun;
-use crate::act::{Act, ActError, Acting, Before, Ended, HeldBack, OnGitHub, Rules, Seen, Stood, WaitsOn};
+use crate::act::{
+    Act, ActError, Acting, Before, Ended, HeldBack, OnGitHub, Prepared, Ready, Rules, Seen, Stood, WaitsOn,
+};
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
 use crate::{AskAgain, Gh, GitHub as _};
@@ -121,9 +123,9 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         };
         // With 405 and 409 GitHub answers how the pull request stands; any other no is to the call itself.
         let refuses = |status| (400..500).contains(&status) && ![405, 409].contains(&status);
-        match on.prepare(self.github, self.again, sign, before) {
-            Ok(None) => {}
-            Ok(Some(why)) => return Ended::HeldBack(why),
+        let text = match on.prepare(self.github, self.again, sign, before) {
+            Ok(Prepared::Goes { text }) => text,
+            Ok(Prepared::Stopped(why)) => return Ended::HeldBack(why),
             Err(e) => {
                 let why = format!("GitHub did not make it ready for the act: {e}");
                 return match e.refused(refuses) {
@@ -132,8 +134,8 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
                     false => Ended::HeldBack(why),
                 };
             }
-        }
-        match on.send(self.github, self.again, sign, before) {
+        };
+        match on.send(self.github, self.again, sign, Ready { before, text }) {
             Ok(link) => Ended::Took { link },
             Err(e @ GitHubError::Paused { .. }) => Ended::Limited(e.to_string()),
             Err(ref e @ GitHubError::Failed { ref stderr, .. }) => {

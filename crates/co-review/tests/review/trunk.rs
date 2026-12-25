@@ -5,12 +5,13 @@ use std::slice;
 
 use co_fixtures::github::{FakeGitHub, TRUNK};
 use co_fixtures::tasks::{HEAD, REPO, URL};
-use co_github::{Conclusion, MainRow, WorkflowRun};
+use co_github::{Conclusion, MainRow, MergeMethod, WorkflowRun};
 use co_review::merge::{MergeRequest, Merged, Merging, Trunk};
 
 use crate::by_itself::{job, pushed};
 use crate::fixture::{Desk, Outcome};
 use crate::merge::{Merges as _, github};
+use crate::press::merge;
 
 /// The checks of [`REPO`]'s main branch: whether its red stops a merge, and its runs, the newest first.
 struct Main {
@@ -89,6 +90,16 @@ fn a_red_main_stops_the_next_merge_until_a_run_passes() -> Outcome {
     let passed = pushed(8, "ci.yml", Conclusion::Success)?;
     let merged = Main::stopping(vec![going(9)?, passed, red()?]).merges(&desk, None)??;
     assert_eq!(merged.trunk, None);
+    Ok(())
+}
+
+/// Break: ask the branch in `before_press` too, and the owner has no button.
+#[test]
+fn the_owners_press_merges_onto_a_main_that_stops_the_command() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let red = Main::stopping(vec![pushed(7, "ci.yml", Conclusion::Failure)?]);
+    assert!(red.merges(&desk, None)?.is_err());
+    desk.ready(&red.github(), &merge(MergeMethod::Squash, false)?)?;
     Ok(())
 }
 

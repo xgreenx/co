@@ -15,7 +15,7 @@ use crate::store::{ReadStore, StoreError};
 use crate::task::Task;
 
 /// A task's step and title, its members by role, how many of its PRs are open and whose move each of those waits on, its
-/// open blockers, and the open rows of the plan `co plan` last wrote, each with its owner.
+/// open blockers, and the open rows of the plan `co plan` last wrote, each with its owner and its points.
 pub struct Page(String);
 
 /// Why a task has no page.
@@ -77,7 +77,11 @@ impl Page {
         let rows = plan.open_rows();
         page += &format!("open rows, {}\n", rows.len());
         for row in rows {
-            page += &format!("  {}  {}\n", Row::cut(&row.label), called::row(&row.owner));
+            let points = row
+                .points
+                .map(|points| format!("  points {points}"))
+                .unwrap_or_default();
+            page += &format!("  {}  {}{points}\n", Row::cut(&row.label), called::row(&row.owner));
         }
         Ok(Page(page))
     }

@@ -356,13 +356,13 @@ const TASKS: [Sample; 5] = [
 
 impl Sample {
     fn plan(&self) -> String {
-        let done = (1..=self.done).map(|n| format!("| Part{n} | dev-1 | done |\n"));
+        let done = (1..=self.done).map(|n| format!("| Part{n} | dev-1 | 2 | done |\n"));
         let open = self
             .open
             .iter()
-            .map(|(row, owner)| format!("| {row} | {owner} | open |\n"));
+            .map(|(row, owner)| format!("| {row} | {owner} |  | open |\n"));
         let rows: String = done.chain(open).collect();
-        format!("| row | owner | state |\n|---|---|---|\n{rows}")
+        format!("| row | owner | points | state |\n|---|---|---|---|\n{rows}")
     }
 }
 

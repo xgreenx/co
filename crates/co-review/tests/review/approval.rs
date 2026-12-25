@@ -20,6 +20,7 @@ use tempfile::TempDir;
 use crate::by_itself::{job, pushed};
 use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told};
 use crate::merge::{AT_ONCE, Merges, OLD, github, review};
+use crate::pins::{Case, DOCS, OF};
 
 /// The app the rules of the base take their check from.
 const RUNNER: u64 = 15;
@@ -301,6 +302,19 @@ fn a_manager_s_merge_brings_the_approval_github_asks_for() -> Outcome {
     assert_eq!((shop.merges.get(), shop.withdrawn.get()), (1, 0));
     let thread = Shop::thread(&desk)?;
     assert!(thread.contains(&format!("approves {HEAD}")), "{thread}");
+    Ok(())
+}
+
+/// Break: merge the approved request with no facts written, as `Company::land` does for every other merge.
+#[test]
+fn a_pinned_line_merged_with_the_approval_writes_its_facts() -> Outcome {
+    let mut shop = Shop::open()?;
+    let url = shop.pr.to_string();
+    Case::good().in_docs().tell(&mut shop.github, &url);
+    let desk = shop.desk()?.with_a_line_pinned(SECOND_REPO, DOCS, OF, &[])?;
+    assert_eq!(shop.merged(&desk, "manager", &shop.request()?)?, Ok(true));
+    let thread = Shop::thread(&desk)?;
+    assert!(thread.contains("every check passed there"), "{thread}");
     Ok(())
 }
 
