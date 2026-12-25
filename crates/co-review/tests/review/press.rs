@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use co_core::company::{OWNER, OWNER_LOGIN};
+use co_core::company::OWNER_LOGIN;
 use co_core::{Build, Decision, MergesWithoutOwner, PrLinked, PrState, PullRequestRef, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
@@ -423,7 +423,7 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
         word: None,
     };
     desk.write_to(&another, "manager", asks)?;
-    let waits = format!("{part}, which it joins: {another} asks {OWNER} about each merge (co task merges)");
+    let waits = format!("{part}, which it joins: {another} asks you about every pull request.");
     assert_eq!(
         fact(&desk.ready(&joint, &act)?, "It needs you for"),
         Some(waits.as_str())
