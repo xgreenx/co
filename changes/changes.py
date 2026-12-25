@@ -63,6 +63,9 @@ def part(written: str, found: dict[str, list[Path]]) -> str:
     pieces = re.split(rf"^({titles})$", written, flags=re.MULTILINE)
     if re.search(r"^- ", pieces[0], flags=re.MULTILINE):
         raise Refused("CHANGELOG.md: an item stands above the first section of the open part")
+    twice = [title for title in SECTIONS.values() if pieces[1::2].count(title) > 1]
+    if twice:
+        raise Refused(f"CHANGELOG.md: the open part has {twice[0]} twice: join the two")
     old = dict(zip(pieces[1::2], pieces[2::2]))
     texts = {
         title: "\n".join(text.strip("\n") for text in [old.get(title, ""), *map(Path.read_text, found[section])] if text)
