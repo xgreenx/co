@@ -316,24 +316,22 @@ impl Store {
         })
     }
 
-    /// Whether the last commit holds each of these files as given.
-    pub(crate) fn committed(&self, files: &[(String, Vec<u8>)]) -> bool {
+    /// Whether the last commit holds each of these files as given; an error where git can't say.
+    pub(crate) fn committed(&self, files: &[(String, Vec<u8>)]) -> Result<bool, StoreError> {
         if !self.git || files.is_empty() {
-            return false;
+            return Ok(false);
         }
         let mut args = vec!["ls-tree", "-z", "HEAD", "--"];
         args.extend(files.iter().map(|(path, _)| path.as_str()));
-        let Ok(listed) = self.run(&args, None) else {
-            return false;
-        };
+        let listed = self.run(&args, None)?;
         let held: BTreeMap<&str, Blob> = listed
             .split('\0')
             .filter_map(|entry| entry.split_once('\t'))
             .filter_map(|(meta, path)| Some((path, Blob::from(meta.split_whitespace().nth(2)?))))
             .collect();
-        files
+        Ok(files
             .iter()
-            .all(|(path, data)| held.get(path.as_str()) == Some(&Blob::of(Some(data))))
+            .all(|(path, data)| held.get(path.as_str()) == Some(&Blob::of(Some(data)))))
     }
 
     /// Renames the message log to an older one once it passed [`ROTATE_AT`], in a commit of its own. The write that
@@ -375,7 +373,7 @@ impl Store {
         let Err(error) = renamed else {
             return;
         };
-        if self.committed(&[(older, data.to_vec())]) {
+        if matches!(self.committed(&[(older, data.to_vec())]), Ok(true)) {
             return;
         }
         if matches!((file.try_exists(), log.try_exists()), (Ok(true), Ok(false)))
