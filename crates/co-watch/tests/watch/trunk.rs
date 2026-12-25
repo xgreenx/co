@@ -146,6 +146,7 @@ impl Branch {
             branch: "main".into(),
             workflows: BTreeMap::from([("ci.yml".to_owned(), "ci".to_owned())]),
             repair,
+            stops_merges: false,
         };
         let mut ground = Ground::of(&folder, github);
         ground.mains = vec![row];

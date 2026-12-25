@@ -375,7 +375,7 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
 }
 
 /// The run `id` of `workflow` that a push to the default branch started, which ended as `conclusion`.
-fn pushed(id: u64, workflow: &str, conclusion: Conclusion) -> Outcome<WorkflowRun> {
+pub(crate) fn pushed(id: u64, workflow: &str, conclusion: Conclusion) -> Outcome<WorkflowRun> {
     Ok(WorkflowRun {
         id,
         workflow: workflow.to_owned(),
@@ -389,7 +389,7 @@ fn pushed(id: u64, workflow: &str, conclusion: Conclusion) -> Outcome<WorkflowRu
 }
 
 /// How the job `name` of a run ended, on a `machine` or without one.
-fn job(name: &str, machine: bool, conclusion: Conclusion) -> JobAttempt {
+pub(crate) fn job(name: &str, machine: bool, conclusion: Conclusion) -> JobAttempt {
     JobAttempt {
         id: 1,
         name: name.to_owned(),

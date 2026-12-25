@@ -16,8 +16,8 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
-    Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
-    Routing, Sha, ShortSha, Subject, System, TEAM_LEAD, TaskId, Verdict, WATCHER,
+    Acts, Body, Config, Decision, DecisionId, Left, MANAGER, MainRow, PullRequestRef, PushRef, QuestionId, Refusal,
+    RoleKey, Routing, Sha, ShortSha, Subject, System, TEAM_LEAD, TaskId, Verdict, WATCHER,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::needs::Question;
@@ -42,7 +42,7 @@ use co_review::holds::Holds;
 use co_review::leave::{HowFar, Leaving};
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
-use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading};
+use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading, Trunk};
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
@@ -1066,6 +1066,10 @@ pub struct MergeArgs {
     /// runs doesn't stop it then, where git's own revert of that merge gives the same files.
     #[arg(long, value_name = "URL", requires = "decision")]
     reverts: Option<PullRequestRef>,
+    /// What this PR mends on the red main branch it goes into, for one PR a call. Without it nothing merges there while
+    /// the newest run that tells is red, where the branch's row in build/runs.toml says `stops_merges`.
+    #[arg(long, value_name = "WHAT IS RED")]
+    mends: Option<String>,
 }
 
 /// A word that names no merge line.
@@ -1103,6 +1107,7 @@ impl MergeArgs {
             read,
             decision,
             reverts,
+            mends: _,
         } = self;
         if !re.is_empty() && (url.is_some() || at.is_some()) {
             return (Vec::new(), vec![Refusal::new(format!("{}.", MergeArgs::EITHER))]);
@@ -1170,6 +1175,9 @@ impl MergeArgs {
                 "--decision is the owner's yes to one PR: name its merge line alone.",
             ));
         }
+        if self.mends.is_some() && self.re.len() > 1 {
+            return Err(Refusal::new("--mends is what one PR mends: name its merge line alone."));
+        }
         let lines = match self.re.is_empty() {
             true => Vec::new(),
             false => ask::<MergeLinesRoute>(post.place.daemon()?, &self.re, ANSWER)?,
@@ -1178,11 +1186,19 @@ impl MergeArgs {
         let Post { place, out } = post;
         let approvals = &co.config.approvals;
         let doers = CompanyDoers::installed(github, co.build, approvals, &place.records_home()?, &place.state_dir()?)?;
+        let mains = place.mains().or_else(|why| {
+            out.print(format_args!("whether a main branch is red is not known: {why}\n"))?;
+            Ok::<_, Refusal>(Vec::new())
+        })?;
         let by = Merging {
             github: &**github,
             acting: &doers,
             acts: Acts::installed(co.build)?,
             again: AskAgain::default(),
+            trunk: Trunk {
+                mains: &mains,
+                mends: self.mends.as_deref(),
+            },
         };
         // Ahead of every look: a merge may not go by an approval that an earlier run left.
         let left = LeftApprovals {
@@ -1235,8 +1251,9 @@ impl MergeArgs {
                     unnamed,
                     yes,
                     approved,
+                    trunk,
                 }) => {
-                    for line in unnamed {
+                    for line in unnamed.into_iter().chain(trunk) {
                         out.print(format_args!("{line}\n"))?;
                     }
                     let login = by.map(|login| format!(", as {login}")).unwrap_or_default();
@@ -1550,6 +1567,13 @@ impl crate::Company<'_> {
     /// This call's config with the merge gate as origin/main holds it: what decides a merge.
     pub(crate) fn gated(&self) -> Result<Config, Refusal> {
         MainHead::of(self.env(), &self.main_checkout()?).gated(self.config()?)
+    }
+
+    /// The main branches whose checks are watched, as origin/main holds them.
+    fn mains(&self) -> Result<Vec<MainRow>, Refusal> {
+        let checkout = self.main_checkout()?;
+        let main = MainHead::of(self.env(), &checkout);
+        main.mains(&main.pin()?)
     }
 
     /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed.

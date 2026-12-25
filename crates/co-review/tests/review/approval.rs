@@ -5,18 +5,21 @@ use std::collections::BTreeMap;
 use std::{fs, slice};
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{Account, Acts, At, Conclusion, Decision, Doer, PrLinked, PrState, PullRequestRef, Sha, Verdict};
-use co_fixtures::github::{FakeGitHub, Since};
+use co_core::{
+    Account, Acts, At, Conclusion, Decision, Doer, MainRow, PrLinked, PrState, PullRequestRef, Sha, Verdict,
+};
+use co_fixtures::github::{FakeGitHub, Since, TRUNK};
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull, subject, verdict_of};
 use co_github::{
     Act, ActError, Acting, Before, GitHubReview, HeadRecord, HeadRun, HeldBack, Login, MergeState, MergeStatus, Push,
     PushKind, RequiredRun, ReviewDecision, ReviewState, Seen,
 };
 use co_ledger::decisions::{Ends, Level};
-use co_review::merge::{MergeRequest, Merging, Reading};
+use co_review::merge::{MergeRequest, Merging, Reading, Trunk};
 use co_sys::FileLock;
 use tempfile::TempDir;
 
+use crate::by_itself::{job, pushed};
 use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told};
 use crate::merge::{AT_ONCE, Merges, OLD, github, review};
 
@@ -50,6 +53,8 @@ struct Shop<'d> {
     approvals: RefCell<Vec<Sha>>,
     merges: Cell<usize>,
     withdrawn: Cell<usize>,
+    /// The main branches whose checks are watched.
+    mains: Vec<MainRow>,
 }
 
 impl Shop<'_> {
@@ -90,6 +95,7 @@ impl Shop<'_> {
             approvals: RefCell::default(),
             merges: Cell::new(0),
             withdrawn: Cell::new(0),
+            mains: Vec::new(),
         })
     }
 
@@ -198,6 +204,10 @@ impl Merges for Shop<'_> {
             acting: self,
             acts: Acts::read(folder, true).expect("a table"),
             again: AT_ONCE,
+            trunk: Trunk {
+                mains: &self.mains,
+                mends: None,
+            },
         }
     }
 }
@@ -305,6 +315,24 @@ fn only_a_repository_the_company_names_is_approved_there() -> Outcome {
     };
     let why = shop.refused(&shop.desk()?)?;
     assert!(why.contains("approv"), "{why}");
+    Ok(())
+}
+
+/// Break: ask how the main branch stands only where no approval is missing.
+#[test]
+fn nothing_is_approved_onto_a_red_main() -> Outcome {
+    let mut shop = Shop::open()?;
+    shop.mains = MainRow::read(&format!(
+        "[[main]]\nrepo = {SECOND_REPO:?}\nbranch = {TRUNK:?}\nrepair = \"30m\"\nstops_merges = true\n\
+         workflows = {{ \"ci.yml\" = \"ci\" }}\n"
+    ))?;
+    let asked = [SECOND_REPO, "ci.yml", "push", TRUNK].map(str::to_owned);
+    let red = vec![pushed(7, "ci.yml", Conclusion::Failure)?];
+    shop.github.workflow_runs = BTreeMap::from([(asked, red)]).into();
+    let failed = vec![job("ci", true, Conclusion::Failure)];
+    shop.github.attempts.insert((SECOND_REPO.to_owned(), 7), failed);
+    let why = shop.refused(&shop.desk()?)?;
+    assert!(why.contains("--mends"), "{why}");
     Ok(())
 }
 

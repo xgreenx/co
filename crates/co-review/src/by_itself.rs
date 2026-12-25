@@ -173,7 +173,7 @@ impl Leaves {
     /// What the checks on the default branch of `repo` leave to a person, as `mains` names them: of each workflow, the
     /// last run that says something of its files. One that was cancelled, got no machine or still goes on says nothing.
     /// A job that is `spared` keeps nothing, and hides no older run while another job of its own did not pass.
-    fn red(
+    pub(crate) fn red(
         github: &impl GitHub,
         repo: &Repo,
         mains: &[MainRow],

@@ -20,6 +20,9 @@ pub struct MainRow {
     pub workflows: BTreeMap<String, String>,
     /// How long a red branch waits for its repair before the team lead hears again, such as `30m`.
     pub repair: SignedDuration,
+    /// Whether `co pr merge` merges nothing onto the branch while it is red, but what mends it.
+    #[serde(default)]
+    pub stops_merges: bool,
 }
 
 /// The file's `[[main]]` rows; its others are the run watch's.
@@ -29,15 +32,30 @@ struct MainRows {
     main: Vec<MainRow>,
 }
 
+impl MainRows {
+    /// The rows, refused where one stops merges and names no check that could turn red.
+    fn judged(self) -> Result<Vec<MainRow>, ConfigError> {
+        match self
+            .main
+            .iter()
+            .find(|row| row.stops_merges && row.workflows.is_empty())
+        {
+            Some(row) => Err(ConfigError::Empty {
+                place: format!("{RUNS}: workflows of {}, which stops_merges needs,", row.repo),
+            }),
+            None => Ok(self.main),
+        }
+    }
+}
+
 impl MainRow {
     /// The rows of `runs.toml` in `build`; none where there is no such file.
     pub fn all(build: &Build) -> Result<Vec<MainRow>, ConfigError> {
-        let rows: MainRows = build.read_if_there(RUNS)?.unwrap_or_default();
-        Ok(rows.main)
+        build.read_if_there::<MainRows>(RUNS)?.unwrap_or_default().judged()
     }
 
     /// The rows in `text`, a runs file's.
     pub fn read(text: &str) -> Result<Vec<MainRow>, ConfigError> {
-        Build::parse::<MainRows>(RUNS, text).map(|rows| rows.main)
+        Build::parse::<MainRows>(RUNS, text)?.judged()
     }
 }

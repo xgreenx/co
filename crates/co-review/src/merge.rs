@@ -28,7 +28,10 @@ use crate::decided::Yes;
 use crate::holds::Held;
 use crate::state::{LastVerdict, Quoted, Standing, State};
 
+pub use trunk::Trunk;
+
 mod approval;
+mod trunk;
 
 /// What keeps a request from merging inside a joint one.
 pub(crate) enum PartStop {
@@ -77,6 +80,8 @@ pub struct Merging<'a, G, A> {
     pub acts: Acts,
     /// How GitHub is asked again for what it does not tell yet.
     pub again: AskAgain,
+    /// Which main branches take no merge while they are red.
+    pub trunk: Trunk<'a>,
 }
 
 impl<G, A: Acting> Merging<'_, G, A> {
@@ -334,6 +339,7 @@ impl Mergeable<'_> {
                 unnamed: self.unnamed,
                 yes,
                 approved: false,
+                trunk: None,
             }),
             Seen::NotDone { why } | Seen::Waits { why, .. } => {
                 Err(Refusal::new(format!("{pr} is not merged as asked: {why}.")))
@@ -365,6 +371,8 @@ pub struct Merged {
     pub yes: Option<Yes>,
     /// Whether it was approved from the owner's account just before.
     pub approved: bool,
+    /// What [`Trunk`] tells of the branch it went into.
+    pub trunk: Option<String>,
 }
 
 /// What became of one request.
@@ -501,16 +509,24 @@ impl Company<'_, Store> {
                 state,
                 mergeable,
             } = looked;
-            let merged = match mergeable {
-                Ok(mergeable) => mergeable.merge(&by, |method, yes| {
-                    // It may take seconds, in which a stop can come.
-                    before(request, method);
-                    Ok(self.unstopped(by.github, request, yes)?)
-                }),
-                Err(why) => self
-                    .merged_with_approval(&by, request, state.as_ref(), &before)
-                    .unwrap_or_else(|| Err(why.into())),
-            };
+            let merged = by.trunk.lets(by.github, request).and_then(|told| {
+                let merged = match mergeable {
+                    Ok(mergeable) => mergeable.merge(&by, |method, yes| {
+                        // It may take seconds, in which a stop can come.
+                        before(request, method);
+                        Ok(self.unstopped(by.github, request, yes)?)
+                    }),
+                    Err(why) => self
+                        .merged_with_approval(&by, request, state.as_ref(), &before)
+                        .unwrap_or_else(|| Err(why.into())),
+                };
+                let merged = merged?;
+                let trunk = match by.trunk.mends {
+                    Some(_) => told.map(|told| self.noted(request, told)),
+                    None => told,
+                };
+                Ok(Merged { trunk, ..merged })
+            });
             moved |= merged.is_ok();
             Attempt { request, state, merged }
         })

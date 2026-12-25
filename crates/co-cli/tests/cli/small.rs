@@ -21,7 +21,7 @@ use co_review::company::{Assignment, Company, CompanyError};
 use co_review::holds::Holds;
 use co_review::link::{Link, LinkedFrom};
 use co_review::live::Live;
-use co_review::merge::{MergeRequest, Merging};
+use co_review::merge::{MergeRequest, Merging, Trunk};
 use co_review::verdict::Judgment;
 use co_store::log::LogRow as _;
 use co_store::origin::NAMED;
@@ -266,6 +266,7 @@ impl Office {
                 times: 1,
                 apart: Duration::ZERO,
             },
+            trunk: Trunk::default(),
         };
         let mut manager = self.member(key);
         let attempt = manager
