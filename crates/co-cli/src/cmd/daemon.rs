@@ -26,14 +26,13 @@ use std::time::{Duration, Instant};
 
 use clap::Args;
 use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
-use co_command::git::GitValue;
 use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
     StaffLimits, System, SystemClock, WATCHER, Wakes,
 };
-use co_github::{Carry, FetchLogin, Gh, Known, Mirrors, Source};
+use co_github::{Carry, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
@@ -113,6 +112,7 @@ use routes::{Followed, Routes};
 use spent::TallySpending;
 use staffed::StoreStaffed;
 
+use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::Print;
 use crate::cmd::reading::AppReads;
 use crate::unwound::Unwound;
@@ -1059,14 +1059,9 @@ impl Daemon {
     /// The copies of the repositories in which git tries merges, in the folder `name` of the daemon's state, signed in as
     /// the App where it is installed.
     pub fn mirrors(&self, name: &str) -> Mirrors {
-        let login = if AppConfig::named(&self.build) {
-            FetchLogin::Helper(GitValue::AppHelper.to_string())
-        } else {
-            FetchLogin::Home
-        };
         Mirrors {
             folder: self.home.state_dir(&self.id).join(name),
-            source: Source::github(login),
+            source: Source::github(self.build.fetches_as()),
         }
     }
 

@@ -3,10 +3,11 @@
 use std::slice;
 
 use co_core::company::OWNER;
-use co_core::{Decision, DecisionId, MergesWithoutOwner, PrLinked, PullRequestRef, Verdict};
+use co_core::{At, Decision, DecisionId, MergesWithoutOwner, PrLinked, PullRequestRef, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull, subject, verdict_of};
+use co_github::{MergeStatus, RollupState};
 use co_ledger::Signature;
 use co_ledger::decisions::{Ends, Ledger, Level};
 use co_review::merge::{MergeRequest, Reading};
@@ -28,6 +29,7 @@ fn request(decision: Option<DecisionId>) -> Outcome<MergeRequest> {
             decision,
         }),
         decision,
+        reverts: None,
     })
 }
 
@@ -240,6 +242,67 @@ fn a_yes_for_one_act_merges_only_the_request_it_links() -> Outcome {
     assert!(refused.contains("for one act and does not link"), "{refused}");
     let (id, merged) = tried(&format!("{URL} may merge"))?;
     assert_eq!(merged, Ok(Some(id)));
+    Ok(())
+}
+
+/// Breaks, each in turn: pass the check without the owner's word, or by a word on something else; take the yes to the
+/// merge itself, unread, for one to its revert; or ask git nothing of what the request changes.
+#[test]
+fn a_revert_passes_a_red_check_by_the_owners_word_alone() -> Outcome {
+    let undone = format!("{URL}0");
+    let desk = Desk::open()?.approved(URL)?.later();
+    let red = |reverts: bool| {
+        let mut github = with(|ci, merge, _| {
+            ci.state = Some(RollupState::Failure);
+            ci.required = vec!["ci".to_owned()];
+            ci.failing = vec!["ci".to_owned()];
+            merge.status = MergeStatus::Blocked;
+        })?;
+        github.reverts = reverts.then(|| (URL.to_owned(), undone.clone())).into_iter().collect();
+        Outcome::Ok(github)
+    };
+    let level = || Level::Task {
+        task: desk.id().clone(),
+        rows: Vec::new(),
+    };
+    let takes_back = desk.decision_on(TODAY, level(), Ends::Used, &format!("{undone} is taken back"))?;
+    let other = desk.decision_on(TODAY, level(), Ends::Task, "how a text is written")?;
+    let asked = |decision| -> Outcome<MergeRequest> {
+        Ok(MergeRequest {
+            reverts: Some(undone.parse()?),
+            ..request(decision)?
+        })
+    };
+    let refused = |github: &FakeGitHub, asked: &MergeRequest| -> Outcome<String> {
+        Ok(desk.merge_with("manager", github, asked)?.unwrap_err())
+    };
+
+    let plain = MergeRequest {
+        reverts: None,
+        ..asked(Some(takes_back))?
+    };
+    assert!(refused(&red(true)?, &plain)?.contains("does not merge"));
+    assert!(refused(&red(true)?, &asked(None)?)?.contains("--decision P-…"));
+    let why = refused(&red(true)?, &asked(Some(other))?)?;
+    assert!(why.contains("links neither"), "{why}");
+    let unread = MergeRequest {
+        read: Some(Reading::from(LATER.parse::<At>()?)),
+        ..asked(Some(takes_back))?
+    };
+    let why = refused(&red(true)?, &unread)?;
+    assert!(why.contains(&format!("It settles: {undone} is taken back")), "{why}");
+    let why = refused(&red(false)?, &asked(Some(takes_back))?)?;
+    assert!(why.contains("more than a revert"), "{why}");
+    let lead = desk.merge_with("team-lead", &red(true)?, &asked(Some(takes_back))?)?;
+    assert!(lead.unwrap_err().starts_with("this belongs to manager"));
+
+    let mut another_rule = red(true)?;
+    let ci = another_rule.ci.get_mut(URL).ok_or("PR 9's checks")?;
+    (ci.failing, ci.passed) = (Vec::new(), vec!["ci".to_owned()]);
+    assert!(refused(&another_rule, &asked(Some(takes_back))?)?.contains("does not merge"));
+
+    let merged = desk.merge_with("manager", &red(true)?, &asked(Some(takes_back))?)?;
+    assert_eq!(merged, Ok(Some(takes_back)));
     Ok(())
 }
 
