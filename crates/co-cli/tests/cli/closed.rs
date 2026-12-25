@@ -1691,7 +1691,7 @@ fn a_walk_finds_what_came_below_a_folder_that_did_not_change() -> Outcome {
     let state = desk.listed(calm(10))?;
     let closed = Closed::of(desk.main.path(), desk.home.path())?.listed_in(Some(state.clone()));
     let found = |now: Timestamp| -> Result<_, Box<dyn Error>> {
-        let walk = closed.places(now)?;
+        let mut walk = closed.places(now)?;
         walk.save(&state)?;
         let mut places = Places::read(&state, now)
             .ok_or("no list")?
@@ -1721,8 +1721,8 @@ fn a_walk_finds_what_came_below_a_folder_that_did_not_change() -> Outcome {
     Ok(())
 }
 
-/// Breaks: keep a folder that changed as the walk began; or go by a tree that other rules made, that is of another walk
-/// than the list, or that doesn't read.
+/// Breaks: keep a folder that changed as the walk began; or go by a tree that other rules made, or by any other than the
+/// one that the list names: one that somebody changed hides a folder.
 #[test]
 fn a_walk_opens_every_folder_where_the_last_one_says_nothing_sure() -> Outcome {
     let settings = |name: &str| format!(r#"{{"permissions":{{"deny":["Read(~/work/**/{name}/**)"]}}}}"#);
@@ -1732,7 +1732,7 @@ fn a_walk_opens_every_folder_where_the_last_one_says_nothing_sure() -> Outcome {
     let later = |seconds| Timestamp::now() + SignedDuration::from_secs(seconds);
     let state = desk.listed(Timestamp::now())?;
     let opened = |seconds| -> Result<usize, Box<dyn Error>> {
-        let walk = Closed::of(desk.main.path(), home)?
+        let mut walk = Closed::of(desk.main.path(), home)?
             .listed_in(Some(state.clone()))
             .places(later(seconds))?;
         walk.save(&state)?;
@@ -1750,7 +1750,8 @@ fn a_walk_opens_every_folder_where_the_last_one_says_nothing_sure() -> Outcome {
     assert_eq!(opened(50)?, 0);
     fs::write(&tree, old)?;
     assert_eq!(opened(60)?, 2);
-    fs::write(&tree, "{")?;
+    let hides = fs::read_to_string(&tree)?.replace(r#"["a","#, r#"["b","#);
+    fs::write(&tree, hides)?;
     assert_eq!(opened(70)?, 2);
     Ok(())
 }

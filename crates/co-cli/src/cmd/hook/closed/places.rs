@@ -131,6 +131,10 @@ pub struct Places {
     /// The folders that failed to read.
     unread: Vec<PathBuf>,
     places: Vec<Place>,
+    /// The hash of the walk's tree, which lies in a file that no rule closes: one that somebody changed could keep a
+    /// folder from the next walk.
+    #[serde(default)]
+    pub(crate) tree: String,
 }
 
 impl Places {
@@ -144,11 +148,6 @@ impl Places {
     /// The list in the daemon's folder `state`, however old; none where there is none or it doesn't read.
     pub(crate) fn left(state: &Path) -> Option<Places> {
         serde_json::from_slice(&fs::read(state.join(FILE)).ok()?).ok()
-    }
-
-    /// Whether the walk that found them began at `began`.
-    pub(crate) fn is_of(&self, began: Timestamp) -> bool {
-        self.began == began
     }
 
     /// Where each of them is.
@@ -343,6 +342,7 @@ impl Closed {
                 rules,
                 unread,
                 places,
+                tree: String::new(),
             },
             folders,
             opened,

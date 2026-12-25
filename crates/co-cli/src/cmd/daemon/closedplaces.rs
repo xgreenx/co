@@ -47,7 +47,7 @@ impl ClosedPlaces {
         loop {
             let (began, read) = (Timestamp::now(), settings()?);
             let closed = Closed::of(main, home.path())?.listed_in(Some(state.to_owned()));
-            let walk = closed.places(began)?;
+            let mut walk = closed.places(began)?;
             walk.save(state)?;
             let (folders, opened) = walk.counts();
             tracing::info!(took = %Timestamp::now().duration_since(began), folders, opened, "the closed places are listed");

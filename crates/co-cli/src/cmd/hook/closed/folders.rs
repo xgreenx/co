@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use co_core::{Refusal, Replace as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
 use super::places::{Deep, Names, Places};
 
@@ -57,7 +58,8 @@ impl Folder {
 /// The tree, each folder's own ones side by side.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Folders {
-    /// When the walk began, as its list says too.
+    /// When the walk began.
+    #[serde(skip)]
     began: Timestamp,
     course: Course,
     /// The first holds those that the walk began in.
@@ -92,6 +94,10 @@ impl Folders {
             (folder.1, folder.2, folder.3) = (stand, from, to);
         }
         from..to
+    }
+
+    fn hash(bytes: &[u8]) -> String {
+        hex::encode(Sha256::digest(bytes))
     }
 
     /// How many folders it has.
@@ -130,12 +136,16 @@ pub(crate) struct Known<'l> {
 }
 
 impl Last {
-    /// What the last walk left in the daemon's folder `state`; none where its two files are not of one walk, or it
-    /// went by something else than `course`.
+    /// What the last walk left in the daemon's folder `state`; none where the tree is not the one that its list names,
+    /// or it went by something else than `course`.
     pub(crate) fn read(state: &Path, course: &Course) -> Option<Last> {
-        let folders: Folders = serde_json::from_slice(&fs::read(state.join(FILE)).ok()?).ok()?;
         let list = Places::left(state)?;
-        if folders.course != *course || !list.is_of(folders.began) {
+        let bytes = fs::read(state.join(FILE)).ok()?;
+        if Folders::hash(&bytes) != list.tree {
+            return None;
+        }
+        let folders: Folders = serde_json::from_slice(&bytes).ok()?;
+        if folders.course != *course {
             return None;
         }
         let mut places: HashMap<PathBuf, Vec<OsString>> = HashMap::new();
@@ -176,13 +186,14 @@ pub struct Walk {
 }
 
 impl Walk {
-    /// Puts the list and the tree in the daemon's folder `state`, for its owner alone.
-    pub fn save(&self, state: &Path) -> Result<(), Refusal> {
-        self.places.save(state)?;
+    /// Puts the tree and the list that names it in the daemon's folder `state`, for its owner alone.
+    pub fn save(&mut self, state: &Path) -> Result<(), Refusal> {
         let file = state.join(FILE);
         let unsaved = |why: String| Refusal::new(format!("{}: {why}", file.display()));
         let bytes = serde_json::to_vec(&self.folders).map_err(|e| unsaved(e.to_string()))?;
-        file.replace_with(&bytes).map_err(|e| unsaved(e.to_string()))
+        file.replace_with(&bytes).map_err(|e| unsaved(e.to_string()))?;
+        self.places.tree = Folders::hash(&bytes);
+        self.places.save(state)
     }
 
     /// How many folders it went into, and how many of them it opened: the others had not changed.
