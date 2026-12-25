@@ -17,8 +17,9 @@ const BETWEEN: &str = ";|&()\n";
 /// The signs that open a file for a command.
 const OPENERS: [char; 2] = ['<', '>'];
 /// Stand for these signs in quotes, or behind a backslash, while a line is read: there they are text, and neither open
-/// a file nor end a command.
-const QUOTED: [(char, char); 4] = [
+/// a file nor end a command, as the one that ends a `find -exec`.
+const QUOTED: [(char, char); 5] = [
+    (';', '\u{F8FB}'),
     ('>', '\u{F8FF}'),
     ('<', '\u{F8FE}'),
     ('(', '\u{F8FD}'),

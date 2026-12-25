@@ -179,6 +179,9 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "bash -c 'echo \"$(cat ~/.vault/a)\"'",
         "timeout 5 bash -c 'cat ~/.vault/a'",
         "ls | xargs -I{} sh -c 'cat ~/.vault/{}'",
+        "echo a | xargs grep -r key ~",
+        "ls | xargs -n 1 grep -r key docs /open",
+        "ls ~/notes | xargs cp -R ~ /tmp/there",
         "timeout 5 python3 -c \"open('~/.vault/a')\"",
         "ssh host 'echo \"$(cat ~/.vault/a)\"'",
         "git commit -m \"see `cat ~/.vault/a`\"",
@@ -254,11 +257,10 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "rg --hidden key ~",
         "rg -uu key ~",
         "find ~ -type f -exec cat {} +",
-        "find ~ -name '*.keyrc' -exec cat {} +",
         "find /open -type d -exec du -sh {} + -exec cat {}/a \\;",
         "find /open -type d -exec ls {} + | xargs cat",
-        "grep -r --include='*.keyrc' key ~",
-        "rg --hidden -g '*.keyrc' key ~",
+        "find /open -type f -exec ls {} \\; -exec sh -c 'cat {}' \\;",
+        "find /open -type f -ok ls {} ';' -execdir cat {} \\;",
         "cd /open; find . -not -path '*/notes/*' -exec cat {} +",
         "cd /open; find . -path '*/notes/*'",
         "python3 -c \"import glob; glob.glob('/open/*/a')\"",
@@ -475,6 +477,8 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "rg --hidden -g '!.vault' -g '!.keyrc' key ~",
         "rg key ~",
         "cd /open && ls | rg key",
+        "cd ~ && ls notes | xargs grep -r key",
+        "ls ~/notes | xargs -I{} cp -R {} ~",
         "find ~ -name notes.md",
         "find /open -type d -name target -prune -exec du -sm {} + | sort -rn | head",
         "find ~ \\( -name .vault -o -name .keyrc \\) -prune -o -exec cat {} +",
@@ -585,6 +589,21 @@ fn a_long_line_is_judged_in_time() -> Outcome {
     // A slow machine needs some seconds; each break needs far more.
     let took = started.elapsed();
     assert!(took < Duration::from_secs(20), "{took:?}");
+    Ok(())
+}
+
+/// Break: take the star of a search's own filter for the shell's, which stands for no dot in front.
+#[test]
+fn a_search_s_own_star_takes_a_hidden_file_too() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/.keyrc)"]}}"#)?;
+    for line in [
+        "find ~ -name '*.keyrc' -exec cat {} +",
+        "grep -r --include='*.keyrc' key ~",
+        "rg --hidden -g '*.keyrc' key ~",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    assert!(!desk.refuses("grep -r --include='*.md' key ~")?);
     Ok(())
 }
 
@@ -1260,6 +1279,28 @@ fn a_line_looks_at_each_of_its_folders_beside_the_list() -> Outcome {
     Ok(())
 }
 
+/// Break: ask only when a folder was made, which it keeps as it moves.
+#[test]
+fn a_folder_moved_in_is_new_to_the_list() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
+    let home = desk.home.path();
+    let tree = home.join("tree");
+    fs::create_dir_all(home.join("work/old"))?;
+    fs::create_dir_all(tree.join("many"))?;
+    for name in 0..=5_000 {
+        fs::write(tree.join("many").join(name.to_string()), "")?;
+    }
+    fs::create_dir_all(tree.join("1/2/3/.box"))?;
+    desk.listed(Timestamp::now())?;
+    fs::rename(&tree, home.join("work/kept"))?;
+    fs::write(home.join("work/old/a"), "")?;
+    for line in ["grep -r key ~/work/kept", "cp -R ~/work/kept/1 ~/work/kept /tmp/there"] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    assert!(!desk.refuses("grep -r key ~/work/old")?);
+    Ok(())
+}
+
 /// Break: ask only when a folder was made, which a copy sets back.
 #[cfg(target_os = "macos")]
 #[test]
@@ -1363,6 +1404,7 @@ fn a_search_for_files_of_a_kind_that_no_closed_folder_holds_passes() -> Outcome 
         "grep -rn key ~/work --include '*.rs' --include=*.md",
         "grep -rlE -m 1 -e key --exclude-dir=target --include='*.{rs,md}' ~/work",
         "cd ~/work && grep -rn --color=never --include='*.rs' key . | head -5",
+        "cd ~/work; ls | head -3; echo \"a $HOME\" 2>/dev/null; grep -rnE \"a\\|(b)$\" --include='*.rs' . | sort | uniq -c",
         "grep -r --include=Cargo.toml --include=Makefile --include='main*.rs' key ~/work",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
@@ -1385,6 +1427,15 @@ fn a_search_for_files_of_a_kind_that_no_closed_folder_holds_passes() -> Outcome 
         "set -a; GREP_OPTIONS='--include=*.js'; grep -r --include='*.rs' key ~/work",
         "typeset -x OPTIONS=a; grep -r --include='*.rs' key ~/work",
         ". ./notes; grep -r --include='*.rs' key ~/work",
+        "options[allexport]=on; grep -r --include='*.rs' key ~/work",
+        "echo '--include=*.js' | xargs grep -r --include='*.rs' key ~/work",
+        "hash grep=./b; grep -r --include='*.rs' key ~/work",
+        "A=b; grep -r --include='*.rs' key ~/work",
+        "echo ${A:=b}; grep -r --include='*.rs' key ~/work",
+        "echo \"${A:=b}\"; grep -r --include='*.rs' key ~/work",
+        "echo \"$(b)\"; grep -r --include='*.rs' key ~/work",
+        "echo `b`; grep -r --include='*.rs' key ~/work",
+        "echo ~/*(b); grep -r --include='*.rs' key ~/work",
         "grep() { command grep --include='*.js' \"$@\"; }; grep -r --include='*.rs' key ~/work",
         "rg -. --iglob '*.js' -g '*.rs' key ~/work",
         "grep -r --include='*.rs' key ~/work; grep -r key ~/work",

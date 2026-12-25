@@ -15,17 +15,25 @@ use serde::{Deserialize, Serialize};
 
 use super::braced;
 
-/// What gives a searcher options that do not stand among its arguments, in the lines before it: `GREP_OPTIONS`, by any way
-/// to set it, and another meaning of the searcher's name.
-static BESIDE: LazyLock<Regex> = pattern!(
-    r"(?x) GREP_OPTIONS | \(\s*\)
-    | \b(?:alias|declare|eval|export|float|function|integer|local|readonly|set|setopt|source|typeset)\b
-    | (?:^|[;&|({\n]|\b(?:then|do|else)\b)\s*\.\s"
-);
+/// Quoted text in which the shell runs nothing and sets nothing.
+static QUOTED: LazyLock<Regex> = pattern!(r#"(?s)'[^']*'|"(?:[^"\\`$]|\\.|\$\\.|\$[^(\{\["\\`$])*\$?""#);
+/// What may run, set or hide something in a line without its [`QUOTED`] text.
+static NOT_PLAIN: LazyLock<Regex> = pattern!(r#"['"\\`(!]|<<|(?:^|\s)\#|\$(?:\W|$)|(?:^|[;&|{\n])\s*[\w\[\]]+\+?="#);
+/// The programs that change nothing about the shell they are started from.
+const HARMLESS: [&str; 20] = [
+    "cat", "cd", "cut", "du", "echo", "egrep", "find", "git", "grep", "head", "jq", "ls", "pwd", "rg", "sed", "sort",
+    "tail", "tr", "uniq", "wc",
+];
 
-/// Whether each option of the searchers in `line` stands among their arguments.
+/// Whether each option of the searchers in `line` stands among their arguments: neither what runs before them nor the
+/// hook's own variables give them one.
 pub(crate) fn tells_all(line: &str) -> bool {
-    !BESIDE.is_match(line) && env::var_os("GREP_OPTIONS").is_none()
+    let ran = Ran::all(line);
+    let last = ran.iter().rposition(|ran| READ.contains(&ran.program.as_str()));
+    let harmless = |ran: &Ran| ran.set.is_empty() && HARMLESS.contains(&ran.program.as_str());
+    last.is_some_and(|last| ran[..=last].iter().all(harmless))
+        && !NOT_PLAIN.is_match(&QUOTED.replace_all(line, "Q"))
+        && env::var_os("GREP_OPTIONS").is_none()
 }
 
 /// The searchers whose options [`kept_to`] reads.

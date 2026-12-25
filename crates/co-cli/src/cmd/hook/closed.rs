@@ -1134,9 +1134,16 @@ impl Look<'_> {
             }
         }
         let mut started = handed_on(&ran);
-        let by = started_by(&ran).filter(|_| !TAKERS.contains(&ran.program.as_str()));
-        let quoted = by.as_ref().and_then(in_quotes);
-        started.extend(by);
+        let takes = TAKERS.contains(&ran.program.as_str());
+        let by = started_by(&ran);
+        let quoted = by.as_ref().filter(|_| !takes).and_then(in_quotes);
+        started.extend(by.filter(|by| !takes || by.script().is_none()).map(|mut by| {
+            // The names it gets stand behind its own, so a search without a folder reads those alone.
+            if takes && SEARCHERS.iter().any(|(name, _)| *name == by.program) {
+                by.args.push("/dev/null".to_owned());
+            }
+            by
+        }));
         let named = self.alone(ran);
         let named = named.or_else(|| started.into_iter().find_map(|ran| self.alone(ran)));
         named.or_else(|| {

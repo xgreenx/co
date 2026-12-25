@@ -166,7 +166,11 @@ impl Places {
             let stands = fs::symlink_metadata(&at).ok()?;
             let made = Timestamp::try_from(stands.created().ok()?).ok()?;
             let older = made < self.began && self.mark.as_ref().map_or(!NUMBERS, |mark| mark.follows(&stands));
-            if stands.is_symlink() || !older {
+            // A new name in it changes both; the folder's own new place, which keeps the rest, changes one.
+            let changed = Timestamp::new(stands.ctime(), i32::try_from(stands.ctime_nsec()).ok()?).ok()?;
+            let named = (stands.ctime(), stands.ctime_nsec()) == (stands.mtime(), stands.mtime_nsec());
+            let moved = changed >= self.began && !named;
+            if stands.is_symlink() || !older || moved {
                 return None;
             }
         }
