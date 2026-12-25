@@ -7,6 +7,7 @@ use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_ledger::gripes::Gripes;
 use co_review::finish::MetAnswer;
+use co_store::task::Tasks as _;
 
 use crate::fixture::{Desk, Outcome, Refused, approve};
 
@@ -63,7 +64,7 @@ fn a_member_says_what_keeps_its_next_review_from_what_the_last_one_missed() -> O
     desk.co("peer").judge_reviews(desk.id(), slice::from_ref(&fault))?;
     desk.co("peer").judge_reviews(desk.id(), slice::from_ref(&fault))?;
     assert_eq!(desk.co("peer").overlooked()?.to_string(), "");
-    let task = desk.task()?;
+    let task = desk.store().load(desk.id().as_str())?;
     let mut judged = task.events.iter().filter_map(|event| match &event.body {
         Body::ReviewsJudged(judged) => Some(&judged.met),
         _ => None,
