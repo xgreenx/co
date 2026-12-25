@@ -10,7 +10,7 @@ use std::ops::Not;
 use std::str::FromStr;
 
 use co_core::details::{Details, Say};
-use co_core::{At, Lenient, OneLine as _, PullRequestRef, RunRef, StoreJson, TooLong, WordId};
+use co_core::{At, Lenient, OneLine as _, PullRequestRef, RunRef, Sha, StoreJson, TooLong, WordId};
 use co_github::{Act, Before, Seen};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -733,6 +733,9 @@ pub struct Pressed {
     pub button: Option<Act>,
     /// Which of its steps this is, from 0.
     pub step: usize,
+    /// The commit it is done at where that isn't the button's: one that only takes the base in since then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<Sha>,
     /// What stood on GitHub then.
     pub before: Before,
 }

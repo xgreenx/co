@@ -89,7 +89,7 @@ impl ConflictsTold {
         for (other, request) in others {
             match mirror.merge(&after, &request.head) {
                 Ok(Merging::Clean(_)) => {}
-                Ok(Merging::Conflicts(_)) => given.conflicts.push(other.clone()),
+                Ok(Merging::Conflicts { .. }) => given.conflicts.push(other.clone()),
                 Err(error) => {
                     tracing::warn!(%error, pr = %other, "co daemon: a request's merge after another was not tried");
                     given.untried.push(other.clone());

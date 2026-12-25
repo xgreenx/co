@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::{iter, thread};
 
-use co_core::{At, Refusal, Whole as _};
+use co_core::{Acts, At, Refusal, Sha, Whole as _};
 use co_github::{Act, HeldBack, Seen};
 use co_store::roster::Roster;
 use jiff::{SignedDuration, Timestamp};
@@ -50,6 +50,25 @@ impl Waiting {
 }
 
 impl WaitingPress {
+    /// It at `head`, from its first step on: an approval counts at its own commit alone.
+    fn at(self, head: &Sha, acts: &Acts) -> WaitingPress {
+        let button = self.item.button.as_ref().unwrap_or(&self.step.act);
+        let first = button.at(head).steps().into_iter().next();
+        let act = first.unwrap_or_else(|| self.step.act.at(head));
+        let doer = acts.of_press(act.kind(), act.repo()).clone();
+        let step = Step {
+            nth: 0,
+            act,
+            doer,
+            ..self.step
+        };
+        WaitingPress {
+            step,
+            tried: None,
+            ..self
+        }
+    }
+
     /// Why it ends now though nothing of GitHub's ended it; none while it may go on, which it does no longer than its
     /// browser is `signed_in`.
     fn ends(&self, pressing: &Pressing, signed_in: &SignedIn<'_>) -> Result<Option<&'static str>, Refusal> {
@@ -58,7 +77,7 @@ impl WaitingPress {
             return Ok(Some("It waited seven days. Press again."));
         }
         if !signed_in(&self.browser)? {
-            return Ok(Some("Its browser was signed out while it waited. Press again."));
+            return Ok(Some("Its sign-in ended while it waited. Press again."));
         }
         let roster = Roster::of(&*pressing.store).map_err(Refusal::of)?;
         let stopped = roster.was_held_since(self.since);
@@ -103,7 +122,15 @@ impl Pressing {
         if let Some(done) = is_done() {
             return self.tell(n, done);
         }
-        match self.again(WaitingPress { tried: back, ..waiting }, held) {
+        let next = match self.looks.mended(&waiting.step.act) {
+            Ok(None) => WaitingPress { tried: back, ..waiting },
+            Ok(Some(head)) => waiting.at(&head, &self.acts),
+            Err(error) => {
+                tracing::warn!(item = n, %error, "a press waits on: nobody can tell what its pull request ends at");
+                return self.waiting.put(waiting);
+            }
+        };
+        match self.again(next, held) {
             Ok(begun) => {
                 let run = thread::Builder::new().name("press".to_owned());
                 if let Err(error) = run.spawn(move || begun.finish()) {
@@ -136,6 +163,7 @@ impl Pressing {
                 browser: browser.name.to_string(),
                 button: item.button.clone(),
                 step: nth,
+                head: item.moved_to(&act),
                 before: before.clone(),
             };
             Ok((iter::once(Record::Pressed(pressed)).collect(), ()))
