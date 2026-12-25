@@ -284,8 +284,15 @@ impl System {
             .argv
             .split_first()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "an empty argv"))?;
-        let mut child = Spawn::new(program);
-        child.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // A bare name beside an environment of its own makes the standard library fork, which copies the page tables of
+        // the whole process: 32 ms a start with 300 MB held, 6 by a path.
+        let found = command.env.as_ref().and_then(|env| env.which(program));
+        let mut child = Spawn::new(found.as_deref().unwrap_or(Path::new(program)));
+        child
+            .arg0(program)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         child.stdin(if command.input.is_some() {
             Stdio::piped()
         } else {

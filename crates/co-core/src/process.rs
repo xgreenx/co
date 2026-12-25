@@ -404,6 +404,16 @@ impl Env {
         env
     }
 
+    /// The program that a start of `tool`, a bare name, runs with this environment. None where a folder before it on the
+    /// PATH is relative: that one counts from the folder of the start.
+    fn which(&self, tool: &str) -> Option<PathBuf> {
+        let path = self.0.get(OsStr::new("PATH")).filter(|_| !tool.contains('/'))?;
+        env::split_paths(path)
+            .take_while(|folder| folder.is_absolute())
+            .map(|folder| folder.join(tool))
+            .find(|candidate| candidate.is_program())
+    }
+
     /// The first `tool` on this PATH that is not a company shim, a relative entry read from `cwd`.
     pub fn which_real(&self, tool: &str, cwd: &Path) -> Option<PathBuf> {
         let path = self.0.get(OsStr::new("PATH"))?;
@@ -412,10 +422,7 @@ impl Env {
                 cwd.join(if d.as_os_str().is_empty() { Path::new(".") } else { &d })
                     .join(tool)
             })
-            .find(|candidate| {
-                fs::metadata(candidate).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-                    && !candidate.is_shim()
-            })
+            .find(|candidate| candidate.is_program() && !candidate.is_shim())
     }
 
     /// The program `tool` that [`Env::which_real`] finds from `cwd` on the PATH of [`Env::real`]; its bare name where
@@ -431,6 +438,9 @@ trait Program {
     /// Its first bytes, 256 at most.
     fn head(&self) -> io::Result<Vec<u8>>;
 
+    /// Whether it is a file that somebody may run.
+    fn is_program(&self) -> bool;
+
     /// Whether it is a company shim; one this user cannot read is none.
     fn is_shim(&self) -> bool {
         let head = self.head().unwrap_or_default();
@@ -443,6 +453,10 @@ impl Program for Path {
         let mut head = Vec::new();
         fs::File::open(self)?.take(256).read_to_end(&mut head)?;
         Ok(head)
+    }
+
+    fn is_program(&self) -> bool {
+        fs::metadata(self).is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
     }
 }
 
