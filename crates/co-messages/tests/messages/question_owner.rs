@@ -766,7 +766,7 @@ fn a_question_back_goes_to_the_asker_and_the_item_stays() {
 }
 
 /// Breaks: let any member end it; take a word to another item; end an older decision with it; put it on record as
-/// anything but the owner's own words.
+/// anything but the owner's own words; refuse files that came alone.
 #[test]
 fn its_asker_ends_a_question_with_what_the_owner_wrote_to_it() {
     let office = Office::new();
@@ -791,6 +791,14 @@ fn its_asker_ends_a_question_with_what_the_owner_wrote_to_it() {
     assert!(office.last(DEVELOPER).text.contains(words));
     let settles = format!("{} {OWNER}: Only the drinks.", item.what);
     assert_eq!(office.kept(), [(said.id, settles, None)]);
+
+    let files = office.answers(3, &other.1, "");
+    office
+        .kitchen
+        .act(DEVELOPER, other.0, Reply::Word { word: files.id })
+        .expect("files came alone");
+    assert_eq!(office.kitchen.open(), []);
+    assert_eq!(office.kept().len(), 1, "a file without words decides nothing");
 }
 
 /// Breaks: end the question, or put the owner's words on record as its answer; send them to the managers alone; say

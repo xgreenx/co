@@ -358,7 +358,7 @@ impl Questioning {
         else {
             return Err(other().into());
         };
-        if *n != item.n || said.typed().is_none() {
+        if *n != item.n {
             return Err(other().into());
         }
         let ended = self.ends(scene, open, item, (&said, mark, text))?;
