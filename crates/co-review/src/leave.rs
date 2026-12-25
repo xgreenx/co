@@ -159,7 +159,7 @@ impl Company<'_> {
                 if let Some(refusal) = last.refusal(text) {
                     return Err(refusal);
                 }
-                Ok(plan.with_owners(&HashMap::from([(row.line.clone(), was)])))
+                Ok(plan.with_owners(&HashMap::from([(row.line, was)])))
             };
             let (_, after) = write.replace(
                 task_id.as_str(),
