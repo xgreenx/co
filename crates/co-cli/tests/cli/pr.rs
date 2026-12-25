@@ -1,7 +1,8 @@
 //! `co pr link`, `merge`, `tag` and `diff` as `co` takes them on its command line: what each prints and
 //! writes.
 
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::slice;
@@ -537,8 +538,7 @@ fn a_reviewer_s_diff_starts_with_what_it_is_for_and_prints_without_it_too() {
     let size = "you read the whole of it as developer; files: 1, lines added: 1, removed: 1\n";
     assert!(handed.contains(size), "{handed}");
     let plan = case.folder.root().join(&case.task).join("plan.md");
-    fs::remove_file(&plan).expect("the plan goes");
-    fs::create_dir(&plan).expect("a folder in its place");
+    fs::set_permissions(&plan, Permissions::from_mode(0o000)).expect("a plan that nobody may read");
     let bare = read();
     assert!(bare.contains("what this change is for did not read: "), "{bare}");
 }
