@@ -143,7 +143,7 @@ fn take(row: &Row) -> Option<(&str, &str)> {
 }
 
 /// Whether `table` has the column that holds what its rows wait for.
-pub(crate) fn waits(table: Option<&Table>) -> bool {
+fn waits(table: Option<&Table>) -> bool {
     has(table, NEEDS)
 }
 
@@ -337,8 +337,15 @@ impl Plan {
         })
     }
 
+    /// Its open rows in a table without the column `after`: they wait for nothing that `co` reads.
+    pub fn unordered(&self) -> Vec<Row> {
+        let mut rows = self.unfinished();
+        rows.retain(|row| !waits(self.table_of(row)));
+        rows
+    }
+
     /// The table that holds `row`, one of its rows.
-    pub(crate) fn table_of(&self, row: &Row) -> Option<&Table> {
+    fn table_of(&self, row: &Row) -> Option<&Table> {
         self.tables
             .iter()
             .find(|table| table.body.iter().any(|(_, at)| at.trim() == row.line))

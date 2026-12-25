@@ -318,6 +318,25 @@ fn a_plan_write_asks_once_what_an_opened_row_needs_from_the_rows_it_waits_for() 
     Ok(())
 }
 
+/// Breaks: name a row the write left as it was, or one whose table has the column; read a discovery's table.
+#[test]
+fn a_write_names_the_rows_it_opens_in_a_table_without_after() -> Outcome {
+    let desk = Desk::open()?;
+    let bare = "| task | owner | state |\n|---|---|---|\n| Core | dev-1 | open |\n";
+    let unordered = |file: HandFile, text: &str| -> Outcome<Vec<String>> {
+        let planned = desk.co("manager").plan(&desk.rewrite(file, text, None))?;
+        Ok(planned.unordered())
+    };
+    assert_eq!(unordered(HandFile::Discovery, bare)?, Vec::<String>::new());
+    assert_eq!(unordered(HandFile::Plan, bare)?, ["Core"]);
+    let both = format!(
+        "{bare}| Api | dev-1 | open |\n| Mark | dev-1 | done |\n\n\
+         | task | owner | after | state |\n|---|---|---|---|\n| Till | dev-1 | Core | open |\n"
+    );
+    assert_eq!(unordered(HandFile::Plan, &both)?, ["Api"]);
+    Ok(())
+}
+
 /// Only the plan's rows are named.
 #[test]
 fn a_write_names_the_untouched_rows_whose_free_cell_carries_notes() -> Outcome {

@@ -659,13 +659,6 @@ impl Plan {
         found
     }
 
-    /// Its open rows in a table without the column `after`: they wait for nothing that `co` reads.
-    pub fn unordered(&self) -> Vec<Row> {
-        let mut rows = self.unfinished();
-        rows.retain(|row| !typed::waits(self.table_of(row)));
-        rows
-    }
-
     /// Each open row whose owner cell starts `free (` but holds more than `free (<role>)`: neither `co take` nor the
     /// offer of a freed row reaches it.
     pub fn unbare_free(&self) -> Vec<Row> {
