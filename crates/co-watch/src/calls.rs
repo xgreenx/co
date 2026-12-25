@@ -21,7 +21,7 @@ use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
-use co_store::roster::Roster;
+use co_store::roster::{Roster, Standing};
 use co_store::store::ReadStore;
 use co_store::task::{Cast, OwnChecks, Task, TaskFile, Tasks as _, Turn};
 use co_store::{OwnerCell, Plan};
@@ -29,7 +29,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use board::{CallBoard, CallNews, CalledSends, CallsRoute, Followed, OpenSeat, Standing};
+pub use board::{CallBoard, CallNews, CalledSends, CallsRoute, Followed, OpenSeat, SeatCall};
 
 use self::board::Moved;
 use crate::duty::{Duty, News, Tell};
@@ -594,6 +594,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         self.look(&open, now)?;
         let (vacant, unknown) = self.vacancies(&open);
 
+        let stop = members.roster.hold.clone().map_or(Standing::Going, Standing::Held);
         let mut rows = None;
         let (mut calls, mut shown, mut tells) = (BTreeMap::new(), BTreeMap::new(), Vec::new());
         let mut given = BTreeSet::new();
@@ -602,9 +603,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         for one in &open {
             let url = one.pr.to_string();
             let before = told.0.get(&url).cloned().unwrap_or_default();
-            if unknown.contains(&url) {
+            // A stop of the work sends no call and takes none back: its end lets them go.
+            let stopped = stop.holds_request(&one.task, &one.rows);
+            if stopped || unknown.contains(&url) {
                 stand.extend(before.iter().map(|call| call.text.clone()));
                 calls.insert(url, before);
+                shown.extend(self.board.seats(&one.pr).map(|seats| (one.pr.clone(), seats)));
                 continue;
             }
             let Some(seats) = vacant.get(&one.pr).filter(|seats| !seats.is_empty()) else {
@@ -660,7 +664,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 seen.push(OpenSeat {
                     group: seat.group.clone(),
                     readers: round.readers(seat),
-                    call: call.as_ref().map_or(Standing::Waits, |call| Standing::Called {
+                    call: call.as_ref().map_or(SeatCall::Waits, |call| SeatCall::Called {
                         name: members.directory.label(&call.to).to_owned(),
                         since: call.at,
                     }),

@@ -35,13 +35,13 @@ pub struct OpenSeat {
     #[serde(skip)]
     pub readers: BTreeSet<String>,
     /// How its call stands.
-    pub call: Standing,
+    pub call: SeatCall,
 }
 
 /// How the call of a seat stands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Standing {
+pub enum SeatCall {
     /// It is out.
     Called {
         /// Whom it asks, by name.
@@ -101,8 +101,8 @@ impl fmt::Display for OpenSeat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let positions = Turn::positions(slice::from_ref(&self.group));
         match &self.call {
-            Standing::Called { name, since } => write!(f, "{positions}: {name}, called at {since}"),
-            Standing::Waits => write!(f, "{positions}: called once the checks pass"),
+            SeatCall::Called { name, since } => write!(f, "{positions}: {name}, called at {since}"),
+            SeatCall::Waits => write!(f, "{positions}: called once the checks pass"),
         }
     }
 }
@@ -144,7 +144,7 @@ impl CalledSends {
         };
         let positions = Turn::positions(slice::from_ref(&seat.group));
         Ok(Some(Refusal::new(match &seat.call {
-            Standing::Called { name, since } => {
+            SeatCall::Called { name, since } => {
                 let id = seat.readers.iter().find_map(|member| {
                     self.sending.room.read(|mailroom| {
                         let asked = mailroom.inbox(member).review_asked(&pr, &followed.author);
@@ -156,7 +156,7 @@ impl CalledSends {
                 });
                 format!("`co` called {name} for the {positions} seat of {pr} at {since}: ask nobody by hand.{about}")
             }
-            Standing::Waits => format!(
+            SeatCall::Waits => format!(
                 "`co` calls the {positions} of {pr} once the checks pass at its newest commit: ask nobody by hand."
             ),
         })))
