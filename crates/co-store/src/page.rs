@@ -32,7 +32,12 @@ struct Work {
 
 impl Work {
     fn of(plan: &Plan) -> Work {
-        let sum = |rows: &[Row]| rows.iter().filter_map(|row| row.points).map(|one| u32::from(u8::from(one))).sum();
+        let sum = |rows: &[Row]| {
+            rows.iter()
+                .filter_map(|row| row.points)
+                .map(|one| u32::from(u8::from(one)))
+                .sum()
+        };
         let (open, mut done) = (plan.open_rows(), plan.rows());
         done.retain(|row| RowState::ended(row) == Some(RowState::Done));
         Work {
@@ -47,7 +52,13 @@ impl Work {
 
 impl fmt::Display for Work {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Work { open, unpointed, left, done, made } = self;
+        let Work {
+            open,
+            unpointed,
+            left,
+            done,
+            made,
+        } = self;
         write!(f, "subtasks, {open} open with {left} points")?;
         if *unpointed > 0 {
             write!(f, ", {unpointed} of them without points")?;

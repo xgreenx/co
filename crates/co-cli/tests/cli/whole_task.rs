@@ -48,6 +48,8 @@ fn a_question_is_never_asked_of_a_whole_task() {
             "wait",
             "add",
             "Choose a colour",
+            "--act",
+            "Say the colour",
             "--task",
             about,
             "--step",

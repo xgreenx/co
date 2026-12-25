@@ -13,11 +13,11 @@ use co_command::ghapp::AppConfig;
 use co_core::daemon::{Daemon, Unanswered, ask};
 use co_core::details::{Belongs, Choice, Details, Draft, His, Hold, Say};
 use co_core::{Build, MANAGER, PullRequestRef, Refusal, Repo, RunRef};
+use co_ledger::decisions::RowName;
 use co_messages::awaited::{
     Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Join, JoinRoute,
     Line, Link, ListRoute, NotListed, OwnersBlocker,
 };
-use co_ledger::decisions::RowName;
 use co_messages::question::{About, AboutError};
 use co_messages::queue::QueueCheck;
 
