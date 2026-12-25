@@ -1,6 +1,5 @@
 //! `page.rows`: every row of one task's plan, how far it is and what it comes after.
 
-use std::slice;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
@@ -9,11 +8,11 @@ use co_messages::members::KeptStaff;
 use co_shown::{Line, Passage, Screens};
 use co_store::raised::TellsQuestions;
 use co_store::store::ReadStore;
-use co_store::{Points, Row};
+use co_store::{Need, Points, Row, What};
 use serde::{Deserialize, Serialize};
 
 use crate::features::{Specs, TaskFeature, Told, Unread};
-use crate::plans::{Places, Planned, Plans, Progress, RowsNow, TaskRow, ids, named, tasks};
+use crate::plans::{Places, Planned, Plans, Progress, RowsNow, TaskRow, ids};
 use crate::reader::Reader;
 
 /// `page.rows`: the plan of a task, open or closed.
@@ -70,7 +69,7 @@ pub struct PlanRow {
     pub after: Vec<Line>,
     /// The rows of other tasks that come first.
     pub elsewhere: Vec<TaskRow>,
-    /// What it comes after in the plan's own words, one text a clause, those that name no row among them.
+    /// What it comes after, each as the plan's `after` cell names it, those that are no row among them.
     pub words: Vec<Line>,
 }
 
@@ -102,8 +101,8 @@ impl Serves for TaskPlan {
         let plan = own
             .get(&task)
             .ok_or_else(|| Refusal::new(format!("page.rows: the plan of {task} cannot be read")))?;
-        let clauses = plan.rows.iter().flat_map(|row| &row.after);
-        let plans = Plans::of(&self.store, clauses.flat_map(|clause| tasks(&clause.text)));
+        let needs = plan.rows.iter().flat_map(|row| &row.needs);
+        let plans = Plans::of(&self.store, needs.filter_map(Need::task).cloned());
         let log = self.staff.read(|index, _| {
             let known = index.task(&task);
             let of = |row| {
@@ -141,7 +140,7 @@ struct Sources<'s> {
     plan: &'s Planned,
     /// Since when the taker of each of its rows holds it, and the orbit the row was placed on, in their order.
     log: Vec<(Option<At>, Option<Orbit>)>,
-    /// The plans of the tasks its clauses name.
+    /// The plans of the tasks its rows wait for.
     plans: &'s Plans,
     now: RowsNow,
     places: &'s Places,
@@ -181,9 +180,7 @@ impl Reader {
                        orbit,
                        repos,
                    }: &Shown<'_>| {
-            let first = shown
-                .iter()
-                .filter(|other| !row.first_of(slice::from_ref(other.row)).is_empty());
+            let first = shown.iter().filter(|other| row.waits_for(other.row));
             let label = self.label(row, repos);
             PlanRow {
                 id: self.line(id, repos),
@@ -202,9 +199,9 @@ impl Reader {
                 after: first.filter_map(|first| self.line(&first.id, &first.repos)).collect(),
                 elsewhere: self.elsewhere(row, sources),
                 words: row
-                    .after
+                    .needs
                     .iter()
-                    .filter_map(|clause| self.line(&clause.text, repos))
+                    .filter_map(|need| self.line(&need.text, repos))
                     .collect(),
             }
         };
@@ -213,21 +210,22 @@ impl Reader {
 
     /// The rows of other tasks that `row` comes after, less those the page never shows.
     fn elsewhere(&self, row: &Row, sources: &Sources<'_>) -> Vec<TaskRow> {
-        let rows = |task: &TaskId| sources.plans.get(task).map_or(&[][..], |plan| plan.rows.as_slice());
-        let clauses = row.after.iter().flat_map(|clause| named(&clause.text, rows));
         let mut found: Vec<TaskRow> = Vec::new();
-        for name in clauses.filter(|name| name.found && name.task != *sources.task) {
-            let Some(plan) = sources.plans.get(&name.task) else {
+        for need in &row.needs {
+            let What::Row { task: Some(task), id } = &need.what else {
                 continue;
             };
-            let repos = sources.places.repos(name.task.as_str());
-            let written = plan.row(&name.id);
-            let shown = written.filter(|row| !self.screen.names([name.task.as_str(), &row.line], &repos));
+            let Some(plan) = sources.plans.get(task).filter(|_| task != sources.task) else {
+                continue;
+            };
+            let repos = sources.places.repos(task.as_str());
+            let written = plan.row(id);
+            let shown = written.filter(|row| !self.screen.names([task.as_str(), &row.line], &repos));
             let first = shown.and_then(|written| {
                 Some(TaskRow {
-                    row: self.line(&name.id, &repos)?,
-                    state: sources.now.progress(&name.task, written),
-                    task: name.task,
+                    row: self.line(id, &repos)?,
+                    state: sources.now.progress(task, written),
+                    task: task.clone(),
                 })
             });
             found.extend(first.filter(|first| !found.contains(first)));
@@ -237,10 +235,13 @@ impl Reader {
 }
 
 impl Sources<'_> {
-    /// The repositories a bare `#7` in `row` may mean: those of its task and of each task its clauses name.
+    /// The repositories a bare `#7` in `row` may mean: those of its task and of each task it waits for.
     fn repos(&self, row: &Row) -> Vec<Repo> {
-        let named = row.after.iter().flat_map(|clause| tasks(&clause.text));
-        let theirs = named.flat_map(|task| self.places.repos(task.as_str()));
+        let theirs = row
+            .needs
+            .iter()
+            .filter_map(Need::task)
+            .flat_map(|task| self.places.repos(task.as_str()));
         theirs.chain(self.places.repos(self.task.as_str())).collect()
     }
 }
