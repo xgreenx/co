@@ -649,6 +649,7 @@ impl Company<'_> {
                     before: held,
                     after: now,
                     owes: Vec::new(),
+                    lost: Vec::new(),
                 },
                 task,
                 row,

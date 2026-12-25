@@ -2,16 +2,15 @@
 
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
-use std::io;
+use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
-use co_core::IfThere as _;
-
 /// The bytes of the files counted so far, each file once however many names it has.
-#[derive(Default)]
-pub(crate) struct Size {
-    pub(crate) bytes: u64,
+#[derive(Debug, Default)]
+pub struct Size {
+    /// The bytes.
+    pub bytes: u64,
     seen: HashSet<(u64, u64)>,
     /// The disk the first of them stands on.
     disk: Option<u64>,
@@ -19,7 +18,7 @@ pub(crate) struct Size {
 
 impl Size {
     /// The bytes of `paths` together.
-    pub(crate) fn of(paths: &[PathBuf]) -> io::Result<u64> {
+    pub fn of(paths: &[PathBuf]) -> io::Result<u64> {
         let mut size = Size::default();
         paths.iter().try_for_each(|path| size.add(path))?;
         Ok(size.bytes)
@@ -27,8 +26,8 @@ impl Size {
 
     /// Counts `path` and all in it. No link is followed, and a file that went meanwhile counts
     /// nothing. Refused where another disk is mounted in it.
-    pub(crate) fn add(&mut self, path: &Path) -> io::Result<()> {
-        let Some(held) = fs::symlink_metadata(path).if_there()? else {
+    pub fn add(&mut self, path: &Path) -> io::Result<()> {
+        let Some(held) = Size::if_there(fs::symlink_metadata(path))? else {
             return Ok(());
         };
         if *self.disk.get_or_insert(held.dev()) != held.dev() {
@@ -38,13 +37,20 @@ impl Size {
         if !held.is_dir() {
             return Ok(());
         }
-        let Some(entries) = fs::read_dir(path).if_there()? else {
+        let Some(entries) = Size::if_there(fs::read_dir(path))? else {
             return Ok(());
         };
         for entry in entries {
             self.add(&entry?.path())?;
         }
         Ok(())
+    }
+
+    fn if_there<T>(answer: io::Result<T>) -> io::Result<Option<T>> {
+        match answer {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            answer => answer.map(Some),
+        }
     }
 
     fn count(&mut self, held: &Metadata) {

@@ -278,6 +278,7 @@ impl Runs {
             process: None,
             started: None,
             place: None,
+            quiet: false,
             shut: None,
             ended: None,
             end: None,
@@ -480,7 +481,8 @@ impl Runs {
 
     /// Where `mine` stands in a lane of `places`. Two runs of one clone never go at once on this machine, so each clone
     /// that runs or goes first in the lane takes one place, however many runs it has. On another machine each run has a
-    /// place apart, and [`Parts::fair`] says whose turn is next. `over` is what `mine` found over before.
+    /// place apart, and [`Parts::fair`] says whose turn is next. A quiet run goes once no
+    /// other one does on this machine. `over` is what `mine` found over before.
     pub fn standing(&self, mine: &Entry, places: NonZeroUsize, over: &mut Over) -> Result<Standing, RunsError> {
         let (mut ahead, mut unread) = (Vec::new(), Vec::new());
         let mut taken = BTreeSet::new();
@@ -504,6 +506,8 @@ impl Runs {
         for Seen { entry, alive, .. } in others {
             let same_lane = entry.what.lane == mine.what.lane;
             let alone = (entry.what.alone || mine.what.alone) && entry.what.lane != Lane::Away;
+            // Those that wait are no bar: one decides at a time, and the next then sees who started.
+            let alone = alone || mine.quiet && entry.started.is_some() && entry.what.lane != Lane::Away;
             if !alive
                 || entry.shut.is_some()
                 || !(same_lane || alone)

@@ -12,8 +12,9 @@ use std::process::ExitCode;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use crate::cmd::settings::head::HeadCheck;
 use clap::{Args, Subcommand};
-use co_core::company::OWNER;
+use co_core::company::{OWNER, REPOSITORY};
 use co_core::daemon::ask;
 use co_core::{
     Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
@@ -50,10 +51,12 @@ use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
 use co_review::split::{Needs, SplitAnswer};
+use co_review::time_given::Times;
 use co_review::verdict::{Judgment, Word};
 use co_review::wanted::Wanted;
 use co_store::Row;
 use co_store::called::{self, called};
+use co_store::order::Subtask;
 use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Roster};
 use co_store::spec::Spec;
@@ -70,7 +73,7 @@ use thiserror::Error;
 use crate::about::About;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
-use crate::cmd::plan_row::{PlanPart, PlanRowArgs, PlanStepsArgs};
+use crate::cmd::plan_row::{PlanPart, PlanRowArgs, PlanStepsArgs, StepsTold};
 use crate::cmd::question::{AskArgs, BlockArgs};
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
@@ -450,6 +453,30 @@ impl Command for ForwardArgs {
                     asked: asked.as_ref(),
                     decided: &co.decided_for_all(task),
                 })?;
+                for row in [row].into_iter().chain(&took.joined) {
+                    let row = Subtask {
+                        task: id.clone(),
+                        row: row.id().to_owned(),
+                    };
+                    match co.steps_of(&row) {
+                        Ok(steps) if steps.all() == 0 => out.print(format_args!(
+                            "{row} has no steps yet. Write how it is built: `co plan steps {row} --body-file -`, a line \
+                             each. `co` marks those that begin with `request:`, `merged:` or `live:` itself.\n"
+                        ))?,
+                        Ok(steps) => out.print(StepsTold { row: &row, steps: &steps })?,
+                        // The row is taken, whatever its steps are.
+                        Err(why) => out.print(format_args!("{row}: its steps are not known: {why}\n"))?,
+                    }
+                }
+                match Times::of(co.build) {
+                    Ok(times) => {
+                        if let Some(times) = times {
+                            out.print(times.given([row].into_iter().chain(&took.joined)))?;
+                        }
+                    }
+                    // The rows are taken, whatever their time is.
+                    Err(why) => out.print(format_args!("The time for this is not known: {why}\n"))?,
+                }
                 if let Some(with) = took.with() {
                     out.print(format_args!(
                         "With it you took {with}: one branch, one pull request, one commit for each row.\n"
@@ -1345,6 +1372,13 @@ impl MergeArgs {
             out.print(format_args!("whether a main branch is red is not known: {why}\n"))?;
             Ok::<_, Refusal>(Vec::new())
         })?;
+        let checkout = place.main_checkout()?;
+        let head = HeadCheck {
+            repository: &REPOSITORY,
+            checkout: &checkout,
+            home: place.home()?,
+            env: place.env(),
+        };
         let by = Merging {
             github: &**github,
             acting: &doers,
@@ -1354,6 +1388,7 @@ impl MergeArgs {
                 mains: &mains,
                 mends: self.mends.as_deref(),
             },
+            files: Some(&head),
         };
         // Ahead of every look: a merge may not go by an approval that an earlier run left.
         let left = LeftApprovals {
@@ -1407,8 +1442,9 @@ impl MergeArgs {
                     yes,
                     approved,
                     trunk,
+                    files,
                 }) => {
-                    for line in unnamed.into_iter().chain(trunk) {
+                    for line in unnamed.into_iter().chain(files).chain(trunk) {
                         out.print(format_args!("{line}\n"))?;
                     }
                     let login = by.map(|login| format!(", as {login}")).unwrap_or_default();
@@ -2228,6 +2264,12 @@ impl Post<'_, '_> {
             self.out.print(told)?;
         } else if co.config.routing.asks_split {
             self.out.print(Needs::of(&planned.before, &planned.after))?;
+        }
+        for (row, step) in &planned.lost {
+            self.out.print(format_args!(
+                "{id}: no longer a step of {row}, and its mark went with it: {}\n",
+                step.text
+            ))?;
         }
         for (row, steps) in co.steps_left(id, planned)? {
             self.out.print(format_args!(

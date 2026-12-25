@@ -23,6 +23,8 @@ use tempfile::TempDir;
 
 /// The moment of each line of the staff log.
 const AT: &str = "2026-12-17T10:00:00+00:00";
+/// More GB than any disk has free.
+const FULL: u64 = 1_000_000_000;
 
 /// A company with a manager, a team lead and two developers, a clone, and a `cargo` that notes its words.
 struct Case {
@@ -83,6 +85,46 @@ impl Case {
         (company, case)
     }
 
+    /// A company whose runs of the clone's repository go over a copy. Its main lane has two places, and `cargo` is a
+    /// shell with `script`.
+    fn copied(script: &str) -> (Renamed, Case) {
+        let (company, case) = Case::scripted("copy = true");
+        let lanes = company.at("build/lanes.toml");
+        let settings = fs::read_to_string(&lanes).expect("the settings");
+        assert!(settings.contains("\nmain = 1\n"), "{settings}");
+        let copies =
+            "\n[copies]\njobs = 6\nenv = { ENGINE = \"on\" }\n\n[copies.cargo.profile.dev]\nincremental = false\n";
+        let settings = settings.replacen("\nmain = 1\n", "\nmain = 2\n", 1) + copies;
+        fs::write(&lanes, settings).expect("the settings");
+        case.path("bin/cargo")
+            .script(&format!("#!/bin/sh\nset -eu\n{script}\n"))
+            .expect("a program");
+        fs::write(case.path("clone/Cargo.toml"), "[workspace]\n").expect("the manifest");
+        (company, case)
+    }
+
+    /// Adds `more` to the settings of the queue.
+    fn settings(&self, company: &Renamed, more: &str) {
+        let lanes = company.at("build/lanes.toml");
+        let settings = fs::read_to_string(&lanes).expect("the settings");
+        fs::write(&lanes, format!("{settings}\n{more}")).expect("the settings");
+    }
+
+    /// The folder of a lane's copy, `lane` with its place.
+    fn copy(&self, lane: &str) -> PathBuf {
+        Home::at(self.home.path()).work().join("copies").join(lane)
+    }
+
+    /// Adds a test by its name and waits for its end.
+    fn tests(&self, id: u64) {
+        let said = self.passes("ada", &["add", "--", "cargo", "test", "-p", "engine", "a_name"]);
+        assert!(said.contains("on the files as they are now"), "{said}");
+        self.ended(id);
+        let listed = self.passes("ada", &["list", "--all"]);
+        let passed = listed.contains(&format!("{id} passed"));
+        assert!(passed, "{listed}");
+    }
+
     fn path(&self, name: &str) -> PathBuf {
         self.home.path().join(name)
     }
@@ -135,8 +177,13 @@ impl Case {
     }
 
     fn run_in(&self, folder: &Path, name: &str, args: &[&str]) -> Output {
+        self.command(folder, name, args).output().expect("co runs")
+    }
+
+    fn command(&self, folder: &Path, name: &str, args: &[&str]) -> Command {
         let path = std::env::var("PATH").expect("a PATH");
-        Command::new(&self.program)
+        let mut command = Command::new(&self.program);
+        command
             .arg("run")
             .args(args)
             .current_dir(folder)
@@ -144,9 +191,8 @@ impl Case {
             .env("PATH", format!("{}:{path}", self.path("bin").display()))
             .env("HOME", self.home.path())
             .env("CO_STORE", self.folder.root())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{name}"))
-            .output()
-            .expect("co runs")
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{name}"));
+        command
     }
 
     fn passes(&self, name: &str, args: &[&str]) -> String {
@@ -619,4 +665,306 @@ fn a_waiting_run_of_a_stopped_row_is_taken_out_at_its_turn() {
         "{listed}"
     );
     assert_eq!(case.journal(), "");
+}
+
+/// Breaks: run in the clone itself; leave a file there that a command made, or one the clone has no more; keep a file as
+/// a command changed it; or write each file anew, and cargo builds everything again.
+#[test]
+fn a_run_goes_over_a_copy_that_holds_the_clone_s_files_and_no_other() {
+    let script = "ls >> \"$HOME/journal\"\ncat changed.rs >> \"$HOME/journal\"\necho made > made.rs\n\
+                  echo ignored > made.log\necho spoilt > changed.rs";
+    let (_company, case) = Case::copied(script);
+    let clone = case.path("clone");
+    for name in ["changed.rs", "gone.rs", "same.rs"] {
+        fs::write(clone.join(name), format!("{name}\n")).expect("a file");
+    }
+    fs::write(clone.join(".gitignore"), "*.log\n").expect("the ignored names");
+    case.tests(1);
+    let first = "Cargo.toml\nchanged.rs\ngone.rs\nsame.rs\nchanged.rs\n";
+    assert_eq!(case.journal(), first);
+    assert!(!clone.join("made.rs").exists());
+    let same = case.copy("short").join("files/ada/engine/same.rs");
+    let before = fs::metadata(&same).expect("its copy");
+
+    fs::remove_file(clone.join("gone.rs")).expect("it goes");
+    case.tests(2);
+    let second = "Cargo.toml\nchanged.rs\nsame.rs\nchanged.rs\n";
+    assert_eq!(case.journal(), format!("{first}{second}"));
+    let after = fs::metadata(&same).expect("its copy");
+    assert_eq!((before.ino(), before.mtime_nsec()), (after.ino(), after.mtime_nsec()));
+}
+
+/// Break: lay the files once and give up, and no run goes there again.
+#[test]
+fn a_copy_whose_git_a_command_broke_is_made_anew() {
+    let (_company, case) =
+        Case::copied("test ! -e .git/broken\ntouch .git/broken .git/index.lock\necho none > .git/HEAD");
+    case.tests(1);
+    case.tests(2);
+}
+
+/// Breaks: give both places one build output or one number of jobs; let the caller's own settings of cargo through; or
+/// leave out what the company set.
+#[test]
+fn each_place_of_a_lane_builds_with_its_own_settings() {
+    let script = "echo \"$ENGINE $RUST_TEST_THREADS ${CARGO_TARGET_DIR-none} ${CARGO_PROFILE_DEV_DEBUG-none}\" > \"$2.up\"\n\
+                  read line < \"$2.go\"";
+    let (_company, case) = Case::copied(script);
+    let pipes = ["1.up", "1.go", "2.up", "2.go"].map(|name| case.path(name));
+    for pipe in &pipes {
+        mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+    }
+    // Two runs of one clone never go side by side.
+    let clone = case.path("clone");
+    clone.copy_to(&case.path("other"));
+    let mut said = Vec::new();
+    for (id, [up, _]) in [(1, [&pipes[0], &pipes[1]]), (2, [&pipes[2], &pipes[3]])] {
+        let clone = if id == 1 { clone.clone() } else { case.path("other") };
+        let name = case.path(&id.to_string());
+        let command = ["add", "--mac", "macos", "--", "cargo", "test", &name.to_string_lossy()];
+        let mut add = case.command(&clone, "ada", &command);
+        add.env("CARGO_TARGET_DIR", "elsewhere")
+            .env("CARGO_PROFILE_DEV_DEBUG", "2");
+        assert!(add.status().expect("co runs").success());
+        said.push(fs::read_to_string(up).expect("it goes"));
+    }
+    for (id, go) in [(1, &pipes[1]), (2, &pipes[3])] {
+        fs::write(go, "go\n").expect("it ends");
+        case.ended(id);
+    }
+    assert_eq!(said, ["on 6 none none\n", "on 3 none none\n"]);
+    for (lane, jobs) in [("main", 6), ("main-2", 3)] {
+        let place = case.copy(lane);
+        let settings = fs::read_to_string(place.join(".cargo/config.toml")).expect("cargo's settings");
+        let target = place.join("target");
+        for line in [
+            format!("target-dir = {:?}", target.display().to_string()),
+            format!("jobs = {jobs}"),
+            "incremental = false".to_owned(),
+        ] {
+            assert!(settings.lines().any(|set| set == line), "{line}: {settings}");
+        }
+    }
+}
+
+/// Break: queue it, and cargo says so once its turn came.
+#[test]
+fn a_cargo_command_in_no_package_is_refused_before_it_waits() {
+    let (_company, case) = Case::copied("true");
+    case.tests(1);
+    fs::remove_file(case.path("clone/Cargo.toml")).expect("it goes");
+    let said = case.refused("ada", &["add", "--", "cargo", "test", "-p", "engine", "a_name"]);
+    assert!(said.contains("is in no package"), "{said}");
+}
+
+/// Break: look at the clone only while the copy is laid, and its loss costs the copy: cargo builds everything again.
+#[test]
+fn a_clone_that_went_while_its_run_waited_costs_no_copy() {
+    let (_company, case) = Case::copied("echo up > \"$HOME/up\"\nread line < \"$HOME/go\"");
+    let [up, go] = ["up", "go"].map(|name| case.path(name));
+    for pipe in [&up, &go] {
+        mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+    }
+    let (clone, other) = (case.path("clone"), case.path("other"));
+    clone.copy_to(&other);
+    let test = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    case.passes("ada", &test);
+    fs::read(&up).expect("the first goes");
+    let laid = case.copy("short").join("files/ada/engine/Cargo.toml");
+    let before = fs::metadata(&laid).expect("its copy").ino();
+    assert!(case.run_in(&other, "ada", &test).status.success());
+
+    fs::remove_dir_all(&other).expect("the clone goes");
+    fs::write(&go, "go\n").expect("the first ends");
+    case.ended(2);
+
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert!(listed.contains("1 passed") && !listed.contains("2 passed"), "{listed}");
+    assert_eq!(fs::metadata(&laid).expect("the copy stands").ino(), before);
+}
+
+/// Break: give one place the limits of another.
+#[test]
+fn the_build_output_at_a_place_goes_at_that_place_s_limit() {
+    let places = [("main", "main"), ("main-2", "beside"), ("short", "short")];
+    for (cleared, limited) in places {
+        let script = "for name; do :; done\n\
+                      echo \"$(ls ../../../target 2>&1 | grep -c old || true)\" > \"$name.up\"\n\
+                      read line < \"$name.go\"";
+        let (company, case) = Case::copied(script);
+        case.settings(&company, &format!("[copies.room]\n{limited} = {{ most_gb = 0 }}\n"));
+        let clone = case.path("clone");
+        let mut held = Vec::new();
+        for (id, (copy, _)) in (1..).zip(places) {
+            let target = case.copy(copy).join("target");
+            fs::create_dir_all(&target).expect("its output");
+            fs::write(target.join("old"), "built").expect("its output");
+            let name = case.path(&id.to_string());
+            let [up, go] = ["up", "go"].map(|pipe| name.with_extension(pipe));
+            for pipe in [&up, &go] {
+                mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+            }
+            // Two runs of one clone never go side by side.
+            let own = case.path(&format!("clone-{id}"));
+            clone.copy_to(&own);
+            let name = name.to_string_lossy();
+            let test: &[&str] = match copy {
+                "short" => &["add", "--", "cargo", "test", "-p", "engine", &name],
+                _ => &["add", "--mac", "macos", "--", "cargo", "test", &name],
+            };
+            assert!(case.run_in(&own, "ada", test).status.success());
+            held.push((copy, fs::read_to_string(up).expect("it goes") == "1\n", go));
+        }
+        for (id, (_, _, go)) in (1..).zip(&held) {
+            fs::write(go, "go\n").expect("it ends");
+            case.ended(id);
+        }
+        for (copy, held, _) in held {
+            assert_eq!(held, copy != cleared, "{limited}: {copy}");
+        }
+    }
+}
+
+/// Breaks: keep the output on a full disk before a run or after it; remove it where there is room; or give the run the
+/// end of the removal.
+#[test]
+fn a_full_disk_loses_the_build_output_before_a_run_and_after_it() {
+    let script = "ls ../../../target >> \"$HOME/journal\" 2>/dev/null || echo none >> \"$HOME/journal\"\n\
+                  mkdir -p ../../../target\necho built > ../../../target/new\nexit 3";
+    for (under, before, after) in [(0, "old\n", true), (FULL, "none\n", false)] {
+        let (company, case) = Case::copied(script);
+        case.settings(
+            &company,
+            &format!("[copies.room]\nshort = {{ clear_under_gb = {under} }}\n"),
+        );
+        let target = case.copy("short").join("target");
+        fs::create_dir_all(&target).expect("its output");
+        fs::write(target.join("old"), "built").expect("its output");
+        case.passes("ada", &["add", "--", "cargo", "test", "-p", "engine", "a_name"]);
+        case.ended(1);
+        assert_eq!(case.journal(), before);
+        assert_eq!(target.join("new").exists(), after, "under {under} GB");
+        let listed = case.passes("ada", &["list", "--all"]);
+        assert!(listed.contains("1 failed, exit code 3"), "{listed}");
+    }
+}
+
+/// Breaks: start the run; refuse it and keep the output, though that would have made room; or say nothing of why.
+#[test]
+fn no_run_starts_on_a_disk_under_its_floor() {
+    let (company, case) = Case::copied("echo ran >> \"$HOME/journal\"");
+    case.settings(&company, &format!("[copies.room]\nleast_gb = {FULL}\n"));
+    let target = case.copy("short").join("target");
+    fs::create_dir_all(&target).expect("its output");
+    case.passes("ada", &["add", "--", "cargo", "test", "-p", "engine", "a_name"]);
+    case.ended(1);
+    let listed = case.passes("ada", &["list", "--all"]);
+    let why = format!("GB free on the disk, and no run starts with fewer than {FULL}");
+    assert!(listed.contains("1 not run: ") && listed.contains(&why), "{listed}");
+    assert_eq!(case.journal(), "");
+    assert!(!target.exists());
+}
+
+/// Breaks: look for the file when the run is added; leave out a job, a thread, the words before it or a variable; go
+/// quietly without the file; or don't list it.
+#[test]
+fn a_run_goes_quietly_while_the_file_stands_at_its_turn() {
+    let script = "echo \"${CARGO_BUILD_JOBS-all} $RUST_TEST_THREADS ${SLOW-no} ${CACHE-no}\" >> \"$HOME/journal\"\n\
+                  echo up > \"$HOME/up\"\nread line < \"$HOME/go\"";
+    let (company, case) = Case::copied(script);
+    case.settings(
+        &company,
+        "[quiet]\nbefore = [\"env\", \"SLOW=yes\"]\nenv = { CACHE = \"own\" }\n",
+    );
+    let (page, quiet) = (company.at("build/page.toml"), case.path("quiet"));
+    let look = fs::read_to_string(&page).expect("the page's settings");
+    fs::write(&page, format!("quiet = {quiet:?}\n{look}")).expect("the page's settings");
+    let [up, go] = ["up", "go"].map(|name| case.path(name));
+    for pipe in [&up, &go] {
+        mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+    }
+    for id in 1..=2 {
+        case.passes("ada", &["add", "--", "cargo", "test", "-p", "engine", "a_name"]);
+        if id == 1 {
+            fs::read(&up).expect("the first goes");
+        }
+    }
+    // The second waits by now, or finds the file when it begins to: at its turn it stands.
+    fs::write(&quiet, "").expect("the file");
+    fs::write(&go, "go\n").expect("the first ends");
+    fs::read(&up).expect("the second goes");
+    fs::remove_file(&quiet).expect("the file goes");
+    fs::write(&go, "go\n").expect("the second ends");
+    case.ended(2);
+    assert_eq!(case.journal(), "all 6 no no\n1 1 yes own\n");
+    let listed = case.passes("ada", &["list", "--all"]);
+    let quiet: Vec<bool> = listed.lines().map(|line| line.contains(", quiet,")).collect();
+    assert_eq!(quiet, [false, true], "{listed}");
+}
+
+/// Break: let git look for the copy's repository, and it takes the one around it and writes over its files.
+#[test]
+fn a_copy_without_its_git_leaves_the_repository_around_it_alone() {
+    let (_company, case) = Case::copied(
+        "if mkdir \"$HOME/first\" 2>/dev/null; then\nrm .git/HEAD\necho up > \"$HOME/up\"\nread line < \"$HOME/go\"\nfi",
+    );
+    let [up, go] = ["up", "go"].map(|name| case.path(name));
+    for pipe in [&up, &go] {
+        mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+    }
+    let around = case.home.path().to_owned();
+    around.init("main");
+    around.run(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
+    fs::write(around.join(".gitignore"), "*\n!Cargo.toml\n").expect("the ignored names");
+    fs::write(around.join("Cargo.toml"), "[workspace]\n").expect("the manifest");
+    let test = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    for _ in 0..2 {
+        assert!(case.run_in(&around, "ada", &test).status.success());
+    }
+    fs::read(&up).expect("the first goes");
+    fs::write(around.join("Cargo.toml"), "edited since\n").expect("an edit");
+
+    fs::write(&go, "go\n").expect("the first ends");
+    case.ended(2);
+
+    assert_eq!(
+        fs::read_to_string(around.join("Cargo.toml")).expect("the file"),
+        "edited since\n"
+    );
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert!(listed.contains("2 passed"), "{listed}");
+}
+
+/// Breaks: search nothing, and the push refuses the files after the wait; search a private repository too; hold up a test
+/// called by its name; or search what git ignores, which no push sends.
+#[test]
+fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
+    let (company, case) = Case::copied("true");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    fs::write(&lanes, settings + "\n[repo.\"ada/co\"]\ncopy = true\n").expect("the settings");
+    let (private, public) = (case.path("clone"), case.path("public"));
+    fs::write(private.join("notes.md"), "As Lovelace said.\n").expect("a file");
+    private.copy_to(&public);
+    public.run(&["remote", "set-url", "origin", "https://github.com/ada/co.git"]);
+
+    let whole = ["add", "--mac", "macos", "--", "cargo", "test"];
+    let refused = case.run_in(&public, "ada", &whole);
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && said.contains("notes.md:1: Lovelace"),
+        "{said}"
+    );
+
+    let named = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    let ignoring = case.path("ignoring");
+    public.copy_to(&ignoring);
+    fs::write(ignoring.join(".gitignore"), "notes.md\n").expect("the ignored names");
+    for (folder, command) in [(&public, &named[..]), (&private, &whole[..]), (&ignoring, &whole[..])] {
+        let added = case.run_in(folder, "ada", command);
+        assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    }
+    for id in 1..=3 {
+        case.ended(id);
+    }
 }

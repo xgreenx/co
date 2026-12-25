@@ -9,12 +9,14 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use co_cli::cmd::settings::head::HeadCheck;
 use co_core::company::Settings;
 use co_core::daemon::{Stamp, StoreId};
-use co_core::{Acts, Build, Home};
+use co_core::{Acts, Build, Env, Home};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::store::GitStore;
+use co_review::merge::{Files, HeadFiles as _, MergeRequest};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use tempfile::TempDir;
@@ -290,6 +292,12 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
             "build/expected.toml: texts: docs/flow.md is not in the checkout",
         ),
         (
+            "build/expected.toml",
+            "files = [\"docs/org.md\"]\ngives = \"company\"",
+            "files = [\"docs/org.md\"]\napprove = { role = \"develoer\", check = \"tests\" }\ngives = \"person\"",
+            "`approve` names develoer, no role of build/roles.toml",
+        ),
+        (
             roles,
             "[role.reviewer]\ntitle = \"Reviewer\"\ncard = \"reviewer\"",
             "[role.reviewer]\ntitle = \"Reviewer\"\ncard = \"developer\"",
@@ -318,12 +326,12 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
 }
 
 /// Each `co` command and option that a text `build/expected.toml` names holds in code is one of this program's, else it
-/// is a fault at its file and line; a folder named `co` and a placeholder are no command. Break: leave `Texts::unknown`
-/// out of `Found::commands`.
+/// is a fault at its file and line; a folder named `co`, a placeholder and the words `co claude` hands on are no command.
+/// Breaks: leave `Texts::unknown` out of `Found::commands`; or walk on past a command that passes its words on.
 #[test]
 fn a_command_that_a_text_names_is_one_of_this_program_s() -> Outcome {
-    let brief = "Read `co msg sned <id>`, then `co take <task> <row> --fast`.\n\
-                 Known: `co msg send <name> --re <id> --body-file -`, `cd co && co order --all`, `git -C co status`, `co msg <what> again`, `co version`.\n";
+    let brief = "Read `co msg sned <id>`, then `co take <task> <row> --fast`, `co run add --taks T-1 -- cargo test`.\n\
+                 Known: `co msg send <name> --re <id> --body-file -`, `cd co && co order --all`, `git -C co status`, `co msg <what> again`, `co version`, `co claude -p --model haiku`, `co claude --model haiku -p`.\n";
     let checkout = Checkout::open()?
         .turned("build/templates/brief/developer.md", "", brief)?
         .turned("build/templates/card/stop.md", "", "Then `$co order --al`.\n")?;
@@ -333,6 +341,7 @@ fn a_command_that_a_text_names_is_one_of_this_program_s() -> Outcome {
         [
             format!("- {file}:1: `msg sned <id>`: co msg has no command sned"),
             format!("- {file}:1: `take <task> <row> --fast`: co take has no option --fast"),
+            format!("- {file}:1: `run add --taks T-1 -- cargo test`: co run add has no option --taks"),
             "- build/templates/card/stop.md:1: `order --al`: co order has no option --al".to_owned(),
         ]
     );
@@ -469,10 +478,15 @@ fn a_line_reads_no_file_outside_the_checkout() -> Outcome {
         whole.clone(),
         format!("../{name}/notes.md"),
         "linked.md".to_owned(),
+        "l1".to_owned(),
         format!("{whole}.gone"),
     ] {
         let checkout = Checkout::open()?;
         symlink(&file, checkout.0.path().join("linked.md"))?;
+        symlink(&file, checkout.0.path().join("l41"))?;
+        for hop in 1..41 {
+            symlink(format!("l{}", hop + 1), checkout.0.path().join(format!("l{hop}")))?;
+        }
         fs::write(checkout.0.path().join("build/ideas.toml"), "")?;
         let read_by = format!("[read-by]\n\"ideas.toml\" = {path:?}\n\n[[text]]");
         let faults = checkout
@@ -1002,5 +1016,179 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
         assert!(ran.err.contains("approvals.toml"), "{stopped:?}: {}", ran.err);
     }
     assert!(!company.tasks().join("T-0001").exists());
+    Ok(())
+}
+
+/// A repository of the sample company, and the main checkout that clones it, as a merge into it finds them.
+struct Origin {
+    folder: TempDir,
+    sample: Checkout,
+}
+
+impl Origin {
+    /// The sample's files, committed.
+    fn open() -> Result<Origin, Box<dyn Error>> {
+        let sample = Checkout::open()?;
+        let origin = sample.0.path();
+        Origin::git(origin, &["init", "--quiet", "--initial-branch=main"])?;
+        Origin::git(origin, &["add", "--all"])?;
+        Origin::git(origin, &["commit", "--quiet", "--message", "the sample"])?;
+        let folder = tempfile::tempdir()?;
+        let cloned = Command::new("git")
+            .args(["clone", "--quiet"])
+            .arg(origin)
+            .arg(folder.path().join("main"))
+            .status()?;
+        assert!(cloned.success());
+        Ok(Origin { folder, sample })
+    }
+
+    /// Runs git with `words` in `folder`.
+    fn git(folder: &Path, words: &[&str]) -> Result<String, Box<dyn Error>> {
+        let ran = Command::new("git")
+            .args(["-c", "user.name=Lin", "-c", "user.email=lin@example.com", "-C"])
+            .arg(folder)
+            .args(words)
+            .output()?;
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        Ok(String::from_utf8(ran.stdout)?.trim().to_owned())
+    }
+
+    /// A commit on top of `from` whose `file` begins with `text`, `main` moving to it where `from` is main: its sha.
+    fn commit(&self, from: &str, file: &str, text: &str) -> Result<String, Box<dyn Error>> {
+        let origin = self.sample.0.path();
+        if from != "main" {
+            Origin::git(origin, &["checkout", "--quiet", "--detach", from])?;
+        }
+        let path = origin.join(file);
+        let was = fs::read_to_string(&path).unwrap_or_default();
+        fs::write(&path, format!("{text}{was}"))?;
+        Origin::git(origin, &["add", "--", file])?;
+        Origin::git(origin, &["commit", "--quiet", "--message", file])?;
+        let sha = Origin::git(origin, &["rev-parse", "HEAD"])?;
+        Origin::git(origin, &["checkout", "--quiet", "main"])?;
+        Ok(sha)
+    }
+
+    /// What the check of the main checkout says of merging `sha` into main through the pull request `pr`: what it
+    /// tells where the merge passes, else its faults or why it refused.
+    fn lets(&self, pr: &str, sha: &str) -> Result<Result<Option<String>, String>, Box<dyn Error>> {
+        let checkout = self.folder.path().join("main");
+        let check = HeadCheck {
+            repository: "your-login/your-company",
+            checkout: &checkout,
+            home: &Home::at(self.sample.1.path()),
+            env: &Env::current(),
+        };
+        let request = MergeRequest {
+            pr: pr.parse()?,
+            sha: sha.parse()?,
+            joint: false,
+            unnamed: None,
+            read: None,
+            decision: None,
+            reverts: None,
+        };
+        Ok(match check.lets(&request) {
+            Ok(Files::Pass(told)) => Ok(told),
+            Ok(Files::Faulty(faults)) => Err(faults),
+            Err(why) => Err(why.to_string()),
+        })
+    }
+}
+
+/// The company's pull request that a test asks to merge.
+const COMPANY: &str = "https://github.com/your-login/your-company/pull/5";
+/// A brief line naming a command co doesn't have, and the fault the check tells of it.
+const STALE: (&str, &str) = (
+    "Read `co msg sned <id>`.\n",
+    "build/templates/brief/developer.md:1: `msg sned <id>`: co msg has no command sned",
+);
+
+/// A merge into the company's repository checks the tree it makes with a freshly fetched main: a head from before a
+/// mend of main merges, one that conflicts with main does not, and one into another repository is not checked. Breaks:
+/// let `HeadCheck::lets` pass every request; or check the head's own tree in place of the merge's.
+#[test]
+fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
+    let origin = Origin::open()?;
+    let brief = "build/templates/brief/developer.md";
+    assert_eq!(
+        origin.lets(COMPANY, &Origin::git(origin.sample.0.path(), &["rev-parse", "main"])?,)?,
+        Ok(None)
+    );
+
+    let stale = origin.commit("main~0", brief, STALE.0)?;
+    let refused = origin
+        .lets(COMPANY, &stale)?
+        .expect_err("a stale command stops the merge");
+    assert!(refused.contains(STALE.1), "{refused}");
+    assert_eq!(origin.lets("https://github.com/lin/other/pull/2", &stale)?, Ok(None));
+
+    let faulty = origin.commit("main", brief, STALE.0)?;
+    let behind = origin.commit(&faulty, "docs/org.md", "A line.\n")?;
+    let mended = fs::read_to_string(origin.sample.0.path().join(brief))?.replacen(STALE.0, "", 1);
+    fs::write(origin.sample.0.path().join(brief), mended)?;
+    Origin::git(
+        origin.sample.0.path(),
+        &["commit", "--quiet", "--all", "--message", "mended"],
+    )?;
+    assert_eq!(origin.lets(COMPANY, &behind)?, Ok(None));
+
+    let theirs = origin.commit("main", "docs/org.md", "Main's line.\n")?;
+    let ours = origin.commit(&format!("{theirs}~1"), "docs/org.md", "The head's line.\n")?;
+    let refused = origin.lets(COMPANY, &ours)?.expect_err("a conflict stops the merge");
+    assert!(
+        refused.contains("conflicts with main") && refused.contains("docs/org.md"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+/// A fault that main has stops no merge and is told, wherever its file is laid; one the merge adds stops it. Breaks:
+/// refuse every fault of the merge; or compare faults with the folder they name.
+#[test]
+fn a_fault_of_main_stops_no_merge() -> Outcome {
+    let origin = Origin::open()?;
+    let brief = "build/templates/brief/developer.md";
+    origin.commit("main", brief, STALE.0)?;
+    origin.commit("main", "build/company.toml", "= a line toml doesn't read\n")?;
+    let clean = origin.commit("main~0", "docs/org.md", "A line.\n")?;
+    let told = origin.lets(COMPANY, &clean)?.map_err(|why| format!("refused: {why}"))?;
+    assert!(told.is_some_and(|told| told.contains(STALE.1)));
+
+    let added = origin.commit("main~0", "build/templates/card/stop.md", "Then `co order --al`.\n")?;
+    let refused = origin.lets(COMPANY, &added)?.expect_err("a new fault stops the merge");
+    assert!(refused.contains("co order has no option --al"), "{refused}");
+    let had = refused
+        .split_once("Main has these already, which stop no merge:")
+        .map(|(_, had)| had);
+    assert!(had.is_some_and(|had| had.contains(STALE.1)), "{refused}");
+    Ok(())
+}
+
+/// Every file of the merge is laid, whatever its `.gitattributes` asks of an archive, and a link as a file that leads
+/// nowhere. Breaks: lay the tree by `git archive`; or lay links as links.
+#[test]
+fn a_head_hides_no_file_from_the_check() -> Outcome {
+    let origin = Origin::open()?;
+    let stale = origin.commit("main~0", "docs/stale.md", STALE.0)?;
+    let hidden = origin.commit(&stale, ".gitattributes", "docs/stale.md export-ignore\n")?;
+    let refused = origin
+        .lets(COMPANY, &hidden)?
+        .expect_err("a file kept from an archive is checked");
+    assert!(refused.contains("docs/stale.md:1: `msg sned <id>`"), "{refused}");
+
+    let sample = origin.sample.0.path();
+    Origin::git(sample, &["checkout", "--quiet", "--detach", "main"])?;
+    fs::remove_file(sample.join("build/roles.toml"))?;
+    symlink(
+        origin.folder.path().join("main/build/roles.toml"),
+        sample.join("build/roles.toml"),
+    )?;
+    Origin::git(sample, &["commit", "--quiet", "--all", "--message", "a link"])?;
+    let linked = Origin::git(sample, &["rev-parse", "HEAD"])?;
+    Origin::git(sample, &["checkout", "--quiet", "main"])?;
+    let refused = origin.lets(COMPANY, &linked)?.expect_err("a link leads to no file");
+    assert!(refused.contains("roles.toml"), "{refused}");
     Ok(())
 }

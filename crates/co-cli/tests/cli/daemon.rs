@@ -1936,7 +1936,9 @@ impl Lab {
             routing: &routing,
             carry: &mut NoCarry,
         };
-        let task = store.create("The cart", &[REPO.into()], opens, &build)?.id;
+        let task = store
+            .write(|write| write.create("The cart", &[REPO.into()], opens, &build))?
+            .id;
         let ends = Writer {
             session: &peer,
             routing: &routing,

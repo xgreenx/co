@@ -427,18 +427,8 @@ impl Row {
         found
     }
 
-    /// Why nobody can start it now, by the same rows as [`Row::needed`]; none for a row to start.
-    pub fn wait<'p>(
-        &self,
-        own: &[Row],
-        others: impl Fn(&TaskId) -> Option<&'p [Row]>,
-        outside: &Outside,
-    ) -> Option<Wait> {
-        self.held(self.needed(own, others, outside))
-    }
-
-    /// Why nobody can start it now, where what it names stands as `needed` says.
-    fn held(&self, mut needed: Vec<Needed>) -> Option<Wait> {
+    /// Why nobody can start it now, where what it names stands as `needed` says; none for a row to start.
+    pub fn held(&self, mut needed: Vec<Needed>) -> Option<Wait> {
         if let Some(state) = self.on_hold() {
             return Some(Wait::State(Row::cut(state)));
         }

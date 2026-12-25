@@ -14,7 +14,7 @@ use co_core::{
     Account, Acts, AskedMethod, At, Decision, Doer, MergesWithoutOwner, PrLinked, PrRow, PrState, PrTagged,
     PullRequestRef, Sha, Verdict,
 };
-use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at, opened};
+use co_fixtures::github::{ALL_METHODS, FakeGitHub, app, ci_at, opened};
 use co_fixtures::pr;
 use co_fixtures::tasks::{AT, HEAD, REPO, URL, commit_id, pull, step, subject, verdict_of};
 use co_github::{
@@ -55,6 +55,7 @@ pub(crate) trait Merges: Sized {
             acts: Acts::read(Path::new("no folder"), true).expect("no table"),
             again: AT_ONCE,
             trunk: Trunk::default(),
+            files: None,
         }
     }
 }
@@ -188,7 +189,7 @@ pub(crate) fn github() -> FakeGitHub {
     let activity = Activity {
         pushed: None,
         notes: Vec::new(),
-        opener: Login::app(),
+        opener: app(),
     };
     let text = IssueText {
         opened: AT.parse().expect("a time"),

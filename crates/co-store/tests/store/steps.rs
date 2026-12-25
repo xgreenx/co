@@ -201,3 +201,23 @@ fn a_row_that_moved_keeps_its_steps_and_what_co_saw_of_it() {
     write(&[StepRow::written(AT.parse().expect("a time"), "local_b", "Card", anew)]);
     assert_eq!(card(), "xx.");
 }
+
+/// Break: hide the steps of a whole task because a task that one of its rows came from does not load.
+#[test]
+fn a_row_from_a_task_that_does_not_load_keeps_its_steps() {
+    let folder = TaskFolder::open();
+    let task = folder.create("Menu", &session("local_manager")).id;
+    let lines = [
+        line("Menu", r#""kind":"written","steps":["draw it"],"was":["T-0999/Page"]"#),
+        line("Menu", r#""kind":"done","step":"draw it""#),
+        line("Fee", r#""kind":"written","steps":["count it"]"#),
+    ];
+    let file = folder.root().join(&task).join("steps.jsonl");
+    fs::write(file, format!("{}\n", lines.join("\n"))).expect("the steps");
+    let rows = RowSteps::of(folder.store().reading().as_ref(), &task).expect("they read");
+    let of = |row| rows.of_row(row).map(ToString::to_string);
+    assert_eq!(
+        (of("Menu").as_deref(), of("Fee").as_deref()),
+        (Some("1 of 1"), Some("0 of 1"))
+    );
+}

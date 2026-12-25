@@ -2208,6 +2208,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "scopes.toml",
             "shell.toml",
             "slack.toml",
+            "times.toml",
             "triggers.toml",
             "version.toml"
         ]
@@ -3513,6 +3514,8 @@ struct Versions {
     tried: Mutex<Vec<PathBuf>>,
     /// Whether a trial fails.
     faulty: bool,
+    /// Whether no link succeeds.
+    unlinked: bool,
     /// The row that the requests are for.
     row: Option<Subtask>,
 }
@@ -3525,6 +3528,9 @@ impl Requests for Versions {
     }
 
     fn link(&self, offered: &Offered<'_>, row: &Subtask) -> Result<String, Refusal> {
+        if self.unlinked {
+            return Err(Refusal::new("T-0001 has no row Menu"));
+        }
         Ok(asked(offered, row))
     }
 
@@ -3595,6 +3601,7 @@ impl Versions {
             gone: false,
             tried: Mutex::default(),
             faulty: false,
+            unlinked: false,
             row: None,
         }
     }
@@ -3774,8 +3781,8 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
 }
 
 /// A version's request says how to link it, or is linked to the row that the call names; either way it says what its author
-/// answers first. A later call that names the row says it again before it merges. Breaks: open it without `--draft`; link
-/// it at the first call alone; at a later one alone.
+/// answers first. The later call, which another member may make, links nothing. Breaks: open it without `--draft`; link
+/// it at the later call too.
 #[test]
 fn a_version_s_request_is_a_draft_whose_questions_are_printed() {
     let mut versions = Versions::open("");
@@ -3790,11 +3797,7 @@ fn a_version_s_request_is_a_draft_whose_questions_are_printed() {
     versions.row = Some("T-0001/Menu".parse().expect("a row"));
     versions.approved = true;
     let live = versions.go("0.3.0").expect("live");
-    let asked = format!("{link} at {head} of co-0.3.0 is for T-0001/Menu. left: ");
-    assert!(
-        live.starts_with(&asked) && live.contains(&format!("merged {link}\n")),
-        "{live}"
-    );
+    assert!(live.starts_with(&format!("merged {link}\n")), "{live}");
 
     let back = versions.go("back").expect("a request");
     let link = Origin::link(2);
@@ -3803,6 +3806,24 @@ fn a_version_s_request_is_a_draft_whose_questions_are_printed() {
         "{back}"
     );
     assert!(back.contains(&format!("`gh pr ready {link}`")), "{back}");
+}
+
+/// Break: say of a link that fails its reason alone.
+#[test]
+fn a_request_that_is_not_linked_is_named_with_the_call_that_links_it() {
+    let mut versions = Versions::open("");
+    versions.row = Some("T-0001/Menu".parse().expect("a row"));
+    versions.unlinked = true;
+    let stopped = versions.go("0.3.0").expect_err("no such row").to_string();
+    let link = Origin::link(1);
+    let head = versions.origin.run(&["rev-parse", "co-0.3.0"]);
+    assert_eq!(
+        stopped,
+        format!(
+            "stopped at the step `request`: {link} is open and not linked: T-0001 has no row Menu\n`co pr link T-0001 \
+             {link} --row Menu --head {head} --branch co-0.3.0` links it"
+        )
+    );
 }
 
 /// The page's request too. Break: link none of the page's.

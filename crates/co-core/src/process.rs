@@ -289,9 +289,9 @@ impl SessionRecords {
         }
     }
 
-    /// The Claude conversation the outermost Claude Code process in `chain` runs: the id its `--resume` or
-    /// `--session-id` names, else its own record's; none when the two name two conversations.
-    pub fn conversation(&self, chain: &[Proc]) -> Option<String> {
+    /// The conversation of the outermost claude in `chain`: its flag's, else its record's. A `/clear` changes only the
+    /// record, a file the user can write: it then counts where `began`, the staff log's last, names the same one.
+    pub fn conversation(&self, chain: &[Proc], began: Option<&str>) -> Option<String> {
         let (p, record) = self.outermost(chain)?;
         let given = |a: &&str| !a.is_empty();
         let argv = p
@@ -300,7 +300,7 @@ impl SessionRecords {
             .or_else(|| p.flag("--session-id").filter(given));
         let recorded = record.session_id.filter(|r| !r.is_empty());
         match (argv, recorded) {
-            (Some(a), Some(r)) if a != r => None,
+            (Some(a), Some(r)) if a != r => began.is_some_and(|began| began == r).then_some(r),
             (Some(a), _) => Some(a.to_owned()),
             (None, r) => r,
         }
