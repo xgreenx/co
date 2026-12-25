@@ -263,7 +263,7 @@ fn a_push_runs_under_the_home_the_apps_helper_was_found_in() {
         format!("[url \"file://{}\"]\n\tinsteadOf = {moved}\n", origin.display()),
     )
     .expect("the home's git settings");
-    let mut publisher = Publisher::new(&store, main.login(), main.address());
+    let mut publisher = Publisher::new(&store, main.login(), Origin::at(moved));
     let held = publisher.lock().expect("the lock").expect("free");
 
     assert_eq!(publisher.turn(&held).expect("a turn"), Push::Pushed);

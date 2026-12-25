@@ -495,7 +495,8 @@ impl<'s> Publisher<'s> {
             }
             self.refused = None;
         }
-        let named = self.git(&["remote", "get-url", "origin"])?.checked()?.stdout;
+        // As written, before any `insteadOf`: the address the push takes is the settings' own.
+        let named = self.git(&["config", "--get", "remote.origin.url"])?.checked()?.stdout;
         let address = self.origin.checked(&String::from_utf8_lossy(&named))?.to_owned();
         let next = self.next(&waiting)?;
         let pushed = self.git(&["push", "--porcelain", &address, &format!("{next}:{HEADS}")])?;
