@@ -2,6 +2,7 @@
 //! `held (<why>)`, a take, a wait for what nothing names, a circle of waits, an owner cell nobody can be offered, and a
 //! second open row of the same first word.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::LazyLock;
@@ -10,7 +11,7 @@ use co_core::company::{OWNER, OWNER_NAME_WORD, OWNER_WORD};
 use co_core::pattern;
 use regex::Regex;
 
-use super::{DROPPED, NEEDS, OwnerCell, Plan, Row, RowState, What};
+use super::{DROPPED, NEEDS, OwnerCell, Plan, Row, RowState, Table, What};
 
 /// The state of a row a person holds, with why.
 static HELD: LazyLock<Regex> = pattern!(r"(?i)^held \(.+\)$");
@@ -26,7 +27,7 @@ const NOTHING: &str = "any";
 /// A row of a hand write that says what only `co` may, and the line that mends all of it where one can be told.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Typed {
-    /// The row's id.
+    /// The row's id, or the heading of a table.
     pub id: String,
     /// What it says, each fault once.
     pub why: Vec<Untyped>,
@@ -53,6 +54,8 @@ pub enum Untyped {
     Twice,
     /// A row taken and not ended that the write leaves out.
     Left,
+    /// A table that had the column `after` and has it no more.
+    Unwaited,
 }
 
 impl fmt::Display for Typed {
@@ -103,6 +106,10 @@ impl fmt::Display for Untyped {
                  offered it.",
             ),
             Untyped::Twice => f.write_str("another open row of this plan begins with the same word: give it its own."),
+            Untyped::Unwaited => write!(
+                f,
+                "the table loses its column `{NEEDS}`, which holds what its rows wait for."
+            ),
             Untyped::Left => f.write_str(
                 "it is taken, and a taken row leaves the plan by `dropped` in its state, which ends the take, never \
                  by its line taken out.",
@@ -122,7 +129,12 @@ fn take(row: &Row) -> Option<(&str, &str)> {
 impl Plan {
     /// What each row this text adds or changes over `before`, the plan of task `task`, says that only `co` may; `plans`
     /// reads the plan of another task, none where it has none.
-    pub fn typed(&self, before: &Plan, task: &str, plans: impl Fn(&str) -> Option<Plan>) -> Vec<Typed> {
+    pub fn typed<E>(
+        &self,
+        before: &Plan,
+        task: &str,
+        plans: impl Fn(&str) -> Result<Plan, E>,
+    ) -> Result<Vec<Typed>, E> {
         let rows = self.rows();
         let lines: BTreeSet<&str> = rows.iter().map(|row| row.line.as_str()).collect();
         let was = before.rows();
@@ -150,7 +162,11 @@ impl Plan {
                     why.push(Untyped::Owner);
                     line = None;
                 }
+                // A table without `after` has no place for a wait, so its states stay as its lead writes them.
                 if let Some(state) = row.state.as_deref().map(str::trim)
+                    && self
+                        .table_of(row)
+                        .is_some_and(|table| table.header.iter().any(|name| name == NEEDS))
                     && !state.eq_ignore_ascii_case(OPEN)
                     && !HELD.is_match(state)
                     && old.and_then(|old| old.state.as_deref()).map(str::trim) != Some(state)
@@ -170,9 +186,7 @@ impl Plan {
                         continue;
                     };
                     let named = other.as_ref().map_or(task, |other| other.as_str());
-                    let plan = read
-                        .entry(named.to_owned())
-                        .or_insert_with(|| plans(named).map(|plan| plan.rows()).unwrap_or_default());
+                    let plan = Plan::read(&mut read, named, &plans)?;
                     if plan.iter().any(|one| one.id() == id) {
                         left.push(need.text.as_str());
                         continue;
@@ -193,14 +207,17 @@ impl Plan {
                     };
                     line = mend(line, NEEDS, &cell);
                 }
-                if let Some(circle) = Plan::circle(task, row, &mut read, &plans) {
+                if let Some(circle) = Plan::circle(task, row, &mut read, &plans)? {
                     why.push(Untyped::Circle(circle));
                     line = None;
                 }
-                let open = rows
-                    .iter()
-                    .filter(|one| one.id() == row.id() && RowState::ended(one).is_none());
-                if open.count() > 1 {
+                let open = |rows: &[Row]| {
+                    rows.iter()
+                        .filter(|one| one.id() == row.id() && RowState::ended(one).is_none())
+                        .count()
+                };
+                // A pair that stood before is the lead's to part; the write that makes one is refused.
+                if open(&rows) > open(&was).max(1) {
                     why.push(Untyped::Twice);
                     line = None;
                 }
@@ -223,17 +240,59 @@ impl Plan {
                 });
             }
         }
-        found
+        for (old, new) in before
+            .tables
+            .iter()
+            .filter_map(|old| Some((old, self.table_under(old.under.as_deref())?)))
+        {
+            let had = old.header.iter().any(|name| name == NEEDS);
+            if had && !new.header.iter().any(|name| name == NEEDS) {
+                found.push(Typed {
+                    id: old
+                        .under
+                        .as_deref()
+                        .map_or("", |under| under.trim_start_matches('#').trim())
+                        .to_owned(),
+                    why: vec![Untyped::Unwaited],
+                    line: None,
+                });
+            }
+        }
+        Ok(found)
+    }
+
+    /// The rows of the plan of `task`, as `read` holds them or `plans` reads them; a fault of the read ends the check.
+    fn read<'r, E>(
+        read: &'r mut BTreeMap<String, Vec<Row>>,
+        task: &str,
+        plans: &impl Fn(&str) -> Result<Plan, E>,
+    ) -> Result<&'r [Row], E> {
+        Ok(match read.entry(task.to_owned()) {
+            Entry::Occupied(rows) => rows.into_mut(),
+            Entry::Vacant(rows) => rows.insert(plans(task)?.rows()),
+        })
+    }
+
+    /// The table that holds `row`, one of its rows.
+    fn table_of(&self, row: &Row) -> Option<&Table> {
+        self.tables
+            .iter()
+            .find(|table| table.body.iter().any(|(_, at)| at.trim() == row.line))
+    }
+
+    /// The first table under the heading `under`.
+    fn table_under(&self, under: Option<&str>) -> Option<&Table> {
+        self.tables.iter().find(|table| table.under.as_deref() == under)
     }
 
     /// The rows through which the waits of `row`, of task `task`, come back to it, it first and last; none where they
     /// do not. `read` holds the rows of each plan read so far, and `plans` reads another.
-    fn circle(
+    fn circle<E>(
         task: &str,
         row: &Row,
         read: &mut BTreeMap<String, Vec<Row>>,
-        plans: &impl Fn(&str) -> Option<Plan>,
-    ) -> Option<Vec<String>> {
+        plans: &impl Fn(&str) -> Result<Plan, E>,
+    ) -> Result<Option<Vec<String>>, E> {
         let start = (task.to_owned(), row.id().to_owned());
         let named = |(of, id): &(String, String)| match of == task {
             true => id.clone(),
@@ -242,9 +301,7 @@ impl Plan {
         let mut seen = BTreeSet::new();
         let mut walks = vec![(start.clone(), vec![named(&start)])];
         while let Some(((of, id), path)) = walks.pop() {
-            let rows = read
-                .entry(of.clone())
-                .or_insert_with(|| plans(&of).map(|plan| plan.rows()).unwrap_or_default());
+            let rows = Plan::read(read, &of, plans)?;
             let open = rows.iter().find(|one| one.id() == id && RowState::ended(one).is_none());
             let Some(at) = open else {
                 continue;
@@ -254,23 +311,21 @@ impl Plan {
                 let mut path = path.clone();
                 path.push(named(&next));
                 if next == start {
-                    return Some(path);
+                    return Ok(Some(path));
                 }
                 if seen.insert(next.clone()) {
                     walks.push((next, path));
                 }
             }
         }
-        None
+        Ok(None)
     }
 
     /// `line`, the text of `row`, one of its rows, or a mend of it, with its cell under `heading` reading `cell`; none
     /// where the table of `row` has no such column.
     fn mended(&self, row: &Row, line: &str, heading: &str, cell: &str) -> Option<String> {
-        self.tables.iter().find_map(|table| {
-            let column = table.header.iter().position(|name| name == heading)?;
-            table.body.iter().any(|(_, at)| at.trim() == row.line).then_some(())?;
-            super::spliced(line, column, cell)
-        })
+        let table = self.table_of(row)?;
+        let column = table.header.iter().position(|name| name == heading)?;
+        super::spliced(line, column, cell)
     }
 }

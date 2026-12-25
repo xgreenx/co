@@ -347,26 +347,22 @@ impl Company<'_> {
             let roster = task.paused.map(|_| Roster::of(self.store.as_ref())).transpose()?;
             let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_ref()?);
             let names = self.build.role_names()?;
+            // A missing plan reads as an empty text, so each fault here is one of the store.
             let others = |id: &str| {
-                self.store
-                    .as_ref()
-                    .text(id, TaskFile::Plan)
-                    .ok()
-                    .map(|text| Plan::from(text.as_str()))
+                let text = self.store.as_ref().text(id, TaskFile::Plan)?;
+                Ok::<_, CompanyError>(Plan::from(text.as_str()))
             };
-            let over = |held: &str| match given(held) {
-                Some(refusal) => Err(refusal),
-                None => rewrite.over(held).and_then(|text| match rewrite.typed(held, others) {
-                    Some(refusal) => Err(refusal),
-                    None => Ok(rewrite.keyed(text, &names)),
-                }),
+            let over = |held: &str| -> Result<String, CompanyError> {
+                if let Some(refusal) = given(held) {
+                    return Err(refusal.into());
+                }
+                let text = rewrite.over(held)?;
+                if let Some(refusal) = rewrite.typed(held, others)? {
+                    return Err(refusal.into());
+                }
+                Ok(rewrite.keyed(text, &names))
             };
-            let (before, after) = write.replace(
-                rewrite.task_id.as_str(),
-                file,
-                |held| over(held).map_err(CompanyError::from),
-                file.name(),
-            )?;
+            let (before, after) = write.replace(rewrite.task_id.as_str(), file, over, file.name())?;
             if rewrite.file == HandFile::Plan {
                 let member = task.member_of(&self.session).and_then(|member| task.names.get(member));
                 let by = member.map_or(self.session.id.as_str(), String::as_str);

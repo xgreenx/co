@@ -260,14 +260,14 @@ impl Rewrite<'_> {
     }
 
     /// Why the plan is not written over `held`: a row it adds or changes says what only `co` may, each told with the line
-    /// as it should read. `plans` reads the plan of another task.
-    pub(crate) fn typed(&self, held: &str, plans: impl Fn(&str) -> Option<Plan>) -> Option<Refusal> {
+    /// as it should read. `plans` reads the plan of another task; a fault of that read ends the check.
+    pub(crate) fn typed<E>(&self, held: &str, plans: impl Fn(&str) -> Result<Plan, E>) -> Result<Option<Refusal>, E> {
         if self.file != HandFile::Plan {
-            return None;
+            return Ok(None);
         }
-        let typed = Plan::from(self.text).typed(&Plan::from(held), self.task_id.as_str(), plans);
+        let typed = Plan::from(self.text).typed(&Plan::from(held), self.task_id.as_str(), plans)?;
         let told: Vec<String> = typed.iter().map(ToString::to_string).collect();
-        (!told.is_empty()).then(|| Refusal::new(format!("a row says what only `co` may.\n{}", told.join("\n"))))
+        Ok((!told.is_empty()).then(|| Refusal::new(format!("a row says what only `co` may.\n{}", told.join("\n")))))
     }
 
     /// `text`, a plan's with each cell `free (<role>)` holding the role's key, whatever `names` calls it.

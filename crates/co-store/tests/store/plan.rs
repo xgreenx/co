@@ -1,6 +1,7 @@
 //! The days a plan's row says it is due on, the rows new to a member, and a row's owner written in place.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 
 use co_store::{Label, OwnerCell, Plan, Untyped};
 use jiff::civil::date;
@@ -351,8 +352,14 @@ fn planned(rows: &[&str]) -> Plan {
 /// should read; `T-0002` has the rows `others`.
 fn typed(before: &[&str], after: &[&str], others: &[&str]) -> Vec<(String, Vec<Untyped>, Option<String>)> {
     let other = planned(others);
-    let plans = |task: &str| (task == "T-0002").then(|| other.clone());
-    let typed = planned(after).typed(&planned(before), "T-0001", plans);
+    let plans = |task: &str| {
+        Ok::<_, Infallible>(if task == "T-0002" {
+            other.clone()
+        } else {
+            Plan::from("")
+        })
+    };
+    let Ok(typed) = planned(after).typed(&planned(before), "T-0001", plans);
     typed.into_iter().map(|one| (one.id, one.why, one.line)).collect()
 }
 
@@ -473,7 +480,7 @@ fn an_after_cell_names_only_what_co_can_watch() {
 }
 
 /// Breaks: look for a circle in the row's own plan alone, or follow a done row's waits; refuse a second open row of one
-/// word that the write did not touch.
+/// word that the write did not touch, or one of a pair that stood before.
 #[test]
 fn a_circle_of_waits_and_a_second_row_of_one_word_are_refused() {
     let before = [
@@ -484,7 +491,7 @@ fn a_circle_of_waits_and_a_second_row_of_one_word_are_refused() {
     let after = [
         "Cart | dev-1 | T-0002 Ink | open",
         "Till | dev-1 | any | open",
-        "Till | dev-2 | any | open",
+        "Till | dev-2 | any | held (the paint dries)",
         "Sign | dev-1 | Till, Roof | open",
         "Roof | dev-1 | Sign | done",
         "Lamp | dev-1 | any | open",
@@ -508,4 +515,29 @@ fn a_circle_of_waits_and_a_second_row_of_one_word_are_refused() {
             ("Lamp".to_owned(), vec![Untyped::Twice], None),
         ]
     );
+}
+
+/// Breaks: refuse a typed state in a table without `after`, or let a write take `after` out of a table.
+#[test]
+fn a_table_without_after_keeps_its_states_and_keeps_after_once_it_has_it() {
+    let old = Plan::from("## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | open |\n");
+    let waits =
+        Plan::from("## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | waiting on the paint |\n");
+    let none = |_: &str| Ok::<_, Infallible>(Plan::from(""));
+    let Ok(typed) = waits.typed(&old, "T-0001", none);
+    assert_eq!(typed, []);
+
+    let with =
+        Plan::from("## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Cart | dev-1 | any | open |\n");
+    let Ok(typed) = old.typed(&with, "T-0001", none);
+    let told: Vec<(String, Vec<Untyped>)> = typed.into_iter().map(|one| (one.id, one.why)).collect();
+    assert_eq!(told, [("Rows".to_owned(), vec![Untyped::Unwaited])]);
+}
+
+/// Break: read a plan that does not read as one with no rows.
+#[test]
+fn a_plan_that_does_not_read_ends_the_check_with_its_fault() {
+    let after = planned(&["Cart | dev-1 | T-0002 Ink | open"]);
+    let fault = "the plan of T-0002 does not read";
+    assert_eq!(after.typed(&planned(&[]), "T-0001", |_| Err(fault)), Err(fault));
 }
