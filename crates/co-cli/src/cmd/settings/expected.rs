@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use co_core::company::{CHECKOUT, OWNER, WORK};
 use co_core::{
-    Build, Changed, Command, CommandRunner as _, Config, GateName, Group, Limits, Refusal, Repo, Ruling, System, Work,
+    Build, Changed, Command, CommandRunner as _, Config, GateName, Group, Refusal, Repo, Ruling, StaffLimits, System,
+    Work,
 };
 use co_roles::roles::{Catalog, Compose, Member, Part, Reviewer, Templates};
 use serde::Deserialize;
@@ -269,7 +270,7 @@ pub struct Ground {
     build: Build,
     catalog: Catalog,
     config: Config,
-    limits: Limits,
+    limits: StaffLimits,
     closed: Closed,
 }
 

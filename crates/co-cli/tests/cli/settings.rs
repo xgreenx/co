@@ -1,11 +1,11 @@
 //! A program of any company: which one it serves, by the settings file beside it, and what it says without one.
 
 use std::error::Error;
-use std::fs;
+use std::fs::{self, Permissions};
 use std::io::{BufRead as _, BufReader};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use co_core::daemon::{Stamp, StoreId};
@@ -123,6 +123,164 @@ fn one_program_serves_the_company_of_the_file_beside_it() -> Outcome {
         let out = String::from_utf8(ran.stdout)?;
         assert!(out.contains(&format!("$HOME/{checkout}/bin/co")), "{out}");
     }
+    Ok(())
+}
+
+/// A checkout of the sample company, with a search that holds back each text with `zebra` in it.
+struct Checkout(TempDir);
+
+impl Checkout {
+    fn open() -> Result<Checkout, Box<dyn Error>> {
+        let dir = tempfile::tempdir()?;
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample");
+        let copied = Command::new("cp")
+            .arg("-R")
+            .arg(sample.join("."))
+            .arg(dir.path())
+            .status()?;
+        assert!(copied.success());
+        let search = dir.path().join("build/names.sh");
+        fs::write(&search, "#!/bin/sh\n! grep -q zebra\n")?;
+        fs::set_permissions(&search, Permissions::from_mode(0o755))?;
+        Ok(Checkout(dir))
+    }
+
+    /// `file` with `from` written over by `to`.
+    fn turned(self, file: &str, from: &str, to: &str) -> Result<Checkout, Box<dyn Error>> {
+        let path = self.0.path().join(file);
+        let text = fs::read_to_string(&path)?;
+        assert!(text.contains(from), "{file}: {from}");
+        fs::write(&path, text.replacen(from, to, 1))?;
+        Ok(self)
+    }
+
+    /// What `co settings check` prints of it, one line for each fault; its exit code says whether there is one.
+    fn faults(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let installed = Installed::with(&settings("office"))?;
+        let ran = Command::new(installed.program()?)
+            .args(["settings", "check"])
+            .arg(self.0.path())
+            .output()?;
+        let faults: Vec<String> = String::from_utf8(ran.stdout)?.lines().map(str::to_owned).collect();
+        assert_eq!(
+            ran.status.success(),
+            faults.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        Ok(faults)
+    }
+}
+
+/// Each kind of line is asked, and each wrong one is told. Break: leave a kind out of `Expected::unmet`.
+#[test]
+fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
+    let faults = Checkout::open()?.faults()?;
+    assert!(faults.is_empty(), "{faults:#?}");
+    let expected = "build/expected.toml";
+    for (from, to, told) in [
+        (
+            "lacks = [\"$name\"]",
+            "lacks = [\"dev-api\"]",
+            "the brief of developer has \"dev-api\"",
+        ),
+        (
+            "has = [\"Approve",
+            "has = [\"Refuse",
+            "agents/reviewer.md has no \"Refuse the exact commit you read\"",
+        ),
+        (
+            "gives = \"runs\"",
+            "gives = { refused-by = [\"work\"] }",
+            "\"ls ~/your-company-work\": it runs",
+        ),
+        ("secret = true", "secret = false", "\"ghp_{36}\": it counts as a secret"),
+        (
+            "needs = [[\"developer\"]]",
+            "needs = [[\"architect\"]]",
+            "docs/org.md needs developer, not architect",
+        ),
+        (
+            "gives = \"company\"",
+            "gives = \"person\"",
+            "docs/org.md of your-login/your-company is the company's to merge",
+        ),
+        ("gives = \"taken\"", "gives = { over = \"off\" }", "dev-1 takes it"),
+        ("held = false", "held = true", "\"The page loads faster.\" goes out"),
+    ] {
+        let faults = Checkout::open()?.turned(expected, from, to)?.faults()?;
+        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+    }
+    Ok(())
+}
+
+/// Every fault is told at once. Break: stop at the first one.
+#[test]
+fn every_wrong_line_is_told_at_once() -> Outcome {
+    let expected = "build/expected.toml";
+    let checkout = Checkout::open()?
+        .turned(expected, "held = false", "held = true")?
+        .turned(expected, "secret = true", "secret = false")?;
+    assert_eq!(checkout.faults()?.len(), 3, "{:#?}", checkout.faults()?);
+    Ok(())
+}
+
+/// A rule that a line names and no table has is a fault of the line; a call fires the rules it names, in their order.
+/// Break: compare what fires alone, and a line that names a rule nobody has passes where nothing fires.
+#[test]
+fn a_line_names_the_rules_that_its_call_fires() -> Outcome {
+    let rules =
+        "[[rule]]\nname = \"listing\"\nwhen = [{ command = '^ls' }]\nsay = { live = true, line = \"Look closely.\" }\n";
+    let told = |fires: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        Checkout::open()?
+            .turned("build/triggers.toml", "rule = []\n", rules)?
+            .turned(
+                "build/expected.toml",
+                "[\"ls -la\", \"git status\"]\nfires = []",
+                &format!("[\"ls -la\"]\nfires = {fires}"),
+            )?
+            .faults()
+    };
+    assert!(told("[\"listing\"]")?.is_empty(), "{:#?}", told("[\"listing\"]")?);
+    let faults = told("[]")?;
+    assert!(faults[0].ends_with("fires listing, not nothing"), "{faults:#?}");
+    let faults = told("[\"gone\"]")?;
+    assert!(faults[0].ends_with("triggers.toml has no rule gone"), "{faults:#?}");
+    Ok(())
+}
+
+/// Nobody empties the file unseen, nor writes what is asked of nobody. Breaks: take an empty kind; or let a key pass that
+/// no kind has.
+#[test]
+fn a_kind_without_a_line_and_an_unknown_word_are_refused() -> Outcome {
+    let name = "[[name]]\nwhy = \"a plain sentence goes out\"\ntexts = [\"The page loads faster.\"]\nheld = false\n";
+    for (from, to, told) in [
+        (name, "", "missing field `name`"),
+        (name, "[[names]]\nheld = false\n", "unknown field `names`"),
+        (
+            "held = false",
+            "held = false\nheld_by = \"us\"",
+            "unknown field `held_by`",
+        ),
+        ("in = \"note\"", "in = \"letter\"", "unknown variant `letter`"),
+        (
+            "texts = [\"ghp_{36}\"",
+            "texts = [\"{key}\"",
+            "nothing fills the blank {key}",
+        ),
+    ] {
+        let faults = Checkout::open()?.turned("build/expected.toml", from, to)?.faults()?;
+        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+    }
+    let checkout = Checkout::open()?;
+    let file = checkout.0.path().join("build/expected.toml");
+    let text = fs::read_to_string(&file)?.replace(name, "");
+    fs::write(&file, format!("name = []\n{text}"))?;
+    let faults = checkout.faults()?;
+    assert!(
+        faults.iter().any(|fault| fault.contains("a kind without a line")),
+        "{faults:#?}"
+    );
     Ok(())
 }
 

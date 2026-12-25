@@ -1,0 +1,74 @@
+# What this company's settings and texts must answer: `co settings check` asks each line and lists every wrong one. `why`
+# says what a line holds. Each kind has one line at least; a kind or a key that `co` does not know is refused.
+
+# Phrases that stand in a text one behind the other (`has`), and ones that don't (`lacks`). `of` is `{ brief = [roles] }`,
+# `"every-brief"`, `{ review = [roles] }` or `{ file = [paths] }`; `between = [from, to]` takes the part between two
+# phrases. Blanks: `{pin}`, `{personality}`, `{pr}`, `{role}`, `{checkout}`, `{work}`, `{owner}`, `{part:shared/tags}`.
+[[text]]
+why = "each member knows whom it reports to"
+of = "every-brief"
+has = ["You report to `lead-9`; the manager is session `local_abc`.", "{part:shared/load}"]
+lacks = ["$name"]
+
+[[text]]
+why = "a reviewer changes nothing in what it reads"
+of = { file = ["agents/reviewer.md"] }
+has = ["Approve the exact commit you read", "You change nothing in the pull request yourself."]
+
+# A call and the rules of `triggers.toml` it fires, in their order and no others. `tool` is `Bash` without a word; `given`
+# holds its commands, or another tool's files; `printed` what came out; `failed` what a failed call said; `role` asks that
+# role's rules alone; `file` is how the path of the file ends that the first rule brings.
+[[trigger]]
+why = "a plain listing brings no hint"
+given = ["ls -la", "git status"]
+fires = []
+
+# Shell lines that a `Read` rule of `.claude/settings.json` refuses, `gives = { refused-by = [words of the rule] }`, or that
+# run. `folder` is where they are typed, the checkout without it; the home is `{home}`.
+[[closed]]
+why = "a member lists its own folder"
+lines = ["ls ~/your-company-work"]
+gives = "runs"
+
+# Texts that `approvals.toml` keeps out of a note or a message as a secret, or lets pass. `{36}` stands for that many
+# letters and digits, `{hex:64}` for hexadecimal ones, so that no search takes the line itself for a secret.
+[[credential]]
+why = "a token of GitHub or npm stays out of a note"
+in = "note"
+texts = ["ghp_{36}", "npm_{36}"]
+secret = true
+
+[[credential]]
+why = "the name of a package is no secret"
+in = "message"
+texts = ["npm:left-pad2@1.2.3"]
+secret = false
+
+# Whose approve a change of these files needs: one role of each group.
+[[groups]]
+why = "a colleague reads each change"
+repository = "your-login/your-company"
+files = ["docs/org.md"]
+needs = [["developer"]]
+
+# Who merges a change of these files: `"company"`, `"person"`, `"by-itself"`, `{ by-hand = "<words of the reason>" }`, or
+# `{ kept-by = "<a job that keeps the next ones back>" }`. `line` is what it adds, `approve` an approve with its check.
+[[merge]]
+why = "the company merges its own texts"
+repositories = ["your-login/your-company"]
+files = ["docs/org.md"]
+gives = "company"
+
+# What a member takes, `"taken"`, or is kept from, `{ over = "<words of the limit>" }`: a `message`, a `row` in some
+# repositories, or `"any"` work at all.
+[[limits]]
+why = "every member works"
+members = ["dev-1"]
+work = ["any", { message = "hello" }, { row = ["your-login/your-company"] }]
+gives = "taken"
+
+# Texts that the search before a public push holds back by the company's own words, or lets out.
+[[name]]
+why = "a plain sentence goes out"
+texts = ["The page loads faster."]
+held = false
