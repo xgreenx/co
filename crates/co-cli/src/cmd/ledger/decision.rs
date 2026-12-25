@@ -237,9 +237,6 @@ impl DecisionAdd {
         let mut company = office.company();
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
-            if let Some(reach) = &reach {
-                reach.check(&*write, &projects)?;
-            }
             let built = self.feature.is_some() || new.is_some();
             if self.reach.lacks() || self.replaces.is_none() || !built {
                 return Ok(Added::Asked(self.asks(&given.words, &Ledger::of(write)?, office)?));
@@ -310,6 +307,10 @@ impl DecisionAdd {
                 }
                 _ => None,
             };
+            // Read last: it may name a task or a row that this write adds.
+            if let Some(reach) = &decision.reach {
+                reach.check(&*write, &projects)?;
+            }
             let woken = replaced.map(|old| office.owners_under(old)).transpose()?;
             Ok(Added::Recorded(Box::new(Recorded {
                 woken: woken.unwrap_or_default(),

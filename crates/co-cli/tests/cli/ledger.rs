@@ -392,6 +392,35 @@ fn a_decided_feature_becomes_a_task_or_nothing() -> Outcome {
     Ok(())
 }
 
+/// Break: read the reach before the features are written, or not for a task they open.
+#[test]
+fn a_decision_reaches_what_its_features_add_and_nothing_unknown() -> Outcome {
+    let desk = Desk::open();
+    let store = desk.folder.store();
+    let before = store.folders()?;
+    let own = "{ title = \"Pictures\", repos = [\"acme/shop\"] }";
+    let rows = |task: &str, rows: &str| -> Result<DecisionAdd, Box<dyn Error>> {
+        Ok(DecisionAdd {
+            reach: reach("task", Some(rows), "task"),
+            ..desk.asks_for(task, FILEVIEW)?
+        })
+    };
+    let refused = desk
+        .add("manager", rows(own, "Search")?)
+        .expect_err("no such row")
+        .to_string();
+    assert!(refused.contains("Search"), "{refused}");
+    assert_eq!((store.folders()?, desk.log("decisions")?), (before, String::new()));
+
+    let standing = DecisionAdd {
+        task: Some(desk.task.parse()?),
+        ..rows(&format!("{:?}", desk.task), "Fileview")?
+    };
+    desk.recorded("manager", standing)?;
+    desk.recorded("manager", rows(own, "Fileview")?)?;
+    Ok(())
+}
+
 /// The owner's word 12 from the page, `sentence` made by `word`.
 fn said(sentence: &str, word: Word) -> word::Said {
     word::Said {
