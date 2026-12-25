@@ -29,7 +29,14 @@ pub struct LastRow {
     pub waiting: Vec<(String, Wait)>,
     /// The free rows it can take now.
     pub free: Vec<FreeRow>,
+    /// How many others of its role have no row to start either.
+    pub resting: usize,
+    /// The features of the task that nothing builds, `T-0002/Talk`.
+    pub unbuilt: Vec<String>,
 }
+
+/// How many features without a row one line names.
+const NAMED: usize = 5;
 
 /// How many of `what` there are, `no` for none.
 fn count(many: usize, what: &str) -> String {
@@ -61,7 +68,21 @@ impl fmt::Display for LastRow {
                 free.collect::<Vec<_>>().join(", ")
             }
         };
-        write!(f, " Free rows that fit: {free}.")
+        write!(f, " Free rows that fit: {free}.")?;
+        if self.unbuilt.is_empty() {
+            return Ok(());
+        }
+        let rest = match self.resting {
+            1 => "1 other of its role rests".to_owned(),
+            many => format!("{many} others of its role rest"),
+        };
+        let named = self.unbuilt.iter().take(NAMED).map(String::as_str);
+        let named = named.collect::<Vec<_>>().join(", ");
+        write!(f, " {rest}. Decided features without a row: {named}")?;
+        match self.unbuilt.len().saturating_sub(NAMED) {
+            0 => f.write_str("."),
+            more => write!(f, " and {more} more."),
+        }
     }
 }
 
@@ -204,6 +225,11 @@ impl<'r> Board<'r> {
         tasks.flat_map(|task| task.events.iter().map(|event| (task.id.as_str(), event)))
     }
 
+    /// Whether `member` has no row to work on now, of whatever task.
+    fn rests(&self, member: &Member) -> bool {
+        self.tasks.iter().all(|open| open.share(member, self).to_start() == 0)
+    }
+
     /// Whether the leads heard already that `member` has no row after `rows`.
     fn said(&self, member: &Member, rows: &BTreeSet<String>) -> bool {
         self.events()
@@ -230,13 +256,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// [`Company::last_row`] counts them.
     pub fn busy(&self, roster: &Roster) -> Result<BTreeSet<String>, CompanyError> {
         let board = self.board(roster, self.store.as_ref().now())?;
-        let at_work = |member: &&Member| {
-            board
-                .tasks
-                .iter()
-                .any(|planned| planned.share(member, &board).to_start() > 0)
-        };
-        let busy = roster.members().iter().filter(at_work);
+        let busy = roster.members().iter().filter(|member| !board.rests(member));
         Ok(busy.map(|member| member.session.clone()).collect())
     }
 }
@@ -281,6 +301,12 @@ impl Company<'_> {
                 prs: 0,
                 waiting: Vec::new(),
                 free: board.free(member, &limits, self.sharing(&roster, write.now())),
+                resting: roster
+                    .members()
+                    .iter()
+                    .filter(|other| other.role == member.role && other.session != member.session && board.rests(other))
+                    .count(),
+                unbuilt: Vec::new(),
             };
             let (mut to_start, mut had_one) = (0, ended.is_empty());
             for planned in &board.tasks {
@@ -299,6 +325,7 @@ impl Company<'_> {
                 member: member.session.clone(),
                 rows: held,
             };
+            last.unbuilt = Company::unbuilt(write, task_id)?;
             self.append(write, task_id.as_str(), heard.into(), None)?;
             Ok(Some(last))
         })

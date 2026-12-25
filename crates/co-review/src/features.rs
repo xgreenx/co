@@ -4,9 +4,9 @@
 use std::collections::BTreeSet;
 use std::str::FromStr as _;
 
-use co_core::{FeatureSaid, Refusal};
+use co_core::{FeatureSaid, Refusal, TaskId};
 use co_store::Plan;
-use co_store::spec::{Building, Spec};
+use co_store::spec::{Building, FeatureState, Spec};
 use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
 
@@ -45,6 +45,25 @@ impl Company<'_> {
                 rewrite.task_id
             ))
         }))
+    }
+
+    /// The features of `task_id` that are missing, as another task names them; none where its file cannot be read.
+    pub(crate) fn unbuilt(write: &Write<'_>, task_id: &TaskId) -> Result<Vec<String>, CompanyError> {
+        let id = task_id.as_str();
+        let spec = Spec::from_str(&write.text(id, TaskFile::Spec)?).unwrap_or_else(|error| {
+            tracing::warn!(task = id, %error, "co-review: a task's features are not read");
+            Spec::default()
+        });
+        if spec.features().is_empty() {
+            return Ok(Vec::new());
+        }
+        let text = |id: &str| write.text(id, TaskFile::Plan);
+        let building = Building::of(&BTreeSet::from([id]), &write.tasks()?.tasks, text)?;
+        let missing = spec
+            .features()
+            .iter()
+            .filter(|feature| building.state(id, feature) == FeatureState::Missing);
+        Ok(missing.map(|feature| format!("{id}/{}", feature.name)).collect())
     }
 
     /// Checks the features `after` against `before`, texts of the `spec.md` that `write` replaced, and records each
