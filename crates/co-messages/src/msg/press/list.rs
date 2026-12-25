@@ -10,8 +10,9 @@ use co_store::roster::Roster;
 
 use super::{Begun, Held, NotPressed, Origin, Pressing};
 use crate::awaited::Item;
+use crate::button::fixed::Look;
 use crate::button::list::{ListPress, NotNow, Pick, PressedList};
-use crate::button::{Grade, Mark, Press, Ready, Stand};
+use crate::button::{Grade, Mark, Press, Ready, Shown, Stand};
 use crate::door::Browser;
 use crate::messages::lists::{KeptList, ListLine};
 use crate::messages::mailroom::Mailroom;
@@ -332,13 +333,18 @@ impl Pressing {
         }
     }
 
-    /// What a press on `item` does now, where GitHub lets it. The write of the press looks for holds and lists.
+    /// What a press on `item` does now, where GitHub lets it. The write of the press looks for holds and lists. A merge that
+    /// GitHub says nothing of is taken as the page shows it then: its start waits for the answer.
     pub(crate) fn ready(&self, item: &Item) -> Result<Ready, NotPressed> {
         let n = item.n;
-        match self
-            .ready_or_not(item, |act| self.look(act))?
-            .ok_or(NotPressed::NoButton(n))?
-        {
+        let look = |act: &Act| match self.look(act) {
+            Err(NotPressed::Unread(error)) if matches!(act, Act::Merge { .. }) => {
+                tracing::warn!(item = n, %error, "a merge is pressed before anybody can tell how it stands");
+                Ok(Look::Ready(Box::new(Shown::unread(act.clone()))))
+            }
+            look => look,
+        };
+        match self.ready_or_not(item, look)?.ok_or(NotPressed::NoButton(n))? {
             Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. } => Ok(ready),
             Stand::Stopped { why } => Err(NotPressed::Stopped(n, why.join(" "))),
             Stand::Held { by, .. } => Err(NotPressed::OnHold(n, HeldPr::closes(&by))),
