@@ -48,7 +48,6 @@ use co_review::at_rest::{GivenRest, RestRoute};
 use co_review::news::{GivenNews, NewsRoute};
 use co_review::next_piece::{GivenPiece, PieceAsk, PieceRoute};
 use co_review::passed_on::OverRoute;
-use co_run::{End, Entry, Lane, What};
 use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER, Roster};
@@ -768,39 +767,16 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
     fs::create_dir_all(&runs).expect("the queue");
     let now = Timestamp::now();
     let red = |id: u64, owner: &str, row: &str, words: &str, added: Timestamp| {
-        let entry = Entry {
-            v: 1,
-            id,
-            what: What {
-                owner: owner.to_owned(),
-                task: Some(task.parse().expect("a task")),
-                row: Some(row.to_owned()),
-                repo: None,
-                clone: PathBuf::from("/clone"),
-                folder: PathBuf::new(),
-                commit: None,
-                tree: None,
-                command: words.split(' ').map(str::to_owned).collect(),
-                lane: Lane::Main,
-                front: None,
-                alone: false,
-                mac: None,
-                server: None,
-                part: None,
-            },
-            added: added.into(),
-            process: None,
-            started: Some((added + SignedDuration::from_mins(4)).into()),
-            place: Some(1),
-            shut: None,
-            ended: Some((added + SignedDuration::from_mins(7)).into()),
-            end: Some(End::Failed(Some(101))),
-        };
-        fs::write(
-            runs.join(format!("{id}.json")),
-            serde_json::to_vec(&entry).expect("a run"),
-        )
-        .expect("a file");
+        let words: Vec<String> = words.split(' ').map(|word| format!("{word:?}")).collect();
+        let at = |minutes| At::from(added + SignedDuration::from_mins(minutes));
+        let (words, started, ended) = (words.join(","), at(4), at(7));
+        let entry = format!(
+            r#"{{"v":1,"id":{id},"owner":"{owner}","task":"{task}","row":"{row}","clone":"/clone","folder":"",
+                "command":[{words}],"lane":"main","alone":false,"added":"{}","started":"{started}","ended":"{ended}",
+                "end":{{"failed":101}}}}"#,
+            at(0)
+        );
+        fs::write(runs.join(format!("{id}.json")), entry).expect("a file");
     };
     red(1, "dev-9", "A", "cargo test", now - SignedDuration::from_hours(9));
     for id in 2..=5 {
