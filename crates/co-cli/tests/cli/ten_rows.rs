@@ -7,7 +7,7 @@ use std::sync::Arc;
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::offer::LiveOffers;
 use co_core::daemon::{Request, Route as _};
-use co_core::{Assigned, At, Body, Build, Home, Left, MemberName, PrLinked, PrRow, PrSettled, PrState, TaskId};
+use co_core::{At, Body, Build, Home, Left, MemberName, PrLinked, PrRow, PrSettled, PrState, TaskId};
 use co_fixtures::store::git;
 use co_fixtures::tasks::{TaskFolder, pull, session};
 use co_fixtures::{member_name, pr};
