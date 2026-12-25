@@ -134,6 +134,9 @@ enum Unread {
     /// The reads before took all the time.
     #[error("no time was left for it")]
     Late,
+    /// Dependabot opened more than a read lists, and none of them moves the base.
+    #[error("none of Dependabot's newest {0} moves it, and older ones are not read")]
+    Among(usize),
     #[error("{0} has no pod")]
     NoPod(String),
     #[error("the pods run {0} images")]
@@ -314,7 +317,11 @@ impl Look<'_> {
         self.left()?;
         let Build { repo, base, .. } = &self.of.build;
         let mut opened = self.github.opened_by(repo, "app/dependabot")?;
+        let full = opened.len() >= Opened::MOST;
         opened.retain(|pr| pr.paths.contains(base));
+        if full && opened.is_empty() {
+            return Err(Unread::Among(Opened::MOST));
+        }
         opened.sort_by_key(|pr| Reverse(pr.opened));
         Ok(opened)
     }

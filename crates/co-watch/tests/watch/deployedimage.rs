@@ -371,6 +371,23 @@ fn the_next_base_pr_has_8_days_to_come() {
         .tells(&["base: Dependabot opened none"]);
 }
 
+/// Break: take a list that was cut for all there is, and it is told that none was opened.
+#[test]
+fn a_full_list_without_one_that_moves_the_base_does_not_read() {
+    let other = |number: usize| Opened {
+        paths: vec!["package.json".to_owned()],
+        ..open(u8::try_from(number).expect("a number"), BASE, 1)
+    };
+    let why = "does not read: none of Dependabot's newest 20 moves it, and older ones are not read";
+    let lines = [format!("base: {why}"), format!("Google Chrome: {why}")];
+    Testnet::sound()
+        .prs((1..=Opened::MOST).map(other))
+        .tells(&lines.each_ref().map(String::as_str));
+
+    let one_moves = (2..=Opened::MOST).map(other).chain([open(1, BASE, 1)]);
+    Testnet::sound().prs(one_moves).holds();
+}
+
 /// Break: compare the versions as text, and 158.0.8127.4 passes for newer than 158.0.8127.36.
 #[test]
 fn a_base_prs_chrome_has_3_days_and_a_merged_ones_a_day() {
