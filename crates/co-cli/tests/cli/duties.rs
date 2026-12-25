@@ -83,7 +83,7 @@ fn a_row_is_asked_at_most_twice_whether_it_is_done() {
 #[test]
 fn a_daemon_at_rest_takes_at_most_a_twentieth_of_a_core() {
     let rest = Duration::from_secs(100);
-    let took = |seconds| Worked(Duration::from_secs(30 + seconds)).since(Worked(Duration::from_secs(30)));
+    let took = |seconds: u64| Worked(Duration::from_secs(30 + seconds)).since(Worked(Duration::from_secs(30)));
 
     assert_eq!(took(5).restless(rest), None);
     assert_eq!(took(6).restless(rest), Some(Fault::Restless(6)));
