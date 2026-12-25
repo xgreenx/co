@@ -391,6 +391,12 @@ pub(crate) trait OnGitHub {
         None
     }
 
+    /// Why the checks that the branch requires keep it from starting, after the look `before` it: one that hasn't passed,
+    /// on a merge that the owner didn't press.
+    fn unpassed(&self, _: &Gh, _: &Before) -> Result<Option<String>, GitHubError> {
+        Ok(None)
+    }
+
     /// The pull request whose rules hold it back; none for an act on none.
     fn ruled(&self) -> Option<&PullRequestRef> {
         None
