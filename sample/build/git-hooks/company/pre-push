@@ -1,8 +1,8 @@
 #!/bin/sh
 # Laid by co.
-# git's pre-push hook for the checkout of this repository, its worktrees and the task store: nothing is sent to an
-# address besides `repository` in `build/company.toml`. git gives the address it will use, after every remote, rule and
-# setting. `.git/hooks/pre-push` runs it for any git, and `bin/shims/git` names this folder at each push of a session.
+# git's pre-push hook for the company's checkout, its worktrees and the task store: nothing is sent to an address
+# besides `repository` in `build/company.toml`. git gives the address it will use, after every remote, rule and setting.
+# `.git/hooks/pre-push` runs it for any git, and `co git` names this folder at each push of a session.
 repository=$(sed -n 's/^repository = "\([^"]*\)".*/\1/p' "$(dirname "$0")/../../company.toml" | head -n 1)
 [ -n "$repository" ] || {
   echo "co: build/company.toml names no \`repository\`, so no address can be checked. Nothing was sent." >&2

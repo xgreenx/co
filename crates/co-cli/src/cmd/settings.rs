@@ -77,8 +77,8 @@ enum Alone {
         /// The checkout; without it the main one.
         folder: Option<PathBuf>,
     },
-    /// Lay the launcher, git's hooks and their settings, and the sandbox of Slack in a checkout where another text
-    /// stands or none, each by a rename over the old file; print each it laid.
+    /// Lay the launcher, the git shim, git's hooks and their settings, and the sandbox of Slack in a checkout where
+    /// another text stands or none, each by a rename over the old file; print each it laid.
     Lay {
         /// The checkout; without it the main one.
         folder: Option<PathBuf>,
