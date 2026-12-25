@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::slice;
 
-use co_core::{Body, Finished, PrLinked, PrSettled, PrState};
+use co_core::{Body, Finished, PrLinked, PrRow, PrSettled, PrState};
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
@@ -172,6 +172,28 @@ fn a_request_of_the_owner_s_other_row_holds_no_named_result() -> Outcome {
     desk.settled("dev-row", TWO, PrState::Merged)?;
     let two = [Proof::Request(pull(TWO))];
     assert_eq!(desk.ended("dev-row", "B", How::Done(&two))?.results, [TWO]);
+    Ok(())
+}
+
+/// Break: count each request of the owner, whatever row its link names.
+#[test]
+fn a_request_linked_for_a_row_holds_and_ends_that_row_alone() -> Outcome {
+    let desk = desk(&["| A. one | dev-row | | open |", "| B. two | dev-row | | open |"])?;
+    let linked_for = |url: &str, row: &str| -> Outcome {
+        desk.linked_by("dev-row", url)?;
+        let (url, row) = (pull(url), row.to_owned());
+        desk.write_as("dev-row", PrRow { url, row })
+    };
+    linked_for(ONE, "A")?;
+    linked_for(TWO, "B")?;
+    let refused = desk.ends("dev-row", "A", How::Done(&[])).refused();
+    assert!(refused.contains(ONE) && !refused.contains(TWO), "{refused}");
+    let (url, state) = (pull(ONE), PrState::Merged);
+    desk.write_as("manager", PrSettled { url, state })?;
+    assert_eq!(desk.ended("dev-row", "A", How::Done(&[]))?.results, [ONE]);
+    let named = [Proof::Request(pull(ONE))];
+    let refused = desk.ends("dev-row", "B", How::Done(&named)).refused();
+    assert!(refused.contains(TWO), "{refused}");
     Ok(())
 }
 
