@@ -11,7 +11,7 @@ use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::company::CompanyError;
-use co_review::finish::{Closed, Done, Finish, How, Proof, Seen};
+use co_review::finish::{Closed, Done, Finish, How, LiveLook, Proof};
 use co_store::page::Page;
 use co_store::task::{Task, Tasks as _};
 
@@ -25,7 +25,7 @@ const LOOK: &str = "`co next` on the installed program: it names the row";
 
 /// A row done, with `results` and a look at it live.
 fn done(results: &[Proof]) -> How<'_> {
-    static SEEN: LazyLock<Seen> = LazyLock::new(|| LOOK.parse().expect("a look"));
+    static SEEN: LazyLock<LiveLook> = LazyLock::new(|| LOOK.parse().expect("a look"));
     How::Done(Done {
         results,
         seen: Some(&SEEN),
@@ -409,7 +409,7 @@ fn a_link_alone_says_nothing_of_what_was_seen() {
         "see https://example.org/run/7",
         "ran it\nand it worked well",
     ] {
-        assert!(text.parse::<Seen>().is_err(), "{text:?}");
+        assert!(text.parse::<LiveLook>().is_err(), "{text:?}");
     }
-    assert!(LOOK.parse::<Seen>().is_ok());
+    assert!(LOOK.parse::<LiveLook>().is_ok());
 }

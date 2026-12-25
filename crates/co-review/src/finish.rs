@@ -19,7 +19,7 @@ use crate::company::{Company, CompanyError, not_one};
 use crate::plan::{HandFile, LastPlanned, Planned};
 
 mod seen;
-pub use seen::{Seen, SeenError};
+pub use seen::{LiveLook, LiveLookError};
 
 /// What a row leaves, by which its end is shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,7 +82,7 @@ pub struct Done<'a> {
     /// What it leaves beside its merged pull requests.
     pub results: &'a [Proof],
     /// What was seen of it live.
-    pub seen: Option<&'a Seen>,
+    pub seen: Option<&'a LiveLook>,
 }
 
 /// How a row ends.

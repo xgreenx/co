@@ -13,29 +13,29 @@ const FEWEST: usize = 3;
 
 /// What was run or looked at, where, and what it showed, in one line.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Seen(String);
+pub struct LiveLook(String);
 
 /// A text that says nothing of what was seen.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("{0:?} does not say what was seen: in one line, what you ran or looked at, where, and what it showed")]
-pub struct SeenError(String);
+pub struct LiveLookError(String);
 
-impl Refuses for SeenError {}
+impl Refuses for LiveLookError {}
 
-impl FromStr for Seen {
-    type Err = SeenError;
+impl FromStr for LiveLook {
+    type Err = LiveLookError;
 
-    fn from_str(text: &str) -> Result<Seen, SeenError> {
+    fn from_str(text: &str) -> Result<LiveLook, LiveLookError> {
         let line = text.trim();
         let words = line.split_whitespace().filter(|word| !word.contains("://"));
         match words.count() >= FEWEST && line.lines().count() == 1 {
-            true => Ok(Seen(line.to_owned())),
-            false => Err(SeenError(text.to_owned())),
+            true => Ok(LiveLook(line.to_owned())),
+            false => Err(LiveLookError(text.to_owned())),
         }
     }
 }
 
-impl fmt::Display for Seen {
+impl fmt::Display for LiveLook {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
