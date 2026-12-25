@@ -3,8 +3,9 @@
 use co_core::{At, MetEnd, MetSaid, Refusal};
 use co_ledger::gripes::{GripeError, Gripes, Mend, Minutes, Named, Naming, Which};
 use co_ledger::notes::Notes;
+use co_store::order::Subtask;
 use co_store::roster::Directory;
-use co_store::{Subtask, Write};
+use co_store::store::Write;
 use jiff::SignedDuration;
 
 use super::Ending;
