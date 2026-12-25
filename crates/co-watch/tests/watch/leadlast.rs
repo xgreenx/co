@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use co_core::company::APP_LOGIN;
 use co_core::{Body, Decision, Group, PrSettled, PrState, Sha, Verdict};
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::tasks::{HEAD, URL, blocker, commit_id, pull, session, verdict_of};
+use co_fixtures::github::{Batch, FakeGitHub};
+use co_fixtures::pr;
+use co_fixtures::tasks::{HEAD, URL, blocker, commit_id, linked, pull, resolved, session, verdict_of};
 use co_github::{Head, Known, Login};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{PrHold, Record, Wake};
@@ -19,6 +20,9 @@ use crate::duties::Desk;
 const TASK: &str = "T-0001";
 const LEAD: &str = "local_team-lead";
 const NOW: &str = "2026-12-17T10:05:00Z";
+const MANAGER: &str = "local_manager";
+/// Another request of the task.
+const OTHER: &str = pr!(10);
 /// The request's next commit.
 const NEXT: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
@@ -49,6 +53,29 @@ impl Asks {
         asks.verdict("developer", "developer", Decision::Approve);
         asks.verdict("peer", "developer", Decision::Approve);
         asks
+    }
+
+    /// PR 10, linked by `author`, lacks the lead's verdict alone too; GitHub tells it as it does PR 9.
+    fn another(&mut self, author: &str) {
+        self.write(author, linked(OTHER));
+        for by in [author, "peer"] {
+            let required: Vec<Group> = ["developer", "team-lead"].map(|role| vec![role.to_owned()]).into();
+            let verdict = Verdict {
+                required,
+                subject: OTHER.parse().unwrap(),
+                name: format!("dry-{by}"),
+                ..verdict_of("developer", Decision::Approve)
+            };
+            self.write(by, verdict);
+        }
+        self.duty.github = Arc::new(both());
+    }
+
+    /// Whom this turn asked about which request.
+    fn asked(&mut self) -> Vec<(String, String)> {
+        let told = self.told().into_iter();
+        told.map(|(to, text)| (to, text.split(' ').next().unwrap().to_owned()))
+            .collect()
     }
 
     fn write(&self, by: &str, body: impl Into<Body>) {
@@ -120,6 +147,15 @@ fn at(sha: &str, state: PrState) -> FakeGitHub {
         asked: Vec::new(),
     };
     github.head_states.insert(URL.into(), head);
+    github
+}
+
+/// GitHub with PR 9 and PR 10, both open at [`HEAD`].
+fn both() -> FakeGitHub {
+    let mut github = at(HEAD, PrState::Open);
+    github.add(OTHER, HEAD, &[]);
+    let head = github.head_states[URL].clone();
+    github.head_states.insert(OTHER.into(), head);
     github
 }
 
@@ -246,4 +282,56 @@ fn a_lead_whose_queue_has_an_ask_about_it_gets_no_second() {
     let sends = &asks.desk.duties.sends;
     sends.ask(LEAD, &text, Wake::Now).unwrap();
     assert_eq!(asks.told(), []);
+}
+
+/// Break: take an ask back before GitHub has answered: the pass fails, its record says that the ask is out, and nobody
+/// is asked again.
+#[test]
+fn an_ask_that_a_silent_github_leaves_out_is_asked_again_once_it_waits_anew() {
+    let mut asks = Asks::waiting();
+    assert_eq!(asks.told().len(), 1);
+    asks.write("team-lead", blocker("B-0001", &format!("{URL} waits for the index")));
+    asks.another("developer");
+    let mut silent = both();
+    silent.failing.insert(Batch::Heads);
+    asks.duty.github = Arc::new(silent);
+    assert!(matches!(asks.desk.duties.turn(&mut asks.duty), Passed::Failed));
+    asks.duty.github = Arc::new(both());
+    assert_eq!(asks.asked(), [(LEAD.to_owned(), OTHER.to_owned())]);
+    assert_eq!(asks.open(LEAD).0, 1, "the blocked one is taken back");
+    asks.write("manager", resolved("B-0001"));
+    assert_eq!(asks.asked(), [(LEAD.to_owned(), URL.to_owned())]);
+    assert_eq!(asks.open(LEAD).0, 2);
+}
+
+/// Break: take back each ask of the watcher's in place of the one with that text.
+#[test]
+fn a_verdict_on_one_request_leaves_the_ask_about_another() {
+    let mut asks = Asks::waiting();
+    asks.another("developer");
+    assert_eq!(asks.told().len(), 2);
+    asks.verdict("team-lead", "team-lead", Decision::Approve);
+    assert_eq!(asks.told(), []);
+    assert_eq!(asks.open(LEAD).0, 1);
+}
+
+/// Break: ask the lead about its own request.
+#[test]
+fn the_manager_is_asked_about_a_request_that_the_lead_wrote() {
+    let mut asks = Asks::new();
+    asks.another("team-lead");
+    assert_eq!(asks.asked(), [(MANAGER.to_owned(), OTHER.to_owned())]);
+}
+
+/// Break: take back an ask whose request's turn GitHub can't tell.
+#[test]
+fn an_ask_stays_while_github_cannot_tell_whose_turn_it_is() {
+    let mut asks = Asks::waiting();
+    assert_eq!(asks.told().len(), 1);
+    let mut silent = at(HEAD, PrState::Open);
+    silent.failing.insert(Batch::Bases);
+    asks.duty.github = Arc::new(silent);
+    asks.write("developer", linked(OTHER));
+    assert_eq!(asks.told(), []);
+    assert_eq!(asks.open(LEAD).0, 1);
 }

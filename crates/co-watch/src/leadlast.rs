@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use co_core::{Decision, MANAGER, PrState, PullRequestRef, Refusal, Sha, ShortSha as _};
-use co_github::github::GitHub;
+use co_github::github::{ByPr, GitHub};
 use co_github::{Carry, CarryError, GitHubError, Known};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
@@ -264,34 +264,40 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
         let directory = self.staff.reach()?.directory;
         wanted.retain(|_, (pr, _)| self.sends.room.held(&directory, slice::from_ref(pr)).is_empty());
 
-        for (url, rung) in &told.0 {
-            let stands = wanted.get(url).is_some_and(|(_, now)| now.same(rung));
-            if !stands && !unknown.contains(url) {
-                self.sends.take_back(&rung.text)?;
-            }
-        }
-        told.0
-            .retain(|url, rung| unknown.contains(url) || wanted.get(url).is_some_and(|(_, now)| now.same(rung)));
-
+        // Whom an ask is out to that still stands, or of which that is not known.
+        let mut stand = told.0.clone();
+        stand.retain(|url, rung| unknown.contains(url) || wanted.get(url).is_some_and(|(_, now)| now.same(rung)));
+        let asked = |pr: &PullRequestRef, lead: &str| {
+            let to = directory.resolve(lead).unwrap_or_default();
+            let room = &self.sends.room;
+            room.read(|mailroom| to.iter().any(|member| mailroom.inbox(member).asked_about(pr)))
+        };
+        // Where an older ask of the duty's own is out, only its end shows whether another one is.
         wanted.retain(|url, (pr, rung)| {
-            let asked = || {
-                let to = directory.resolve(&rung.lead).unwrap_or_default();
-                let room = &self.sends.room;
-                room.read(|mailroom| to.iter().any(|member| mailroom.inbox(member).asked_about(pr)))
-            };
-            !told.0.contains_key(url) && !self.looked.passed.contains(&(pr.clone(), rung.sha.clone())) && !asked()
+            !stand.contains_key(url)
+                && !self.looked.passed.contains(&(pr.clone(), rung.sha.clone()))
+                && (told.0.contains_key(url) || !asked(pr, &rung.lead))
         });
         let prs: Vec<PullRequestRef> = wanted.values().map(|(pr, _)| pr.clone()).collect();
-        if prs.is_empty() {
-            return Ok(Vec::new());
+        // GitHub first: without its answer the pass leaves no record, and an ask taken back by then would count as out.
+        let heads = if prs.is_empty() {
+            ByPr::new()
+        } else {
+            self.github.heads(&prs)?
+        };
+        for (_, rung) in told.0.iter().filter(|(url, _)| !stand.contains_key(*url)) {
+            self.sends.take_back(&rung.text)?;
         }
-        let heads = self.github.heads(&prs)?;
+        told.0 = stand;
+
         let mut tells = Vec::new();
         for (url, (pr, rung)) in wanted {
             match heads.get(&pr) {
                 Some(head) if head.state == PrState::Open && head.sha == rung.sha => {
-                    tells.push(Tell::owed(&rung.lead, &rung.text, Wake::Now));
-                    told.0.insert(url, rung);
+                    if !asked(&pr, &rung.lead) {
+                        tells.push(Tell::owed(&rung.lead, &rung.text, Wake::Now));
+                        told.0.insert(url, rung);
+                    }
                 }
                 Some(_) => {
                     self.looked.passed.insert((pr, rung.sha));
