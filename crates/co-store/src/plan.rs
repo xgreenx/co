@@ -196,20 +196,23 @@ impl Row {
 
     /// Whether it says that it comes after `other`, another row of its plan.
     fn comes_after(&self, other: &Row) -> bool {
-        self.id() != other.id() && self.after.iter().any(|clause| other.named_in(&clause.names))
+        self.after.iter().any(|clause| other.named_in(&clause.names)) && self.id() != other.id()
     }
 
     /// Whether `prose` names it. An id in small letters alone is the first word of a label without a name, such as
     /// `the`, and says nothing there.
     fn named_in(&self, prose: &str) -> bool {
-        let plain = self.id().chars().all(char::is_lowercase);
-        !plain && whole(prose, self.id(), name_char).is_some()
+        if prose.is_empty() {
+            return false;
+        }
+        let id = self.id();
+        !id.chars().all(char::is_lowercase) && whole(prose, id, name_char).is_some()
     }
 
     /// Whether it waits for `other`, a row of its plan: it says so, or names that row beside it and is not named back,
     /// as two rows that run side by side name each other.
     fn waits_for(&self, other: &Row) -> bool {
-        self.comes_after(other) || self.id() != other.id() && self.beside_names(other) && !other.beside_names(self)
+        self.comes_after(other) || self.beside_names(other) && self.id() != other.id() && !other.beside_names(self)
     }
 
     /// Whether its name, with or without its id, starts with `release` or `report`.
