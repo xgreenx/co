@@ -11,7 +11,7 @@ use std::time::Duration;
 use co_core::{Build, ConfigError, Home, MANAGER, Refusal, Replace as _, RunError, TEAM_LEAD};
 use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::room::Room;
-use co_reader::{Day, DayReader, DayText, DayToml, Read, ReaderToml, Row, Voice};
+use co_reader::{Day, DayReader, DayText, DayToml, Read, Row, Voice};
 use co_session::turns::By;
 use co_shown::{PageList, Unnamed};
 use co_store::roster::Directory;
@@ -41,8 +41,12 @@ pub struct ReadDays<S> {
     pub store: Arc<ReadStore>,
     /// The messages.
     pub room: Arc<Room>,
-    /// The company's settings.
+    /// The company's settings, for what its page never shows.
     pub build: Build,
+    /// The model that reads.
+    pub model: String,
+    /// Which days, and how.
+    pub day: DayToml,
     /// Where the folder of the lists stands.
     pub home: Home,
     /// What reads a day.
@@ -165,10 +169,10 @@ impl fmt::Display for List {
 }
 
 impl<S: Staffed> ReadDays<S> {
-    /// What keeps a turn out: what the page never shows, and what `day` names. A text names a row, a decision or a pull
+    /// What keeps a turn out: what the page never shows, and what the settings name. A text names a row, a decision or a pull
     /// request without its task or repository, so its last part alone does.
-    fn left_out(&self, day: &DayToml) -> Result<Vec<Regex>, ConfigError> {
-        let mut patterns = day.left_out()?;
+    fn left_out(&self) -> Result<Vec<Regex>, ConfigError> {
+        let mut patterns = self.day.left_out()?;
         for entry in PageList::of(&self.build)?.entries() {
             let name = match entry {
                 Unnamed::Task(task) => task.to_string(),
@@ -246,16 +250,16 @@ impl<S: Staffed> ReadDays<S> {
     }
 
     /// The text of the day that ended at `end`; none where the manager's chat held nothing.
-    fn text(&self, day: &DayToml, end: Timestamp) -> Result<Option<DayText>, DayError> {
+    fn text(&self, end: Timestamp) -> Result<Option<DayText>, DayError> {
         let from = end - LONG;
-        let left_out = self.left_out(day)?;
+        let left_out = self.left_out()?;
         let directory = Directory::load(&self.store).map_err(Refusal::from)?;
         let mut rows = self.chat(&directory, from, end)?;
         if Day::of(rows.iter().cloned(), &left_out).is_empty() {
             return Ok(None);
         }
         rows.extend(self.messages(&directory, from, end)?);
-        Ok(Some(Day::of(rows, &left_out).text(day.dollars)))
+        Ok(Some(Day::of(rows, &left_out).text(self.day.dollars)))
     }
 }
 
@@ -273,8 +277,8 @@ impl<S: Staffed + Send + 'static> Duty for ReadDays<S> {
     /// Reads the day that is over, unless its list stands already. The list is begun before the session starts, so that a
     /// day is paid for once at the most, whatever ends the session or this process.
     fn pass(&mut self, told: &mut DaysTold, now: Timestamp) -> Result<Vec<Tell>, DayError> {
-        let settings = ReaderToml::of(&self.build)?;
-        let (Some(day), Some(end)) = (&settings.day, ended(now)) else {
+        let day = &self.day;
+        let Some(end) = ended(now) else {
             return Ok(Vec::new());
         };
         if told.read.is_some_and(|read| read >= end) || named(end) > day.last {
@@ -288,11 +292,11 @@ impl<S: Staffed + Send + 'static> Duty for ReadDays<S> {
                 let list = List { end, came }.to_string();
                 file.replace_with(list.as_bytes()).map_err(DayError::io(&file))
             };
-            let came = match self.text(day, end)? {
+            let came = match self.text(end)? {
                 None => Came::Empty,
                 Some(text) => {
                     write(Came::Begun)?;
-                    let read = self.reader.read(&text, &settings.model, day.dollars);
+                    let read = self.reader.read(&text, &self.model, day.dollars);
                     Came::Ended(text, read)
                 }
             };

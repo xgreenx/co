@@ -1190,20 +1190,24 @@ impl Daemon {
             build: self.build.clone(),
         };
         running.start(&duties, gripes).map_err(started)?;
-        let days = ReadDays {
-            staff: StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(store.reading())),
-            store: Arc::clone(store.reading()),
-            room: Arc::clone(room),
-            build: self.build.clone(),
-            home: self.home.clone(),
-            reader: DayReader {
-                runner: Arc::new(System::default()),
-                program: self.home.claude(),
-                env: Env::current(),
-                folder: PathBuf::from("/"),
-            },
-        };
-        running.start(&duties, days).map_err(started)?;
+        if let Some((model, day)) = self.parts.days.clone() {
+            let days = ReadDays {
+                staff: StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(store.reading())),
+                store: Arc::clone(store.reading()),
+                room: Arc::clone(room),
+                build: self.build.clone(),
+                home: self.home.clone(),
+                model,
+                day,
+                reader: DayReader {
+                    runner: Arc::new(System::default()),
+                    program: self.home.claude(),
+                    env: Env::current(),
+                    folder: PathBuf::from("/"),
+                },
+            };
+            running.start(&duties, days).map_err(started)?;
+        }
         running
             .start(
                 &duties,

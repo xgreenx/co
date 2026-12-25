@@ -9,7 +9,7 @@ use co_core::{Build, Env, Home, System};
 use co_fixtures::Program as _;
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::record::{Record, Sent, Wake};
-use co_reader::DayReader;
+use co_reader::{DayReader, ReaderToml};
 use co_session::transcript::Transcript;
 use co_watch::dayreader::{DaysTold, ReadDays};
 use co_watch::duty::Duty as _;
@@ -105,11 +105,15 @@ impl Office {
 
     /// One pass at `now`.
     fn pass(&mut self, now: &str) {
+        let build = Build::at(self.at("build"));
+        let (model, day) = ReaderToml::days(&build).unwrap().unwrap();
         let mut duty = ReadDays {
             staff: Chats(self.home.path().to_owned()),
             store: Arc::clone(self.desk.store.reading()),
             room: Arc::clone(&self.desk.room),
-            build: Build::at(self.at("build")),
+            build,
+            model,
+            day,
             home: Home::at(self.home.path()),
             reader: DayReader {
                 runner: Arc::new(System::default()),

@@ -22,7 +22,19 @@ pub struct ReaderToml {
     /// Each repository's clone under the home, by `<owner>/<name>`.
     repositories: BTreeMap<String, PathBuf>,
     /// The reading of each day; none without it.
-    pub day: Option<DayToml>,
+    day: Option<DayToml>,
+}
+
+impl ReaderToml {
+    /// The model that reads the days, and how; none where the file has no `[day]`, or there is no file.
+    pub fn days(build: &Build) -> Result<Option<(String, DayToml)>, ConfigError> {
+        let file = build.read_if_there::<ReaderToml>(FILE)?;
+        let Some((model, day)) = file.and_then(|file| Some((file.model, file.day?))) else {
+            return Ok(None);
+        };
+        day.left_out()?;
+        Ok(Some((model, day)))
+    }
 }
 
 /// `[day]`: how what the company said in a day is read.
