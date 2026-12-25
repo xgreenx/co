@@ -175,9 +175,11 @@ fn a_recording_takes_ten_minutes_of_sound_and_no_more() {
         );
         sent += PIECE;
     }
-    let past = microphone.announce(&format!("/speech/{recording}"), most - sent + 2);
+    let last = microphone.send(&format!("/speech/{recording}"), &"c".repeat(most - sent));
+    assert_eq!(last.status, "HTTP/1.1 204 No Content");
+    let past = microphone.send(&format!("/speech/{recording}"), "ab");
     assert_eq!(past.status, "HTTP/1.1 400 Bad Request");
-    assert_eq!(told(&microphone.end(recording)).0, sent);
+    assert_eq!(told(&microphone.end(recording)).0, most);
 }
 
 /// Break: start the program without comparing its sum.
