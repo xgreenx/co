@@ -269,13 +269,14 @@ impl<'r> Board<'r> {
         open.task.take_of(&one.row)
     }
 
-    /// The rows with points that are free for a role and wait for nothing, each with its task, but for those of a paused
-    /// task.
+    /// The rows with points that are free for a role, wait for nothing and that the owner's hold lets go on, each with
+    /// its task, but for those of a paused task.
     pub(crate) fn vacant(&self) -> impl Iterator<Item = (&Arc<Task>, &Row)> {
         let goes_on = self.tasks.iter().filter(|open| open.task.paused.is_none());
         let rows = goes_on.flat_map(|open| open.rows.iter().map(|row| (&open.task, row)));
         rows.filter(|(task, row)| {
-            row.free_for().is_some() && row.points.is_some() && self.waits.state(&task.id, row).ready()
+            let offered = row.free_for().is_some() && row.points.is_some() && self.goes_on(task, row);
+            offered && self.waits.state(&task.id, row).ready()
         })
     }
 
