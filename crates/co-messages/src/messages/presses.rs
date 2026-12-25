@@ -145,7 +145,13 @@ impl PressedAct {
 
     /// Its act's steps, in order.
     fn steps(&self) -> Vec<Act> {
-        self.step.button.as_ref().map(Act::steps).unwrap_or_default()
+        let Pressed { button, head, .. } = &self.step;
+        let act = match (button, head) {
+            (Some(button), Some(head)) => &button.at(head),
+            (Some(button), None) => button,
+            (None, _) => return Vec::new(),
+        };
+        act.steps()
     }
 }
 

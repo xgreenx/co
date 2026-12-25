@@ -8,8 +8,9 @@ use co_core::{MemberName, Repo, TaskId};
 use co_shown::Line;
 use co_store::index::Index;
 use co_store::store::ReadStore;
-use co_store::task::{TaskFile, Tasks as _};
-use co_store::{Label, Plan, Row};
+use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::{Label, Outside, Plan, Row};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use named::{Named, named, tasks};
@@ -41,9 +42,13 @@ pub enum RowState {
     Dropped,
 }
 
-/// The plan of each task a record names; none where it cannot be read.
+/// The plans of the tasks a record names.
 #[derive(Default)]
-pub(crate) struct Plans(BTreeMap<TaskId, Option<Planned>>);
+pub(crate) struct Plans {
+    /// Each one's; none where it cannot be read.
+    read: BTreeMap<TaskId, Option<Planned>>,
+    outside: Outside,
+}
 
 /// The rows of a task's plan.
 pub(crate) struct Planned {
@@ -65,17 +70,29 @@ impl Plans {
                     .map(|text| Planned::from(&Plan::from(text.as_str())))
             });
         }
-        Plans(plans)
+        Plans {
+            read: plans,
+            outside: Outside::default(),
+        }
+    }
+
+    /// These with how the pull requests and the days stand that their rows and those of `own` name, by the logs of
+    /// `index` at `now`.
+    pub(crate) fn beside(self, own: &[Row], index: &Index, now: Timestamp) -> Plans {
+        let rows = self.read.values().flatten().flat_map(|plan| &plan.rows);
+        let tasks: Vec<&Task> = index.tasks().collect();
+        let outside = Outside::of(rows.chain(own), &tasks, now);
+        Plans { outside, ..self }
     }
 
     /// The plan of `task`, where it was read.
     pub(crate) fn get(&self, task: &TaskId) -> Option<&Planned> {
-        self.0.get(task)?.as_ref()
+        self.read.get(task)?.as_ref()
     }
 
     /// How many cannot be read.
     pub(crate) fn unread(&self) -> usize {
-        self.0.values().filter(|plan| plan.is_none()).count()
+        self.read.values().filter(|plan| plan.is_none()).count()
     }
 }
 
@@ -142,7 +159,7 @@ impl Reader {
         if row.closed() || row.half_closed() {
             return RowState::Dropped;
         }
-        let waits = row.wait(own, |task| Some(plans.get(task)?.rows.as_slice()));
+        let waits = row.wait(own, |task| Some(plans.get(task)?.rows.as_slice()), &plans.outside);
         match waits.is_some() || self.owners(row).is_empty() {
             true => RowState::Waiting,
             false => RowState::Held,
