@@ -24,7 +24,6 @@ mod git;
 mod push_stop;
 
 use git::GitArgs;
-use push_stop::PushStopArgs;
 
 /// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
 #[derive(Debug, Subcommand)]
@@ -37,10 +36,6 @@ pub enum ShimsArgs {
     /// The GitHub App's installation tokens: GH_TOKEN for gh, and git's credential helper.
     #[command(subcommand)]
     GhApp(GhAppArgs),
-    /// Asked by the git shim with git's words before it runs them: refused where the owner's stop holds the push they
-    /// make.
-    #[command(hide = true)]
-    PushStop(PushStopArgs),
     /// Runs the real git, as `bin/shims/git` hands it over: with the https and file transports alone and traces that hide
     /// credentials. Refused: a push that skips its search or that the owner's stop holds, and, in the company's checkout,
     /// what would change its settings or push past the check of its address.
@@ -52,7 +47,7 @@ impl Command for ShimsArgs {
         match self {
             // git and gh run it on every call, and they run with no gate or refusal; a session's start runs
             // `shims` before it reads anything.
-            ShimsArgs::Shims | ShimsArgs::GhApp(_) | ShimsArgs::PushStop(_) | ShimsArgs::Git(_) => QueueCheck::Read,
+            ShimsArgs::Shims | ShimsArgs::GhApp(_) | ShimsArgs::Git(_) => QueueCheck::Read,
         }
     }
 
@@ -103,7 +98,6 @@ impl Command for ShimsArgs {
                 Ok(ExitCode::SUCCESS)
             }
             ShimsArgs::GhApp(call) => Ok(call.run(&ctx.company)),
-            ShimsArgs::PushStop(push) => push.run(&ctx.company),
             ShimsArgs::Git(call) => call.run(&ctx.company),
         }
     }
