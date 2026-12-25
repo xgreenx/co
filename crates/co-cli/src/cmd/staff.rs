@@ -216,7 +216,13 @@ impl CliCommand for StaffArgs {
             StaffArgs::Staff(StaffCommand::Fire(fire)) => fire.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Quiet(quiet)) => quiet.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Hold(hold)) => {
-                let words = Words::of(ctx, &checked, &hold.words, STOPPING, "a hold belongs", Said::quote)?;
+                let words = {
+                    // Words that let rows go on are read as a lift's: a line to one member never loosens the stop of all.
+                    match hold.except.is_empty() {
+                        true => Words::of(ctx, &checked, &hold.words, HOLDING, Said::quote)?,
+                        false => Words::of(ctx, &checked, &hold.words, HOLDING_BUT, Said::lifts)?,
+                    }
+                };
                 let except = words.excepted(&hold.except)?;
                 let held = words.change(HOLD, |roster, proof, now| roster.hold(proof, except, now));
                 let held = held.map(|hold| hold.to_string());
@@ -224,13 +230,13 @@ impl CliCommand for StaffArgs {
                 Words::print(ctx, held, told)
             }
             StaffArgs::Staff(StaffCommand::Lift(lift)) if lift.members.is_empty() => {
-                let words = Words::of(ctx, &checked, &lift.words, STOPPING, "a lift belongs", Said::lifts)?;
+                let words = Words::of(ctx, &checked, &lift.words, LIFTING, Said::lifts)?;
                 let lifted = words.change(LIFT, Roster::lift);
                 let told = words.tell(ctx);
                 Words::print(ctx, lifted.map(|_| "lifted".to_owned()), told)
             }
             StaffArgs::Staff(StaffCommand::Lift(lift)) => {
-                let words = Words::of(ctx, &checked, &lift.words, &[MANAGER], "a lift belongs", Said::lifts)?;
+                let words = Words::of(ctx, &checked, &lift.words, LIFTING_STOPS, Said::lifts)?;
                 let stops = words.stops(&lift.members)?;
                 words.change(LIFT, |roster, proof, now| roster.lift_stops(proof, &stops, now))?;
                 let line = format!(
@@ -271,8 +277,41 @@ impl Company<'_> {
 /// The staff log's kind of a hire's line, and of a fire's.
 const HIRE: &str = "hire";
 const FIRE: &str = "fire";
-/// The roles that hold and lift the owner's stop of all work, each on the owner's words.
-const STOPPING: &[&str] = &[MANAGER, TEAM_LEAD];
+/// Who may change the staff log on the owner's words, and what a refusal says belongs to them.
+#[derive(Clone, Copy)]
+struct Seat {
+    /// The roles that may.
+    roles: &'static [&'static str],
+    /// What belongs to them.
+    what: &'static str,
+    /// Whether a member who manages nothing needs a word from the owner's page: words typed in a member's own session
+    /// may be meant for its own work, which never ends or loosens the stop of all.
+    paged: bool,
+}
+
+/// The owner's stop of all work, held and lifted by a manager or a team lead.
+const HOLDING: Seat = Seat {
+    roles: &[MANAGER, TEAM_LEAD],
+    what: "a hold belongs",
+    paged: false,
+};
+/// A hold that lets rows go on, which may loosen the standing one.
+const HOLDING_BUT: Seat = Seat {
+    roles: &[MANAGER, TEAM_LEAD],
+    what: "a hold belongs",
+    paged: true,
+};
+const LIFTING: Seat = Seat {
+    roles: &[MANAGER, TEAM_LEAD],
+    what: "a lift belongs",
+    paged: true,
+};
+/// The stop of named members, lifted by the manager.
+const LIFTING_STOPS: Seat = Seat {
+    roles: &[MANAGER],
+    what: "a lift belongs",
+    paged: false,
+};
 /// The staff log's kind of a hold's line, and of a lift's.
 const HOLD: &str = "hold";
 const LIFT: &str = "lift";
@@ -492,19 +531,17 @@ impl<'w> Words<'w> {
     }
 
     /// The words `args` name, read by `quote` where they are a word from the page; refused when they hold a credential,
-    /// since the staff log is pushed, or when the caller holds none of `roles`: `what` belongs to them. They change the
-    /// store `checked` opened.
+    /// since the staff log is pushed, or when the caller holds no role of `seat`. They change the store `checked` opened.
     fn of(
         ctx: &'w Context<'_>,
         checked: &Checked<StaffArgs>,
         args: &SpokenArgs,
-        roles: &[&str],
-        what: &str,
+        seat: Seat,
         quote: impl FnOnce(&Said) -> Result<&str, NoQuote>,
     ) -> Result<Words<'w>, Refusal> {
         let company = &ctx.company;
         let store = company.store(checked)?;
-        let (directory, me) = company.seated(store, roles, what)?;
+        let (directory, me) = company.seated(store, seat.roles, seat.what)?;
         let hearing = company.hearing(store.reading())?;
         let spoken = match (&args.word, &args.body_file) {
             (Some(id), _) => {
@@ -514,6 +551,13 @@ impl<'w> Words<'w> {
                     at: said.at,
                     typed: quote(&said)?.to_owned(),
                 }
+            }
+            (None, Some(_)) if seat.paged && !directory.is_manager(&me) => {
+                return Err(Refusal::new(format!(
+                    "{} belongs to the {} on a word from {OWNER}'s page alone: give --word",
+                    seat.what.trim_end_matches(" belongs"),
+                    called(TEAM_LEAD)
+                )));
             }
             (None, Some(body)) => Spoken::Prompt {
                 words: body.read()?,

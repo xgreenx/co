@@ -665,3 +665,43 @@ fn a_moment_from_now() -> String {
     let later = Timestamp::now() + SignedDuration::from_secs(1);
     later.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
+
+/// Words typed in a lead's own chat may be meant for its own work: a lead lifts the stop of all on a word from the page
+/// alone, as the page refuses a line to one member. Break: let a lead lift on typed words, and a "go on" about its own
+/// work ends everybody's stop.
+#[test]
+fn words_typed_to_one_lead_do_not_end_the_hold_of_all_work() {
+    let case = Case::new();
+    let after = a_moment_from_now();
+    let words = vec![
+        said(
+            "W-0001",
+            "2026-12-17T10:32:00+00:00",
+            Word::Task {
+                text: "stop all work".to_owned(),
+            },
+        ),
+        said(
+            "W-0002",
+            "2099-01-01T00:00:00+00:00",
+            Word::Line {
+                to: member_name("dry-team-lead"),
+                text: "go on".to_owned(),
+            },
+        ),
+    ];
+    case.daemon_of(None, words);
+    let held = case.co("manager", &["staff", "hold", "--word", "W-0001"], "");
+    assert_eq!((held.code, held.err.as_str()), (Some(0), ""));
+    let page = case.co("team-lead", &["staff", "lift", "--word", "W-0002"], "");
+    assert_eq!(page.code, Some(1), "a line to one lead: {}", page.out);
+    case.conversation(&[("0a1b2c3d-0000-4000-8000-000000000002", &after, "go on")]);
+    let record = case.home.path().join(".claude/sessions/1.json");
+    let lead = fs::read_to_string(&record)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .replace("local_manager", "local_team-lead");
+    fs::write(&record, lead).unwrap_or_else(|e| panic!("{e}"));
+    let chat = case.co("team-lead", &["staff", "lift", "--body-file", "-"], "go on");
+    assert_eq!(chat.code, Some(1), "{}", chat.out);
+    assert!(case.roster().hold.is_some(), "typed to one lead: {}", chat.err);
+}
