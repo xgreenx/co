@@ -354,9 +354,12 @@ impl Company<'_> {
                     .ok()
                     .map(|text| Plan::from(text.as_str()))
             };
-            let over = |held: &str| match given(held).or_else(|| rewrite.typed(held, others)) {
+            let over = |held: &str| match given(held) {
                 Some(refusal) => Err(refusal),
-                None => rewrite.over(held).map(|text| rewrite.keyed(text, &names)),
+                None => rewrite.over(held).and_then(|text| match rewrite.typed(held, others) {
+                    Some(refusal) => Err(refusal),
+                    None => Ok(rewrite.keyed(text, &names)),
+                }),
             };
             let (before, after) = write.replace(
                 rewrite.task_id.as_str(),
