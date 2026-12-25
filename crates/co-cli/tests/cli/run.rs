@@ -108,7 +108,8 @@ impl Case {
 
     /// Adds a test by its name and waits for its end.
     fn tests(&self, id: u64) {
-        self.passes("ada", &["add", "--", "cargo", "test", "-p", "engine", "a_name"]);
+        let said = self.passes("ada", &["add", "--", "cargo", "test", "-p", "engine", "a_name"]);
+        assert!(said.contains("on the files as they are now"), "{said}");
         self.ended(id);
         let listed = self.passes("ada", &["list", "--all"]);
         let passed = listed.contains(&format!("{id} passed"));
