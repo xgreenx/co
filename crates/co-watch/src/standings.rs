@@ -3,7 +3,7 @@
 //! change of the store, so a command answers from memory and waits for no network. It tells and decides nothing: the
 //! gate of a merge reads GitHub itself.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 use std::mem;
 use std::panic::{self, AssertUnwindSafe};
@@ -15,23 +15,23 @@ use std::time::{Duration, Instant};
 use co_core::{MergeTable, PrState, PullRequestRef, Repo, Ruling, Sha, Verdict, Whole as _};
 use co_github::{ByPr, Ci, GitHub, GitHubError, KeptCarry, MergeStatus, Tips};
 use co_messages::messages::room::{Part, Room};
-use co_store::raised::TaskQuestions;
-use co_store::roster::{Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{
-    Ahead as _, Carries, Judge, KeptFiles, MergeState, Merger, Moves, NoReviews, Said, Task, Tasks as _, Who,
+    Ahead as _, Carries, Judge, KeptFiles, Listing, MergeState, Merger, NoReviews, Said, Task, Tasks as _, Who,
 };
 use jiff::Timestamp;
 use thiserror::Error;
 
 use crate::event::GitHubEvent;
-use crate::next::{Around, Merging};
+use crate::hook::Kind;
 use crate::prs::Hears;
 
-/// How long a merge state stands without an event of its repository: GitHub announces none once it worked one out.
-const FRESH: Duration = Duration::from_secs(60);
-/// The longest time between two looks: a sample that repairs a notice GitHub did not deliver, which nothing announces.
-const PERIOD: Duration = Duration::from_secs(60);
+/// How long what GitHub told stands without an event: a sample that repairs a notice it did not deliver, which nothing
+/// announces.
+pub(crate) const PERIOD: Duration = Duration::from_secs(5 * 60);
+/// How soon GitHub is asked again for a merge state it was working out, whose end it does not announce, and after a read
+/// that failed.
+const SOON: Duration = Duration::from_secs(15);
 /// The shortest time from the start of one look to the next, so that a burst of events is read once.
 const REST: Duration = Duration::from_secs(2);
 
@@ -42,6 +42,52 @@ pub struct Told {
     at: Option<Timestamp>,
     requests: BTreeMap<PullRequestRef, Standing>,
     carried: Carried,
+    /// When a read of the last looks failed; none once every read came through.
+    failed: Option<Timestamp>,
+    /// The events that no look answered whole.
+    owed: MovedRepos,
+    /// Every task as the last look found it.
+    tasks: Vec<Arc<Task>>,
+    /// What the last looks read of each open one, by its id.
+    folds: BTreeMap<String, Fold>,
+}
+
+/// What was read of an open task. It stands until the task, a request of it or its repository's commits move.
+#[derive(Clone, Debug)]
+struct Fold {
+    read: Timestamp,
+    at_merge: Vec<AtMerge>,
+}
+
+/// A request at its merge turn: the head its reviews are in at, and what they said.
+#[derive(Clone, Debug)]
+struct AtMerge {
+    pr: PullRequestRef,
+    head: Option<Sha>,
+    said: Said,
+}
+
+/// The repositories GitHub's events named since a look.
+#[derive(Clone, Debug, Default)]
+pub struct MovedRepos {
+    any: BTreeSet<Repo>,
+    /// Those where a branch or a pull request moved, on which hangs which earlier verdicts count.
+    commits: BTreeSet<Repo>,
+}
+
+impl MovedRepos {
+    /// Takes in `event`.
+    pub fn hear(&mut self, event: &GitHubEvent) {
+        self.any.insert(event.repo.clone());
+        if matches!(event.kind, Kind::PullRequest | Kind::Push) {
+            self.commits.insert(event.repo.clone());
+        }
+    }
+
+    fn add(&mut self, others: &MovedRepos) {
+        self.any.extend(others.any.iter().cloned());
+        self.commits.extend(others.commits.iter().cloned());
+    }
 }
 
 /// How one open request stands; what GitHub never told of it is none.
@@ -69,22 +115,15 @@ pub struct Merge {
 
 impl Merge {
     /// Whether what GitHub told at `head` still stands at `now`.
-    fn stands(&self, head: Option<&Sha>, now: Timestamp) -> bool {
-        self.head.as_ref() == head
-            && self.state.status != MergeStatus::Unknown
-            && now.duration_since(self.read).unsigned_abs() < FRESH
+    fn stands(&self, now: Timestamp) -> bool {
+        let long = if self.working() { SOON } else { PERIOD };
+        now.duration_since(self.read).unsigned_abs() < long
     }
-}
 
-/// Why a look came to nothing.
-#[derive(Debug, Error)]
-pub enum LookError {
-    /// The store did not read.
-    #[error(transparent)]
-    Store(#[from] StoreError),
-    /// The staff's roster did not read.
-    #[error(transparent)]
-    Roster(#[from] RosterError),
+    /// Whether GitHub was still working out if it merges.
+    fn working(&self) -> bool {
+        self.state.state == PrState::Open && self.state.status == MergeStatus::Unknown
+    }
 }
 
 /// The checks at the head of each request asked about, or why GitHub did not tell them.
@@ -132,59 +171,43 @@ impl Told {
             .filter_map(|(pr, standing)| Some((pr, standing.merge.as_ref()?)))
     }
 
-    /// How the open requests stand now, by `outside` and `carry`. Of a request in no repository of `moved` a merge state
-    /// of `last` stands while it is fresh; what a failed read did not tell stays as `last` has it, with its time.
+    /// How long until a look is due that no event calls for.
+    fn rest(&self) -> Duration {
+        let working = self.merges().any(|(_, merge)| merge.working());
+        if self.at.is_none() || self.failed.is_some() || working {
+            SOON
+        } else {
+            PERIOD
+        }
+    }
+
+    /// How the open requests stand now, by `outside` and `carry`. What `last` told stands where neither its task nor its
+    /// repository, by `moved`, moved since; what a failed read did not tell stays as `last` has it, with its time.
     pub fn read<C: Carries + ?Sized>(
         outside: &Outside<'_>,
         carry: &mut C,
         last: &Told,
-        moved: &BTreeSet<Repo>,
-    ) -> Result<Told, LookError> {
+        moved: &MovedRepos,
+    ) -> Result<Told, StoreError> {
         let now = outside.now;
-        let around = Around {
-            roster: Roster::of(outside.store)?,
-            store: outside.store,
-        };
-        let listing = outside.store.tasks()?;
-        let open: Vec<&Task> = listing.iter().filter(|task| task.open()).collect();
-        let prs: Vec<&PullRequestRef> = open.iter().flat_map(|task| task.unsettled()).collect();
-        carry.expect(&prs);
-        let mut recorder = Recorder {
-            carry,
-            carried: Carried::default(),
-        };
-        let mut at_merge = BTreeMap::new();
-        for task in &open {
-            let mut turns = task.turns(&mut recorder);
-            for pr in task.unsettled() {
-                let Ok(Some(turn)) = turns.turn(pr) else { continue };
-                if turn.who == Who::Merge
-                    && let Ok(said) = turns.said(pr, turn.sha.as_ref(), listing.iter())
-                {
-                    at_merge.insert(pr.clone(), (turn.sha, said));
-                }
-            }
-        }
+        let mut moved = moved.clone();
+        moved.add(&last.owed);
         let mut look = Look {
             outside,
             last,
-            now,
+            moved: &moved,
+            paused: last
+                .failed
+                .is_some_and(|at| now.duration_since(at).unsigned_abs() < SOON),
             whole: true,
         };
-        let mut merges = look.merges(at_merge, moved);
-        let refs: Vec<PullRequestRef> = prs.into_iter().collect::<BTreeSet<_>>().into_iter().cloned().collect();
+        let listing = outside.store.tasks()?;
+        let open = listing.iter().filter(|task| task.open());
+        let refs: BTreeSet<PullRequestRef> = open.flat_map(Task::unsettled).cloned().collect();
         let mut checks = look.checks(&refs);
-        // What a request lacks is asked at the head GitHub names, which may be newer than its thread's.
-        for task in &open {
-            let mut turns = task.turns(&mut recorder);
-            for pr in task.unsettled() {
-                if let Some(ci) = checks.get(pr).filter(|ci| !ci.draft)
-                    && let Err(error) = turns.ballots(&pr.into(), Some(&ci.head), None)
-                {
-                    tracing::debug!(%error, %pr, "co_watch::standings::Told::read: the reviews at its head are untold");
-                }
-            }
-        }
+        let (folds, carried) = look.folds(&listing, &refs, &checks, carry);
+        let mut merges = look.merges(folds.values().flat_map(|fold| &fold.at_merge));
+        let (whole, paused) = (look.whole, look.paused);
         let standing = |pr: PullRequestRef| {
             let standing = Standing {
                 ci: checks.remove(&pr),
@@ -192,25 +215,15 @@ impl Told {
             };
             (pr, standing)
         };
-        let mut told = Told {
-            at: None,
+        Ok(Told {
+            at: last.at.filter(|_| !whole).or(Some(now)),
             requests: refs.into_iter().map(standing).collect(),
-            carried: Carried::default(),
-        };
-        told.at = last.at.filter(|_| !look.whole).or(Some(now));
-        // Whose move a task is asks more of the carry than its requests' turns do.
-        let (staffing, merging) = (around.roster.staffing(), Merging::of_all(&told));
-        for task in &open {
-            let moves = Moves {
-                staffing: &staffing,
-                rows: &around.rows(task)?,
-                merges: &merging,
-                questions: &TaskQuestions::default(),
-            };
-            task.turns(&mut recorder).next_owners(&moves);
-        }
-        told.carried = recorder.carried;
-        Ok(told)
+            carried,
+            failed: if paused { last.failed } else { Some(now) }.filter(|_| !whole),
+            owed: if whole { MovedRepos::default() } else { moved },
+            tasks: listing.tasks,
+            folds,
+        })
     }
 }
 
@@ -218,89 +231,181 @@ impl Told {
 struct Look<'l> {
     outside: &'l Outside<'l>,
     last: &'l Told,
-    now: Timestamp,
+    moved: &'l MovedRepos,
+    /// Whether a read failed so lately that GitHub is asked for nothing.
+    paused: bool,
     /// Whether every read so far came through.
     whole: bool,
 }
 
 impl Look<'_> {
-    /// The merge of each of `at_merge`, a request with its head and what its reviews said.
-    fn merges(
-        &mut self,
-        at_merge: BTreeMap<PullRequestRef, (Option<Sha>, Said)>,
-        moved: &BTreeSet<Repo>,
-    ) -> BTreeMap<PullRequestRef, Merge> {
-        let last = |pr: &PullRequestRef| self.last.of(pr)?.merge.as_ref();
-        let due: Vec<PullRequestRef> = at_merge
-            .iter()
-            .filter(|(pr, (head, _))| {
-                moved.contains(&pr.repo) || !last(pr).is_some_and(|merge| merge.stands(head.as_ref(), self.now))
-            })
-            .map(|(pr, _)| pr.clone())
-            .collect();
-        let read = if due.is_empty() {
-            Ok(ByPr::new())
-        } else {
-            self.outside.github.merge_states(&due)
-        };
-        // A request the answer leaves out is untold; one of an answer that failed stays as it was.
-        let mut untold: BTreeSet<PullRequestRef> = due.into_iter().collect();
-        let mut states = read.unwrap_or_else(|error| {
-            tracing::warn!(%error, "co_watch::standings::Look::merges: GitHub did not tell the merge states");
+    /// What GitHub answers `read`; none where it fails, or is not asked.
+    fn ask<T>(&mut self, read: impl FnOnce() -> Result<T, GitHubError>) -> Option<T> {
+        if self.paused {
             self.whole = false;
-            untold.clear();
-            ByPr::new()
-        });
-        let judge = Judge {
-            table: self.outside.merge,
-            github: self.outside.github,
-        };
-        let mut merges = BTreeMap::new();
-        for (pr, (head, said)) in at_merge {
-            let kept = || {
-                let merge = self.last.of(&pr)?.merge.as_ref()?;
-                (merge.head == head && !untold.contains(&pr)).then(|| (merge.state.clone(), merge.read))
-            };
-            let Some((state, read)) = states.remove(&pr).map(|state| (state, self.now)).or_else(kept) else {
-                continue;
-            };
-            let ruling = (state.state == PrState::Open).then(|| {
-                let at = (&pr, head.as_ref());
-                self.outside.files.ruling(&judge, at, (&said, &NoReviews), self.now)
-            });
-            let merger = match ruling {
-                Some(Ok(Ruling::Company)) => Some(Merger::Manager),
-                Some(Ok(Ruling::Owner(_))) => Some(Merger::Owner),
-                Some(Err(error)) => {
-                    tracing::warn!(%error, %pr, "co_watch::standings::Look::merges: GitHub did not list its files");
-                    self.whole = false;
-                    None
-                }
-                None => None,
-            };
-            let merge = Merge {
-                head,
-                state,
-                said,
-                merger,
-                read,
-            };
-            merges.insert(pr, merge);
+            return None;
         }
-        merges
+        let answer = read();
+        if let Err(error) = &answer {
+            tracing::warn!(%error, "co_watch::standings::Look::ask: GitHub did not tell how the requests stand");
+            self.whole = false;
+        }
+        answer.ok()
     }
 
     /// The checks at the head of each of `prs`.
-    fn checks(&mut self, prs: &[PullRequestRef]) -> ByPr<Ci> {
+    fn checks(&mut self, prs: &BTreeSet<PullRequestRef>) -> ByPr<Ci> {
         if prs.is_empty() {
             return ByPr::new();
         }
-        (self.outside.checks)(prs).unwrap_or_else(|error| {
-            tracing::warn!(%error, "co_watch::standings::Look::checks: GitHub did not tell how CI stands");
-            self.whole = false;
-            let kept = |pr: &PullRequestRef| Some((pr.clone(), self.last.of(pr)?.ci.clone()?));
-            prs.iter().filter_map(kept).collect()
-        })
+        let checks = self.outside.checks;
+        self.ask(|| checks(&prs.iter().cloned().collect::<Vec<_>>()))
+            .unwrap_or_else(|| {
+                let kept = |pr: &PullRequestRef| Some((pr.clone(), self.last.of(pr)?.ci.clone()?));
+                prs.iter().filter_map(kept).collect()
+            })
+    }
+
+    /// What `carry` tells of each open task, and all it answered on `refs`, their requests: the tasks that moved are read anew, the others stand.
+    fn folds<C: Carries + ?Sized>(
+        &self,
+        listing: &Listing,
+        refs: &BTreeSet<PullRequestRef>,
+        checks: &ByPr<Ci>,
+        carry: &mut C,
+    ) -> (BTreeMap<String, Fold>, Carried) {
+        let known: HashSet<*const Task> = self.last.tasks.iter().map(Arc::as_ptr).collect();
+        let written = listing.tasks.iter().filter(|task| !known.contains(&Arc::as_ptr(task)));
+        // Each task that links a request has a say in its merge.
+        let mut stale: BTreeSet<&PullRequestRef> = written.flat_map(|task| task.prs.keys()).collect();
+        stale.extend(self.last.carried.untold());
+        let (mut folds, mut due) = (BTreeMap::new(), Vec::new());
+        for task in listing.iter().filter(|task| task.open()) {
+            let fold = self.last.folds.get(&task.id);
+            match fold.filter(|fold| self.stands(task, fold, &stale, checks)) {
+                Some(fold) => {
+                    folds.insert(task.id.clone(), fold.clone());
+                }
+                None => due.push(task),
+            }
+        }
+        let asked: BTreeSet<&PullRequestRef> = due.iter().flat_map(|task| task.unsettled()).collect();
+        let mut carried = self.last.carried.clone();
+        carried.keep(|pr| refs.contains(pr) && !asked.contains(pr));
+        carry.expect(&asked.into_iter().collect::<Vec<_>>());
+        let mut recorder = Recorder { carry, carried };
+        for task in due {
+            folds.insert(task.id.clone(), self.fold(task, listing, checks, &mut recorder));
+        }
+        (folds, recorder.carried)
+    }
+
+    /// Whether `fold` still tells how `task` stands: none of its requests is `stale`, moved or has another head.
+    fn stands(&self, task: &Task, fold: &Fold, stale: &BTreeSet<&PullRequestRef>, checks: &ByPr<Ci>) -> bool {
+        let head = |ci: &Ci| (ci.head.clone(), ci.draft);
+        let same = |pr: &PullRequestRef| {
+            let last = self.last.of(pr).and_then(|standing| standing.ci.as_ref());
+            last.map(head) == checks.get(pr).map(head)
+        };
+        self.outside.now.duration_since(fold.read).unsigned_abs() < PERIOD
+            && task
+                .unsettled()
+                .all(|pr| !stale.contains(pr) && !self.moved.commits.contains(&pr.repo) && same(pr))
+    }
+
+    /// Asks `recorder` all that tells whose move `task` is and what its requests lack: the reviews at the head its
+    /// thread has last, and at the one GitHub names, which may be newer.
+    fn fold<C: Carries + ?Sized>(
+        &self,
+        task: &Task,
+        listing: &Listing,
+        checks: &ByPr<Ci>,
+        recorder: &mut Recorder<'_, C>,
+    ) -> Fold {
+        let mut at_merge = Vec::new();
+        let mut turns = task.turns(recorder);
+        for pr in task.unsettled() {
+            if let Ok(Some(turn)) = turns.turn(pr)
+                && let Ok(said) = turns.said(pr, turn.sha.as_ref(), listing.iter())
+                && turn.who == Who::Merge
+            {
+                at_merge.push(AtMerge {
+                    pr: pr.clone(),
+                    head: turn.sha,
+                    said,
+                });
+            }
+            if let Some(ci) = checks.get(pr).filter(|ci| !ci.draft)
+                && let Err(error) = turns.ballots(&pr.into(), Some(&ci.head), None)
+            {
+                tracing::debug!(%error, %pr, "co_watch::standings::Look::fold: the reviews at its head are untold");
+            }
+        }
+        Fold {
+            read: self.outside.now,
+            at_merge,
+        }
+    }
+
+    /// The merge of each request `at_merge`.
+    fn merges<'m>(&mut self, at_merge: impl Iterator<Item = &'m AtMerge>) -> BTreeMap<PullRequestRef, Merge> {
+        let at_merge: BTreeMap<&PullRequestRef, &AtMerge> = at_merge.map(|one| (&one.pr, one)).collect();
+        let (last, now) = (self.last, self.outside.now);
+        let last = |one: &AtMerge| {
+            let merge = last.of(&one.pr)?.merge.as_ref()?;
+            (merge.head == one.head).then_some(merge)
+        };
+        let due: Vec<PullRequestRef> = at_merge
+            .values()
+            .filter(|one| self.moved.any.contains(&one.pr.repo) || !last(one).is_some_and(|merge| merge.stands(now)))
+            .map(|one| one.pr.clone())
+            .collect();
+        let github = self.outside.github;
+        let read = if due.is_empty() {
+            None
+        } else {
+            self.ask(|| github.merge_states(&due))
+        };
+        // A request the answer leaves out is untold; one of an answer that failed stays as it was.
+        let untold: BTreeSet<PullRequestRef> = read.iter().flat_map(|_| due.iter().cloned()).collect();
+        let mut states = read.unwrap_or_default();
+        let judge = Judge {
+            table: self.outside.merge,
+            github,
+        };
+        let mut merges = BTreeMap::new();
+        for (pr, one) in at_merge {
+            let last = last(one);
+            let kept = || {
+                let merge = last.filter(|_| !untold.contains(pr))?;
+                Some((merge.state.clone(), merge.read))
+            };
+            let Some((state, read)) = states.remove(pr).map(|state| (state, now)).or_else(kept) else {
+                continue;
+            };
+            let merger = if state.state == PrState::Open {
+                let files = self.outside.files;
+                let ruling = self.ask(|| files.ruling(&judge, (pr, one.head.as_ref()), (&one.said, &NoReviews), now));
+                match ruling {
+                    Some(Ruling::Company) => Some(Merger::Manager),
+                    Some(Ruling::Owner(_)) => Some(Merger::Owner),
+                    None => last
+                        .filter(|merge| merge.said == one.said)
+                        .and_then(|merge| merge.merger),
+                }
+            } else {
+                None
+            };
+            let merge = Merge {
+                head: one.head.clone(),
+                state,
+                said: one.said.clone(),
+                merger,
+                read,
+            };
+            merges.insert(pr.clone(), merge);
+        }
+        merges
     }
 }
 
@@ -361,6 +466,27 @@ impl Question {
 pub struct Untold;
 
 impl Carried {
+    /// The requests a question of which GitHub did not answer.
+    fn untold(&self) -> impl Iterator<Item = &PullRequestRef> {
+        let heads = self
+            .heads
+            .iter()
+            .filter(|(_, told)| told.is_none())
+            .map(|((pr, _), _)| pr);
+        let counts = self
+            .counts
+            .iter()
+            .filter(|(_, told)| told.is_none())
+            .map(|((pr, _), _)| pr);
+        heads.chain(counts)
+    }
+
+    /// Drops what it holds of each request that is not to `keep`.
+    fn keep(&mut self, keep: impl Fn(&PullRequestRef) -> bool) {
+        self.heads.retain(|(pr, _), _| keep(pr));
+        self.counts.retain(|(pr, _), _| keep(pr));
+    }
+
     fn counts(&self, pr: &PullRequestRef, question: Question) -> Result<bool, Untold> {
         self.counts
             .get(&(pr.clone(), question))
@@ -461,8 +587,8 @@ impl<C: Carries + ?Sized> Carries for Recorder<'_, C> {
 pub struct OpenRequests {
     room: Arc<Room>,
     told: Mutex<Arc<Told>>,
-    /// The repositories GitHub told an event of since the last look began.
-    moved: Mutex<BTreeSet<Repo>>,
+    /// What GitHub told an event of since the last look began.
+    moved: Mutex<MovedRepos>,
     /// How many events came.
     heard: AtomicU64,
     /// How many looks ended.
@@ -519,16 +645,21 @@ impl OpenRequests {
                     Err(_) => tracing::error!("co_watch::standings: the look panicked"),
                 }
                 self.room.wait(began + REST, |_| None::<()>);
-                self.room
-                    .wait(Instant::now() + PERIOD, |_| (self.changes() != seen).then_some(()));
+                self.room.wait(Instant::now() + self.told().rest(), |_| {
+                    (self.changes() != seen).then_some(())
+                });
             }
         })?;
         Ok(())
     }
 
     /// One look at GitHub, which takes the place of the last.
-    pub fn look(&self, looks: &RequestSources, files: &KeptFiles) -> Result<(), LookError> {
-        looks.carry.read_ahead(&looks.store)?;
+    pub fn look(&self, looks: &RequestSources, files: &KeptFiles) -> Result<(), StoreError> {
+        let last = self.told();
+        // Every task is due then, so its requests are read several at once.
+        if last.tasks.is_empty() {
+            looks.carry.read_ahead(&looks.store)?;
+        }
         let moved = mem::take(&mut *self.moved.lock().whole());
         let outside = Outside {
             store: &looks.store,
@@ -538,7 +669,6 @@ impl OpenRequests {
             checks: &*looks.checks,
             now: looks.store.now(),
         };
-        let last = self.told();
         let told = looks.carry.lend(|carry| Told::read(&outside, carry, &last, &moved));
         match told {
             Ok(told) => {
@@ -548,7 +678,7 @@ impl OpenRequests {
                 Ok(())
             }
             Err(error) => {
-                self.moved.lock().whole().extend(moved);
+                self.moved.lock().whole().add(&moved);
                 Err(error)
             }
         }
@@ -566,7 +696,7 @@ impl Hears for OpenRequests {
         if event.going {
             return;
         }
-        self.moved.lock().whole().insert(event.repo.clone());
+        self.moved.lock().whole().hear(event);
         self.heard.fetch_add(1, Ordering::SeqCst);
         self.room.wake();
     }
