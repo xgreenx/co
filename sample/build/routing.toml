@@ -4,6 +4,8 @@ ask_waits = false
 next_piece = []
 # From when a row that names one member is open to the others of its role. Without the line it waits for that member.
 # named_rows_free = "2030-01-01T09:00:00+00:00"
+# From when `co` calls the reviewers of a linked pull request. Without the line its author asks them.
+# reviewers_called = "2030-01-01T09:00:00+00:00"
 
 [[triage.question]]
 key = "unknown"

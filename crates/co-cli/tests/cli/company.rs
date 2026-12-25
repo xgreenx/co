@@ -1888,7 +1888,7 @@ impl Desk {
 #[test]
 fn a_subagents_changes_is_one_event_that_tells_the_developer_and_wakes_no_one_else() {
     let desk = Desk::new();
-    desk.approve(&["developer", "peer", "security-auditor"]);
+    desk.approve(&["developer", "peer", "security-auditor", "architect"]);
     let before = desk
         .case
         .folder
@@ -1948,7 +1948,7 @@ fn a_subagents_changes_is_one_event_that_tells_the_developer_and_wakes_no_one_el
 #[test]
 fn changes_reach_the_developer_once_every_seat_has_answered_the_head() {
     let desk = Desk::new();
-    desk.approve(&["developer"]);
+    desk.approve(&["developer", "architect"]);
     desk.judge("security-auditor", &["changes", "--note", "lock order"]);
     assert_eq!(
         desk.inbox("developer"),
@@ -1971,13 +1971,12 @@ fn changes_reach_the_developer_once_every_seat_has_answered_the_head() {
     );
 }
 
-/// test_the_architect_reading_last_brings_the_changes_back_once and test_an_approve_after_the_round_ended_sends_nothing
-/// _again. Break: drop the check of the task before the approve in `send_back`, and the developer is told to fold
+/// test_an_approve_after_the_round_ended_sends_nothing_again. Break: drop the check of the task before the approve in `send_back`, and the developer is told to fold
 /// the same changes twice.
 #[test]
 fn the_changes_go_back_once_however_many_approves_follow() {
     let desk = Desk::new();
-    desk.approve(&["developer", "security-auditor"]);
+    desk.approve(&["developer", "security-auditor", "architect"]);
     desk.judge("peer", &["changes", "--note", "a race"]);
     assert_eq!(
         desk.inbox("developer"),
@@ -2010,7 +2009,7 @@ fn changes_the_team_lead_approved_over_reach_nobody() {
 #[test]
 fn the_last_seats_approve_sends_the_changes_back() {
     let desk = Desk::new();
-    desk.approve(&["developer"]);
+    desk.approve(&["developer", "architect"]);
     desk.judge("team-lead", &["changes", "--note", "a name"]);
     desk.judge("security-auditor", &["changes", "--note", "lock order"]);
     desk.approve(&["peer"]);
