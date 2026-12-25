@@ -179,12 +179,16 @@ impl Plan {
                             let noted = was
                                 .get(..OPEN.len())
                                 .is_some_and(|word| word.eq_ignore_ascii_case(OPEN));
-                            let seen = watched(was, today, !noted);
+                            let first = was.split_whitespace().next().unwrap_or_default();
+                            let waiting = WAITING.is_match(was) || first.eq_ignore_ascii_case("waits");
+                            // Only a wait, or a note on `open`, waits for what it names; any other state keeps its hold.
+                            let seen = match waiting || noted {
+                                true => watched(was, today, !noted),
+                                false => Vec::new(),
+                            };
                             let opens = !seen.is_empty();
                             add(&mut named, seen);
                             let unsaid = UNSAID.iter().any(|word| was.eq_ignore_ascii_case(word));
-                            let first = was.split_whitespace().next().unwrap_or_default();
-                            let waiting = WAITING.is_match(was) || first.eq_ignore_ascii_case("waits");
                             let endless = waiting && named.is_empty();
                             if opens || (now == OPEN || waiting) && !endless {
                                 Became::Now(OPEN.to_owned())

@@ -674,6 +674,22 @@ fn a_state_or_an_old_order_naming_what_co_watches_opens_its_row() {
     );
 }
 
+/// A state that holds the row keeps its hold whatever it names, and gives `after` nothing. Break: open a row by what
+/// any state names.
+#[test]
+fn a_state_that_holds_keeps_its_hold_whatever_it_names() {
+    let before = Plan::from(
+        "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n\
+         | Pair | dev-1 | – | rests: too slow; https://github.com/xgreenx/co/pull/3 stays a draft |\n",
+    );
+    let Ok(Some((text, rows))) = before.ordered(date(2026, 12, 25), &[]) else {
+        panic!("a plan without after is left as it was");
+    };
+    let held = "held (rests: too slow; https://github.com/xgreenx/co/pull/3 stays a draft)";
+    assert_eq!(rows[0].state, Became::Now(held.to_owned()));
+    assert!(text.contains(&format!("| Pair | dev-1 | – | any | {held} |")), "{text}");
+}
+
 /// Break: hold a row whose state notes something on `open`, or open it.
 #[test]
 fn a_note_on_open_keeps_its_state_for_the_lead_to_tell() {
