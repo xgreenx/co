@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use co_core::attached::{Attached, FileKind, FileName, Sum};
 use co_core::daemon::Serves as _;
-use co_core::{TaskId, Told};
+use co_core::{Finished, TaskId, Told};
 use co_fixtures::clock::Hands;
 use co_messages::messages::room::Part;
 use co_messages::msg::press::routes::KeepsSeen as _;
@@ -14,10 +14,11 @@ use co_messages::word::Word;
 use co_page::mail::{Mail, TaskMail, Unread};
 use co_page::seen::Seen;
 use co_page::talk::{Entry, What};
-use co_shown::Passage;
+use co_shown::{Line, Passage};
 
 use crate::day::HIDDEN;
 use crate::talk::{Said, question, task};
+use crate::tasks::plan;
 
 /// What the owner said and got, and how far they read, by a clock of its own.
 struct Desk {
@@ -177,6 +178,46 @@ fn what_merged_on_one_day_is_one_line() {
     assert!(!entry.place.to_string().contains(HIDDEN), "{}", entry.place);
     desk.reads(&entry);
     desk.said.page.merges("T-0001", 240, &pull(3));
+    assert_eq!(desk.mail(), [], "a day is unread once");
+}
+
+/// Breaks: name a piece by its row's id, or one whose row names elsewhere what the page never shows; count each piece
+/// of a day, or one given up.
+#[test]
+fn the_pieces_finished_on_one_day_are_one_line() {
+    let desk = Desk::open("2026-01-01T00:00:00Z");
+    let rows = [
+        "Bill **the bill shows the day** | dev-1 | done",
+        &format!("Fix **the fix** | dev-1 | done, see {HIDDEN}"),
+        "Sunday **Sunday prices** | dev-1 | done",
+        "Ovens **two ovens** | dev-1 | dropped",
+    ];
+    let folder = desk.said.page.home.path().join("tasks/T-0001");
+    fs::create_dir_all(&folder).expect("the task's folder");
+    fs::write(folder.join("plan.md"), plan(&rows)).expect("the plan");
+    let done = |row: &str| Finished {
+        row: row.to_owned(),
+        results: vec!["https://github.com/acme/shop/pull/1".to_owned()],
+        dropped: None,
+    };
+    for (second, row) in [(60, "Bill"), (120, "Fix"), (180, "Sunday")] {
+        desk.said.page.log("T-0001", second, "local_dev", done(row).into());
+    }
+    let dropped = Finished {
+        dropped: Some("one oven is enough".to_owned()),
+        ..done("Ovens")
+    };
+    desk.said.page.log("T-0001", 200, "local_dev", dropped.into());
+    assert_eq!(desk.mail(), unread(1));
+    let entry = desk.newest();
+    let What::Finished { pieces, hidden } = &entry.what else {
+        panic!("{entry:?}")
+    };
+    let named: Vec<&str> = pieces.iter().map(Line::as_str).collect();
+    assert_eq!(named, ["The bill shows the day", "Sunday prices"]);
+    assert_eq!(*hidden, 1);
+    desk.reads(&entry);
+    desk.said.page.log("T-0001", 240, "local_dev", done("Bill").into());
     assert_eq!(desk.mail(), [], "a day is unread once");
 }
 

@@ -20,6 +20,7 @@ use co_messages::messages::record::{Awaited, Sent, Until};
 use co_messages::messages::room::Room;
 use co_messages::word::{Said, Word, Words};
 use co_shown::{Line, Passage, Screens};
+use co_store::Plan;
 use co_store::store::ReadStore;
 use co_store::task::{TaskFile, Tasks as _};
 use serde::{Deserialize, Serialize};
@@ -143,6 +144,13 @@ pub enum What {
     Merged {
         /// The pull requests, in the order merged.
         prs: Vec<PullRequestRef>,
+    },
+    /// The pieces of the task done on one day. It stands at the first of them, so a day is unread once.
+    Finished {
+        /// Their names as the card shows them, in the order done.
+        pieces: Vec<Line>,
+        /// How many more the page may not name.
+        hidden: usize,
     },
 }
 
@@ -276,8 +284,19 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
         if let Some(task) = &task {
             all.extend(self.questions(task));
         }
-        if let Some(Logged { merges, notes, .. }) = known {
+        let plan = match &task {
+            Some(task) => Some(Plan::from(self.store.text(task.as_str(), TaskFile::Plan)?.as_str())),
+            None => None,
+        };
+        if let Some(Logged {
+            merges,
+            notes,
+            finished,
+            ..
+        }) = known
+        {
             all.extend(notes);
+            all.extend(finished);
             all.extend(Piece::by_day(reader.shown_merges(merges, repos)));
         }
 
@@ -288,6 +307,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
             places: &places,
             repos,
             task: task.as_ref(),
+            plan: plan.as_ref(),
         };
         let part = Place::part(all, before.as_ref(), TalkRoute::MOST, |place, piece| {
             self.entry(place.clone(), &piece, &judge)
@@ -372,7 +392,9 @@ impl<S> TaskTalk<S> {
             Piece::Saying { saying, recorded } => (saying.said.moment(), judge.saying(saying, recorded)),
             Piece::Decided { first, recorded } => (first.said.moment(), judge.decided(first, recorded)),
             Piece::Answer { message, .. } => (Some(message.at), judge.mail(piece)),
-            Piece::Note { .. } | Piece::Question(_) | Piece::Merged(_) => (Some(place.at()), judge.mail(piece)),
+            Piece::Note { .. } | Piece::Question(_) | Piece::Merged(_) | Piece::Finished(_) => {
+                (Some(place.at()), judge.mail(piece))
+            }
         };
         Ok(what.map(|what| Entry {
             day: place.day(),
@@ -434,6 +456,8 @@ pub(crate) struct Judge<'j> {
     /// The repositories of the talk's task.
     pub(crate) repos: &'j [Repo],
     pub(crate) task: Option<&'j TaskId>,
+    /// The task's plan, for the names of its pieces; none where only whether a piece is mail counts.
+    pub(crate) plan: Option<&'j Plan>,
 }
 
 impl Judge<'_> {
@@ -474,7 +498,26 @@ impl Judge<'_> {
             Piece::Note { by, told } => Some(self.note(by, told)),
             Piece::Question(item) => self.question(item),
             Piece::Merged(prs) => Some(What::Merged { prs: prs.clone() }),
+            Piece::Finished(rows) => Some(self.finished(rows)),
             Piece::Word { .. } | Piece::Saying { .. } | Piece::Decided { .. } => None,
+        }
+    }
+
+    /// The rows `ids` of the plan by the names the card gives them; one the page may not name is only counted.
+    fn finished(&self, ids: &[String]) -> What {
+        let rows = self.plan.map(Plan::rows).unwrap_or_default();
+        let task = self.task.map_or("", TaskId::as_str);
+        let named = |id: &String| {
+            let row = rows.iter().find(|row| row.id() == id)?;
+            if self.reader.screen.names([task, &row.line], self.repos) {
+                return None;
+            }
+            self.reader.line(&self.reader.label(row, self.repos)?.name, self.repos)
+        };
+        let pieces: Vec<Line> = ids.iter().filter_map(named).collect();
+        What::Finished {
+            hidden: ids.len() - pieces.len(),
+            pieces,
         }
     }
 

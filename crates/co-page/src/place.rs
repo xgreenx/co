@@ -38,13 +38,13 @@ pub(crate) enum Number {
     PullRequest(PullRequestRef),
     /// An item of the owner's list, one that left it too.
     Item(u32),
-    /// A member's note: which event of the task's log it is, from 0.
-    Note(usize),
+    /// An event of the task's log, from 0: a member's note, or the first piece finished on a day.
+    Event(usize),
 }
 
 /// What stands before an item's number, which a line's has not.
 const ITEM: &str = "item-";
-/// What stands before a note's.
+/// What stands before an event's, which notes took first.
 const NOTE: &str = "note-";
 
 /// A part of a talk or history, cut by [`Place::part`].
@@ -134,7 +134,7 @@ impl fmt::Display for Place {
             Number::Message(id) => write!(f, "{id}"),
             Number::PullRequest(pr) => write!(f, "{pr}"),
             Number::Item(n) => write!(f, "{ITEM}{n}"),
-            Number::Note(line) => write!(f, "{NOTE}{line}"),
+            Number::Event(line) => write!(f, "{NOTE}{line}"),
         }
     }
 }
@@ -151,9 +151,9 @@ impl FromStr for Place {
             let message = || number.parse().ok().map(Number::Message);
             let pull = || number.parse().ok().map(Number::PullRequest);
             let item = || number.strip_prefix(ITEM)?.parse().ok().map(Number::Item);
-            let note = || number.strip_prefix(NOTE)?.parse().ok().map(Number::Note);
+            let event = || number.strip_prefix(NOTE)?.parse().ok().map(Number::Event);
             let logged = line().or_else(decision).or_else(word).or_else(message);
-            let number = logged.or_else(pull).or_else(item).or_else(note)?;
+            let number = logged.or_else(pull).or_else(item).or_else(event)?;
             Some(Place::new(at.parse().ok()?, number))
         };
         read().ok_or_else(|| PlaceError(text.to_owned()))

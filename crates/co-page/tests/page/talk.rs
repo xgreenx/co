@@ -840,7 +840,8 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
             | What::Answer { .. }
             | What::Note { .. }
             | What::Question { .. }
-            | What::Merged { .. } => None,
+            | What::Merged { .. }
+            | What::Finished { .. } => None,
         };
         talk.entries.iter().filter_map(word).collect()
     };
