@@ -173,7 +173,7 @@ impl Duty for Overtime {
                 takes.entry(task.taken_with(row.id())).or_default().push(row);
             }
             for (together, mut own) in takes {
-                let taken = own.iter().filter_map(|row| task.take_of(row));
+                let taken = together.iter().filter_map(|row| task.row_takes.get(*row));
                 let Some(take) = taken.min_by_key(|take| take.at) else {
                     continue;
                 };
