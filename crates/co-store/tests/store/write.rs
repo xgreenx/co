@@ -410,6 +410,28 @@ fn a_commit_git_refuses_takes_the_write_back() {
     assert_eq!(fixture.subjects().len(), 1);
 }
 
+/// git is given up on after it committed, and what HEAD holds can't be read either: the write stays on the disk, so a
+/// caller who tries again doesn't write it twice. Break: take the files back whenever HEAD doesn't say it holds them.
+#[test]
+fn a_write_whose_commit_cannot_be_told_stays() {
+    let fixture = GitStore::opened();
+    let store = fixture.store_with(Watched::new(|call| {
+        let done = call.run()?;
+        if call.sub == "commit" || call.sub == "ls-tree" {
+            return Err(given_up());
+        }
+        Ok(done)
+    }));
+    let (written, said) = Warnings::during(|| store.send_back());
+    written.expect("the write stands");
+    assert!(
+        said.contains("git failed, and whether it committed the write is unknown"),
+        "{said}"
+    );
+    assert_eq!(fixture.subjects().len(), 1);
+    assert_eq!(fixture.status(), "");
+}
+
 #[test]
 fn a_git_given_up_on_after_it_committed_keeps_the_write() {
     let fixture = GitStore::opened();
