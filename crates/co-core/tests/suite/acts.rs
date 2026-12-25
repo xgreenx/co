@@ -75,6 +75,15 @@ fn a_company_names_where_a_merge_brings_the_owner_s_approval() {
     assert!(read("[act]\napprove = \"owner\"\n", true).is_err());
 }
 
+/// Break: keep a name's case.
+#[test]
+fn a_company_names_the_checks_that_pass_ahead_of_that_approval() {
+    let acts = read("[act.passed_checks]\n\"Acme/Site\" = [\"Rust\"]\n", true).expect("a table");
+    assert_eq!(acts.passed_checks(&repo("acme/site")), ["Rust"]);
+    assert_eq!(acts.passed_checks(&repo("acme/shop")), [""; 0]);
+    assert_eq!(acts.approves_as_owner(), []);
+}
+
 /// Break: read the `*` row before the repository's own.
 #[test]
 fn a_repository_has_its_own_doer() {

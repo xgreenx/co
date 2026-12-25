@@ -46,7 +46,7 @@ pub use github::pull_request::{
     PullRequest, RequiredChecks, SearchHit, SearchKind, Settlement, Tips, Title, WrittenBy,
 };
 pub use github::reader::ReadTokens;
-pub use github::record::{HeadRecord, HeadRun, Push, PushKind, RequiredRun, Unproven};
+pub use github::record::{Found, HeadRecord, HeadRun, Push, PushKind, RequiredRun, Unproven};
 pub use github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState};
 pub use github::touched::{Committed, Touched};
 pub use github::{ByPr, GitHub};
