@@ -1,6 +1,6 @@
 //! What waits on the owner, as `co needs` prints it for the company board's "Needs you" pane: PRs a person can merge
 //! now, the company's at their merge turn and any other GitHub reports approved, each with what still blocks the
-//! button; issues with the blocking label; the owner's reminders; questions and blockers addressed to the owner; PRs that
+//! button; issues with the blocking label; the owner's reminders; what the members named as a waste and nobody answered for a week; questions and blockers addressed to the owner; PRs that
 //! request the owner's review; our PRs that wait on our answer to a comment or have had no activity for a week, each
 //! with the task that owns it, or wait with the approvals in on their team lead's merge. GitHub is searched on
 //! the board's accounts.
@@ -18,7 +18,7 @@ use co_github::{GitHub, GitHubError, SearchKind};
 use co_store::roster::RosterError;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Said, Tasks};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -27,6 +27,7 @@ use std::thread;
 use thiserror::Error;
 
 use self::company::Company;
+use crate::gripes::{Gripe, GripeId, Gripes, Minutes};
 use crate::log::{LogError, Version};
 use crate::reminders::{Reminder, Reminders};
 
@@ -39,6 +40,8 @@ pub static REVIEW_REQUESTED: LazyLock<String> = LazyLock::new(|| format!("--revi
 const APPROVED: &str = "--review=approved";
 /// Whom the company's PRs open from: one search each.
 static OURS: [&Setting; 2] = [&OWNER_LOGIN, &APP_LOGIN];
+/// How long a gripe may stand open before the owner hears of it.
+const GRIPES_REST: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// Every command that needs a message reads all of them; archiving the read and answered ones is due over this.
 const MESSAGES_MB: f64 = 40.0;
 
@@ -86,6 +89,8 @@ pub struct Needs {
     pub blocking: Vec<Item>,
     /// His reminders, by due date.
     pub reminders: Vec<Reminder>,
+    /// What cost the members time and stands open for a week, the dearest first.
+    pub gripes: Vec<Gripe>,
     /// Questions and blockers addressed to the owner, by project and task.
     pub questions: Vec<Question>,
     /// PRs that request the owner's review, opened in the last 90 days.
@@ -153,8 +158,10 @@ impl Searches {
 }
 
 impl Needs {
-    /// It with the task and number alone of each question and blocker of a task `shows` refuses.
+    /// It with the task and number alone of each question and blocker of a task `shows` refuses, and without a gripe that
+    /// was named in one.
     pub fn shown(mut self, shows: impl Fn(&str) -> bool) -> Needs {
+        self.gripes.retain(|gripe| gripe.shows(&shows));
         let told = |question: Question| match shows(&question.task) {
             true => question,
             false => question.untold(),
@@ -195,6 +202,16 @@ impl Needs {
             merge: items(merge),
             blocking: searches.blocking,
             reminders: Reminders::of(reads.store)?.by_due().into_iter().cloned().collect(),
+            gripes: {
+                let gripes = Gripes::of(reads.store)?;
+                let old = |gripe: &&&Gripe| Timestamp::from(now).duration_since(gripe.opened.into()) >= GRIPES_REST;
+                gripes
+                    .open(reads.store)?
+                    .iter()
+                    .filter(old)
+                    .map(|gripe| (*gripe).clone())
+                    .collect()
+            },
             questions: Question::open(reads.store, &company.tasks())?,
             review,
             old_review,
@@ -216,6 +233,7 @@ impl Needs {
             (self.merge.len(), "to merge".to_owned()),
             (self.blocking.len(), "blocking".to_owned()),
             (self.reminders.len(), plural(self.reminders.len(), "reminder")),
+            (self.gripes.len(), plural(self.gripes.len(), "gripe")),
             (self.questions.len(), plural(self.questions.len(), "question")),
             (self.review.len(), "to review".to_owned()),
             (self.answer.len(), "to answer".to_owned()),
@@ -225,7 +243,7 @@ impl Needs {
         let summary: Vec<String> = counts.iter().map(|(n, what)| format!("{n} {what}")).collect();
         let mut lines = vec![format!("Needs you: {}", summary.join(" · "))];
         let owner = |item: &Item, none: &str| item.owner.as_ref().map_or(none.to_owned(), |owner| owner.task.clone());
-        let sections: [(&str, Vec<String>); 9] = [
+        let sections: [(&str, Vec<String>); 10] = [
             (
                 "Merge",
                 self.merge
@@ -245,6 +263,21 @@ impl Needs {
                 self.reminders
                     .iter()
                     .map(|r| line(&[&r.id.to_string(), &r.due.to_string(), &r.text]))
+                    .collect(),
+            ),
+            (
+                "Open for a week, of what costs the members time",
+                self.gripes
+                    .iter()
+                    .map(|gripe| {
+                        let lost = Some(gripe.minutes()).filter(|lost| *lost > Minutes(0));
+                        line(&[
+                            &gripe.id.to_string(),
+                            &format!("named {}", gripe.named.len()),
+                            &lost.map_or(String::new(), |lost| format!("{lost} lost")),
+                            gripe.text(),
+                        ])
+                    })
                     .collect(),
             ),
             (
@@ -351,6 +384,7 @@ struct Board<'n> {
     merge: Vec<item::Row<'n>>,
     blocking: Vec<item::Row<'n>>,
     reminders: &'n [Reminder],
+    gripes: Vec<GripeRow<'n>>,
     questions: Vec<store::QuestionRow<'n>>,
     review: Vec<item::Row<'n>>,
     old_review: Vec<item::Row<'n>>,
@@ -369,6 +403,7 @@ impl<'n> From<&'n Needs> for Board<'n> {
             merge: rows(&needs.merge),
             blocking: rows(&needs.blocking),
             reminders: &needs.reminders,
+            gripes: needs.gripes.iter().map(GripeRow::from).collect(),
             questions: needs.questions.iter().map(Into::into).collect(),
             review: rows(&needs.review),
             old_review: rows(&needs.old_review),
@@ -376,6 +411,30 @@ impl<'n> From<&'n Needs> for Board<'n> {
             answer: rows(&needs.answer),
             approved: needs.approved.iter().map(Into::into).collect(),
             message_bytes: needs.message_bytes,
+        }
+    }
+}
+
+/// A gripe as the pane reads it.
+#[derive(Serialize)]
+struct GripeRow<'n> {
+    id: GripeId,
+    text: &'n str,
+    named: usize,
+    members: BTreeSet<&'n str>,
+    minutes: Minutes,
+    since: At,
+}
+
+impl<'n> From<&'n Gripe> for GripeRow<'n> {
+    fn from(gripe: &'n Gripe) -> Self {
+        GripeRow {
+            id: gripe.id,
+            text: gripe.text(),
+            named: gripe.named.len(),
+            members: gripe.members(),
+            minutes: gripe.minutes(),
+            since: gripe.opened,
         }
     }
 }
