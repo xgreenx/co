@@ -325,6 +325,7 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         ("pnpm run test", "pnpm test"),
         ("\"$(command -v cargo)\" test", "cargo test"),
         ("`which cargo` test engine", "cargo test engine"),
+        ("echo \"$(which cargo) of today\"; cargo test", "cargo test"),
         ("out=\"$(cargo test 2>&1)\"", "cargo test"),
         ("echo \"$(cd engine; cargo test)\"", "cargo test"),
     ] {

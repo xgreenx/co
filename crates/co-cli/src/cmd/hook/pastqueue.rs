@@ -13,7 +13,7 @@ use crate::cmd::hook::closed::Text;
 use crate::cmd::hook::heard::SHELLS;
 
 /// A program that a line asks the shell the place of, as `"$(command -v cargo)"`.
-static LOOKED_UP: LazyLock<Regex> = pattern!(r#""?(?:\$\(|`)\s*(?:command -v|which)\s+([\w./-]+)\s*[)`]"?"#);
+static LOOKED_UP: LazyLock<Regex> = pattern!(r"(?:\$\(|`)\s*(?:command -v|which)\s+([\w./-]+)\s*[)`]");
 
 /// A program that starts the command behind its own arguments.
 struct Starter {
