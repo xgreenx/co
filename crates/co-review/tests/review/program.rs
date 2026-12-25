@@ -2,11 +2,13 @@
 
 use co_core::NoteId;
 use co_core::company::PROGRAM_REPOSITORY;
+use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::AT;
 use co_ledger::Signature;
 use co_ledger::notes::{
     End, Ending, Form, Line, Move, Moving, Needed, Notes, Place, Program, Source, State, Topic, Without,
 };
+use co_review::finish::{How, Proof};
 use co_review::plan::HandFile;
 use co_review::program::{HEADING, SmallTask, built};
 use co_store::Plan;
@@ -223,18 +225,15 @@ fn a_live_note_gets_its_row_and_the_row_closed_as_done_ends_it() -> Outcome {
     assert_eq!(co.note_tasks(&desk.task)?.diff(), "", "a second call writes nothing");
 
     let state = |id| -> Outcome<State> { Ok(desk.notes()?.note(id)?.state) };
-    let close = |id: NoteId, to: &str| -> Outcome {
-        let held = desk.file("plan.md");
-        let plan = Plan::from(held.as_str());
-        let [row] = plan.named(&[&id.to_string()]).try_into().expect("one row");
-        let text = held.replace(&row.line, &row.line.replace("| open |", &format!("| {to} |")));
+    let close = |id: NoteId, how: How<'_>| -> Outcome {
         desk.co("manager")
-            .plan(&desk.rewrite(HandFile::Plan, &text, Some(&held)))?;
+            .finish(desk.id(), &id.to_string(), how, None::<&FakeGitHub>)?;
         Ok(())
     };
-    close(planned, "dropped")?;
+    let program = [Proof::Link("https://example.org/program".to_owned())];
+    close(planned, How::Dropped("no program does it"))?;
     assert_eq!(state(planned)?, State::Live);
-    close(pushed, "done")?;
+    close(pushed, How::Done(&program))?;
     assert_eq!(state(pushed)?, State::Ended(End::Moved(Ending::Built)));
     let ended = desk.notes()?.note(pushed)?.moved.clone().ok_or("who ended it")?;
     assert_eq!(ended.at, AT.parse()?, "the time its write's events record");
@@ -258,7 +257,7 @@ fn a_live_note_gets_its_row_and_the_row_closed_as_done_ends_it() -> Outcome {
             )?
             .1,
     )?;
-    close(refused, "done")?;
+    close(refused, How::Done(&program))?;
     assert_eq!(state(refused)?, State::Ended(End::Moved(Ending::Overturned)));
     Ok(())
 }

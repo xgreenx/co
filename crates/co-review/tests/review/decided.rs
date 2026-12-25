@@ -5,12 +5,14 @@ use std::error::Error;
 use std::fs;
 
 use co_core::company::OWNER;
+use co_fixtures::github::FakeGitHub;
 use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::REPO;
 use co_ledger::Projects;
 use co_ledger::decisions::PAGE;
 use co_ledger::decisions::{Decision, Ends, Level, Reach};
 use co_review::decided::Holdings as _;
+use co_review::finish::{How, Proof};
 use co_review::plan::HandFile;
 use co_store::log::LogRow as _;
 use co_store::task::Step;
@@ -109,9 +111,9 @@ fn the_page_moves_a_decision_to_over_as_its_row_and_its_task_close() -> Outcome 
         ids.filter_map(|line| Some(line.split_once(' ')?.0.to_owned()))
             .collect()
     };
-    let co = desk.co("manager");
-    let done = PLAN.replace("| dry-developer | open |", "| dry-developer | done |");
-    co.plan(&desk.rewrite(HandFile::Plan, &done, Some(PLAN)))?;
+    let mut co = desk.co("manager");
+    let left = [Proof::Link("https://example.org/lock".to_owned())];
+    co.finish(desk.id(), "A", How::Done(&left), None::<&FakeGitHub>)?;
     assert_eq!(over(&desk.file(PAGE.name())), ["P-0001"]);
     let counts = || Ok::<_, Box<dyn Error>>(desk.store().holding_counts(&Projects::of(co.build)?)?);
     assert_eq!(counts()?, BTreeMap::from([(desk.task.clone(), 2)]));
@@ -143,11 +145,11 @@ fn a_decision_ends_by_the_day_the_store_tells() -> Outcome {
 fn a_log_that_does_not_read_stops_no_plan_write_and_no_brief() -> Outcome {
     let desk = Desk::with_decisions()?;
     let co = desk.co("manager");
-    let done = PLAN.replace("| dry-developer | open |", "| dry-developer | done |");
-    co.plan(&desk.rewrite(HandFile::Plan, &done, Some(PLAN)))?;
+    let dropped = PLAN.replace("| dry-developer | open |", "| dry-developer | dropped |");
+    co.plan(&desk.rewrite(HandFile::Plan, &dropped, Some(PLAN)))?;
     let page = desk.file(PAGE.name());
     fs::write(desk.store().root().join("decisions/events.jsonl"), "{\"v\": 2}\n")?;
-    let (wrote, said) = Warnings::during(|| co.plan(&desk.rewrite(HandFile::Plan, PLAN, Some(&done))));
+    let (wrote, said) = Warnings::during(|| co.plan(&desk.rewrite(HandFile::Plan, PLAN, Some(&dropped))));
     wrote?;
     assert!(said.contains("the decision log does not read"), "{said}");
     assert_eq!((desk.file("plan.md").as_str(), desk.file(PAGE.name())), (PLAN, page));
