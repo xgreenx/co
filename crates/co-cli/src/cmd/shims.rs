@@ -171,9 +171,8 @@ impl GhAppArgs {
 
     /// Answers `call` with the App `build`'s `app.toml` names.
     fn answer(call: &GhApp, build: &Build, input: &mut dyn Read) -> Result<(), Refusal> {
-        let app = App::new(AppConfig::load(build).map_err(|e| Refusal::new(e.to_string()))?);
-        call.answer(&app, &Acts::installed(build), input, &mut io::stdout())
-            .map_err(|e| Refusal::new(e.to_string()))
+        let app = App::new(AppConfig::load(build)?);
+        Ok(call.answer(&app, &Acts::installed(build), input, &mut io::stdout())?)
     }
 
     /// Answers git's helper call. A push to a repository strangers read gets a login only from a clone that searches
@@ -182,12 +181,11 @@ impl GhAppArgs {
         let mut request = String::new();
         io::stdin()
             .read_to_string(&mut request)
-            .map_err(|e| Refusal::new(e.to_string()))?;
+            .map_err(|e| Refusal::new(format!("git's request: {e}")))?;
         if operation == Operation::Get {
-            let search = PushSearch::of(build).map_err(|e| Refusal::new(e.to_string()))?;
-            let cwd = env::current_dir().map_err(|e| Refusal::new(e.to_string()))?;
-            let checked = search.check(&request, &cwd, env);
-            checked.map_err(|e| Refusal::new(e.to_string()))?;
+            let search = PushSearch::of(build)?;
+            let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
+            search.check(&request, &cwd, env)?;
         }
         Self::answer(&GhApp::Credential(operation), build, &mut request.as_bytes())
     }

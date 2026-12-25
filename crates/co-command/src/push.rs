@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Build, Command, CommandRunner as _, Env, Repo, RepoError, RunError, System};
+use co_core::{Build, Command, CommandRunner as _, Env, Refuses, Repo, RepoError, RunError, System};
 use thiserror::Error;
 
 use crate::ghapp::{AppError, Fields};
@@ -51,6 +51,8 @@ pub enum Unsearched {
         hooks: PathBuf,
     },
 }
+
+impl Refuses for Unsearched {}
 
 impl PushSearch {
     /// `public`, whose clones run the hooks in `hooks`.
