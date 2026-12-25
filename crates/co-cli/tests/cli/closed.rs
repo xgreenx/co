@@ -939,11 +939,12 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
 }
 
 /// Breaks: leave the rules with a star in their middle out of the searches, or out of the paths that a wildcard of the
-/// line fills in; or refuse each search below a folder whose `**` may hold a closed name anywhere.
+/// line fills in; or let a `**` of the line stand for one folder, or for a hidden one; or take a pattern in quotes for a
+/// path, or what stands nowhere for filled in; or refuse each search below a folder whose `**` may hold a closed name.
 #[test]
 fn a_rule_with_a_star_holds_for_searches_and_copies_too() -> Outcome {
     let desk = Desk::open(
-        r#"{"permissions":{"deny":["Read(~/work/**/.seal)","Read(~/.press/*.json)","Read(~/work/lab/**/*.wax)"]}}"#,
+        r#"{"permissions":{"deny":["Read(~/work/**/.seal)","Read(~/.press/*.json)","Read(~/work/lab/**/*.wax)","Read(~/.store/*/one.json)","Read(~/work/**/.hid/key)"]}}"#,
     )?;
     let home = desk.home.path();
     for folder in ["work/closed/src", "work/open/src", "work/lab/a", "work/lab/b", ".press"] {
@@ -976,6 +977,16 @@ fn a_rule_with_a_star_holds_for_searches_and_copies_too() -> Outcome {
         "cat ~/.press/on?.json",
         "grep -r key ~/work/lab/a",
         "cat ~/work/lab/a/*",
+        "cd ~/work/closed && cat .*",
+        "cat ~/.store/**/one.json",
+        "cat ~/.st*/**/one.json",
+        "cat ~/.store/a/**/one.json",
+        "cat ~/.store/**/*.json",
+        "cat ~/work/**/.seal",
+        "cat ~/work/**/.s*",
+        "cat ~/work/lab/**/red.wax",
+        "cat ~/work/**/*",
+        "cat ~/work/**/.hid/key",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
@@ -992,6 +1003,13 @@ fn a_rule_with_a_star_holds_for_searches_and_copies_too() -> Outcome {
         "cat ~/work/lab/b/*",
         "grep -r key --include='*.txt' ~/.press",
         "ls ~/.press/*",
+        "cd ~/work/closed; sed 's/.*//' src/a.rs",
+        "cd ~/work/closed; grep -vE '.*' src/a.rs",
+        "cat ~/work/closed/.s*/a",
+        "cat ~/.store/**/two.json",
+        "cat ~/work/**/key",
+        "cat ~/work/**/*.rs",
+        "cat ~/work/lab/**/*.rs",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }

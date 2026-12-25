@@ -429,7 +429,39 @@ impl Rule {
         let fixed = path.split(WILDCARDS).next().unwrap_or_default();
         let near = fixed.starts_with(&self.stem) || self.stem.starts_with(fixed);
         let closed = |path: &PathBuf| self.paths.holds(&path.to_string_lossy().to_lowercase());
-        self.reads && !self.whole && near && disk.filled(spelled).iter().any(closed)
+        self.reads
+            && !self.whole
+            && near
+            && match path.split('/').any(is_deep) {
+                true => self.meets(path),
+                false => disk.filled(spelled).iter().any(closed),
+            }
+    }
+
+    /// Whether one path can fit both `path`, whose `**` stands for folders at any depth, and this rule.
+    fn meets(&self, path: &str) -> bool {
+        let own = self.path.to_string_lossy().to_lowercase();
+        let own = own.split('/').filter(|part| !part.is_empty()).collect::<Vec<_>>();
+        // Which ends of the rule the rest of the path meets, from its last part to its first.
+        let mut met = (0..=own.len())
+            .map(|at| own.iter().skip(at).all(|own| is_deep(own)))
+            .collect::<Vec<_>>();
+        for part in path.rsplit('/').filter(|part| !part.is_empty()) {
+            let holds = |at: usize| met.get(at).copied().unwrap_or_default();
+            // The rule is at its end: only a folder has more below.
+            let mut now = vec![holds(own.len()) && (self.folder || is_deep(part))];
+            for (at, own) in own.iter().enumerate().rev() {
+                let next = now.last().copied().unwrap_or_default();
+                now.push(match (is_deep(part), is_deep(own)) {
+                    (true, own_deep) => holds(at) || next && (own_deep || !is_hidden(own)),
+                    (false, true) => next || holds(at),
+                    (false, false) => holds(at + 1) && may_be_one(part, own),
+                });
+            }
+            now.reverse();
+            met = now;
+        }
+        met.first().copied().unwrap_or_default()
     }
 
     /// `below`, the end of the closed path, in the settings' own letters.
@@ -477,6 +509,32 @@ fn stands_for(part: &str, name: &str) -> bool {
     let fills = || !name.starts_with('.') || part.starts_with('.');
     let holds = || Globs::try_from(vec![part.to_owned()]).is_ok_and(|globs| globs.holds(name));
     part == name || part.contains(WILDCARDS) && fills() && holds()
+}
+
+/// Whether `part` of a path stands for folders at any depth.
+fn is_deep(part: &str) -> bool {
+    part.len() > 1 && part.bytes().all(|byte| byte == b'*')
+}
+
+/// Whether one name may fit both `part` of a line and `own` of a rule.
+fn may_be_one(part: &str, own: &str) -> bool {
+    if !own.contains(WILDCARDS) {
+        return stands_for(part, own);
+    }
+    if !part.contains(WILDCARDS) {
+        return Globs::try_from(vec![own.to_owned()]).is_ok_and(|own| own.holds(part));
+    }
+    // Two patterns differ for sure where what stands before their first wildcards does, or behind their last ones.
+    let ends = |pattern: &'_ str| {
+        let start = pattern.split(WILDCARDS).next().unwrap_or_default().to_owned();
+        let end = pattern.rsplit(['*', '?', ']']).next().unwrap_or_default().to_owned();
+        (start, end)
+    };
+    let ((start, end), (own_start, own_end)) = (ends(part), ends(own));
+    let hides = own.starts_with('.') && !part.starts_with('.');
+    !hides
+        && (start.starts_with(&own_start) || own_start.starts_with(&start))
+        && (end.ends_with(&own_end) || own_end.ends_with(&end))
 }
 
 /// The most names that are read for one wildcard, so that a line is judged in time.
@@ -544,6 +602,8 @@ impl Disk {
                 .map(|file| file.path())
                 .collect();
         }
+        // The names after the last wildcard may stand nowhere: a shell fills in what is there alone.
+        paths.retain(|path| !self.lacks(path.clone()));
         let paths = Rc::<[PathBuf]>::from(paths);
         asked.insert(path.to_owned(), Rc::clone(&paths));
         paths
@@ -1049,11 +1109,13 @@ impl Look<'_> {
         let whole = spelled.to_lowercase();
         let mut rules = self.closed.0.iter().filter(|rule| rule.reads || changes);
         let wild = whole.contains(WILDCARDS);
+        // A `.*` in quotes is a pattern of some program, which no shell fills in.
+        let asked = path.contains(char::is_alphanumeric) || self.asks.as_ref().is_some_and(|asks| asks.spells(path));
         let rule = rules.find(|rule| {
             let closed = whole.starts_with(&rule.stem) && rule.paths.holds(&whole);
             let filled = || match rule.whole {
                 true => rule.below(&whole) == Some("") && !spared(rule),
-                false => rule.fills(&whole, &spelled, self.disk),
+                false => asked && rule.fills(&whole, &spelled, self.disk),
             };
             closed || wild && !self.lists && filled()
         })?;
