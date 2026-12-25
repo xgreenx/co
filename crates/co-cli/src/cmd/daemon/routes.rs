@@ -91,6 +91,7 @@ use co_staff::staff::Standings;
 use co_store::board::Boards;
 use co_store::publish::LOG;
 use co_store::queue::Queues;
+use co_store::roster::Callers;
 use co_usage::Tally;
 use co_watch::calls::{CallBoard, CallNews, CalledSends};
 use co_watch::conflicts::ConflictNews;
@@ -496,8 +497,10 @@ impl<'d> Routes<'d> {
     /// What names the member behind a request.
     fn identify(&self) -> Arc<dyn Identify> {
         let home = &self.daemon.home;
-        let records = SessionRecords(home.claude_sessions());
-        let callers = records.with_launchers(LauncherRoots::of(home, Arc::new(System::default())));
+        let callers = Callers {
+            records: SessionRecords(home.claude_sessions()),
+            launchers: LauncherRoots::of(home, Arc::new(System::default())),
+        };
         Arc::new(Walk::of(callers, self.staff.clone()))
     }
 
