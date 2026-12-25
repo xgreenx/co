@@ -4,8 +4,9 @@ use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::sync::Arc;
 
-use co_core::TaskId;
+use co_core::attached::{Attached, FileKind, FileName, Sum};
 use co_core::daemon::Serves as _;
+use co_core::{TaskId, Told};
 use co_fixtures::clock::Hands;
 use co_messages::messages::room::Part;
 use co_messages::msg::press::routes::KeepsSeen as _;
@@ -13,6 +14,7 @@ use co_messages::word::Word;
 use co_page::mail::{Mail, TaskMail, Unread};
 use co_page::seen::Seen;
 use co_page::talk::{Entry, What};
+use co_shown::Passage;
 
 use crate::day::HIDDEN;
 use crate::talk::{Said, question, task};
@@ -129,6 +131,33 @@ fn a_question_is_unread_once_and_stays_in_the_talk() {
     assert_eq!(desk.newest(), entry, "it stays until it ends");
 }
 
+/// Breaks: leave a note out of the talk or the count, name its writer by the session, or lose its file.
+#[test]
+fn a_members_note_stands_in_the_talk_and_is_unread() {
+    let desk = Desk::open("2026-01-01T00:00:00Z");
+    let picture = Attached {
+        sum: Sum::from([7; 32]),
+        name: FileName::from("oven.png".to_owned()),
+        kind: FileKind::Png,
+        size: 2_048,
+    };
+    let told = Told {
+        text: "The oven is in.".into(),
+        files: vec![picture.clone()],
+    };
+    desk.said.page.log("T-0001", 60, "local_dev", told.into());
+    assert_eq!(desk.mail(), unread(1));
+    let entry = desk.newest();
+    let What::Note { by, text, files } = &entry.what else {
+        panic!("{entry:?}")
+    };
+    assert_eq!(by.as_ref().map(ToString::to_string).as_deref(), Some("dev-1"));
+    assert_eq!(text.as_ref().map(Passage::as_str), Some("The oven is in."));
+    assert_eq!(files, &[picture]);
+    desk.reads(&entry);
+    assert_eq!(desk.mail(), []);
+}
+
 /// Breaks: count each merge of a day, or let one that the page never names count or give the day its place.
 #[test]
 fn what_merged_on_one_day_is_one_line() {
@@ -162,7 +191,8 @@ fn a_mark_stands_at_a_moment_that_has_passed() {
     assert_eq!(desk.mail(), unread(1));
 }
 
-/// Break: refuse the whole file for a line that was cut short as the daemon stopped.
+/// Break: refuse the whole file for a line that was cut short as the daemon stopped, or for one of a kind that a later
+/// `co` wrote.
 #[test]
 fn a_mark_cut_short_goes_and_the_others_stand() {
     let mut desk = Desk::open("2026-01-01T00:00:00Z");
@@ -175,4 +205,8 @@ fn a_mark_cut_short_goes_and_the_others_stand() {
     desk.again();
     assert_eq!(desk.mail(), []);
     assert_eq!(fs::read_to_string(&file).expect("the marks"), whole);
+    let mut log = OpenOptions::new().append(true).open(&file).expect("the file");
+    writeln!(log, r#"{{"starred":{{"task":"T-0001"}}}}"#).expect("a later kind");
+    desk.again();
+    assert_eq!(desk.mail(), []);
 }

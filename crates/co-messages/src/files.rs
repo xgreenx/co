@@ -1,20 +1,18 @@
 //! The files that go with the owner's words and with the answers to them, as this machine keeps them: each once, under
 //! the sum of its bytes.
 
-use std::collections::BTreeSet;
-use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::str;
+use std::{fmt, str};
 
-use co_core::{Hex as _, IfThere as _, WrittenOut};
+use co_core::IfThere as _;
+pub use co_core::attached::{Attached, FileKind, FileName, NotASum, Sum};
 use co_sys::{Bytes, FreeSpace as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use thiserror::Error;
 
 use crate::door::Random as _;
 
@@ -35,81 +33,25 @@ const PART: &str = "part";
 /// How many of its first bytes tell what a file is.
 const HEAD: usize = 12;
 
-/// The SHA-256 of a file's bytes, which names it.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct Sum(String);
+/// How a file of a kind is stored and sent.
+pub trait StoredAs: Sized {
+    /// Every kind.
+    const ALL: [FileKind; 7];
 
-/// A text that is no file's sum.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-#[error("not a file's sum: 64 digits of 0 to 9 and a to f")]
-pub struct NotASum;
+    /// The ending of its name on this machine.
+    fn ending(self) -> &'static str;
 
-impl Sum {
-    /// How many hex digits it has.
-    const DIGITS: usize = 64;
+    /// The type a browser is told.
+    fn content_type(self) -> &'static str;
+
+    /// Whether a browser shows it under a policy that lets it do nothing; any other is only saved.
+    fn shows(self) -> bool;
+
+    /// The kind whose files begin as `head` does.
+    fn begun(head: &[u8]) -> Option<FileKind>;
 }
 
-co_core::checked_text!(Sum, |text| text.len() == Sum::DIGITS && text.is_hex(), NotASum, |_| {
-    NotASum
-});
-
-/// What its sender's computer called a file: one line, with each character a reader does not see written out. It names
-/// nothing on this machine.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "String", into = "String")]
-pub struct FileName(String);
-
-impl FileName {
-    /// The most characters it keeps.
-    const LONGEST: usize = 200;
-}
-
-impl From<String> for FileName {
-    fn from(name: String) -> FileName {
-        let seen = WrittenOut(&name.replace(char::is_control, "?")).to_string();
-        let short: String = seen.trim().chars().take(FileName::LONGEST).collect();
-        FileName(match short.trim_end() {
-            "" => "a file".to_owned(),
-            name => name.to_owned(),
-        })
-    }
-}
-
-impl From<FileName> for String {
-    fn from(name: FileName) -> String {
-        name.0
-    }
-}
-
-impl fmt::Display for FileName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-/// What a file is, by its bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FileKind {
-    /// A PNG picture.
-    Png,
-    /// A JPEG picture.
-    Jpeg,
-    /// A WebP picture.
-    Webp,
-    /// A GIF picture.
-    Gif,
-    /// A PDF document.
-    Pdf,
-    /// Plain text in UTF-8, whatever language it is written in.
-    Text,
-    /// Anything else, and a kind that a later `co` wrote.
-    #[serde(other)]
-    Other,
-}
-
-impl FileKind {
+impl StoredAs for FileKind {
     const ALL: [FileKind; 7] = [
         FileKind::Png,
         FileKind::Jpeg,
@@ -120,7 +62,6 @@ impl FileKind {
         FileKind::Other,
     ];
 
-    /// The ending of its name on this machine.
     fn ending(self) -> &'static str {
         match self {
             FileKind::Png => "png",
@@ -133,8 +74,7 @@ impl FileKind {
         }
     }
 
-    /// The type a browser is told.
-    pub fn content_type(self) -> &'static str {
+    fn content_type(self) -> &'static str {
         match self {
             FileKind::Png => "image/png",
             FileKind::Jpeg => "image/jpeg",
@@ -146,12 +86,10 @@ impl FileKind {
         }
     }
 
-    /// Whether a browser shows it under a policy that lets it do nothing; any other is only saved.
-    pub fn shows(self) -> bool {
+    fn shows(self) -> bool {
         self != FileKind::Other
     }
 
-    /// The kind whose files begin as `head` does.
     fn begun(head: &[u8]) -> Option<FileKind> {
         match head {
             [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some(FileKind::Png),
@@ -164,18 +102,7 @@ impl FileKind {
     }
 }
 
-impl fmt::Display for FileKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            FileKind::Png | FileKind::Jpeg | FileKind::Webp | FileKind::Gif => "a picture",
-            FileKind::Pdf => "a PDF",
-            FileKind::Text => "a text",
-            FileKind::Other => "a file",
-        })
-    }
-}
-
-/// A file picked for a word or an answer, once it is stored.
+/// A file picked for a text, once it is stored.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Picked {
@@ -185,35 +112,26 @@ pub struct Picked {
     pub name: FileName,
 }
 
-/// A file that goes with a word or an answer.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Attached {
-    /// Its sum.
-    pub sum: Sum,
-    /// Its name.
-    pub name: FileName,
-    /// What it is.
-    pub kind: FileKind,
-    /// How many bytes it has.
-    pub size: u64,
-}
-
-impl Attached {
-    /// Whether this is what `picked` names.
-    pub fn is(&self, picked: &Picked) -> bool {
-        self.sum == picked.sum && self.name == picked.name
-    }
-}
-
 impl From<Attached> for Picked {
     fn from(Attached { sum, name, .. }: Attached) -> Picked {
         Picked { sum, name }
     }
 }
 
-impl fmt::Display for Attached {
+impl Picked {
+    /// Whether `file` is what this names.
+    pub fn names(&self, file: &Attached) -> bool {
+        self.sum == file.sum && self.name == file.name
+    }
+}
+
+/// A file as a person reads it: what it is, its name and its size.
+pub struct Described<'a>(pub &'a Attached);
+
+impl fmt::Display for Described<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} ({}, {})", self.kind, self.name, Bytes(self.size))
+        let Attached { name, kind, size, .. } = self.0;
+        write!(f, "{kind} ({name}, {})", Bytes(*size))
     }
 }
 
@@ -256,9 +174,10 @@ impl Files {
         let Some(listed) = fs::read_dir(&self.folder).if_there()? else {
             return Ok(None);
         };
+        let sum = sum.to_string();
         for entry in listed {
             let path = entry?.path();
-            if path.file_stem().is_some_and(|stem| stem == sum.0.as_str()) {
+            if path.file_stem().is_some_and(|stem| stem == sum.as_str()) {
                 return Ok(Some(path));
             }
         }
@@ -316,9 +235,9 @@ impl Files {
         })
     }
 
-    /// Deletes each file that `named` lacks for a day, and each that stopped arriving an hour ago. Whether
+    /// Deletes each file that `named` denies and that waited a day, and each that stopped arriving an hour ago. Whether
     /// there is room for one more that waits, on the disk too.
-    pub(crate) fn tidy(&self, named: &BTreeSet<&Sum>, now: Timestamp) -> io::Result<bool> {
+    pub(crate) fn tidy(&self, named: impl Fn(&Sum) -> bool, now: Timestamp) -> io::Result<bool> {
         self.make()?;
         let mut waiting = 0;
         for entry in fs::read_dir(&self.folder)? {
@@ -329,7 +248,7 @@ impl Files {
             };
             let stays = match (ending, stem.parse::<Sum>()) {
                 (PART, _) => HALF,
-                (_, Ok(sum)) if !named.contains(&sum) => WAITS,
+                (_, Ok(sum)) if !named(&sum) => WAITS,
                 _ => continue,
             };
             // An upload that ends meanwhile takes its part with it.
@@ -390,7 +309,7 @@ impl Incoming<'_> {
     /// anew.
     pub fn keep(self) -> io::Result<Stored> {
         let stored = Stored {
-            sum: Sum(hex::encode(self.sum.finalize())),
+            sum: Sum::from(<[u8; 32]>::from(self.sum.finalize())),
             kind: self.seen.kind(),
             size: self.size,
         };

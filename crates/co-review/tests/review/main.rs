@@ -24,6 +24,7 @@ mod merge;
 mod merges;
 mod new;
 mod next_piece;
+mod note;
 mod offer;
 mod orbit;
 mod outside;
