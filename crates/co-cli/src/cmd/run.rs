@@ -342,7 +342,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     fn starts(&self, repo: Option<&Repo>, lane: Lane) -> Result<Starts, Refusal> {
         let lanes = Lanes::of(self.company.build())?;
         if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
-            return Ok(Starts::Copy(copies));
+            return Ok(Starts::Copy(Box::new(copies)));
         }
         Ok(self.script(repo, lane)?.map_or(Starts::Folder, Starts::Script))
     }

@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::slice;
 
 use co_core::{IfThere as _, Size};
 use co_sys::FreeSpace as _;
@@ -106,7 +107,7 @@ impl Output {
         fs::create_dir_all(&self.place).map_err(RoomError::io(&self.place))?;
         let folder = self.folder();
         let held = match self.limits.most_gb {
-            Some(_) => Size::of(&[folder.clone()]).map_err(RoomError::io(&folder))? / GB,
+            Some(_) => Size::of(slice::from_ref(&folder)).map_err(RoomError::io(&folder))? / GB,
             None => 0,
         };
         if self.is_short()? || self.limits.most_gb.is_some_and(|most| held >= most) {

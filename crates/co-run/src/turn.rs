@@ -121,7 +121,7 @@ pub enum Starts {
     /// Where this script of its repository has it start.
     Script(PathBuf),
     /// Over a copy of the files.
-    Copy(Copies),
+    Copy(Box<Copies>),
 }
 
 /// A run in its own process. Its file is written from here alone, so an edit of the file changes nothing it does.
