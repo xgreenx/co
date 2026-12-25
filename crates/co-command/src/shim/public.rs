@@ -1,27 +1,28 @@
-//! What a gh call writes in a repository strangers read: the search `build/names.sh` runs on
-//! its words and files before gh does, and any name, id or credential it finds stops the call. A search that cannot
-//! run stops it too.
+//! What a gh call writes in a repository strangers read: its words and files are searched before gh sends them, and any
+//! name, id or credential found stops the call. A search that cannot run stops it too.
 
 use std::fs::File;
 use std::io::{Read, Seek};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use co_core::company::PUBLIC_REPOSITORIES;
-use co_core::{Build, Command, CommandRunner, Repo, RepoError, System};
+use co_core::{Build, Home, Repo, RepoError};
 
 use super::body::Said;
 use super::upload::{Content, Upload};
-use super::{GhCall, Shim, ShimError, Source, TIMEOUT};
+use super::{GhCall, Shim, ShimError, Source};
 use crate::args::{API_VALUED, Flag};
+use crate::names::{Going, Names};
 
 /// The repositories strangers read, and the search each text written there passes.
 #[derive(Clone, Debug)]
 pub struct Public {
     /// The repositories.
     repos: Vec<Repo>,
-    /// The program that searches: `<search> text` reads a text on standard input, exits 0 when it finds nothing and
-    /// prints what it finds.
-    search: PathBuf,
+    /// The company's settings, which hold what names it.
+    build: Build,
+    /// The owner's home, with their skills and git's settings.
+    home: Home,
 }
 
 /// The long flags of a gh command that name a file it sends the text of.
@@ -106,26 +107,21 @@ impl Sent {
 }
 
 impl Public {
-    /// `repos`, whose texts `search` reads.
-    pub fn new(repos: Vec<Repo>, search: impl Into<PathBuf>) -> Public {
-        Public {
-            repos,
-            search: search.into(),
-        }
+    /// `repos`, whose texts are searched for the company of `build`, whose owner's home is `home`.
+    pub fn new(repos: Vec<Repo>, build: Build, home: Home) -> Public {
+        Public { repos, build, home }
     }
 
-    /// Those of the company's settings, searched by the program in `build`; none where the settings list none.
-    pub fn of(build: &Build) -> Result<Option<Public>, RepoError> {
-        let repos: Vec<Repo> = PUBLIC_REPOSITORIES
-            .iter()
-            .map(|repo| repo.parse())
-            .collect::<Result<_, _>>()?;
-        Ok((!repos.is_empty()).then(|| Public::new(repos, build.path().join("names.sh"))))
+    /// Those of the company's settings, searched for the company of `build` and the owner of `home`; none where the
+    /// settings list none.
+    pub fn of(build: &Build, home: &Home) -> Result<Option<Public>, RepoError> {
+        let repos = Public::repos()?;
+        Ok((!repos.is_empty()).then(|| Public::new(repos, build.clone(), home.clone())))
     }
 
-    /// Whether `repo` is one of them.
-    pub(crate) fn holds(&self, repo: &Repo) -> bool {
-        self.repos.contains(repo)
+    /// The repositories that the company's settings list.
+    pub(crate) fn repos() -> Result<Vec<Repo>, RepoError> {
+        PUBLIC_REPOSITORIES.iter().map(|repo| repo.parse()).collect()
     }
 
     /// Whether a call that writes to `repo` writes in one of them: by its name or its link there, by a repository its
@@ -170,13 +166,14 @@ impl Shim<'_> {
         stdin: &mut impl Read,
     ) -> Result<Option<File>, ShimError> {
         let (sent, input) = self.sent(call, input, stdin)?;
-        let search = [public.search.display().to_string(), "text".to_owned()];
-        let command = Command::new(search, TIMEOUT).env(self.env.clone().real()).input(sent);
-        let done = System::default().run(&command)?;
-        if done.succeeded() {
-            return Ok(input);
+        let names = Names::of(&public.build, &public.home, self.env.clone().real())?;
+        let finds = names.text(&String::from_utf8_lossy(&sent));
+        match finds.is_empty() {
+            true => Ok(input),
+            false => Err(ShimError::Public {
+                said: names.told(&finds, Going::Said),
+            }),
         }
-        Err(ShimError::Public { said: done.said() })
     }
 
     /// What `call` sends, its words and files, each text of a JSON body once more as GitHub reads it, and the standard input that gh then reads: `input`, already read, or

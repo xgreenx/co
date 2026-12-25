@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Stdio;
 
 use co_command::shim::{Public, Shim, ShimError};
-use co_core::{Acts, Env};
+use co_core::{Acts, Build, Env, Home};
 use co_fixtures::Program;
 use tempfile::TempDir;
 
@@ -19,8 +19,8 @@ const PUBLIC: &str = "ada/co";
 const PAGE: &str = "ada/co-page";
 const LINK: &str = "https://github.com/ada/co/pull/9";
 
-/// A folder of the repository `repo`, with a fake gh that prints its standard input, and a search that keeps what it
-/// reads in `searched` and finds the word `hidden`.
+/// A folder of the repository `repo`, with a fake gh that prints its standard input, in the home of a company whose word
+/// is `hidden`.
 struct Folder {
     dir: TempDir,
 }
@@ -33,10 +33,14 @@ impl Folder {
              ;;\n*) cat ;;\nesac\n"
         );
         dir.path().join("gh").script(&gh).expect("the fake gh");
-        let search = "#!/bin/sh\n[ \"$*\" = text ] || exit 2\ncat > \"${0%/*}/searched\"\n\
-                      if grep -q hidden \"${0%/*}/searched\"; then echo 'text:1: hidden' >&2; exit 1; fi\n";
-        dir.path().join("search").script(search).expect("the search");
-        Folder { dir }
+        let folder = Folder { dir };
+        fs::create_dir(folder.dir.path().join("build")).expect("the settings' folder");
+        folder.write("build/company.words", "hidden\n");
+        folder.write(
+            "build/approvals.toml",
+            "[threads]\nrefuse = ['no_secret']\n[notes]\nrefuse = ['no_secret']\n",
+        );
+        folder
     }
 
     /// What gh reads on standard input once the shim runs `gh args` with `input` there.
@@ -54,10 +58,7 @@ impl Folder {
         let real = self.dir.path().join("gh").display().to_string();
         let cwd = self.dir.path().display().to_string();
         let env = Env([(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))].into());
-        let public = Public::new(
-            [PUBLIC, PAGE].map(|repo| repo.parse().expect("a repo")).into(),
-            self.dir.path().join("search"),
-        );
+        let public = self.public();
         let shim = Shim {
             real: &real,
             env: &env,
@@ -78,10 +79,7 @@ impl Folder {
     fn told(&self, args: &[&str]) -> Vec<String> {
         let real = self.dir.path().join("gh").display().to_string();
         let cwd = self.dir.path().display().to_string();
-        let public = Public::new(
-            [PUBLIC, PAGE].map(|repo| repo.parse().expect("a repo")).into(),
-            self.dir.path().join("search"),
-        );
+        let public = self.public();
         let shim = Shim {
             real: &real,
             env: &Env::default(),
@@ -97,9 +95,13 @@ impl Folder {
         fs::write(self.dir.path().join(name), text).expect("a file");
     }
 
-    /// What the search read last; None when it never ran.
-    fn searched(&self) -> Option<String> {
-        fs::read_to_string(self.dir.path().join("searched")).ok()
+    /// The repositories strangers read, searched for its company.
+    fn public(&self) -> Public {
+        Public::new(
+            [PUBLIC, PAGE].map(|repo| repo.parse().expect("a repo")).into(),
+            Build::at(self.dir.path().join("build")),
+            Home::at(self.dir.path()),
+        )
     }
 }
 
@@ -173,7 +175,7 @@ fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
     ];
     for args in calls {
         match folder.run(args, "") {
-            Err(ShimError::Public { said }) => assert_eq!(said, "text:1: hidden", "{args:?}"),
+            Err(ShimError::Public { said }) => assert!(said.contains(": hidden"), "{args:?}: {said}"),
             other => panic!("{args:?}: {other:?}"),
         }
     }
@@ -261,7 +263,6 @@ fn a_merge_that_names_another_repository_is_not_searched() {
         let call = [&["pr", "merge", "9"][..], flags, &["-R", "ada/hidden"]].concat();
         folder.run(&call, "").expect("gh runs");
     }
-    assert_eq!(folder.searched(), None);
 }
 
 /// Break: search the first repository of the list alone.
@@ -309,7 +310,6 @@ fn reads_and_other_repositories_are_not_searched() {
     for args in calls {
         folder.run(args, "").expect("gh runs");
     }
-    assert_eq!(folder.searched(), None);
 }
 
 /// Break: leave a program's name out of the line, search it, or tell of a file in another repository.
@@ -330,7 +330,9 @@ fn a_release_s_file_that_is_no_text_is_told_and_sent() {
     folder
         .run(&["release", "upload", "v1", "tool", "-R", PUBLIC], "")
         .expect("gh runs");
-    assert!(folder.searched().is_some_and(|text| text.contains("tool")));
+    folder.write("hidden", "a\0program");
+    let named = folder.run(&["release", "upload", "v1", "hidden", "-R", PUBLIC], "");
+    assert!(matches!(named, Err(ShimError::Public { .. })), "{named:?}");
 }
 
 /// Break: put a file's name among the words, and a path through a company folder is refused.
@@ -344,8 +346,8 @@ fn a_files_text_is_searched_and_its_name_is_not() {
     folder
         .run(&["api", "repos/ada/co/issues", "-F", "body=@hidden.md"], "")
         .expect("gh runs");
-    let searched = folder.searched().expect("a search");
-    assert!(searched.contains("plain") && searched.contains("body"), "{searched}");
+    let field = folder.run(&["api", "repos/ada/co/issues", "-F", "hidden=@hidden.md"], "");
+    assert!(matches!(field, Err(ShimError::Public { .. })), "{field:?}");
 }
 
 /// Break: read standard input for the search and give gh the rest of it.
@@ -364,22 +366,23 @@ fn gh_reads_the_standard_input_the_search_read() {
             "{args:?}"
         );
         assert!(
-            folder.searched().is_some_and(|text| text.contains("a plain text")),
-            "{args:?}"
-        );
-        assert!(
             matches!(folder.run(args, "hidden"), Err(ShimError::Public { .. })),
             "{args:?}"
         );
     }
     folder.write("kept", "a kept text");
-    let kept = File::open(folder.dir.path().join("kept")).expect("the kept input");
+    let kept = || File::open(folder.dir.path().join("kept")).expect("the kept input");
     let args = ["pr", "comment", "9", "--body-file", "-"];
-    assert_eq!(folder.run_kept(&args, Some(kept), "").expect("gh runs"), "a kept text");
-    assert!(folder.searched().is_some_and(|text| text.contains("a kept text")));
+    assert_eq!(
+        folder.run_kept(&args, Some(kept()), "").expect("gh runs"),
+        "a kept text"
+    );
+    folder.write("kept", "a hidden text");
+    let found = folder.run_kept(&args, Some(kept()), "");
+    assert!(matches!(found, Err(ShimError::Public { .. })), "{found:?}");
 }
 
-/// Break: run gh where the search does not start or fails, or where a file or an extension cannot be searched.
+/// Break: run gh where the search does not run, or where a file or an extension cannot be searched.
 #[test]
 fn what_cannot_be_searched_is_not_sent() {
     let folder = Folder::new(PUBLIC);
@@ -395,17 +398,7 @@ fn what_cannot_be_searched_is_not_sent() {
         matches!(&sent, Err(ShimError::Extension(name)) if name == "some-extension"),
         "{sent:?}"
     );
-    let search = folder.dir.path().join("search");
-    let plain = ["pr", "comment", "9", "-b", "plain"];
-    search
-        .script("#!/bin/sh\necho 'no words' >&2\nexit 2\n")
-        .expect("a failing search");
-    let sent = folder.run(&plain, "");
-    assert!(
-        matches!(&sent, Err(ShimError::Public { said }) if said == "no words"),
-        "{sent:?}"
-    );
-    fs::remove_file(search).expect("the search gone");
-    let sent = folder.run(&plain, "");
-    assert!(matches!(&sent, Err(ShimError::Run(_))), "{sent:?}");
+    fs::remove_file(folder.dir.path().join("build/company.words")).expect("the words gone");
+    let sent = folder.run(&["pr", "comment", "9", "-b", "plain"], "");
+    assert!(matches!(&sent, Err(ShimError::Search(_))), "{sent:?}");
 }

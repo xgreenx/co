@@ -39,6 +39,7 @@ use co_review::decided::WholeTask;
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::finish::{Done, Finish, How, LiveLook, Part, Proof};
+use co_review::handed::Others;
 use co_review::holds::Holds;
 use co_review::leave::{HowFar, Leaving};
 use co_review::link::{Link, LinkedFrom, Linking};
@@ -53,9 +54,11 @@ use co_review::verdict::{Judgment, Word};
 use co_review::wanted::Wanted;
 use co_store::Row;
 use co_store::called::{self, called};
+use co_store::order::Subtask;
 use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Roster};
 use co_store::spec::Spec;
+use co_store::steps::RowLists;
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Carries, CarryError, Step, Task, TaskFile, Tasks, Who};
 use co_watch::calls::CallsRoute;
@@ -68,7 +71,7 @@ use thiserror::Error;
 use crate::about::About;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
-use crate::cmd::plan_row::{PlanPart, PlanRowArgs, PlanStepsArgs};
+use crate::cmd::plan_row::{PlanPart, PlanRowArgs, PlanStepsArgs, StepsTold};
 use crate::cmd::question::{AskArgs, BlockArgs};
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
@@ -208,6 +211,10 @@ pub enum ForwardArgs {
         /// quality. Without it the command prints what it counts in the plan and what to answer.
         #[arg(long)]
         split_file: Option<BodyFile>,
+        /// With plan.md: the steps in which its rows are built, each row's name on a line and below it its steps, each
+        /// behind `- `. `co plan steps` writes those of one row.
+        #[arg(long, conflicts_with = "features")]
+        steps_file: Option<BodyFile>,
         /// What else to write.
         #[command(subcommand)]
         part: Option<PlanPart>,
@@ -438,6 +445,21 @@ impl Command for ForwardArgs {
                     asked: asked.as_ref(),
                     decided: &co.decided_for_all(task),
                 })?;
+                for row in [row].into_iter().chain(&took.joined) {
+                    let row = Subtask {
+                        task: id.clone(),
+                        row: row.id().to_owned(),
+                    };
+                    match co.steps_of(&row) {
+                        Ok(steps) if steps.all() == 0 => out.print(format_args!(
+                            "{row} has no steps yet. Write how it is built: `co plan steps {row} --body-file -`, a line \
+                             each. `co` marks those that begin with `request:`, `merged:` or `live:` itself.\n"
+                        ))?,
+                        Ok(steps) => out.print(StepsTold { row: &row, steps: &steps })?,
+                        // The row is taken, whatever its steps are.
+                        Err(why) => out.print(format_args!("{row}: its steps are not known: {why}\n"))?,
+                    }
+                }
                 if let Some(with) = took.with() {
                     out.print(format_args!(
                         "With it you took {with}: one branch, one pull request, one commit for each row.\n"
@@ -555,6 +577,7 @@ impl Command for ForwardArgs {
                 features,
                 same,
                 split_file,
+                steps_file,
                 part,
             } => {
                 match part {
@@ -574,6 +597,11 @@ impl Command for ForwardArgs {
                 };
                 let split = split_file.map(|file| file.read()).transpose()?;
                 let split = split.as_deref().map_or(SplitAnswer::Missing, SplitAnswer::Given);
+                let RowLists(steps) = steps_file
+                    .as_ref()
+                    .map(BodyFile::parsed)
+                    .transpose()?
+                    .unwrap_or_default();
                 let planned = match (features, body_file, base_file) {
                     (Some(features), _, _) if file == HandFile::Spec => {
                         co.plan_features(&id, &NewFeatures::read(&features)?, split)?
@@ -587,6 +615,7 @@ impl Command for ForwardArgs {
                             base: Some(&base),
                             same: &same,
                             split,
+                            steps: &steps,
                         })?]
                     }
                     _ => {
@@ -1021,7 +1050,9 @@ impl VerdictArgs {
         let Some(pr) = pr else {
             return Ok(());
         };
-        let times = task.verdict_times(pr, task.member_id(recorded.session), &recorded.body.role);
+        let member = task.member_id(recorded.session);
+        out.print(Others::on(&task, pr, member, &recorded.body.role))?;
+        let times = task.verdict_times(pr, member, &recorded.body.role);
         if let [.., found, _] = times.as_slice() {
             for word in &words {
                 out.print(format_args!(
@@ -1645,6 +1676,12 @@ impl DiffArgs {
             on_behalf: on_behalf.as_deref(),
         };
         let change = co.diff(&asked)?;
+        // The change is read all the same where what it is for does not read.
+        let change = match co.handed(&asked) {
+            Ok(Some(handed)) => handed + &change,
+            Ok(None) => change,
+            Err(why) => format!("what this change is for did not read: {why}\n{change}"),
+        };
         let put = acting().and_then(|co| Ok(co.ask_reader(github, &pull, on_behalf.as_deref())?));
         Ok(match put {
             Ok(None) => change,
@@ -2187,6 +2224,22 @@ impl Post<'_, '_> {
             self.out.print(told)?;
         } else if co.config.routing.asks_split {
             self.out.print(Needs::of(&planned.before, &planned.after))?;
+        }
+        for (row, step) in &planned.lost {
+            self.out.print(format_args!(
+                "{id}: no longer a step of {row}, and its mark went with it: {}\n",
+                step.text
+            ))?;
+        }
+        for (row, steps) in co.steps_left(id, planned)? {
+            self.out.print(format_args!(
+                "{id}: row {row} goes on no more under this name, and its steps stay behind, {steps} done. Where another row \
+                 goes on with it, `co plan steps` of that one takes them over with the one line `from {id}/{row}`:\n"
+            ))?;
+            for step in steps.iter() {
+                let done = if step.mark.is_some() { " (done)" } else { "" };
+                self.out.print(format_args!("- {}{done}\n", step.text))?;
+            }
         }
         Ok(())
     }

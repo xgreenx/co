@@ -30,6 +30,8 @@ percent-encoding.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# sha1: git's blob id of a file's bytes, compared with those `names.toml` lists.
+sha1.workspace = true
 # signal-hook: the end of a command run under a limit, and a SIGTERM or SIGINT passed on to it.
 signal-hook.workspace = true
 thiserror.workspace = true
