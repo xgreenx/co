@@ -12,11 +12,11 @@ use std::time::Duration;
 use std::{fmt, io};
 
 use co_core::{
-    At, Clock as _, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef,
-    Refusal, Sha, ShortSha as _, StaffRow, TEAM_LEAD,
+    At, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef, Refusal, Sha,
+    ShortSha as _, StaffRow, TEAM_LEAD,
 };
 use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, Known, RequiredChecks};
-use co_messages::members::{KeptStaff, Members, Staff as _};
+use co_messages::members::{KeptStaff, Members};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
 use co_store::index::Index;
