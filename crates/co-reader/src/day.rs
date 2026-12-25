@@ -23,8 +23,8 @@ const TASK: &str = include_str!("day.md");
 const PROMPT: &str = "You read the text you are given and answer the task that stands after it.";
 /// How long the session may take.
 const DEADLINE: Duration = Duration::from_secs(30 * 60);
-/// What a character of the text costs with the answer to it, in dollars: a day of 1,560,890 cost 4.92.
-const DOLLARS_A_CHARACTER: f64 = 4.92 / 1_560_890.0;
+/// What a character of the text costs with the answer to it, in dollars at list price.
+const DOLLARS_A_CHARACTER: f64 = 3.2 / 1_000_000.0;
 /// How much more than the text's price a session may cost.
 const ABOVE: f64 = 1.5;
 /// How a text begins that the app writes for itself.

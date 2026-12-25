@@ -1,4 +1,4 @@
-Above is what was said in a company in one day: the chat between its owner and its manager, and the messages the manager and the two team leads sent each other. The manager, the leads and all other workers are AI agents; the owner is a person.
+Above is what was said in a company in one day: the chat between its owner and its manager, and the messages the manager and the team leads sent each other. The manager, the leads and all other workers are AI agents; the owner is a person.
 
 You are new here and defend nothing. Where does this company lose time or trouble its owner, and what could a program do by itself?
 

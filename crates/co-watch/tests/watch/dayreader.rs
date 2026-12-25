@@ -14,6 +14,7 @@ use co_session::transcript::Transcript;
 use co_watch::dayreader::{DaysTold, ReadDays};
 use co_watch::duty::Duty as _;
 use co_watch::safeguards::{Row, Staffed};
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 use crate::duties::Desk;
@@ -58,8 +59,10 @@ impl Office {
         fs::write(office.at("build/page.toml"), unnamed).unwrap();
         let answer = r#"{"result":"1. Merge it.","total_cost_usd":0.5}"#;
         let claude = format!(
-            "#!/bin/sh\ncat >> '{}'\necho '{answer}'\n",
-            office.at("given").display()
+            "#!/bin/sh\ncat >> '{}'\ncat '{}' > '{}'\necho '{answer}'\n",
+            office.at("given").display(),
+            office.at("days/2026-12-26.md").display(),
+            office.at("begun").display()
         );
         office.at("claude").script(&claude).unwrap();
         office.chat("manager", &[]);
@@ -88,7 +91,7 @@ impl Office {
             address: "manager".to_owned(),
             to: to.iter().map(|to| (*to).to_owned()).collect(),
             text: text.to_owned(),
-            at: at.parse().unwrap(),
+            at: at.parse::<Timestamp>().unwrap().into(),
             wake: Wake::Now,
         };
         let id = self.desk.room.read(|mailroom| mailroom.next_id());
@@ -194,6 +197,28 @@ fn a_day_is_read_once_into_a_file_for_its_owner_alone() {
     assert!(list.contains("1. Merge it.\n\n---\nPrice $0.50"), "{list}");
     let mode = |name: &str| fs::metadata(office.at(name)).unwrap().permissions().mode() & 0o777;
     assert_eq!((mode("days"), mode("days/2026-12-26.md")), (0o700, 0o600));
+}
+
+/// Breaks: start the session before its list is begun, and a process that ends meanwhile pays for the day again; or fail
+/// the pass over a session that fails, and the next pass, minutes later, pays again.
+#[test]
+fn a_day_is_paid_for_once_whatever_ends_its_session() {
+    let mut office = Office::open();
+    office.chat("manager", &[("2026-12-25T06:00:00Z", "Merge it.")]);
+    office.pass("2026-12-26T05:00:00Z");
+    let begun = fs::read_to_string(office.at("begun")).unwrap();
+    assert!(begun.contains("the reader began and has not answered"), "{begun}");
+
+    let mut broken = Office::open();
+    broken.chat("manager", &[("2026-12-25T06:00:00Z", "Merge it.")]);
+    let claude = broken.at("claude");
+    fs::rename(&claude, broken.at("away")).unwrap();
+    broken.pass("2026-12-26T05:00:00Z");
+    assert!(broken.list(LAST).contains("did not start"), "{}", broken.list(LAST));
+    fs::rename(broken.at("away"), &claude).unwrap();
+    broken.told = DaysTold::default();
+    broken.pass("2026-12-26T05:05:00Z");
+    assert_eq!(broken.given(), "");
 }
 
 /// Breaks: start the reader over a key; write what the key is; or say nothing of a chat that is no longer the manager's.
