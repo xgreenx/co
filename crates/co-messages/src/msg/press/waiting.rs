@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::{iter, thread};
 
-use co_core::{At, Whole as _};
+use co_core::{At, Refusal, Whole as _};
 use co_github::{Act, HeldBack, Seen};
 use co_store::roster::Roster;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::awaited::Item;
+use crate::door::Browser;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::presses::PressedAct;
 use crate::messages::record::{Pressed, Record};
@@ -17,6 +18,9 @@ use crate::msg::press::{Begun, Held, NotPressed, Pressing, Step};
 
 /// How long a press waits at most.
 const LONGEST: SignedDuration = SignedDuration::from_hours(7 * 24);
+
+/// Whether a browser is still signed in.
+pub(crate) type SignedIn<'a> = dyn Fn(&Browser) -> Result<bool, Refusal> + 'a;
 
 /// The presses of this process that wait, by their items' numbers.
 #[derive(Clone, Debug, Default)]
@@ -26,7 +30,7 @@ pub struct Waiting(Arc<Mutex<BTreeMap<u32, WaitingPress>>>);
 #[derive(Clone, Debug)]
 pub(crate) struct WaitingPress {
     pub(crate) item: Item,
-    pub(crate) browser: String,
+    pub(crate) browser: Browser,
     /// When the owner pressed.
     pub(crate) since: At,
     /// The step that did not start.
@@ -46,14 +50,18 @@ impl Waiting {
 }
 
 impl WaitingPress {
-    /// Why it ends now though nothing of GitHub's ended it; none while it may go on.
-    fn ends(&self, pressing: &Pressing) -> Result<Option<&'static str>, NotPressed> {
+    /// Why it ends now though nothing of GitHub's ended it; none while it may go on, which it does no longer than its
+    /// browser is `signed_in`.
+    fn ends(&self, pressing: &Pressing, signed_in: &SignedIn<'_>) -> Result<Option<&'static str>, Refusal> {
         let waited = pressing.clock.now().duration_since(Timestamp::from(self.since));
         if waited >= LONGEST {
             return Ok(Some("It waited seven days. Press again."));
         }
-        let hold = Roster::of(&*pressing.store)?.hold;
-        let stopped = hold.is_some_and(|hold| hold.at >= self.since);
+        if !signed_in(&self.browser)? {
+            return Ok(Some("Its browser was signed out while it waited. Press again."));
+        }
+        let roster = Roster::of(&*pressing.store).map_err(Refusal::of)?;
+        let stopped = roster.was_held_since(self.since);
         Ok(stopped.then_some("All work was stopped while it waited. Press again."))
     }
 }
@@ -61,7 +69,7 @@ impl WaitingPress {
 impl Pressing {
     /// Looks at `press`, whose `act` waits and whose item is `held`: starts it anew on a thread of its own once what it
     /// waits for has passed, and ends it where it can't be done any more.
-    pub(crate) fn go_on_waiting(&self, press: &PressedAct, act: &Act, held: Held) {
+    pub(crate) fn go_on_waiting(&self, press: &PressedAct, act: &Act, held: Held, signed_in: &SignedIn<'_>) {
         let n = press.step.n;
         let not_done = |why: &str| Seen::NotDone { why: why.to_owned() };
         let is_done = || match self.acting.seen(act, &press.step.before, None) {
@@ -72,11 +80,11 @@ impl Pressing {
             let ended = is_done().unwrap_or_else(|| not_done("`co` was restarted while it waited. Press again."));
             return self.tell(n, ended);
         };
-        match waiting.ends(self) {
+        match waiting.ends(self, signed_in) {
             Ok(Some(why)) => return self.tell(n, not_done(why)),
             Ok(None) => {}
             Err(error) => {
-                tracing::error!(item = n, %error, "a press waits on: nobody can tell whether all work is stopped");
+                tracing::error!(item = n, %error, "a press waits on: nobody can tell whether it may go on");
                 return self.waiting.put(waiting);
             }
         }
@@ -121,7 +129,7 @@ impl Pressing {
             let pressed = Pressed {
                 n,
                 at,
-                browser: browser.clone(),
+                browser: browser.name.to_string(),
                 button: item.button.clone(),
                 step: nth,
                 before: before.clone(),

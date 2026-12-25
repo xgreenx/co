@@ -128,7 +128,7 @@ impl Pressing {
         to.list.go_on(press, now, at)?;
         let ready = ready.ok_or(NotNow::Changed(n))?;
         let origin = Origin {
-            browser: &browser.name.to_string(),
+            browser,
             grade,
             moved: Some(Moved { from, to }),
             may: None,
@@ -246,7 +246,7 @@ impl Pressing {
                 let mut to = from.clone();
                 to.list.start(n, Stand::Ready(ready.clone()), self.now())?;
                 let origin = Origin {
-                    browser: &from.browser.name.to_string(),
+                    browser: &from.browser,
                     grade: from.grade,
                     moved: Some(Moved { from: from.clone(), to }),
                     may: Some(&|| match may() {
@@ -286,9 +286,9 @@ impl Pressing {
     /// Refuses the next item of `kept` where the owner stopped all work after he last let the list run, and where that
     /// can't be read. A list that he lets run while the stop stands goes on: his later word counts.
     fn may_start(&self, kept: &KeptList) -> Result<(), NotPressed> {
-        match Roster::of(&*self.store)?.hold {
-            Some(hold) if hold.at >= kept.said_at() => Err(NotPressed::AllStopped),
-            Some(_) | None => Ok(()),
+        match Roster::of(&*self.store)?.was_held_since(kept.said_at()) {
+            true => Err(NotPressed::AllStopped),
+            false => Ok(()),
         }
     }
 
