@@ -1124,17 +1124,29 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     let (script, open) = co(&["settings", "lay", "--lock"], root)?;
 
     assert_eq!(script, format!("{}\n", parts.join("run").display()), "{open}");
-    assert_eq!(open, "co settings lay: left open: ~/gone is not there\n");
+    assert_eq!(
+        open,
+        "co settings lay: ~/gone is not there\nco settings lay: no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute\n"
+    );
     let said = co(&["settings", "check"], root)?.0;
     assert!(
-        !said.contains(differs) && said.contains("the lock leaves open: ~/gone"),
+        !said.contains(differs) && said.contains("the lock: ~/gone is not there"),
         "{said}"
     );
+    std::os::unix::fs::symlink("/", home.path().join("shut/out"))?;
+    let laid = Command::new(installed.program()?)
+        .args(["settings", "lay", "--lock"])
+        .args(root)
+        .env("HOME", home.path())
+        .output()?;
+    assert_eq!(laid.status.code(), Some(1), "a link leads out");
+    assert!(co(&["settings", "check"], root)?.0.contains("- the lock: ~/shut: "));
     let profile = fs::read_to_string(parts.join("profile.sb"))?;
     assert!(profile.contains("/shut\")") && !profile.contains("/gone"), "{profile}");
     for (turn, off) in [("off", true), ("on", false)] {
         co(&["lock", turn], None)?;
         assert_eq!(parts.join("off").exists(), off, "co lock {turn}");
+        assert_eq!(co(&["settings", "check"], root)?.0.contains("switched off"), off);
     }
     Ok(())
 }

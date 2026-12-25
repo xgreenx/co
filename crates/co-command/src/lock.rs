@@ -34,6 +34,31 @@ pub struct Lock {
     /// it, and none with a lock of its own.
     #[serde(default)]
     pub free_programs: Vec<LockedPath>,
+    /// The applications, by their bundle identifiers, that a locked command may steer with Apple Events; no other.
+    #[serde(default)]
+    pub steered: Vec<Bundle>,
+}
+
+/// An application's bundle identifier.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Bundle(String);
+
+/// A text that is no bundle identifier.
+#[derive(Debug, Error, PartialEq, Eq)]
+#[error("`{0}` is no bundle identifier: letters, digits, `.` and `-` alone")]
+pub struct NoBundle(String);
+
+impl TryFrom<String> for Bundle {
+    type Error = NoBundle;
+
+    fn try_from(text: String) -> Result<Bundle, NoBundle> {
+        let names = |c: char| c.is_ascii_alphanumeric() || ".-".contains(c);
+        match !text.is_empty() && text.chars().all(names) {
+            true => Ok(Bundle(text)),
+            false => Err(NoBundle(text)),
+        }
+    }
 }
 
 /// The members whose commands are locked.
@@ -147,20 +172,20 @@ impl LockedPath {
         Ok(found)
     }
 
-    /// The first file at or below `path`, one of the paths it stands for, that has more than one name; a symbolic link is not followed.
-    fn second_name(path: &Path) -> io::Result<Option<PathBuf>> {
-        let mut left = vec![path.to_path_buf()];
-        while let Some(path) = left.pop() {
-            let meta = fs::symlink_metadata(&path)?;
-            if meta.is_dir() {
-                for entry in fs::read_dir(&path)? {
-                    left.push(entry?.path());
-                }
-            } else if meta.nlink() > 1 {
-                return Ok(Some(path));
+    /// The real path of each thing in `found` that a symbolic link leads to: macOS compares with that one alone.
+    fn real(found: &[PathBuf]) -> io::Result<Vec<LockedPath>> {
+        let mut real = Vec::new();
+        for path in found {
+            let leads = path.canonicalize()?;
+            if leads != *path {
+                let text = leads.to_string_lossy();
+                real.push(
+                    text.parse()
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
+                );
             }
         }
-        Ok(None)
+        Ok(real)
     }
 
     /// The filter of a sandbox profile that holds it and all below it.
@@ -173,43 +198,139 @@ impl LockedPath {
     }
 }
 
-/// A place the lock leaves open.
+/// What the laying says of a place.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
-pub enum LeftOpen {
+pub enum Remark {
     /// Nothing stands there: under the lock a program would be refused where it expects to find nothing.
     #[error("{0} is not there")]
     Missing(LockedPath),
-    /// A file in it has a second name, by which it reads under the lock too.
-    #[error("{place}: {} has a second name, so the lock would not hold it", file.display())]
+    /// It stands behind a symbolic link, and is held by both paths.
+    #[error("{place} stands behind a link and is held at {} too", real.display())]
+    Linked {
+        /// The place.
+        place: LockedPath,
+        /// Its real path.
+        real: PathBuf,
+    },
+    /// A file in it has a second name, by which it reads under the lock too: the place is held, and that file is not.
+    #[error("{place}: {} has a second name, by which it can still be read", file.display())]
     SecondName {
         /// The place.
         place: LockedPath,
         /// The first such file.
         file: PathBuf,
     },
+    /// A symbolic link in it leads out: the place is held, and what the link leads to is not.
+    #[error("{place}: {} leads out of it, to what the lock does not hold", link.display())]
+    LeadsOut {
+        /// The place.
+        place: LockedPath,
+        /// The link.
+        link: PathBuf,
+    },
+}
+
+impl Remark {
+    /// Whether something the table closes can be read, so that a person has to decide.
+    pub fn open(&self) -> bool {
+        matches!(self, Remark::SecondName { .. } | Remark::LeadsOut { .. })
+    }
+}
+
+/// What a look through a place found.
+#[derive(Default)]
+struct Looked {
+    /// The first file with more than one name.
+    second: Option<PathBuf>,
+    /// Each symbolic link that leads out of the place.
+    out: Vec<PathBuf>,
+}
+
+impl Looked {
+    /// A look at everything at or below the real paths `roots`; a link to something in `held` does not lead out.
+    fn through(roots: &[PathBuf], held: &[PathBuf]) -> io::Result<Looked> {
+        let mut looked = Looked::default();
+        let mut left = roots.to_vec();
+        while let Some(path) = left.pop() {
+            let meta = fs::symlink_metadata(&path)?;
+            if meta.is_dir() {
+                for entry in fs::read_dir(&path)? {
+                    left.push(entry?.path());
+                }
+            } else if meta.is_symlink() {
+                // One that leads nowhere reads nothing.
+                let leads = path.canonicalize().if_there()?;
+                if leads.is_some_and(|to| !held.iter().any(|root| to.starts_with(root))) {
+                    looked.out.push(path);
+                }
+            } else if meta.nlink() > 1 && looked.second.is_none() {
+                looked.second = Some(path);
+            }
+        }
+        looked.out.sort();
+        Ok(looked)
+    }
 }
 
 impl Lock {
-    /// The lock with the places it can hold in `home`, and each it leaves open. It looks at names and counts alone and
-    /// opens no file.
-    pub fn standing(mut self, home: &Path) -> io::Result<(Lock, Vec<LeftOpen>)> {
-        let mut open = Vec::new();
-        let mut places = Vec::new();
+    /// The lock with the places it can hold in `home`, each of its paths by its real one too, and what there is to say of
+    /// them. It looks at names, links and counts alone and opens no file.
+    pub fn standing(mut self, home: &Path) -> io::Result<(Lock, Vec<Remark>)> {
+        let mut said = Vec::new();
+        let mut there = Vec::new();
         for place in self.places {
             let found = place.found(home)?;
-            let mut second = None;
-            for path in &found {
-                second = second.or(LockedPath::second_name(path)?);
+            if found.is_empty() {
+                said.push(Remark::Missing(place));
+                continue;
             }
-            match (found.is_empty(), second) {
-                (true, _) => open.push(LeftOpen::Missing(place)),
-                (false, Some(file)) => open.push(LeftOpen::SecondName { place, file }),
-                (false, None) => places.push(place),
-            }
+            let roots = found
+                .iter()
+                .map(|path| path.canonicalize())
+                .collect::<io::Result<Vec<_>>>()?;
+            there.push((place, found, roots));
+        }
+        let held: Vec<PathBuf> = there.iter().flat_map(|(_, _, roots)| roots.clone()).collect();
+        let mut places = Vec::new();
+        for (place, found, roots) in there {
+            let looked = Looked::through(&roots, &held)?;
+            said.extend(looked.second.map(|file| Remark::SecondName {
+                place: place.clone(),
+                file,
+            }));
+            let linked = found.iter().zip(roots).filter(|(path, real)| *path != real);
+            said.extend(linked.map(|(_, real)| Remark::Linked {
+                place: place.clone(),
+                real,
+            }));
+            said.extend(looked.out.into_iter().map(|link| Remark::LeadsOut {
+                place: place.clone(),
+                link,
+            }));
+            places.extend(LockedPath::real(&found)?);
+            places.push(place);
         }
         self.places = places;
-        Ok((self, open))
+        for paths in [&mut self.kept, &mut self.outside, &mut self.free_programs] {
+            let mut real = Vec::new();
+            for path in paths.iter() {
+                real.extend(LockedPath::real(&path.found(home)?)?);
+            }
+            paths.extend(real);
+        }
+        Ok((self, said))
     }
+}
+
+/// Why a lock that the table wants holds nobody.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum Idle {
+    /// Somebody switched it off, or an earlier table did.
+    #[error("the lock is switched off, though its table says it is on: `co lock on` puts it back")]
+    Off,
+    /// The daemon has written no list of sessions.
+    #[error("no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute")]
+    Unlisted,
 }
 
 /// The folder of the lock's files on this machine.
@@ -225,8 +346,9 @@ impl LockFolder {
     /// The folder in what co keeps in `home`, which must stand.
     pub fn of(home: &Home) -> io::Result<LockFolder> {
         let home = home.path().canonicalize()?;
+        let folder = Home::at(&home).state().join("lock");
         Ok(LockFolder {
-            folder: Home::at(&home).state().join("lock"),
+            folder: folder.canonicalize().if_there()?.unwrap_or(folder),
             home,
         })
     }
@@ -262,6 +384,16 @@ impl LockFolder {
             self.folder.join(name).replace_as(text.as_bytes(), mode)?;
         }
         Ok(())
+    }
+
+    /// Why `lock` holds nobody though its table says it is on; none where it holds, or is meant to be off.
+    pub fn idle(&self, lock: &Lock) -> io::Result<Option<Idle>> {
+        let stands = |name: &str| self.folder.join(name).try_exists();
+        Ok(match lock.on {
+            true if stands("off")? => Some(Idle::Off),
+            true if !stands("sessions")? => Some(Idle::Unlisted),
+            _ => None,
+        })
     }
 
     /// Each file that stands otherwise than co lays it for `lock`.
@@ -329,6 +461,11 @@ impl LockFolder {
             .iter()
             .map(|path| format!(" (literal \"{}\")", path.display()))
             .collect();
+        let steered: String = lock
+            .steered
+            .iter()
+            .map(|Bundle(id)| format!(" (appleevent-destination \"{id}\")"))
+            .collect();
         let rule = |verb: &str, filters: &str| match filters {
             "" => String::new(),
             _ => format!("({verb}{filters})\n"),
@@ -340,7 +477,8 @@ impl LockFolder {
             rule("deny file-write-unlink", &above),
             format!("(deny file-read-data (literal \"{own}/sign\"))\n"),
             rule("deny process-exec*", &each(&lock.outside)),
-            "(deny job-creation)\n".to_owned(),
+            "(deny job-creation)\n(deny appleevent-send)\n".to_owned(),
+            rule("allow appleevent-send", &steered),
             rule("allow process-exec* (with no-sandbox)", &each(&lock.free_programs)),
         ]
         .concat()

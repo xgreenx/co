@@ -17,7 +17,7 @@ use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
 use co_command::laid::{Installed, Laid, Places, Unlike};
-use co_command::lock::LockFolder;
+use co_command::lock::{LockFolder, Remark};
 use co_command::names::NamesFile;
 use co_core::company::claude_env;
 use co_core::{Acts, Approvals, Build, Config, Refusal, SettingsReader};
@@ -87,7 +87,8 @@ enum Alone {
         /// serves; somebody's own hook stays, and is told.
         #[arg(long)]
         hooks: bool,
-        /// Lay the lock that `[lock]` of the checkout's `shell.toml` describes in the home of this user instead.
+        /// Lay the lock that `[lock]` of the checkout's `shell.toml` describes in the home of this user instead; it ends
+        /// with 1 where something that the table closes can still be read, and names it.
         #[arg(long, conflicts_with = "hooks")]
         lock: bool,
     },
@@ -130,13 +131,19 @@ impl Command for SettingsArgs {
                     return Err(Refusal::new("co settings lay: build/shell.toml has no `[lock]`"));
                 };
                 let parts = LockFolder::of(ctx.company.home()?).map_err(|e| refused(&e))?;
-                let (lock, open) = lock.standing(parts.home()).map_err(|e| refused(&e))?;
+                let (lock, said) = lock.standing(parts.home()).map_err(|e| refused(&e))?;
                 parts.lay(&lock).map_err(|e| refused(&e))?;
-                for place in open {
-                    writeln!(io::stderr(), "co settings lay: left open: {place}").ok();
-                }
                 ctx.out.print(format_args!("{}\n", parts.script().display()))?;
-                return Ok(ExitCode::SUCCESS);
+                for remark in &said {
+                    writeln!(io::stderr(), "co settings lay: {remark}").ok();
+                }
+                if let Some(idle) = parts.idle(&lock).map_err(|e| refused(&e))? {
+                    writeln!(io::stderr(), "co settings lay: {idle}").ok();
+                }
+                return Ok(match said.iter().any(Remark::open) {
+                    false => ExitCode::SUCCESS,
+                    true => ExitCode::FAILURE,
+                });
             }
             let places = Places::at(&root).map_err(|e| refused(&e))?;
             if !hooks {

@@ -2,12 +2,12 @@
 
 use std::error::Error;
 use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
-use co_command::lock::{LeftOpen, Lock, LockFolder, LockedPath, LockedPathError};
+use co_command::lock::{Idle, Lock, LockFolder, LockedPath, LockedPathError, Remark};
 use co_core::Home as HomeFolder;
 use tempfile::TempDir;
 
@@ -27,6 +27,7 @@ places = ["~/keys/shut", "~/tool*"]
 kept = ["~/settings.json"]
 outside = ["/usr/bin/ssh"]
 free_programs = ["/bin/ps"]
+steered = ["org.example.Browser"]
 "#;
 
 impl Home {
@@ -177,22 +178,41 @@ fn a_path_the_lock_would_misread_is_refused() {
     assert!(read("/Applications/A Browser.app").is_ok() && read("~/tool*").is_ok());
 }
 
-/// Break: count no names, and the place whose file reads by its second name is locked as if that closed it.
+/// The place stays closed: one file with a second name opens itself alone. Break: count no names, or leave the place out.
 #[test]
-fn a_place_that_is_not_there_or_has_a_second_name_is_left_open_and_told() -> Outcome {
+fn a_place_with_a_second_name_in_it_is_held_and_told_and_one_that_is_not_there_is_told() -> Outcome {
     let home = Home::open()?;
     fs::hard_link(home.folder.join("tool-b/word"), home.folder.join("work/second"))?;
     let mut lock: Lock = toml::from_str(TABLE)?;
     lock.places.push("~/gone".parse()?);
 
-    let (stands, open) = lock.standing(&home.folder)?;
+    let (stands, said) = lock.standing(&home.folder)?;
 
-    assert_eq!(stands.places, ["~/keys/shut".parse()?]);
-    let tool = LeftOpen::SecondName {
+    assert_eq!(stands.places, ["~/keys/shut".parse()?, "~/tool*".parse()?]);
+    let tool = Remark::SecondName {
         place: "~/tool*".parse()?,
         file: home.folder.join("tool-b/word"),
     };
-    assert_eq!(open, [tool, LeftOpen::Missing("~/gone".parse()?)]);
+    assert!(tool.open());
+    assert_eq!(said, [Remark::Missing("~/gone".parse()?), tool]);
+    Ok(())
+}
+
+/// Break: look at the laid files alone, and a lock that holds nobody passes for one that does.
+#[test]
+fn a_lock_that_is_switched_off_or_has_no_list_says_that_it_holds_nobody() -> Outcome {
+    let home = Home::open()?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    assert_eq!(home.lock.idle(&lock)?, None);
+    lock.on = false;
+    home.lock.lay(&lock)?;
+    assert_eq!(home.lock.idle(&lock)?, None, "it is meant to be off");
+    lock.on = true;
+    home.lock.lay(&lock)?;
+    assert_eq!(home.lock.idle(&lock)?, Some(Idle::Off));
+    home.lock.switch(true)?;
+    fs::remove_file(home.folder.join(".local/state/co/lock/sessions"))?;
+    assert_eq!(home.lock.idle(&lock)?, Some(Idle::Unlisted));
     Ok(())
 }
 
@@ -225,5 +245,81 @@ fn a_member_is_locked_by_name_or_with_all_but_some() -> Outcome {
     let (only, but): (Lock, Lock) = (toml::from_str(TABLE)?, toml::from_str(&all)?);
     assert!(only.who.holds("one") && !only.who.holds("two"));
     assert!(!but.who.holds("one") && but.who.holds("two"));
+    Ok(())
+}
+
+/// Break: hold the path that the table names alone, and each line prints the word by its real path.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_place_or_a_kept_file_behind_a_link_is_held_by_its_real_path_too() -> Outcome {
+    let home = Home::open()?;
+    for (link, to) in [("linked", "work"), ("middle", "far"), ("kept.json", "real.json")] {
+        symlink(home.folder.join(to), home.folder.join(link))?;
+    }
+    fs::create_dir_all(home.folder.join("far/in"))?;
+    fs::write(home.folder.join("far/in/word"), "made up")?;
+    fs::write(home.folder.join("real.json"), "{}")?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    lock.places.extend(["~/linked".parse()?, "~/middle/in".parse()?]);
+    lock.kept.push("~/kept.json".parse()?);
+    let (lock, open) = lock.standing(&home.folder)?;
+    let real = [("~/linked", "work"), ("~/middle/in", "far/in")];
+    for ((place, to), remark) in real.into_iter().zip(&open) {
+        let linked = Remark::Linked {
+            place: place.parse()?,
+            real: home.folder.join(to),
+        };
+        assert!(*remark == linked && !remark.open(), "{remark}");
+    }
+    assert_eq!(open.len(), 2, "{open:?}");
+    home.lock.lay(&lock)?;
+
+    for path in ["linked/word", "work/word", "middle/in/word", "far/in/word"] {
+        let (went, said) = home.runs("member", &format!("cat {path}"))?;
+        assert!(!went, "{path}: {said}");
+    }
+    for path in ["kept.json", "real.json"] {
+        assert!(!home.runs("member", &format!("echo x >> {path}"))?.0, "{path}");
+    }
+    Ok(())
+}
+
+/// One into another place of the table is held there. Break: pass over the links in a place, and what one leads to stays
+/// open with no word of it.
+#[test]
+fn a_link_that_leads_out_of_a_place_is_told_and_one_within_or_to_nothing_is_not() -> Outcome {
+    let home = Home::open()?;
+    let shut = home.folder.join("keys/shut");
+    for (link, to) in [
+        ("out", "../../work"),
+        ("within", "word"),
+        ("nowhere", "gone"),
+        ("other", "../../tool-a"),
+    ] {
+        symlink(to, shut.join(link))?;
+    }
+
+    let (stands, open) = toml::from_str::<Lock>(TABLE)?.standing(&home.folder)?;
+
+    assert!(stands.places.contains(&"~/keys/shut".parse()?));
+    let leads = Remark::LeadsOut {
+        place: "~/keys/shut".parse()?,
+        link: shut.join("out"),
+    };
+    assert!(leads.open());
+    assert_eq!(open, [leads]);
+    Ok(())
+}
+
+/// It reads the profile: an event sent for a trial would steer an application of whoever runs this. Break: leave the
+/// refusal out, or let it stand after the applications that the table allows.
+#[test]
+fn apple_events_reach_the_applications_of_the_table_alone() -> Outcome {
+    let home = Home::open()?;
+    let profile = fs::read_to_string(home.folder.join(".local/state/co/lock/profile.sb"))?;
+    let rules = "(deny appleevent-send)\n(allow appleevent-send (appleevent-destination \"org.example.Browser\"))\n";
+    assert!(profile.contains(rules), "{profile}");
+    let quoted = TABLE.replace("org.example.Browser", "a) (b");
+    assert!(toml::from_str::<Lock>(&quoted).is_err());
     Ok(())
 }

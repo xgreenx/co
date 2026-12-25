@@ -196,25 +196,31 @@ impl Found {
     }
 
     /// The lock of macOS stands in `home` as `[lock]` of the checkout's `shell.toml` has it. What differs is told: a
-    /// change of the table is laid after it merged. A table that does not read is told with the others.
+    /// change of the table is laid after it merged. What it closes and can still be read is wrong. A table that does not read is told with the others.
     fn lock(&mut self, build: &Build, home: &Home) {
         let Ok(Some(lock)) = ShellToml::of(build).map(|shell| shell.lock) else {
             return;
         };
         let compared = LockFolder::of(home).and_then(|parts| {
-            let (lock, open) = lock.standing(parts.home())?;
-            Ok((parts.unlike(&lock)?, open))
+            let (lock, said) = lock.standing(parts.home())?;
+            Ok((parts.unlike(&lock)?, said, parts.idle(&lock)?))
         });
         match compared {
-            Ok((unlike, open)) => {
+            Ok((unlike, said, idle)) => {
+                self.told.extend(idle.map(|idle| idle.to_string()));
                 self.told.extend(unlike.iter().map(|part| {
                     format!(
                         "{}: it is not as co lays it; `co settings lay --lock` does",
                         part.display()
                     )
                 }));
-                self.told
-                    .extend(open.iter().map(|place| format!("the lock leaves open: {place}")));
+                for remark in said {
+                    let line = format!("the lock: {remark}");
+                    match remark.open() {
+                        true => self.wrong.push(line),
+                        false => self.told.push(line),
+                    }
+                }
             }
             Err(e) => self.told.push(format!("the lock is not checked: {e}")),
         }
