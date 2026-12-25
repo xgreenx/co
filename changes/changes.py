@@ -29,7 +29,9 @@ class Refused(Exception):
 def files() -> dict[str, list[Path]]:
     """Each section's files, by name."""
     found: dict[str, list[Path]] = {section: [] for section in SECTIONS}
-    for path in sorted(HERE.glob("*.md")):
+    for path in sorted(HERE.iterdir()):
+        if path == Path(__file__).resolve() or path.name.startswith("."):
+            continue
         named = NAME.fullmatch(path.name)
         if not named:
             raise Refused(f"changes/{path.name}: name it <what>.<section>.md, the section one of {', '.join(SECTIONS)}")
@@ -84,6 +86,10 @@ def main() -> None:
     elif args.command == "cut":
         if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
             raise Refused(f"no version: {args.version}")
+        if f"## {args.version}" in versions.splitlines():
+            raise Refused(f"CHANGELOG.md has a part {args.version} already")
+        if not part(written, found).strip():
+            raise Refused("nothing has changed since the last version")
         LOG.write_text(f"{before}## {args.version}\n\n{part(written, found)}\n{versions}")
         for path in sum(found.values(), []):
             path.unlink()
