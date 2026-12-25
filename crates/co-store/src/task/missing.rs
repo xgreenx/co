@@ -41,15 +41,18 @@ impl<G> OwnChecks<'_, G> {
 }
 
 impl<G: GitHub> OwnChecks<'_, G> {
-    /// The groups `pr` of `task` needs whatever it changes, without those a path of it or a tag asks for. None where
-    /// GitHub's list of its files may be cut short.
+    /// The groups `pr` of `task` needs whatever it changes, without those a path of it, a pinned line's file among them,
+    /// or a tag asks for. None where GitHub's list of its files may be cut short.
     fn whatever_it_changes(&self, pr: &PullRequestRef, task: &Task) -> Result<Option<Vec<&Group>>, GitHubError> {
         let Some(files) = self.github.whole_files(pr)? else {
             return Ok(None);
         };
         let paths: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
-        let tags = task.tagged_groups(pr);
-        Ok(Some(self.config.whatever_it_changes(&pr.repo, &paths, &tags)))
+        let pins = self.config.approvals.merge.pins.iter();
+        let pinned = pins.filter(|pin| pin.repo == pr.repo && paths.contains(&pin.path));
+        let mut asked = task.tagged_groups(pr);
+        asked.extend(pinned.map(|pin| &pin.requires));
+        Ok(Some(self.config.whatever_it_changes(&pr.repo, &paths, &asked)))
     }
 
     /// The `missing` groups of `pr` in `task`, those a path of it or a tag asks for before those every PR needs.

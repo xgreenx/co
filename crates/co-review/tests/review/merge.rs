@@ -935,6 +935,19 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
     Ok(())
 }
 
+/// Break: leave the pinned lines out of `OwnChecks::whatever_it_changes`.
+#[test]
+fn the_authors_approve_never_stands_for_the_review_of_a_pinned_line() -> Outcome {
+    let task = Desk::open()?.task;
+    let desk = Desk::open()?
+        .on_own_checks(vec![&task])?
+        .with_a_line_pinned("docs/site.toml", "team-lead")?;
+    desk.write_as("developer", approve(URL, "developer", &["team-lead"]))?;
+    assert_eq!(desk.stops(None, &["docs/site.toml"])?, lacks("team-lead"));
+    assert_eq!(desk.stops(None, &["docs/flow.md"])?, [""; 0]);
+    Ok(())
+}
+
 /// Break: ask the first task that links the PR alone, or take a closed one.
 #[test]
 fn the_authors_approve_stands_for_no_review_once_its_task_closed_or_another_links_the_pr() -> Outcome {
