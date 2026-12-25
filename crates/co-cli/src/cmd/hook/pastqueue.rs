@@ -155,15 +155,22 @@ impl<'w> Started<'w> {
             };
         }
         if ["source", "."].contains(&name) {
-            return args.first().map(|script| Started::Script(script));
+            // Any other file read this way may hold variables that are nobody's to see.
+            let script = args.first().filter(|file| Started::is_script(file));
+            return script.map(|script| Started::Script(script));
         }
         if let Some(starter) = STARTERS.iter().find(|starter| starter.name == name) {
             return Started::of(starter.command(args));
         }
-        Some(match SCRIPTS.iter().any(|ending| name.ends_with(ending)) {
+        Some(match Started::is_script(name) {
             true => Started::Script(program),
             false => Started::Command(words),
         })
+    }
+
+    /// Whether the file at `path` has a shell script's ending.
+    fn is_script(path: &str) -> bool {
+        SCRIPTS.iter().any(|ending| path.ends_with(ending))
     }
 }
 

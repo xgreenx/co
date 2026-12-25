@@ -404,6 +404,7 @@ fn a_script_that_builds_is_refused_with_the_build_it_starts() -> Outcome {
         ("outer.sh", "here=~/engine\nsh \"$here/check.sh\"\n"),
         ("vendor.sh", "cargo test\n"),
         ("look.sh", "# don't: cargo test\necho 'cargo test'\n"),
+        ("values", "cargo test\n"),
         ("self.sh", "sh ~/engine/self.sh\nsh ~/engine/self.sh\n"),
     ] {
         fs::write(folder.join(name), text)?;
@@ -434,6 +435,7 @@ fn a_script_that_builds_is_refused_with_the_build_it_starts() -> Outcome {
         "sh ~/engine/look.sh",
         "sh ~/engine/self.sh",
         "sh ~/engine/none.sh",
+        ". ~/engine/values",
         "cat > ~/engine/check.sh <<'END'\necho done\nEND\nsh ~/engine/check.sh",
         "cat > ~/engine/new.sh <<'END'\ncargo test\nEND\nchmod +x ~/engine/new.sh",
         "sh ~/engine",
