@@ -85,7 +85,7 @@ impl Company<'_, Store> {
 
     /// The answers of the verdict `asked` to the questions of its reviewer's role: what the reviewer reads of them, and
     /// the lines that go into the record with the verdict. What can't be recorded is said.
-    pub(super) fn weigh_own(
+    pub(crate) fn weigh_own(
         &self,
         github: &impl GitHub,
         asked: &Judgment<'_>,
