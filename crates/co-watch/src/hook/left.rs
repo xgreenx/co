@@ -50,8 +50,8 @@ pub(crate) struct Reviewed {
 }
 
 impl Reviewed {
-    /// `pr` as `index` holds it; none where no task links it, or where it merged or closed. Its merge line goes to who runs the task and is not
-    /// `author`, those `gone` aside.
+    /// `pr` as `index` holds it; none where no task links it, or where it merged or closed. Its merge line goes to who
+    /// runs the task and is not `author`, those `gone` aside.
     pub(crate) fn of(
         pr: &PullRequestRef,
         author: &str,
