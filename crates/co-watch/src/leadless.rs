@@ -1,6 +1,6 @@
 //! Tasks nobody leads on: an open task whose team lead and manager have all left the staff, and one whose plan has no
-//! unfinished row left. The managers hear of each once, with the command that mends it, and again only once the task
-//! changes.
+//! unfinished row left. The managers hear of each once, with the command that mends it, and again only once the lack was
+//! mended and came back.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -41,20 +41,11 @@ pub enum Lack {
     Rows,
 }
 
-/// A task as it stood when its lack was told.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Lacking {
-    /// What it lacked.
-    lacks: BTreeSet<Lack>,
-    /// How many events its log had then: one more is a change.
-    events: usize,
-}
-
-/// What the duty keeps between passes: each task whose lack it told, as it stood then.
+/// What the duty keeps between passes: what each task lacked at the last pass, all of it told.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LeadlessTold {
     #[serde(default)]
-    told: BTreeMap<String, Lacking>,
+    told: BTreeMap<String, BTreeSet<Lack>>,
 }
 
 /// Why a pass told nothing.
@@ -139,16 +130,12 @@ impl Duty for Leadless {
             if lacks.is_empty() {
                 continue;
             }
-            let lacking = Lacking {
-                lacks,
-                events: task.events.len(),
-            };
             let before = told.told.get(&task.id);
-            let new = lacking.lacks.iter().filter(|lack| {
-                before.is_none_or(|before| before.events != lacking.events || !before.lacks.contains(lack))
-            });
+            let new = lacks
+                .iter()
+                .filter(|lack| before.is_none_or(|before| !before.contains(lack)));
             tells.extend(new.map(|lack| Tell::notice(MANAGER, lack.said(task), Wake::Now)));
-            now.insert(task.id.clone(), lacking);
+            now.insert(task.id.clone(), lacks);
         }
         told.told = now;
         Ok(tells)

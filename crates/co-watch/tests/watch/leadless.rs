@@ -42,10 +42,10 @@ impl Desk {
     }
 }
 
-/// Breaks: keep no record of what was told, and the second pass tells it again; key the record on the task alone, and
-/// the change of the task tells nothing.
+/// Breaks: keep no record of what was told, and the second pass tells it again; keep a told lack after it was mended,
+/// and its return tells nothing.
 #[test]
-fn a_task_with_every_row_closed_is_told_to_the_managers_once_until_it_changes() {
+fn a_task_with_every_row_closed_is_told_to_the_managers_once_until_it_comes_back() {
     let desk = Desk::executing("done");
     let told = desk.lacking();
     assert_eq!(told.len(), 1, "{told:?}");
@@ -58,7 +58,11 @@ fn a_task_with_every_row_closed_is_told_to_the_managers_once_until_it_changes() 
     assert!(text.contains("`co step T-0001 "), "{text}");
     assert_eq!(desk.lacking(), [], "told once");
     desk.stepped(Step::Execution);
-    assert_eq!(desk.lacking().len(), 1, "the task changed");
+    assert_eq!(desk.lacking(), [], "a change of the task is no new lack");
+    desk.plan(&[("A. Check the alert", "dry-developer", "open")]);
+    assert_eq!(desk.lacking(), []);
+    desk.plan(&[("A. Check the alert", "dry-developer", "done")]);
+    assert_eq!(desk.lacking().len(), 1, "the lack came back");
 }
 
 /// Break: count the leads gone from the staff as there, and nobody hears of the task.
