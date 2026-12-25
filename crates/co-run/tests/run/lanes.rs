@@ -109,6 +109,8 @@ fn tests_by_name_and_the_check_of_one_crate_are_short() {
         "cargo test --package=engine --test suite a_name -- --exact",
         "cargo test --workspace --test suite a_name",
         "cargo test --locked --workspace --test suite a_name -- --exact",
+        "cargo test --workspace --test=suite a_name",
+        "cargo test -p=engine a_name",
         "cargo check -p engine",
     ] {
         assert_eq!(Lane::of(&words(line)), Lane::Short, "{line}");
@@ -126,6 +128,10 @@ fn tests_by_name_and_the_check_of_one_crate_are_short() {
         "cargo test --workspace --test s* a_name",
         "cargo test --workspace --test suite --test other a_name",
         "cargo test --workspace --test suite --bins a_name",
+        "cargo test --workspace --test=suite",
+        "cargo test --workspace --test=s* a_name",
+        "cargo test --workspace --test=suite --test other a_name",
+        "cargo test --workspace --test=suite --bin=engine a_name",
         "cargo test --workspace -p engine --test suite a_name",
         "cargo check --workspace -p engine",
         "cargo check",
@@ -222,6 +228,12 @@ fn a_command_that_picks_tests_says_which() {
         ("cargo test -p engine -p wheel turns", "engine wheel", "", "turns"),
         ("cargo test --test suite --test other turns", "", "suite other", "turns"),
         ("cargo test -p engine --test suite", "engine", "suite", ""),
+        (
+            "cargo test -p=engine --package=wheel --test=suite turns",
+            "engine wheel",
+            "suite",
+            "turns",
+        ),
         ("cargo test --locked -p engine", "engine", "", ""),
         ("cargo nextest run -p engine turns", "engine", "", "turns"),
     ] {
