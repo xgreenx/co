@@ -1,0 +1,279 @@
+//! The rows that wait no more: who hears of one, what a lead hears, and a pass that is the first, repeated or failed.
+
+use std::fs;
+use std::slice;
+use std::sync::Arc;
+
+use co_core::{Finished, Paused, Refusal, Resumed};
+use co_fixtures::tasks::session;
+use co_messages::messages::record::Wake;
+use co_store::Row;
+use co_store::task::Task;
+use co_watch::duty::{Passed, Tell};
+use co_watch::resolved::{Offering, Resolved};
+
+use crate::duties::Desk;
+
+/// The staffed task (co-fixtures' `TaskFolder::staffed`).
+const TASK: &str = "T-0001";
+const LEAD: &str = "local_team-lead";
+const DEVELOPER: &str = "local_developer";
+const PEER: &str = "local_peer";
+const NOW: &str = "2026-12-18T10:00:00Z";
+
+/// Offers each free row to these members.
+struct To(&'static [&'static str]);
+
+impl Offering for To {
+    fn offers(&self, task: &Task, row: &Row) -> Result<Vec<Tell>, Refusal> {
+        let offer = |member: &&str| Tell::notice(*member, format!("{} {} is free", task.id, row.id()), Wake::Now);
+        Ok(self.0.iter().map(offer).collect())
+    }
+}
+
+impl Desk {
+    /// The desk with the staffed task's developer, peer and team lead on the staff, its plan the rows `lines`, each a
+    /// label, an owner, an `after` cell and a state.
+    fn waits(lines: &[&str]) -> Desk {
+        let desk = Desk::planned(&[]);
+        desk.hire(PEER, "dry-peer", "developer");
+        desk.after(lines);
+        desk
+    }
+
+    /// Writes the plan's rows anew.
+    fn after(&self, lines: &[&str]) {
+        let text = format!(
+            "| task | owner | after | state |\n|---|---|---|---|\n{}\n",
+            lines.join("\n")
+        );
+        fs::write(self.store.root().join(TASK).join("plan.md"), text).unwrap();
+    }
+
+    /// The log says that the developer ended `row`, which left `result`.
+    fn finished(&self, row: &str, result: &str) {
+        let finished = Finished {
+            row: row.to_owned(),
+            results: vec![result.to_owned()],
+            dropped: None,
+        };
+        self.tasks
+            .append(TASK, &session(DEVELOPER), finished.into(), None)
+            .unwrap();
+    }
+
+    fn pass(&self, to: &'static [&'static str]) -> Passed {
+        self.at(NOW);
+        self.duties.turn(&mut Resolved {
+            store: Arc::clone(self.store.reading()),
+            room: Arc::clone(&self.room),
+            offers: To(to),
+        })
+    }
+
+    /// Whom a pass told, whether it asks, and what.
+    fn heard(&self) -> Vec<(String, bool, String)> {
+        let Passed::Told(ids) = self.pass(&[PEER]) else {
+            panic!("the pass did not run")
+        };
+        let sent = ids.into_iter().map(|id| self.room.logged(id));
+        sent.map(|sent| (sent.to.join(" "), !sent.notice, sent.text)).collect()
+    }
+}
+
+fn told(to: &str, text: &str) -> (String, bool, String) {
+    (to.to_owned(), false, text.to_owned())
+}
+
+/// Break: drop the results from the message, or tell the owner while one of the two names is open.
+#[test]
+fn a_row_that_waited_for_two_is_told_at_the_end_of_the_second_with_what_both_left() {
+    let last = "| Last: the page | dry-peer | Mark, Runs | waiting |";
+    let desk = Desk::waits(&[
+        "| Mark | dry-developer | | open |",
+        "| Runs | dry-team-lead | | open |",
+        last,
+    ]);
+    assert_eq!(desk.heard(), []);
+    desk.finished("Mark", "docs/mark.md");
+    desk.after(&[
+        "| Mark | dry-developer | | done |",
+        "| Runs | dry-team-lead | | open |",
+        last,
+    ]);
+    let end = told(
+        LEAD,
+        "T-0001 row `Mark` is done, says dry-developer. It leaves:\n- docs/mark.md",
+    );
+    assert_eq!(desk.heard(), slice::from_ref(&end));
+    desk.after(&[
+        "| Mark | dry-developer | | done |",
+        "| Runs | dry-team-lead | | done |",
+        last,
+    ]);
+    let text = "T-0001 row `Last` waits for nothing now: go on with it.\n- `Mark` is done: docs/mark.md\n- `Runs` is \
+                done.\nLast: the page";
+    assert_eq!(desk.heard(), [told(PEER, text)]);
+    assert_eq!(desk.heard(), [], "a later pass");
+}
+
+/// Break: tell the owners of each row whose wait is over, and the first daemon with the duty rings everybody.
+#[test]
+fn the_first_pass_gives_the_lead_one_list_and_rings_no_owner() {
+    let desk = Desk::waits(&[
+        "| Mark | dry-developer | | done |",
+        "| Gone | dry-developer | | dropped |",
+        "| Last | dry-peer | Mark | waiting |",
+        "| Lost | dry-peer | Gone | open |",
+        "| Free | dry-peer | | open |",
+        "| Held | dry-peer | Free | open |",
+    ]);
+    let list = "Unfinished rows whose wait is over, or never ends:\n- T-0001 `Last`, waiting: `Mark` has come\n- T-0001 \
+                `Lost`, open: `Gone` (dropped) never comes\n";
+    assert_eq!(desk.heard(), [told(LEAD, list)]);
+    assert_eq!(desk.heard(), []);
+}
+
+/// Break: open a row by a name that was given up, or ask the lead again at each pass.
+#[test]
+fn a_row_that_was_given_up_and_a_name_of_no_row_are_asked_of_the_lead_once() {
+    let rows = |mark: &str, name: &str| {
+        [
+            format!("| Mark | dry-developer | | {mark} |"),
+            format!("| Last | dry-peer | {name} | open |"),
+            "| Next | dry-peer | Mark | open |".to_owned(),
+        ]
+    };
+    let write = |desk: &Desk, rows: [String; 3]| desk.after(&rows.each_ref().map(String::as_str));
+    let desk = Desk::waits(&[]);
+    write(&desk, rows("open", "Mark"));
+    assert_eq!(desk.heard(), []);
+    write(&desk, rows("dropped", "Mark"));
+    let text = "T-0001: `Mark` was given up, and `Last`, `Next` waits for it still. Name what comes in its place, take the \
+                name out, or give the row up as well.";
+    assert_eq!(desk.heard(), [(LEAD.to_owned(), true, text.to_owned())]);
+    assert_eq!(desk.heard(), []);
+    write(&desk, rows("dropped", "Mrak"));
+    let heard = desk.heard();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(
+        heard[0]
+            .2
+            .starts_with("T-0001: `Mrak` is a row of no plan, and `Last` waits"),
+        "{heard:?}"
+    );
+}
+
+/// Break: offer a free row while it waits, offer it at each pass, or say nothing where nobody can take it.
+#[test]
+fn a_free_row_is_offered_once_when_its_wait_ends() {
+    let free = "| Last | free (developer) | Mark | waiting |";
+    let (open, done) = (
+        ["| Mark | dry-developer | | open |", free],
+        ["| Mark | dry-developer | | done |", free],
+    );
+    let desk = Desk::waits(&open);
+    assert_eq!(desk.heard(), []);
+    desk.after(&done);
+    assert_eq!(desk.heard(), [told(PEER, "T-0001 Last is free")]);
+    assert_eq!(desk.heard(), []);
+    desk.after(&open);
+    assert_eq!(desk.heard(), []);
+    desk.after(&done);
+    let Passed::Told(ids) = desk.pass(&[]) else {
+        panic!("the pass did not run")
+    };
+    let sent: Vec<_> = ids.into_iter().map(|id| desk.room.logged(id)).collect();
+    assert_eq!((sent.len(), sent[0].to.join(" ")), (1, LEAD.to_owned()));
+    assert!(sent[0].text.contains("no member can take it"), "{}", sent[0].text);
+}
+
+/// Break: tell the owner of a row that a person holds, or of an edit that took the name out as of an end.
+#[test]
+fn a_held_row_is_the_lead_s_and_an_edit_says_that_the_plan_names_nothing_more() {
+    let desk = Desk::waits(&[
+        "| Mark | dry-developer | | open |",
+        "| Held | dry-peer | Mark | parked (a yes) |",
+        "| Last | dry-peer | Mark | open |",
+    ]);
+    assert_eq!(desk.heard(), []);
+    desk.after(&[
+        "| Mark | dry-developer | | open |",
+        "| Held | dry-peer | Mark | parked (a yes) |",
+        "| Last | dry-peer | | open |",
+    ]);
+    let text =
+        "T-0001 row `Last` waits for nothing now: go on with it.\nThe plan names nothing more to wait for.\nLast";
+    assert_eq!(desk.heard(), [told(PEER, text)]);
+    desk.after(&[
+        "| Mark | dry-developer | | done |",
+        "| Held | dry-peer | Mark | parked (a yes) |",
+    ]);
+    let text = "What T-0001 row `Held` names has come, and its state still holds it: `parked (a yes)`. Open it, or leave \
+                it held.\n- `Mark` is done.\n";
+    assert_eq!(desk.heard(), [told(LEAD, text)]);
+}
+
+/// Break: tell of a row of a paused task, or forget it once the owner lets the task go on.
+#[test]
+fn a_row_of_a_paused_task_is_told_when_the_task_goes_on() {
+    let last = "| Last | dry-peer | Mark | waiting |";
+    let desk = Desk::waits(&["| Mark | dry-developer | | open |", last]);
+    assert_eq!(desk.heard(), []);
+    let word: co_core::WordId = "M-0001".parse().unwrap();
+    let manager = session("local_manager");
+    desk.tasks.append(TASK, &manager, Paused { word }.into(), None).unwrap();
+    desk.after(&["| Mark | dry-developer | | done |", last]);
+    assert_eq!(desk.heard(), []);
+    desk.tasks
+        .append(TASK, &manager, Resumed { word }.into(), None)
+        .unwrap();
+    let heard = desk.heard();
+    assert_eq!(heard.iter().map(|(to, ..)| to.as_str()).collect::<Vec<_>>(), [PEER]);
+}
+
+/// A row that ended, was opened again and ended again is a new end each time.
+/// Break: count an end by the row's name alone.
+#[test]
+fn a_row_that_ends_a_second_time_opens_its_followers_again() {
+    let last = "| Last | dry-peer | Mark | open |";
+    let desk = Desk::waits(&["| Mark | dry-developer | | open |", last]);
+    assert_eq!(desk.heard(), []);
+    for result in ["docs/one.md", "docs/two.md"] {
+        desk.finished("Mark", result);
+        desk.after(&["| Mark | dry-developer | | done |", last]);
+        let heard = desk.heard();
+        assert_eq!(heard.len(), 2, "{heard:?}");
+        assert!(heard[0].2.contains(&format!("`Mark` is done: {result}\n")), "{heard:?}");
+        desk.after(&["| Mark | dry-developer | | open |", last]);
+        assert_eq!(desk.heard(), []);
+    }
+}
+
+/// Break: move the record on before the messages are out, and a pass that failed loses the news it had.
+#[test]
+fn a_pass_that_fails_tells_its_news_at_the_next_with_what_came_in_between() {
+    let (one, two) = ("| One | dry-peer | Mark | open |", "| Two | dry-peer | Runs | open |");
+    let desk = Desk::waits(&[
+        "| Mark | dry-developer | | open |",
+        "| Runs | dry-developer | | open |",
+        one,
+        two,
+    ]);
+    assert_eq!(desk.heard(), []);
+    let plan = desk.store.root().join(TASK).join("plan.md");
+    fs::write(&plan, [0xff, 0xfe]).unwrap();
+    assert_eq!(desk.pass(&[]), Passed::Failed);
+    desk.after(&[
+        "| Mark | dry-developer | | done |",
+        "| Runs | dry-developer | | done |",
+        one,
+        two,
+    ]);
+    let rows: Vec<bool> = desk
+        .heard()
+        .iter()
+        .map(|(_, _, text)| text.contains("waits for nothing now"))
+        .collect();
+    assert_eq!(rows, [true, true]);
+}

@@ -25,7 +25,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::roster::Session;
+use crate::roster::{Roster, Session};
 
 pub use ahead::Ahead;
 pub use co_github::{Carries, CarryError, MergeState, NoCarry};
