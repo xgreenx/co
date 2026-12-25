@@ -34,6 +34,10 @@ impl Company {
         let build = company.0.path().join("build");
         fs::create_dir(&build)?;
         symlink(Build::compiled().path().join("templates"), build.join("templates"))?;
+        fs::write(
+            build.join("limits.toml"),
+            "[[limit]]\nmember = \"dev-2\"\nnever = \"reviews\"\nreason = \"a word\"\n",
+        )?;
         fs::write(build.join("reviews.toml"), "task = \"\"\nroles = [\"developer\"]\n")?;
         let briefed = "[role.process-contractor]\nbrief = \"build/briefs/process-contractor.md\"\n";
         fs::write(
@@ -74,6 +78,17 @@ fn a_developer_reviews_through_its_seat_and_reads_its_persona() -> Outcome {
         Company::open()?.card(&dev, false)?,
         expected(include_str!("../card/developer.txt"))
     );
+    Ok(())
+}
+
+/// Break: leave the limit out, and the member learns of it from no card.
+#[test]
+fn a_member_that_takes_no_reviews_reads_that_it_fills_no_seat() -> Outcome {
+    let company = Company::open()?;
+    let says = "dev-2 takes no reviews (a word), so you fill no review seat";
+    let card = |name| company.card(&member(name, "developer", "", "claude")?, false);
+    assert!(card("dev-2")?.contains(says));
+    assert!(!card("dev-1")?.contains("you fill no review seat"));
     Ok(())
 }
 

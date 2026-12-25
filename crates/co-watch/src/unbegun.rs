@@ -190,7 +190,7 @@ impl Turn {
         if last(&Cast(reviews.into_values().collect())) {
             return Some(Turn::Ahead);
         }
-        let given = thread.iter().filter(|entry| entry.verdict().is_some());
+        let given = thread.iter().filter(|entry| entry.counted().is_some());
         given.map(|entry| entry.event.at.into()).max().map(Turn::Came)
     }
 }

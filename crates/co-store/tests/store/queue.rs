@@ -186,6 +186,7 @@ impl Case {
             since: None,
             since_bytes: 0,
             unled: false,
+            beside: None,
         };
         self.by(who, verdict)
     }

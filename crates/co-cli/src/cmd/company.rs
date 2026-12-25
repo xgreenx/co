@@ -1748,6 +1748,12 @@ impl fmt::Display for Recorded<'_> {
         if !verdict.checks.is_empty() {
             write!(f, ", checks {}", verdict.checks.join(", "))?;
         }
+        if let Some(limit) = &verdict.beside {
+            write!(
+                f,
+                "\nbeside the seats, so it fills no place and holds no merge: its writer {limit}"
+            )?;
+        }
         writeln!(f)
     }
 }
@@ -1769,8 +1775,12 @@ impl Written<'_> {
     }
 
     /// Tells whose move the PR is after the write: its developer once every seat answered, else its team lead once the
-    /// approvals are in; then prints whom the writer wakes.
+    /// approvals are in; then prints whom the writer wakes. A verdict beside the seats moves nobody.
     fn round(&self, carry: &mut dyn Carries<Error = CarryError>, post: &mut Post<'_, '_>) -> Result<(), Refusal> {
+        let last = self.task.verdicts().next_back();
+        if last.is_some_and(|given| given.body.beside.is_some()) {
+            return self.untold(post.out);
+        }
         let sent_back = self.send_back(carry).or_else(|e| {
             self.untold(post.out)?;
             Err(e)
@@ -1883,7 +1893,7 @@ impl Written<'_> {
         let mut by = Vec::new();
         for entry in entries.iter().skip(last) {
             let approved = entry
-                .verdict()
+                .counted()
                 .is_some_and(|verdict| verdict.decision == Decision::Approve);
             let name = self.reviewer(task.member_id(&entry.event.session), entry.role(), entry.name());
             if approved && !own(entry) && !by.contains(&name) {
