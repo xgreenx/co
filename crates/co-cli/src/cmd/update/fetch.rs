@@ -44,8 +44,8 @@ pub(crate) struct Release {
     sha256: BTreeMap<String, Sum>,
 }
 
-/// The name of a version, the tag of its release: a number, `0.2.0`, or a state of `main` by the first eight characters of
-/// its commit, `main-1a2b3c4d`.
+/// The name of a version, the tag at its commit: a number, `0.2.0`, which has a release of its own, or a state of `main`
+/// by the first eight characters of its commit, `main-1a2b3c4d`, whose files stand in the release [`Version::STATES`].
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Version(String);
@@ -57,6 +57,8 @@ checked_text!(Version, Version::holds, String, |text| format!(
 impl Version {
     /// What stands before the commit in the name of a state of `main`.
     const STATE: &str = "main-";
+    /// The release that holds the files of the states of `main`, each with the state's name in front.
+    const STATES: &str = "states";
 
     fn holds(text: &str) -> bool {
         if let Some(commit) = text.strip_prefix(Version::STATE) {
@@ -84,7 +86,11 @@ impl Version {
     /// The address of its program for this platform among the releases of `repo`.
     fn program(&self, repo: &Repo) -> String {
         let platform = Release::platform();
-        format!("https://github.com/{repo}/releases/download/{self}/co-{platform}")
+        let file = match self.0.starts_with(Version::STATE) {
+            true => format!("{}/{self}-co-{platform}", Version::STATES),
+            false => format!("{self}/co-{platform}"),
+        };
+        format!("https://github.com/{repo}/releases/download/{file}")
     }
 }
 
