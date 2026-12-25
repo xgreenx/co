@@ -523,7 +523,13 @@ impl Waits {
 
     /// How `row` of the open task `task` stands now.
     pub fn state<'a>(&'a self, task: &str, row: &'a Row) -> RowState<'a> {
-        let linked = self.linked.get(task).and_then(|rows| rows.get(row.id()));
+        // A row let go and taken by nobody since is ready: whoever takes it goes on in its open requests.
+        let let_go = row.taker().is_none() && self.left.get(task).is_some_and(|rows| rows.contains_key(row.id()));
+        let linked = self
+            .linked
+            .get(task)
+            .and_then(|rows| rows.get(row.id()))
+            .filter(|_| !let_go);
         RowState::of(row, self.wait(task, row), linked.into_iter().flatten().collect())
     }
 

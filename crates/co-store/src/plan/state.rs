@@ -22,7 +22,7 @@ pub enum RowState<'r> {
         /// The member who took it, who lets it go.
         by: Option<&'r str>,
     },
-    /// Requests linked to it are open.
+    /// Requests linked to it are open, and it was taken since it was last let go, if ever.
     InReview {
         /// The member who took it, who answers their reviewers.
         by: Option<&'r str>,
