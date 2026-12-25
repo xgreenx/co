@@ -180,6 +180,7 @@ impl Company<'_> {
                     let taking = Taking {
                         member,
                         limits: &limits,
+                        staff: self.sharing(&roster, write.now()),
                         named: &row,
                         waits: &waits,
                         begun: true,

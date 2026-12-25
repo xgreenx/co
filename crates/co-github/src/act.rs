@@ -479,6 +479,15 @@ pub enum ActError {
     GitHub(#[from] GitHubError),
 }
 
+/// The taking back of a merged pull request by the owner's recorded word.
+#[derive(Clone, Copy, Debug)]
+pub struct TakenBack<'a> {
+    /// The pull request.
+    pub undone: &'a PullRequestRef,
+    /// When the word was recorded, where it links `undone` alone: before that merged, it was the yes to the merge.
+    pub said: Option<At>,
+}
+
 /// Starts acts and tells what became of them. The caller stores what [`Acting::before`] gives, and only then calls
 /// [`Acting::start`]; after a stop in between it calls [`Acting::seen`], never `start` again.
 pub trait Acting {
@@ -486,9 +495,9 @@ pub trait Acting {
     /// a revert counts as a press. It changes nothing.
     fn before(&self, act: &Act, doer: &Doer, pressed: bool) -> Result<Before, ActError>;
 
-    /// Refuses `act` where it merges anything but the taking back of `undone`, as far as git tells here.
-    fn takes_back(&self, _: &Act, undone: &PullRequestRef) -> Result<(), ActError> {
-        let why = format!("whether it only takes back {undone} is not known here");
+    /// Refuses `act` where it merges anything but `back`, as far as git tells here.
+    fn takes_back(&self, _: &Act, back: &TakenBack<'_>) -> Result<(), ActError> {
+        let why = format!("whether it only takes back {} is not known here", back.undone);
         Err(ActError::Stands(why))
     }
 

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use co_core::company::OWNER;
-use co_core::{DecisionId, PullRequestRef, Refusal};
+use co_core::{At, DecisionId, PullRequestRef, Refusal};
 use co_ledger::Projects;
 use co_ledger::decisions::{Hold, Holding, Ledger, Level, Line, Moment, Over, PAGE, Reach};
 use co_store::log::LogRow as _;
@@ -26,6 +26,8 @@ fn day(now: Timestamp) -> Date {
 pub struct Yes {
     /// The decision that records it.
     pub decision: DecisionId,
+    /// When it was recorded.
+    pub(crate) at: At,
     /// What it settles.
     pub settles: String,
     /// The request whose merge it says yes to.
@@ -126,7 +128,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The owner's yes to the merge of `pr` that `id` records. Refused unless it is recorded and holds for `pr`: for a
     /// task that links it, its repository, a project that has it, or the company. One for a single act counts where it
     /// links `pr`: the act is that merge, and no other request merges by it. For a revert it has to link `pr` or the
-    /// request `undone`, and its merger reads the latter first, since it may be the yes to that merge.
+    /// request `undone`, and its merger reads the latter first.
     pub(crate) fn yes_to(
         &self,
         id: DecisionId,
@@ -173,6 +175,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         match reached {
             true => Ok(Yes {
                 decision: id,
+                at: decision.at,
                 settles: decision.settles.clone(),
                 pr: pr.clone(),
                 links,

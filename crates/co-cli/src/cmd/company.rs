@@ -1653,12 +1653,19 @@ impl Post<'_, '_> {
     }
 
     /// Tells the task's team leads but `taker`, else its managers, as `co`'s directory names them, that `taker` took
-    /// `row`.
+    /// `row`, and the member it named, where that is another.
     fn taken(&mut self, co: &Company<'_>, task: &Task, row: &Row, taker: &str) -> Result<(), Refusal> {
         let directory = Directory::load(co.store)?;
         let text = format!("{}: {} took row {}.", task.id, directory.label(taker), row.id());
-        for member in Post::above(task, &directory, taker) {
+        let above = Post::above(task, &directory, taker);
+        for member in &above {
             self.tell(member, text.clone(), Kind::Notice)?;
+        }
+        let staff = Roster::of(co.store)?;
+        let was = row.taken_from().and_then(|name| staff.member(name));
+        let named = was.map(|member| member.session.as_str());
+        if let Some(member) = named.filter(|member| *member != taker && !above.contains(member)) {
+            self.tell(member, format!("{text} It named you."), Kind::Notice)?;
         }
         Ok(())
     }
