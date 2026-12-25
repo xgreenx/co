@@ -15,6 +15,8 @@ mod exits;
 #[cfg(feature = "test-helpers")]
 pub mod github;
 #[cfg(feature = "test-helpers")]
+mod helper;
+#[cfg(feature = "test-helpers")]
 pub mod knowledge;
 #[cfg(feature = "test-helpers")]
 pub mod logs;
@@ -41,6 +43,8 @@ pub mod transcript;
 
 #[cfg(feature = "test-helpers")]
 pub use exits::ExitsWithin;
+#[cfg(feature = "test-helpers")]
+pub use helper::Helper;
 #[cfg(feature = "test-helpers")]
 pub use names::{company_session, member_name};
 #[cfg(feature = "test-helpers")]

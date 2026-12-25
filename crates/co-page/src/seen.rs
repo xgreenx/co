@@ -30,16 +30,6 @@ pub enum SeenError {
         /// Why.
         source: io::Error,
     },
-    /// A line is no mark.
-    #[error("{path} line {line}: {source}")]
-    Line {
-        /// The file.
-        path: PathBuf,
-        /// Its number, from 1.
-        line: usize,
-        /// Why.
-        source: serde_json::Error,
-    },
 }
 
 /// A line of the file.
@@ -78,7 +68,7 @@ struct Log {
 
 impl Log {
     /// The log in `folder`; a new one begins at `now`. A last line without its end, cut short as the daemon stopped, is
-    /// cut off: the page sends its mark again.
+    /// cut off: the page sends its mark again. A line of a kind that a later `co` wrote is passed over.
     fn open(folder: &Path, now: At) -> Result<Log, SeenError> {
         let path = folder.join(FILE);
         let io = |source| SeenError::Io {
@@ -107,12 +97,10 @@ impl Log {
             },
         };
         for (number, line) in (1..).zip(text[..whole].lines()) {
-            let line = serde_json::from_str(line).map_err(|source| SeenError::Line {
-                path: path.clone(),
-                line: number,
-                source,
-            })?;
-            log.fold(line);
+            match serde_json::from_str(line) {
+                Ok(line) => log.fold(line),
+                Err(error) => tracing::warn!(path = %path.display(), number, %error, "a mark does not read"),
+            }
         }
         if whole == 0 {
             log.add(Line::Began(now))?;

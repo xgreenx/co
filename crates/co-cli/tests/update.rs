@@ -27,12 +27,13 @@ use co_cli::cmd::update::live::{Live, Requests};
 use co_cli::cmd::update::{
     CommandPath, CommandsArgs, Failed, FailedRoute, Job, Page, Step, Tell, Told, Tree, Update, UpdateArgs,
 };
+use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{
     Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, Repo as RepoName, Sha, ShortSha as _,
-    SystemClock, Unwound, WATCHER, Whole as _,
+    SystemClock, WATCHER, Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, Repo, opened};
 use co_fixtures::staff::hired;

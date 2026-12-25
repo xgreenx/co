@@ -6,8 +6,8 @@ use std::fs;
 
 use co_core::company::{APP_LOGIN, OWNER, OWNER_LOGIN};
 use co_core::{
-    Assigned, Build, Config, Decision, GateName, PrLinked, PrSettled, PrState, PullRequestRef, ReposAdded, Scope,
-    TaskId, Verdict,
+    Assigned, Build, Config, Decision, GateName, Paused, PrLinked, PrSettled, PrState, PullRequestRef, ReposAdded,
+    Scope, TaskId, Verdict,
 };
 use co_fixtures::github::opened;
 use co_fixtures::pr;
@@ -601,8 +601,9 @@ impl Desk {
     }
 }
 
-/// Breaks: take the first of several rows, write a row twice, take a row the plan has not, or keep the row of a link that
-/// moved to another member.
+/// Breaks: leave the row untaken or give one another member took, let a refused take end the link, take the first of
+/// several rows, write a row twice, take a row the plan has not, take it before the link stands, or keep the row of a
+/// link that moved to another member.
 #[test]
 fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome {
     let desk = Desk::open()?;
@@ -641,6 +642,77 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
     plan(&[("A", "open"), ("B", "open")])?;
     assert_eq!(row(Some("B"))?, RowOfPr::Named("B".into()));
     assert_eq!(desk.store().load(&desk.task)?.pr_rows[&pull(OTHER)], "B");
+    desk.hire("developer", "developer", "claude")?;
+    plan(&[("A", "open"), ("B", "open")])?;
+    let before = desk.file("plan.md");
+    desk.co("developer").open_row(&task, "A")?;
+    assert_eq!(
+        desk.co("stranger").open_row(&task, "A").refused(),
+        format!("you are not in {task}; take the row first: `co take {task} A`.")
+    );
+    assert_eq!(
+        desk.file("plan.md"),
+        before,
+        "a link that is refused after this leaves the row"
+    );
+    let begun = row(Some("A"))?;
+    let RowOfPr::Taken(taken) = &begun else {
+        panic!("{begun:?}");
+    };
+    assert_eq!(taken.1.id(), "A");
+    let took = |id: &str| format!("| {id}. work | {name} (took; was {name}) | a.rs | open |");
+    assert!(desk.file("plan.md").contains(&took("A")), "{}", desk.file("plan.md"));
+    assert_eq!(row(Some("A"))?, RowOfPr::Named("A".into()), "taken once");
+    let later = PrLinked {
+        url: pull(URL),
+        author: String::new(),
+    };
+    desk.write_as("developer", later)?;
+    plan(&[("A", "done"), ("B", "open")])?;
+    let only = desk.co("developer").row_of(&task, &pull(URL), None)?;
+    assert!(
+        matches!(&only, RowOfPr::Taken(taken) if taken.1.id() == "B"),
+        "{only:?}"
+    );
+    assert!(desk.file("plan.md").contains(&took("B")), "{}", desk.file("plan.md"));
+    let others = desk.file("plan.md").replace(
+        &format!("{name} (took; was {name})"),
+        "dev-7 (took; was free (developer))",
+    );
+    fs::write(desk.path("plan.md"), others)?;
+    assert_eq!(
+        row(Some("B")).refused(),
+        format!("row B of {task} is dev-7's, who took it.")
+    );
+    plan(&[("A", "parked (the owner's word)"), ("B", "done")])?;
+    let held = row(Some("A"))?;
+    assert!(
+        matches!(&held, RowOfPr::Untaken(row, why) if row == "A" && why.reason().contains("parked")),
+        "{held:?}"
+    );
+    let auditors =
+        "| row | owner | files | state |\n|---|---|---|---|\n| A. work | free (security-auditor) | a.rs | open |\n";
+    fs::write(desk.path("plan.md"), auditors)?;
+    let another = row(Some("A"))?;
+    assert!(
+        matches!(&another, RowOfPr::Untaken(row, why) if row == "A" && why.reason().contains("not free")),
+        "{another:?}"
+    );
+    desk.write_as(
+        "manager",
+        Paused {
+            word: "W-0001".parse()?,
+        },
+    )?;
+    plan(&[("A", "done"), ("B", "open")])?;
+    let paused = row(Some("B"))?;
+    assert!(
+        matches!(&paused, RowOfPr::Untaken(row, why) if row == "B" && why.reason().contains("paused")),
+        "{paused:?}"
+    );
+    assert_eq!(desk.store().load(&desk.task)?.pr_rows[&pull(OTHER)], "B");
+    let plan_now = desk.file("plan.md");
+    assert!(!plan_now.contains("(took"), "{plan_now}");
     let other = desk.co("security-auditor").row_of(&task, &pull(OTHER), None);
     assert_eq!(other.refused(), format!("{task} links no {} of yours.", pull(OTHER)));
     let moved = PrLinked {
