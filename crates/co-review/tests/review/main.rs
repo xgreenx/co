@@ -23,6 +23,7 @@ mod link;
 mod merge;
 mod merges;
 mod new;
+mod note;
 mod offer;
 mod orbit;
 mod outside;
