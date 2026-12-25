@@ -31,8 +31,12 @@ Connection: close\r\n";
 pub(crate) enum Answer {
     /// 200: a file of the page.
     File(Arc<File>),
-    /// 200: the daemon's answer, as JSON, in gzip where the browser takes it so.
-    Json { text: Arc<Text>, gzip: bool },
+    /// 200: the daemon's answer, as JSON, in gzip where the browser takes it so, with the sum of the page's files.
+    Json {
+        text: Arc<Text>,
+        gzip: bool,
+        page_sum: Option<String>,
+    },
     /// 200: a step at the door, as JSON, and the cookies it sets.
     AtDoor { json: String, cookies: Vec<String> },
     /// 200: the commit whose page the server serves.
@@ -59,6 +63,7 @@ impl Answer {
         json(answer).map_or_else(Answer::Without, |json| Answer::Json {
             text: Arc::new(Text::from(json)),
             gzip: false,
+            page_sum: None,
         })
     }
 
@@ -67,7 +72,8 @@ impl Answer {
         let mut more = String::new();
         let (status, kind, body) = match self {
             Answer::File(file) => ("200 OK", file.kind.content_type(), file.body.clone()),
-            Answer::Json { text, gzip } => {
+            Answer::Json { text, gzip, page_sum } => {
+                more.extend(page_sum.map(|sum| format!("Page-Sum: {sum}\r\n")));
                 let packed = if gzip { text.gzip() } else { None };
                 more.extend(packed.map(|_| "Content-Encoding: gzip\r\n"));
                 (
