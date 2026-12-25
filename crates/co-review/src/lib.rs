@@ -10,6 +10,7 @@
     clippy::unwrap_used
 )]
 
+pub mod allowance;
 pub mod answers;
 pub mod at_rest;
 pub mod beside;

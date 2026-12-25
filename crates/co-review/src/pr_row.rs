@@ -7,7 +7,7 @@ use co_store::roster::Roster;
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{OwnerCell, Plan, Row, Waits};
 
-use crate::company::{Company, CompanyError};
+use crate::company::{Company, CompanyError, Took};
 use crate::take::Taking;
 
 /// The rows a pull request is for, as far as the plan tells it.
@@ -16,7 +16,7 @@ pub enum RowOfPr {
     /// These rows, which the task's log holds.
     Named(Vec<String>),
     /// This row, which the link took for the member who linked it, and the task after it.
-    Taken(Box<(Task, Row)>),
+    Taken(Box<Took>),
     /// This row, which the log holds and the link could not take for the member, and why.
     Untaken(String, Refusal),
     /// One of these, the open rows of the member who linked it.
@@ -49,13 +49,13 @@ enum Begun {
     /// Its owners, before the link.
     Before,
     /// The link, for its member, and the task after it.
-    Now(Box<(Task, Row)>),
+    Now(Box<Took>),
     /// Nobody: the take was refused, which stops no link.
     Refused(Refusal),
 }
 
 impl Begun {
-    fn of(take: Result<(Task, Row), CompanyError>) -> Result<Begun, CompanyError> {
+    fn of(take: Result<Took, CompanyError>) -> Result<Begun, CompanyError> {
         match take {
             Ok(taken) => Ok(Begun::Now(Box::new(taken))),
             // Its first line says why; the others list the rows to take in its place.
@@ -97,7 +97,7 @@ impl fmt::Display for RowLine<'_> {
                 rows => writeln!(f, "{pr} is for rows {}.", rows.join(", ")),
             },
             RowOfPr::Taken(taken) => {
-                let (after, row) = (&taken.0, taken.1.id());
+                let (after, row) = (&taken.task, taken.row.id());
                 writeln!(f, "{pr} is for row {row}, which is yours now.")?;
                 let mut before = after
                     .rows_of(pr)
@@ -217,7 +217,7 @@ impl Company<'_> {
                         staff: self.sharing(&roster, write.now()),
                         named: &row,
                         waits: &waits,
-                        begun: true,
+                        in_work: None,
                     };
                     Begun::of(self.take_in(write, task_id, &taking))?
                 }

@@ -34,7 +34,7 @@ use co_messages::queue::{
 };
 use co_review::answers::{AskedAt, GivenAnswers, Ring};
 use co_review::change::Checkout;
-use co_review::company::{Assignment, Company};
+use co_review::company::{Assignment, Company, Took};
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::finish::{Finish, How, Proof};
@@ -355,19 +355,28 @@ impl Command for ForwardArgs {
                     return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
                 }
                 let roster = Roster::of(&**store)?;
-                let (task, row) = co.take(&id, &row.join(" "))?;
-                let questions = Question::open(store, &[&task])?;
+                let took = co.take(&id, &row.join(" "))?;
+                let Took { task, row, .. } = &took;
+                let questions = Question::open(store, &[task])?;
                 let asked = TellsQuestions::of(place, std::slice::from_ref(&id)).ok();
                 let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
                 out.print(BeforeCode {
                     taker,
-                    task: &task,
-                    row: &row,
+                    task,
+                    row,
                     roster: &roster,
                     routing: &co.config.routing,
                     questions: &questions,
                     asked: asked.as_ref(),
                 })?;
+                if let Some(with) = took.with() {
+                    out.print(format_args!(
+                        "With it you took {with}: one branch, one pull request, one commit for each row.\n"
+                    ))?;
+                    for row in &took.joined {
+                        out.print(format_args!("{}\n", called::row(&row.line)))?;
+                    }
+                }
                 // They come as a message.
                 if let Err(why) = ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER) {
                     out.print(format_args!(
@@ -377,7 +386,7 @@ impl Command for ForwardArgs {
                     ))?;
                 }
                 let what = format!("the message that {} row {} is taken", task.id, row.id());
-                Post::landed(Post { place, out }.taken(&co, &task, &row, taker), what);
+                Post::landed(Post { place, out }.taken(&co, &took, taker), what);
             }
             ForwardArgs::Finish {
                 id,
@@ -1808,9 +1817,14 @@ impl Post<'_, '_> {
 
     /// Tells the task's team leads but `taker`, else its managers, as `co`'s directory names them, that `taker` took
     /// `row`, and the member it named, where that is another.
-    fn taken(&mut self, co: &Company<'_>, task: &Task, row: &Row, taker: &str) -> Result<(), Refusal> {
+    fn taken(&mut self, co: &Company<'_>, took: &Took, taker: &str) -> Result<(), Refusal> {
+        let Took { task, row, .. } = took;
         let directory = Directory::load(co.store)?;
-        let text = format!("{}: {} took row {}.", task.id, directory.label(taker), row.id());
+        let with = took
+            .with()
+            .map(|with| format!(", and with it {with}"))
+            .unwrap_or_default();
+        let text = format!("{}: {} took row {}{with}.", task.id, directory.label(taker), row.id());
         let above = Post::above(task, &directory, taker);
         for member in &above {
             self.tell(member, text.clone(), Kind::Notice)?;
@@ -1931,8 +1945,7 @@ impl Post<'_, '_> {
         let row = &co.row_of(task, pr, named)?;
         self.out.print(format_args!("{}", RowLine { task, pr, row }))?;
         if let RowOfPr::Taken(taken) = row {
-            let (task, row) = &**taken;
-            self.taken(co, task, row, task.member_id(&co.session.id))?;
+            self.taken(co, taken, taken.task.member_id(&co.session.id))?;
         }
         Ok(())
     }

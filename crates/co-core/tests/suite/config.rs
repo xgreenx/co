@@ -111,6 +111,21 @@ fn a_named_row_is_open_to_its_role_from_the_moment_the_routing_table_says() {
     assert!(!frees("2026-12-26T05:59:59+00:00") && frees("2026-12-26T06:00:00+00:00"));
 }
 
+/// Break: leave the key out of the file's fields, and a table with it is refused.
+#[test]
+fn a_member_may_hold_five_points_until_the_routing_table_says_otherwise() {
+    let company = Rewritten::new();
+    let allowance = || {
+        Config::load(&company.build())
+            .expect("the tables load")
+            .routing
+            .allowance
+    };
+    assert_eq!(allowance(), 5);
+    company.rewrite("routing.toml", "", "allowance = 8\n");
+    assert_eq!(allowance(), 8);
+}
+
 /// Break: read past a key nobody knows, and `reviews.toml` lists no role without a word.
 #[test]
 fn a_list_of_roles_under_another_key_is_refused() {

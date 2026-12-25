@@ -9,9 +9,9 @@ use co_core::{Build, CompanySession, DecisionId, Orbit, Presence, Refusal};
 use co_ledger::LogError;
 use co_ledger::decisions::Ledger;
 use co_messages::messages::record::Wake;
+use co_review::allowance::InWork;
 use co_review::company::Company;
 use co_review::free::FreeRow;
-use co_review::last_row::ENOUGH;
 use co_review::plan::Freed;
 use co_staff::card::RECENT_ASK;
 use co_store::Row;
@@ -91,10 +91,13 @@ impl fmt::Display for Offered<'_> {
 }
 
 /// The members that no person stopped and that have no row to work on now, or rest between two turns: what such a member
-/// has open waits for somebody else. One with [`ENOUGH`] rows to work on hears
-/// nothing, nor does one whose session is down with a row to work on.
+/// has open waits for somebody else. One hears a row that fits what it has in work, and one whose session is down with a row
+/// to work on hears nothing.
 pub struct Idle<'m> {
-    busy: BTreeMap<String, usize>,
+    /// What those have in work who have some.
+    in_work: BTreeMap<String, InWork>,
+    /// The sessions of those at work.
+    busy: BTreeSet<String>,
     cuts: Box<dyn Cuts + 'm>,
 }
 
@@ -106,26 +109,32 @@ impl<'m> Idle<'m> {
         roster: &Roster,
         machine: &'m Machine,
     ) -> Result<Idle<'m>, Refusal> {
-        let mut busy = co.busy(roster)?;
+        let in_work = co.busy(roster)?;
+        let mut busy: BTreeSet<String> = in_work.keys().cloned().collect();
         if !busy.is_empty() {
             match machine.records() {
-                Ok(sessions) => busy.retain(|member, rows| {
+                Ok(sessions) => busy.retain(|member| {
                     let state = machine.presence(member, &sessions);
-                    *rows >= ENOUGH || !matches!(state, Presence::Idle | Presence::Headless)
+                    !matches!(state, Presence::Idle | Presence::Headless)
                 }),
                 Err(error) => tracing::warn!(%error, "the offers count each member with an open row as at work"),
             }
         }
         Ok(Idle {
+            in_work,
             busy,
             cuts: machine.cuts(),
         })
     }
 
-    /// Whether an offer reaches `member`.
-    pub fn hears(&self, member: &Member) -> bool {
+    /// Whether an offer of `row` reaches `member`.
+    pub fn hears(&self, member: &Member, row: &Row) -> bool {
         let running = |session: CompanySession| !self.cuts.cut(&session);
-        !self.busy.contains_key(&member.session) && member.session.parse().is_ok_and(running)
+        let fits = self
+            .in_work
+            .get(&member.session)
+            .is_none_or(|in_work| in_work.fits(row));
+        fits && !self.busy.contains(&member.session) && member.session.parse().is_ok_and(running)
     }
 }
 
@@ -182,7 +191,10 @@ impl LiveOffers {
         if let ([], Some(lost)) = (&others[..], lost) {
             return Offer::Nobody(Some(format!("Only {lost} could, from whom it was taken.")));
         }
-        let resting: Vec<&Member> = others.into_iter().filter(|member| idle.hears(member)).collect();
+        let resting: Vec<&Member> = others
+            .into_iter()
+            .filter(|member| idle.hears(member, one.row))
+            .collect();
         let first: Vec<&Member> = resting
             .iter()
             .copied()

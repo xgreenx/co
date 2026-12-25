@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
-use crate::last_row::{Board, ENOUGH};
+use crate::last_row::Board;
 
 /// So long a piece is not named to a member again.
 const NAMED: SignedDuration = SignedDuration::from_hours(24);
@@ -150,8 +150,7 @@ impl Company<'_> {
     /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
     /// it. Only for a member the company names next pieces to, and none while the owner stops all work: its own rows
     /// that it can start, else those that `co take` gives it, the free ones before those that name another member; of
-    /// each, those citing a recent ask first and then in the order of the company's list of tasks. One with [`ENOUGH`]
-    /// rows to work on hears of its own alone.
+    /// each, those citing a recent ask first and then in the order of the company's list of tasks.
     pub fn next_piece(&self, looking: &Looking<'_>) -> Result<Option<NextPiece>, CompanyError> {
         let Looking {
             member,
@@ -172,10 +171,7 @@ impl Company<'_> {
         let mine: Vec<&Named<'_>> = named.iter().filter(|one| one.member == member.session).collect();
         let mut own = board.to_start(member);
         own.retain(|piece| !queued.iter().any(|task| task.as_str() == piece.task));
-        let mut free = match board.to_work(member) {
-            ENOUGH.. => Vec::new(),
-            _ => board.free(member, &limits, self.sharing(&roster, now)),
-        };
+        let mut free = board.free(member, &limits, self.sharing(&roster, now));
         let recent = |piece: &FreeRow| !asked.iter().any(|id| piece.row.cites(*id));
         own.sort_by_key(recent);
         free.sort_by_key(recent);

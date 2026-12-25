@@ -6,6 +6,7 @@ use std::fs;
 use co_core::{DecisionId, Moved, Orbit, PrLinked, PrRow};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
+use co_review::company::Took;
 use co_store::roster::Roster;
 
 use crate::fixture::{Desk, Outcome, Refused as _};
@@ -201,7 +202,7 @@ fn a_free_row_with_an_open_request_is_offered_and_taken() -> Outcome {
     )?;
     let free = format!("Free for you, the one to take first at the top:\n- `co take {task} Oven`: Bake it");
     assert_eq!(desk.free_to("dev-a", &[])?, free);
-    let (_, row) = desk.co("dev-a").take(desk.id(), "Oven")?;
+    let Took { row, .. } = desk.co("dev-a").take(desk.id(), "Oven")?;
     assert_eq!(row.owner, "dev-a (took; was free (developer))");
     Ok(())
 }

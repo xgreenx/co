@@ -1,0 +1,2 @@
+- **Points in work:** a member may hold rows of 5 points together, or as many as `allowance` in `routing.toml` says. `co take` gives the row you name and the small free ones of the same task and repository that fit with it, for one pull request, and refuses a free row that doesn't fit. A row of more points goes to a member with nothing in work. A held row, one that waits and one with an open pull request don't count.
+- **A free row without points:** it is offered to nobody, and the lead of its task is asked for them.
