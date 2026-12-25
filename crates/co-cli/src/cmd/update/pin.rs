@@ -6,7 +6,7 @@ use std::fmt;
 use std::iter;
 
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{Env, Repo, Sha};
+use co_core::{Env, Repo};
 use co_github::{Commit, CommitError, GitHub};
 use serde::Deserialize;
 use toml::de::Error as TomlError;

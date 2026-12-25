@@ -14,7 +14,7 @@ use co_web::WebPage;
 use serde::Deserialize;
 
 use super::beside::{Folder, Listed};
-use super::{CURRENT, Commits, Job, Step, Stop, Tree, Update};
+use super::{CURRENT, Job, Sources, Step, Stop, Tree, Update};
 
 /// The settings that name the page.
 pub(crate) const WEB: &str = "build/web.toml";
@@ -59,7 +59,7 @@ impl Update<'_> {
 
     /// Lays the page of `sources` beside its `binary` once `binary` read it, or takes away the one that no settings
     /// name any more; the page's server restarts for either. A program that has no command for a page gets none.
-    pub(crate) fn lay(&self, sources: &Commits, binary: &Path) -> Result<(), Stop> {
+    pub(crate) fn lay(&self, sources: &Sources, binary: &Path) -> Result<(), Stop> {
         let tree = &sources.tree;
         let link = WebPage::beside(binary);
         let unwritten = |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{}: {e}", link.display()));

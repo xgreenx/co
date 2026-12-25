@@ -26,7 +26,7 @@ use co_core::{
     Acts, ActsError, Build, Command, CommandRunner, Done, Env, Hex as _, IfThere as _, ORIGIN_MAIN, Refusal, Replace,
     RunError, Sha, System,
 };
-use co_github::{Ancestry, GitHub, Holds};
+use co_github::{Ancestry, Commit, GitHub, Holds};
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
 use co_sys::{Bytes, FileLock, FreeSpace as _};
