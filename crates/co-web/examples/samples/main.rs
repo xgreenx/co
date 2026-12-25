@@ -710,6 +710,7 @@ impl Company {
     /// What `page.rows` answers of its first task.
     fn plan(&self) -> Outcome<Rows> {
         let route = TaskPlan {
+            questions: self.room(Vec::new())?,
             staff: self.staff(),
             screens: self.screens(),
             store: Arc::clone(self.store().reading()),
