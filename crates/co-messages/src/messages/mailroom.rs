@@ -15,9 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::messages::{Came, TakenOff, WatcherNotice};
 use co_core::details::Details;
-use co_core::{
-    At, ChatTaskId, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, Whole as _, WordId,
-};
+use co_core::{At, ChatTaskId, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::Need;
 use co_store::by_id::ById;
@@ -318,6 +316,8 @@ impl Mailroom {
     /// The mailroom with `sync` in place of the file's, for a test that holds an append there.
     #[cfg(feature = "test-helpers")]
     pub fn syncing(self, sync: impl Fn(&File) -> io::Result<()> + Send + Sync + 'static) -> Mailroom {
+        use co_core::Whole as _;
+
         let mut tail = self.tail.lock().whole();
         tail.held = Some(HeldSync(Box::new(sync)));
         drop(tail);
