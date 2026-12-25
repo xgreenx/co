@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use co_core::{PullRequestRef, Repo};
 
+use super::FRESH;
 use crate::github::pull_request::Base;
 
 /// How long an answer stands that no event moved, where events come: one may be lost.
@@ -68,9 +69,10 @@ impl Announced {
         named.is_some_and(|base| base != read)
     }
 
-    /// Whether `branch` of `repo` moved at `asked` or later.
+    /// Whether `branch` of `repo` moved at `asked` or later, or so shortly before that GitHub's answer may be older than
+    /// the push.
     pub(crate) fn pushed(&self, repo: &Repo, branch: &str, asked: Duration) -> bool {
         let last = self.pushes.get(&(repo.clone(), branch.to_owned()));
-        last.is_some_and(|at| *at >= asked)
+        last.is_some_and(|at| asked.saturating_sub(*at) < FRESH)
     }
 }
