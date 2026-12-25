@@ -816,6 +816,16 @@ fn a_press_that_waits_is_taken_back_and_one_whose_act_began_is_not() {
     assert_eq!(page.started().len(), 2, "the button is there again");
 }
 
+/// Break: say the same as of a press that approved nothing, and the card reads as if the approval were gone.
+#[test]
+fn a_merge_taken_back_after_its_approval_leaves_the_approval() {
+    let page = Page::with(merge(true), vec![done(), waits(WaitsOn::Conflict)]);
+    page.press();
+    let stand = page.pressing.take_back(1).expect("it waits");
+    let card = "The approval is given. It stays on GitHub. The merge was taken back.";
+    assert!(matches!(&stand, Stand::Failed { why, .. } if why == card), "{stand:?}");
+}
+
 /// Breaks, each in turn: look at the item only before the start, or only while the way is closed, and one of the two
 /// merges with no card that says so.
 #[test]

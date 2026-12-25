@@ -146,20 +146,15 @@ impl Pressing {
     /// Ends the press on item `n` that waits, as the owner took it back, and gives where its button stands then. A look that
     /// goes on is waited for, and so is the start that comes of it: nothing stops that any more.
     pub fn take_back(&self, n: u32) -> Result<Stand, NotPressed> {
-        let waiting = |mailroom: &Mailroom| match mailroom.press(n).is_some_and(PressedAct::waits) {
-            true => Ok(()),
-            false => Err(NotPressed::WaitsNot(n)),
+        let waiting = |mailroom: &Mailroom| {
+            let press = mailroom.press(n).filter(|press| press.waits());
+            press.map(PressedAct::taken_back).ok_or(NotPressed::WaitsNot(n))
         };
         self.room.read(waiting)?;
         let held = self.busy.wait(n);
-        self.room.read(waiting)?;
+        let why = self.room.read(waiting)?;
         self.waiting.take(n);
-        self.tell(
-            n,
-            Seen::NotDone {
-                why: "It was taken back.".to_owned(),
-            },
-        );
+        self.tell(n, Seen::NotDone { why: why.to_owned() });
         let stand = self
             .room
             .read(|mailroom| mailroom.press(n).map(|press| press.stand(None)));
