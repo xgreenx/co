@@ -219,16 +219,12 @@ impl Settings {
 
     /// The file beside `program` that holds its settings.
     pub fn beside(program: &Path) -> PathBuf {
-        let mut file = program.as_os_str().to_owned();
-        file.push(".toml");
-        file.into()
+        program.with_added_extension("toml")
     }
 
     /// The note beside a copy of a built `program` that holds the path where cargo put it.
     pub fn made_note(program: &Path) -> PathBuf {
-        let mut file = program.as_os_str().to_owned();
-        file.push(".built");
-        file.into()
+        program.with_added_extension("built")
     }
 
     /// The settings in `text`, which `file` holds.
