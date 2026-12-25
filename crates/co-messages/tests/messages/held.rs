@@ -543,10 +543,10 @@ fn held_but_for(when: &str, entry: &str, named: &str) -> String {
     held(when, entry, "stop all but one").replacen('}', &format!(r#", "except": ["{named}"]}}"#), 1)
 }
 
-/// Breaks: prompt every member at a changed list; leave the others without the word; or read the owner of a row that
-/// starts alone, and the one whose row stops goes on.
+/// Breaks: tell every member of a changed list; or read the owner of a row that starts alone, and the one whose row stops
+/// goes on; or hold a list against the one before it, and what changed while nobody was told is lost.
 #[test]
-fn a_changed_list_prompts_those_whose_rows_it_changes_and_rides_to_the_others() {
+fn a_changed_list_is_told_to_those_whose_rows_it_changes() {
     let desk = Desk::new();
     desk.plans("T-0001", &[("Row", "dev-1"), ("Free", "free (developer)")]);
     desk.plans("T-0002", &[("Page", "dev-2")]);
@@ -569,19 +569,20 @@ fn a_changed_list_prompts_those_whose_rows_it_changes_and_rides_to_the_others() 
     let told = desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
     let told = told.unwrap_or_else(|| panic!("nobody was told"));
     assert_eq!(told.address, DEV);
-    let later: Vec<String> = told
-        .later
-        .into_iter()
-        .flat_map(|sent| sent.to)
-        .map(|to| to.session.to_string())
-        .collect();
-    assert_eq!(later, [AWAY, LEAD]);
     assert_eq!(desk.wakes(DEV), [Some(Wake::Now), Some(Wake::Now)]);
-    assert_eq!(desk.wakes(AWAY), [Some(Wake::Now), Some(Wake::Ride)]);
+    assert_eq!([AWAY, LEAD].map(|member| desk.wakes(member).len()), [1, 1]);
     assert_eq!(desk.ask(MANAGER, everyone()), Ok(None), "each list is told once");
 
+    let nobodys = held_but_for("2026-12-17T11:30:00.500000+00:00", "u-n", "T-0001/Row");
+    desk.roster(&[&HIRED, &first, &whole, &nobodys]);
+    assert_eq!(
+        desk.ask(MANAGER, everyone()),
+        Ok(None),
+        "it gives and takes nobody's row"
+    );
+
     let other = held_but_for("2026-12-17T12:00:00.500000+00:00", "u-3", "T-0002");
-    desk.roster(&[&HIRED, &first, &whole, &other]);
+    desk.roster(&[&HIRED, &first, &whole, &nobodys, &other]);
     let told = desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
     let told = told.unwrap_or_else(|| panic!("nobody was told"));
     let prompted: Vec<&str> = told.sent.to.iter().map(|to| to.session.as_str()).collect();
