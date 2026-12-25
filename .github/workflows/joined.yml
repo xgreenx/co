@@ -1,0 +1,81 @@
+name: Joined
+
+# Two requests can each pass and fail together. One that is ready is tested joined with the newest state of its branch and
+# with each other ready request that changes a file of its own.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: joined-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  others:
+    name: Find what to join
+    if: "!github.event.pull_request.draft"
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      pull-requests: read
+      statuses: read
+      contents: read
+    outputs:
+      joined: ${{ steps.find.outputs.joined }}
+    steps:
+      - name: Find the ready requests that share a file
+        # A red one is left out: it merges only after a run of its own, which joins this one. So of two that are ready and
+        # passed, the later run has joined both.
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          ACTION: ${{ github.event.action }}
+        run: |
+          gh api --paginate "repos/{owner}/{repo}/pulls/$NUMBER/files" --jq '.[].filename' > "$RUNNER_TEMP/files"
+          sharing=$(gh pr list --state open --base "$BASE" --limit 100 --json number,isDraft,isCrossRepository,files |
+            jq -r --argjson own "$NUMBER" --rawfile files "$RUNNER_TEMP/files" '
+              ($files | split("\n") | map({(.): true}) | add) as $changed
+              | .[]
+              | select(.number != $own and (.isDraft or .isCrossRepository | not))
+              | select(any(.files[].path; $changed[.]))
+              | .number')
+          joined=''
+          for number in $sharing; do
+            red=$(gh pr view "$number" --json statusCheckRollup --jq '
+              [.statusCheckRollup[]] | group_by([.workflowName, .name // .context]) | map(max_by(.startedAt))
+              | any(.conclusion // .state | IN("FAILURE", "TIMED_OUT", "ERROR"))')
+            echo "#$number shares a file, red: $red"
+            [ "$red" = true ] || joined+=" $number"
+          done
+          # Without another request the join is the merge that `ci.yml` tests, but for a branch that moved since.
+          if [ -z "$joined" ]; then
+            [ "$ACTION" = ready_for_review ] || exit 0
+            tested=$(gh api "repos/{owner}/{repo}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$HEAD&per_page=1" \
+              --jq '.workflow_runs[0].created_at // ""')
+            moved=$(gh api "repos/{owner}/{repo}/commits/heads/$BASE" --jq '.commit.committer.date')
+            echo "$BASE moved at $moved, tested at ${tested:-no time}"
+            [[ "$moved" > "$tested" ]] || exit 0
+          fi
+          echo "joined=$BASE$joined" | tee -a "$GITHUB_OUTPUT"
+
+  joined:
+    name: Joined
+    needs: others
+    if: needs.others.outputs.joined
+    uses: ./.github/workflows/ci.yml
+    with:
+      joined: ${{ needs.others.outputs.joined }}
