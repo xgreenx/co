@@ -940,6 +940,40 @@ mod solved {
         assert!(!kept("elsewhere", [approved, main, elsewhere]));
     }
 
+    /// The file holds one line twice, the PR takes the first of the two out, and so does main. The author then takes out
+    /// the second as well.
+    #[test]
+    fn a_second_equal_line_taken_out_is_not_what_was_read() {
+        let mut case = Case::new("a_second_equal_line_taken_out_is_not_what_was_read");
+        let mut twice = ten();
+        twice[4] = "check".to_owned();
+        twice[6] = "check".to_owned();
+        let without = |out: &[usize]| -> Vec<String> {
+            let left = twice.iter().enumerate().filter(|(at, _)| !out.contains(at));
+            left.map(|(_, line)| line.clone()).collect()
+        };
+        case.on(TRUNK);
+        case.write(GATE_PY, &twice);
+        case.fork = case.path().commit_all("two checks");
+        case.on("feature");
+        case.git(&["merge", "-q", "--ff-only", TRUNK]);
+        case.write(GATE_PY, &without(&[4]));
+        let a = case.path().commit_all("the PR takes one check out");
+        case.on(TRUNK);
+        case.write(GATE_PY, &without(&[3, 4, 5]));
+        case.write("other", &["more".to_owned()]);
+        let tip = case.path().commit_all("main takes one check out");
+        let b = match case.merges(TRUNK) {
+            true => {
+                case.write(GATE_PY, &without(&[3, 4, 5, 6]));
+                case.path().commit_all("no check is left")
+            }
+            false => case.resolved(&without(&[3, 4, 5, 6])),
+        };
+        case.based(&b, &tip);
+        assert!(!case.kept(&b, &verdict(&a, Some(&case.fork))), "no check is left, and the approve stands");
+    }
+
     /// Both add lines at one place. Those of the PR stand before main's or after them, never among them or around
     /// them. Break: let a line stand anywhere between the two, or judge each line of the PR alone.
     #[test]

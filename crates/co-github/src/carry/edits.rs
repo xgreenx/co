@@ -55,6 +55,11 @@ impl<'p> Edits<'p> {
         Some(Edits(edits))
     }
 
+    /// Whether one of these takes out the old file's line `at`.
+    fn lack(&self, at: u64) -> bool {
+        self.0.iter().any(|edit| edit.takes_out() && edit.at == at)
+    }
+
     /// Where the old file's line `at` stands once these are made, before and after what they add at that very line.
     fn moves(&self, at: u64) -> Option<[u64; 2]> {
         let above = |edit: &&Edit<'p>| edit.at < at;
@@ -77,7 +82,8 @@ impl<'p> Edits<'p> {
                 return false;
             };
             let place = match edit.takes_out() {
-                true => now.at == below,
+                // The line that stands there now is another one, though it may read the same.
+                true => now.at == below && !between.is_some_and(|between| between.lack(edit.at)),
                 false => {
                     let together = before.is_none_or(|(at, placed)| at != edit.at || placed == now.at);
                     before = Some((edit.at, now.at));
