@@ -287,7 +287,7 @@ fn a_lead_whose_queue_has_an_ask_about_it_gets_no_second() {
 /// Break: take an ask back before GitHub has answered: the pass fails, its record says that the ask is out, and nobody
 /// is asked again.
 #[test]
-fn an_ask_that_a_silent_github_leaves_out_is_asked_again_once_it_waits_anew() {
+fn a_pass_that_github_leaves_unanswered_takes_no_ask_back() {
     let mut asks = Asks::waiting();
     assert_eq!(asks.told().len(), 1);
     asks.write("team-lead", blocker("B-0001", &format!("{URL} waits for the index")));
@@ -296,12 +296,10 @@ fn an_ask_that_a_silent_github_leaves_out_is_asked_again_once_it_waits_anew() {
     silent.failing.insert(Batch::Heads);
     asks.duty.github = Arc::new(silent);
     assert!(matches!(asks.desk.duties.turn(&mut asks.duty), Passed::Failed));
+    asks.write("manager", resolved("B-0001"));
     asks.duty.github = Arc::new(both());
     assert_eq!(asks.asked(), [(LEAD.to_owned(), OTHER.to_owned())]);
-    assert_eq!(asks.open(LEAD).0, 1, "the blocked one is taken back");
-    asks.write("manager", resolved("B-0001"));
-    assert_eq!(asks.asked(), [(LEAD.to_owned(), URL.to_owned())]);
-    assert_eq!(asks.open(LEAD).0, 2);
+    assert_eq!(asks.open(LEAD).0, 2, "the ask about the first one still stands");
 }
 
 /// Break: take back each ask of the watcher's in place of the one with that text.
