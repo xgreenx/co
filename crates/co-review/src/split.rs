@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::iter::successors;
 
-use co_core::{Body, Globs, PlanSplit, Refusal, SplitWhy, StaffLimits, TaskId};
+use co_core::{Body, Globs, PlanSplit, Refusal, Repo, SplitWhy, StaffLimits, TaskId};
 use co_store::roster::{Member, Roster};
 use co_store::store::ReadStore;
 use co_store::task::{Task, TaskFile, Tasks as _};
@@ -222,7 +222,7 @@ impl<'r> Order<'r> {
 }
 
 /// A path or a glob that a row owns.
-struct Owned {
+pub(crate) struct Owned {
     /// The name of its repository; none where the plan doesn't say.
     repo: Option<String>,
     path: String,
@@ -232,7 +232,7 @@ struct Owned {
 
 impl Owned {
     /// Those of `row`, a row of `task`.
-    fn of(row: &Row, task: &Task) -> Vec<Owned> {
+    pub(crate) fn of(row: &Row, task: &Task) -> Vec<Owned> {
         let paths: BTreeSet<_> = row.paths_in(&task.repos).into_iter().collect();
         let owned = paths.into_iter().map(|(repo, path)| Owned {
             glob: Globs::new(vec![path.clone()]).ok(),
@@ -244,6 +244,19 @@ impl Owned {
 
     fn holds(&self, path: &str) -> bool {
         self.path == path || self.glob.as_ref().is_some_and(|glob| glob.holds(path))
+    }
+
+    /// Whether it is the `file` of `repo` or a folder that holds it.
+    pub(crate) fn owns(&self, repo: &Repo, file: &str) -> bool {
+        let here = self
+            .repo
+            .as_deref()
+            .is_none_or(|own| repo.name().eq_ignore_ascii_case(own));
+        let within = || {
+            file.strip_prefix(self.path.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+        here && (self.holds(file) || within())
     }
 
     /// The file that this and `other` both name, with its repository where one of them says it.

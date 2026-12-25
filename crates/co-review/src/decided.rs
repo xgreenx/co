@@ -6,7 +6,7 @@ use std::fmt;
 use co_core::company::OWNER;
 use co_core::{At, DecisionId, PullRequestRef, Refusal};
 use co_ledger::Projects;
-use co_ledger::decisions::{Hold, Holding, Ledger, Level, Line, Moment, Over, PAGE, Reach};
+use co_ledger::decisions::{Held, Hold, Holding, Ledger, Level, Line, Moment, Over, PAGE, Reach, RowName};
 use co_store::log::LogRow as _;
 use co_store::store::{ReadStore, Write};
 use co_store::task::{Task, Tasks};
@@ -132,6 +132,30 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             &Moment::at(self.store.as_ref(), day(self.store.as_ref().now())),
         );
         Ok(Wider(&holding).to_string())
+    }
+
+    /// The owner's decisions that hold for `rows` of `task`, a line each: the rows' own, the whole task's, and those of its
+    /// repositories and projects. Those of the company are counted, with the command that prints them. None where their
+    /// log does not read.
+    pub(crate) fn decided_for(&self, task: &Task, rows: &[RowName]) -> Result<Option<String>, CompanyError> {
+        let Some(ledger) = self.ledger() else {
+            return Ok(None);
+        };
+        let store = self.store.as_ref();
+        let projects = Projects::of(self.build)?;
+        let holding = ledger.holding(task, &projects, &Moment::at(store, day(store.now())));
+        let (company, nearer): (Vec<&Held<'_>>, Vec<&Held<'_>>) = holding
+            .for_rows(rows)
+            .chain(&holding.wider)
+            .partition(|held| *held.reach.level() == Level::Company);
+        let mut lines: String = nearer.iter().map(|held| format!("- {}\n", held.line())).collect();
+        if !company.is_empty() {
+            lines += &format!(
+                "- For the company: {}, `co decision list --for company`, or `co recall \"<a question>\"` for those on a topic\n",
+                company.len()
+            );
+        }
+        Ok(Some(lines))
     }
 
     /// What the owner decided for the whole of `task`, as a member that begins one of its subtasks reads it; none, with a
