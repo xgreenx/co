@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 use std::{fmt, fs, io};
 
@@ -432,7 +431,7 @@ impl<O: Owner> StillNeeded<O> {
                 }
                 continue;
             }
-            if told.put.len() >= MOST {
+            if told.put.contains_key(&task.id) || told.put.len() >= MOST {
                 continue;
             }
             let intake = self.store.text(&task.id, TaskFile::Intake)?;

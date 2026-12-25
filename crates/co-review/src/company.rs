@@ -1099,7 +1099,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            self.append(write, task_id, Needed { because }, None)
+            self.append(write, task_id, Needed { because }.into(), None)
         })
     }
 
