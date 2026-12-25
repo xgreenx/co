@@ -1,0 +1,1 @@
+- **A pattern in the quotes of a Python program no longer stops the line** where the program can neither list, match, run nor write files, such as one that looks for the start of a comment. Any other program with such a pattern is refused as before.

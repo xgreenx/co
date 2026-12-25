@@ -19,8 +19,10 @@ use serde::Deserialize;
 use thiserror::Error;
 
 mod find;
+mod program;
 
 use find::{Find, NAMES, PATHS, Pattern, RUNNERS};
+use program::Program;
 
 use crate::cmd::hook::heard::{Asked, SAYS, SHELLS, is_interpreter};
 use crate::cmd::hook::write::at;
@@ -300,6 +302,7 @@ impl Closed {
             takers: Vec::new(),
             within: false,
             lists: false,
+            apart: false,
         }
         .line(line)
     }
@@ -496,6 +499,8 @@ struct Look<'c> {
     within: bool,
     /// Whether the command it reads shows names alone: what a wildcard of it can stand for stays unread.
     lists: bool,
+    /// Whether nothing around the commands it reads takes what they print.
+    apart: bool,
 }
 
 impl Look<'_> {
@@ -525,6 +530,9 @@ impl Look<'_> {
     /// The closed path in the commands of `line`, which is `filled` with its variables in place.
     fn commands(&mut self, line: &str, filled: &str) -> Option<Named> {
         let started = self.folder.clone();
+        let script = Script::from(line);
+        let apart = self.depth == 1 && !self.within && program::stands_apart(&script.commands);
+        self.apart = apart;
         let mut before = Then::Other;
         let all = Ran::all(&INTO_COMMANDS.replace_all(filled, "$1| ("));
         let around = (self.hands_on, self.takers.clone());
@@ -553,7 +561,7 @@ impl Look<'_> {
         self.takers = outer;
         let named = named.or_else(|| self.inner(&Text::Line.inner(filled), &started));
         (self.hands_on, self.takers) = around;
-        let script = Script::from(line);
+        self.apart = apart;
         let named = named.or_else(|| script.heredocs.iter().find_map(|heredoc| self.heredoc(heredoc)));
         if named.is_none() && script.unended {
             // What stands after the operator may be commands as well as text.
@@ -601,8 +609,10 @@ impl Look<'_> {
             }
         }
         let readers = heredoc.readers();
-        if readers.iter().any(Ran::interprets) {
-            return self.code(&heredoc.body);
+        if let Some(ran) = readers.iter().find(|ran| ran.interprets()) {
+            // The shell fills in the text of one whose end word stands without quotes.
+            let program = Program::of(ran, &heredoc.body, self.apart && !heredoc.runs_inner());
+            return self.code(&heredoc.body, program);
         }
         let run = readers.iter().any(|ran| SHELLS.contains(&ran.program.as_str()));
         run.then(|| self.line(&heredoc.body)).flatten()
@@ -688,7 +698,14 @@ impl Look<'_> {
         if !ran.interprets() {
             return None;
         }
-        ran.args.iter().find_map(|arg| self.code(arg))
+        let inline = ran.args.iter().position(|arg| arg == "-c").map(|at| at + 1);
+        ran.args.iter().enumerate().find_map(|(at, arg)| {
+            let program = match inline == Some(at) {
+                true => Program::of(&ran, arg, self.apart && !self.hands_on && !arg.contains('$')),
+                false => Program::Any,
+            };
+            self.code(arg, program)
+        })
     }
 
     /// The closed path among the arguments of `ran`.
@@ -854,20 +871,27 @@ impl Look<'_> {
         .collect()
     }
 
-    /// The closed path in the text of a program.
-    fn code(&self, code: &str) -> Option<Named> {
+    /// The closed path in `code`, the text of `program`.
+    fn code(&self, code: &str, program: Program) -> Option<Named> {
         let mut paths = QUOTED.captures_iter(code).filter_map(|path| path.get(1));
         let named = paths.find_map(|path| {
             // The match starts behind the quote.
             let below_another = path.as_str().contains(WILDCARDS) && goes_on(&code[..path.start() - 1]);
-            (!below_another).then(|| self.path(path.as_str(), false)).flatten()
+            let says = |_: &Rule| program.only_says(code, path);
+            (!below_another)
+                .then(|| self.path_unless(path.as_str(), false, says))
+                .flatten()
         });
         named.or_else(|| {
             // What follows a path in a call may be a part of it or, as in `open(path, "r")`, none.
             let joined = HOMES.is_match(code).then(|| JOINT.replace_all(code, "/"))?;
-            let texts = |code| TEXT.captures_iter(code).map(|text| text.extract::<1>().1[0]);
-            let mut texts = texts(code).chain(texts(&*joined));
-            texts.find_map(|text| self.path(&format!("~/{}", text.trim_start_matches('/')), false))
+            [code, &*joined].into_iter().find_map(|code| {
+                let mut texts = TEXT.captures_iter(code).filter_map(|text| text.get(1));
+                texts.find_map(|text| {
+                    let below = format!("~/{}", text.as_str().trim_start_matches('/'));
+                    self.path_unless(&below, false, |_| program.only_says(code, text))
+                })
+            })
         })
     }
 

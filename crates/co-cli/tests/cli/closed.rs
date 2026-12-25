@@ -533,6 +533,62 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
     Ok(())
 }
 
+/// Breaks: in program.rs, leave out a word of `REACHES`, the modules, what stands around a command, or how often a
+/// compared text may stand; take every interpreter for Python.
+#[test]
+fn a_pattern_in_a_program_s_text_counts_where_the_program_can_fill_it_in() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let text = |text: &str| format!("python3 - <<'E'\n{text}\nE");
+    for line in [
+        text(
+            "import json, os, re\nfor l in open(os.path.join('w', 'new.txt'), encoding='utf-8'):\n    if '/**/' in l or '/open/*/a' in l: print(l)",
+        ),
+        text(
+            "import glob, os\nfor p in glob.glob(os.path.expanduser('~/w/plan.md')):\n    print([l for l in open(p) if not l.startswith('**')])",
+        ),
+        text(
+            "import json\nwant = {'02:18': 'rest', '04:32': '~/**', '06:04': '/open/*/a'}\nprint(len(want), open('rows').read())",
+        ),
+        "cd ~/w; python3 -c \"print('/open/*/a' in open('a.js').read())\" 2>/dev/null; ls | head".to_owned(),
+    ] {
+        assert!(!desk.refuses(&line)?, "refused: {line}");
+    }
+    for line in [
+        text("import fnmatch, os\nfor at, _, names in os.walk('/w'):\n    fnmatch.filter(names, '/open/*/a')"),
+        text("import glob\nglob.glob('/open/*/a')"),
+        text("import sort\nsort.show('/open/*/a')"),
+        text("from os import *\nprint('/open/*/a')"),
+        text("import os as o\nprint('/open/*/a')"),
+        text("import os\nos.link('/open/*/a', 'b')"),
+        text("import os\ngetattr(os, 'li' + 'st')('/open/*/a')"),
+        text("from pathlib import Path\nPath('/w').match('/open/*/a')"),
+        text("open('run.sh', 'w')\np = '/open/*/a'"),
+        text("open('run.sh', mode)\np = '/open/*/a'"),
+        text("open('run.sh',\n  'a')\np = '/open/*/a'"),
+        text("open('run).sh', 'x')\np = '/open/*/a'"),
+        text("Path('run.sh').open('w')\np = '/open/*/a'"),
+        text("o = open\no('run.sh', 'w')\np = '/open/*/a'"),
+        text("out.write('/open/*/a')"),
+        text("import glob\nx.startswith('/open/*/a')\nglob.glob('/open/*/a')"),
+        text("import glob\nx.startswith('/open/*/' + y)"),
+        "python3 - <<E\nimport $G\nprint('/open/*/a')\nE".to_owned(),
+        "python3 - <<'E' | xargs cat\nprint('/open/*/a')\nE".to_owned(),
+        "python3 - <<'E' > run.sh\nprint('/open/*/a')\nE".to_owned(),
+        "{ python3 - <<'E'\nprint('/open/*/a')\nE\n} | sh".to_owned(),
+        "cat $(python3 - <<'E'\nprint('/open/*/a')\nE\n)".to_owned(),
+        "cat <(python3 -c \"print('/open/*/a')\")".to_owned(),
+        "python3 - x '/open/*/a' <<'E'\nprint('b')\nE".to_owned(),
+        "python3() { bash; }; python3 - <<'E'\necho '/open/*/a'\nE".to_owned(),
+        "perl -e \"print '/open/*/a', <*>\"".to_owned(),
+        "node -e \"console.log('/open/*/a')\"".to_owned(),
+        text("print(open('~/.vault/a').read())"),
+        text("print(open('~/.vault/*').read())"),
+    ] {
+        assert!(desk.refuses(&line)?, "runs: {line}");
+    }
+    Ok(())
+}
+
 /// Breaks: read the commands inside a line however deep they stand, or none below a depth; fill in a value however long
 /// it is; keep each folder a line goes into; or judge a path, or a list in braces, of any length; or copy a
 /// command's words for each of them.
