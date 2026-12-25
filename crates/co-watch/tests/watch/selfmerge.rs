@@ -26,7 +26,7 @@ use co_watch::hook::Kind;
 use co_watch::offers::OfferNews;
 use co_watch::prs::Hears as _;
 use co_watch::selfmerge::{Judged, Judges, SelfMerging, Told, Unmerged};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::moves::room;
 
@@ -172,6 +172,8 @@ fn complete(line: MergeLine) -> Complete {
             approves: false,
         },
         approved: vec!["developer dry-peer".to_owned()],
+        judged: None,
+        wait: SignedDuration::ZERO,
         line,
     }
 }
@@ -375,7 +377,9 @@ impl Desk {
     /// The daemon stopped right after it wrote down the start of request 9's merge.
     fn stopped_in_the_middle() -> Desk {
         let desk = Desk::open();
-        let Complete { line, act, approved } = complete(line("M-900001", URL, HEAD, true));
+        let Complete {
+            line, act, approved, ..
+        } = complete(line("M-900001", URL, HEAD, true));
         desk.add(Record::SelfMergeStarted(SelfMergeStarted {
             line: line.id,
             at: NOW.parse().expect("a moment"),
@@ -455,6 +459,73 @@ fn complete_lines_merge_one_after_the_other_each_written_down_first() {
         [URL, URL, SECOND, SECOND],
         "each is judged anew right before it starts"
     );
+}
+
+/// Breaks: start it before the wait after its line is over, or not once it is; count the wait from the first judgement, or
+/// from the line alone where a verdict came after it; start one that a member held meanwhile; or start one whose line the log does not hold.
+#[test]
+fn a_complete_line_waits_the_time_its_company_gives_a_hold() {
+    let waiting = |sent: bool, judged: Option<&str>| {
+        let desk = Desk::open();
+        let line = line("M-900001", URL, HEAD, true);
+        if sent {
+            desk.add(Record::Sent(Sent {
+                id: line.id,
+                at: NOW.parse().expect("a moment"),
+                sender: AUTHOR.to_owned(),
+                name: "dry-developer".to_owned(),
+                to: vec![MANAGER.to_owned()],
+                address: "manager".to_owned(),
+                text: "Merge it.".to_owned(),
+                answer: false,
+                reply: None,
+                meeting: None,
+                notice: false,
+                no_deadline: false,
+                moved_from: None,
+                asks_back: false,
+                files: Vec::new(),
+                follows: None,
+                offer: false,
+                wake: None,
+            }));
+        }
+        let complete = Complete {
+            judged: judged.map(|at| at.parse().expect("a moment")),
+            wait: SignedDuration::from_mins(5),
+            ..complete(line)
+        };
+        desk.says(URL, Ok(Standing::Merges(Box::new(complete))));
+        desk
+    };
+    let mut desk = waiting(true, None);
+    assert_eq!(desk.passes(3), Vec::<String>::new());
+    assert_eq!(desk.passes(1), Vec::<String>::new());
+    assert_eq!(desk.started(), Vec::<String>::new());
+    let next = desk.duty.every(desk.now);
+    assert_eq!(next, Duration::from_secs(60), "it wakes as the wait ends");
+    desk.passes(1);
+    assert_eq!(desk.started(), [URL]);
+
+    let mut approved = waiting(true, Some("2026-12-20T10:03:00+00:00"));
+    approved.passes(7);
+    assert_eq!(approved.started(), Vec::<String>::new());
+    approved.passes(1);
+    assert_eq!(approved.started(), [URL]);
+
+    let mut held = waiting(true, None);
+    held.passes(1);
+    held.says(URL, left("a member holds it"));
+    held.passes(5);
+    assert_eq!(held.started(), Vec::<String>::new());
+
+    let mut unlogged = waiting(false, None);
+    for minutes in [6, 6] {
+        assert_eq!(unlogged.passes(minutes), Vec::<String>::new());
+    }
+    let told = unlogged.passes(6).join("");
+    assert!(told.contains("the log does not hold M-900001"), "{told}");
+    assert_eq!(unlogged.started(), Vec::<String>::new());
 }
 
 /// Break: go on to the next line while nobody knows whether the first merged.
