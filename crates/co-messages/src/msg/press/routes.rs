@@ -212,6 +212,9 @@ impl Presses {
                 self.run(Some(begun), None);
                 return Ok(Became::One(stand));
             }
+            Sent::TakeBack { item } => {
+                return Ok(Became::One(self.pressing.take_back(*item)?));
+            }
             Sent::GoOn { list, press } => (Some(self.pressing.go_on(*list, press, browser, grade)?), *list),
             Sent::PressList(press) => (None, self.pressing.press_list(press, browser, grade)?),
             Sent::Skip { list, item } => {
