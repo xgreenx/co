@@ -227,7 +227,7 @@ impl Company<'_> {
         let mine: Vec<&Named<'_>> = named.iter().filter(|one| one.member == member.session).collect();
         let mut own = board.to_start(member);
         own.retain(|piece| !queued.iter().any(|task| task.as_str() == piece.task));
-        let free = board.free(member, &limits, self.sharing(&roster, now));
+        let mut free = board.free(member, &limits, self.sharing(&roster, now));
         if ask == PieceAsk::KeptGoing {
             let last = mine.last();
             if last.is_none_or(|last| own.iter().chain(&free).any(|piece| last.is(piece))) {
