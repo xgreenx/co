@@ -531,7 +531,8 @@ impl Company<'_> {
                 member,
                 limits: &limits,
                 named,
-                waits: Some(&waits),
+                waits: &waits,
+                begun: false,
             };
             self.take_in(write, task_id, &taking)
         })
@@ -569,6 +570,7 @@ impl Company<'_> {
             limits,
             named,
             waits,
+            begun,
         } = *taking;
         let words: Vec<&str> = named.split_whitespace().collect();
         let rows_named = |plan: &Plan| plan.named(&words);
@@ -593,11 +595,14 @@ impl Company<'_> {
             if let Some(refusal) = task.take_refusal(&taker, &row) {
                 return Err(task.refused_take(refusal, &plan, &taker));
             }
-            if let Some(refusal) = waits.and_then(|waits| Company::awaits_answer(waits, &task, &row)) {
+            if let Some(refusal) = Company::awaits_answer(waits, &task, &row) {
                 return Err(refusal);
             }
-            let held = || row.on_hold().map(|state| Wait::State(Row::cut(state)));
-            if let Some(wait) = waits.map_or_else(held, |waits| waits.wait(&task.id, &row)) {
+            let wait = match begun {
+                true => row.on_hold().map(|state| Wait::State(Row::cut(state))),
+                false => waits.wait(&task.id, &row),
+            };
+            if let Some(wait) = wait {
                 return Err(Refusal::new(format!("row {} of {task_id} {wait}.", row.id())));
             }
             Ok(plan.with_owners(&HashMap::from([(row.line.clone(), row.taken_by(&name))])))
