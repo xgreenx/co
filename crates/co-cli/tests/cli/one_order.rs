@@ -1,5 +1,6 @@
 //! The board's order of the open tasks and each task's order of its open rows: who writes them, what a new, a finished
-//! and a left out one do to them, and how one moves.
+//! and a left out one do to them, and how one moves. Then the order over the rows of all tasks, which follows from both
+//! but for the rows the owner set to a place.
 
 use std::fs;
 
@@ -239,4 +240,151 @@ fn a_task_moves_on_the_board_and_a_row_in_its_task() {
         case.refused("manager", &["task", "move", key, "next"]);
     }
     assert_eq!((case.order(None).1, case.rows()), (tasks.to_vec(), rows.to_vec()));
+}
+
+/// [`Case`] with three rows in each task, `A1` to `A3` in the first and `B1` to `B3` in the second.
+struct Global(Case);
+
+impl Global {
+    fn new() -> Global {
+        let global = Global(Case::new());
+        global.opens(&["A1", "A2", "A3", "B1", "B2", "B3"]);
+        let tasks = [global.0.first.clone(), global.0.second.clone()];
+        global.0.co("manager", &global.0.sets(None, &tasks, "none"));
+        global
+    }
+
+    /// The plans hold every row of `open` open, and the others of the six done.
+    fn opens(&self, open: &[&str]) {
+        for (task, name) in [(&self.0.first, "A"), (&self.0.second, "B")] {
+            let mut keys: Vec<String> = (1..=3).map(|n| format!("{name}{n}")).collect();
+            keys.extend(
+                open.iter()
+                    .filter(|key| key.starts_with(name) && key[1..] > *"3")
+                    .map(|key| (*key).to_owned()),
+            );
+            let line = |key: &String| match open.contains(&key.as_str()) {
+                true => row(key, "1"),
+                false => row(key, "1").replace("| open |", "| done |"),
+            };
+            self.0.holds(task, &keys.iter().map(line).collect::<String>());
+        }
+    }
+
+    fn key(&self, row: &str) -> String {
+        let task = if row.starts_with('A') {
+            &self.0.first
+        } else {
+            &self.0.second
+        };
+        format!("{task}/{row}")
+    }
+
+    /// Sets `row` to the place `at`.
+    #[track_caller]
+    fn set(&self, row: &str, at: &str) {
+        let (base, _) = self.0.order(Some("--all"));
+        self.0.co(
+            "manager",
+            &["order", "set", &self.key(row), "--at", at, "--base", &base],
+        );
+    }
+
+    /// `co order --all`: the rows in one line, each set one with a star.
+    #[track_caller]
+    fn reads(&self) -> String {
+        let said = self.0.co("dev-1", &["order", "--all"]);
+        let rows = said.lines().skip(1).map(|line| {
+            let mut words = line.split_whitespace();
+            let (_, row) = words.next().and_then(|key| key.split_once('/')).expect("a row's key");
+            match words.next() {
+                Some("set") => format!("{row}*"),
+                _ => row.to_owned(),
+            }
+        });
+        rows.collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// Breaks: go by the rows' places in their tasks before the tasks'; or let a set row's task decide its place.
+#[test]
+fn a_row_is_set_to_a_place_among_all_and_taken_back() {
+    let global = Global::new();
+    assert_eq!(global.reads(), "A1 A2 A3 B1 B2 B3");
+    global.set("B2", "1");
+    assert_eq!(global.reads(), "B2* A1 A2 A3 B1 B3");
+    global.set("B2", "3");
+    assert_eq!(global.reads(), "A1 A2 B2* A3 B1 B3");
+    global.set("A1", "99");
+    assert_eq!(
+        global.reads(),
+        "A2 A3 B2* B1 B3 A1*",
+        "past the end is last, and B2 stays third"
+    );
+    for row in ["A1", "B2"] {
+        let (base, _) = global.0.order(Some("--all"));
+        global
+            .0
+            .co("manager", &["order", "unset", &global.key(row), "--base", &base]);
+    }
+    assert_eq!(global.reads(), "A1 A2 A3 B1 B2 B3");
+}
+
+/// Breaks: keep the number itself, and the row falls behind as work ahead of it ends; count what ends behind it too; or
+/// hold a place for a set row that is done.
+#[test]
+fn a_set_row_moves_up_as_work_ahead_of_it_ends() {
+    let global = Global::new();
+    global.set("B2", "3");
+    global.opens(&["A1", "A2", "B1", "B2", "B3"]);
+    assert_eq!(global.reads(), "A1 A2 B2* B1 B3", "A3 stood behind it");
+    global.opens(&["A2", "B1", "B2", "B3"]);
+    assert_eq!(global.reads(), "A2 B2* B1 B3");
+    global.opens(&["A2", "A4", "B1", "B2", "B3"]);
+    assert_eq!(global.reads(), "A2 B2* A4 B1 B3", "a new row stands last in its task");
+    global.opens(&["A2", "A4", "B1", "B3"]);
+    assert_eq!(global.reads(), "A2 A4 B1 B3");
+}
+
+/// Breaks: put a set row back beside its neighbours when they move; or move it with its task.
+#[test]
+fn a_set_row_keeps_its_place_as_tasks_and_rows_move() {
+    let global = Global::new();
+    global.set("B2", "3");
+    global.0.co("manager", &["task", "move", &global.0.second, "now"]);
+    assert_eq!(global.reads(), "B1 B3 B2* A1 A2 A3");
+    global.0.co("manager", &["task", "move", &global.key("B2"), "now"]);
+    global.0.co("manager", &["task", "move", &global.key("A3"), "now"]);
+    assert_eq!(global.reads(), "B1 B3 B2* A3 A1 A2");
+}
+
+/// Break: put the row set first before the one set later.
+#[test]
+fn of_two_rows_set_to_one_place_the_later_stands_first() {
+    let global = Global::new();
+    global.set("B2", "1");
+    global.set("B3", "1");
+    assert_eq!(global.reads(), "B3* B2* A1 A2 A3 B1");
+    global.set("B2", "1");
+    assert_eq!(global.reads(), "B2* B3* A1 A2 A3 B1");
+}
+
+/// Breaks: let any member set a place; take a place of none, a wrong key or an old base.
+#[test]
+fn a_wrong_place_key_or_base_sets_nothing() {
+    let global = Global::new();
+    let (base, _) = global.0.order(Some("--all"));
+    let set = |by: &str, key: &str, at: &str, base: &str| {
+        let list = ["order", "set", key, "--at", at, "--base", base].map(str::to_owned);
+        global.0.refused(by, &list)
+    };
+    let (b2, gone) = (global.key("B2"), global.key("B9"));
+    set("dev-1", &b2, "1", &base);
+    set("manager", &b2, "0", &base);
+    let why = set("manager", &gone, "1", &base);
+    assert!(why.contains(&gone), "{why}");
+    assert_eq!(global.reads(), "A1 A2 A3 B1 B2 B3");
+    global.set("B2", "1");
+    set("manager", &global.key("B3"), "1", &base);
+    assert_eq!(global.reads(), "B2* A1 A2 A3 B1 B3");
 }

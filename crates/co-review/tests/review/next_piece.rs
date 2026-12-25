@@ -227,8 +227,8 @@ fn the_own_row_on_the_soonest_orbit_comes_first_after_a_recent_ask() -> Outcome 
     Ok(())
 }
 
-/// Breaks: name a task's rows in the plan's order; go by the tasks' numbers; read an old place; or put the order before
-/// the owner's recent ask.
+/// Breaks: name a task's rows in the plan's order; go by the tasks' numbers; read an old place; put the owner's recent ask
+/// before an order that stands; or let a set row wait for its task.
 #[test]
 fn the_next_piece_goes_by_the_board_and_then_by_the_order_in_the_task() -> Outcome {
     let desk = desk()?;
@@ -247,7 +247,7 @@ fn the_next_piece_goes_by_the_board_and_then_by_the_order_in_the_task() -> Outco
         desk.store().root().join(&second).join("plan.md"),
         kept.map(|line| format!("{line}\n")).collect::<String>(),
     )?;
-    desk.ordered(&[&second, &desk.task], &[(&desk.task, &["C", "B", "A"])])?;
+    desk.ordered(&[&second, &desk.task], &[(&desk.task, &["C", "A", "B"])])?;
     // A place that a task was given before counts for nothing.
     desk.write_to(
         &second,
@@ -261,10 +261,10 @@ fn the_next_piece_goes_by_the_board_and_then_by_the_order_in_the_task() -> Outco
         asked: BTreeSet::from(["P-0009".parse()?]),
         ..Beside::default()
     };
-    let piece = desk.piece_beside("dev-row", Ended, &asked)?;
-    assert_eq!(piece.map(|piece| piece.row.id().to_owned()).as_deref(), Some("A"));
-    for row in ["Till", "C", "B"] {
-        assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some(row));
+    desk.sets_first(&format!("{}/B", desk.task))?;
+    for row in ["B", "Till", "C", "A"] {
+        let piece = desk.piece_beside("dev-row", Ended, &asked)?;
+        assert_eq!(piece.map(|piece| piece.row.id().to_owned()).as_deref(), Some(row));
     }
     Ok(())
 }

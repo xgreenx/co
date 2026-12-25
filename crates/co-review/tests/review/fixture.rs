@@ -289,6 +289,16 @@ impl Desk {
         Ok(fs::write(folder.join("events.jsonl"), log)?)
     }
 
+    /// After [`Desk::ordered`]: the row `key` set to the first place among those of all tasks.
+    pub(crate) fn sets_first(&self, key: &str) -> Outcome {
+        let path = self.store().root().join("order/events.jsonl");
+        let set = format!(
+            r#"{{"v":1,"kind":"set","at":"{LATER}","by":"local_manager","base":0,"keys":[{{"key":"{key}","ahead":[]}}]}}"#
+        );
+        let log = fs::read_to_string(&path)? + &set + "\n";
+        Ok(fs::write(path, log)?)
+    }
+
     /// A new task `title` on the company's repo, which the manager opens; its id.
     pub(crate) fn open_task(&self, title: &str) -> Outcome<String> {
         let manager = member("manager");
