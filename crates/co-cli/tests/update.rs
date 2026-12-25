@@ -23,7 +23,9 @@ use clap::{CommandFactory, Parser};
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::daemon::managers::Managers;
 use co_cli::cmd::settings::Setting;
+use co_cli::cmd::update::faults::Faults;
 use co_cli::cmd::update::live::{Live, Requests};
+use co_cli::cmd::update::version::{VersionArgs, Way};
 use co_cli::cmd::update::{
     CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Only, Page, Source, Step, Tell, Told, Tree,
     Update, UpdateArgs,
@@ -50,6 +52,7 @@ use co_messages::send::{Secrets, Sending};
 use co_store::origin::NAMED;
 use co_store::store::Store;
 use co_web::Served;
+use jiff::{SignedDuration, Timestamp};
 use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -2202,7 +2205,8 @@ fn only_the_files_the_services_read_once_restart_them() {
             "scopes.toml",
             "shell.toml",
             "slack.toml",
-            "triggers.toml"
+            "triggers.toml",
+            "version.toml"
         ]
     );
 }
@@ -3451,6 +3455,539 @@ fn a_page_that_the_server_put_back_is_not_live() {
         told.contains(&format!("serves {one}, not example/page@{}", origin.pages[1])),
         "{told}"
     );
+}
+
+/// A company whose main names a first version, the origin where its requests stand, and co's repository, which tags a
+/// second one.
+struct Versions {
+    checkout: Checkout,
+    /// The company's repository.
+    origin: PathBuf,
+    /// The first version's commit, whose program was built here, and those of 0.3.0 and 0.4.0, whose programs GitHub built.
+    commits: [String; 3],
+    server: Releases,
+    /// The branch and the text of each request; one that merged has no branch any more.
+    requests: Mutex<Vec<(String, String)>>,
+    /// Whether the requests have their approvals.
+    approved: bool,
+    /// Whether a request merges as one commit, not as a merge of two.
+    squashes: bool,
+    /// Whether GitHub has 0.3.0's commit no longer, so that it does not install.
+    gone: bool,
+}
+
+impl Requests for Versions {
+    fn open(&self, repo: &RepoName, branch: &str, _: &str, body: &str) -> Result<PullRequestRef, Refusal> {
+        assert_eq!(repo.as_str(), &*REPOSITORY);
+        let mut requests = self.requests.lock().whole();
+        requests.push((branch.to_owned(), body.to_owned()));
+        Ok(Origin::link(requests.len()))
+    }
+
+    fn merge(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), Refusal> {
+        if !self.approved {
+            return Err(Refusal::new(format!("{pr} waits for an approval")));
+        }
+        let tree = format!("{head}^{{tree}}");
+        let mut merge = vec!["-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", &tree];
+        merge.extend(["-m", "merged", "-p", "main"]);
+        if !self.squashes {
+            merge.extend(["-p", head.as_str()]);
+        }
+        let merged = self.origin.run(&merge);
+        self.origin.run(&["update-ref", "refs/heads/main", &merged]);
+        for (at, (branch, _)) in self.requests.lock().whole().iter_mut().enumerate() {
+            if Origin::link(at + 1) == *pr {
+                branch.clear();
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Versions {
+    /// One with these settings in `version.toml`.
+    fn open(settings: &str) -> Versions {
+        let checkout = Checkout::open();
+        let folder = checkout._folder.path().to_owned();
+        let program = folder.join("program");
+        fs::create_dir(&program).expect("a folder");
+        program.init("main");
+        let commits = [("one", None), ("two", Some("0.3.0")), ("three", Some("0.4.0"))].map(|(text, tag)| {
+            fs::write(program.join("co"), text).expect("a file");
+            let commit = program.commit_all(text);
+            // A tag that is an object of its own has another id than its commit.
+            if let Some(tag) = tag {
+                program.run(&["-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", "-m", tag, tag]);
+            }
+            commit
+        });
+        let build = checkout.root.join("build");
+        fs::create_dir_all(build.join("co")).expect("a folder");
+        fs::write(build.join("co").join("Cargo.lock"), "one").expect("the lock file");
+        fs::write(build.join("version.toml"), settings).expect("the settings");
+        checkout.pin(&commits[0]);
+        let ran = checkout.update_from(&Versions::github(&checkout, &commits));
+        assert_eq!(ran.stopped(), None, "{}", ran.err);
+        let origin = folder.join("origin");
+        checkout.root.copy_to(&origin);
+        origin.run(&["checkout", "-q", "--detach"]);
+        let address = format!("https://github.com/{}", REPOSITORY);
+        checkout.git(&["remote", "add", "origin", &address]);
+        for (at, name) in [
+            (&origin, address),
+            (&program, format!("https://github.com/{PROGRAM_REPOSITORY}")),
+        ] {
+            checkout.git(&["config", &format!("url.{}.insteadOf", at.display()), &name]);
+        }
+        Versions {
+            checkout,
+            origin,
+            commits,
+            server: Releases::open(vec![Releases::holds(RELEASED); 6]),
+            requests: Mutex::default(),
+            approved: false,
+            squashes: false,
+            gone: false,
+        }
+    }
+
+    /// GitHub, which says that each of `commits` is on the main of co's repository with its checks passed.
+    fn github(checkout: &Checkout, commits: &[String]) -> FakeGitHub {
+        let mut github = FakeGitHub::cloned(&checkout.root);
+        for rev in commits {
+            let run = checked(rev);
+            let at = PROGRAM_REPOSITORY.to_owned();
+            github.holds.insert((at.clone(), rev.clone(), "main".to_owned()));
+            github.attempts.insert((at.clone(), run.id), jobs(&run));
+            github.head_runs_at.insert((at, rev.clone()), vec![run]);
+        }
+        github
+    }
+
+    /// `co version <to>`: what it prints, or why it stopped.
+    fn go(&self, to: &str) -> Result<String, Refusal> {
+        self.go_on(to, None)
+    }
+
+    /// `co version <to>`, with `--seen <seen>`.
+    fn go_on(&self, to: &str, seen: Option<&str>) -> Result<String, Refusal> {
+        let there = if self.gone {
+            &self.commits[..1]
+        } else {
+            &self.commits[..]
+        };
+        let mut github = Versions::github(&self.checkout, there);
+        let built = [(RELEASED, &self.commits[1]), (WRONG, &self.commits[2])];
+        github.built_of = built
+            .map(|(program, commit)| (program.into(), (own(commit), RELEASES.to_owned())))
+            .into();
+        for (at, (branch, _)) in self.requests.lock().whole().iter().enumerate() {
+            if !branch.is_empty() {
+                let link = Origin::link(at + 1);
+                let mut request = opened(link.clone(), self.origin.run(&["rev-parse", branch]));
+                request.head_branch = branch.clone();
+                github.prs.insert(link.to_string(), request);
+            }
+        }
+        let origin = self.origin.display().to_string();
+        let mut env = self.checkout.env.clone();
+        for (name, value) in [
+            ("GIT_AUTHOR_NAME", "t"),
+            ("GIT_AUTHOR_EMAIL", "t@t"),
+            ("GIT_COMMITTER_NAME", "t"),
+            ("GIT_COMMITTER_EMAIL", "t@t"),
+            ("RELEASES", &self.server.address),
+            (NAMED, &origin),
+        ] {
+            env.0.insert(OsString::from(name), OsString::from(value));
+        }
+        let heard = Heard {
+            launches: self.checkout.launches.clone(),
+            deaf: false,
+            failures: Mutex::default(),
+        };
+        let work = self.checkout._folder.path();
+        let way = Way {
+            update: Update {
+                checkout: self.checkout.root.clone(),
+                builds: work.join("co-update"),
+                github: &github,
+                env: &env,
+                tell: &heard,
+                page: &self.checkout,
+                min_free: 0,
+            },
+            requests: self,
+            work,
+        };
+        let mut out = Vec::new();
+        let args = VersionArgs {
+            to: to.parse().expect("a version or back"),
+            seen: seen.map(str::to_owned),
+        };
+        way.go(&args, &mut out)?;
+        Ok(String::from_utf8(out).expect("its output"))
+    }
+
+    /// Merges the request `number` and installs nothing, as a call that ends there.
+    fn merged(&self, number: usize) {
+        let branch = self.requests.lock().whole()[number - 1].0.clone();
+        let head = self.origin.run(&["rev-parse", &branch]).parse().expect("a commit");
+        self.merge(&Origin::link(number), &head).expect("its approvals");
+    }
+
+    /// Commits `text` as `path` on origin's main.
+    fn committed(&self, path: &str, text: &str) {
+        self.origin.run(&["checkout", "-q", "main"]);
+        fs::write(self.origin.join(path), text).expect("a file");
+        self.origin.commit_all(path);
+        self.origin.run(&["checkout", "-q", "--detach"]);
+    }
+
+    /// The branches of origin that a version's request may have.
+    fn branches(&self) -> String {
+        self.origin
+            .run(&["for-each-ref", "--format=%(refname:short)", "refs/heads/co-*"])
+    }
+}
+
+/// A version is tried in a checkout of its own, gets a request, and serves once that has its approvals; the way back brings
+/// the program before in the same way. Breaks: open the request before the trial; install without the merge; go back to
+/// the version that serves.
+#[test]
+fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
+    let mut versions = Versions::open(
+        "trial = [[\"/bin/sh\", \"-c\", \"\\\"$CO_TRIED\\\" settings > tried\"]]\n\
+         passed = [[\"/bin/sh\", \"-c\", \"echo $CO_VERSION is no draft >&2; exit 1\"]]\n",
+    );
+    let (first, before) = (versions.checkout.current(), versions.checkout.root.head());
+
+    let opened = versions.go("0.3.0").expect("a request");
+    let waits = versions.go("0.3.0").expect_err("an approval is missing").to_string();
+
+    let link = Origin::link(1);
+    assert!(opened.contains(&format!("{link} names ")), "{opened}");
+    assert!(
+        waits.contains("the step `merge`") && waits.contains("waits for an approval"),
+        "{waits}"
+    );
+    assert_eq!(
+        (versions.checkout.current(), versions.checkout.root.head()),
+        (first.clone(), before)
+    );
+    let changed = versions.origin.run(&["diff", "--name-only", "main", "co-0.3.0"]);
+    assert_eq!(changed, "build/co/Cargo.toml");
+    let body = versions.requests.lock().whole()[0].1.clone();
+    assert!(
+        body.contains(&versions.commits[1]) && body.contains(&versions.commits[0]),
+        "{body}"
+    );
+
+    versions.approved = true;
+    let live = versions.go("0.3.0").expect("live");
+    let second = versions.checkout.current();
+    let program = fs::read_to_string(versions.checkout.bin.join(&second)).expect("the program");
+    assert!(
+        live.ends_with(&format!("live: {}\n", own(&versions.commits[1]))),
+        "{live}"
+    );
+    assert_eq!(program, RELEASED);
+    assert!(live.contains("0.3.0 is no draft"), "{live}");
+
+    versions.go("back").expect("a request");
+    assert_eq!(versions.checkout.current(), second);
+    let live = versions.go("back").expect("live");
+    assert!(
+        live.ends_with(&format!("live: {}\n", own(&versions.commits[0]))),
+        "{live}"
+    );
+    assert_eq!(versions.checkout.current(), first);
+    for commit in &versions.commits[..2] {
+        let own = versions.checkout._folder.path().join("co-update/versions").join(commit);
+        assert!(own.join("tried.json").exists() && !own.join("checkout").exists());
+    }
+}
+
+/// Break: go on after a trial's command that failed.
+#[test]
+fn a_version_that_fails_its_trial_gets_no_request() {
+    let versions = Versions::open("trial = [[\"/bin/sh\", \"-c\", \"echo no such table >&2; exit 1\"]]\n");
+
+    let stopped = versions.go("0.3.0").expect_err("the trial").to_string();
+
+    assert!(
+        stopped.contains("the step `trial`") && stopped.contains("no such table"),
+        "{stopped}"
+    );
+    assert_eq!(versions.branches(), "");
+    assert!(versions.requests.lock().whole().is_empty());
+}
+
+/// Break: merge the request at whatever head it has.
+#[test]
+fn a_request_that_moved_after_its_trial_is_not_merged() {
+    let mut versions = Versions::open("");
+    versions.approved = true;
+    versions.go("0.3.0").expect("a request");
+    versions.origin.run(&["update-ref", "refs/heads/co-0.3.0", "main"]);
+
+    let stopped = versions.go("0.3.0").expect_err("another head").to_string();
+
+    assert!(stopped.contains("no trial of this machine passed"), "{stopped}");
+    assert_eq!(versions.requests.lock().whole()[0].0, "co-0.3.0");
+}
+
+/// Break: begin beside another one.
+#[test]
+fn a_second_call_says_which_version_is_under_way() {
+    let versions = Versions::open("");
+    let own = versions
+        .checkout
+        ._folder
+        .path()
+        .join("co-update/versions")
+        .join(&versions.commits[1]);
+    fs::create_dir_all(&own).expect("a folder");
+    let pipes = [own.join("up"), own.join("go")];
+    for pipe in &pipes {
+        assert!(Command::new("mkfifo").arg(pipe).status().expect("mkfifo").success());
+    }
+    let trial = format!(
+        "trial = [[\"/bin/sh\", \"-c\", \"echo up > '{}'; read word < '{}'\"]]\n",
+        pipes[0].display(),
+        pipes[1].display()
+    );
+    versions.committed("build/version.toml", &trial);
+
+    thread::scope(|scope| {
+        let first = scope.spawn(|| versions.go("0.3.0").map_err(|e| e.to_string()));
+        fs::read_to_string(&pipes[0]).expect("the trial runs");
+        let second = versions.go("back").expect_err("another one").to_string();
+        fs::write(&pipes[1], "go\n").expect("the trial goes on");
+
+        assert_eq!(second, "`co version 0.3.0` is under way");
+        first.join().expect("the first one").expect("a request");
+    });
+}
+
+/// Break: read the pin's last change as the version's, and install what main names before the way back.
+#[test]
+fn a_version_that_does_not_install_has_a_way_back() {
+    let mut versions = Versions::open("");
+    let first = versions.checkout.current();
+    versions.approved = true;
+    versions.go("0.3.0").expect("a request");
+    versions.gone = true;
+    let stopped = versions.go("0.3.0").expect_err("no such commit").to_string();
+    assert!(stopped.contains("the step `install`"), "{stopped}");
+
+    let opened = versions.go("back").expect("a request");
+    let live = versions.go("back").expect("live");
+
+    assert!(
+        opened.contains(&format!("{} names {}", Origin::link(2), own(&versions.commits[0]))),
+        "{opened}"
+    );
+    assert!(
+        live.ends_with(&format!("live: {}\n", own(&versions.commits[0]))),
+        "{live}"
+    );
+    assert_eq!(versions.checkout.current(), first);
+}
+
+/// Break: go back from the way back that merged, to the version it left.
+#[test]
+fn a_way_back_that_merged_and_did_not_install_goes_on() {
+    let mut versions = Versions::open("");
+    let first = versions.checkout.current();
+    versions.approved = true;
+    versions.go("0.3.0").expect("a request");
+    versions.go("0.3.0").expect("live");
+    versions.go("back").expect("a request");
+    versions.merged(2);
+
+    let live = versions.go("back").expect("live");
+
+    let again = versions.go("back").expect("live");
+
+    for said in [&live, &again] {
+        assert!(
+            said.ends_with(&format!("live: {}\n", own(&versions.commits[0]))),
+            "{said}"
+        );
+    }
+    assert_eq!(versions.checkout.current(), first);
+    assert_eq!(versions.requests.lock().whole().len(), 2);
+}
+
+/// Break: install what main names first, and tell the company that the version asked for passed.
+#[test]
+fn only_the_version_asked_for_is_installed_and_told_of() {
+    let mut versions = Versions::open("passed = [[\"/bin/sh\", \"-c\", \"echo $CO_VERSION passed >&2; exit 1\"]]\n");
+    versions.approved = true;
+    versions.go("0.3.0").expect("a request");
+    versions.go("0.3.0").expect("live");
+    versions.go("back").expect("a request");
+    versions.merged(2);
+    let second = versions.checkout.current();
+
+    let opened = versions.go("0.3.0").expect("a request");
+
+    assert!(opened.contains(&format!("{} names ", Origin::link(3))), "{opened}");
+    assert!(!opened.contains("0.3.0 passed"), "{opened}");
+    assert_eq!(versions.checkout.current(), second);
+}
+
+/// A trial that finds its checkout as a program of co does, by the git folder, and refuses the settings of `new.toml`.
+const REFUSES: &str = r#"trial = [["/bin/sh", "-c", '! test -e "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/build/new.toml"']]
+"#;
+
+/// Break: try in a worktree of the main checkout, whose settings a program then reads.
+#[test]
+fn a_request_whose_settings_its_program_refuses_fails_its_trial() {
+    let versions = Versions::open(REFUSES);
+    versions.committed("build/new.toml", "new = true\n");
+
+    let stopped = versions.go("0.3.0").expect_err("the trial").to_string();
+
+    assert!(stopped.contains("the step `trial`"), "{stopped}");
+    assert_eq!(versions.branches(), "");
+}
+
+/// An update takes away all but two programs, and one of another `company.toml` counts as another. Break: go back only with
+/// the program that `bin` holds.
+#[test]
+fn a_way_back_fetches_the_program_that_bin_holds_no_longer() {
+    let mut versions = Versions::open("");
+    let answers = [RELEASED, RELEASED, WRONG, WRONG, WRONG, RELEASED, RELEASED].map(Releases::holds);
+    versions.server = Releases::open(answers.into());
+    versions.approved = true;
+    for version in ["0.3.0", "0.4.0"] {
+        versions.go(version).expect("a request");
+        versions.go(version).expect("live");
+    }
+    let settings = versions.origin.run(&["show", "main:build/company.toml"]);
+    versions.committed("build/company.toml", &format!("{settings}\n# later\n"));
+    versions.go("0.4.0").expect("live with the new settings");
+
+    versions.go("back").expect("a request");
+    let live = versions.go("back").expect("live");
+
+    assert!(
+        live.ends_with(&format!("live: {}\n", own(&versions.commits[1]))),
+        "{live}"
+    );
+    let program = fs::read_to_string(versions.checkout.bin.join("co-current")).expect("the program");
+    assert_eq!(program, RELEASED);
+}
+
+/// The way back undoes the whole request that moved the pin, its settings too, and nothing that came after. Breaks: take
+/// the manifest's last change for the pin's; bring back the two files as they stood; try the program before on the settings that go.
+#[test]
+fn the_way_back_undoes_the_request_that_moved_the_pin() {
+    for squashes in [false, true] {
+        let mut versions = Versions::open(REFUSES);
+        versions.approved = true;
+        versions.squashes = squashes;
+        versions.go("0.3.0").expect("a request");
+        let origin = versions.origin.clone();
+        origin.run(&["checkout", "-q", "co-0.3.0"]);
+        fs::write(origin.join("build/new.toml"), "new = true\n").expect("a setting");
+        origin.commit_all("a setting of the new version");
+        origin.run(&["checkout", "-q", "--detach"]);
+        versions.merged(1);
+        versions.go("0.3.0").expect("live");
+        origin.run(&["checkout", "-q", "main"]);
+        let manifest = origin.join("build/co/Cargo.toml");
+        let text = fs::read_to_string(&manifest).expect("the manifest");
+        fs::write(&manifest, format!("# later\n{text}")).expect("the manifest");
+        origin.commit_all("a line of the manifest");
+        origin.run(&["checkout", "-q", "--detach"]);
+
+        versions.go("back").expect("a request");
+
+        let branch = versions.requests.lock().whole()[1].0.clone();
+        let changed = origin.run(&["diff", "--name-only", "main", &branch]);
+        assert_eq!(changed, "build/co/Cargo.toml\nbuild/new.toml");
+        let text = origin.run(&["show", &format!("{branch}:build/co/Cargo.toml")]);
+        assert!(
+            text.starts_with("# later\n") && text.contains(&versions.commits[0]),
+            "{text}"
+        );
+    }
+}
+
+/// A new fault stops each look until somebody says why it is no reason to go back. Breaks: pass over a fault that the time
+/// before has not; stop on one that every start brings, or that came before; read no log for a version that serves
+/// already; forget the reason, or take one before a look named a fault.
+#[test]
+fn a_new_fault_in_the_log_stops_each_look_until_it_is_seen() {
+    for (starts, earlier, stops) in [
+        ("[]", None, true),
+        ("[]", Some("2h"), true),
+        ("[]", Some("30m"), false),
+        ("[\"broken pipe\"]", None, false),
+    ] {
+        let mut versions = Versions::open(&format!(
+            "passed = [[\"/bin/sh\", \"-c\", \"echo told >&2; exit 1\"]]\n\
+             log = {{ file = \"daemon.log\", after = \"1s\", before = \"1h\", starts = {starts} }}\n"
+        ));
+        let log = versions.checkout._folder.path().join("daemon.log");
+        fs::write(&log, "").expect("the log");
+        versions.approved = true;
+        versions.go("0.3.0").expect("a request");
+        versions.go("0.3.0").expect("no fault yet");
+        let link = fs::symlink_metadata(versions.checkout.bin.join("co-current")).expect("the link");
+        let installed = Timestamp::try_from(link.modified().expect("its time")).expect("a time");
+        let earlier = earlier.map(|ago: &str| installed - ago.parse::<SignedDuration>().expect("a time"));
+        let lines = earlier.into_iter().chain([installed]).zip(17..);
+        let lines: String = lines
+            .map(|(at, id)| format!("{at} ERROR a broken pipe {id}\n"))
+            .collect();
+        fs::write(&log, lines).expect("the log");
+        let blind = versions.go_on("0.3.0", Some("a caller went away"));
+
+        let looked = versions.go("0.3.0").map_err(|e| e.to_string());
+
+        assert!(blind.is_err_and(|e| e.to_string().contains("named a fault that waits")));
+        let said = match &looked {
+            Ok(said) | Err(said) => said,
+        };
+        assert_eq!(looked.is_err(), stops, "{said}");
+        assert_eq!(said.contains("co version back"), stops, "{said}");
+        assert_eq!(said.contains("told"), !stops, "{said}");
+        if stops {
+            assert!(said.contains("1 times: ERROR a broken pipe #"), "{said}");
+            let seen = versions.go_on("0.3.0", Some("a caller went away")).expect("live");
+            let again = versions.go("0.3.0").expect("live");
+            for said in [seen, again] {
+                assert!(
+                    said.contains("seen, a caller went away, 1 times") && said.contains("told"),
+                    "{said}"
+                );
+            }
+        }
+    }
+}
+
+/// Breaks: count one fault under each of its ids; leave out a panic, which has no time of its own; take what came before.
+#[test]
+fn a_log_s_faults_are_counted_by_their_words() {
+    let log = "2026-12-25T18:00:00Z ERROR old: gone\n\
+               2026-12-25T18:10:01.5Z  WARN co: a slow answer ms=812 id=M-17\n\
+               2026-12-25T18:10:02Z  INFO co: ERROR in a text\n\
+               thread 'main' panicked at src/a.rs:3:9:\n\
+               2026-12-25T18:10:03Z  WARN co: a slow answer ms=90 id=M-4\n";
+    let at = |time: &str| time.parse().expect("a time");
+    let since = Faults::between(log, at("2026-12-25T18:10:00Z"), at("2026-12-25T18:20:00Z"));
+
+    let slow = "WARN co: a slow answer ms=# id=M-#";
+    assert_eq!(
+        since.new_since(&Faults::default()),
+        [(slow, 2), ("thread 'main' panicked at src/a.rs:#:#:", 1)]
+    );
+    assert_eq!(since.new_since(&since), []);
 }
 
 #[test]

@@ -3,9 +3,11 @@
 
 use std::fs;
 use std::io::{self, BufReader, ErrorKind, Read, Write as _};
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use cargo_metadata::Message;
+use co_core::company::Settings;
 use co_core::{At, IfThere as _};
 use jiff::{SignedDuration, Timestamp};
 use rustix::fs::statvfs;
@@ -36,7 +38,8 @@ impl Runs {
                 programs.push(program.map_err(RunsError::io(&folder))?.path());
             }
         }
-        programs.retain(|program| program.is_file());
+        let notes: Vec<PathBuf> = programs.iter().map(|program| Settings::made_note(program)).collect();
+        programs.retain(|program| program.is_file() && !notes.contains(program));
         programs.sort();
         Ok(programs)
     }
@@ -83,7 +86,8 @@ impl Runs {
         let kept = folder.join(name);
         // Where the disk can, this shares the bytes with cargo's own copy until cargo builds over that one.
         fs::copy(program, &kept).map_err(RunsError::io(&kept))?;
-        Ok(())
+        let note = Settings::made_note(&kept);
+        fs::write(&note, program.as_os_str().as_bytes()).map_err(RunsError::io(&note))
     }
 
     /// Removes what the clone of `entry` built before under `name`.
@@ -91,7 +95,9 @@ impl Runs {
         for other in self.with_programs()?.into_iter().filter(|other| other.id != entry.id) {
             if other.what.clone == entry.what.clone {
                 let before = self.file(other.id, KIND).join(name);
-                fs::remove_file(&before).if_there().map_err(RunsError::io(&before))?;
+                for before in [Settings::made_note(&before), before] {
+                    fs::remove_file(&before).if_there().map_err(RunsError::io(&before))?;
+                }
             }
         }
         Ok(())

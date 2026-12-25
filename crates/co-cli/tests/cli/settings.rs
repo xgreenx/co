@@ -1,15 +1,18 @@
 //! A program of any company: which one it serves, by the settings file beside it, and what it says without one.
 
+use std::env;
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead as _, BufReader};
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use co_core::company::Settings;
 use co_core::daemon::{Stamp, StoreId};
 use co_core::{Acts, Build, Home};
+use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::store::GitStore;
 use co_store::log::LogRow as _;
@@ -126,6 +129,564 @@ fn one_program_serves_the_company_of_the_file_beside_it() -> Outcome {
     Ok(())
 }
 
+/// A checkout of the sample company.
+struct Checkout(TempDir);
+
+impl Checkout {
+    fn open() -> Result<Checkout, Box<dyn Error>> {
+        let dir = tempfile::tempdir()?;
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample");
+        let copied = Command::new("cp")
+            .arg("-R")
+            .arg(sample.join("."))
+            .arg(dir.path())
+            .status()?;
+        assert!(copied.success());
+        Ok(Checkout(dir))
+    }
+
+    /// `file` with `from` written over by `to`.
+    fn turned(self, file: &str, from: &str, to: &str) -> Result<Checkout, Box<dyn Error>> {
+        let path = self.0.path().join(file);
+        let text = fs::read_to_string(&path)?;
+        assert!(text.contains(from), "{file}: {from}");
+        fs::write(&path, text.replacen(from, to, 1))?;
+        Ok(self)
+    }
+
+    /// What `co settings check` prints of it.
+    fn said(&self) -> Result<String, Box<dyn Error>> {
+        let installed = Installed::with(&settings("office"))?;
+        // A `git` of the checkout's `tools` comes first.
+        let path = env::var_os("PATH").unwrap_or_default();
+        let folders = [self.0.path().join("tools")].into_iter().chain(env::split_paths(&path));
+        let ran = Command::new(installed.program()?)
+            .args(["settings", "check"])
+            .arg(self.0.path())
+            .env("PATH", env::join_paths(folders)?)
+            .output()?;
+        let said = String::from_utf8(ran.stdout)?;
+        let faultless = !said.lines().any(|line| line.starts_with("- "));
+        // 3 is a list with a fault in it; 1 says that co could not check.
+        assert_eq!(
+            ran.status.code(),
+            Some(if faultless { 0 } else { 3 }),
+            "{said}{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        Ok(said)
+    }
+
+    /// The faults among it.
+    fn faults(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut faults: Vec<String> = Vec::new();
+        for line in self.said()?.lines() {
+            match (line.starts_with("- "), faults.last_mut()) {
+                (true, _) => faults.push(line.to_owned()),
+                (false, Some(fault)) if line.starts_with("  ") => *fault += line,
+                (false, _) => {}
+            }
+        }
+        Ok(faults)
+    }
+}
+
+/// Each kind of line is asked, and each wrong one is told. Break: leave a kind out of `Expected::unmet`.
+#[test]
+fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
+    let faults = Checkout::open()?.faults()?;
+    assert!(faults.is_empty(), "{faults:#?}");
+    let expected = "build/expected.toml";
+    for (from, to, told) in [
+        (
+            "lacks = [\"$name\"]",
+            "lacks = [\"dev-api\"]",
+            "the brief of developer has \"dev-api\"",
+        ),
+        (
+            "has = [\"Approve",
+            "has = [\"Refuse",
+            "agents/reviewer.md has no \"Refuse the exact commit you read\"",
+        ),
+        (
+            "gives = \"runs\"",
+            "gives = { refused-by = [\"work\"] }",
+            "\"ls ~/your-company-work\": it runs",
+        ),
+        ("secret = true", "secret = false", "\"ghp_{36}\": it counts as a secret"),
+        (
+            "needs = [[\"developer\"]]",
+            "needs = [[\"architect\"]]",
+            "docs/org.md needs developer, not architect",
+        ),
+        (
+            "gives = \"company\"",
+            "gives = \"person\"",
+            "docs/org.md of your-login/your-company is the company's to merge",
+        ),
+        ("gives = \"taken\"", "gives = { over = \"off\" }", "dev-1 takes it"),
+        ("held = false", "held = true", "\"The page loads faster.\" goes out"),
+        (
+            "The page loads faster.",
+            "your-company loads faster.",
+            "\"your-company loads faster.\" is held back",
+        ),
+    ] {
+        let faults = Checkout::open()?.turned(expected, from, to)?.faults()?;
+        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+    }
+    Ok(())
+}
+
+/// What co asks of every company. Each is written wrong alone; the break is to leave its question out of `Found::at`.
+#[test]
+fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
+    let (settings, roles) = (".claude/settings.json", "build/roles.toml");
+    for (file, from, to, told) in [
+        (
+            settings,
+            "hook write || true",
+            "hook wrote || true",
+            "no hook as `co hook settings` prints it: PreToolUse for Bash|",
+        ),
+        (
+            settings,
+            "\"timeout\": 30",
+            "\"timeout\": 1",
+            "prints it: SessionStart: \"$HOME/your-company/bin/co\" shims, 30 seconds",
+        ),
+        (
+            settings,
+            "{",
+            "{ \"disableAllHooks\": true,",
+            "`disableAllHooks` turns each hook off",
+        ),
+        (
+            settings,
+            "hook write || true\",",
+            "hook write || true\", \"async\": true,",
+            "no hook as `co hook settings` prints it: PreToolUse for Bash|",
+        ),
+        (
+            "build/git-hooks/public.config",
+            "[cC][oO]",
+            "co",
+            "it is not what `co hook clones` prints",
+        ),
+        ("build/limits.toml", "", "limit = 1\n", "build/limits.toml: "),
+        (
+            roles,
+            "[role.reviewer]\ntitle = \"Reviewer\"\ncard = \"reviewer\"",
+            "[role.reviewer]\ntitle = \"Reviewer\"\ncard = \"developer\"",
+            "docs/org.md cards without a role in build/roles.toml: Reviewer",
+        ),
+        (
+            "build/templates/brief/developer.md",
+            "",
+            "$pr\n",
+            "the brief of developer: ",
+        ),
+        (
+            "build/templates/brief/review.md",
+            "$pr",
+            "$request",
+            "the review brief of reviewer: ",
+        ),
+    ] {
+        let faults = Checkout::open()?.turned(file, from, to)?.faults()?;
+        assert!(
+            faults.iter().any(|fault| fault.contains(told)),
+            "{file}: {told}: {faults:#?}"
+        );
+    }
+    Ok(())
+}
+
+/// A value of `env` that looks like a credential is a fault before the file is merged, told by the variable's name alone.
+/// Break: leave the question out of `Found::company`.
+#[test]
+fn a_credential_in_the_company_s_env_is_a_fault() -> Outcome {
+    let value = format!("ghp_{}", "a1B2c3".repeat(6));
+    let env = format!("program = \"claude\"\nenv = {{ NODE_EXTRA_CA_CERTS = \"/tls/{value}\" }}");
+    let faults = Checkout::open()?
+        .turned("build/company.toml", "program = \"claude\"", &env)?
+        .faults()?;
+    let told =
+        "- build/company.toml: the value of NODE_EXTRA_CA_CERTS in `env` under `[claude]` looks like a credential";
+    assert_eq!(faults, [told]);
+    Ok(())
+}
+
+/// A hook of the company's own beside the printed ones is no fault. Break: hold each hook against the printed ones.
+#[test]
+fn a_hook_of_the_company_s_own_is_told_and_no_fault() -> Outcome {
+    let own = "\"Stop\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"bin/bell\" }] },";
+    let checkout = Checkout::open()?.turned(".claude/settings.json", "\"Stop\": [", own)?;
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    assert!(
+        checkout
+            .said()?
+            .contains("a hook that co does not print: Stop: bin/bell")
+    );
+    Ok(())
+}
+
+/// The page is fetched from its repository, read and asked its samples. Breaks: read no page; or take one that has no
+/// samples.
+#[test]
+fn the_page_that_the_company_names_answers_this_program() -> Outcome {
+    let answers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-web/answers");
+    let with = |list: &str, samples: bool| -> Result<Vec<String>, Box<dyn Error>> {
+        let checkout = Checkout::open()?;
+        let page = checkout.0.path().join("example/page");
+        fs::create_dir_all(page.join("page/answers"))?;
+        for (file, text) in [
+            ("page.json", list),
+            ("start.html", "the owner's"),
+            ("hello.html", "a stranger's"),
+        ] {
+            fs::write(page.join("page").join(file), text)?;
+        }
+        for answer in fs::read_dir(&answers)?.filter(|_| samples) {
+            let answer = answer?;
+            fs::copy(answer.path(), page.join("page/answers").join(answer.file_name()))?;
+        }
+        page.init("main");
+        let commit = page.commit_all("a page");
+        fs::write(
+            checkout.0.path().join("build/web.toml"),
+            format!("repository = \"example/page\"\ncommit = \"{commit}\"\n"),
+        )?;
+        fs::create_dir(checkout.0.path().join("tools"))?;
+        let here = checkout.0.path().display();
+        checkout.0.path().join("tools/git").script(&format!(
+            "#!/bin/sh\nPATH=\"${{PATH#*:}}\"\nfor arg; do\n  shift\n  case \"$arg\" in https://github.com/*) \
+             arg=\"{here}/${{arg#https://github.com/}}\" ;; esac\n  set -- \"$@\" \"$arg\"\ndone\nexec git \"$@\"\n"
+        ))?;
+        checkout.faults()
+    };
+    let list = r#"{"version": 1, "owner": "start.html", "stranger": "hello.html", "open": []}"#;
+    let faults = with(list, true)?;
+    assert!(faults.is_empty(), "{faults:#?}");
+    let faults = with(list, false)?;
+    assert!(
+        faults[0].contains("the page keeps no copy of the samples"),
+        "{faults:#?}"
+    );
+    let faults = with("{}", true)?;
+    assert!(
+        faults[0].starts_with("- build/web.toml: ") && faults.len() == 1,
+        "{faults:#?}"
+    );
+    Ok(())
+}
+
+/// A table that no program reads does nothing, and nobody is told. A reader of the company's own counts where it names
+/// the table. Break: take each reader's word.
+#[test]
+fn a_table_that_nobody_reads_is_a_fault() -> Outcome {
+    let with = |reader: Option<&str>| -> Result<Vec<String>, Box<dyn Error>> {
+        let checkout = Checkout::open()?;
+        fs::write(checkout.0.path().join("build/ideas.toml"), "")?;
+        let Some(text) = reader else { return checkout.faults() };
+        fs::write(checkout.0.path().join("build/daily.py"), text)?;
+        let read_by = "[read-by]\n\"ideas.toml\" = \"build/daily.py\"\n\n[[text]]";
+        checkout.turned("build/expected.toml", "[[text]]", read_by)?.faults()
+    };
+    assert!(with(None)?[0].starts_with("- build/ideas.toml: nobody reads it"));
+    assert!(with(Some("open('other.toml')"))?[0].contains("build/daily.py does not name ideas.toml"));
+    assert!(with(Some("open('ideas.toml')"))?.is_empty());
+    Ok(())
+}
+
+/// A line reads files of the checkout alone: neither a whole path, nor one with `..`, nor a link leads out, and one that
+/// is not there is told the same. Breaks: join the path as the line says it, in `[[text]]` and in `read-by`; or look at
+/// the path without following its links.
+#[test]
+fn a_line_reads_no_file_outside_the_checkout() -> Outcome {
+    let outside = tempfile::tempdir()?;
+    let file = outside.path().join("notes.md");
+    fs::write(&file, "Approve the exact commit you read, ideas.toml")?;
+    let name = outside
+        .path()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("a name")?;
+    let whole = file.display().to_string();
+    for path in [
+        whole.clone(),
+        format!("../{name}/notes.md"),
+        "linked.md".to_owned(),
+        format!("{whole}.gone"),
+    ] {
+        let checkout = Checkout::open()?;
+        symlink(&file, checkout.0.path().join("linked.md"))?;
+        fs::write(checkout.0.path().join("build/ideas.toml"), "")?;
+        let read_by = format!("[read-by]\n\"ideas.toml\" = {path:?}\n\n[[text]]");
+        let faults = checkout
+            .turned(
+                "build/expected.toml",
+                "[\"agents/reviewer.md\"]",
+                &format!("[{path:?}]"),
+            )?
+            .turned("build/expected.toml", "[[text]]", &read_by)?
+            .faults()?;
+        let told = format!("{path}: it lies outside the checkout");
+        let refused = faults.iter().filter(|fault| fault.contains(&told)).count();
+        assert_eq!((refused, faults.len()), (2, 2), "{path}: {faults:#?}");
+    }
+    Ok(())
+}
+
+/// The long texts and the short ones beside them. Breaks, each in turn: compare no steps, no decisions, no length of a
+/// rule, no length of them all, and no place of `recall.toml`.
+#[test]
+fn a_short_text_lists_what_the_long_one_has_and_stays_short() -> Outcome {
+    let with = |file: &str, text: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        let checkout = Checkout::open()?;
+        for (name, text) in [
+            ("docs/flow.md", "| 1 | **Intake** | a |\n| 2 | **Plan** | b |\n"),
+            ("docs/flow-steps.md", "1. **Intake** a\n2. **Plan** b\n"),
+            ("docs/decisions.md", "- **D-001 One** a\n- **D-002 Two** b\n"),
+            ("docs/rules.md", "- **D-001 One** a\n- **D-002 Two** b\n"),
+            ("build/recall.toml", "guides = [\"docs\"]\n"),
+            (file, text),
+        ] {
+            fs::write(checkout.0.path().join(name), text)?;
+        }
+        checkout.faults()
+    };
+    assert!(
+        with("docs/other.md", "")?.is_empty(),
+        "{:#?}",
+        with("docs/other.md", "")?
+    );
+    let long = format!("- **D-001 One** {}\n- **D-002 Two** b\n", "a".repeat(420));
+    let agent = "Read `docs/org.md` and `docs/other.md`.";
+    for (file, text, told) in [
+        (
+            "docs/flow-steps.md",
+            "1. **Intake** a\n2. **Planning** b\n",
+            "differs from docs/flow.md in 2 Plan, 2 Planning",
+        ),
+        (
+            "docs/flow-steps.md",
+            "2. **Plan** b\n1. **Intake** a\n",
+            "differs from docs/flow.md in the order, or one twice",
+        ),
+        (
+            "docs/flow.md",
+            "No table.\n",
+            "docs/flow.md: nothing in it reads as docs/flow-steps.md lists it",
+        ),
+        (
+            "docs/rules.md",
+            "- **D-001 One** a\n",
+            "docs/rules.md: it differs from docs/decisions.md in D-002",
+        ),
+        ("docs/rules.md", &long, "docs/rules.md: D-001 has 420 bytes or more"),
+        (
+            "build/recall.toml",
+            "guides = [\"docs\", \"notes\"]\n",
+            "build/recall.toml: notes holds no text",
+        ),
+        ("build/templates/agent.md", agent, "docs/other.md: No such file"),
+    ] {
+        let faults = with(file, text)?;
+        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+    }
+    let checkout = Checkout::open()?;
+    fs::write(
+        checkout.0.path().join("build/templates/agent.md"),
+        "Read `docs/org.md`.",
+    )?;
+    fs::write(
+        checkout.0.path().join("docs/org.md"),
+        format!(
+            "{}{}",
+            fs::read_to_string(checkout.0.path().join("docs/org.md"))?,
+            "a".repeat(19_000)
+        ),
+    )?;
+    let faults = checkout.faults()?;
+    assert!(
+        faults.iter().any(|fault| fault.contains("19000 are too many")),
+        "{faults:#?}"
+    );
+    Ok(())
+}
+
+/// Every fault is told at once. Break: stop at the first one.
+#[test]
+fn every_wrong_line_is_told_at_once() -> Outcome {
+    let expected = "build/expected.toml";
+    let checkout = Checkout::open()?
+        .turned(expected, "held = false", "held = true")?
+        .turned(expected, "secret = true", "secret = false")?;
+    assert_eq!(checkout.faults()?.len(), 3, "{:#?}", checkout.faults()?);
+    Ok(())
+}
+
+/// A rule that a line names and no table has is a fault of the line; a call fires the rules it names, in their order.
+/// Breaks: compare what fires alone, and a line that names a rule nobody has is told as one that did not fire; or read
+/// every role's rules for a line that names one.
+#[test]
+fn a_line_names_the_rules_that_its_call_fires() -> Outcome {
+    let rules = "[[rule]]\nname = \"listing\"\nroles = [\"developer\"]\nwhen = [{ command = '^ls' }]\nsay = { live = true, line = \"Look closely.\" }\n";
+    let told = |fires: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        Checkout::open()?
+            .turned("build/triggers.toml", "rule = []\n", rules)?
+            .turned(
+                "build/expected.toml",
+                "[\"ls -la\", \"git status\"]\nfires = []",
+                &format!("[\"ls -la\"]\nfires = {fires}"),
+            )?
+            .faults()
+    };
+    assert!(told("[\"listing\"]")?.is_empty(), "{:#?}", told("[\"listing\"]")?);
+    let faults = told("[]")?;
+    assert!(faults[0].ends_with("fires listing, not nothing"), "{faults:#?}");
+    assert!(told("[\"listing\"]\nrole = \"developer\"")?.is_empty());
+    let faults = told("[\"listing\"]\nrole = \"reviewer\"")?;
+    assert!(faults[0].ends_with("fires nothing, not listing"), "{faults:#?}");
+    let faults = told("[\"gone\"]")?;
+    assert!(faults[0].ends_with("triggers.toml has no rule gone"), "{faults:#?}");
+    Ok(())
+}
+
+/// Nobody empties the file unseen, nor writes what is asked of nobody. Breaks: take an empty kind; or let a key pass that
+/// no kind has.
+#[test]
+fn a_kind_without_a_line_and_an_unknown_word_are_refused() -> Outcome {
+    let name = "[[name]]\nwhy = \"a plain sentence goes out\"\ntexts = [\"The page loads faster.\"]\nheld = false\n";
+    for (from, to, told) in [
+        (name, "", "missing field `name`"),
+        (name, "[[names]]\nheld = false\n", "unknown field `names`"),
+        (
+            "held = false",
+            "held = false\nheld_by = \"us\"",
+            "unknown field `held_by`",
+        ),
+        ("in = \"note\"", "in = \"letter\"", "unknown variant `letter`"),
+        (
+            "texts = [\"The page loads faster.\"]",
+            "texts = []",
+            "an empty list asks nothing",
+        ),
+        (
+            "texts = [\"ghp_{36}\"",
+            "texts = [\"{key}\"",
+            "nothing fills the blank {key}",
+        ),
+    ] {
+        let faults = Checkout::open()?.turned("build/expected.toml", from, to)?.faults()?;
+        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+    }
+    let checkout = Checkout::open()?;
+    let file = checkout.0.path().join("build/expected.toml");
+    let text = fs::read_to_string(&file)?.replace(name, "");
+    fs::write(&file, format!("name = []\n{text}"))?;
+    let faults = checkout.faults()?;
+    assert!(
+        faults.iter().any(|fault| fault.contains("an empty list asks nothing")),
+        "{faults:#?}"
+    );
+    Ok(())
+}
+
+/// A line that would hold whatever the checkout says is refused. Breaks, each in turn: look for the end of `between` from
+/// the start of its first phrase; take an empty phrase; ask the rules of a role that nobody has; pass over what stands
+/// beside `failed`; take a trigger that names no call.
+#[test]
+fn a_line_that_asks_nothing_is_refused() -> Outcome {
+    let of = "of = { file = [\"agents/reviewer.md\"] }";
+    let has = "has = [\"Approve the exact commit you read\", \"You change nothing in the pull request yourself.\"]";
+    let call = "given = [\"ls -la\", \"git status\"]\nfires = []";
+    for (from, to, told) in [
+        (
+            of,
+            "of = { file = [\"agents/reviewer.md\"] }\nbetween = [\"Approve the\", \"Approve the\"]",
+            "has no \"Approve the\" behind \"Approve the\"",
+        ),
+        (has, "has = [\"\"]", "an empty phrase asks nothing"),
+        (
+            call,
+            "given = [\"ls -la\"]\nfires = []\nrole = \"develoer\"",
+            "develoer",
+        ),
+        (
+            call,
+            "given = [\"ls -la\"]\nfailed = [\"denied\"]\nfires = []",
+            "`failed` stands without",
+        ),
+        (call, "fires = []", "it names no call"),
+    ] {
+        let faults = Checkout::open()?.turned("build/expected.toml", from, to)?.faults()?;
+        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+    }
+    Ok(())
+}
+
+/// A company sets a proxy's variables alone for the claude that `co` starts, each in its own form. The refusal names the
+/// variable and never its value. Breaks: take any name; take any value; let the file's reader refuse, which shows the line.
+#[test]
+fn a_claude_starts_with_a_proxy_s_variables_alone() -> Outcome {
+    let ran = |name: &str, value: &str| {
+        let env = format!("program = \"claude\"\nenv = {{ {name} = \"{value}\" }}");
+        Installed::with(&settings("office").replace("program = \"claude\"", &env))
+    };
+    for (name, value) in [
+        ("HTTPS_PROXY", "http://127.0.0.1:8080"),
+        ("HTTP_PROXY", "https://proxy.office.example/"),
+        ("HTTPS_PROXY", "http://[::1]:8080"),
+        ("NO_PROXY", "127.0.0.1,localhost,*.office.example"),
+        ("NODE_EXTRA_CA_CERTS", "~/.proxy/tls/ca.pem"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "placeholder"),
+    ] {
+        let done = ran(name, value)?.hooks()?;
+        assert!(
+            done.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+    }
+    for name in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_BASE_URL",
+        "BASH_ENV",
+        "CLAUDE_CONFIG_DIR",
+        "DYLD_INSERT_LIBRARIES",
+        "HOME",
+        "NODE_OPTIONS",
+        "PATH",
+        "https_proxy",
+    ] {
+        let said = ran(name, "a-value-to-hide")?.refusal()?;
+        assert!(
+            said.contains(&format!("a proxy's variables alone, and {name} is none")),
+            "{said}"
+        );
+        assert!(!said.contains("a-value-to-hide"), "{said}");
+    }
+    for (name, value) in [
+        ("HTTPS_PROXY", "http://lin:{}@proxy.example:8080"),
+        ("HTTP_PROXY", "http://{}@proxy.example"),
+        ("HTTPS_PROXY", "http://proxy.example/?token={}"),
+        ("HTTPS_PROXY", "socks5://{}.example"),
+        ("NO_PROXY", "localhost,lin:{}@proxy.example"),
+        ("NODE_EXTRA_CA_CERTS", "{}/ca.pem"),
+        ("NODE_EXTRA_CA_CERTS", "/tls/ca.pem\\n--require={}"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "{}-token"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "placeholder-{}"),
+        ("HTTPS_PROXY", ""),
+    ] {
+        let said = ran(name, &value.replace("{}", "hidden"))?.refusal()?;
+        assert!(said.contains(&format!("the value of {name} in `env` is not")), "{said}");
+        assert!(!said.contains("hidden"), "{said}");
+    }
+    Ok(())
+}
+
 /// The App's settings beside the program alone make a company with an App, so that a checkout that lost them moves no
 /// call to the owner's account. Break: ask the checkout's folder alone.
 #[test]
@@ -165,6 +726,22 @@ fn a_program_without_settings_says_what_is_missing_and_what_comes_next() -> Outc
             assert!(ran.status.success() && !ran.stdout.is_empty(), "{asked}");
         }
     }
+    Ok(())
+}
+
+/// A build's program that was copied serves the sample as it does where cargo put it. Break: ask only where it lies; or
+/// believe a note that names another build's folder.
+#[test]
+fn a_copy_of_a_build_s_program_serves_the_sample_by_the_note_of_its_place() -> Outcome {
+    let installed = Installed::named("samples")?;
+    let note = Settings::made_note(&installed.program()?);
+
+    fs::write(&note, env!("CARGO_BIN_EXE_co"))?;
+    let ran = installed.hooks()?;
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+
+    fs::write(&note, "/another/target/debug/co")?;
+    assert!(installed.refusal()?.contains("no settings yet"));
     Ok(())
 }
 

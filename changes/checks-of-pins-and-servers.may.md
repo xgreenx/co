@@ -1,0 +1,1 @@
+- **Three more checks of `co`'s own for `checks.toml`:** `role_pin` tells that the commit your roles are written from trails its branch, `[check.mcp_server]` that a session which starts now does not get an MCP server of this machine, and `[check.deployed_image]` that a deployment does not run its newest image, or that the image falls behind its base.

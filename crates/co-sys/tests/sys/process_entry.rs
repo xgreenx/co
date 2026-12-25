@@ -112,3 +112,23 @@ fn a_process_entry_names_its_program_and_its_start() {
     );
     assert_eq!(Process(pid).entry(), None);
 }
+
+/// Memory a process fills adds to what it holds, and a reaped one holds none. Break: read what is shared.
+#[test]
+fn a_process_s_memory_grows_by_what_it_fills() {
+    const FILLED: usize = 64 * 1024 * 1024;
+    let own = Process(i32::try_from(std::process::id()).expect("a pid fits an i32"));
+    let before = own.memory().expect("this process's memory");
+    let filled = std::hint::black_box(vec![1_u8; FILLED]);
+    let after = own.memory().expect("this process's memory");
+    let grown = after.saturating_sub(before);
+    // The other tests of this program take and free some at the same time.
+    let half = FILLED as u64 / 2;
+    assert!((half..half * 4).contains(&grown), "{before} to {after}");
+    drop(filled);
+
+    let mut child = Command::new("/usr/bin/true").spawn().expect("true runs");
+    let pid = i32::try_from(child.id()).expect("a pid fits an i32");
+    child.wait().expect("true ends");
+    assert_eq!(Process(pid).memory(), None);
+}

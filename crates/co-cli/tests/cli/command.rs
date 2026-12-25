@@ -841,6 +841,7 @@ fn each_command_meets_the_queue_as_it_says() {
         (
             QueueCheck::Read,
             &[
+                "version back",
                 "msg inbox",
                 "msg list --with dev-2 word",
                 "msg unread",
@@ -892,6 +893,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "commands",
                 "settings",
                 "settings acts folder",
+                "settings check folder",
                 "settings web folder",
                 "staff card",
                 "staff list --json",
@@ -941,6 +943,7 @@ fn each_command_meets_the_queue_as_it_says() {
             QueueCheck::Forward,
             &[
                 "page live",
+                "version 0.3.0",
                 "tell T-0001 --body-file -",
                 "task move T-0001 now",
                 "order set --file - --base none",

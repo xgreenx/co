@@ -107,6 +107,30 @@ impl Process {
         })
     }
 
+    /// The memory the process holds, in bytes, as Activity Monitor and `footprint` count it: what is its own, the
+    /// compressed part too. None when no process runs at this pid or it is another user's.
+    #[cfg(target_os = "macos")]
+    pub fn memory(self) -> Option<u64> {
+        // SAFETY: `rusage_info_v4` is plain C data, for which all-zero bytes are a value.
+        let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is the `repr(C)` struct of the flavor asked for and outlives the call; proc_pid_rusage writes
+        // that struct alone and returns 0 once it has.
+        let failed = unsafe { libc::proc_pid_rusage(self.0, libc::RUSAGE_INFO_V4, (&raw mut info).cast()) };
+        (failed == 0).then_some(info.ri_phys_footprint)
+    }
+
+    /// The memory the process holds, in bytes: what is its own, the swapped part too. None when no process runs at this
+    /// pid.
+    #[cfg(not(target_os = "macos"))]
+    pub fn memory(self) -> Option<u64> {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", self.0)).ok()?;
+        let kib = |name: &str| -> Option<u64> {
+            let line = status.lines().find_map(|line| line.strip_prefix(name))?;
+            line.split_whitespace().next()?.parse().ok()
+        };
+        Some((kib("RssAnon:")? + kib("VmSwap:")?) * 1024)
+    }
+
     /// Off macOS no pid version is read.
     #[cfg(not(target_os = "macos"))]
     pub fn version(self) -> Option<i32> {

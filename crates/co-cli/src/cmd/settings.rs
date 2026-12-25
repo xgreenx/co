@@ -1,4 +1,9 @@
-//! `settings`: the files of the company's `build/`, each read as the services, the hooks and the launchers read it.
+//! `settings`: the files of the company's `build/`, each read as the services, the hooks and the launchers read it, and
+//! `settings check`: what they and the company's texts must say.
+
+pub mod check;
+mod checkout;
+mod expected;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -11,7 +16,8 @@ use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
 use co_command::names::NamesFile;
-use co_core::{Acts, Build, Config, Refusal, SettingsReader};
+use co_core::company::claude_env;
+use co_core::{Acts, Approvals, Build, Config, Refusal, SettingsReader};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
 use co_github::{MainRow, Runnable as _};
@@ -36,12 +42,15 @@ use co_watch::runwatch::Watched;
 use co_watch::weekly::WeeklyRuns;
 use co_web::{WebPage, sample};
 use serde::de::IgnoredAny;
+use thiserror::Error;
 
+use self::check::Found;
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
 use crate::cmd::hook::unlisted::AsksToml;
 use crate::cmd::msg::Print;
-use crate::{Checked, Command, Context};
+use crate::cmd::update::version::Trials;
+use crate::{Checked, Command, Context, NO};
 
 /// `co settings`: reads every setting, and prints those the services read at their start, one name a line, as
 /// `co update` asks for them.
@@ -59,6 +68,11 @@ enum Alone {
     Acts {
         /// The folder of `acts.toml`.
         folder: PathBuf,
+    },
+    /// Read a checkout's settings and texts, ask them each line of `build/expected.toml`, and list all that is wrong.
+    Check {
+        /// The checkout; without it the main one.
+        folder: Option<PathBuf>,
     },
     /// Read the owner's page from a folder, whole, as `co page` does at its start, and compare the answers it was built
     /// for with this program's.
@@ -78,6 +92,18 @@ impl Command for SettingsArgs {
     /// first that does not read is the refusal. A switch that a file leaves out, and a key that waits for a later version, is told on standard error: `co update`
     /// reads the names.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        if let Some(Alone::Check { folder }) = self.alone {
+            let found = Found::at(
+                &folder.map_or_else(|| ctx.company.main_checkout(), Ok)?,
+                ctx.company.home()?,
+                ctx.company.env(),
+            )?;
+            ctx.out.print(&found)?;
+            return Ok(match found.wrong().is_empty() {
+                true => ExitCode::SUCCESS,
+                false => ExitCode::from(NO),
+            });
+        }
         let main = ctx.company.main_checkout()?;
         let build = Build::at(main.join("build"));
         match self.alone {
@@ -102,7 +128,7 @@ impl Command for SettingsArgs {
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            None => {}
+            Some(Alone::Check { .. }) | None => {}
         }
         for setting in Setting::ALL {
             setting
@@ -135,7 +161,23 @@ impl Command for SettingsArgs {
                 ctx.out.print(format_args!("{setting}\n"))?;
             }
         }
+        let refused = |e: &dyn Error| Refusal::new(format!("co settings: build/company.toml: {e}"));
+        let approvals = Config::load(&build).map_err(|e| refused(&e))?.approvals;
+        SecretValue::none_in(claude_env(), &approvals).map_err(|e| refused(&e))?;
         Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// A variable of `[claude] env` whose value has the shape of a credential, by its name alone.
+#[derive(Debug, Error)]
+#[error("the value of {0} in `env` under `[claude]` looks like a credential")]
+struct SecretValue(String);
+
+impl SecretValue {
+    /// Refuses the first variable of `env` with such a value.
+    fn none_in(env: &BTreeMap<String, String>, approvals: &Approvals) -> Result<(), SecretValue> {
+        let secret = env.iter().find(|(_, value)| approvals.note_secret(value).is_some());
+        secret.map_or(Ok(()), |(name, _)| Err(SecretValue(name.clone())))
     }
 }
 
@@ -208,6 +250,8 @@ pub enum Setting {
     Slack,
     /// The hints a session gets at a certain command or output.
     Triggers,
+    /// How a version of `co` is tried, and looked at once it serves.
+    Version,
     /// The tool servers of a woken member.
     Wake,
 }
@@ -248,6 +292,7 @@ impl Setting {
         Setting::Shell,
         Setting::Slack,
         Setting::Triggers,
+        Setting::Version,
         Setting::Wake,
     ];
 
@@ -287,6 +332,7 @@ impl Setting {
             Setting::Shell => "shell.toml",
             Setting::Slack => "slack.toml",
             Setting::Triggers => "triggers.toml",
+            Setting::Version => "version.toml",
             Setting::Wake => "wake.toml",
         }
     }
@@ -313,6 +359,7 @@ impl Setting {
                 | Setting::Shell
                 | Setting::Slack
                 | Setting::Triggers
+                | Setting::Version
         )
     }
 
@@ -393,6 +440,7 @@ impl Setting {
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
             Setting::Triggers => drop(Table::of(build)?),
+            Setting::Version => drop(Trials::of(build)?),
             Setting::Wake => drop(WakeServers::of(build)?),
         }
         Ok(())

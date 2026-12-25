@@ -1,0 +1,296 @@
+//! `co settings check`: all that is wrong in a checkout's settings and texts, as a list.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::fs;
+use std::path::Path;
+use std::sync::LazyLock;
+
+use co_command::git::PublicClones;
+use co_core::company::Settings;
+use co_core::{Build, Config, Env, Home, IfThere as _, Refusal, pattern};
+use co_ledger::Guide;
+use co_roles::roles::Templates;
+use co_web::{WebPage, sample};
+use regex::Regex;
+
+use super::checkout::{Checkout, Within as _};
+use super::expected::{Expected, FILE};
+use super::{SecretValue, Setting};
+use crate::cmd::hook::closed::SETTINGS;
+use crate::cmd::hook::settings::{Standing, Standings};
+use crate::cmd::update::beside::Folder;
+use crate::cmd::update::web::{WEB, Web};
+
+/// The company's own table, and the ones beside the settings that a program of co reads.
+const COMPANY: &str = "company.toml";
+const TABLES: [&str; 3] = [COMPANY, "web.toml", FILE];
+/// The file of git's settings for the clones that strangers read.
+const CLONES: &str = "git-hooks/public.config";
+/// The most bytes of the documents that a role's text points at, together: each session reads them at its start.
+const DOCUMENTS: usize = 19_000;
+/// The most bytes of one rule.
+const RULE: usize = 420;
+
+/// A blank of a brief that nothing filled in; other words with a `$` are shell.
+static UNFILLED: LazyLock<Regex> =
+    pattern!(r"\$\{?(?:key|title|card|task|name|manager|reports|runs|pin|about|part|position|pr|lens)\b");
+/// A document that a template names.
+static DOCUMENT: LazyLock<Regex> = pattern!(r"`(docs/[\w.-]+\.md)`");
+/// A step of the flow's table, and one of the short flow.
+static STEP: LazyLock<Regex> = pattern!(r"(?m)^\| (\d+) \| \*\*([^*]+)\*\*");
+static SHORT_STEP: LazyLock<Regex> = pattern!(r"(?m)^(\d+)\. \*\*([^*]+)\*\*");
+/// The title of a decision, and of its rule.
+static DECISION: LazyLock<Regex> = pattern!(r"(?m)^- \*\*(D-\d{3}) .*$");
+
+/// What a check found.
+#[derive(Debug, Default)]
+pub struct Found {
+    wrong: Vec<String>,
+    told: Vec<String>,
+}
+
+impl Found {
+    /// What is wrong in the checkout `root` of the owner of `home`; the page it names is fetched with `env`.
+    pub fn at(root: &Path, home: &Home, env: &Env) -> Result<Found, Refusal> {
+        let root = root
+            .canonicalize()
+            .map_err(|e| Refusal::new(format!("{}: {e}", root.display())))?;
+        let build = Build::at(root.join("build"));
+        let mut found = Found::default();
+        let expected = match build.read::<Expected>(FILE) {
+            Ok(expected) => Some(expected),
+            Err(e) => {
+                found.wrong.push(format!("build/{FILE}: {e}"));
+                None
+            }
+        };
+        found.tables(&build, expected.as_ref())?;
+        found.company(&root, &build);
+        found.texts(&root, &build);
+        found.page(&root, env);
+        match Checkout::of(&root, home, env) {
+            Ok(checkout) => {
+                found.briefs(&checkout);
+                let unmet = expected.map(|expected| expected.unmet(&checkout)).unwrap_or_default();
+                found.wrong.extend(unmet.iter().map(ToString::to_string));
+            }
+            Err(why) => found.wrong.push(why.to_string()),
+        }
+        Ok(found)
+    }
+
+    /// Each thing that is wrong.
+    pub fn wrong(&self) -> &[String] {
+        &self.wrong
+    }
+
+    /// Notes what `checked` says is wrong with `what`.
+    fn hold<T>(&mut self, what: &str, checked: Result<T, impl fmt::Display>) -> Option<T> {
+        checked.map_err(|e| self.wrong.push(format!("{what}: {e}"))).ok()
+    }
+
+    /// Each table reads, and none is there that nobody reads.
+    fn tables(&mut self, build: &Build, expected: Option<&Expected>) -> Result<(), Refusal> {
+        for setting in Setting::ALL {
+            self.hold(&format!("build/{setting}"), setting.read(build));
+        }
+        self.hold("build/roles.toml", build.seats());
+        let mut read: BTreeSet<&str> = Setting::ALL.map(Setting::file).into_iter().chain(TABLES).collect();
+        for (table, reader) in expected.iter().flat_map(|expected| &expected.read_by) {
+            match build.checkout().read_within(reader) {
+                Ok(text) if text.contains(table.as_str()) => {}
+                Ok(_) => self
+                    .wrong
+                    .push(format!("build/{FILE}: read-by: {reader} does not name {table}")),
+                Err(e) => self.wrong.push(format!("build/{FILE}: read-by: {reader}: {e}")),
+            }
+            read.insert(table);
+        }
+        let folder = build.path();
+        let unread = |e| Refusal::new(format!("{}: {e}", folder.display()));
+        let mut tables = BTreeSet::new();
+        for entry in fs::read_dir(folder).map_err(unread)? {
+            let name = entry.map_err(unread)?.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".toml") && !read.contains(name.as_str()) {
+                tables.insert(name);
+            }
+        }
+        let nobody = tables.iter().map(|table| {
+            format!("build/{table}: nobody reads it; `read-by` in build/{FILE} names a reader that is no part of co")
+        });
+        self.wrong.extend(nobody);
+        Ok(())
+    }
+
+    /// The hooks and the public clones are what co prints for the company of the checkout.
+    fn company(&mut self, root: &Path, build: &Build) {
+        let (what, file) = (format!("build/{COMPANY}"), build.path().join(COMPANY));
+        let text = self.hold(&what, fs::read_to_string(&file));
+        let Some(company) = text.and_then(|text| self.hold(&what, Settings::read(&file, &text))) else {
+            return;
+        };
+        // Settings that do not load are told where the lines are asked.
+        if let Ok(config) = Config::load(build) {
+            self.hold(&what, SecretValue::none_in(&company.claude_env, &config.approvals));
+        }
+        let clones = PublicClones::of(&company.checkout, &company.public_repositories);
+        match fs::read_to_string(build.path().join(CLONES)).if_there() {
+            Ok(None) if company.public_repositories.is_empty() => {}
+            Ok(Some(text)) if text == clones => {}
+            Ok(_) => self
+                .wrong
+                .push(format!("build/{CLONES}: it is not what `co hook clones` prints")),
+            Err(e) => self.wrong.push(format!("build/{CLONES}: {e}")),
+        }
+        let text = self.hold(SETTINGS, fs::read_to_string(root.join(SETTINGS)));
+        let hooks = text.and_then(|text| self.hold(SETTINGS, serde_json::from_str::<Standings>(&text)));
+        let Some(hooks) = hooks else { return };
+        if hooks.off {
+            self.wrong
+                .push(format!("{SETTINGS}: `disableAllHooks` turns each hook off"));
+        }
+        let (printed, stand) = (Standing::printed(&company.checkout), hooks.all());
+        let missing = printed.iter().filter(|hook| !stand.contains(hook));
+        self.wrong
+            .extend(missing.map(|hook| format!("{SETTINGS}: no hook as `co hook settings` prints it: {hook}")));
+        let own = stand.iter().filter(|hook| !printed.contains(hook));
+        self.told
+            .extend(own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")));
+    }
+
+    /// What `co recall` searches is there, and the short texts hold the long ones' steps and decisions and stay short.
+    fn texts(&mut self, root: &Path, build: &Build) {
+        let missing = self
+            .hold("build/recall.toml", Guide::missing(build))
+            .unwrap_or_default();
+        self.wrong.extend(
+            missing
+                .iter()
+                .map(|place| format!("build/recall.toml: {place} holds no text")),
+        );
+
+        let mut documents = BTreeSet::new();
+        for template in ["agent.md", "contractor.md"] {
+            let text = fs::read_to_string(build.path().join("templates").join(template)).unwrap_or_default();
+            documents.extend(DOCUMENT.captures_iter(&text).map(|found| found[1].to_owned()));
+        }
+        let mut size = 0;
+        for document in documents {
+            size += self
+                .hold(&document, fs::read(root.join(&document)))
+                .map_or(0, |text| text.len());
+        }
+        if size >= DOCUMENTS {
+            let why = format!("the documents it points at have {size} bytes together, and {DOCUMENTS} are too many");
+            self.wrong.push(format!("build/templates/agent.md: {why}"));
+        }
+        self.same(root, ["docs/flow.md", "docs/flow-steps.md"], [&STEP, &SHORT_STEP]);
+        self.same(root, ["docs/decisions.md", "docs/rules.md"], [&DECISION, &DECISION]);
+        let rules = fs::read_to_string(root.join("docs/rules.md")).unwrap_or_default();
+        let long = DECISION.captures_iter(&rules).filter(|rule| rule[0].len() >= RULE);
+        self.wrong
+            .extend(long.map(|rule| format!("docs/rules.md: {} has {RULE} bytes or more", &rule[1])));
+    }
+
+    /// The `short` text has what the `long` one has, in its order. A company with neither has nothing to hold.
+    fn same(&mut self, root: &Path, [long, short]: [&str; 2], [in_long, in_short]: [&Regex; 2]) {
+        if !root.join(long).is_file() && !root.join(short).is_file() {
+            return;
+        }
+        let mut each = |file: &str, pattern: &Regex| -> Vec<String> {
+            let text = self.hold(file, fs::read_to_string(root.join(file))).unwrap_or_default();
+            let found = pattern.captures_iter(&text);
+            found
+                .map(|found| {
+                    found
+                        .iter()
+                        .skip(1)
+                        .flatten()
+                        .map(|part| part.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .collect()
+        };
+        let (all, listed) = (each(long, in_long), each(short, in_short));
+        if all.is_empty() {
+            self.wrong
+                .push(format!("{long}: nothing in it reads as {short} lists it"));
+        } else if all != listed {
+            let odd = all
+                .iter()
+                .filter(|one| !listed.contains(one))
+                .chain(listed.iter().filter(|one| !all.contains(one)));
+            let odd: Vec<&str> = odd.map(String::as_str).collect();
+            let what = if odd.is_empty() {
+                "the order, or one twice".to_owned()
+            } else {
+                odd.join(", ")
+            };
+            self.wrong.push(format!("{short}: it differs from {long} in {what}"));
+        }
+    }
+
+    /// Each brief is whole.
+    fn briefs(&mut self, checkout: &Checkout) {
+        self.wrong.extend(Templates::of(&checkout.build).check());
+        let catalog = &checkout.catalog;
+        for role in catalog.roles.values() {
+            let mut briefs = Vec::new();
+            if role.brief.is_empty() {
+                briefs.push((format!("the brief of {}", role.key), checkout.brief(role)));
+            }
+            if catalog.reviewer(&role.key).is_ok() {
+                briefs.push((format!("the review brief of {}", role.key), checkout.review(role)));
+            }
+            for (name, brief) in briefs {
+                let Some(text) = self.hold(&name, brief) else { continue };
+                let blanks: BTreeSet<&str> = UNFILLED.find_iter(&text).map(|blank| blank.as_str()).collect();
+                self.wrong
+                    .extend(blanks.iter().map(|blank| format!("{name}: nothing fills {blank}")));
+            }
+        }
+    }
+
+    /// The page that the company names answers this program.
+    fn page(&mut self, root: &Path, env: &Env) {
+        let text = match fs::read_to_string(root.join(WEB)).if_there() {
+            Ok(None) => return,
+            read => self.hold(WEB, read).flatten(),
+        };
+        let Some(web) = text.and_then(|text| self.hold(WEB, text.parse::<Web>())) else {
+            return;
+        };
+        let compared = Found::compared(web, env);
+        if self.hold(WEB, compared) == Some(0) {
+            self.wrong.push(format!(
+                "{WEB}: the page keeps no copy of the samples, so no answer was compared"
+            ));
+        }
+    }
+
+    /// How many answers of the page's samples this program gives.
+    fn compared(web: Web, env: &Env) -> Result<usize, String> {
+        let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let (fetched, page) = (folder.path().join("page.git"), folder.path().join("page"));
+        fs::create_dir(&fetched).map_err(|e| e.to_string())?;
+        let files = Folder::of_page(&web.into(), &fetched, env)?;
+        files.stage(&page).map_err(|e| e.to_string())?;
+        WebPage::read(&page).map_err(|e| e.to_string())?;
+        sample::compared(&page).map_err(|e| e.to_string())
+    }
+}
+
+impl fmt::Display for Found {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // A reader's error may have several lines.
+        let below = |line: &String| line.trim_end().replace('\n', "\n  ");
+        self.wrong
+            .iter()
+            .try_for_each(|line| writeln!(f, "- {}", below(line)))?;
+        self.told
+            .iter()
+            .try_for_each(|line| writeln!(f, "Nothing wrong: {}", below(line)))
+    }
+}

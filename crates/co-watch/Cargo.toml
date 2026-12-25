@@ -21,6 +21,8 @@ co-ledger.workspace = true
 co-messages.workspace = true
 # co-reader: a visitor's report, summed up by a session with no tool.
 co-reader.workspace = true
+# co-roles: the commit the roles are written from.
+co-roles.workspace = true
 co-run.workspace = true
 co-session.workspace = true
 co-shown.workspace = true

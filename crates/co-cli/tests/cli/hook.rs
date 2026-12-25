@@ -35,7 +35,8 @@ struct Entry {
 }
 
 /// A session with the printed settings gets the git variables `co shims` wants, and each hook's command is one of
-/// co's, run from the main checkout. Break: misspell a subcommand in the table.
+/// co's, run from the main checkout, or from the session's own folder for the roles of that folder. Break: misspell a
+/// subcommand in the table.
 #[test]
 fn the_printed_settings_call_co_s_own_commands_with_its_git_settings() -> Result<(), Box<dyn Error>> {
     let out = Command::new(env!("CARGO_BIN_EXE_co"))
@@ -62,7 +63,10 @@ fn the_printed_settings_call_co_s_own_commands_with_its_git_settings() -> Result
     );
     let co = format!("\"$HOME/{CHECKOUT}/bin/co\" ");
     for hook in settings.hooks.values().flatten().flat_map(|group| &group.hooks) {
-        let args = hook.command.strip_prefix(&co).ok_or(hook.command.as_str())?;
+        let args = match hook.command.strip_prefix("\"$CLAUDE_PROJECT_DIR\"/bin/co ") {
+            Some("roles hook") => "roles hook",
+            _ => hook.command.strip_prefix(&co).ok_or(hook.command.as_str())?,
+        };
         let args = args.strip_suffix(" || true").unwrap_or(args);
         Cli::try_parse_from(["co"].into_iter().chain(args.split(' '))).map_err(|e| format!("{args}: {e}"))?;
     }

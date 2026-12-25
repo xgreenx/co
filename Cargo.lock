@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "co-cli"
-version = "0.3.0"
+version = "0.3.2"
 dependencies = [
  "cargo_metadata",
  "clap",
@@ -932,6 +932,7 @@ dependencies = [
  "co-ledger",
  "co-messages",
  "co-reader",
+ "co-roles",
  "co-run",
  "co-session",
  "co-shown",

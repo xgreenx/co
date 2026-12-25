@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 
 use co_core::pattern;
 use co_shlex::Lexer;
-use regex::{Captures, Regex};
+use regex::{Captures, Match, Regex};
 
 /// What ends a command; the lexer hands each run of these over as a word of its own.
 const BETWEEN: &str = ";|&()\n";
@@ -48,8 +48,15 @@ static SET: LazyLock<Regex> = pattern!(r"^\w+=");
 static ASSIGNED: LazyLock<Regex> = pattern!(
     r#"(?m)(?:^|[\s;&|(])(\w+)=("[^"\n]*"|'[^'\n]*'|\((?:\$\([^()\n]*\)|[^()])*\)|(?:\$\([^()\n]*\)|[^\s;&|)])*)"#
 );
-/// A variable read, as `$NAME` or `${NAME}`, or words of a list, as `${NAME[@]}` or `${NAME[1]}`: any reads as all.
-static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)(?:\[(?:@|\*|-?\d+)\]\})?\}?");
+/// A variable read, as `$NAME`, `${NAME}`, `${=NAME}`, or words of a list, as `${NAME[@]}` or `${NAME[1]}`: any reads
+/// as all, except `${=NAME}`, which reads a scalar alone when the line does not name `IFS`.
+static VARIABLE: LazyLock<Regex> = pattern!(r"\$(?:\{=(\w+)\}|\{?(\w+)(?:\[(?:@|\*|-?\d+)\]\})?\}?)");
+/// A `for` over words, with its name and the words.
+static LOOP: LazyLock<Regex> = pattern!(r"\bfor[ \t]+(\w+)[ \t]+in[ \t]+([^;\n]+)");
+/// A word of a loop that the line holds itself: plain or quoted, with the names of variables in it but
+/// between single quotes.
+static WORD: LazyLock<Regex> =
+    pattern!(r#"(?:'[^'$`\\*?,{}\n]+'|"(?:[^"$`\\*?,{}\n]|\$\w|\$\{\w+\})+"|[\w./~+@:=-]|\$\w|\$\{\w+\})+"#);
 /// Plain words that an `echo` prints into the line.
 static ECHOED: LazyLock<Regex> = pattern!(r#"\$\(\s*echo\s+([^-\s()`$\\;|&<>"'*?\[{][^()`$\\;|&<>"'*?\[{\n]*)\)"#);
 /// All words of a list in quotes, each a word of its own there.
@@ -107,6 +114,145 @@ impl Then {
             "|" | "|&" => Then::Pipe,
             "&&" => Then::And,
             _ => Then::Other,
+        }
+    }
+}
+
+/// How a variable reference reads its value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadKind {
+    Plain,
+    Split,
+}
+
+/// Whether `${=NAME}` expands scalars in a line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WordSplit {
+    Expand,
+    Keep,
+}
+
+/// Replaces known variables in text within a remaining byte budget.
+struct Filler {
+    word_split: WordSplit,
+    left: usize,
+}
+
+impl Filler {
+    /// A filler for `line` and its unfed `script` with the full [`FILLED`] budget.
+    fn of(line: &str, script: &str) -> Filler {
+        let word_split = match line.contains("IFS") || script.contains("IFS") {
+            true => WordSplit::Keep,
+            false => WordSplit::Expand,
+        };
+        Filler {
+            word_split,
+            left: FILLED,
+        }
+    }
+
+    /// Whether a reference of `kind` expands under this filler.
+    fn expands(&self, kind: ReadKind) -> bool {
+        kind == ReadKind::Plain || self.word_split == WordSplit::Expand
+    }
+
+    /// `script` with its names in place, where each of `sets` gives a name its value from its end on, until the name has
+    /// the one `chosen` for it. None where that is longer than `self.left`.
+    fn read_with(
+        &mut self,
+        script: &str,
+        sets: &[(&str, Held, usize)],
+        chosen: &HashMap<&str, &Held>,
+    ) -> Option<String> {
+        let mut now: HashMap<String, Held> = HashMap::new();
+        let mut settled = HashSet::new();
+        let mut whole = String::new();
+        let mut from = 0;
+        for (name, value, end) in sets {
+            whole.push_str(&self.filled_whole(&script[from..*end], &now)?);
+            if !settled.contains(name) {
+                // It may be made of what the names hold here, its own among them.
+                let value_now = self.filled_whole(value.text(), &now)?;
+                now.insert((*name).to_owned(), value.with_text(value_now));
+                if chosen.get(name).is_some_and(|chosen| *chosen == value) {
+                    settled.insert(*name);
+                }
+            }
+            from = *end;
+        }
+        whole.push_str(&self.filled_whole(&script[from..], &now)?);
+        Some(whole)
+    }
+
+    /// `text` with each variable `values` holds in place; none where that is longer than `self.left`, which it takes from.
+    fn filled_whole(&mut self, text: &str, values: &HashMap<String, Held>) -> Option<String> {
+        let held = VARIABLE.captures_iter(text).filter_map(|found| {
+            let (name, kind) = Ran::variable(&found)?;
+            values.get(name)?.read(kind, self.word_split)
+        });
+        self.left = self.left.checked_sub(text.len() + held.map(str::len).sum::<usize>())?;
+        let mut fresh = Filler {
+            word_split: self.word_split,
+            left: FILLED,
+        };
+        Some(fresh.filled(text, values))
+    }
+
+    /// `text` with each variable `values` holds in place, as long as `self.left` has room for its value.
+    fn filled(&mut self, text: &str, values: &HashMap<String, Held>) -> String {
+        let value = |found: &Captures<'_>| {
+            let value = Ran::variable(found)
+                .and_then(|(name, kind)| values.get(name)?.read(kind, self.word_split))
+                .filter(|value| value.len() <= self.left);
+            self.left -= value.map_or(0, str::len);
+            value.map_or_else(|| found[0].to_owned(), str::to_owned)
+        };
+        VARIABLE.replace_all(text, value).into_owned()
+    }
+}
+
+/// What a variable holds, and whether it was set as a list `NAME=(…)`.
+#[derive(Clone, PartialEq, Eq)]
+enum Held {
+    Scalar(String),
+    List(String),
+}
+
+impl Held {
+    /// What a variable set to `value` reads as.
+    fn of(value: &str) -> Option<Held> {
+        match value.strip_prefix('(') {
+            // On one line and without its brackets, which would end the command it stands in.
+            Some(list) => list
+                .strip_suffix(')')
+                .map(|words| Held::List(words.trim().replace('\n', " "))),
+            None => Some(Held::Scalar(Ran::bare(value))),
+        }
+    }
+
+    /// Its text.
+    fn text(&self) -> &str {
+        match self {
+            Held::Scalar(text) | Held::List(text) => text,
+        }
+    }
+
+    /// Its text when read; `${=NAME}` reads a scalar alone when `word_split` allows it, leaving lists and `IFS` lines
+    /// as written.
+    fn read(&self, kind: ReadKind, word_split: WordSplit) -> Option<&str> {
+        match (self, kind, word_split) {
+            (Held::Scalar(text), ReadKind::Plain, _) => Some(text),
+            (Held::Scalar(text), ReadKind::Split, WordSplit::Expand) => Some(text),
+            (Held::List(text), ReadKind::Plain, _) => Some(text),
+            (Held::Scalar(_), ReadKind::Split, WordSplit::Keep) | (Held::List(_), ReadKind::Split, _) => None,
+        }
+    }
+
+    /// Same kind as `self` with `text`.
+    fn with_text(&self, text: String) -> Held {
+        match self {
+            Held::Scalar(_) => Held::Scalar(text),
+            Held::List(_) => Held::List(text),
         }
     }
 }
@@ -307,16 +453,17 @@ impl Ran {
 
     /// `line` with each `$NAME` and `${NAME}` it sets itself, and `home` for `$HOME`, in place; a name set twice reads
     /// as its last value from there on. It holds no heredoc's text and no heredoc's operator, so what is read from it
-    /// again opens none. A list reads as its words. A name past [`FILLED`] stays as it is spelled.
+    /// again opens none. A list reads as its words, except through `${=NAME}`, which reads a scalar alone and stays as
+    /// written when the line names `IFS`. A name past [`FILLED`] stays as it is spelled.
     pub fn with_variables(line: &str, home: &str) -> String {
-        Ran::with(line, home, Ran::value)
+        Ran::with(line, home, Held::of)
     }
 
     /// The same, where a variable that holds a list or what a command prints stays as it stands.
     pub fn with_known_variables(line: &str, home: &str) -> String {
         Ran::with(line, home, |value| {
             let known = !value.starts_with('(') && !value.contains("$(") && !value.contains('`');
-            known.then(|| Ran::bare(value))
+            known.then(|| Held::Scalar(Ran::bare(value)))
         })
     }
 
@@ -337,21 +484,24 @@ impl Ran {
     }
 
     /// `line` with each variable in place that `read` finds a value for in what it is set to.
-    fn with(line: &str, home: &str, read: impl Fn(&str) -> Option<String>) -> String {
+    fn with(line: &str, home: &str, read: impl Fn(&str) -> Option<Held>) -> String {
         let script = Ran::unfed(line);
-        let mut values = HashMap::from([("HOME".to_owned(), home.to_owned())]);
+        let mut filler = Filler::of(line, &script);
+        let mut values = HashMap::from([("HOME".to_owned(), Held::Scalar(home.to_owned()))]);
         let mut whole = String::new();
-        let mut left = FILLED;
         let mut from = 0;
         while let Some((name, value, end)) = Ran::set_after(&script, from) {
-            whole.push_str(&Ran::filled(&script[from..end], &values, &mut left));
+            whole.push_str(&filler.filled(&script[from..end], &values));
             match read(value) {
-                Some(value) => values.insert(name.to_owned(), Ran::filled(&value, &values, &mut left)),
+                Some(held) => {
+                    let filled = filler.filled(held.text(), &values);
+                    values.insert(name.to_owned(), held.with_text(filled))
+                }
                 None => values.remove(name),
             };
             from = end;
         }
-        whole.push_str(&Ran::filled(&script[from..], &values, &mut left));
+        whole.push_str(&filler.filled(&script[from..], &values));
         whole
     }
 
@@ -367,6 +517,62 @@ impl Ran {
         Some((name, value.as_str(), end))
     }
 
+    /// `line` with the words of each `for` over known words in place of its name behind it, as a list in braces; none where
+    /// no name reads so.
+    pub fn with_loops(line: &str) -> Option<String> {
+        let loops: Vec<(&str, &str, usize)> = LOOP
+            .captures_iter(line)
+            .filter_map(|found| Some((found.get(1)?.as_str(), found.get(2)?.as_str(), found.get(0)?.end())))
+            .collect();
+        let mut left = FILLED;
+        let mut read = false;
+        // The quote that is open where the last name stood, and where that was.
+        let (mut open, mut from) = (None, 0);
+        let words = |name: &Captures<'_>| {
+            let at = name.get(0).map_or(0, |name| name.start());
+            open = Ran::open_quote(&line[from..at], open);
+            from = at;
+            let Some((read_name, _)) = Ran::variable(name) else {
+                return name[0].to_owned();
+            };
+            let around = loops.iter().rfind(|(set, _, end)| *set == read_name && *end <= at);
+            let known = |words: &str| WORD.replace_all(words, "").trim().is_empty();
+            let Some((_, words, _)) = around.filter(|(_, words, _)| words.len() <= left && known(words)) else {
+                return name[0].to_owned();
+            };
+            read = true;
+            left -= words.len();
+            // Between double quotes a blank ends no word; elsewhere a word with one keeps its quotes.
+            let quoted = open == Some('"');
+            let word = |word: Match<'_>| match word.as_str() {
+                word if quoted || !word.contains(' ') => word.replace(['"', '\''], ""),
+                word => word.to_owned(),
+            };
+            let words: Vec<String> = WORD.find_iter(words).map(word).collect();
+            match &words[..] {
+                [word] => word.clone(),
+                _ => format!("{{{}}}", words.join(",")),
+            }
+        };
+        let filled = VARIABLE.replace_all(line, words).into_owned();
+        read.then_some(filled)
+    }
+
+    /// The quote that is open behind `text`, where `open` is at its start.
+    fn open_quote(text: &str, mut open: Option<char>) -> Option<char> {
+        let mut chars = text.chars();
+        while let Some(char) = chars.next() {
+            match (open, char) {
+                (Some('\''), '\\') => {}
+                (_, '\\') => drop(chars.next()),
+                (None, '"' | '\'') => open = Some(char),
+                (Some(quote), char) if quote == char => open = None,
+                _ => {}
+            }
+        }
+        open
+    }
+
     /// `line`, without its heredocs, once for each way to give each name that it reads and sets to more than one value
     /// one of them: a name reads as that value from where it is set to it, and before that as the one set last. None
     /// where that is more text than [`FILLED`], or, for a line that `deletes`, more than [`MOST_WAYS`]. Any other line
@@ -374,16 +580,20 @@ impl Ran {
     /// set a name may be quoted text or a word of a list, so the shell may read an earlier value than the last.
     pub fn with_each_value(line: &str, deletes: bool) -> Option<Vec<String>> {
         let script = Ran::unfed(line);
+        let mut filler = Filler::of(line, &script);
         let read: HashSet<&str> = VARIABLE
             .captures_iter(&script)
-            .filter_map(|name| Some(name.get(1)?.as_str()))
+            .filter_map(|found| {
+                let (name, kind) = Ran::variable(&found)?;
+                filler.expands(kind).then_some(name)
+            })
             .collect();
         let mut sets = Vec::new();
-        let mut values: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut values: BTreeMap<&str, Vec<Held>> = BTreeMap::new();
         let mut from = 0;
         while let Some((name, value, end)) = Ran::set_after(&script, from) {
             if read.contains(name)
-                && let Some(value) = Ran::value(value)
+                && let Some(value) = Held::of(value)
             {
                 let held = values.entry(name).or_default();
                 if !held.contains(&value) {
@@ -406,11 +616,10 @@ impl Ran {
             .filter(|ways| *ways <= MOST_WAYS && ways * script.len() <= FILLED);
         let most = values.values().map(Vec::len).max().filter(|_| !deletes);
         let ways = all.or(most)?;
-        let mut left = FILLED;
         (0..ways)
             .map(|way| {
                 let mut rest = way;
-                let chosen: HashMap<&str, &String> = values
+                let chosen: HashMap<&str, &Held> = values
                     .iter()
                     .map(|(name, held)| {
                         let value = match all {
@@ -421,63 +630,17 @@ impl Ran {
                         (*name, value)
                     })
                     .collect();
-                Ran::read_with(&script, &sets, &chosen, &mut left)
+                filler.read_with(&script, &sets, &chosen)
             })
             .collect()
     }
 
-    /// `script` with its names in place, where each of `sets` gives a name its value from its end on, until the name has
-    /// the one `chosen` for it. None where that is longer than `left`.
-    fn read_with(
-        script: &str,
-        sets: &[(&str, String, usize)],
-        chosen: &HashMap<&str, &String>,
-        left: &mut usize,
-    ) -> Option<String> {
-        let mut now: HashMap<String, String> = HashMap::new();
-        let mut settled = HashSet::new();
-        let mut whole = String::new();
-        let mut from = 0;
-        for (name, value, end) in sets {
-            whole.push_str(&Ran::filled_whole(&script[from..*end], &now, left)?);
-            if !settled.contains(name) {
-                // It may be made of what the names hold here, its own among them.
-                let value_now = Ran::filled_whole(value, &now, left)?;
-                now.insert((*name).to_owned(), value_now);
-                if chosen.get(name).is_some_and(|chosen| *chosen == value) {
-                    settled.insert(*name);
-                }
-            }
-            from = *end;
+    /// The variable name `found` reads, and how it reads it.
+    fn variable<'a>(found: &Captures<'a>) -> Option<(&'a str, ReadKind)> {
+        if let Some(name) = found.get(1) {
+            return Some((name.as_str(), ReadKind::Split));
         }
-        whole.push_str(&Ran::filled_whole(&script[from..], &now, left)?);
-        Some(whole)
-    }
-
-    /// What a variable set to `value` reads as.
-    fn value(value: &str) -> Option<String> {
-        match value.strip_prefix('(') {
-            // On one line and without its brackets, which would end the command it stands in.
-            Some(list) => list.strip_suffix(')').map(|words| words.trim().replace('\n', " ")),
-            None => Some(Ran::bare(value)),
-        }
-    }
-
-    /// `text` with each variable `values` holds in place; none where that is longer than `left`, which it takes from.
-    fn filled_whole(text: &str, values: &HashMap<String, String>, left: &mut usize) -> Option<String> {
-        let held = VARIABLE.captures_iter(text).filter_map(|name| values.get(&name[1]));
-        *left = left.checked_sub(text.len() + held.map(String::len).sum::<usize>())?;
-        Some(Ran::filled(text, values, &mut FILLED.clone()))
-    }
-
-    /// `text` with each variable `values` holds in place, as long as `left` has room for its value.
-    fn filled(text: &str, values: &HashMap<String, String>, left: &mut usize) -> String {
-        let value = |name: &Captures<'_>| {
-            let value = values.get(&name[1]).filter(|value| value.len() <= *left);
-            *left -= value.map_or(0, String::len);
-            value.map_or_else(|| name[0].to_owned(), String::clone)
-        };
-        VARIABLE.replace_all(text, value).into_owned()
+        found.get(2).map(|name| (name.as_str(), ReadKind::Plain))
     }
 
     /// What the program is asked to do: its first argument that is no option, past the folder of `-C` and the setting

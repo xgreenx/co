@@ -161,6 +161,11 @@ impl Table {
 }
 
 impl Table {
+    /// The rule `name`.
+    pub(crate) fn named(&self, name: &str) -> Option<&Rule> {
+        self.rule.iter().find(|rule| rule.name.as_str() == name)
+    }
+
     /// Its rules, in the table's order.
     pub fn rules(&self) -> &[Rule] {
         &self.rule
@@ -174,9 +179,7 @@ impl Table {
     /// The rules a member of `role` reads: those for every role and those that name it. An unknown role reads the
     /// first alone.
     pub fn for_role(mut self, role: Option<&str>) -> Table {
-        self.rule.retain(|rule| {
-            rule.roles.is_empty() || role.is_some_and(|role| rule.roles.iter().any(|named| named == role))
-        });
+        self.rule.retain(|rule| rule.is_for(role));
         self
     }
 

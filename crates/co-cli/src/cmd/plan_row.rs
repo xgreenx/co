@@ -28,7 +28,8 @@ pub struct PlanRowArgs {
     /// a cell by its column, once for each: state=open, points=3, "after=Fee, T-0002 Page"; an empty text empties it
     #[arg(long = "set", value_name = "column=text", group = "what")]
     pub cells: Vec<NewCell>,
-    /// more text at the end of the row's first cell; of a new row, all of its text
+    /// more text at the end of the row's first cell; of a new row, all of its text behind its name, which `co`
+    /// writes itself
     #[arg(long, value_name = "text", group = "what")]
     pub add: Option<String>,
     /// write a new row, right below this one of the same plan

@@ -23,7 +23,7 @@ use crate::transcript::{Heard, Transcript};
 static UUID: LazyLock<Regex> = pattern!(bytes r#"(?-u)"uuid":"([0-9a-f-]{36})""#);
 
 /// An entry id, a UUID by its 16 bytes: a daemon keeps those of every transcript it judges. Saved as 32 hex digits.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct EntryId([u8; 16]);
 
 impl TryFrom<&[u8]> for EntryId {
@@ -210,19 +210,26 @@ impl Transcript {
         };
         let kept = kept.unwrap_or_default();
         let mut lines = Forward::open(file, kept.place.as_ref())?;
-        let mut ids = Ids {
-            whole: if lines.began() > 0 { kept.whole } else { HashSet::new() },
-            ..Ids::default()
+        let mut whole = if lines.began() > 0 {
+            kept.whole.into_vec()
+        } else {
+            Vec::new()
         };
+        let mut tail = Vec::new();
         while let Some(read) = lines.line()? {
-            let into = if read.whole { &mut ids.whole } else { &mut ids.tail };
+            let into = if read.whole { &mut whole } else { &mut tail };
             into.extend(
                 UUID.captures_iter(read.line)
                     .filter_map(|id| EntryId::try_from(id.get(1)?.as_bytes()).ok()),
             );
         }
-        ids.place = Some(lines.place());
-        Ok(ids)
+        whole.sort_unstable();
+        whole.dedup();
+        Ok(Ids {
+            place: Some(lines.place()),
+            whole: whole.into(),
+            tail: tail.into(),
+        })
     }
 }
 
@@ -418,8 +425,9 @@ impl Stat {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Ids {
     place: Option<Place>,
-    whole: HashSet<EntryId>,
-    tail: HashSet<EntryId>,
+    /// In order, each once: a daemon holds them for every transcript, and a set takes half as much room again.
+    whole: Box<[EntryId]>,
+    tail: Box<[EntryId]>,
 }
 
 impl Ids {
@@ -430,6 +438,6 @@ impl Ids {
 
     /// Whether the transcript holds an entry with this id.
     fn holds(&self, id: &EntryId) -> bool {
-        self.whole.contains(id) || self.tail.contains(id)
+        self.whole.binary_search(id).is_ok() || self.tail.contains(id)
     }
 }

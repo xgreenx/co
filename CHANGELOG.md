@@ -4,6 +4,56 @@ What each version changes for a company, and what the company has to do. `co --v
 
 The middle number grows when a company has to do something: a settings file, a command or a stored line it relies on has changed or gone. The last one grows for all else.
 
+## 0.3.2
+
+**What you may add**
+
+- **`co version <number>` brings a version live.** It fetches the program with its signed record, tries it in a checkout of its own with the commands of `version.toml`, and opens the request that names it. Run again once the approvals are in, it merges the request, updates, looks at what serves and names the new faults of the daemon's log; `--seen "<why>"` goes on once you looked at them. It stops at the first step that fails and says which.
+- **`co version back`** goes back to the version before in the same way.
+- **`co settings check [<folder>]` lists all that is wrong in a company's settings and texts.** It holds the hooks of `.claude/settings.json` and the list of public clones against what `co` prints, reads each table, brief and short text, and asks the page that the settings name. `build/expected.toml` says what your own settings must answer: which command a hint comes on, which path stays closed, which text counts as a secret, whose approve a change needs, who merges it. The sample's explains its eight kinds of line. It needs one line of each kind, so without that file the command says that it is missing.
+- **`co` removes what tests of closed tasks left in Docker:** a row of `checks.toml` with
+  `docker_tests = { closed_for = "24h", removes = true }` in place of `run`. A stopped container whose label names such a
+  task goes, by its id, and is told. One that runs, one with the label `keep`, one whose label came with its image, one of
+  an open or unknown task, and every volume stay. `removes = false` only says what would go. The labels are those of
+  `[container]` in `shell.toml`.
+- **`co` looks at what its own daemon costs:** a row of `checks.toml` with
+  `daemon_cost = { mb = 250, percent = 3 }` in place of `run`. It tells once that the daemon holds over `mb` MB of
+  1,048,576 bytes or uses over `percent` of one processor core, and once more when it is under that bar again. Neither
+  figure has a default.
+
+**Changed**
+
+- **A program of `co` that the queue built starts by its path** where it reads the settings: the queue leaves a note of the place it was built in beside it.
+- **`env` under `[claude]` in `company.toml` takes a proxy's variables alone:** `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`, and `CLAUDE_CODE_OAUTH_TOKEN` with the word `placeholder`, which such a proxy replaces. Any other name, an address with a sign-in and a value that looks like a credential are refused by the variable's name.
+- The hook that keeps closed folders closed reads the words of a loop as folders: in `for d in a b; do grep -r key $d; done` it looks at `a` and at `b`. A word may be quoted, and may hold the name of a variable that the line sets.
+- **The daemon keeps what its checks told in `watch-told/company-checks.json`:** `checks.json` stays as 0.3.0 left it, so
+  that version still reads it on a way back. After the update each row of `checks.toml` runs once, whenever it last ran.
+
+## 0.3.1
+
+**What you may add**
+
+- **`co` looks at what Docker keeps on its disk:** a row of `checks.toml` with
+  `docker_disk = { gb = 59.8, percent = 80 }` in place of `run`. It tells once that the bar is passed, and again only
+  after it was under it. `gb` is what the disk can take, in GB of 10^9 bytes, as Docker counts. Neither figure has a
+  default.
+- **A member whose own command ran long in the background is asked what took so long.** `[long_run]` in `triggers.toml` names the length and the question; without it nobody is asked. A command that waits, serves or was stopped is not asked about.
+- **A verdict, a merge, a link, a take, a plan's row or a record goes on over an unread message about another request or
+  row:** it prints the message first. A message that names the step's own request or row, or none at all, stops it as
+  before, and so do the owner's word and hold. A merge also stops for each unread message of a manager, a team lead or a
+  security auditor.
+- **`co` can start Claude Code with variables of yours, such as a proxy's.** `env` under `[claude]` in `company.toml` names them; `co claude …` starts Claude Code the same way by hand. A session that an API key pays for goes without them.
+- **`co plan row T-0001/Menu --set points=3 --set "after=Fee"`** writes some cells of one row of a plan, by the names of their columns, and leaves the rest of the file as it stands: no copy to edit, and no write of another member in the way. `--add "<text>"` puts more text behind the row's own, and `--below <row> --add "<text>"` writes a new row. The checks of the whole file hold, `--split-file` included.
+
+**Changed**
+
+- **A passed run no longer wakes its owner while another run of theirs is open:** its message comes with the next one. A
+  failed run and the last one wake as before.
+- **The next piece leaves out a row whose owner waits for an answer.** A member that took a row and asked somebody since is not told to start that row until the answer is there: it hears of its next one. A question it asked counts too, as it did already for the rows that `co` calls quiet.
+- **A setting can stand in its file before the version of co that knows it serves.** A table `[newer]` names the key by its path and gives the time of the commit that brings it, as `git show -s --format=%cI <commit>` prints it: `"hint.once" = 2026-01-31T12:00:00Z`. An older version leaves the key out and reads the rest; from that version on, a key it does not know is refused as before.
+- `co settings` names each key it passes over and each line that has done its work, and the daemon tells the manager and a team lead once of each key that the serving version passes over. Files that guard something hold no such table, but for a `true` or `false` at the top of `routing.toml` and `shell.toml`.
+- The hourly walk for the closed places opens only the folders that changed since the last one, and takes a fraction of the time.
+
 ## 0.3.0
 
 **What you have to do**

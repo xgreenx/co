@@ -75,7 +75,7 @@ use co_watch::alertwatch::{DailyLine, Kubectl, SiteAlerts};
 use co_watch::approved::Approved;
 use co_watch::authorless::Authorless;
 use co_watch::calls::{self, CallBoard, CallNews, Calls};
-use co_watch::checks::Checks;
+use co_watch::checks::{Checks, OwnChecks, OwnCosts, TestsOf};
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
 use co_watch::diskspace::{DiskOf, DiskSpace};
@@ -136,6 +136,7 @@ use spent::TallySpending;
 use staffed::{StoreStaffed, WakeGiven};
 
 use crate::cmd::doers::FetchesAs as _;
+use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::msg::Print;
 use crate::cmd::reading::AppReads;
 use crate::cmd::settings::Setting;
@@ -948,11 +949,25 @@ impl Daemon {
             running.start(&duties, weekly).map_err(started)?;
         }
         if !self.parts.checks.is_empty() {
+            let shell = starts.part(
+                "no container of a closed task is removed",
+                ShellToml::of(&build).map(Some),
+            );
+            let tests = TestsOf {
+                home: self.home.clone(),
+                store: Arc::clone(self.store.reading()),
+                labels: shell.and_then(|shell| shell.container),
+            };
             let checks = Checks::new(
                 self.parts.checks.clone(),
                 self.main.clone(),
                 System::default(),
                 Env::current(),
+                OwnChecks {
+                    tests,
+                    costs: Box::new(OwnCosts),
+                    github: self.github(),
+                },
             );
             let checks = checks.hearing(docker);
             running.start(&duties, checks).map_err(started)?;
