@@ -499,7 +499,7 @@ impl<'s> Publisher<'s> {
         // the push lands where the settings say.
         let named = self.git(&["config", "--get", "remote.origin.url"])?.checked()?.stdout;
         let address = self.origin.checked(&String::from_utf8_lossy(&named))?.to_owned();
-        let rewrites = self.git(&["config", "-z", "--show-scope", "--get-regexp", REWRITES])?;
+        let rewrites = self.git(&["config", "-z", "--get-regexp", REWRITES])?;
         self.origin.unrewritten(&String::from_utf8_lossy(&rewrites.stdout))?;
         // One commit for the push and for origin's branch after it: a write that lands meanwhile stays unpublished.
         let next = self.next(&waiting)?;

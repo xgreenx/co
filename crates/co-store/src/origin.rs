@@ -6,7 +6,7 @@ use co_core::{Refuses, Repo};
 use thiserror::Error;
 
 /// git's settings that put another address in place of one a push or a fetch names: a rewrite of its start, or a
-/// remote of that name.
+/// remote's addresses.
 pub const REWRITES: &str = r"^(url\..*\.(push)?insteadof|remote\..*\.(push)?url)$";
 
 /// The address a push or a fetch of the company's repository goes to.
@@ -30,16 +30,16 @@ pub enum OriginError {
         /// The address the settings name.
         address: String,
     },
-    /// A setting of git's sends the settings' address elsewhere.
+    /// A setting of git's sends the settings' address to another repository.
     #[error(
-        "git's setting {key} = {value} sends {address} elsewhere: nothing goes there. `git config --unset {key}` in \
-         the main checkout takes it away; `git config` in a worktree writes it for every worktree of the checkout"
+        "git's setting {key} sends {address} to {to}, another repository: nothing goes there. `git config --unset \
+         {key}` where `git config --show-origin --get-regexp` finds it takes it away"
     )]
     Rewritten {
         /// The setting.
         key: String,
-        /// The start of an address it takes the place of.
-        value: String,
+        /// Where git takes the address.
+        to: String,
         /// The address the settings name.
         address: String,
     },
@@ -70,36 +70,61 @@ impl Origin {
         }
     }
 
-    /// The address, where none of `rewrites`, the settings that `git config -z --show-scope --get-regexp` lists for
-    /// [`REWRITES`], sends it elsewhere from the repository's own settings: a `url.<base>.insteadOf` or
-    /// `url.<base>.pushInsteadOf` whose value begins it, or a remote named as the address, whose `url` or `pushurl` git
-    /// would take in its place. The repository's settings are those a `git config` in any of its worktrees writes; the
-    /// user's, the system's and a command's own stand.
-    pub fn unrewritten(&self, rewrites: &str) -> Result<&str, OriginError> {
-        let mut fields = rewrites.split('\0');
-        let mut taken = None;
-        while let (Some(scope), Some(entry)) = (fields.next(), fields.next()) {
-            let Some((key, value)) = entry.split_once('\n') else {
-                continue;
+    /// The address, where each place git pushes it to by `settings`, what `git config -z --get-regexp` lists for
+    /// [`REWRITES`] in every scope, names the same repository. A remote named as the address goes to its `pushurl`s,
+    /// else its `url`s; each takes the longest `url.<base>.pushInsteadOf` that begins it, a `pushurl` or a `url` with
+    /// none the longest `url.<base>.insteadOf`, as git takes them.
+    pub fn unrewritten(&self, settings: &str) -> Result<&str, OriginError> {
+        let settings: Vec<(&str, &str)> = settings
+            .split('\0')
+            .filter_map(|entry| entry.split_once('\n'))
+            .collect();
+        let remote = |kind: &str| -> Vec<(&str, Option<&str>)> {
+            settings
+                .iter()
+                .filter(|(key, _)| {
+                    key.strip_prefix("remote.")
+                        .and_then(|remote| remote.rsplit_once('.'))
+                        .is_some_and(|(name, var)| name == self.address && var.eq_ignore_ascii_case(kind))
+                })
+                .map(|&(key, value)| (value, Some(key)))
+                .collect()
+        };
+        let pushurls = remote("pushurl");
+        let (targets, pushed) = match pushurls.is_empty() {
+            false => (pushurls, false),
+            true => match remote("url") {
+                urls if urls.is_empty() => (vec![(self.address.as_str(), None)], true),
+                urls => (urls, true),
+            },
+        };
+        for (target, by) in targets {
+            let rewrite = |kind: &str| {
+                settings
+                    .iter()
+                    .filter_map(|&(key, value)| {
+                        let (base, var) = key.strip_prefix("url.")?.rsplit_once('.')?;
+                        (var.eq_ignore_ascii_case(kind) && target.starts_with(value)).then_some((key, base, value))
+                    })
+                    .max_by_key(|(_, _, value)| value.len())
             };
-            let own = matches!(scope, "local" | "worktree");
-            let elsewhere = match key.strip_prefix("remote.") {
-                Some(remote) => remote.rsplit_once('.').is_some_and(|(name, _)| name == self.address),
-                None => self.address.starts_with(value),
+            let taken = pushed
+                .then(|| rewrite("pushinsteadof"))
+                .flatten()
+                .or_else(|| rewrite("insteadof"));
+            let (to, key) = match taken {
+                Some((key, base, value)) => (format!("{base}{}", &target[value.len()..]), Some(key)),
+                None => (target.to_owned(), by),
             };
-            if own && elsewhere {
-                taken = Some((key, value));
-                break;
+            if let Some(key) = key.filter(|_| Origin::repository(&to) != Origin::repository(&self.address)) {
+                return Err(OriginError::Rewritten {
+                    key: key.to_owned(),
+                    to,
+                    address: self.address.clone(),
+                });
             }
         }
-        match taken {
-            None => Ok(&self.address),
-            Some((key, value)) => Err(OriginError::Rewritten {
-                key: key.to_owned(),
-                value: value.to_owned(),
-                address: self.address.clone(),
-            }),
-        }
+        Ok(&self.address)
     }
 
     /// The repository on GitHub that `address` names, else the address as it is.
