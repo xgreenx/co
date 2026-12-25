@@ -1,4 +1,5 @@
 #!/bin/sh
+# Laid by co.
 # git's pre-push hook for the company's checkout, its worktrees and the task store: nothing is sent to an address
 # besides `repository` in `build/company.toml`. git gives the address it will use, after every remote, rule and setting.
 # `.git/hooks/pre-push` runs it for any git, and `co git` names this folder at each push of a session.

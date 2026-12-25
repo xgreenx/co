@@ -209,7 +209,10 @@ pub struct Settings {
     app_since: String,
     /// The main checkout, below the home.
     pub checkout: String,
-    work: String,
+    /// The folder of the members' clones, below the home.
+    pub work: String,
+    /// The address the owner's commits carry in the clones of the repositories strangers read.
+    pub email: String,
     claude_program: String,
     /// The variables of `env` under `[claude]`, as written.
     pub claude_env: BTreeMap<String, String>,
@@ -284,6 +287,7 @@ impl From<Document> for Settings {
             app_since: file.app.since.0,
             checkout: file.folders.checkout.0,
             work: file.folders.work.0,
+            email: file.owner.email.0,
             claude_program: file.claude.program.0,
             claude_env: file.claude.env,
             launchd_prefix: file.launchd.prefix.0,
@@ -423,6 +427,7 @@ struct Company {
 struct Owner {
     name: Text,
     login: Text,
+    email: Text,
 }
 
 #[derive(Deserialize)]
