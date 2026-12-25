@@ -31,7 +31,7 @@ const BEFORE: [&str; 13] = [
 /// The programs that run the command after them, past options of their own.
 const RUNNERS: [&str; 2] = ["nice", "env"];
 /// A heredoc's operator and its end word.
-static HEREDOC: LazyLock<Regex> = pattern!(r#"(?:^|[^<])<<-?\s*['"]?(\w+)['"]?"#);
+static HEREDOC: LazyLock<Regex> = pattern!(r#"(?:^|[^<])(<<)-?\s*['"]?(\w+)['"]?"#);
 /// Standard error or output sent where the other goes, as in `2>&1`.
 static REDIRECT: LazyLock<Regex> = pattern!(r"\d?>&\d");
 /// Output and errors sent to one file, as in `&> log` and `>& log`, and a file written over whatever the shell's options say, as in
@@ -440,22 +440,25 @@ impl From<&str> for Script {
             // A command in a bracket begins there, and one behind the end of an earlier one's quote behind that.
             let closed = if before.is_empty() { row.closed } else { 0 };
             let from = row.inner.unwrap_or(closed);
-            let from = match HEREDOC.find(&text) {
-                Some(first) if first.start() + 1 < from => 0,
-                _ => from,
-            };
+            let operators = HEREDOC
+                .captures_iter(&text)
+                .filter_map(|found| Some((found.get(1)?.start(), found[2].to_owned())));
+            let operators = operators.collect::<Vec<_>>();
+            // One that stands before it, or waits for its text, belongs to the command around.
+            let apart = open.is_empty() && operators.first().is_none_or(|(at, _)| *at >= from);
+            let from = if apart { from } else { 0 };
             if from > 0 {
                 before.clear();
             }
             let start = before.len();
             before.push_str(&text[from..]);
-            open.extend(HEREDOC.captures_iter(&text).map(|found| {
+            open.extend(operators.into_iter().map(|(at, end)| {
                 let heredoc = Heredoc {
                     line: String::new(),
-                    at: start + found.get_match().start() - from,
+                    at: start + at - from,
                     body: String::new(),
                 };
-                (found[1].to_owned(), heredoc)
+                (end, heredoc)
             }));
             script.commands.push_str(&text);
             script.commands.push('\n');
