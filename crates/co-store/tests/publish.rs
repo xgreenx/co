@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::Stdio;
@@ -12,6 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER;
+use co_core::{Command as Run, CommandRunner, Done, RunError, System};
 use co_fixtures::Program;
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::store::{Clones, command, git};
@@ -274,33 +274,39 @@ fn a_remote_named_as_the_address_or_a_base_with_a_space_stops_the_push() {
     }
 }
 
+/// The system's git, where a write lands on the store's branch just as a push starts, as another session's would.
+struct WritesDuringPush {
+    tasks: PathBuf,
+}
+
+impl CommandRunner for WritesDuringPush {
+    fn run(&self, command: &Run) -> Result<Done, RunError> {
+        if command.argv().iter().any(|arg| arg == "push") {
+            git(&self.tasks, &["commit", "-q", "--allow-empty", "-m", "during the push"]);
+        }
+        System::default().run(command)
+    }
+}
+
 /// Break: push the branch by its name and set origin's branch after it by that name, and a write that lands during the
 /// push counts as published: the next turn finds nothing to push.
 #[test]
 fn a_write_during_the_push_waits_for_the_next() {
     let main = Main::open();
-    let store = main.store();
-    Main::write(&store, "{}");
+    Main::write(&main.store(), "{}");
     let tasks = main.checkout.join(".tasks");
-    let hook = main.clones.dir().join("origin.git/hooks/pre-receive");
-    fs::create_dir_all(hook.parent().expect("the hooks")).expect("the hooks' folder");
-    fs::write(
-        &hook,
-        format!(
-            "#!/bin/sh\nunset $(git rev-parse --local-env-vars)\ngit -C '{}' -c user.name=t -c user.email=t@t commit -q \
-             --allow-empty -m during\nexit 0\n",
-            tasks.display()
-        ),
-    )
-    .expect("the hook");
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("the hook runs");
+    let store = Store::branch(&tasks, Writers::Any, WritesDuringPush { tasks: tasks.clone() });
     let mut publisher = Publisher::new(&store, main.login(), main.address());
     let held = publisher.lock().expect("the lock").expect("free");
 
     assert_eq!(publisher.turn(&held).expect("the push"), Push::Pushed);
     assert_ne!(main.origin(), main.heads(), "the commit made during the push");
-    fs::remove_file(&hook).expect("the hook goes");
+    drop(held);
+    drop(publisher);
 
+    let store = main.store();
+    let mut publisher = Publisher::new(&store, main.login(), main.address());
+    let held = publisher.lock().expect("the lock").expect("free");
     assert_eq!(publisher.turn(&held).expect("the next push"), Push::Pushed);
     assert_eq!(main.origin(), main.heads());
 }
