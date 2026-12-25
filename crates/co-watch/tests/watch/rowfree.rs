@@ -348,8 +348,7 @@ impl Case {
 
     /// What the peer's queue asks of it.
     fn asked(&self) -> Vec<String> {
-        let now = self.desk.duties.clock.now().into();
-        let texts = |mailroom: &Mailroom| mailroom.inbox(PEER).queue(now).map(|sent| sent.text.clone()).collect();
+        let texts = |mailroom: &Mailroom| mailroom.inbox(PEER).queue().map(|sent| sent.text.clone()).collect();
         self.desk.room.read(texts)
     }
 
@@ -359,7 +358,7 @@ impl Case {
         let ids: Vec<MessageId> = self
             .desk
             .room
-            .read(|mailroom| mailroom.inbox(PEER).queue(at).map(|sent| sent.id).collect());
+            .read(|mailroom| mailroom.inbox(PEER).queue().map(|sent| sent.id).collect());
         let marks = ids.into_iter().map(|id| {
             Record::Taken(Marked {
                 id,

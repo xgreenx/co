@@ -11,6 +11,7 @@ use super::own_runs::OwnRuns;
 use super::passing::Passing;
 use super::pieces::Pieces;
 use super::rests::Rests;
+use super::states::States;
 use co_core::daemon::Handler;
 use co_core::{
     At, Build, Clock, Env, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System, SystemClock,
@@ -85,12 +86,14 @@ use co_page::wishes::WishList;
 use co_page::written::Written;
 use co_review::company::CompanyError;
 use co_review::decided::Holdings as _;
+use co_review::state::StateRoute;
 use co_run::Runs;
 use co_shown::{Line, PageFile, Site};
 use co_staff::staff::Standings;
 use co_store::board::Boards;
 use co_store::publish::LOG;
 use co_store::queue::Queues;
+use co_store::roster::Callers;
 use co_usage::Tally;
 use co_watch::calls::{CallBoard, CallNews, CalledSends};
 use co_watch::conflicts::ConflictNews;
@@ -103,12 +106,14 @@ use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
 use co_watch::offers::OfferNews;
 use co_watch::prs::{Hears, Prs};
+use co_watch::stages::StageReads;
 use co_watch::standings::{OpenRequests, RequestSources};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 
 use crate::cmd::page::secret::PageSecretAt;
 use crate::main_head::MainSettings;
+use crate::provenance::Provenance;
 
 use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
@@ -494,8 +499,10 @@ impl<'d> Routes<'d> {
     /// What names the member behind a request.
     fn identify(&self) -> Arc<dyn Identify> {
         let home = &self.daemon.home;
-        let records = SessionRecords(home.claude_sessions());
-        let callers = records.with_launchers(LauncherRoots::of(home, Arc::new(System::default())));
+        let callers = Callers {
+            records: SessionRecords(home.claude_sessions()),
+            launchers: LauncherRoots::of(home, Arc::new(System::default())),
+        };
         Arc::new(Walk::of(callers, self.staff.clone()))
     }
 
@@ -599,6 +606,10 @@ impl<'d> Routes<'d> {
             moving: moving.clone(),
             identify: identify.clone(),
             on_the_way: Mutex::default(),
+        };
+        let states = States {
+            looks: self.daemon.looks(&self.room, &self.github),
+            standings: Arc::clone(&self.standings),
         };
         let news = News {
             looks: self.daemon.looks(&self.room, &self.github),
@@ -711,6 +722,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<question::MineRoute, _>::of(questioning, identify.clone())),
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
+            Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
             Arc::new(rests),
             Arc::new(freshness),
             Arc::new(pieces),
@@ -772,6 +784,22 @@ impl<'d> Routes<'d> {
             self.clock.clone(),
             self.room.clone(),
         ));
+        let stages = StageReads {
+            staff: staff.clone(),
+            store: Arc::clone(store.reading()),
+            standings: self.standings.clone(),
+            github: self.github.clone(),
+            config: self.daemon.config.clone(),
+            limits: self.limits.clone(),
+            room: self.room.clone(),
+            built: Provenance::here().commit().map(str::to_owned),
+            held: Mutex::default(),
+            clock: self.clock.clone(),
+        };
+        let stages = Arc::new(stages);
+        let followed = Arc::clone(&stages).follow();
+        followed
+            .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
             .ok();
@@ -814,6 +842,7 @@ impl<'d> Routes<'d> {
             Arc::new(arrivals),
             Arc::new(approves),
             prs,
+            stages,
             self.versions.clone(),
             Arc::new(wakes),
             Arc::new(titles),

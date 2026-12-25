@@ -10,7 +10,7 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::{ChatTaskId, DecisionId, Home, MANAGER, Refusal, TaskId, daemon};
 use co_github::github::GitHub;
-use co_ledger::Projects;
+use co_ledger::{Projects, Reminders};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::{QueueCheck, Stop};
@@ -20,7 +20,7 @@ use co_review::split::{Splits as _, UNREAD};
 use co_store::Plan;
 use co_store::board::{BoardRoute, Form};
 use co_store::origin::Origin;
-use co_store::page::Page;
+use co_store::page::{Page, RowStages};
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
 use co_store::raised::TellsQuestions as _;
@@ -31,6 +31,7 @@ use co_usage::stamp::UtcDay as _;
 use co_watch::kernel::Kernel;
 use co_watch::stillneeded::{Asking, Kept, Stops};
 use co_watch::watcher::{Input, Next, Watch};
+use jiff::Timestamp;
 
 use crate::cmd::order::{MoveArgs, OrderArgs};
 use crate::cmd::slack::handed::HandedFile;
@@ -45,6 +46,8 @@ const TELL_DEADLINE: Duration = Duration::from_secs(10);
 /// How long `co queue` waits for the daemon: it folds every task's log and asks GitHub which earlier heads each
 /// waiting PR's head carries.
 const QUEUE: Duration = Duration::from_secs(50);
+/// How many later looks that ended a task's page shows, the last ones.
+const LOOKED_SHOWN: usize = 5;
 
 /// `task`, `queue` and `publish`: the task store's commands.
 #[derive(Debug, Subcommand)]
@@ -227,7 +230,19 @@ impl ShowArgs {
             .map_err(|e| refused(&e))
             .and_then(|id| company.of(&[id]));
         let questions = questions.inspect_err(|error| tracing::warn!(%error, "co task show: the questions"));
-        let page = Page::of(store, &task, github, questions.as_ref().ok()).map_err(|e| refused(&e))?;
+        let stages = company.stages(Some(&self.id));
+        let stages = stages.inspect_err(|error| tracing::warn!(%error, "co task show: how far its rows are"));
+        let stages = stages.ok().map(|stages| RowStages {
+            sum: stages.counted(&self.id).to_string(),
+            old: stages.old(Timestamp::now()),
+            untold: stages.failed.clone(),
+            rows: stages
+                .rows
+                .iter()
+                .map(|(key, row)| (key.row.clone(), row.to_string()))
+                .collect(),
+        });
+        let page = Page::of(store, &task, github, questions.as_ref().ok(), stages.as_ref()).map_err(|e| refused(&e))?;
         let projects = Projects::of(company.build()).map_err(|e| refused(&e))?;
         let decided = store.whole_task(&task, &projects).map_err(|e| refused(&e))?;
         let split = match task.last_split() {
@@ -247,7 +262,23 @@ impl ShowArgs {
             }
             None => String::new(),
         };
-        Ok(format!("{page}{split}{}", decided.page()))
+        let reminders = Reminders::of(&**store).map_err(|e| refused(&e))?;
+        let mut looks = String::new();
+        for (reminder, look) in reminders.looks() {
+            if look.row.task.as_str() == id {
+                looks += &format!(
+                    "  {}, by {} on {}: {}\n",
+                    look.row, look.by, reminder.due, reminder.text
+                );
+            }
+        }
+        for (look, found) in reminders.looked(id).take(LOOKED_SHOWN) {
+            looks += &format!("  {} {found}\n", look.row);
+        }
+        if !looks.is_empty() {
+            looks.insert_str(0, "Later looks at rows that ended:\n");
+        }
+        Ok(format!("{page}{looks}{split}{}", decided.page()))
     }
 }
 

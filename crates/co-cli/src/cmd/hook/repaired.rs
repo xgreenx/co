@@ -1,5 +1,6 @@
-//! A Bash call whose line zsh would misread, put right before it runs, and one that starts a container without a label,
-//! given the task's: for the members `build/shell.toml` serves, with each change written down.
+//! A Bash call whose line zsh would misread, or whose `git grep` would search no file of the folder it names, put right
+//! before it runs, and one that starts a container without a label, given the task's: for the members `build/shell.toml`
+//! serves, with each change written down.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -14,6 +15,7 @@ use crate::Company;
 use crate::cmd::hook::labelled::{Taker, Unlabelled};
 use crate::cmd::hook::misread::{Misread, Repair};
 use crate::cmd::hook::post::Kept;
+use crate::cmd::hook::starred::Starred;
 
 /// The table in the build folder.
 pub const FILE: &str = "shell.toml";
@@ -98,8 +100,9 @@ impl Repaired {
         home.state().join("lines-repaired.jsonl")
     }
 
-    /// `call`'s line put right and written down, with what the member reads of it; none when zsh reads it as it is
-    /// meant and each container it starts has a label or its caller no open row, or the settings leave the caller out.
+    /// `call`'s line put right and written down, with what the member reads of it; none when zsh and `git grep` read it
+    /// as it is meant and each container it starts has a label or its caller no open row, or the settings leave the caller
+    /// out.
     pub(crate) fn of(company: &Company<'_>, call: &Call<'_>) -> Result<Option<(Repaired, String)>, Refusal> {
         let settings = ShellToml::of(company.build())?;
         if !settings.on {
@@ -107,9 +110,11 @@ impl Repaired {
         }
         let misread = Misread::of(call.line);
         let right = misread.put_right(call.line);
+        let starred = Starred::of(&right);
+        let right = starred.put_right(&right);
         let bare = settings.container.as_ref().map(|labels| Unlabelled::of(&right, labels));
         let bare = bare.filter(|bare| !bare.is_empty());
-        if misread.repairs().is_empty() && bare.is_none() {
+        if misread.repairs().is_empty() && starred.is_empty() && bare.is_none() {
             return Ok(None);
         }
         let store = company.reader()?;
@@ -124,6 +129,9 @@ impl Repaired {
         let mut told = Vec::new();
         if !misread.repairs().is_empty() {
             told.push(Repaired::told(misread.repairs()));
+        }
+        if !starred.is_empty() {
+            told.push(starred.told());
         }
         let mut ran = right.clone();
         if let Some(bare) = bare

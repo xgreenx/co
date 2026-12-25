@@ -84,7 +84,7 @@ impl Log {
             if last > 0 && roll < 36 {
                 let until = match rng.random_range(0..4) {
                     0 => Until::Answer(id(rng.random_range(1..=last + 1))),
-                    1 => Until::Time(at + Duration::from_secs(rng.random_range(0..=600)) - Duration::from_secs(300)),
+                    1 => Until::Past("2026-12-31".to_owned()),
                     2 => "T-0002 Menu".parse().expect("a row"),
                     _ => Until::Settled(PRS[rng.random_range(0..PRS.len())].parse().expect("a pull request")),
                 };
@@ -297,19 +297,15 @@ fn a_mailroom_folds_each_inbox_as_the_whole_log_from_its_start_through_its_appen
             queues.settled(&Until::Settled(pr));
         }
         let reopened = played.reopened();
-        let now = log.last + Duration::from_secs(rng.random_range(0..=600)) - Duration::from_secs(300);
         for member in MEMBERS.into_iter().chain([WATCHER]) {
             let [appended, reopened] = [&played.room, &reopened].map(|room| room.read(|m| m.inbox(member).clone()));
-            let case = format!(
-                "{member}, seed {seed}, history of {}, {settled:?} settled, at {now}",
-                played.cut
-            );
+            let case = format!("{member}, seed {seed}, history of {}, {settled:?} settled", played.cut);
             // A settle adds the watcher's word to who parked until it.
             let logged = appended
                 .unread()
                 .filter(|sent| plain.sent.iter().any(|m| m.id == sent.id));
             assert_eq!(ids(logged), plain.unread(member), "unread, {case}");
-            assert_eq!(ids(appended.queue(now)), queues.queue(member, now), "queue, {case}");
+            assert_eq!(ids(appended.queue()), queues.queue(member), "queue, {case}");
             assert_eq!(appended, reopened, "reopened, {case}");
         }
     }
@@ -403,14 +399,10 @@ impl Queues {
         }
     }
 
-    fn queue(&self, member: &str, now: At) -> Vec<MessageId> {
+    fn queue(&self, member: &str) -> Vec<MessageId> {
         let asks = self.asks.get(member).map(Vec::as_slice).unwrap_or_default();
         asks.iter()
-            .filter(|(_, parked)| match parked {
-                None => true,
-                Some(Until::Time(at)) => *at <= now,
-                Some(_) => false,
-            })
+            .filter(|(_, parked)| matches!(parked, None | Some(Until::Past(_))))
             .map(|(m, _)| m.id)
             .collect()
     }

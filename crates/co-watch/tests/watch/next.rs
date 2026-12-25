@@ -4,6 +4,7 @@
 use std::convert::Infallible;
 use std::slice;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER;
@@ -11,12 +12,12 @@ use co_core::{
     At, Body, Clock as _, Config, Decision, MergesWithoutOwner, PrSettled, PrState, PullRequestRef, Refusal, Ruling,
     Sha, StaffLimits, TaskId, Verdict,
 };
-use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
+use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, app, ci_at};
 use co_fixtures::member_name;
 use co_fixtures::staff::{fired, hired};
 use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, commit_id, pull, session, verdict_of};
 use co_github::{
-    Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState, Tips,
+    Activity, Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState, Tips,
 };
 use co_ledger::decisions::{KeptLedger, Ledger};
 use co_messages::answer::{Answer, Asking};
@@ -1136,6 +1137,51 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
     assert_eq!(asked(&desk, &clean(), &told, &none).0, 1, "another head");
 }
 
+/// What people wrote on a request is asked again once an event names it, or five minutes later, and is told no longer than
+/// that. Breaks, each in turn: ask at each look; pass over a comment; ask after the end of a run too; tell it when it is
+/// too old, or date it by the newer of its parts; rest longer than the oldest part lasts.
+#[test]
+fn what_was_written_on_a_request_is_told_for_five_minutes() {
+    let mut desk = Desk::open();
+    let spoken = || {
+        let quiet = Activity {
+            pushed: None,
+            notes: Vec::new(),
+            opener: app(),
+        };
+        FakeGitHub {
+            activities: [(URL.to_owned(), quiet)].into(),
+            ..github(ci(HEAD, RollupState::Success, &[]))
+        }
+    };
+    let asked = |desk: &Desk, last: &Told, moved: &MovedRepos| {
+        let github = spoken();
+        let told = desk.look(&github, &mut NoCarry, last, moved);
+        (github.batched(Batch::Activity).len(), told)
+    };
+    let (none, minute) = (MovedRepos::default(), Duration::from_secs(60));
+    let since = |told: &Told, now| told.fresh(&pull(URL), now).map(|(_, since)| since);
+    let began = desk.now;
+    let (times, first) = asked(&desk, &Told::default(), &none);
+    assert_eq!((times, since(&first, began)), (1, Some(began)));
+    assert_eq!(asked(&desk, &first, &none).0, 0, "nothing moved");
+
+    desk.now = began + minute;
+    let (times, ran) = asked(&desk, &first, &moved(Kind::CheckSuite));
+    assert_eq!((times, since(&ran, desk.now)), (0, Some(began)), "a run ended");
+    assert_eq!(ran.rest(), 4 * minute);
+    let (times, written) = asked(&desk, &ran, &moved(Kind::IssueComment));
+    assert_eq!(
+        (times, since(&written, desk.now)),
+        (1, Some(desk.now)),
+        "a comment came"
+    );
+
+    assert_eq!(since(&ran, began + 5 * minute), None, "it is too old");
+    desk.now = began + 5 * minute;
+    assert_eq!(asked(&desk, &ran, &none).0, 1, "an event may be lost");
+}
+
 /// A carry that counts what it is asked.
 #[derive(Default)]
 struct Counted(usize);
@@ -1198,7 +1244,113 @@ fn a_task_is_read_anew_only_once_it_moved() {
     assert!(read(&desk, HEAD, &told, &none).0, "a verdict came");
 }
 
-/// An event of GitHub has the thread look again. Break: leave the event out of what it waits for.
+/// The files of a request are told after a look, at its head alone, and read once while they stand. Breaks, each in
+/// turn: list them at each look; tell the ones of an older head; list a draft's.
+#[test]
+fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
+    let desk = Desk::open();
+    let cache = TempDir::new().expect("a folder");
+    let looks = |ci: Ci, files: &[&str]| {
+        let mut github = github(ci);
+        github.files = [(URL.to_owned(), files.iter().map(|path| (*path).to_owned()).collect())].into();
+        let github = Arc::new(github);
+        let reading = github.clone();
+        RequestSources {
+            store: Arc::clone(desk.folder.shared().reading()),
+            merge: desk.config.approvals.merge.clone(),
+            github: github.clone(),
+            carry: Arc::new(KeptCarry::new(github, Known::new(cache.path()), Carry::monotonic())),
+            checks: Box::new(move |prs| reading.checks(prs)),
+        }
+    };
+    let standings = OpenRequests::of(room(cache.path()));
+    let kept = KeptFiles::default();
+    let look = |looks: &RequestSources| standings.look(looks, &kept).expect("a look");
+    let files = || {
+        let told = standings.told();
+        told.of(&pull(URL)).expect("the request").files()
+    };
+    let draft = Ci {
+        draft: true,
+        ..ci(HEAD, RollupState::Success, &[])
+    };
+    let drafted = looks(draft, &["a.rs"]);
+    look(&drafted);
+    standings.list(&drafted, &kept, standings.changes());
+    assert_eq!(files(), None, "a draft");
+
+    let first = looks(ci(HEAD, RollupState::Success, &[]), &["a.rs"]);
+    look(&first);
+    assert_eq!(files(), None, "not listed yet");
+    standings.list(&first, &kept, standings.changes());
+    assert_eq!(files(), Some(vec!["a.rs".to_owned()]));
+    let same = looks(ci(HEAD, RollupState::Failure, &["Tests"]), &["b.rs"]);
+    look(&same);
+    standings.list(&same, &kept, standings.changes());
+    assert_eq!(files(), Some(vec!["a.rs".to_owned()]), "the list stands");
+
+    let pushed = looks(ci(MERGED, RollupState::Success, &[]), &["b.rs"]);
+    look(&pushed);
+    assert_eq!(files(), None, "another head");
+    standings.list(&pushed, &kept, standings.changes());
+    assert_eq!(files(), Some(vec!["b.rs".to_owned()]));
+}
+
+/// The merge table and the list of a request's files read GitHub once between them, also after a push the reviews are not
+/// at yet, and a list GitHub refused is left alone for a while. Breaks, each in turn: keep them for the merge table by
+/// the head the reviews are in at; ask again for a refused list at each look.
+#[test]
+fn a_requests_files_are_read_once_whoever_asks() {
+    let desk = Desk::open();
+    desk.at_merge();
+    let kept = KeptFiles::default();
+    let reads = |github: FakeGitHub| {
+        let cache = TempDir::new().expect("a folder");
+        let github = Arc::new(github);
+        let reading = github.clone();
+        let looks = RequestSources {
+            store: Arc::clone(desk.folder.shared().reading()),
+            merge: desk.config.approvals.merge.clone(),
+            github: github.clone(),
+            carry: Arc::new(KeptCarry::new(
+                github.clone(),
+                Known::new(cache.path()),
+                Carry::monotonic(),
+            )),
+            checks: Box::new(move |prs| reading.checks(prs)),
+        };
+        let standings = OpenRequests::of(room(cache.path()));
+        for _ in 0..2 {
+            standings.look(&looks, &kept).expect("a look");
+            standings.list(&looks, &kept, standings.changes());
+        }
+        let told = standings.told();
+        let at_merge = told.of(&pull(URL)).expect("the request").merge.is_some();
+        (at_merge, github.file_reads.load(Ordering::Relaxed))
+    };
+    let at = |head: &str| {
+        let mut github = github(ci(head, RollupState::Success, &[]));
+        github.add(URL, HEAD, &["src/lib.rs"]);
+        github.add(URL, head, &["src/lib.rs"]);
+        github
+    };
+    assert_eq!(reads(at(HEAD)), (true, 1));
+    assert_eq!(reads(at(MERGED)), (true, 1), "a push");
+    let refusing = FakeGitHub {
+        merge_state: [].into(),
+        files: [].into(),
+        ..github(ci(
+            "cccccccccccccccccccccccccccccccccccccccc",
+            RollupState::Success,
+            &[],
+        ))
+    };
+    assert_eq!(reads(refusing), (false, 1), "refused");
+}
+
+/// An event of GitHub has the thread look again, and so does the start of checks that had ended. Breaks, each in turn:
+/// leave the events out of what it waits for; pass over each run that goes on; say that events come before one did; list
+/// the files outside the guard, and the thread ends with the first listing that panics.
 #[test]
 fn an_event_has_the_thread_look_again() {
     let desk = Desk::open();
@@ -1206,22 +1358,62 @@ fn an_event_has_the_thread_look_again() {
     let room = room(cache.path());
     let standings = Arc::new(OpenRequests::of(room.clone()));
     let github = Arc::new(github(ci(HEAD, RollupState::Success, &[])));
+    *github.while_listing.lock().expect("a lock") = Some(Box::new(|| panic!("a listing that panics")));
     let reading = github.clone();
+    let looks_begun = Arc::new(AtomicUsize::new(0));
+    let begun = looks_begun.clone();
     let looks = RequestSources {
         store: Arc::clone(desk.folder.shared().reading()),
         merge: desk.config.approvals.merge.clone(),
         github: github.clone(),
         carry: Arc::new(KeptCarry::new(github, Known::new(cache.path()), Carry::monotonic())),
-        checks: Box::new(move |prs| reading.checks(prs)),
+        checks: Box::new(move |prs| {
+            begun.fetch_add(1, Ordering::SeqCst);
+            reading.checks(prs)
+        }),
     };
     Arc::clone(&standings).follow(looks).expect("a thread");
-    let looked = |times: u64| {
+    // Listing the files counts as told anew, so the looks are counted where each reads the checks.
+    let looked = |times: usize| {
         let deadline = Instant::now() + Duration::from_secs(20);
-        room.wait(deadline, |_| (standings.looked() >= times).then_some(()))
+        room.wait(deadline, |_| {
+            (looks_begun.load(Ordering::SeqCst) >= times).then_some(())
+        })
     };
     assert_eq!(looked(1), Some(()));
+    assert!(!standings.hears());
     standings.hear(&event(Kind::PullRequest));
+    assert!(standings.hears());
     assert_eq!(looked(2), Some(()));
+    standings.hear(&GitHubEvent {
+        head: Some(commit_id(HEAD)),
+        going: true,
+        ..event(Kind::CheckSuite)
+    });
+    assert_eq!(looked(3), Some(()), "ended checks start again");
+}
+
+/// What GitHub did not tell is asked again soon, though no event comes. Break: leave the verdicts out that GitHub did not
+/// tell to count.
+#[test]
+fn a_look_that_left_something_untold_is_followed_soon() {
+    let desk = Desk::open();
+    desk.at_merge();
+    desk.self_review(MERGED);
+    let rest = |github: &FakeGitHub| {
+        let cache = TempDir::new().expect("a folder");
+        let mut carry = Carry::new(github, Known::new(cache.path()), Carry::monotonic());
+        desk.look(github, &mut carry, &Told::default(), &MovedRepos::default())
+            .rest()
+    };
+    let mut told = github(ci(MERGED, RollupState::Success, &[]));
+    told.add(URL, MERGED, &["src/lib.rs"]);
+    assert_eq!(rest(&told), Duration::from_secs(5 * 60));
+    let failing = FakeGitHub {
+        parents_fail: true,
+        ..github(ci(MERGED, RollupState::Success, &[]))
+    };
+    assert_eq!(rest(&failing), Duration::from_secs(15));
 }
 
 /// What a request lacks is asked at the head GitHub names, also before anybody wrote of it. Break: record no more than

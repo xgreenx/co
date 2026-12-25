@@ -151,6 +151,10 @@ impl Command for SettingsArgs {
             let places = Places::at(&root).map_err(|e| refused(&e))?;
             if !hooks {
                 for laid in Laid::ALL {
+                    if let Some(wanting) = laid.wants(&places) {
+                        writeln!(io::stderr(), "co settings lay: {laid}: {wanting}").ok();
+                        continue;
+                    }
                     match laid.lay(&root, &places).map_err(|e| refused(&e))? {
                         Laying::Stood => {}
                         Laying::Laid => ctx.out.print(format_args!("{laid}\n"))?,
@@ -468,7 +472,7 @@ impl Setting {
     /// The keys at the top of the file that switch a guard, each of which is off where the file leaves it out.
     fn switches(self) -> &'static [&'static str] {
         match self {
-            Setting::Routing => &["asks_split", "next_piece"],
+            Setting::Routing => &["asks_split", "asks_steps", "next_piece"],
             Setting::Shell => &["on", "closed"],
             _ => &[],
         }

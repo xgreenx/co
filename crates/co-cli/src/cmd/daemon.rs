@@ -22,6 +22,7 @@ pub mod routes;
 pub mod serves;
 pub mod spent;
 pub mod staffed;
+pub mod states;
 
 use std::env;
 use std::fmt;
@@ -56,7 +57,7 @@ use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::underway::Underway;
 use co_messages::word::Words;
-use co_reader::ReportReader;
+use co_reader::{DayReader, ReportReader};
 use co_review::company::Company;
 use co_review::holds::Untold;
 use co_review::step::Seen;
@@ -79,6 +80,7 @@ use co_watch::authorless::Authorless;
 use co_watch::calls::{self, CallBoard, CallNews, Calls};
 use co_watch::checks::{Checks, OwnChecks, OwnCosts, TestsOf};
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
+use co_watch::dayreader::ReadDays;
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
 use co_watch::diskspace::{DiskOf, DiskSpace};
 use co_watch::dockerkeep::{self, DockerHeard, DockerKeep, Keeping};
@@ -96,6 +98,7 @@ use co_watch::leadless::Leadless;
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::offers::{OfferNews, Offers};
+use co_watch::overtime::Overtime;
 use co_watch::pace::{Budget, Pace};
 use co_watch::passedkeys::PassedKeys;
 use co_watch::power::{Pmset, Power};
@@ -106,6 +109,7 @@ use co_watch::resolved::Resolved;
 use co_watch::ring::RingState;
 use co_watch::rowfree::Rowfree;
 use co_watch::runends::RunEnds;
+use co_watch::runsover::RunsOver;
 use co_watch::runwatch::Runs;
 use co_watch::safeguards::Safeguards;
 use co_watch::selfmerge::Unmerged;
@@ -1188,6 +1192,13 @@ impl Daemon {
             attendance: Present(self.standings(room, self.limits()?)),
         };
         running.start(&duties, unjudged).map_err(started)?;
+        let overtime = Overtime {
+            store: Arc::clone(self.store.reading()),
+            room: Arc::clone(room),
+            runs: Queue::home(&self.home).map_err(|error| Refusal::new(format!("co daemon: {error}")))?,
+            build,
+        };
+        running.start(&duties, overtime).map_err(started)?;
         let rowfree = Rowfree {
             store: Arc::clone(self.store.reading()),
             sends: duties.sends.clone(),
@@ -1228,6 +1239,24 @@ impl Daemon {
             build: self.build.clone(),
         };
         running.start(&duties, gripes).map_err(started)?;
+        if let Some((model, day)) = self.parts.days.clone() {
+            let days = ReadDays {
+                staff: StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(store.reading())),
+                store: Arc::clone(store.reading()),
+                room: Arc::clone(room),
+                build: self.build.clone(),
+                home: self.home.clone(),
+                model,
+                day,
+                reader: DayReader {
+                    runner: Arc::new(System::default()),
+                    program: self.home.claude(),
+                    env: Env::current(),
+                    folder: PathBuf::from("/"),
+                },
+            };
+            running.start(&duties, days).map_err(started)?;
+        }
         running
             .start(
                 &duties,
@@ -1252,6 +1281,13 @@ impl Daemon {
         let runs = Queue::home(&self.home).map(Some);
         if let Some(runs) = starts.part("no member is told how its run ended", runs) {
             let staff = Arc::clone(&kept);
+            let over = RunsOver {
+                runs: runs.clone(),
+                store: store.clone(),
+                room: Arc::clone(room),
+                routing: self.config.routing.clone(),
+            };
+            running.start(&duties, over).map_err(started)?;
             let room = Arc::clone(room);
             running.start(&duties, RunEnds { runs, staff, room }).map_err(started)?;
         }

@@ -24,6 +24,7 @@ use crate::store::StoreError;
 use crate::task::{Staffing, Task, Tasks};
 use proof::{Proven, Unlifted};
 
+mod callers;
 mod directory;
 mod hire;
 mod proof;
@@ -31,6 +32,7 @@ mod seating;
 mod session;
 mod stop;
 
+pub use callers::Callers;
 pub use directory::{Directory, DirectoryError};
 pub use hire::Hire;
 pub use proof::Proof;

@@ -2,7 +2,8 @@
 //! repositories, the owner's decisions, the commands' help and pull requests. It says whether a member who follows the
 //! note today is led right, or in one sentence why not. A second reader has no tool at all: it turns a visitor's bug
 //! report into fixed fields. A third says whether a message gives a task or asks a question, and a fourth answers the
-//! question, by look-ups of its own over listed sources.
+//! question, by look-ups of its own over listed sources. A fifth has no tool either and reads what the company said in a
+//! day.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -16,6 +17,8 @@
 
 mod asks;
 mod config;
+mod day;
+mod keys;
 mod leaving;
 mod look;
 mod reading;
@@ -28,10 +31,12 @@ mod source;
 mod sources;
 
 pub use asks::{Answerer, Ask, AskError};
-pub use config::{FILE, ReaderToml};
+pub use config::{DayToml, FILE, ReaderToml};
+pub use day::{Day, DayReader, DayText, Read, Row, Voice};
+pub use keys::Key;
 pub use leaving::{Leaving, Proof, Stays};
 pub use look::{Call, LookError, World};
-pub use reading::{Answer, Change, Check, Hit, Judged, Mended, Session, Turned, Unproved, Verdict};
+pub use reading::{Answer, Change, Check, Hit, Judged, Mended, Session, Unproved, Verdict};
 pub use reply::{Asking, Earlier, Replied, Reply, ReplyError};
 pub use report::{FieldList, NOT_SAID, ReportError, ReportReader, Summary, Told};
 pub use screen::Screen;

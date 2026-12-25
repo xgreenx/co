@@ -617,9 +617,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         {
             return reader(before, false);
         }
-        let now = self.sends.clock.now().into();
         let rests = |session: &&str| {
-            let free = self.sends.room.read(|mailroom| mailroom.inbox(session).load(now) == 0);
+            let free = self.sends.room.read(|mailroom| mailroom.inbox(session).load() == 0);
             free && !given.contains(*session)
                 && round
                     .state(session)
@@ -637,7 +636,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .into_iter()
             .find(|pool: &Vec<&str>| !pool.is_empty())
             .unwrap_or_default();
-        let one = self.sends.room.read(|mailroom| mailroom.dispatch(&pool, &[], now));
+        let one = self.sends.room.read(|mailroom| mailroom.dispatch(&pool, &[]));
         one.map_or_else(|| reader(lead, true), |one| reader(one, false))
     }
 

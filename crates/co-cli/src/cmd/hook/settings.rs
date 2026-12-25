@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::Context;
 use crate::cmd::hook::post::Event;
 use crate::cmd::msg::Print as _;
+use crate::cmd::roles::CHECKOUT as SERVES;
 
 /// Each hook of a session, the one place that names its event.
 const LINES: [Line; 9] = [
@@ -65,15 +66,31 @@ impl Line {
     /// prompt, the call or the turn, and an unknown subcommand ends in 2, so only a session's start passes co's exit code
     /// on.
     fn command(&self, checkout: &str) -> String {
-        let args = self.args;
-        if self.matcher == Some("startup") {
-            return format!("\"$CLAUDE_PROJECT_DIR\"/bin/co {args}");
+        match self.starts_up() {
+            true => format!("\"$CLAUDE_PROJECT_DIR\"/bin/co {}", self.args),
+            false => format!("\"$HOME/{checkout}/bin/co\" {}{}", self.args, self.after()),
         }
-        let after = match self.event {
+    }
+
+    /// The same where `bin/co` is a script that starts `bin/co-current`, the program that `co update` keeps: that program
+    /// at once, with the folder it serves in [`CHECKOUT`](crate::cmd::roles::CHECKOUT). It is the main checkout's for a
+    /// startup too: in a worktree that file is whatever its branch brings.
+    fn direct(&self, checkout: &str) -> String {
+        let main = format!("$HOME/{checkout}");
+        let serves = if self.starts_up() { "$CLAUDE_PROJECT_DIR" } else { &main };
+        let (args, after) = (self.args, self.after());
+        format!("{SERVES}=\"{serves}\" \"{main}/bin/co-current\" {args}{after}")
+    }
+
+    fn starts_up(&self) -> bool {
+        self.matcher == Some("startup")
+    }
+
+    fn after(&self) -> &'static str {
+        match self.event {
             Event::SessionStart => "",
             _ => " || true",
-        };
-        format!("\"$HOME/{checkout}/bin/co\" {args}{after}")
+        }
     }
 }
 
@@ -89,17 +106,37 @@ pub(crate) struct Standing {
     more: Vec<String>,
 }
 
-impl Standing {
-    /// Each hook that `co hook settings` prints for the company whose main checkout is `checkout`.
-    pub(crate) fn printed(checkout: &str) -> Vec<Standing> {
-        let printed = LINES.iter().map(|line| Standing {
-            event: format!("{:?}", line.event),
-            matcher: line.matcher.map(str::to_owned),
-            command: Some(line.command(checkout)),
-            timeout: Some(line.timeout.as_secs()),
-            more: Vec::new(),
+/// A hook of co's, by either command that starts it.
+pub(crate) struct Printed {
+    /// As `co hook settings` prints it.
+    pub(crate) hook: Standing,
+    /// With the program of `co update` in place of `bin/co`.
+    direct: Standing,
+}
+
+impl Printed {
+    /// Each hook for the company whose main checkout is `checkout`.
+    pub(crate) fn of(checkout: &str) -> Vec<Printed> {
+        let printed = LINES.iter().map(|line| {
+            let hook = Standing {
+                event: format!("{:?}", line.event),
+                matcher: line.matcher.map(str::to_owned),
+                command: Some(line.command(checkout)),
+                timeout: Some(line.timeout.as_secs()),
+                more: Vec::new(),
+            };
+            let direct = Standing {
+                command: Some(line.direct(checkout)),
+                ..hook.clone()
+            };
+            Printed { hook, direct }
         });
         printed.collect()
+    }
+
+    /// Whether `hook` is this one.
+    pub(crate) fn is(&self, hook: &Standing) -> bool {
+        *hook == self.hook || *hook == self.direct
     }
 }
 

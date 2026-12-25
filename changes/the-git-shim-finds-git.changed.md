@@ -1,1 +1,0 @@
-- **The git shim that `co settings lay` writes at `bin/shims/git` finds the real git however `PATH` spells its own folder:** with a slash at the end it called itself without end. Lay it anew with `co settings lay`.

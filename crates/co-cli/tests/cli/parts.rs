@@ -81,3 +81,23 @@ fn watched_issues_without_a_reader_are_an_error() -> Result<(), Box<dyn Error>> 
     assert!(log.lines().any(told), "{log}");
     Ok(())
 }
+
+/// Breaks: have a day read without `[day]`; or start with a pattern that does not read, and a turn it names is read.
+#[test]
+fn days_are_read_where_the_settings_say_how() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let model = "model = \"a-model\"\ndollars = 1.0\n[repositories]\n";
+    let day = "[day]\nlast = \"2026-01-01\"\ndollars = 6.0\nfolder = \"days\"\n";
+    let of = |text: String| -> Result<_, Box<dyn Error>> {
+        fs::write(folder.path().join("reader.toml"), text)?;
+        Ok(Warnings::during(|| Parts::of(&Build::at(folder.path())).days))
+    };
+    assert_eq!(of(model.to_owned())?.0, None);
+    let (days, _) = of(format!("{model}{day}"))?;
+    assert_eq!(days.map(|(model, _)| model).as_deref(), Some("a-model"));
+    let (days, log) = of(format!("{model}{day}left_out = ['(']\n"))?;
+    assert_eq!(days, None);
+    let told = |line: &str| line.contains("ERROR") && line.contains("no day is read") && line.contains("left_out");
+    assert!(log.lines().any(told), "{log}");
+    Ok(())
+}
