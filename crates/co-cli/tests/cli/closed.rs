@@ -8,7 +8,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use co_cli::cmd::daemon::closedplaces::ClosedPlaces;
 use co_cli::cmd::hook::closed::{Closed, Places};
@@ -1527,6 +1527,8 @@ fn a_folder_moved_in_is_new_to_the_list() -> Outcome {
         fs::write(tree.join("many").join(name.to_string()), "")?;
     }
     fs::create_dir_all(tree.join("1/2/3/.box"))?;
+    // Linux may stamp its last new name and its move alike, and the move is what is tried.
+    fs::File::open(&tree)?.set_modified(SystemTime::UNIX_EPOCH)?;
     // The moment by the clock that stamps the files: Linux's lags behind the one a program reads.
     let clock = home.join("clock");
     fs::write(&clock, "")?;

@@ -139,9 +139,8 @@ impl Ran {
                     let (words, _, next): &mut (Vec<String>, bool, Then) = &mut read[at];
                     // What `<(…)` opens has no name.
                     words.pop_if(|word| word == "<");
-                    match words.last_mut().filter(|_| joined) {
-                        Some(word) => word.push_str(&command.remove(0)),
-                        None => {}
+                    if let Some(word) = words.last_mut().filter(|_| joined) {
+                        word.push_str(&command.remove(0));
                     }
                     words.append(&mut command);
                     *next = then;
