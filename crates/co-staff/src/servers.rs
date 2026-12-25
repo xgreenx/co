@@ -51,6 +51,11 @@ impl WakeServers {
         Ok(build.read_if_there(FILE)?.unwrap_or_default())
     }
 
+    /// Their names.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.servers.keys().map(String::as_str)
+    }
+
     /// Whether a wake is handed no server.
     pub fn is_empty(&self) -> bool {
         self.servers.is_empty()

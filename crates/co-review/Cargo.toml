@@ -30,6 +30,8 @@ serde_json.workspace = true
 serde_path_to_error.workspace = true
 # sha2: the half of a lot that a branch's name draws.
 sha2.workspace = true
+# shlex: the call `co finish` asks to send again, quoted for the shell.
+shlex.workspace = true
 # similar: `co plan` refuses a moved base with the moved lines, printed as `difflib.unified_diff(n=0)` prints them.
 similar.workspace = true
 # tempfile: the borrowing bare repository a tree diff makes, removed on drop.

@@ -1,46 +1,136 @@
-//! The owner's hold read row by row: a hold with excepted rows stops the company's work but for them; nothing else is
-//! offered, taken, freed, asked about as quiet or merged while it stands. A hold without exceptions stops every turn.
+//! The owner's hold read row by row: a hold with excepted rows and tasks stops the company's work but for them; nothing
+//! else is offered, taken, freed, asked about as quiet or merged while it stands. A hold without exceptions stops every
+//! turn.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
 
 use co_core::{At, PullRequestRef, Refusal};
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use super::{Hold, Roster, RosterError};
 use crate::task::{Task, Tasks};
 
-/// A hold that was lifted: its excepted rows, when it began and when it ended.
+/// What goes on while the owner's hold stands: rows, each `T-0001/Row`, and whole tasks, each `T-0001`, whose rows
+/// written later go on too. A row of a task that goes on whole is not named beside it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "BTreeSet<String>", into = "BTreeSet<String>")]
+pub struct Except(BTreeSet<String>);
+
+impl From<BTreeSet<String>> for Except {
+    fn from(mut named: BTreeSet<String>) -> Except {
+        let whole: BTreeSet<String> = named.iter().filter(|name| !name.contains('/')).cloned().collect();
+        named.retain(|name| name.split_once('/').is_none_or(|(task, _)| !whole.contains(task)));
+        Except(named)
+    }
+}
+
+impl From<Except> for BTreeSet<String> {
+    fn from(except: Except) -> BTreeSet<String> {
+        except.0
+    }
+}
+
+impl<const N: usize> From<[String; N]> for Except {
+    fn from(named: [String; N]) -> Except {
+        named.into_iter().collect()
+    }
+}
+
+impl FromIterator<String> for Except {
+    fn from_iter<I: IntoIterator<Item = String>>(named: I) -> Except {
+        Except::from(named.into_iter().collect::<BTreeSet<_>>())
+    }
+}
+
+impl Except {
+    /// Whether nothing goes on.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The tasks and rows as they are named, in order.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
+
+    /// Whether `task` goes on whole.
+    fn whole(&self, task: &str) -> bool {
+        self.0.contains(task)
+    }
+
+    /// Whether `row` of `task` goes on, by its own name or with its whole task.
+    fn lets(&self, task: &str, row: &str) -> bool {
+        self.whole(task) || self.0.contains(&format!("{task}/{row}"))
+    }
+
+    /// Whether something of `task` goes on.
+    fn touches(&self, task: &str) -> bool {
+        self.whole(task) || self.rows_of(task).next().is_some()
+    }
+
+    /// The rows of `task` named one by one.
+    fn rows_of<'e>(&'e self, task: &'e str) -> impl Iterator<Item = &'e str> {
+        self.names()
+            .filter_map(move |named| named.strip_prefix(task)?.strip_prefix('/'))
+    }
+
+    /// Whether all that goes on here goes on under `other` too.
+    pub(crate) fn within(&self, other: &Except) -> bool {
+        self.names().all(|named| match named.split_once('/') {
+            Some((task, row)) => other.lets(task, row),
+            None => other.whole(named),
+        })
+    }
+}
+
+/// A hold that was lifted: what it excepted, when it began and when it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EndedHold {
     /// When it began.
     pub began: At,
     /// When it was lifted.
     pub ended: At,
-    /// The rows that went on while it stood, each `T-0001/Row`.
-    pub except: BTreeSet<String>,
+    /// The rows and tasks that went on while it stood.
+    pub except: Except,
 }
 
 impl EndedHold {
     /// Whether it held `row` of `task` while it stood.
     pub fn holds(&self, task: &str, row: &str) -> bool {
-        !self.except.contains(&format!("{task}/{row}"))
+        !self.except.lets(task, row)
+    }
+
+    /// Whether it held every row of `task` while it stood.
+    pub fn holds_all(&self, task: &str) -> bool {
+        !self.except.touches(task)
     }
 }
 
 impl Hold {
-    /// Whether it holds `row` of `task`: every row but an excepted one.
+    /// Whether it holds `row` of `task`: every row but an excepted one or one of an excepted task.
     pub fn holds(&self, task: &str, row: &str) -> bool {
-        !self.except.contains(&format!("{task}/{row}"))
+        !self.except.lets(task, row)
     }
 
-    /// Whether it stops a pull request of `task` linked for `rows`: unless it names at least one row and each is
-    /// excepted, so a request linked for no row waits too.
+    /// Whether it holds every row of `task`.
+    pub fn holds_all(&self, task: &str) -> bool {
+        !self.except.touches(task)
+    }
+
+    /// Whether it stops a pull request of `task` linked for `rows`: unless the whole task goes on, or it names at least
+    /// one row and each is excepted, so a request linked for no row waits too.
     pub fn holds_request(&self, task: &str, rows: &[String]) -> bool {
-        rows.is_empty() || rows.iter().any(|row| self.holds(task, row))
+        !self.except.whole(task) && (rows.is_empty() || rows.iter().any(|row| self.holds(task, row)))
     }
 
-    /// Whether it stops every turn: a hold that excepts no row.
+    /// The rows of `task` it names one by one to go on.
+    pub fn going<'h>(&'h self, task: &'h str) -> impl Iterator<Item = &'h str> {
+        self.except.rows_of(task)
+    }
+
+    /// Whether it stops every turn: a hold that excepts nothing.
     pub fn of_every_turn(&self) -> bool {
         self.except.is_empty()
     }
@@ -76,8 +166,7 @@ impl Standing {
         }
     }
 
-    /// Whether a hold stops a pull request of `task` linked for `rows`: unless it names at least one row and each is
-    /// excepted, so a request linked for no row waits too.
+    /// Whether a hold stops a pull request of `task` linked for `rows` ([`Hold::holds_request`]).
     pub fn holds_request(&self, task: &str, rows: &[String]) -> bool {
         match self {
             Standing::Going => false,

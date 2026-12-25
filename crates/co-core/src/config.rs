@@ -28,6 +28,7 @@ mod acts;
 mod approvals;
 mod limits;
 mod merge;
+mod newer;
 mod notes;
 mod roles;
 mod routing;
@@ -40,6 +41,7 @@ use merge::MergeFile;
 pub use merge::{
     Account, AskedMethod, ByHand, ByRepoError, Changed, Critical, HeldBy, MergeTable, PinnedLine, Ruling, UnknownWord,
 };
+pub use newer::{NewerError, SettingsReader, Waiting, WaitingKey};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 pub use roles::{Effort, RoleSettings};
@@ -91,6 +93,14 @@ pub enum ConfigError {
         name: String,
         /// Why.
         source: Box<TomlError>,
+    },
+    /// Keys for a later version that the file may not hold so.
+    #[error("{name}: [newer]: {source}")]
+    Newer {
+        /// The file.
+        name: String,
+        /// Why.
+        source: NewerError,
     },
     /// Names no table of the files holds.
     #[error("no {what} {}; known: {}", quoted(.named), quoted(.known))]
@@ -220,12 +230,18 @@ impl Build {
         })
     }
 
-    /// `text`, the build file `name`, as a `T`.
+    /// `text`, the build file `name`, as a `T`, without the keys that only a later version knows.
     pub fn parse<T: DeserializeOwned>(name: &str, text: &str) -> Result<T, ConfigError> {
-        toml::from_str(text).map_err(|source| ConfigError::Toml {
-            name: name.to_owned(),
-            source: Box::new(source),
-        })
+        Ok(SettingsReader::here().read(name, text)?.0)
+    }
+
+    /// The keys that the build file `name` has ready for a later version than `reader`'s, as the disk holds it; none where there is no such
+    /// file. A job whose listener notes what it read is not told of this read, which decides nothing it does.
+    pub fn waiting(&self, name: &str, reader: SettingsReader) -> Result<Waiting, ConfigError> {
+        match Build::on_disk(name, &self.root.join(name)) {
+            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(Waiting::default()),
+            text => Ok(reader.read::<toml::Table>(name, &text?)?.1),
+        }
     }
 
     /// This build with each launcher file and `docs/org.md` kept as it is now: a launcher reads the config its code

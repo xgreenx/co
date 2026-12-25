@@ -9,7 +9,7 @@ use co_core::{Body, Decision, Fix, Group, PrSettled, PrState, Sha, Tags, Trigger
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, assigned, blocker, commit_id, linked, pull, resolved, session, verdict_of};
-use co_github::{Head, Known, Login};
+use co_github::{Head, Login};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{PrHold, Record, Wake};
 use co_watch::duty::{Duty as _, Passed};
@@ -37,15 +37,22 @@ struct Asks {
 }
 
 impl Asks {
+    /// GitHub answers as `github` does from now on, and nothing it told before stands.
+    fn reads(&mut self, github: Arc<FakeGitHub>) {
+        self.duty.carry = self.desk.carry(&github);
+        self.duty.github = github;
+    }
+
     /// PR 9 open at [`HEAD`], a draft, with no verdict.
     fn new() -> Asks {
         let desk = Desk::planned(&[]);
         desk.at(NOW);
+        let github = Arc::new(at(HEAD, PrState::Open));
         let duty = LeadLast {
             staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
             sends: desk.duties.sends.clone(),
-            github: Arc::new(at(HEAD, PrState::Open)),
-            known: Known::new(desk.tasks.root().join("known")),
+            carry: desk.carry(&github),
+            github,
             routing: desk.tasks.routing().clone(),
             looked: Looked::default(),
         };
@@ -73,7 +80,7 @@ impl Asks {
             };
             self.write(by, verdict);
         }
-        self.duty.github = Arc::new(both());
+        self.reads(Arc::new(both()));
     }
 
     /// PR 9 moves to [`NEXT`], with its author's and the peer's approve there.
@@ -142,7 +149,7 @@ impl Asks {
 
     /// GitHub tells PR 9 at `sha` in `state` from now on.
     fn github(&mut self, sha: &str, state: PrState) {
-        self.duty.github = Arc::new(at(sha, state));
+        self.reads(Arc::new(at(sha, state)));
     }
 
     /// One turn: whom it asked, and what.
@@ -378,7 +385,7 @@ fn a_commit_that_is_not_the_newest_of_an_open_request_asks_nobody() {
     let mut asks = Asks::waiting();
     let mut silent = at(HEAD, PrState::Open);
     silent.head_states.clear();
-    asks.duty.github = Arc::new(silent);
+    asks.reads(Arc::new(silent));
     assert_eq!(asks.told(), []);
     asks.github(HEAD, PrState::Open);
     assert_eq!(asks.told().len(), 1, "the next pass asks GitHub again");
@@ -402,6 +409,17 @@ fn a_request_that_is_held_asks_nobody() {
     assert_eq!(asks.told(), []);
 }
 
+/// Break: read with a carry of its own at each pass, and GitHub is asked for the base at every line of the task's log.
+#[test]
+fn a_line_of_the_task_alone_asks_github_for_no_base_again() {
+    let mut asks = Asks::waiting();
+    assert_eq!(asks.told().len(), 1);
+    let read = asks.duty.github.pulls();
+    asks.verdict("peer", "developer", Decision::Approve);
+    asks.told();
+    assert_eq!((read, asks.duty.github.pulls()), (1, 1));
+}
+
 /// Break: ask beside the author's own open ask about it.
 #[test]
 fn a_lead_whose_queue_has_an_ask_about_it_gets_no_second() {
@@ -422,10 +440,10 @@ fn a_pass_that_github_leaves_unanswered_takes_no_ask_back() {
     asks.another("developer");
     let mut silent = both();
     silent.failing.insert(Batch::Heads);
-    asks.duty.github = Arc::new(silent);
+    asks.reads(Arc::new(silent));
     assert!(matches!(asks.desk.duties.turn(&mut asks.duty), Passed::Failed));
     asks.write("manager", resolved("B-0001"));
-    asks.duty.github = Arc::new(both());
+    asks.reads(Arc::new(both()));
     assert_eq!(asks.asked(), [(LEAD.to_owned(), OTHER.to_owned())]);
     assert_eq!(asks.open(LEAD).0, 2, "the ask about the first one still stands");
 }
@@ -456,7 +474,7 @@ fn an_ask_stays_while_github_cannot_tell_whose_turn_it_is() {
     assert_eq!(asks.told().len(), 1);
     let mut silent = at(HEAD, PrState::Open);
     silent.failing.insert(Batch::Bases);
-    asks.duty.github = Arc::new(silent);
+    asks.reads(Arc::new(silent));
     asks.write("developer", linked(OTHER));
     assert_eq!(asks.told(), []);
     assert_eq!(asks.open(LEAD).0, 1);

@@ -15,8 +15,9 @@ use std::{env, fs, io, iter};
 
 use co_core::company::OWNER;
 use co_core::{Approvals, At, NoteId, Refusal, RoleNames};
+use co_ledger::Signature;
 use co_ledger::decisions::{Decision, Hold, Ledger, Moment, Unit};
-use co_ledger::notes::{Event, Form, Needed, Notes, Source, State, Without};
+use co_ledger::notes::{Event, Form, Needed, NoteMoment, Notes, Source, State, Without};
 use co_memory::search::Bm25;
 use co_reader::Screen;
 use co_roles::roles::Catalog;
@@ -29,7 +30,7 @@ use jiff::tz::TimeZone;
 pub use answers::{Answers, Field, When, Wrong};
 pub use log::{Call, Outcome};
 pub use sources::Sources;
-pub use told::{Already, ToldLine, ToldLines};
+pub use told::{Already, Reads, ToldLine, ToldLines};
 pub use witness::{Around, Witness};
 
 use crate::Company;
@@ -286,11 +287,7 @@ impl Proposal<'_> {
         let github = company.github()?;
         let docs = company.build().decisions_md();
         let rulings = fs::read_to_string(&docs).map_err(|e| refused("docs/decisions.md", &e))?;
-        let roles: Vec<String> = Catalog::load(company.build())
-            .map_err(|e| refused("the roles", &e))?
-            .roles
-            .into_keys()
-            .collect();
+        let catalog = Catalog::load(company.build()).map_err(|e| refused("the roles", &e))?;
         let checks = Checks {
             witness: Witness {
                 session,
@@ -302,8 +299,8 @@ impl Proposal<'_> {
                 daemon: company.daemon()?,
                 github: &github,
             },
-            told: ToldLines::of(company.build(), &roles),
-            roles,
+            told: ToldLines::of(company.build(), catalog.roles.values().map(Reads::from)),
+            roles: catalog.roles.into_keys().collect(),
             called: company.build().role_names().map_err(|e| refused("the roles", &e))?,
         };
         let folder_now = env::current_dir().map_err(|e| refused("your folder", &e))?;
@@ -348,7 +345,7 @@ impl Proposal<'_> {
             }
             .to_string());
         }
-        let mut form = checks.form(&answers).inspect_err(|back| {
+        let (mut form, moment) = checks.form(&answers).inspect_err(|back| {
             if let Back::Wrong(wrong) = back {
                 desk.log(Outcome::Back {
                     fields: wrong.iter().map(|wrong| wrong.field.name()).collect(),
@@ -376,6 +373,15 @@ impl Proposal<'_> {
             }
             let (standing, line) = notes.add(form, &desk.by, self.task, desk.now)?;
             write.add_rows(&[line], "note")?;
+            if let Some(moment) = moment {
+                let signature = Signature {
+                    by: &desk.by,
+                    at: desk.now,
+                };
+                let (_, line) =
+                    Notes::of(&*write)?.give_moment(standing.note.id, moment, signature, desk.screen.approvals)?;
+                write.add_rows(&[line], "note")?;
+            }
             Ok::<_, Refusal>(standing)
         })?;
         let id = kept.note.id;
@@ -417,8 +423,9 @@ impl Checks<'_> {
         }
     }
 
-    /// The form `answers` give, once every line they name stands where they say; else everything wrong with them.
-    pub fn form(&self, answers: &Answers) -> Result<Form, Back> {
+    /// The form `answers` give, once every line they name stands where they say, and beside one under a topic why no
+    /// program sees its moment; else everything wrong with them.
+    pub fn form(&self, answers: &Answers) -> Result<(Form, Option<NoteMoment>), Back> {
         let mut reading = Reading::default();
         let text = reading.part(answers.text());
         let when = reading.part(answers.when());
@@ -450,6 +457,10 @@ impl Checks<'_> {
         }
         let stood = self.witness.find(&sought)?;
 
+        let moment = match &when {
+            Some(When::Topic { unseen, .. }) => Some(NoteMoment::Unseen { why: unseen.clone() }),
+            _ => None,
+        };
         let needed = when.map(|when| stood.needed(when)).and_then(|read| reading.part(read));
         let without = harm
             .map(|harm| self.without(harm, &stood))
@@ -463,17 +474,20 @@ impl Checks<'_> {
         let first = text.zip(needed).zip(without).zip(source);
         let rest = program.zip(touches).zip(roles).zip(repositories);
         match first.zip(rest) {
-            Some(((((text, needed), without), source), (((program, touches), roles), repositories))) => Ok(Form {
-                text,
-                needed,
-                program,
-                without,
-                source,
-                touches,
-                roles,
-                repositories,
-                learned_in: None,
-            }),
+            Some(((((text, needed), without), source), (((program, touches), roles), repositories))) => Ok((
+                Form {
+                    text,
+                    needed,
+                    program,
+                    without,
+                    source,
+                    touches,
+                    roles,
+                    repositories,
+                    learned_in: None,
+                },
+                moment,
+            )),
             None => Err(reading.0.into()),
         }
     }

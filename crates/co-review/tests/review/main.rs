@@ -45,6 +45,7 @@ mod program;
 mod repos;
 mod scope;
 mod sets;
+mod split;
 mod state;
 mod step;
 mod take;

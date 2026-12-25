@@ -116,7 +116,7 @@ struct Heredoc {
 }
 
 /// What the line itself has put into a variable so far.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VarState {
     /// A literal string with at least two whitespace-separated words and no expansions.
     PlainWords,
@@ -125,7 +125,7 @@ enum VarState {
 }
 
 /// Where a `for` loop's header stands in the current simple command.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ForLoop {
     #[default]
     None,
@@ -207,10 +207,12 @@ impl Branch {
 }
 
 /// The simple command being read.
-#[derive(Default)]
-struct Simple {
+#[derive(Debug, Default)]
+pub(crate) struct Simple {
     /// Its words so far, quotes included.
-    words: Vec<String>,
+    pub(crate) words: Vec<String>,
+    /// Where each of them ends in the line.
+    pub(crate) ends: Vec<usize>,
     /// The command word once seen; none while still at prefixes or leading assignments.
     command: Option<String>,
     /// Leading `NAME=value` assignments before any command word.
@@ -346,6 +348,19 @@ struct Reader<'l> {
     repairs: Vec<Repair>,
     vars: BTreeMap<String, VarState>,
     branches: Vec<Branch>,
+    /// The simple commands read to their end, a substitution's before the one that holds it.
+    commands: Vec<Simple>,
+}
+
+impl Simple {
+    /// The simple commands of `line`, those of its substitutions too; none where it does not read to its end.
+    pub(crate) fn all(line: &str) -> Vec<Simple> {
+        let mut reader = Reader::new(line);
+        if reader.code(Scope::Top).is_none() || !reader.heredocs.is_empty() {
+            return Vec::new();
+        }
+        reader.commands
+    }
 }
 
 impl<'l> Reader<'l> {
@@ -357,6 +372,7 @@ impl<'l> Reader<'l> {
             repairs: Vec::new(),
             vars: BTreeMap::new(),
             branches: Vec::new(),
+            commands: Vec::new(),
         }
     }
 
@@ -399,11 +415,13 @@ impl<'l> Reader<'l> {
         loop {
             let Some(c) = self.peek() else {
                 simple.finish(&mut self.vars, flow);
+                self.commands.push(simple);
                 return (close.is_none() && !in_cond).then_some(());
             };
             if Some(c) == close {
                 simple.finish(&mut self.vars, flow);
                 self.skip(c);
+                self.commands.push(simple);
                 return (scope == Scope::CondGroup || !in_cond).then_some(());
             }
             match c {
@@ -411,7 +429,7 @@ impl<'l> Reader<'l> {
                     simple.finish(&mut self.vars, flow);
                     self.at += 1;
                     self.bodies()?;
-                    simple = Simple::default();
+                    self.commands.push(mem::take(&mut simple));
                     after_redir = false;
                     flow = RunFlow::Always;
                 }
@@ -422,7 +440,7 @@ impl<'l> Reader<'l> {
                         false => Scope::Subshell,
                     };
                     self.nested(child)?;
-                    simple = Simple::default();
+                    self.commands.push(mem::take(&mut simple));
                     after_redir = false;
                 }
                 '&' if self.rest().starts_with("&>") => {
@@ -432,7 +450,7 @@ impl<'l> Reader<'l> {
                 '|' if self.rest().starts_with("||") => {
                     simple.finish(&mut self.vars, flow);
                     self.at += 2;
-                    simple = Simple::default();
+                    self.commands.push(mem::take(&mut simple));
                     after_redir = false;
                     flow = RunFlow::Fallback;
                 }
@@ -444,7 +462,7 @@ impl<'l> Reader<'l> {
                         self.vars = branch.restored();
                         branch.case = CaseState::Pattern;
                     }
-                    simple = Simple::default();
+                    self.commands.push(mem::take(&mut simple));
                     after_redir = false;
                     flow = RunFlow::Always;
                 }
@@ -458,7 +476,7 @@ impl<'l> Reader<'l> {
                         branch.case = CaseState::Body;
                     }
                     self.at += 1;
-                    simple = Simple::default();
+                    self.commands.push(mem::take(&mut simple));
                     after_redir = false;
                     if resets_flow {
                         flow = RunFlow::Always;
@@ -539,6 +557,7 @@ impl<'l> Reader<'l> {
                         }
                         simple.record(word, form, &mut self.vars, flow);
                     }
+                    simple.ends.push(to);
                 }
             }
         }

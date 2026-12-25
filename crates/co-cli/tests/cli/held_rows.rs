@@ -81,13 +81,16 @@ impl Offers {
 fn while_work_is_held_only_a_row_left_out_is_taken() {
     let case = Case::new();
     case.plans();
-    case.co("dev-1", &["take", &case.task, "Page"]);
+    case.co("dev-1", &["take", &case.task, "Page", "--alone", "the page first"]);
     case.holds(&["Fee"]);
 
     let report = case.home.path().join("report.md");
     fs::write(&report, "what was found\n").expect("a report");
     let report = report.display().to_string();
-    case.co("dev-1", &["finish", &case.task, "Page", "--result", &report]);
+    case.co(
+        "dev-1",
+        &["finish", &case.task, "Page", "--result", &report, "--part", "1=done"],
+    );
     case.co("dev-2", &["take", &case.task, "Fee"]);
     let why = case.refused("dev-1", &["take", &case.task, "Docs"]);
     assert!(why.contains("held"), "{why}");

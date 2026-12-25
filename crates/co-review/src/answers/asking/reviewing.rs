@@ -1,10 +1,11 @@
-//! The questions of a reviewer's role: put to it by `co verdict` without a decision, answered with its verdict. No
-//! verdict waits for an answer or is refused for one.
+//! The questions of a reviewer's role: put to it by `co pr diff` and by `co verdict` without a decision, answered with
+//! its verdict. A verdict
+//! that leaves one open is refused, and the answers it gave are kept for the next.
 
 use std::fmt;
 
-use co_core::{Refusal, RoleKey};
-use co_github::GitHub;
+use co_core::{PrState, Refusal, RoleKey};
+use co_github::{GitHub, PullRequest};
 use co_store::called::called;
 use co_store::store::Store;
 use co_store::task::Task;
@@ -22,6 +23,17 @@ use crate::verdict::Judgment;
 /// How the answers are written.
 const HOW: &str = r#"Answer in the findings file of your verdict, with the number of the finding an answer led to:
 "own": [{"question": "<name>", "shown": "<file>:<line>", "finding": 1}, {"question": "<name>", "cannot": "<why>"}]"#;
+
+/// What a verdict's answers to the questions of its reviewer's role come to.
+#[derive(Debug, Default)]
+pub(crate) struct Owned {
+    /// What the reviewer reads beside its verdict; empty for nothing.
+    pub(crate) said: String,
+    /// The lines that go into the record with the verdict.
+    pub(crate) rows: Vec<AnswerRow>,
+    /// Why the verdict is not recorded: a question that stays open.
+    pub(crate) refused: Option<Refusal>,
+}
 
 /// A reviewer of a change that is not its author.
 struct Asker {
@@ -56,10 +68,8 @@ impl Company<'_, Store> {
         };
         let mut asked = self.put(at, &questions, &asker)?;
         let role = &asker.role;
-        let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let answered = log.own(&self.session.id, at.sha);
         let fitting = !asked.is_empty();
-        asked.retain(|asked| !answered.contains_key(asked.question.name));
+        self.keep_open(at, &mut asked)?;
         if fitting && asked.is_empty() {
             return Ok(Some(format!(
                 "you answered each question of the {} about {} at {}; no verdict is recorded.\n",
@@ -83,21 +93,63 @@ impl Company<'_, Store> {
         )))
     }
 
-    /// The answers of the verdict `asked` to the questions of its reviewer's role: what the reviewer reads of them, and
-    /// the lines that go into the record with the verdict. What can't be recorded is said.
-    pub(crate) fn weigh_own(
+    /// The questions of its role that this session has yet to answer about `pr` at its head, for who reads the change,
+    /// recorded as asked: its verdict then answers them at the first try. None once each is answered, for its author, for
+    /// who has no role in its task, and once the request is merged or closed.
+    pub fn ask_reader(
         &self,
         github: &impl GitHub,
-        asked: &Judgment<'_>,
-        questions: &Questions,
-    ) -> (String, Vec<AnswerRow>) {
+        pr: &PullRequest,
+        on_behalf: Option<&str>,
+    ) -> Result<Option<String>, CompanyError> {
+        let (questions, _) = Questions::of_approve(self.build)?;
+        let Some(questions) = questions.filter(Questions::asks_reviewers) else {
+            return Ok(None);
+        };
+        if pr.state != PrState::Open {
+            return Ok(None);
+        }
+        let task = match self.reviewer(&pr.reference, on_behalf) {
+            Ok(reviewer) => reviewer.task,
+            Err(CompanyError::Refused(_)) => return Ok(None),
+            Err(other) => return Err(other),
+        };
+        let at = AskedAt {
+            task_id: &task.id,
+            pr: &pr.reference,
+            sha: &pr.head_sha,
+        };
+        let Some(asker) = self.asker(&mut HeadTexts::new(github, at), &questions, on_behalf)? else {
+            return Ok(None);
+        };
+        let mut asked = self.put(at, &questions, &asker)?;
+        self.keep_open(at, &mut asked)?;
+        let listed = || format!("{}\n{}{HOW}\n", questions.reviewer(), Listed(&asked));
+        Ok((!asked.is_empty()).then(listed))
+    }
+
+    /// Leaves of `asked` what this session has not answered at `at`.
+    fn keep_open(&self, at: AskedAt<'_>, asked: &mut Vec<Picked<'_>>) -> Result<(), CompanyError> {
+        let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
+        let answered = log.own(&self.session.id);
+        asked.retain(|asked| !answered.contains_key(asked.question.name));
+        Ok(())
+    }
+
+    /// The answers of the verdict `asked` to the questions of its reviewer's role: what the reviewer reads of them, the
+    /// lines that go into the record with the verdict, and why it is refused while a question stays open. Where the
+    /// questions can't be put, the verdict goes through with that said and logged.
+    pub(crate) fn weigh_own(&self, github: &impl GitHub, asked: &Judgment<'_>, questions: &Questions) -> Owned {
         let own = asked.typed.map_or(&[][..], |typed| typed.own());
         if own.is_empty() && !questions.asks_reviewers() {
-            return Default::default();
+            return Owned::default();
         }
         self.weighed_own(github, asked, questions, own).unwrap_or_else(|why| {
-            let said = format!("no question of your role is asked, and no answer to one is recorded: {why}\n");
-            (said, Vec::new())
+            tracing::warn!(%why, "co-review: a reviewer's questions were not put, and its verdict waits for none");
+            Owned {
+                said: format!("no question of your role is asked, and no answer to one is recorded: {why}\n"),
+                ..Owned::default()
+            }
         })
     }
 
@@ -107,12 +159,12 @@ impl Company<'_, Store> {
         asked: &Judgment<'_>,
         questions: &Questions,
         own: &[Own],
-    ) -> Result<(String, Vec<AnswerRow>), CompanyError> {
+    ) -> Result<Owned, CompanyError> {
         let (Some(pr), Some(sha)) = (asked.subject.pull_request(), asked.sha) else {
-            return Ok(Default::default());
+            return Ok(Owned::default());
         };
         if asked.live.and_then(|live| live.at(sha)).is_none() {
-            return Ok(Default::default());
+            return Ok(Owned::default());
         }
         let at = AskedAt {
             task_id: asked.task_id,
@@ -121,12 +173,12 @@ impl Company<'_, Store> {
         };
         let mut texts = HeadTexts::new(github, at);
         let Some(asker) = self.asker(&mut texts, questions, asked.on_behalf)? else {
-            return Ok(Default::default());
+            return Ok(Owned::default());
         };
         let asked_here = self.put(at, questions, &asker)?;
         let mut rows: Vec<AnswerRow> = Vec::new();
         let log = AnswerLog::of(self.store, at.task_id, pr)?;
-        let before = log.own(&self.session.id, sha);
+        let before = log.own(&self.session.id);
         let findings = asked.typed.map_or(0, |typed| typed.tags().len());
         let mut said = String::new();
         let mut answers: IndexMap<&QuestionName, OwnAnswered> = IndexMap::new();
@@ -156,15 +208,32 @@ impl Company<'_, Store> {
                 },
             ));
         }
-        if !open.is_empty() {
-            said.push_str(&format!(
-                "the verdict stands; {} question(s) of your role have no answer. Where one shows a fault, give the \
-                 verdict anew.\n{}{HOW}\n",
-                open.len(),
-                Listed(&open)
-            ));
+        // Without a decision nothing is recorded, and the verdict says to name one.
+        let decided = asked.typed.map(|typed| typed.decision()).or(asked.decision).is_some();
+        if open.is_empty() || !decided {
+            return Ok(Owned {
+                said,
+                rows,
+                refused: None,
+            });
         }
-        Ok((said, rows))
+        // The answers it gave stand for the verdict given anew, which then needs only the open ones.
+        if !rows.is_empty() {
+            self.store
+                .write(|write| Ok::<_, CompanyError>(write.add_task_rows(at.task_id, &rows, "review-answered")?))?;
+        }
+        let refused = format!(
+            "{said}no verdict is recorded: {} question(s) of your role have no answer. \"cannot\" with its reason is \
+             an answer.\n{}{HOW}\nThen give the same verdict again with that findings file: `co verdict {} {pr} \
+             --sha {sha} --findings <file>`.",
+            open.len(),
+            Listed(&open),
+            at.task_id
+        );
+        Ok(Owned {
+            refused: Some(Refusal::new(refused)),
+            ..Owned::default()
+        })
     }
 
     /// The reviewer this session is of the change at `texts`; none for its author.

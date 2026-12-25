@@ -5,6 +5,7 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use super::fresh::Freshness;
+use super::moving::Moving;
 use super::news::News;
 use super::own_runs::OwnRuns;
 use super::passing::Passing;
@@ -16,7 +17,7 @@ use co_core::{
 };
 use co_disk::RunLog;
 use co_docker::OwnersMachine;
-use co_github::{Carry, FetchLogin, Gh, KeptCarry, Mirrors, Source};
+use co_github::{FetchLogin, Gh, KeptCarry, Mirrors, Source};
 use co_ledger::Projects;
 use co_ledger::decisions::KeptLedger;
 use co_ledger::notes::Showings;
@@ -24,7 +25,8 @@ use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
 use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers, SignInDesk, SignIns, Turns};
 use co_messages::envelope::{
-    EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute, WaitRoute,
+    EndedRoute, FindRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
+    WaitRoute,
 };
 use co_messages::files::Files;
 use co_messages::members::{KeptBlockers, KeptStaff, Walk};
@@ -243,7 +245,7 @@ impl<'d> Routes<'d> {
             seen: Arc::new(seen),
             room,
             staff,
-            carry: Arc::new(KeptCarry::new(github.clone(), daemon.known.clone(), Carry::monotonic())),
+            carry: Arc::clone(&daemon.carry),
             github,
             clock,
             hearing: Arc::new(hearing),
@@ -314,7 +316,7 @@ impl<'d> Routes<'d> {
     }
 
     /// What answers on the tasks' questions, by the members and by the owner.
-    fn questioning(&self) -> Questioning {
+    pub fn questioning(&self) -> Questioning {
         let decides = LedgerDecides {
             store: Arc::clone(&self.daemon.store),
             config: self.daemon.config.clone(),
@@ -511,6 +513,7 @@ impl<'d> Routes<'d> {
         let decisions = Arc::new(StoreDecisions::of(
             Arc::clone(self.daemon.store.reading()),
             self.staff.clone(),
+            self.daemon.build.clone(),
             self.room.clone(),
             self.clock.clone(),
         ));
@@ -573,7 +576,10 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
         };
         let questioning = self.questioning();
-        let runs = Arc::new(OwnRuns::of(home.clone()));
+        let moving = Moving {
+            room: self.room.clone(),
+            runs: Arc::new(OwnRuns::of(home.clone())),
+        };
         let passing = Passing {
             offers: self.daemon.offers(&self.room, &self.staff),
             sends: WatcherSends {
@@ -587,7 +593,7 @@ impl<'d> Routes<'d> {
         let pieces = Pieces {
             looks: self.daemon.looks(&self.room, &self.github),
             store: Arc::clone(&self.daemon.store),
-            runs: Arc::clone(&runs),
+            moving: moving.clone(),
             identify: identify.clone(),
             on_the_way: Mutex::default(),
         };
@@ -603,7 +609,7 @@ impl<'d> Routes<'d> {
             looks: self.daemon.looks(&self.room, &self.github),
             store: Arc::clone(&self.daemon.store),
             room: self.room.clone(),
-            runs,
+            moving,
             identify: identify.clone(),
             said: Mutex::default(),
         };
@@ -679,6 +685,7 @@ impl<'d> Routes<'d> {
                 identify.clone(),
             )),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
+            Arc::new(Served::<FindRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<EndedRoute, _>::of(reading.clone(), identify.clone())),

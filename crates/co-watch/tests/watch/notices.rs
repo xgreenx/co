@@ -13,7 +13,7 @@ use co_core::daemon::{Caller, Handler, Reply, Route as _, Serves as _};
 use co_core::{
     Assigned, At, Body, Build, Clock as _, Command, CommandRunner, CompanyRoles, Config, Decision, Done, Env, Home,
     Limit, MANAGER, MergesWithoutOwner, Never, PrLinked, PrRow, PrSettled, PrState, PullRequestRef, Refusal, Repo,
-    Routing, RunError, RunRef, Sha, StaffLimits, Taken, Unassigned, Verdict,
+    Routing, RunError, RunRef, Sha, StaffLimits, TakeSaid, Taken, Unassigned, Verdict,
 };
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
@@ -21,9 +21,9 @@ use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{
-    ActionsRun, Activity, Asked, Association, CheckStands, Ci, Compare, Conclusion, GitHubReview, Head, HeadCheck,
-    Issue, IssueText, Known, Login, MainRow, Note, Outcome, PostId, ReviewState, RollupState, RunEvent, RunStand,
-    RunStatus, SearchHit, SearchKind, Settlement, Title,
+    ActionsRun, Activity, Asked, Association, Carry, CheckStands, Ci, Compare, Conclusion, GitHubReview, Head,
+    HeadCheck, Issue, IssueText, KeptCarry, Known, Login, MainRow, Note, Outcome, PostId, ReviewState, RollupState,
+    RunEvent, RunStand, RunStatus, SearchHit, SearchKind, Settlement, Title,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
@@ -364,6 +364,8 @@ impl Worker {
             }),
             mains: on.mains.clone(),
         };
+        let known = Known::home(&on.home);
+        let carry = KeptCarry::new(on.github.clone(), known, Carry::monotonic());
         let ports = GitHubPorts {
             reads: WorkerReads {
                 staff,
@@ -377,7 +379,7 @@ impl Worker {
                 roles: on.roles.clone(),
                 build: on.build.clone(),
                 reach: Arc::clone(&on.reach),
-                known: Known::home(&on.home),
+                carry: Arc::new(carry),
                 clock: Arc::new(on.clock.clone()),
             },
             ledgers: Ledgers {
@@ -4015,6 +4017,7 @@ fn a_merge_that_asks_its_member_to_end_the_row_is_told_by_that_ask_alone() {
                 name: "dry-developer".to_owned(),
                 row: "Menu".to_owned(),
                 repos: vec![REPO.to_owned()],
+                said: TakeSaid::default(),
             };
             let linked = PrRow {
                 url: pull(&pr(12)),

@@ -1,4 +1,4 @@
-//! The decisions for a member's own rows that the member was not shown.
+//! The decisions that a member was not told: those for its own rows, and those that hold wider than for one task.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -7,7 +7,8 @@ use co_store::Row;
 use co_store::task::Tasks;
 use serde::{Deserialize, Serialize};
 
-use super::{Held, Hold, Ledger, Level, Moment, RowName};
+use super::asker::Nearness;
+use super::{Decision, Held, Hold, Ledger, Level, Moment, RowName, Work};
 
 /// The open plan rows a member owns, by their task.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +22,24 @@ pub struct Since<'s> {
     pub up_to: u64,
     /// The rows it owned then.
     pub rows: &'s OwnRows,
+}
+
+/// The last word on whom a decision holds for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Told {
+    /// Its line in the log, from 1.
+    pub line: u64,
+    /// Who wrote it, where that is known.
+    pub by: Option<String>,
+}
+
+/// How far a member heard of the decisions that hold wider than for one task.
+#[derive(Clone, Copy, Debug)]
+pub struct Heard<'s> {
+    /// The member's name.
+    pub name: &'s str,
+    /// The lines of the log there were, [`Ledger::lines`].
+    pub up_to: u64,
 }
 
 impl OwnRows {
@@ -62,7 +81,7 @@ impl Ledger {
     ) -> Vec<Held<'l>> {
         let seen = |held: &Held<'_>| {
             since.is_some_and(|since| {
-                let told = self.told.get(&held.decision.id).copied().unwrap_or_default();
+                let told = self.told.get(&held.decision.id).map_or(0, |told| told.line);
                 told <= since.up_to && since.rows.under(held.reach.level())
             })
         };
@@ -72,6 +91,31 @@ impl Ledger {
                 rows.under(reach.level()).then_some(Held { decision, reach })
             })
             .filter(|held| !seen(held) && self.hold(held.decision, moment) == Hold::Holds)
+            .collect()
+    }
+
+    /// The decisions that hold at `moment` for the company, or for a repository or a project of `work`, oldest first: those
+    /// recorded or sorted since `heard`, but for what its member wrote itself.
+    pub fn unheard<'l>(
+        &'l self,
+        work: &Work,
+        heard: Heard<'_>,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> Vec<Held<'l>> {
+        let own = |by: Option<&String>| by.is_some_and(|by| by == heard.name);
+        let new = |decision: &Decision| {
+            let told = self.told.get(&decision.id);
+            told.is_some_and(|told| told.line > heard.up_to && !own(told.by.as_ref())) && !own(decision.by.as_ref())
+        };
+        self.current()
+            .filter(|decision| new(decision))
+            .filter_map(|decision| {
+                let reach = decision.reach.as_ref()?;
+                let near = work.near(reach.level());
+                let wide = matches!(near, Nearness::Repository | Nearness::Project | Nearness::Company);
+                wide.then_some(Held { decision, reach })
+            })
+            .filter(|held| self.hold(held.decision, moment) == Hold::Holds)
             .collect()
     }
 }

@@ -17,7 +17,7 @@ use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
     Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
-    Routing, Sha, ShortSha, Subject, System, TEAM_LEAD, TaskId, Verdict, WATCHER,
+    Routing, SECURITY_AUDITOR, Sha, ShortSha, Subject, System, TEAM_LEAD, TakeSaid, TaskId, Verdict, WATCHER,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, MainRow};
 use co_ledger::needs::Question;
@@ -38,7 +38,7 @@ use co_review::company::{Assignment, Company, Took};
 use co_review::decided::WholeTask;
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
-use co_review::finish::{Finish, How, Proof};
+use co_review::finish::{Done, Finish, How, LiveLook, Part, Proof};
 use co_review::holds::Holds;
 use co_review::leave::{HowFar, Leaving};
 use co_review::link::{Link, LinkedFrom, Linking};
@@ -48,7 +48,9 @@ use co_review::new_features::NewFeatures;
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
+use co_review::split::{Needs, SplitAnswer};
 use co_review::verdict::{Judgment, Word};
+use co_review::wanted::Wanted;
 use co_store::Row;
 use co_store::called::{self, called};
 use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
@@ -63,9 +65,10 @@ use co_watch::leftapprovals::LeftApprovals;
 use jiff::tz::TimeZone;
 use thiserror::Error;
 
+use crate::about::About;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
-use crate::cmd::offer::RecentAsks as _;
+use crate::cmd::plan_row::PlanPart;
 use crate::cmd::question::{AskArgs, BlockArgs};
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
@@ -118,6 +121,18 @@ pub enum ForwardArgs {
         id: Option<TaskId>,
         /// The row's short name, the first word of its first cell; where rows share it, more of the cell's first words.
         row: Vec<String>,
+        /// Another row to take with it, once for each. One that is gone meanwhile is left out.
+        #[arg(long, requires = "row")]
+        with: Vec<String>,
+        /// Why no other free row goes with it, where co names some that fit: it gives the rows you name alone then.
+        #[arg(long, requires = "row")]
+        alone: Option<String>,
+        /// Why you take several rows that go past the points you should have in work.
+        #[arg(long, requires = "row")]
+        because: Option<String>,
+        /// Why nobody else can do a part of a row of more than three points now.
+        #[arg(long, requires = "row")]
+        whole: Option<String>,
     },
     /// End a plan row of yours: it reads `done`, and the rows that waited for it can start. The task's team lead or
     /// manager may end any row, or give one up.
@@ -131,8 +146,17 @@ pub enum ForwardArgs {
         /// one it is the merged pull requests linked for the row, and those its owner linked for none since the take.
         #[arg(long = "result", value_name = "link|file|M-id|P-id")]
         results: Vec<Proof>,
+        /// What was seen of it live, in one line: what you ran or looked at, where, and what it showed. A row that
+        /// changes a program does not end without it.
+        #[arg(long, value_name = "what, where, what it showed")]
+        seen: Option<LiveLook>,
+        /// How the sentences of the row's text stand, by the numbers `co finish` prints without it: `1,3-5=done`, or
+        /// `2=<row>` for the open row that has it now, one of another task as `T-0001/Menu`. A row ends once each is
+        /// answered for.
+        #[arg(long = "part", value_name = "numbers=done|row")]
+        parts: Vec<Part>,
         /// Give the row up (team lead or manager): the rows that wait for it wait on.
-        #[arg(long = "drop", requires = "because", conflicts_with = "results")]
+        #[arg(long = "drop", requires = "because", conflicts_with_all = ["results", "seen", "parts"])]
         dropped: bool,
         /// Why it is given up.
         #[arg(long, requires = "dropped")]
@@ -157,12 +181,15 @@ pub enum ForwardArgs {
         new: String,
     },
     /// Write a task's plan.md, discovery.md, threat-model.md or spec.md whole (its manager or team lead), or its intake.md, the
-    /// owner's words (its manager).
+    /// owner's words (its manager). `co plan row` writes one row of plan.md without the rest.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Plan {
         /// The task.
-        id: TaskId,
+        #[arg(required = true)]
+        id: Option<TaskId>,
         /// plan.md, discovery.md, threat-model.md, intake.md or spec.md, the features.
-        file: HandFile,
+        #[arg(required = true)]
+        file: Option<HandFile>,
         /// The whole text; - reads standard input.
         #[arg(long, required_unless_present = "features")]
         body_file: Option<BodyFile>,
@@ -176,6 +203,13 @@ pub enum ForwardArgs {
         /// other changed sentence asks for something new.
         #[arg(long, value_delimiter = ',')]
         same: Vec<String>,
+        /// With a write that opens rows of the plan or splits them anew: why no other split delivers sooner in solid
+        /// quality. Without it the command prints what it counts in the plan and what to answer.
+        #[arg(long)]
+        split_file: Option<BodyFile>,
+        /// What else to write.
+        #[command(subcommand)]
+        part: Option<PlanPart>,
     },
     /// Record the triage answers (manager).
     Route {
@@ -227,6 +261,15 @@ impl Command for CompanyArgs {
             CompanyArgs::Pr(args) => args.passes(item),
             CompanyArgs::Block(args) => args.passes(item),
             CompanyArgs::Resolve(args) => args.passes(item),
+        }
+    }
+
+    fn about(&self) -> Option<About> {
+        match self {
+            CompanyArgs::Forward(args) => args.about(),
+            CompanyArgs::Verdict(args) => args.about(),
+            CompanyArgs::Pr(args) => args.about(),
+            CompanyArgs::Block(_) | CompanyArgs::Resolve(_) => None,
         }
     }
 
@@ -311,6 +354,17 @@ impl Command for ForwardArgs {
         QueueCheck::Forward
     }
 
+    /// The rows it takes or ends; a step on a whole task waits on each unread message.
+    fn about(&self) -> Option<About> {
+        match self {
+            ForwardArgs::Take { row, with, .. } if !row.is_empty() => {
+                Some(About::default().rows(row.first().into_iter().chain(with)))
+            }
+            ForwardArgs::Finish { row, .. } => Some(About::default().rows(row.first())),
+            _ => None,
+        }
+    }
+
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let store = place.store(&checked)?;
@@ -339,19 +393,32 @@ impl Command for ForwardArgs {
             ForwardArgs::Take { id: None, .. } => {
                 let roster = Roster::of(&**store)?;
                 let member = co.standing(&roster)?;
-                let asked = Post { place, out: &mut *out }.asked(store);
-                out.print(format_args!("{}\n", co.free_rows(member, &asked)?))?;
+                out.print(format_args!("{}\n", co.free_rows(member)?))?;
                 let unread = co.unread_merges(member)?;
                 if !unread.0.is_empty() {
                     out.print(format_args!("{unread}\n"))?;
                 }
             }
-            ForwardArgs::Take { id: Some(id), row } => {
+            ForwardArgs::Take {
+                id: Some(id),
+                row,
+                with,
+                alone,
+                because,
+                whole,
+            } => {
                 if let Some(stands) = ask::<StandsRoute>(place.daemon()?, &(), ANSWER)? {
                     return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
                 }
                 let roster = Roster::of(&**store)?;
-                let took = co.take(&id, &row.join(" "))?;
+                let wanted = Wanted {
+                    rows: [row.join(" ")].into_iter().chain(with).collect(),
+                    said: TakeSaid { alone, because, whole },
+                };
+                let took = co.take(&id, wanted)?;
+                for gone in &took.gone {
+                    out.print(format_args!("Left out: {}\n", gone.reason()))?;
+                }
                 let Took { task, row, .. } = &took;
                 let questions = Question::open(store, &[task])?;
                 let asked = TellsQuestions::of(place, std::slice::from_ref(&id)).ok();
@@ -389,6 +456,8 @@ impl Command for ForwardArgs {
                 id,
                 row,
                 results,
+                seen,
+                parts,
                 dropped: _,
                 because,
             } => {
@@ -399,7 +468,12 @@ impl Command for ForwardArgs {
                         ask::<ShowRoute>(place.daemon()?, message, ANSWER)?;
                     }
                 }
-                let how = because.as_deref().map_or(How::Done(&results), How::Dropped);
+                let done = Done {
+                    results: &results,
+                    seen: seen.as_ref(),
+                    parts: &parts,
+                };
+                let how = because.as_deref().map_or(How::Done(done), How::Dropped);
                 let github = place.pr_states()?;
                 let finish = co.finish(&id, &row.join(" "), how, github.as_ref())?;
                 out.print(&finish)?;
@@ -452,8 +526,7 @@ impl Command for ForwardArgs {
                 ))?;
                 let roster = Roster::of(&**store)?;
                 let member = co.standing(&roster)?;
-                let asked = Post { place, out: &mut *out }.asked(store);
-                out.print(format_args!("{}\n", co.free_rows(member, &asked)?))?;
+                out.print(format_args!("{}\n", co.free_rows(member)?))?;
                 Post { place, out }.next_piece()?;
             }
             ForwardArgs::Unassign { id, member } => {
@@ -476,10 +549,22 @@ impl Command for ForwardArgs {
                 base_file,
                 features,
                 same,
+                split_file,
+                part,
             } => {
+                if let Some(PlanPart::Row(row)) = part {
+                    let (id, planned) = row.write(&mut co)?;
+                    place.tell_planned(out, store, &id, &[planned])?;
+                    return Ok(ExitCode::SUCCESS);
+                }
+                let (Some(id), Some(file)) = (id, file) else {
+                    return Err(Refusal::new("name the task and the file"));
+                };
+                let split = split_file.map(|file| file.read()).transpose()?;
+                let split = split.as_deref().map_or(SplitAnswer::Missing, SplitAnswer::Given);
                 let planned = match (features, body_file, base_file) {
                     (Some(features), _, _) if file == HandFile::Spec => {
-                        co.plan_features(&id, &NewFeatures::read(&features)?)?
+                        co.plan_features(&id, &NewFeatures::read(&features)?, split)?
                     }
                     (None, Some(body_file), Some(base_file)) => {
                         let (text, base) = (body_file.read()?, base_file.read()?);
@@ -489,6 +574,7 @@ impl Command for ForwardArgs {
                             text: &text,
                             base: Some(&base),
                             same: &same,
+                            split,
                         })?]
                     }
                     _ => {
@@ -552,6 +638,14 @@ impl Command for VerdictArgs {
         match self.decision.or_else(typed) {
             Some(Decision::Changes) => QueueCheck::Stop(Stop::Changes),
             Some(Decision::Approve) | None => QueueCheck::Forward,
+        }
+    }
+
+    /// Its pull request; a verdict on a release, a push or a route waits on each unread message.
+    fn about(&self) -> Option<About> {
+        match &self.subject {
+            Subject::PullRequest(pr) => Some(About::requests([pr])),
+            Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
         }
     }
 
@@ -977,7 +1071,8 @@ pub enum PrArgs {
     /// leaves to the owner unless --decision names the owner's recorded yes, while a member holds it or a request that
     /// its description links and its head joins, and for every PR while the owner's stop of all work stands. It names
     /// the reviews the change needs and lacks, and each test run build/approvals.toml asks for its files whose words no
-    /// merge line given holds, and merges. An unread message holds it, unless it is a notice.
+    /// merge line given holds, and merges. An unread message holds it that names one of them or its row, or no request and
+    /// no row at all, or whose sender is a manager, a team lead or a security auditor; another is shown first.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -1095,6 +1190,8 @@ enum MergeLineError {
 }
 
 impl MergeArgs {
+    /// The roles whose word may be that nothing merges, whichever request it names.
+    const HEEDED: [&str; 3] = [MANAGER, TEAM_LEAD, SECURITY_AUDITOR];
     /// Which of a merge line and a link to leave out.
     const EITHER: &str = "a merge line names its pull request and head itself. Leave out the link and --at, or leave out \
                           --re and merge `co pr merge <PR link> --at <head>`";
@@ -1299,10 +1396,12 @@ impl MergeArgs {
 }
 
 impl Command for PrArgs {
-    /// `diff`, `state` and `halves` read; merging, linking, tagging a PR and letting it go step forward; holding it is a stop.
+    /// `state` and `halves` read, and `diff` does but for the questions it puts; merging, linking, tagging a PR and letting it go step forward; holding it is a stop.
     fn queue(&self) -> QueueCheck {
         match self {
-            PrArgs::Diff(_) | PrArgs::State { .. } | PrArgs::Halves => QueueCheck::Read,
+            // It records which questions it put, and waits on nothing.
+            PrArgs::Diff(_) => QueueCheck::Resolve,
+            PrArgs::State { .. } | PrArgs::Halves => QueueCheck::Read,
             PrArgs::Merge(_) | PrArgs::Link { .. } | PrArgs::Tag { .. } | PrArgs::Unhold { .. } => QueueCheck::Forward,
             PrArgs::Hold { .. } => QueueCheck::Stop(Stop::Hold),
         }
@@ -1311,6 +1410,19 @@ impl Command for PrArgs {
     /// A merge waits only on a message its merger has not read, which may say that the PR must not merge.
     fn passes(&self, item: &Item) -> bool {
         matches!(self, PrArgs::Merge(_)) && !matches!(item, Item::Unread { .. })
+    }
+
+    fn about(&self) -> Option<About> {
+        match self {
+            PrArgs::Merge(MergeArgs { url, re, reverts, .. }) => Some(
+                About::requests(url.iter().chain(reverts))
+                    .lines(re)
+                    .heeding(MergeArgs::HEEDED),
+            ),
+            PrArgs::Link { url, row, .. } => Some(About::requests([url]).rows(row)),
+            PrArgs::Tag { url, .. } | PrArgs::Unhold { url } => Some(About::requests([url])),
+            PrArgs::Diff(_) | PrArgs::State { .. } | PrArgs::Halves | PrArgs::Hold { .. } => None,
+        }
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
@@ -1356,7 +1468,7 @@ impl PrArgs {
         match self {
             PrArgs::Diff(diff) => {
                 let co = post.place.reviewing(github.as_ref())?;
-                post.out.print(diff.diff(&co, github.as_ref(), cwd)?)?;
+                post.out.print(diff.diff(&co, acting, github.as_ref(), cwd)?)?;
             }
             PrArgs::State { url } => {
                 let mut co = post.place.reviewing(github.as_ref())?;
@@ -1497,8 +1609,16 @@ impl PrArgs {
 }
 
 impl DiffArgs {
-    /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd`.
-    pub fn diff(self, co: &Company<'_, ReadStore>, github: &impl GitHub, cwd: &Path) -> Result<String, Refusal> {
+    /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd`, and behind it the
+    /// questions its reader has to answer with a verdict, recorded in what `acting` gives. Why they were not put stands
+    /// there in their place: the change is read all the same.
+    pub fn diff<'c>(
+        self,
+        co: &Company<'_, ReadStore>,
+        acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
+        github: &impl GitHub,
+        cwd: &Path,
+    ) -> Result<String, Refusal> {
         let DiffArgs {
             pr,
             clone,
@@ -1512,7 +1632,16 @@ impl DiffArgs {
             since,
             on_behalf: on_behalf.as_deref(),
         };
-        Ok(co.diff(&asked)?)
+        let change = co.diff(&asked)?;
+        let put = acting().and_then(|co| Ok(co.ask_reader(github, &pull, on_behalf.as_deref())?));
+        Ok(match put {
+            Ok(None) => change,
+            // Whoever sees the top of a long change alone knows of them too.
+            Ok(Some(questions)) => {
+                format!("your verdict answers the questions at the end of this\n{change}\n{questions}")
+            }
+            Err(why) => format!("{change}\nthe questions of your role were not put: {why}\n"),
+        })
     }
 }
 
@@ -1886,7 +2015,7 @@ impl Post<'_, '_> {
         let Some(standing) = roster.by_session(member) else {
             return Ok(());
         };
-        let free = co.free_rows(standing, &self.asked(co.store))?;
+        let free = co.free_rows(standing)?;
         let mut text = format!("{first} {free}");
         if free.0.is_empty() {
             let unread = co.unread_merges(standing)?;
@@ -2040,10 +2169,12 @@ impl Post<'_, '_> {
         self.out
             .print(astray.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
         self.brief_changed(co, id, planned)?;
-        if co.config.routing.ask_waits {
-            let waits = planned.waits();
-            self.out
-                .print(waits.iter().map(|line| format!("{line}\n")).collect::<String>())?;
+        if !planned.owes.is_empty() {
+            let asks = co.asks_split(id, &planned.owes, (&planned.before, &planned.after));
+            let told = format_args!("The rows stand, and the next write of the plan answers:\n{asks}\n");
+            self.out.print(told)?;
+        } else if co.config.routing.asks_split {
+            self.out.print(Needs::of(&planned.before, &planned.after))?;
         }
         Ok(())
     }
@@ -2085,19 +2216,6 @@ impl Post<'_, '_> {
             self.last_row(co, id, &ended.member, &ended.rows);
         }
         Ok(())
-    }
-
-    /// The ids of the decisions the owner took lately, with those they replaced. A ledger that does not read marks no
-    /// offer and is said, since the offers matter more than their order.
-    fn asked(&self, store: &ReadStore) -> BTreeSet<DecisionId> {
-        store.recent_asks(self.place.now()).unwrap_or_else(|e| {
-            writeln!(
-                io::stderr(),
-                "co: the offers carry no mark of {OWNER}'s asks, as the decision ledger does not read: {e}"
-            )
-            .ok();
-            BTreeSet::new()
-        })
     }
 }
 

@@ -4,8 +4,8 @@ use std::error::Error;
 
 use co_core::{Approvals, At, HookRoom, NoteId, Refusal};
 use co_ledger::notes::{
-    AnyOf, End, Ending, Event, Form, How, Known, Line, Move, Moving, Needed, NoForm, Notes, On, Place, Program, Shown,
-    Source, Standing, State, Text, TextError, Topic, Touch, Without,
+    AnyOf, End, Ending, Event, Form, How, Known, Line, Move, Moving, Needed, NoForm, NoteMoment, Notes, On, Place,
+    Program, Shown, Source, Standing, State, Text, TextError, Topic, Touch, Without,
 };
 use co_ledger::{LogError, Signature};
 use co_store::log::LogRow as _;
@@ -137,6 +137,11 @@ impl Log {
         Ok(self.kept(moved))
     }
 
+    fn give(&mut self, id: NoteId, moment: NoteMoment) -> Result<NoteId, Refusal> {
+        let given = self.notes().give_moment(id, moment, reader(), &self.approvals)?;
+        Ok(self.kept(given))
+    }
+
     /// A note on [`form`] that went live.
     fn live(&mut self, form: Form) -> Result<NoteId, Refusal> {
         let id = self.add(form)?;
@@ -221,6 +226,65 @@ fn a_live_note_is_needed_for_its_reader_s_topic_before_its_own() -> Outcome {
             .is_err()
         );
     }
+    Ok(())
+}
+
+/// A member's event brings a note that stands under a topic, and its question finds it still. Breaks: read what its writer
+/// named alone; keep the event that its reader turned down, or drop the reason with it; or take a moment for a note that is over.
+#[test]
+fn a_note_takes_the_moment_a_member_gives_it() -> Outcome {
+    let mut log = Log::new();
+    let topic = Topic {
+        topic: "Merges".into(),
+        question: "Who merges a pull request?".into(),
+    };
+    let under = |topic: &Topic| Form {
+        needed: Needed::Topic(topic.clone()),
+        ..form()
+    };
+    let Needed::Event(event) = form().needed else {
+        return Err("the form names an event".into());
+    };
+    let why = || NoteMoment::Unseen {
+        why: "a judgement".into(),
+    };
+    let id = log.live(under(&topic))?;
+    let stands = |log: &Log| {
+        let notes = log.notes();
+        let standing = notes.note(id).expect("the note");
+        assert_eq!(standing.topic(), Some(&topic), "its question finds it");
+        (standing.event().cloned(), standing.lacks_moment())
+    };
+    assert_eq!(stands(&log), (None, true));
+    log.give(id, why())?;
+    assert_eq!(stands(&log), (None, false));
+    let reworded = || Move::Live {
+        topic: Some(topic.clone()),
+        found: None,
+        text: None,
+    };
+    log.move_to(id, reworded())?;
+    assert_eq!(stands(&log), (None, false), "a reworded question leaves the reason");
+    log.give(id, NoteMoment::Event(event.clone()))?;
+    assert_eq!(stands(&log), (Some(event.clone()), false));
+    assert!(log.give(id, why()).is_err(), "an event brings it");
+    log.move_to(id, reworded())?;
+    assert_eq!(stands(&log), (None, true), "its reader turned the event down");
+
+    let secret = format!("ghp_{}", "a1B2".repeat(9));
+    let bare = Event {
+        has: Vec::new(),
+        ..event.clone()
+    };
+    for poor in [
+        NoteMoment::Unseen { why: " ".into() },
+        NoteMoment::Unseen { why: secret },
+        NoteMoment::Event(bare),
+    ] {
+        assert!(log.give(id, poor.clone()).is_err(), "{poor:?}");
+    }
+    log.move_to(id, Move::Ended { why: Ending::Built })?;
+    assert!(log.give(id, NoteMoment::Event(event)).is_err(), "it is over");
     Ok(())
 }
 

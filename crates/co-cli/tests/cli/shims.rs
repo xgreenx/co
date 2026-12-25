@@ -3,11 +3,13 @@
 //! `co shims`, the SessionStart line that puts a checkout's bin/shims first on PATH.
 
 use co_cli::cmd::env_file::EnvFile;
+use co_cli::cmd::shims::OPENS;
 use co_command::git::GitSettings;
 use co_command::shim::{MOST_NESTED, NESTED};
-use co_core::Home;
 use co_core::company::CHECKOUT;
+use co_core::{Build, Home, Pid as ProcessId, Proc};
 use co_fixtures::Program;
+use co_fixtures::tasks::TaskFolder;
 use rustix::process::{Pid, Signal, kill_process};
 use std::collections::BTreeMap;
 use std::env;
@@ -103,6 +105,18 @@ impl Copied {
             checkout,
             _folder: folder,
         })
+    }
+
+    /// The whole settings of the example company, with a question about each change.
+    fn asks(&self) -> Result<(), Box<dyn Error>> {
+        let build = self.checkout.join("build");
+        let whole = Build::compiled().path().join(".");
+        let copied = Command::new("cp").arg("-R").args([whole, build.clone()]).status()?;
+        assert!(copied.success(), "the settings are not copied");
+        let questions = "author = \"Answer.\"\nasked_at_once = { small = 3, large = 5, lines = 100 }\n\
+                         [[set]]\nname = \"any\"\nany = true\n[[set.question]]\nname = \"why\"\ntext = \"Why?\"\ncard = \"cards/developer.md:5\"\n";
+        fs::write(build.join("questions.toml"), questions)?;
+        Ok(())
     }
 
     /// `co shims` from the copy, with `env_file` set as Claude Code sets it, or none, in a session given co's git
@@ -339,6 +353,43 @@ fn a_comment_s_bare_number_is_named_on_standard_error() -> Result<(), Box<dyn Er
     Ok(())
 }
 
+/// A member's pull request in a repository of its task starts as a draft, whichever call opens it. Break: let the
+/// member's call through.
+#[test]
+fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    let repo = task.repos.first().ok_or("a repository")?;
+    let company = Copied::new()?;
+    company.asks()?;
+    let bin = tempfile::tempdir()?;
+    bin.path().join("gh").script("#!/bin/sh\n")?;
+    let open = |more: &[&str]| -> Result<String, Box<dyn Error>> {
+        let done = Command::new(company.checkout.join("bin/co-test"))
+            .args(["gh-app", "gh"])
+            .args(more)
+            .args(["--title", "Bread", "-R", repo])
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
+            .env("HOME", bin.path())
+            .env("CO_STORE", folder.root())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_developer")
+            .env("CLAUDE_CODE_SESSION_ID", "claude-developer")
+            .output()?;
+        Ok(String::from_utf8(done.stderr)?)
+    };
+    let held = "gh-app: nothing is opened: a pull request starts as a draft";
+    let said = open(&["pr", "create"])?;
+    assert!(said.starts_with(held), "{said}");
+    assert!(said.contains(&format!("co pr link {} <link>", task.id)), "{said}");
+    let said = open(&["pr", "create", "--draft"])?;
+    assert!(!said.contains(held) && !said.contains("were not looked at"), "{said}");
+    let ready = "query=mutation { markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }";
+    let said = open(&["api", "graphql", "-f", ready])?;
+    assert!(said.starts_with("gh-app: nothing is sent: a pull request"), "{said}");
+    Ok(())
+}
+
 /// `co timeout`, which `bin/shims/timeout` runs: the command gets its own options, and its code comes back; 124 when it
 /// ran too long, with nothing on standard error. It does not get the checkout `bin/co` named to co.
 /// Break: read a word after the command as co's own; `-c` is refused.
@@ -416,4 +467,29 @@ fn a_checkout_without_shims_leaves_path_and_says_what_belongs_there() -> Result<
     );
     assert!(!env_file.exists());
     Ok(())
+}
+
+/// Breaks: go by the words alone, which any program can have, or by the program alone; or look past the parent.
+#[test]
+fn a_program_of_co_is_told_by_the_process_above() {
+    let of = |pid: i32, exe: &str, argv: &[&str]| Proc {
+        pid: ProcessId(pid),
+        ppid: ProcessId(pid - 1),
+        exe: exe.to_owned(),
+        argv: argv.iter().map(|&word| word.to_owned()).collect(),
+        env: None,
+        since: 0,
+    };
+    let own = || of(9, "/opt/co", &["co", "gh-app", "gh", "pr", "create"]);
+    let live = |exe: &str| of(8, exe, &["co", "page", "live"]);
+    assert!(OPENS.started(&[own(), live("/opt/co")]));
+    for other in [
+        vec![own()],
+        vec![own(), live("/bin/sh")],
+        vec![own(), of(8, "/opt/co", &["co", "page"])],
+        vec![own(), of(8, "/bin/sh", &["sh"]), live("/opt/co")],
+        vec![of(9, "", &["co"]), live("")],
+    ] {
+        assert!(!OPENS.started(&other), "{other:?}");
+    }
 }

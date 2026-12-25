@@ -8,10 +8,12 @@ use std::slice;
 
 use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
-    Account, AskedMethod, At, Build, ByHand, Changed, Config, Critical, GateName, Group, Groups, MergeTable, PushRef,
-    Repo, RouteName, Ruling, System, WATCHER,
+    Account, AskedMethod, At, Build, ByHand, Changed, Config, ConfigError, Critical, GateName, Group, Groups,
+    MergeTable, PushRef, Repo, RouteName, Ruling, SettingsReader, System, WATCHER, Waiting,
 };
+use serde::Deserialize;
 use tempfile::TempDir;
+use toml::Table;
 
 /// The small company's checkout: `build/` and `docs/`.
 fn checkout() -> PathBuf {
@@ -68,16 +70,16 @@ impl Rewritten {
 
 /// Break: default to on, or need the line.
 #[test]
-fn a_plan_s_save_asks_about_waits_only_where_the_routing_table_says_so() {
+fn a_plan_s_write_asks_about_its_split_only_where_the_routing_table_says_so() {
     let company = Rewritten::new();
     let asks = || {
         Config::load(&company.build())
             .expect("the tables load")
             .routing
-            .ask_waits
+            .asks_split
     };
     assert!(!asks());
-    company.rewrite("routing.toml", "", "ask_waits = true\n");
+    company.rewrite("routing.toml", "", "asks_split = true\n");
     assert!(asks());
 }
 
@@ -850,5 +852,136 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
     ] {
         let refused = with(&wrong).expect_err(why).to_string();
         assert!(refused.contains(why), "{refused}");
+    }
+}
+
+/// A list whose entries hold a key that a later version brings.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Hints {
+    hint: Vec<Hint>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Hint {
+    says: String,
+}
+
+/// The one switch that a version knows.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Switches {
+    on: bool,
+}
+
+/// The reader of the version built from the commit of `time`.
+fn version(time: &str) -> SettingsReader {
+    SettingsReader {
+        built_from: Some(time.parse().expect("a time")),
+    }
+}
+
+/// How the keys of `waiting` that were left out are named.
+fn passed(waiting: &Waiting) -> Vec<&str> {
+    waiting.passed.iter().map(|waits| waits.key.as_str()).collect()
+}
+
+const HINTS: &str = r#"
+[[hint]]
+says = "a"
+once = true
+
+[[hint]]
+says = "b"
+
+[newer]
+"hint.once" = 2026-02-01T12:00:00Z
+"#;
+
+/// Breaks: refuse the table, and the older version reads nothing; leave the key out for every version, and a slip is
+/// never found; or leave out a key that no line names.
+#[test]
+fn an_older_version_leaves_out_a_key_that_names_a_later_one() {
+    let read = |reader: SettingsReader, text: &str| reader.read::<Hints>("triggers.toml", text);
+    let (hints, waiting) = read(version("2026-01-31T12:00:00Z"), HINTS).expect("the older version reads it");
+    assert_eq!(passed(&waiting), ["hint.once"]);
+    assert_eq!(hints.hint.iter().map(|hint| &*hint.says).collect::<String>(), "ab");
+
+    let development = SettingsReader { built_from: None };
+    for new in [version("2026-02-01T12:00:00Z"), development] {
+        let why = read(new, HINTS).expect_err("a key that it should know").to_string();
+        assert!(why.contains("unknown field `once`"), "{why}");
+    }
+
+    let unnamed = HINTS.replace("says = \"b\"", "says = \"b\"\ntwice = true");
+    let why = read(version("2026-01-31T12:00:00Z"), &unnamed).expect_err("a key without a line");
+    assert!(why.to_string().contains("unknown field `twice`"), "{why}");
+}
+
+/// Breaks: go by the time alone, and a switch that is on reads as off; or take a type that reads past every key for one
+/// that knows this one.
+#[test]
+fn a_key_that_the_version_knows_is_never_left_out() {
+    let old = version("2026-01-31T12:00:00Z");
+    let on = "on = true\nnext = true\n[newer]\non = 2026-02-01T12:00:00Z\nnext = 2026-02-01T12:00:00Z\n";
+    let why = old.read::<Switches>("shell.toml", on).expect_err("a known switch");
+    assert!(why.to_string().contains("\"on\" is known to this version"), "{why}");
+
+    let (_, waiting) = old.read::<Table>("shell.toml", on).expect("a type that knows no key");
+    assert_eq!(passed(&waiting), ["on", "next"]);
+}
+
+/// Break: pass such a line over, and a slip in it is never found.
+#[test]
+fn a_line_that_names_no_key_or_no_version_is_refused() {
+    for (from, to, says) in [
+        ("hint.once", "hint.onec", "names no key"),
+        ("hint.once", "hints.once", "names no key"),
+        ("2026-02-01T12:00:00Z", "2926-02-01T12:00:00Z", "still to come"),
+        ("2026-02-01T12:00:00Z", "2026-02-01", "no time of a commit"),
+    ] {
+        let text = HINTS.replace(from, to);
+        for reader in [version("2026-01-31T12:00:00Z"), SettingsReader { built_from: None }] {
+            let why = reader.read::<Hints>("triggers.toml", &text).expect_err(to).to_string();
+            assert!(why.contains(says), "{why}");
+        }
+    }
+}
+
+/// Breaks: let a file that closes something leave out any key, or a file that nobody listed.
+#[test]
+fn a_file_that_guards_something_leaves_out_no_key_but_a_switch_at_its_top() {
+    let old = version("2026-01-31T12:00:00Z");
+    let switch = "on = true\nnext = true\n[newer]\nnext = 2026-02-01T12:00:00Z\n";
+    for name in ["routing.toml", "shell.toml"] {
+        let (read, waiting) = old.read::<Switches>(name, switch).expect("a switch");
+        assert!(read.on);
+        assert_eq!(passed(&waiting), ["next"], "{name}");
+        for other in [
+            switch.replace("next = true", "next = 3"),
+            "on = true\n[rule]\nnext = true\n[newer]\n\"rule.next\" = 2026-02-01T12:00:00Z\n".to_owned(),
+        ] {
+            let why = old.read::<Switches>(name, &other).expect_err(name);
+            assert!(why.to_string().contains("no switch at the top"), "{why}");
+        }
+    }
+    for name in [
+        "acts.toml",
+        "app.toml",
+        "approvals.toml",
+        "consents.toml",
+        "disk.toml",
+        "harness.toml",
+        "lanes.toml",
+        "limits.toml",
+        "page.toml",
+        "slack.toml",
+        "wake.toml",
+        "web.toml",
+        "one-that-nobody-listed.toml",
+    ] {
+        let why = old.read::<Switches>(name, switch).expect_err(name);
+        assert!(matches!(why, ConfigError::Newer { .. }), "{why}");
     }
 }

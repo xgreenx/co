@@ -1,6 +1,7 @@
 //! The queue's folder. Each run has `<id>.json`, which says what it is; `<id>.lock`, which its process holds while it
-//! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; `<id>.waits` while
-//! its repository's script waits for a lock of its own; and `<id>.out` once somebody took it out.
+//! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; `<id>.programs`,
+//! what it built; `<id>.waits` while its repository's script waits for a lock of its own; and `<id>.out` once somebody
+//! took it out.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -71,7 +72,7 @@ pub enum RunsError {
 }
 
 impl RunsError {
-    fn io(path: &Path) -> impl FnOnce(io::Error) -> RunsError {
+    pub(crate) fn io(path: &Path) -> impl FnOnce(io::Error) -> RunsError {
         let path = path.to_owned();
         move |source| RunsError::Io { path, source }
     }
@@ -197,7 +198,7 @@ impl Runs {
         &self.folder
     }
 
-    fn file(&self, id: u64, kind: &str) -> PathBuf {
+    pub(crate) fn file(&self, id: u64, kind: &str) -> PathBuf {
         self.folder.join(format!("{id}.{kind}"))
     }
 
@@ -262,6 +263,9 @@ impl Runs {
     pub fn add(&self, what: What, added: At) -> Result<Place, RunsError> {
         let mut order = self.order()?;
         self.prune(added);
+        if let Err(error) = self.drop_old_programs(added) {
+            tracing::warn!(%error, "co_run::runs::Runs::add: programs of old runs stay");
+        }
         let highest = self.ids()?.last().copied().unwrap_or(0);
         let id = order.next(highest).map_err(RunsError::io(&self.folder.join(ORDER)))?;
         let lock = Runs::locked(&self.file(id, "lock"))?;
@@ -304,6 +308,7 @@ impl Runs {
         if state.open() || alive || young(entry.ended.or(entry.started).unwrap_or(entry.added)) {
             return Ok(true);
         }
+        self.drop_programs(id)?;
         // Its own file goes last: it is what the folder lists a run by.
         for kind in ["log", "waits", "build", "out", "next", "lock", "json"] {
             let path = self.file(id, kind);
@@ -381,6 +386,12 @@ impl Runs {
     /// The file that stands while the script of run `id` waits for a lock of its own.
     pub(crate) fn waits(&self, id: u64) -> PathBuf {
         self.file(id, "waits")
+    }
+
+    /// Takes run `id` out as `out` says, with no process to end: the caller holds the queue's order, or is that run's
+    /// own process.
+    pub(crate) fn put_out(&self, id: u64, out: &Out) -> Result<(), RunsError> {
+        Runs::json(&self.file(id, "out"), out)
     }
 
     /// Who took run `id` out.
@@ -589,7 +600,7 @@ impl Runs {
         if !seen.state.open() {
             return Err(RunsError::Over { id, state: seen.state });
         }
-        Runs::json(&self.file(id, "out"), out)?;
+        self.put_out(id, out)?;
         drop(order);
         // A process that has not written its number yet finds the file at its turn.
         let Some(process) = seen.entry.process else {

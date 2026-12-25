@@ -1,1 +1,0 @@
-- **A row ends with `co finish <task> <row>` alone.** `co plan` refuses a state of `done` that is typed by hand, names that command and shows the row as it should read. `dropped` may still be typed, and a row that was done before may move or change its other cells.

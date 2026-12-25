@@ -17,6 +17,7 @@ use tempfile::TempDir;
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
 use crate::github::api::Api;
+use crate::github::commit::{Commit, MAIN};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
     ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
@@ -32,8 +33,8 @@ use crate::github::pull_request::{
 use crate::github::reader::ReadTokens;
 use crate::github::record::HeadRecord;
 use crate::github::rest::{
-    self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Pulled, Repository, Review,
-    Runs, Side, Standing, Written,
+    self, Approval, Comment, CommitName, Compared, GitCommit, Listed, ListedIssue, MergeBase, Pull, Pulled, Repository,
+    Review, Runs, Side, Standing, Written,
 };
 use crate::github::touched::{Touched, TouchedRaw};
 use crate::github::{ByPr, GitHub, Result};
@@ -450,6 +451,13 @@ impl GitHub for Gh {
             .default_branch)
     }
 
+    fn open_pr(&self, repo: &Repo, branch: &str) -> Result<Option<PullRequestRef>> {
+        let head = format!("{}:{branch}", repo.owner());
+        let route = format!("repos/{repo}/pulls?state=open&per_page=1&head={}", UrlWord(&head));
+        let listed = self.api.of(repo).rest::<Vec<Listed>>(&route)?;
+        Ok(listed.into_iter().next().map(|pr| pr.html_url))
+    }
+
     fn head_runs(&self, repo: &Repo, sha: &Sha) -> Result<Vec<ActionsRun>> {
         let pages: Vec<Runs> = self
             .api
@@ -603,6 +611,28 @@ impl GitHub for Gh {
     fn published(&self, release: &ReleaseRef) -> Result<bool> {
         let found: ReleaseAt = self.api.repository(&release.repo, RELEASE, &[("tag", &release.tag)])?;
         Ok(found.release.is_some_and(|release| !release.is_draft))
+    }
+
+    /// The signer is named whole: `--signer-workflow` also takes a file whose name begins as `workflow` does.
+    fn built(&self, file: &Path, commit: &Commit, workflow: &str) -> Result<()> {
+        let branch = format!("refs/heads/{MAIN}");
+        let signer = format!("{}/{workflow}@{branch}", commit.url());
+        let file = file.to_string_lossy();
+        self.api.of(&commit.repo).run(&[
+            "attestation",
+            "verify",
+            &file,
+            "--repo",
+            commit.repo.as_str(),
+            "--cert-identity",
+            &signer,
+            "--source-ref",
+            &branch,
+            "--source-digest",
+            commit.rev.as_str(),
+            "--deny-self-hosted-runners",
+        ])?;
+        Ok(())
     }
 
     /// A pull request with the label is left out.

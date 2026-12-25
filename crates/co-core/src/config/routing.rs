@@ -87,8 +87,8 @@ pub struct Routing {
     pub next: IndexMap<String, String>,
     /// Whom each topic escalates to.
     pub topic: IndexMap<String, String>,
-    /// Whether a plan's save asks what each row it opens needs from the open rows it waits for.
-    pub ask_waits: bool,
+    /// Whether a write that opens rows of a plan, or splits them anew, needs the answer why no split is faster.
+    pub asks_split: bool,
     /// Whom `co` names the next piece of work as a turn ends.
     pub next_piece: ForWhom,
     /// Whom `co` names, as a turn ends, each task it runs with news the owner has not been told.
@@ -99,7 +99,7 @@ pub struct Routing {
     pub named_rows_free: Option<At>,
     /// `co` calls the reviewers of each pull request linked from then on; of none where nothing says it.
     pub reviewers_called: Option<At>,
-    /// The most points a member has in work, and that one take gives.
+    /// The points of work a member should come to with a take: it is asked why where it has more, or less while others fit.
     pub allowance: u8,
 }
 
@@ -227,7 +227,7 @@ impl Routing {
 pub(crate) struct RoutingFile {
     /// Off where the file does not hold it.
     #[serde(default)]
-    ask_waits: bool,
+    asks_split: bool,
     /// For nobody where the file does not hold it.
     #[serde(default)]
     next_piece: ForWhom,
@@ -310,7 +310,7 @@ impl TryFrom<RoutingFile> for Routing {
             rounds: raw.escalation.rounds,
             next: raw.escalation.next,
             topic: raw.escalation.topic,
-            ask_waits: raw.ask_waits,
+            asks_split: raw.asks_split,
             next_piece: raw.next_piece,
             news: raw.news,
             fresh_start: raw.fresh_start,

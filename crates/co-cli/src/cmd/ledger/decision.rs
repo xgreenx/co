@@ -3,6 +3,7 @@
 //! touches.
 
 mod asked;
+mod confirm;
 mod flags;
 mod listed;
 mod show;
@@ -26,6 +27,7 @@ use co_review::company::{Company, Pin};
 use co_review::holds::Untold;
 use co_review::new_features::{Named, NewFeatures, Touches};
 use co_review::plan::Planned;
+use co_review::split::SplitAnswer;
 use co_store::Plan;
 use co_store::log::LogRow as _;
 use co_store::roster::Roster;
@@ -34,6 +36,7 @@ use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
 
 pub use asked::Asked;
+pub use confirm::DecisionConfirm;
 pub use flags::{FlagError, ForRows, ReachFlags, Replaces, Until, Whom};
 pub use listed::DecisionList;
 pub use show::DecisionShow;
@@ -54,6 +57,9 @@ pub enum DecisionCommand {
     Fix(DecisionFix),
     /// Manager or the task's lead: say what a recorded decision asks to be built; the last word counts.
     Work(DecisionWork),
+    /// The second person, the task's lead for a manager's word or a manager for the lead's: confirm that a decision
+    /// asks for nothing to be built.
+    Confirm(DecisionConfirm),
     /// Manager: say for whom recorded decisions hold and what ends them; the last word counts.
     Sort(DecisionSort),
     /// Manager: end a decision whose event happened, or that fell away.
@@ -99,6 +105,10 @@ pub struct DecisionAdd {
     /// --feature the command prints what the file holds.
     #[arg(long)]
     pub features: Option<PathBuf>,
+    /// With --features: why no other split of the plan their rows go to delivers sooner in solid quality. Without it
+    /// the next write of that plan owes the answer.
+    #[arg(long, requires = "features")]
+    pub split_file: Option<BodyFile>,
     /// The owner's words, verbatim.
     #[arg(long)]
     pub words: Option<String>,
@@ -143,6 +153,10 @@ pub struct DecisionWork {
     /// `co decision add` prints it.
     #[arg(long)]
     pub features: Option<PathBuf>,
+    /// With --features: why no other split of the plan their rows go to delivers sooner in solid quality. Without it
+    /// the next write of that plan owes the answer.
+    #[arg(long, requires = "features")]
+    pub split_file: Option<BodyFile>,
 }
 
 /// `co decision end`.
@@ -285,6 +299,8 @@ impl DecisionAdd {
         let given = self.given(daemon)?;
         self.settles.as_str().decided()?;
         let new = self.features.as_deref().map(NewFeatures::read).transpose()?;
+        let split = self.split_file.as_ref().map(BodyFile::read).transpose()?;
+        let split = split.as_deref().map_or(SplitAnswer::Owed, SplitAnswer::Given);
         let opens = new.as_ref().is_some_and(NewFeatures::opens);
         let reach = match opens && self.task.is_none() {
             // The task that records it has no number yet.
@@ -324,7 +340,7 @@ impl DecisionAdd {
                 wanted: Some(features.into()),
                 word: given.word.clone(),
             };
-            let checked = draft.checked(&office.config.approvals, &*write)?;
+            let checked = draft.checked(&office.config.approvals, &*write)?.by(office.caller()?);
             let ledger = Ledger::of(write)?;
             let (decision, line) = ledger.add(checked, office.now)?;
             write.add_rows(&[line], "decision")?;
@@ -365,7 +381,7 @@ impl DecisionAdd {
             office.print_pages(write, [Some(&decision), replaced].into_iter().flatten())?;
             let planned = match (task, &new) {
                 (Some(task), Some(new)) => {
-                    let planned = company.write_features(write, &task, new, Some(decision.id))?;
+                    let planned = company.write_features(write, &task, (new, split), Some(decision.id))?;
                     Some((task, planned))
                 }
                 _ => None,
@@ -413,6 +429,8 @@ impl DecisionWork {
     /// task that recorded it.
     pub fn run(self, office: &Pen<'_>, pin: impl FnOnce() -> Result<Pin, Refusal>) -> Result<Worked, Refusal> {
         let new = self.features.as_deref().map(NewFeatures::read).transpose()?;
+        let split = self.split_file.as_ref().map(BodyFile::read).transpose()?;
+        let split = split.as_deref().map_or(SplitAnswer::Owed, SplitAnswer::Given);
         let pin = new.as_ref().filter(|new| new.opens()).map(|_| pin()).transpose()?;
         let mut company = office.company();
         office.store.write(|write| {
@@ -436,7 +454,7 @@ impl DecisionWork {
             write.add_rows(&[line], "what a decision asks to be built")?;
             let planned = match (task, &new) {
                 (Some(task), Some(new)) => {
-                    let planned = company.write_features(write, &task, new, Some(self.id))?;
+                    let planned = company.write_features(write, &task, (new, split), Some(self.id))?;
                     Some((task, planned))
                 }
                 _ => None,
@@ -578,15 +596,16 @@ impl Recorded {
         Ok(format!("{} with {}", names.join(", "), sent.id))
     }
 
-    /// Tells `lead`, a session, that the decision asks for nothing to be built, with the command that says otherwise.
+    /// Tells `lead`, a session, that the decision asks for nothing to be built, with the commands that confirm it and
+    /// that say otherwise.
     /// Answers who got it.
     pub fn tell_lead(&self, lead: &str, company: &crate::Company<'_>) -> Result<String, Refusal> {
         let Decision { id, settles, .. } = &self.decision;
         let outgoing = Outgoing {
             address: lead.to_owned(),
             text: format!(
-                "{id} is recorded as asking for nothing to be built: {settles}. If it does: `co decision work {id} \
-                 --features <file>`"
+                "{id} is recorded as asking for nothing to be built: {settles}. Confirm it: `co decision confirm {id}`. \
+                 Where it asks for something: `co decision work {id} --features <file>`"
             ),
             kind: Kind::Notice,
             no_deadline: false,

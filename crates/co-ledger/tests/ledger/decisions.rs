@@ -796,8 +796,6 @@ fn a_quote_no_row_records_prints_once() -> Outcome {
     Ok(())
 }
 
-/// test_a_decision_counts_as_said_lately_by_its_time_or_its_whole_day
-///
 /// By the UTC calendar day, a decision taken at 23:40 lost its mark 20 min later, and a future
 /// date kept it for a year. Breaks: compare dates, and the 23:40 one is left out after midnight; read a bare date as
 /// its midnight, and one from yesterday is left out at 00:20; drop the upper bound, and next year's counts now.
@@ -811,20 +809,15 @@ fn a_decision_counts_as_said_lately_by_its_time_or_its_whole_day() -> Outcome {
     let day = records.add(row("2026-12-17", "chat:2", "a day", "a day"))?;
     let stale = records.add(row("2026-12-16T23:40", "chat:3", "stale", "stale"))?;
     let ahead = records.add(row("2027-12-17", "chat:4", "ahead", "ahead"))?;
-    let old = records.add(row("2026-11-01", "chat:5", "first", "first"))?;
-    let again = records.add(row("2026-12-18T00:10Z", "chat:6", "again", "again").supersedes(old.id))?;
-    let lately = records.ledger()?.said_between(start, end);
-    assert_eq!(lately, BTreeSet::from([late.id, day.id, again.id, old.id]));
-    assert!(!lately.contains(&stale.id));
-    assert!(!lately.contains(&ahead.id));
+    let lately = [late, day, stale, ahead].map(|one| one.said.between(start, end));
+    assert_eq!(lately, [true, true, false, false]);
     Ok(())
 }
 
 /// Decisions recorded with a time minutes after the owner spoke. A correction is a row of its
-/// own: the decision's row stays as written, and the current decision, the one it replaced and the window of
-/// `said_between` read the corrected time. Breaks: rewrite the added row, and the log is no longer append-only; correct
-/// only the current decisions, and a replaced one prints its old time under the one that replaced it; leave the
-/// correction out of the fold, and the window misses the decision.
+/// own: the decision's row stays as written, and the current decision and the one it replaced read the
+/// corrected time. Breaks: rewrite the added row, and the log is no longer append-only; correct
+/// only the current decisions, and a replaced one prints its old time under the one that replaced it.
 #[test]
 fn a_corrected_time_is_read_over_the_row_that_stays_as_written() -> Outcome {
     let mut records = Records::new();
@@ -854,17 +847,6 @@ fn a_corrected_time_is_read_over_the_row_that_stays_as_written() -> Outcome {
             .map(|d| d.said.to_string())
             .collect::<Vec<_>>(),
         ["2026-10-31"]
-    );
-    let spoke: Timestamp = "2026-12-18T22:05:00Z".parse()?;
-    let window = SignedDuration::from_mins(5);
-    assert_eq!(
-        ledger.said_between(spoke.checked_sub(window)?, spoke.checked_add(window)?),
-        BTreeSet::from([late.id, old.id])
-    );
-    let recorded: Timestamp = "2026-12-18T22:40:00Z".parse()?;
-    assert_eq!(
-        ledger.said_between(recorded.checked_sub(window)?, recorded.checked_add(window)?),
-        BTreeSet::new()
     );
     Ok(())
 }
@@ -1062,6 +1044,7 @@ fn a_source_in_a_task_folder_spelt_unlike_it_is_refused() -> Outcome {
         supersedes: None,
         reach: None,
         word: None,
+        by: None,
         asked: None,
         keeps: None,
         wanted: None,

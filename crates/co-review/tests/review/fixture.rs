@@ -20,6 +20,7 @@ use co_messages::queue::HeldPr;
 use co_review::company::{Company, CompanyError};
 use co_review::holds::Holds;
 use co_review::plan::{HandFile, Rewrite};
+use co_review::split::SplitAnswer;
 use co_store::log::LogRow as _;
 use co_store::raised::{Answer, Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER, Session};
@@ -385,6 +386,12 @@ impl Desk {
         self
     }
 
+    /// The same desk where a write that splits a plan anew says why no other split is faster.
+    pub(crate) fn asking_split(mut self) -> Desk {
+        self.config.routing.asks_split = true;
+        self
+    }
+
     /// The same desk where a row that names a member who has not begun it is open to the others of its role.
     pub(crate) fn sharing(mut self) -> Desk {
         self.config.routing.named_rows_free = Some(Timestamp::UNIX_EPOCH.into());
@@ -510,6 +517,7 @@ impl Desk {
             text,
             base,
             same: &[],
+            split: SplitAnswer::Missing,
         }
     }
 

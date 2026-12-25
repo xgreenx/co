@@ -9,7 +9,7 @@ use serde::Deserialize;
 use crate::machine::Machine;
 
 /// How long a look may take.
-const LOOK: Duration = Duration::from_secs(30);
+pub(crate) const LOOK: Duration = Duration::from_secs(30);
 
 /// How long a container has to close, in seconds, before Docker ends it.
 const CLOSE: &str = "60";
@@ -56,15 +56,15 @@ pub struct Container {
     pub started: Timestamp,
 }
 
-/// Why Docker did not describe its containers.
+/// Why Docker did not describe what it holds.
 #[derive(Debug, thiserror::Error)]
 pub enum DockerError {
     /// The call failed.
     #[error(transparent)]
     Run(#[from] RunError),
-    /// It printed something else than its containers.
-    #[error("`docker inspect` does not read: {0}")]
-    Inspected(#[from] serde_json::Error),
+    /// Its answer does not read.
+    #[error("Docker's answer does not read: {0}")]
+    Unread(#[from] serde_json::Error),
 }
 
 /// A container, as `docker inspect` prints it.

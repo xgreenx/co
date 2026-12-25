@@ -1,19 +1,23 @@
 //! The program that GitHub built of a version of co, fetched from that version's release and taken only where its
-//! SHA-256 is the one the pin holds.
+//! SHA-256 is the one the pin holds and GitHub's signed record says what built it of the pinned commit.
 
 use std::collections::BTreeMap;
 use std::env::consts::{ARCH, OS};
-use std::fs::{self, OpenOptions, Permissions};
+use std::fmt;
+use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_command::ghapp::CurlQuoted;
 use co_core::{Command, CommandRunner as _, Env, Hex as _, IfThere as _, Repo, Sha, System, checked_text};
+use co_github::{Commit, GitHub, GitHubError};
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
+
+use super::Step;
 
 /// How long GitHub has to take the connection.
 const CONNECT: Duration = Duration::from_secs(30);
@@ -21,6 +25,8 @@ const CONNECT: Duration = Duration::from_secs(30);
 const FETCH: Duration = Duration::from_secs(10 * 60);
 /// The most bytes a program has.
 const LARGEST: u64 = 500_000_000;
+/// The workflow file that builds the program of each release.
+const WORKFLOW: &str = ".github/workflows/release.yml";
 
 /// The release that holds the program of a pinned commit, as the pin's `[package.metadata.co]` names it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -38,7 +44,7 @@ pub(crate) struct Release {
 /// The number of a version: `0.2.0`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
-struct Version(String);
+pub struct Version(String);
 
 checked_text!(Version, Version::holds, String, |text| format!(
     "{text:?} is no version, such as \"0.2.0\""
@@ -51,6 +57,12 @@ impl Version {
             && numbers
                 .iter()
                 .all(|number| number.parse::<u32>().is_ok_and(|n| n.to_string() == *number))
+    }
+
+    /// The address of its program for this platform among the releases of `repo`.
+    fn program(&self, repo: &Repo) -> String {
+        let platform = Release::platform();
+        format!("https://github.com/{repo}/releases/download/{self}/co-{platform}")
     }
 }
 
@@ -106,36 +118,133 @@ pub(crate) enum FetchError {
         /// The one the pin holds.
         pinned: String,
     },
+    /// GitHub did not prove by a signed record that [`WORKFLOW`] built the file of the pinned commit: it has none, one of
+    /// something else, or gave no answer.
+    #[error("GitHub did not prove that {WORKFLOW} built the program of {commit}: {why}")]
+    Unsigned {
+        /// The pinned commit.
+        commit: Commit,
+        /// What GitHub answered.
+        #[source]
+        why: Box<GitHubError>,
+    },
+    /// The file was not written.
+    #[error("{}: {why}", path.display())]
+    Unwritten {
+        /// Where.
+        path: PathBuf,
+        /// Why.
+        #[source]
+        why: io::Error,
+    },
 }
 
-/// A program whose SHA-256 is the pin's.
-pub(crate) struct Program(Vec<u8>);
+impl FetchError {
+    /// That `to` was not written, by its cause.
+    fn unwritten(to: &Path) -> impl Fn(io::Error) -> FetchError {
+        move |why| FetchError::Unwritten {
+            path: to.to_owned(),
+            why,
+        }
+    }
+
+    /// The step of an update that it stops.
+    pub(crate) fn step(&self) -> Step {
+        match self {
+            FetchError::Stale { .. } | FetchError::NoSum { .. } | FetchError::Absent { .. } => Step::Fetch,
+            FetchError::Other { .. } => Step::Checksum,
+            FetchError::Unsigned { .. } => Step::Record,
+            FetchError::Unwritten { .. } => Step::Other,
+        }
+    }
+}
+
+/// A program that came from a release.
+struct Program(Vec<u8>);
 
 impl Program {
-    /// Writes it to `to` as a new file, which others may read and run only once it is whole.
-    pub(crate) fn write(&self, to: &Path) -> io::Result<()> {
-        fs::remove_file(to).if_there()?;
-        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(to)?;
-        file.write_all(&self.0)?;
-        file.set_permissions(Permissions::from_mode(0o755))
+    /// Lays it at `to`, where nothing may stand, once `github` shows the signed record that a release built it of
+    /// `commit`. Without one, no file stands there.
+    fn lay(&self, commit: &Commit, github: &dyn GitHub, to: &Path) -> Result<(), FetchError> {
+        let unwritten = FetchError::unwritten(to);
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(to)
+            .map_err(&unwritten)?;
+        let laid = self.write(file, to, || {
+            github.built(to, commit, WORKFLOW).map_err(|why| FetchError::Unsigned {
+                commit: commit.clone(),
+                why: Box::new(why),
+            })
+        });
+        if laid.is_err() {
+            fs::remove_file(to).if_there().map_err(unwritten)?;
+        }
+        laid
+    }
+
+    /// Writes it to `file`, the new one at `to`, which anybody may run only once `proven` says what built it.
+    fn write(
+        &self,
+        mut file: File,
+        to: &Path,
+        proven: impl FnOnce() -> Result<(), FetchError>,
+    ) -> Result<(), FetchError> {
+        let unwritten = FetchError::unwritten(to);
+        file.write_all(&self.0).map_err(&unwritten)?;
+        proven()?;
+        file.set_permissions(Permissions::from_mode(0o755)).map_err(unwritten)
     }
 }
 
 impl Release {
+    /// Lays the program of `commit` for this platform at `to`, fetched with `env`, once its SHA-256 is the pin's and
+    /// `github` shows the signed record of what built it. Without both, no file stands there. One that an update cut
+    /// short left there goes first.
+    pub(crate) fn lay(&self, commit: &Commit, github: &dyn GitHub, env: &Env, to: &Path) -> Result<(), FetchError> {
+        let program = self.fetch(&commit.repo, &commit.rev, env)?;
+        fs::remove_file(to).if_there().map_err(FetchError::unwritten(to))?;
+        program.lay(commit, github, to)
+    }
+
+    /// The release `version` of `commit`, which no pin names yet, its program for this platform laid at `to` on
+    /// the signed record alone. Where something stands at `to`, it stays and nothing is fetched.
+    pub(crate) fn unpinned(
+        version: Version,
+        commit: &Commit,
+        github: &dyn GitHub,
+        env: &Env,
+        to: &Path,
+    ) -> Result<Release, FetchError> {
+        if to
+            .symlink_metadata()
+            .if_there()
+            .map_err(FetchError::unwritten(to))?
+            .is_some()
+        {
+            return Err(FetchError::unwritten(to)(io::ErrorKind::AlreadyExists.into()));
+        }
+        let program = Release::program(&version.program(&commit.repo), env)?;
+        program.lay(commit, github, to)?;
+        Ok(Release {
+            version,
+            commit: commit.rev.clone(),
+            sha256: BTreeMap::from([(Release::platform(), Sum::of(&program.0))]),
+        })
+    }
+
     /// The program of `rev` for this platform out of the releases of `repo`, asked with `env`. One of another SHA-256
     /// is fetched once more, and is the answer unless the right one comes then.
-    pub(crate) fn fetch(&self, repo: &Repo, rev: &Sha, env: &Env) -> Result<Program, FetchError> {
+    fn fetch(&self, repo: &Repo, rev: &Sha, env: &Env) -> Result<Program, FetchError> {
         let pinned = self.sum(rev)?;
-        let url = format!(
-            "https://github.com/{repo}/releases/download/{}/co-{}",
-            self.version,
-            Release::platform()
-        );
-        let other = match Release::program(&url, pinned, env) {
+        let url = self.version.program(repo);
+        let other = match Release::pinned(&url, pinned, env) {
             Err(other @ FetchError::Other { .. }) => other,
             answer => return answer,
         };
-        Release::program(&url, pinned, env).map_err(|_| other)
+        Release::pinned(&url, pinned, env).map_err(|_| other)
     }
 
     /// The SHA-256 of the program of `rev` for this platform.
@@ -162,7 +271,21 @@ impl Release {
     }
 
     /// What `url` holds, where its SHA-256 is `pinned`.
-    fn program(url: &str, pinned: &Sum, env: &Env) -> Result<Program, FetchError> {
+    fn pinned(url: &str, pinned: &Sum, env: &Env) -> Result<Program, FetchError> {
+        let program = Release::program(url, env)?;
+        let got = Sum::of(&program.0);
+        if got != *pinned {
+            return Err(FetchError::Other {
+                url: url.to_owned(),
+                got: got.to_string(),
+                pinned: pinned.to_string(),
+            });
+        }
+        Ok(program)
+    }
+
+    /// What `url` holds.
+    fn program(url: &str, env: &Env) -> Result<Program, FetchError> {
         let absent = |why: String| FetchError::Absent {
             url: url.to_owned(),
             why,
@@ -188,14 +311,19 @@ impl Release {
         if !done.succeeded() {
             return Err(absent(done.said()));
         }
-        let got = Sum::of(&done.stdout);
-        if got != *pinned {
-            return Err(FetchError::Other {
-                url: url.to_owned(),
-                got: got.to_string(),
-                pinned: pinned.to_string(),
-            });
-        }
         Ok(Program(done.stdout))
+    }
+}
+
+/// The lines by which a pin names it.
+impl fmt::Display for Release {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "[package.metadata.co]")?;
+        writeln!(f, "version = \"{}\"", self.version)?;
+        writeln!(f, "commit = \"{}\"", self.commit)?;
+        for (platform, sum) in &self.sha256 {
+            writeln!(f, "sha256.{platform} = \"{sum}\"")?;
+        }
+        Ok(())
     }
 }

@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "co-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cargo_metadata",
  "clap",
@@ -489,6 +489,7 @@ dependencies = [
  "indexmap",
  "jiff",
  "nix",
+ "percent-encoding",
  "regex",
  "serde",
  "serde_json",
@@ -726,6 +727,7 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "sha2",
+ "shlex",
  "similar",
  "tempfile",
  "thiserror 2.0.21",
@@ -762,6 +764,7 @@ dependencies = [
 name = "co-run"
 version = "0.1.0"
 dependencies = [
+ "cargo_metadata",
  "co-core",
  "co-fixtures",
  "co-sys",
@@ -770,9 +773,11 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "shlex",
  "signal-hook",
  "tempfile",
  "thiserror 2.0.21",
+ "toml",
  "tracing",
 ]
 

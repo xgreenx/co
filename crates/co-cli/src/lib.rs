@@ -31,6 +31,7 @@ pub mod cmd {
     pub mod offer;
     pub mod order;
     pub mod page;
+    pub mod plan_row;
     pub mod prs;
     pub mod question;
     mod reading;
@@ -53,6 +54,7 @@ pub mod cmd {
 // The crates a company's own tests of its tables use, so its package depends on this one alone.
 pub use {co_adapters, co_command, co_core, co_memory, co_reader, co_roles, co_watch, co_web};
 
+pub mod about;
 mod landing;
 pub mod main_head;
 pub mod provenance;
@@ -67,6 +69,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use about::About;
 use clap::{Parser, Subcommand};
 use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
@@ -82,7 +85,8 @@ use cmd::{
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
 use co_core::{
-    Build, Clock, Config, EachWay, Env, Home, Pid, Proc, Refusal, RoleSettings, SessionRecords, System, SystemClock,
+    Build, Clock, Config, EachWay, Env, Home, Pid, Proc, Refusal, RoleSettings, SessionRecords, SettingsReader, System,
+    SystemClock,
 };
 use co_messages::files::Files;
 use co_messages::members::KeptStaff;
@@ -132,6 +136,12 @@ pub trait Command: Sized {
         false
     }
 
+    /// What this forward step is about, so that it goes on over an unread message about something else; none where each
+    /// unread message holds it.
+    fn about(&self) -> Option<About> {
+        None
+    }
+
     /// Runs the command, to the exit code it ends with. `checked` is [`Context::run`]'s proof that the caller's queue
     /// allows this command at the level it declares.
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal>;
@@ -163,10 +173,11 @@ pub use gate::Checked;
 /// The queue check, its proof and the store it opens, in a module of their own: only [`Context::run_within`] makes a
 /// [`Checked`], and only a check that is no read opens the company's store to write.
 mod gate {
-    use super::{Command, Company, Context, Copied, ExitCode, Held, Landing, QueueCheck, Refusal, Shared};
-    use crate::cmd::msg::Show;
+    use super::{About, Command, Company, Context, Copied, ExitCode, Held, Landing, QueueCheck, Refusal, Shared};
+    use crate::cmd::msg::{ANSWER, Show};
     use co_core::System;
-    use co_messages::envelope::MessageId;
+    use co_core::daemon::ask;
+    use co_messages::envelope::{MessageId, ShowRoute};
     use co_messages::queue::Item;
     use co_store::store::{ReadStore, Store};
     use std::cell::OnceCell;
@@ -256,11 +267,37 @@ mod gate {
                 if let Some(landing) = Landing::of(&open) {
                     open = landing.wait(deadline, look)?;
                 }
+                if let Some(about) = command.about() {
+                    open = self.over(about, open)?;
+                }
                 if !open.is_empty() {
                     return Err(Refusal::of(self.held(open)));
                 }
             }
             command.run(self, Checked::at(level))
+        }
+
+        /// What of `open` still holds a step on `about`. Each unread message about something else is printed and marked
+        /// read, unless a filter may drop the print: it stays unread then.
+        fn over(&mut self, about: About, open: Vec<Item>) -> Result<Vec<Item>, Refusal> {
+            if !open.iter().any(|item| matches!(item, Item::Unread { .. })) {
+                return Ok(open);
+            }
+            let about = about.whole(&self.company)?;
+            let filtered = self.company.filtered();
+            let mut held = Vec::new();
+            for item in open {
+                let Item::Unread { id, .. } = &item else {
+                    held.push(item);
+                    continue;
+                };
+                let shown = ask::<ShowRoute>(self.company.daemon()?, id, ANSWER);
+                let passed = shown.is_ok_and(|received| !about.stopped_by(&received.message));
+                if !passed || !filtered && self.show(*id).is_err() {
+                    held.push(item);
+                }
+            }
+            Ok(held)
         }
 
         /// What `open` refuses a step with: each unread message is printed and marked read, unless a filter may drop
@@ -781,6 +818,10 @@ impl Cli {
             writeln!(io::stderr(), "{said}").ok();
             return ExitCode::FAILURE;
         }
+        SettingsReader {
+            built_from: provenance::committed(),
+        }
+        .serve();
         let env = Env::current();
         let mut out = io::stdout();
         let mut ctx = Context {
@@ -847,7 +888,7 @@ pub enum Area {
     Daemon(DaemonArgs),
     /// The server of the owner's page, which its proxy hands each request to on a Unix socket.
     Page(PageArgs),
-    /// Builds the co that main names into bin/co-current; it takes no arguments.
+    /// Installs the co that main names as bin/co-current.
     Update(UpdateArgs),
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
     #[command(hide = true)]
@@ -931,6 +972,14 @@ impl Command for Area {
         match self {
             Area::Company(args) => args.passes(item),
             _ => false,
+        }
+    }
+
+    fn about(&self) -> Option<About> {
+        match self {
+            Area::Company(args) => args.about(),
+            Area::Ledger(args) => args.about(),
+            _ => None,
         }
     }
 

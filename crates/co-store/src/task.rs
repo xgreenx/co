@@ -578,9 +578,11 @@ impl Task {
             Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
-            // A grant, a window, what they ran, what its leads or a member heard and an old landing order stay in `events`; the
+            // A grant, a window, what they ran, what its leads or a member heard, whether it is still needed and an old landing
+            // order stay in `events`; the
             // task's state does not turn on them.
             Body::Granted(_)
+            | Body::Needed(_)
             | Body::Dispatched(_)
             | Body::Merged(_)
             | Body::RunGranted(_)
@@ -593,6 +595,7 @@ impl Task {
             | Body::Finished(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
+            | Body::PlanSplit(_)
             | Body::NewsNamed(_)
             | Body::FeatureSaid(_)
             | Body::Message(_) => {}
@@ -716,6 +719,33 @@ impl Task {
         self.events.iter().rev().find(linked).map(|event| event.at)
     }
 
+    /// The rows whose linked requests are all settled and one at least merged since the row was last taken, each with
+    /// those and when the merge was recorded; `coming` is a merge that no line records yet.
+    pub fn merged_rows(&self, coming: Option<(&PullRequestRef, At)>) -> BTreeMap<&str, Vec<(&PullRequestRef, At)>> {
+        let mut merged: BTreeMap<&str, Vec<(&PullRequestRef, At)>> = BTreeMap::new();
+        let mut open = BTreeSet::new();
+        for (pr, row) in self
+            .pr_rows
+            .iter()
+            .flat_map(|(pr, rows)| rows.iter().map(move |row| (pr, row.as_str())))
+        {
+            let coming = coming
+                .filter(|(coming, _)| *coming == pr)
+                .map(|(_, at)| (PrState::Merged, at));
+            match coming.or_else(|| self.settled.get(pr).map(|settled| (settled.body.state, settled.at))) {
+                Some((PrState::Merged, at)) if self.row_takes.get(row).is_some_and(|take| at >= take.at) => {
+                    merged.entry(row).or_default().push((pr, at));
+                }
+                Some(_) => {}
+                None => {
+                    open.insert(row);
+                }
+            }
+        }
+        merged.retain(|row, _| !open.contains(row));
+        merged
+    }
+
     /// Each PR of it that neither merged nor closed, and the member who linked it.
     pub fn unsettled_links(&self) -> impl Iterator<Item = (&PullRequestRef, &str)> {
         let links = self.prs.iter().filter(|(pr, _)| !self.settled.contains_key(*pr));
@@ -727,6 +757,14 @@ impl Task {
         !self.open()
             && !self.learned.contains_key(member)
             && self.learned_owed.iter().flatten().any(|owed| owed == member)
+    }
+
+    /// The ids of the rows for which a take said why nobody else can do a part of them.
+    pub fn kept_whole(&self) -> impl Iterator<Item = &str> {
+        self.events.iter().filter_map(|event| match &event.body {
+            Body::Taken(taken) => taken.said.whole.as_ref().map(|_| taken.row.as_str()),
+            _ => None,
+        })
     }
 
     /// Whether co's sync recorded `pr` merged: a state GitHub never changes, so no one need ask it again.

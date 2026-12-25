@@ -3,9 +3,12 @@
 use std::fs;
 use std::sync::Arc;
 
-use co_core::{Body, PrRow, PrSettled, PrState, Taken};
+use co_core::company::PROGRAM_REPOSITORY;
+use co_core::{Body, PrRow, PrSettled, PrState, TakeSaid, Taken};
+use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
-use co_fixtures::tasks::{URL, linked, pull, session};
+use co_fixtures::tasks::{URL, commit_id, linked, pull, session};
+use co_github::{Settlement, Title};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::Record;
@@ -26,7 +29,7 @@ const TAKEN: &str = "| Menu: the page | dry-peer (took; was free (developer)) | 
 /// A desk whose peer took the row `Menu`, and the duty over it.
 struct Case {
     desk: Desk,
-    duty: LastMerge,
+    duty: LastMerge<FakeGitHub>,
 }
 
 impl Case {
@@ -34,11 +37,7 @@ impl Case {
         let desk = Desk::planned(&[]);
         desk.at(NOW);
         desk.hire(PEER, "dry-peer", "developer");
-        let duty = LastMerge {
-            staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
-            store: Arc::clone(desk.store.reading()),
-            sends: desk.duties.sends.clone(),
-        };
+        let duty = Case::duty(&desk, FakeGitHub::new(), None);
         let case = Case { desk, duty };
         case.plan(TAKEN);
         case.takes();
@@ -53,6 +52,51 @@ impl Case {
         case
     }
 
+    fn duty(desk: &Desk, github: FakeGitHub, program: Option<&str>) -> LastMerge<FakeGitHub> {
+        let store = desk.store.reading();
+        let staff = Arc::new(KeptStaff::of(Arc::clone(store)));
+        let sends = desk.duties.sends.clone();
+        LastMerge::new(
+            staff,
+            Arc::clone(store),
+            sends,
+            Arc::new(github),
+            program.map(str::to_owned),
+        )
+    }
+
+    /// A program built at `program` serves, on a GitHub where request `url` merged as `merge`, a commit that the
+    /// program's history holds where `holds` says so.
+    fn serves(&mut self, program: &str, url: &str, merge: Option<&str>, holds: bool) {
+        let mut github = FakeGitHub::new();
+        let settled = Settlement {
+            state: PrState::Merged,
+            title: Title {
+                text: "The page".to_owned(),
+                outside: false,
+            },
+            at: None,
+            by: String::new(),
+            branch: "page".to_owned(),
+            fork: false,
+            head: commit_id("ee"),
+            commit: merge.map(commit_id),
+        };
+        github.settled.insert(url.to_owned(), settled);
+        if let Some(merge) = merge {
+            let asked = (
+                PROGRAM_REPOSITORY.to_string(),
+                commit_id(merge).to_string(),
+                program.to_owned(),
+            );
+            match holds {
+                true => github.holds.insert(asked),
+                false => github.lacks.insert(asked),
+            };
+        }
+        self.duty = Case::duty(&self.desk, github, Some(program));
+    }
+
     fn plan(&self, row: &str) {
         let text = format!("| task | owner | after | state |\n|---|---|---|---|\n{row}\n");
         fs::write(self.desk.store.root().join(TASK).join("plan.md"), text).unwrap();
@@ -65,6 +109,7 @@ impl Case {
             name: "dry-peer".to_owned(),
             row: "Menu".to_owned(),
             repos: vec!["acme/company".to_owned()],
+            said: TakeSaid::default(),
         });
     }
 
@@ -131,9 +176,10 @@ fn the_last_merge_of_a_row_asks_its_member_once_to_end_it() {
     assert_eq!(case.told(), [], "one request is open");
     case.settles(OTHER, PrState::Merged);
     let text = format!(
-        "Each request linked for your row `Menu` of T-0001 is merged:\n- {URL}\n- {OTHER}\nIs the row done? `bin/co \
-         finish T-0001 Menu` ends it, and what waits for it starts. Is something left? Link its next request with \
-         `bin/co pr link`, or answer `bin/co msg taken` with this message's id: you are asked again after the next merge."
+        "Each request linked for your row `Menu` of T-0001 is merged:\n- {URL}\n- {OTHER}\nIs it live, and did \
+         you see it work? `bin/co finish T-0001 Menu --seen \"<what, where, what it showed>\"` ends the row, and what \
+         waits for it starts. Is something left? Link its next request with `bin/co pr link`. Not live yet, or more to \
+         come? Answer `bin/co msg taken` with this message's id: you are asked again later."
     );
     assert_eq!(case.told(), [(PEER.to_owned(), text)]);
     assert_eq!(case.told(), []);
@@ -192,5 +238,83 @@ fn a_member_who_says_that_more_comes_is_asked_again_after_the_next_merge() {
     case.links(OTHER);
     assert_eq!(case.told(), []);
     case.settles(OTHER, PrState::Merged);
+    assert_eq!(case.told().len(), 1);
+}
+
+/// A request of co's own code.
+fn program() -> String {
+    format!("https://github.com/{PROGRAM_REPOSITORY}/pull/7")
+}
+
+/// Breaks: ask about a row of other code only once; ask at each pass or at each start.
+#[test]
+fn a_row_of_other_code_that_still_stands_is_asked_about_each_day() {
+    let mut case = Case::merged();
+    assert_eq!(case.told().len(), 1);
+    for (at, asks) in [("2026-12-17T11:00:00Z", 0), ("2026-12-18T11:00:00Z", 1)] {
+        case.answers();
+        case.desk.at(at);
+        assert_eq!(case.told().len(), asks, "at {at}");
+    }
+}
+
+/// Breaks: ask at the merge, before any program holds it; ask again at a program that does not hold it; leave out the
+/// row's name, its `Done:` sentence or the command that ends it; or ask again once an older program serves again.
+#[test]
+fn a_row_of_co_is_asked_once_when_the_program_that_serves_holds_its_merges() {
+    let url = &program();
+    let mut case = Case::new();
+    case.plan(
+        "| **Menu: the page** It lists the dishes. Done: the page shows three dishes | dry-peer (took; was free \
+               (developer)) | | open |",
+    );
+    case.links(url);
+    case.settles(url, PrState::Merged);
+    case.serves("aa", url, Some("cc"), false);
+    assert_eq!(case.told(), [], "the program that serves was built before the merge");
+    case.serves("bb", url, Some("cc"), true);
+    let text = format!(
+        "Each request linked for your row `Menu` of T-0001 is merged, and the co that serves holds them:\n- {url}\nLook \
+         at it live: The page. Done: the page shows three dishes. Seen it work? `bin/co finish T-0001 Menu --seen \
+         \"<what, where, what it showed>\"` ends the row, and what waits for it starts. Is something left? Link its \
+         next request with `bin/co pr link`."
+    );
+    assert_eq!(case.told(), [(PEER.to_owned(), text)]);
+    assert_eq!(case.told(), []);
+    case.answers();
+    case.serves("cc0", url, Some("cc"), true);
+    assert_eq!(case.told(), [], "a newer program holds it too");
+    case.serves("aa", url, Some("cc"), false);
+    assert_eq!(
+        (case.told(), case.open()),
+        (vec![], 0),
+        "the older program serves again"
+    );
+}
+
+/// Breaks: ask no more about a merge where the program knows no commit of its own; or ask about it again later.
+#[test]
+fn a_program_that_knows_no_commit_of_its_own_asks_once() {
+    let url = &program();
+    let mut case = Case::new();
+    case.links(url);
+    case.settles(url, PrState::Merged);
+    assert_eq!(case.told().len(), 1);
+    case.answers();
+    case.duty = Case::duty(&case.desk, FakeGitHub::new(), None);
+    assert_eq!(case.told(), []);
+}
+
+/// Breaks: take a merge whose commit GitHub does not tell yet for one the program can't know, and ask at once; or never
+/// look it up again.
+#[test]
+fn a_merge_whose_commit_github_does_not_tell_yet_is_looked_up_again() {
+    let url = &program();
+    let mut case = Case::new();
+    case.links(url);
+    case.settles(url, PrState::Merged);
+    case.serves("bb", url, None, false);
+    assert_eq!(case.told(), [], "no commit yet");
+    case.serves("bb", url, Some("cc"), true);
     assert_eq!(case.told().len(), 1);
 }

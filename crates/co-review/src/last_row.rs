@@ -113,6 +113,10 @@ impl OpenTask<'_> {
             .collect();
         let ready = rows.iter().zip(&states);
         let ready = ready.filter(|(_, state)| matches!(state, RowState::Taken(_) | RowState::Ready(_)));
+        // One whose requests are all merged waits until its change is live: nothing is left to do on it before.
+        let merged = self.task.merged_rows(None);
+        let in_main = |row: &Row| self.task.take_of(row).is_some() && merged.contains_key(row.id());
+        let ready = ready.filter(|(row, _)| !in_main(row));
         // A row the plan gives it and nobody took reads ready beside its own request.
         let ready = ready.filter(|(row, _)| !linked.iter().copied().flatten().any(|named| named == row.id()));
         Share {
@@ -131,7 +135,7 @@ struct Share<'p> {
     rows: Vec<&'p Row>,
     /// Those that wait, each with why.
     waiting: Vec<(String, Wait)>,
-    /// Its rows that wait for nothing and have no open pull request that names them.
+    /// Its rows that wait for nothing and have no pull request that names them, open or merged since their take.
     ready: Vec<&'p Row>,
     /// How many of its pull requests are open.
     prs: usize,
@@ -199,9 +203,8 @@ pub(crate) struct Board<'r> {
     pub(crate) waits: Waits,
     /// The place of each row in the one order they are offered in.
     pub(crate) places: Places,
-    /// Whether that order was ever written.
-    pub(crate) ordered: bool,
-    allowance: u8,
+    /// The points that a member may hold.
+    pub(crate) allowance: u8,
     hold: Option<&'r Hold>,
 }
 
@@ -238,7 +241,6 @@ impl<'r> Board<'r> {
         Ok(Board {
             tasks,
             waits,
-            ordered: orders.stand(),
             places,
             allowance,
             hold,
@@ -268,8 +270,8 @@ impl<'r> Board<'r> {
         self.in_order(self.tasks.iter().flat_map(of))
     }
 
-    /// What `member` has in work, nothing of a paused task or under the owner's hold: a row with an open pull request, a held one and one that waits
-    /// don't count. Nothing tells which row a pull request without one is for, so it takes off the largest.
+    /// What `member` has in work, nothing of a paused task or under the owner's hold: a row with an open pull request, a
+    /// held one and one that waits don't count. Nothing tells which row a pull request without one is for, so it takes off the largest.
     pub(crate) fn in_work(&self, member: &Member) -> InWork {
         let going = self.tasks.iter().filter(|open| open.task.paused.is_none());
         let of = |open: &OpenTask<'_>| {
@@ -312,6 +314,12 @@ impl<'r> Board<'r> {
         let mut rows: Vec<FreeRow> = rows.collect();
         rows.sort_by_cached_key(|one| self.places.of(&one.task, &one.row));
         rows
+    }
+
+    /// The open task `id` with the unfinished rows of its plan.
+    pub(crate) fn planned(&self, id: &str) -> Option<(&Task, &[Row])> {
+        let open = self.tasks.iter().find(|open| open.task.id == id)?;
+        Some((&*open.task, &*open.rows))
     }
 
     /// The take that wrote the owner cell of `one`; none where the plan names its owner itself.

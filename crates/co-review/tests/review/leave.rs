@@ -1,17 +1,20 @@
 //! `co leave`: a member lets go of a row it took, with how far it came and the question the row waits for; the row
 //! reads free again, and nobody takes it before the answer.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use co_core::{Body, Left, PrLinked, PrRow, PrRowLeft, PrSettled, PrState, PushRef, QuestionId, System, TaskId};
+use co_core::{
+    Body, Left, PrLinked, PrRow, PrRowLeft, PrSettled, PrState, PushRef, QuestionId, System, TakeSaid, TaskId,
+};
 use co_fixtures::pr;
 use co_fixtures::store::git;
 use co_fixtures::tasks::pull;
 use co_review::company::Took;
 use co_review::leave::{HowFar, Leaving};
 use co_review::pr_row::RowOfPr;
+use co_review::wanted::Wanted;
 use co_store::raised::{Answer, Stands};
 use co_store::roster::Change;
 use co_store::roster::Roster;
@@ -39,7 +42,14 @@ fn desk() -> Outcome<Desk> {
     fs::write(desk.path("plan.md"), PLAN)?;
     desk.hire("dev-9", "developer", "claude")?;
     desk.hire("dev-10", "developer", "claude")?;
-    desk.co("dev-9").take(desk.id(), "A")?;
+    let alone = Wanted {
+        said: TakeSaid {
+            alone: Some("the door is another's".to_owned()),
+            ..TakeSaid::default()
+        },
+        ..Wanted::from("A")
+    };
+    desk.co("dev-9").take(desk.id(), alone)?;
     desk.co("dev-10").take(desk.id(), "B")?;
     Ok(desk)
 }
@@ -167,7 +177,7 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     )]);
     let roster = Roster::of(desk.store())?;
     let co = desk.co("dev-10");
-    let free = co.free_rows(co.standing(&roster)?, &BTreeSet::new())?.to_string();
+    let free = co.free_rows(co.standing(&roster)?)?.to_string();
     assert!(free.contains("`co take T-0001 A`"), "{free}");
     let busy = || -> Outcome<bool> {
         Ok(desk
@@ -227,7 +237,7 @@ fn a_row_let_go_with_an_open_request_is_taken_once_answered() -> Outcome {
     desk.questions.1.replace(vec![("Q-0012".parse::<QuestionId>()?, words)]);
     let roster = Roster::of(desk.store())?;
     let co = desk.co("dev-10");
-    let free = co.free_rows(co.standing(&roster)?, &BTreeSet::new())?.to_string();
+    let free = co.free_rows(co.standing(&roster)?)?.to_string();
     assert!(free.contains(&format!("`co take {} A`", desk.task)), "{free}");
     let Took { row, .. } = desk.co("dev-10").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-10 (took; was free (developer))");

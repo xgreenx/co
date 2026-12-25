@@ -33,6 +33,7 @@ use std::path::Path;
 use co_core::{PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha};
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
+use crate::github::commit::Commit;
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
@@ -110,6 +111,8 @@ pub trait GitHub: Sync {
     fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText>;
     /// The repo's default branch on GitHub.
     fn repo_default_branch(&self, repo: &Repo) -> Result<String>;
+    /// The open PR whose head is `branch` of `repo` itself; none where no such PR is open.
+    fn open_pr(&self, repo: &Repo, branch: &str) -> Result<Option<PullRequestRef>>;
     /// Every workflow run Actions made for a commit, each at its latest attempt.
     fn head_runs(&self, repo: &Repo, sha: &Sha) -> Result<Vec<ActionsRun>>;
     /// Whether a run waits for a person's approval, who approved or rejected it, and how it ended.
@@ -136,6 +139,9 @@ pub trait GitHub: Sync {
     fn file_text(&self, repo: &Repo, path: &str, git_ref: &str) -> Result<Option<String>>;
     /// Whether a release is out; an error where GitHub does not show its repository.
     fn published(&self, release: &ReleaseRef) -> Result<bool>;
+    /// An error unless a record that GitHub signed says that `workflow`, a file of the main branch of the repository of
+    /// `commit`, built the program at `file` of `commit`, on a machine of GitHub's.
+    fn built(&self, file: &Path, commit: &Commit, workflow: &str) -> Result<()>;
 
     /// The newest open issues with a label that one account opened, newest first.
     fn issues(&self, repo: &Repo, label: &str, creator: &str) -> Result<Vec<Issue>>;

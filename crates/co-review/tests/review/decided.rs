@@ -14,7 +14,7 @@ use co_ledger::Projects;
 use co_ledger::decisions::PAGE;
 use co_ledger::decisions::{Decision, Ends, Level, Reach};
 use co_review::decided::Holdings as _;
-use co_review::finish::{How, Proof};
+use co_review::finish::{Done, How, Proof};
 use co_review::plan::HandFile;
 use co_store::log::LogRow as _;
 use co_store::task::Step;
@@ -46,6 +46,7 @@ impl Desk {
                 keeps: None,
                 wanted: None,
                 word: None,
+                by: None,
                 asked: None,
             };
             lines += &(decision.log_line().line()? + "\n");
@@ -118,7 +119,18 @@ fn the_page_moves_a_decision_to_over_as_its_row_and_its_task_close() -> Outcome 
     let (url, state) = (pull(pr!(9)), PrState::Merged);
     desk.write_as("manager", PrSettled { url, state })?;
     let left = [Proof::Link(pr!(9).to_owned())];
-    co.finish(desk.id(), "A", How::Done(&left), None::<&FakeGitHub>)?;
+    let seen = "the page on the installed program: it opens".parse()?;
+    let parts = ["1=done".parse()?];
+    co.finish(
+        desk.id(),
+        "A",
+        How::Done(Done {
+            results: &left,
+            seen: Some(&seen),
+            parts: &parts,
+        }),
+        None::<&FakeGitHub>,
+    )?;
     assert_eq!(over(&desk.file(PAGE.name())), ["P-0001"]);
     let counts = || Ok::<_, Box<dyn Error>>(desk.store().holding_counts(&Projects::of(co.build)?)?);
     assert_eq!(counts()?, BTreeMap::from([(desk.task.clone(), 2)]));

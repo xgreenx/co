@@ -11,9 +11,8 @@ use co_store::store::Store;
 use jiff::Timestamp;
 use serde_json::value::RawValue;
 
-use super::own_runs::OwnRuns;
+use super::moving::Moving;
 use super::pressing::LiveLooks;
-use crate::cmd::offer::RecentAsks as _;
 
 /// Names members their next pieces, each written into the log of its task once the member has it.
 pub struct Pieces {
@@ -21,8 +20,8 @@ pub struct Pieces {
     pub looks: LiveLooks,
     /// The tasks, the decisions and the roster.
     pub store: Arc<Store>,
-    /// The members' runs.
-    pub runs: Arc<OwnRuns>,
+    /// What moves the members' rows on.
+    pub moving: Moving,
     /// Which member asks.
     pub identify: Arc<dyn Identify>,
     /// The pieces that their members don't have yet: many turns can end at once.
@@ -39,17 +38,13 @@ impl Pieces {
         let Some(member) = roster.by_session(asking.member.as_str()) else {
             return Ok(None);
         };
-        let asked = store
-            .recent_asks(now)
-            .map_err(|error| Refusal::new(format!("the owner's asks do not read: {error}")))?;
-        let queued = self.runs.queued(member)?.into_iter().flatten().collect();
+        let moves = self.moving.of(member)?;
         // Held until the piece is counted, so two members that ask at once hear of two rows.
         let mut on_the_way = self.on_the_way.lock().whole();
         let looking = Looking {
             member,
             ask,
-            asked: &asked,
-            queued: &queued,
+            moves: &moves,
             on_the_way: &on_the_way,
             now,
         };

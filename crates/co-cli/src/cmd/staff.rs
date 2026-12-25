@@ -25,12 +25,12 @@ use co_staff::wakes::Wakes;
 use co_store::Plan;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions as _};
-use co_store::roster::{Began, Change, Directory, Hire, Proof, Quieted, Roster, Session};
+use co_store::roster::{Began, Change, Directory, Except, Hire, Proof, Quieted, Roster, Session};
 use co_store::store::{ReadStore, Store};
 use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
@@ -440,14 +440,15 @@ impl FireArgs {
     }
 }
 
-/// `co staff hold`: stops all work on the owner's words, or all but the rows it excepts.
+/// `co staff hold`: stops all work on the owner's words, or all but the rows and tasks it excepts.
 #[derive(Debug, Args)]
 pub struct HoldArgs {
     /// where the owner said it
     #[command(flatten)]
     pub words: SpokenArgs,
-    /// a row that goes on, `T-0001/Row`; with any, turns run and only other rows wait
-    #[arg(long, value_name = "TASK/ROW")]
+    /// what goes on: a row, `T-0001/Row`, or a whole task, `T-0001`, with the rows it gets later; with any, turns run and
+    /// only other work waits
+    #[arg(long, value_name = "TASK[/ROW]")]
     pub except: Vec<String>,
 }
 
@@ -517,15 +518,18 @@ struct Words<'w> {
 }
 
 impl<'w> Words<'w> {
-    /// The rows `named`, each `T-0001/Row` as its task's plan has it; refused for any other, so a misspelt row is never
-    /// said to go on while it is held.
-    fn excepted(&self, named: &[String]) -> Result<BTreeSet<String>, Refusal> {
+    /// What `named` lets go on: tasks the store has, and rows, each `T-0001/Row` as its task's plan has it; refused for any
+    /// other, so misspelt work is never said to go on while it is held.
+    fn excepted(&self, named: &[String]) -> Result<Except, Refusal> {
         let reading = self.store.reading();
         named
             .iter()
             .map(|name| {
                 let Some((task, row)) = name.split_once('/') else {
-                    return Err(Refusal::new(format!("--except {name}: a row is named as T-0001/Row")));
+                    let task = reading.load(name);
+                    return task
+                        .map(|task| task.id)
+                        .map_err(|error| Refusal::new(format!("--except {name}: {error}")));
                 };
                 let text = reading
                     .text(task, TaskFile::Plan)
@@ -660,6 +664,10 @@ impl<'w> Words<'w> {
                 }
                 .to_string(),
             );
+            if let Some(sent) = &told.later {
+                let address = "the others, with their next work";
+                text.push_str(&Sent { address, sent }.to_string());
+            }
         }
         ctx.out.print(text)?;
         change?;
@@ -1053,7 +1061,7 @@ impl CardArgs {
                 text.push_str(&Card::of(member, desk.build)?.text(&pin, co, desk.in_wake));
                 if let Some(note) = desk.note(&member.name) {
                     text.push_str(&format!(
-                        "\n\nThis conversation is empty. Your last one left you a note: read `{}` first.\n",
+                        "\n\nThis conversation is empty. Your last one left you a note: read `{}` first, with the Read tool.\n",
                         note.display()
                     ));
                 }

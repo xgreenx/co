@@ -6,7 +6,8 @@
 //!
 //! While `build/shell.toml` has `closed = true`, a Bash or Monitor line that names a path `.claude/settings.json` closes is
 //! refused too. With `refuse_crashed = true` so is a command whose check begins and crashes. While `build/lanes.toml` has
-//! `by_hand`, a member's line that starts a build or test past the queue is refused with the command that queues it.
+//! `by_hand`, a member's line that starts a build or test past the queue is refused with the command that queues it, and
+//! so is one that starts a shell's script with a build in it.
 //!
 //! It sees Write, Edit and MultiEdit, and in a Bash line `>`, `>>`, `tee`, `cp` and `mv`, past a `cd` and the variables
 //! the line sets. A script that opens a file itself is not seen.
@@ -231,7 +232,8 @@ impl PreInput {
         let Some(lanes) = Lanes::if_there(ctx.company.build())? else {
             return Ok(None);
         };
-        let Some(past) = PastQueue::of(&lanes, line) else {
+        let folder = self.call.tool_input.cwd.as_deref().unwrap_or(&self.cwd);
+        let Some(past) = PastQueue::of(&lanes, line, ctx.company.home()?.path(), folder) else {
             return Ok(None);
         };
         let store = ctx.company.reader()?;

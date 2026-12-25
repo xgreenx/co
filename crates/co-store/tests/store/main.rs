@@ -17,6 +17,7 @@ mod order;
 mod origin;
 mod owners;
 mod plan;
+mod plan_one_row;
 mod query;
 mod queue;
 mod renamed;

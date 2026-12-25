@@ -4,6 +4,7 @@
 
 use std::fmt;
 use std::iter;
+use std::path::Path;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{Env, Repo};
@@ -11,7 +12,7 @@ use co_github::{Commit, CommitError, GitHub};
 use serde::Deserialize;
 use toml::de::Error as TomlError;
 
-use super::fetch::{FetchError, Program, Release, Sum};
+use super::fetch::{FetchError, Release, Sum};
 
 /// The folder whose crate names the commit, with the toolchain that builds it.
 pub(crate) const FOLDER: &str = "build/co";
@@ -123,11 +124,11 @@ impl Pin {
         self.source.url()
     }
 
-    /// The program GitHub built of it, asked for with `env`; none where the manifest names no release.
-    pub(crate) fn fetch(&self, env: &Env) -> Option<Result<Program, FetchError>> {
+    /// Lays the program GitHub built of it at `to` ([`Release::lay`]); none where the manifest names no release.
+    pub(crate) fn lay(&self, github: &dyn GitHub, env: &Env, to: &Path) -> Option<Result<(), FetchError>> {
         self.release
             .as_ref()
-            .map(|release| release.fetch(&self.source.repo, &self.source.rev, env))
+            .map(|release| release.lay(&self.source, github, env, to))
     }
 
     /// Refused unless GitHub says that the commit is on its repository's main and that its checks on Linux passed.

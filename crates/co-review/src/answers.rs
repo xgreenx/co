@@ -19,7 +19,7 @@ mod asking;
 mod given;
 mod lot;
 
-pub use asking::{AskedAt, Ring, Weighed};
+pub use asking::{AskedAt, AskedTask, Ring, Weighed};
 pub(crate) use given::Entry;
 pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds, Own};
 pub(crate) use lot::Half;
@@ -436,9 +436,10 @@ impl AnswerLog {
         })
     }
 
-    /// What `session` answered at `sha` to the questions of its role, the newest answer of each.
-    fn own(&self, session: &str, sha: &Sha) -> HashMap<&QuestionName, &OwnAnswered> {
-        let here = self.0.iter().filter(|row| row.session == session && row.sha == *sha);
+    /// What `session` answered to the questions of its role at any head of the pull request, the newest answer of each:
+    /// one answered at an earlier head stands at a later one.
+    fn own(&self, session: &str) -> HashMap<&QuestionName, &OwnAnswered> {
+        let here = self.0.iter().filter(|row| row.session == session);
         let answers = here.filter_map(|row| match &row.body {
             RowBody::ReviewAnswered { answers, .. } => Some(answers),
             _ => None,

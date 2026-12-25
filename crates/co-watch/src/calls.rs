@@ -15,7 +15,7 @@ use co_core::{
     At, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef, Refusal, Sha,
     ShortSha as _, StaffRow, TEAM_LEAD,
 };
-use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, Known};
+use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, KeptCarry};
 use co_messages::members::{KeptStaff, Members};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
@@ -38,6 +38,9 @@ use crate::unbegun::Attendance;
 /// How often the requests are read with no change of a task and no event, at least.
 const EVERY: Duration = Duration::from_secs(60 * 60);
 
+/// How long the call for the lead's verdict waits at one lead that has not begun, while another has fewer.
+const TURN: Duration = Duration::from_secs(10 * 60);
+
 /// The shortest sleep: a moment that is past stays so while the passes fail, and they never run without a rest.
 const PAUSE: Duration = Duration::from_secs(60);
 
@@ -54,8 +57,8 @@ pub struct Calls<G, A> {
     pub sends: WatcherSends,
     /// GitHub, which tells each request's newest commit and its files.
     pub github: Arc<G>,
-    /// The commits' parents, by which a merge of the base carries a verdict.
-    pub known: Known,
+    /// Which earlier verdicts count at a head, kept by the events that come.
+    pub carry: Arc<KeptCarry>,
     /// Which reviews a request needs.
     pub config: Config,
     /// Who is at work, at rest or off.
@@ -112,6 +115,9 @@ struct Call {
     nobody: bool,
     /// Since when its ask is closed without a verdict.
     closed: Option<At>,
+    /// Which lead had it before and did not begin in [`TURN`]: it moves once.
+    #[serde(default)]
+    from: Option<String>,
 }
 
 impl Call {
@@ -237,6 +243,50 @@ struct Choice<'a> {
     busy: BTreeSet<String>,
     /// Who got a call in this pass.
     given: &'a BTreeSet<String>,
+    leads: &'a LeadCalls,
+}
+
+/// How many calls for a lead's verdict each has that it has not answered.
+#[derive(Debug, Default)]
+struct LeadCalls(HashMap<String, usize>);
+
+impl LeadCalls {
+    /// Those of `told` for a seat of `vacant` that no verdict has ended.
+    fn of(told: &CallsTold, vacant: &HashMap<PullRequestRef, Vec<Vacant>>, now: Timestamp) -> LeadCalls {
+        let mut leads = LeadCalls::default();
+        for (pr, seats) in vacant {
+            let calls = told.0.get(&pr.to_string()).into_iter().flatten();
+            for seat in seats.iter().filter(|seat| seat.is_leads()) {
+                let stands = |call: &&Call| call.group == seat.group && !seat.ended(call) && call.read_on(now);
+                if let Some(call) = calls.clone().find(stands) {
+                    leads.add(&call.to);
+                }
+            }
+        }
+        leads
+    }
+
+    fn at(&self, lead: &str) -> usize {
+        self.0.get(lead).copied().unwrap_or_default()
+    }
+
+    fn add(&mut self, lead: &str) {
+        *self.0.entry(lead.to_owned()).or_default() += 1;
+    }
+
+    /// Whether a call of `from`'s is better with `to`: one that has none, or that has fewer with it too.
+    fn evens(&self, from: &str, to: &str) -> bool {
+        let to = self.at(to);
+        to == 0 || to + 1 < self.at(from)
+    }
+
+    /// Counts a call of `from`'s as `to`'s.
+    fn shift(&mut self, from: &str, to: &str) {
+        if let Some(calls) = self.0.get_mut(from) {
+            *calls = calls.saturating_sub(1);
+        }
+        self.add(to);
+    }
 }
 
 /// Whom a seat is called for.
@@ -407,7 +457,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
 
     /// The open seats of each of `open`, which GitHub told as ready, and the requests of which that is not known.
     fn vacancies(&mut self, open: &[Open]) -> (HashMap<PullRequestRef, Vec<Vacant>>, BTreeSet<String>) {
-        let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
+        let reads = Arc::clone(&self.carry);
+        let mut carry = reads.carry();
         let (mut vacant, mut kept, mut unknown) = (HashMap::new(), HashMap::new(), BTreeSet::new());
         for one in open {
             let Some(live) = self.looked.live.get(&one.pr) else {
@@ -481,7 +532,58 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         helpers
     }
 
-    /// Whom `vacant` is called for: the lead for its own seat; who judged the request in that seat before; else the
+    /// The team leads at work or at rest that may judge the request of `round`, whichever task it is of.
+    fn leads(&self, round: &Round<'_>) -> Vec<String> {
+        let seating = round.members.roster.seating(&self.sends.limits);
+        seating
+            .takers(&round.open.pr, &vec![TEAM_LEAD.to_owned()])
+            .filter(|session| *session != round.open.author && !round.helpers.contains(*session))
+            .filter(|session| round.state(session).is_some_and(|state| state != Presence::Off))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Which lead a lead's seat is called for: who reads it or judged it before; else the one with the fewest calls,
+    /// the task's own among equals. With none that can, the task's own, or the manager.
+    fn lead(&self, round: &Round<'_>, choice: &Choice<'_>) -> String {
+        let able = self.leads(round);
+        let judged = choice.vacant.last.as_ref().map(|(before, _)| before.as_str());
+        let before = [choice.reads, judged]
+            .into_iter()
+            .flatten()
+            .find(|before| able.iter().any(|lead| lead == before));
+        if let Some(before) = before {
+            return before.to_owned();
+        }
+        let own = round.open.lead.as_deref();
+        able.into_iter()
+            .min_by_key(|lead| (choice.leads.at(lead), own != Some(lead)))
+            .unwrap_or_else(|| own.unwrap_or(MANAGER).to_owned())
+    }
+
+    /// The lead that `call` for `vacant` moves to, where its own has not begun in [`TURN`]: see [`LeadCalls::evens`].
+    fn next_lead(
+        &mut self,
+        call: &Call,
+        (round, vacant): (&Round<'_>, &Vacant),
+        leads: &LeadCalls,
+        now: Timestamp,
+    ) -> Option<String> {
+        if !vacant.is_leads() || call.nobody || call.closed.is_some() || call.from.is_some() {
+            return None;
+        }
+        let due = Timestamp::from(call.at) + TURN;
+        if now < due {
+            self.wake(due);
+            return None;
+        }
+        let others = self.leads(round).into_iter().filter(|lead| *lead != call.to);
+        others
+            .min_by_key(|lead| leads.at(lead))
+            .filter(|lead| leads.evens(&call.to, lead))
+    }
+
+    /// Whom `vacant` is called for: a lead for a lead's seat ([`Calls::lead`]); who judged the request in that seat before; else the
     /// least loaded member at rest, and with nobody at rest the least loaded one. `busy` hold another seat of the
     /// request, and `given` were called in this pass.
     fn reader(&self, round: &Round<'_>, choice: &Choice<'_>) -> Reader {
@@ -490,15 +592,16 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             reads,
             busy,
             given,
+            ..
         } = choice;
         let reader = |to: &str, nobody: bool| Reader {
             to: to.to_owned(),
             nobody,
         };
-        let lead = round.open.lead.as_deref().unwrap_or(MANAGER);
         if vacant.is_leads() {
-            return reader(lead, false);
+            return reader(&self.lead(round, choice), false);
         }
+        let lead = round.open.lead.as_deref().unwrap_or(MANAGER);
         let seating = round.members.roster.seating(&self.sends.limits);
         let able: Vec<&str> = seating
             .takers(&round.open.pr, &vacant.group)
@@ -541,7 +644,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     /// The open ask that calls for `vacant` already: it says what the last call did, or what one would say now. No
     /// other counts, though it names the request: a question about it asks for no review.
     fn asked(&self, round: &Round<'_>, vacant: &Vacant, last: Option<&Call>) -> Option<Call> {
-        let last = last.filter(|call| !call.nobody).map(|call| call.text.as_str());
+        let last = last.filter(|call| !call.nobody);
+        let from = last.and_then(|call| call.from.as_ref());
+        let last = last.map(|call| call.text.as_str());
         let mut readers = round.readers(vacant).into_iter().filter(|member| !round.off(member));
         readers.find_map(|to| {
             let reader = Reader { to, nobody: false };
@@ -564,6 +669,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 sha: round.sha.clone(),
                 nobody: false,
                 closed: None,
+                from: from.cloned(),
             })
         })
     }
@@ -622,6 +728,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         let mut rows = None;
         let (mut calls, mut shown, mut tells) = (BTreeMap::new(), BTreeMap::new(), Vec::new());
         let mut given = BTreeSet::new();
+        let mut leads = LeadCalls::of(told, &vacant, now);
         // What the asks say that stay out.
         let mut stand = BTreeSet::new();
         for one in &open {
@@ -662,14 +769,26 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                     reads: last.filter(|call| call.read_on(now)).map(|call| call.to.as_str()),
                     busy: out.iter().map(|call| call.to.clone()).collect(),
                     given: &given,
+                    leads: &leads,
                 };
-                let reader = self.reader(&round, &choice);
+                let mut reader = self.reader(&round, &choice);
                 // An ask that moved to another member keeps its words, and its call goes with it.
                 let call = self.asked(&round, seat, last).or_else(|| match last? {
                     // The word that nobody can fill the seat stays until somebody can.
                     last if last.nobody => reader.nobody.then(|| last.clone()),
                     last => self.kept(last, &round, seat, now),
                 });
+                let next = call
+                    .as_ref()
+                    .and_then(|call| self.next_lead(call, (&round, seat), &leads, now));
+                let (call, from) = match (call, next) {
+                    (Some(call), Some(next)) => {
+                        leads.shift(&call.to, &next);
+                        reader.to = next;
+                        (None, Some(call.to))
+                    }
+                    (call, _) => (call, None),
+                };
                 let call = match call {
                     Some(call) => {
                         stand.insert(call.text.clone());
@@ -684,6 +803,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                         .to_string();
                         tells.push(Tell::owed(&reader.to, &text, Wake::Now));
                         given.insert(reader.to.clone());
+                        if seat.is_leads() && from.is_none() {
+                            leads.add(&reader.to);
+                        }
                         Call {
                             group: seat.group.clone(),
                             to: reader.to,
@@ -692,6 +814,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                             sha: sha.clone(),
                             nobody: reader.nobody,
                             closed: None,
+                            from,
                         }
                     }
                 };

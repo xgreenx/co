@@ -5,7 +5,7 @@ use crate::hook::logged::Untold;
 use crate::hook::notices::Teller;
 use crate::hook::notices::rooms::Merging as _;
 use crate::hook::notices::told::{Freed, Told};
-use crate::lastmerge::Merged;
+use crate::lastmerge::{Merged, Moment};
 use co_core::company::OWNER_LOGIN;
 use co_core::{At, PrState, PullRequestRef, Ruling};
 use co_github::{GitHub, Settlement};
@@ -14,7 +14,7 @@ use co_messages::messages::WATCHER;
 use co_messages::messages::record::Ending;
 use co_store::Plan;
 use co_store::task::{Judge, MergedAlready, Said, Task, TaskFile, Tasks as _};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 impl<G: GitHub> Teller<G> {
     /// Takes the items that wait on `pr` off the owner's list, as `ending` came at `at`.
@@ -146,14 +146,17 @@ impl<G: GitHub> Teller<G> {
     /// The members whom the merge of `pr`, once recorded in the tasks `linking` it, asks to end a row, which tells them
     /// of it. One whose plan or name does not read is left out, and hears of the merge alone.
     fn asked(&self, linking: &[Task], pr: &PullRequestRef) -> BTreeSet<String> {
-        let at = self.reads.clock.now().into();
+        let now = self.reads.clock.now();
         let names = linking.iter().filter_map(|task| {
-            let merged = Merged::with(task, Some((pr, at)))?;
+            let merged = Merged::with(task, Some((pr, now.into())))?;
             let plan = self.reads.plans.text(&task.id, TaskFile::Plan);
             let plan = plan.inspect_err(|error| {
                 tracing::warn!(task = %task.id, %error, "co watch.github: a plan did not read, so a merge is told apart");
             });
-            Some(merged.askers_of(pr, &Plan::from(plan.ok()?.as_str())))
+            Some(merged.askers_of(pr, &Plan::from(plan.ok()?.as_str()), Moment {
+                now,
+                holds: &HashMap::new(),
+            }))
         });
         let names: BTreeSet<String> = names.flatten().collect();
         if names.is_empty() {

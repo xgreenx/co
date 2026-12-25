@@ -210,6 +210,23 @@ pub struct Taken {
     /// The repos the row names.
     #[serde(default)]
     pub repos: Vec<String>,
+    /// What the member said with the take, where it was asked.
+    #[serde(flatten)]
+    pub said: TakeSaid,
+}
+
+/// Why a member takes the rows it takes, each where a take asks for it.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TakeSaid {
+    /// Why it takes these alone, though others would fit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alone: Option<String>,
+    /// Why it takes several that go past the aim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub because: Option<String>,
+    /// Why nobody else can do a part of a big one now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whole: Option<String>,
 }
 
 /// A row of the task's plan ended.
@@ -224,6 +241,22 @@ pub struct Finished {
     /// Why it was given up; none for a row that is done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped: Option<String>,
+    /// What was run or looked at live, where, and what it showed; none of a row that changes no program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<String>,
+    /// The sentences of its text, and which of them another row has now; none of a row that was given up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PartEnd>,
+}
+
+/// How a sentence of a row's text stood when the row ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartEnd {
+    /// The sentence.
+    pub says: String,
+    /// The row that has it now, one of another task as `T-0001/Menu`; none where it is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
 }
 
 /// A member let go of a row it had taken, with how far it came, for the member who goes on with it.
@@ -269,6 +302,28 @@ pub struct PieceNamed {
     pub member: String,
     /// The row's id.
     pub row: String,
+}
+
+/// How the work of a task's plan is split: rows that a write opened or split anew, and why no other split delivers them
+/// sooner in solid quality.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanSplit {
+    /// The rows' ids.
+    pub rows: Vec<String>,
+    /// What the planner answered; none where a decision of the owner's opened them, whose planner still owes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<SplitWhy>,
+}
+
+/// Why no other split of a plan delivers sooner in solid quality.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SplitWhy {
+    /// The shared part that comes first.
+    pub first: String,
+    /// What then runs side by side.
+    pub beside: String,
+    /// Who tests while others write.
+    pub tests: String,
 }
 
 /// A member heard of the task's news up to this line's time, which it is to tell the owner.
@@ -353,6 +408,14 @@ pub struct KeptBack {
     /// The security auditor who says so, by name; none where the task's manager or its team lead does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auditor: Option<String>,
+}
+
+/// Whether an open task that nothing moves is still needed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Needed {
+    /// Why it is, in the words of whoever says so; none where nobody of its leads can say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub because: Option<String>,
 }
 
 /// The task was given in a chat.
@@ -1076,6 +1139,7 @@ bodies! {
     Left => "left",
     LastRows => "last-rows",
     PieceNamed => "piece-named",
+    PlanSplit => "plan-split",
     NewsNamed => "news-named",
     FeatureSaid => "feature-said",
     Moved => "moved",
@@ -1086,6 +1150,7 @@ bodies! {
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",
     KeptBack => "kept-back",
+    Needed => "needed",
     Chatted => "chatted",
     Told => "told",
 }

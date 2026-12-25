@@ -1,7 +1,7 @@
 //! What travels between co and its daemon about messages: a message and its envelope, and the routes that send and read
 //! them. The log's own lines are [`Record`](crate::messages::record::Record)'s.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::ops::Not;
 use std::path::PathBuf;
@@ -382,6 +382,44 @@ impl Route for ReadRoute {
     type Answer = Vec<MessageId>;
 }
 
+/// `msg.find`: the newest of the caller's messages, read or not, that an ask describes. The daemon looks through its log
+/// and keeps no more of it than it answers. It marks nothing read.
+pub struct FindRoute;
+
+impl Route for FindRoute {
+    const NAME: &'static str = "msg.find";
+    type Ask = FindAsk;
+    type Answer = FoundMail;
+    const WRITES: bool = false;
+}
+
+/// Which messages `msg.find` answers: those that meet every field it gives.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FindAsk {
+    /// Words that all stand in the text, in any case.
+    pub words: Vec<String>,
+    /// The member it is from or to.
+    pub with: Option<MemberName>,
+    /// The member that sent it.
+    pub from: Option<MemberName>,
+    /// The member that received it.
+    pub to: Option<MemberName>,
+    /// The moment it was sent at, or later.
+    pub since: Option<Timestamp>,
+    /// How many to answer, the newest.
+    pub limit: usize,
+}
+
+/// What `msg.find` answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundMail {
+    /// How many messages the ask describes.
+    pub all: usize,
+    /// The newest of them, oldest first, no more than the ask's limit.
+    pub newest: VecDeque<Received>,
+}
+
 /// `msg.show`: one message the caller sent or received; another member's id refuses like a missing one.
 pub struct ShowRoute;
 
@@ -678,10 +716,15 @@ impl Route for HeldRoute {
 /// What `msg.held` answers: the notice it posted, as `co msg send` answers a message, and the address it went to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Told {
-    /// The address, as the log keeps it: the one member's session, or `every live member`.
+    /// The address, as the log keeps it: the one member's session, `every live member`, or `each member whose rows it
+    /// changes`.
     pub address: String,
     /// The notice and who got it.
     pub sent: SentTo,
+    /// The same word to the others, where it went first to those whose rows it changes: they hear it with their next
+    /// work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<SentTo>,
 }
 
 /// `msg.stands`: the line the caller reads first while something keeps it from its work, which `co msg inbox` and

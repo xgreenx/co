@@ -1,10 +1,12 @@
 //! What a hand write of a plan may not say of a row, since `co` alone knows it: a state other than `open`, `dropped` or
 //! `held (<why>)`, that a row is done, a take, a wait for what nothing names, a circle of waits, an owner cell nobody can
-//! be offered, a second open row of the same first word, and a new or changed row without its points.
+//! be offered, a second open row of the same first word, a new or changed row without its points, and one in a table
+//! that has no column for its state.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ptr;
 use std::sync::LazyLock;
 
 use co_core::company::{OWNER, OWNER_NAME_WORD, OWNER_WORD};
@@ -22,6 +24,8 @@ static REVIEW: LazyLock<Regex> = pattern!(r"(?i)^(?:in )?review\b");
 static WAITING: LazyLock<Regex> = pattern!(r"(?i)^waiting\b");
 /// The state of a row anybody it names may begin.
 pub(crate) const OPEN: &str = "open";
+/// The heading of the column that says where a row stands.
+const STATE: &str = "state";
 /// The cell of an `after` column that names nothing.
 pub(crate) const NOTHING: &str = "any";
 
@@ -58,8 +62,8 @@ pub enum Untyped {
     Circle(Vec<String>),
     /// An owner cell of none of the forms by which a row is offered.
     Owner,
-    /// Another open row of its plan begins with the same word.
-    Twice,
+    /// Another open row of its plan, of this first cell, begins with the same word.
+    Twice(String),
     /// A row taken and not ended that the write leaves out.
     Left,
     /// An open row, new or changed, that says not how much work it is.
@@ -68,6 +72,8 @@ pub enum Untyped {
     Points(OffScale),
     /// A table that had this column of its rows and has it no more.
     Lost(&'static str),
+    /// A table of open rows, new or changed, without a column for their state.
+    Stateless,
 }
 
 impl fmt::Display for Typed {
@@ -122,10 +128,18 @@ impl fmt::Display for Untyped {
                 "its owner cell is none of `free (<role>)`, a name, `only <names>` or `co`'s take, so nobody is \
                  offered it.",
             ),
-            Untyped::Twice => f.write_str("another open row of this plan begins with the same word: give it its own."),
+            Untyped::Twice(other) => write!(
+                f,
+                "another open row of this plan begins with the same word, `{other}`: give one of them its own."
+            ),
             Untyped::Unpointed => write!(f, "its cell `{POINTS}` says not how much work it is: {}.", scale()),
             Untyped::Points(number) => write!(f, "its cell `{POINTS}`: {number}."),
             Untyped::Lost(heading) => write!(f, "the table loses its column `{heading}`."),
+            Untyped::Stateless => write!(
+                f,
+                "the table has no column `{STATE}`, so each of its rows is offered as open: add it, with `{OPEN}` in \
+                 the rows that are."
+            ),
             Untyped::Left => f.write_str(
                 "it is taken, and a taken row leaves the plan by `dropped` in its state, which ends the take, never \
                  by its line taken out.",
@@ -167,13 +181,13 @@ impl Plan {
         let kept: BTreeSet<&str> = was.iter().map(|row| row.line.as_str()).collect();
         let mut read = BTreeMap::from([(task.to_owned(), rows.clone())]);
         let mut found = Vec::new();
-        let mut lost = BTreeSet::new();
-        for row in rows.iter().filter(|row| !kept.contains(row.line.as_str())) {
-            let same = was.iter().filter(|old| old.id() == row.id());
-            let old = same
-                .clone()
-                .find(|old| !lines.contains(old.line.as_str()))
-                .or(same.clone().next());
+        let mut tables = Vec::new();
+        let olds = Plan::olds(&was, &rows);
+        for (row, &old) in rows
+            .iter()
+            .zip(&olds)
+            .filter(|(row, _)| !kept.contains(row.line.as_str()))
+        {
             let mut why = Vec::new();
             let mut line = Some(row.line.clone());
             let mend = |line: Option<String>, heading: &str, cell: &str| {
@@ -182,12 +196,15 @@ impl Plan {
             let table = self.table_of(row);
             // A finished row may go to a table of finished rows, which needs no order.
             let open = RowState::ended(row).is_none();
-            for heading in [NEEDS, POINTS] {
-                if open && old.is_some_and(|old| has(before.table_of(old), heading)) && !has(table, heading) {
-                    lost.insert((
-                        table.and_then(|table| table.under.as_deref()).unwrap_or_default(),
-                        heading,
-                    ));
+            let had = |heading: &str| old.is_some_and(|old| has(before.table_of(old), heading));
+            let lost = [NEEDS, POINTS]
+                .into_iter()
+                .filter(|heading| had(heading) && !has(table, heading));
+            let stateless = (!has(table, STATE)).then_some(Untyped::Stateless);
+            for why in lost.map(Untyped::Lost).chain(stateless).filter(|_| open) {
+                let named = (table.map(ToString::to_string).unwrap_or_default(), why);
+                if !tables.contains(&named) {
+                    tables.push(named);
                 }
             }
             let done = |rows: &[Row]| {
@@ -290,8 +307,11 @@ impl Plan {
                         .count()
                 };
                 // A pair that stood before is the lead's to part; the write that makes one is refused.
-                if open(&rows) > open(&was).max(1) {
-                    why.push(Untyped::Twice);
+                let mut others = rows.iter().filter(|one| one.id() == row.id() && !ptr::eq(*one, row));
+                if open(&rows) > open(&was).max(1)
+                    && let Some(other) = others.find(|one| RowState::ended(one).is_none())
+                {
+                    why.push(Untyped::Twice(Row::cut(&other.label)));
                     line = None;
                 }
             }
@@ -304,7 +324,7 @@ impl Plan {
             }
         }
         for old in &was {
-            let gone = !rows.iter().any(|row| row.id() == old.id());
+            let gone = !olds.iter().flatten().any(|kept| ptr::eq(*kept, old));
             if gone && take(old).is_some() && RowState::ended(old).is_none() {
                 found.push(Typed {
                     id: old.id().to_owned(),
@@ -313,14 +333,32 @@ impl Plan {
                 });
             }
         }
-        for (under, heading) in lost {
+        for (id, why) in tables {
             found.push(Typed {
-                id: under.trim_start_matches('#').trim().to_owned(),
-                why: vec![Untyped::Lost(heading)],
+                id,
+                why: vec![why],
                 line: None,
             });
         }
         Ok(found)
+    }
+
+    /// For each of `rows` the one of `was` it goes on from, none for a new row: the same line, else the same first cell,
+    /// else the same first word. No two go on from one row.
+    fn olds<'r>(was: &'r [Row], rows: &[Row]) -> Vec<Option<&'r Row>> {
+        let same: [fn(&Row, &Row) -> bool; 3] = [
+            |old, row| old.line == row.line,
+            |old, row| old.label == row.label,
+            |old, row| old.id() == row.id(),
+        ];
+        let mut left: Vec<&Row> = was.iter().collect();
+        let mut olds = vec![None; rows.len()];
+        for same in same {
+            for (row, old) in rows.iter().zip(&mut olds).filter(|(_, old)| old.is_none()) {
+                *old = left.iter().position(|old| same(old, row)).map(|at| left.remove(at));
+            }
+        }
+        olds
     }
 
     /// The rows of the plan of `task`, as `read` holds them or `plans` reads them; a fault of the read ends the check.
@@ -340,13 +378,6 @@ impl Plan {
         let mut rows = self.unfinished();
         rows.retain(|row| !waits(self.table_of(row)));
         rows
-    }
-
-    /// The table that holds `row`, one of its rows.
-    fn table_of(&self, row: &Row) -> Option<&Table> {
-        self.tables
-            .iter()
-            .find(|table| table.body.iter().any(|(_, at)| at.trim() == row.line))
     }
 
     /// The cell of `row`, one of its rows, under `heading`; none where its table has no such column.

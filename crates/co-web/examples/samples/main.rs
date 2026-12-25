@@ -1,6 +1,7 @@
 //! Writes the answers of a made-up company, each by its route from the company's logs, for the tests of a page:
 //! `cargo run -p co-web --example samples`. The program carries them from `answers`. With `--check` it writes nothing
-//! and fails when one is not what the routes answer now.
+//! and fails when one is not what the routes answer now. Started by its path, it takes the crate of the repository it
+//! is started in.
 
 mod day;
 mod decisions;
@@ -23,14 +24,15 @@ use co_fixtures::tasks::{commit_id, pull, subject};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::{Route, Serves};
 use co_core::{
     Assigned, At, AtError, Blocker, Body, Build, Clock, Config, Created, Decision, Event, Moved, NoteId, Orbit,
-    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, Taken, TaskId, Verdict, Whole as _,
+    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, TakeSaid, Taken, TaskId, Verdict,
+    Whole as _,
 };
 use co_ledger::Signature;
 use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line, Reach};
@@ -98,7 +100,7 @@ fn main() -> Outcome<ExitCode> {
         [flag] if flag == "--check" => true,
         other => return Err(format!("the one flag is --check, not {other:?}").into()),
     };
-    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let here = std::env::var_os("CARGO_MANIFEST_DIR").map_or_else(|| "crates/co-web".into(), PathBuf::from);
     let folder = here.join("answers");
     let company = Company::sample()?;
     let room = company.room(Vec::new())?;
@@ -495,6 +497,7 @@ impl Company {
                 name: "dev-1".into(),
                 row: row.split(' ').next().unwrap_or_default().into(),
                 repos: Vec::new(),
+                said: TakeSaid::default(),
             };
             self.log(task.id, "2026-05-04T09:35:00+00:00", "local_dev", taken.into())?;
         }

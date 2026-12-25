@@ -3,11 +3,11 @@
 
 use std::path::Path;
 
-use co_core::{Decision, PrLinked, PullRequestRef, Sha, Subject, Verdict};
+use co_core::{Decision, PrLinked, PrState, PullRequestRef, Sha, Subject, Verdict};
 use co_fixtures::Suite;
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
-use co_review::answers::{AskedAt, GivenAnswers, Weighed};
+use co_review::answers::{AskedAt, AskedTask, GivenAnswers, Weighed};
 use co_review::findings::Findings;
 use co_review::live::{Live, Reads};
 use co_review::merge::MergeRequest;
@@ -206,22 +206,22 @@ const HELD: [Entry; 2] = [
 struct Own<'e> {
     #[serde(flatten)]
     doc: Doc<'e>,
-    own: &'e [OwnEntry],
+    own: &'e [OwnEntry<'e>],
 }
 
 /// One of them.
 #[derive(Clone, Copy, Serialize)]
-pub(crate) struct OwnEntry {
-    pub(crate) question: &'static str,
+pub(crate) struct OwnEntry<'q> {
+    pub(crate) question: &'q str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) shown: Option<&'static str>,
+    pub(crate) shown: Option<&'q str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) cannot: Option<&'static str>,
+    pub(crate) cannot: Option<&'q str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) finding: Option<usize>,
 }
 
-const READS: OwnEntry = OwnEntry {
+const READS: OwnEntry<'static> = OwnEntry {
     question: "reads",
     shown: Some("src/net.rs:1"),
     cannot: None,
@@ -294,16 +294,28 @@ impl Case {
     }
 
     /// What the approve of `key` with `findings` prints of `own`, once it is recorded.
-    pub(crate) fn own(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry]) -> Outcome<String> {
+    pub(crate) fn own(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry<'_>]) -> Outcome<String> {
+        let weighed = self.own_weighed(key, findings, own)?;
+        if let Some(refused) = weighed.refused {
+            return Err(format!("refused: {refused}").into());
+        }
+        Ok(weighed.said)
+    }
+
+    /// Why the approve with `findings` and the answers `own` is refused.
+    pub(crate) fn own_refused(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry<'_>]) -> Outcome<String> {
+        let weighed = self.own_weighed(key, findings, own)?;
+        Ok(weighed.refused.ok_or("the verdict went through")?.to_string())
+    }
+
+    fn own_weighed(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry<'_>]) -> Outcome<Weighed> {
         let review = Own {
             doc: Doc::of("approve", findings),
             own,
         };
         let path = self.suite.root().join("review.json");
         std::fs::write(&path, serde_json::to_string(&review)?)?;
-        let weighed = self.weighed(key, &path, &[])?;
-        assert!(weighed.refused.is_none(), "no verdict waits for an answer");
-        Ok(weighed.said)
+        self.weighed(key, &path, &[])
     }
 
     /// The lines of the record of `kind`.
@@ -463,6 +475,70 @@ fn an_approve_waits_for_the_answers_and_a_later_head_asks_for_what_is_new() -> O
             "2. src/net.rs:3 `http.get(second);` (site-read): silent, refusing"
         ]
     );
+    Ok(())
+}
+
+/// The author has the questions before a reviewer has the pull request, once a head. Breaks: hold back a request whose
+/// questions are answered; record what is only looked at; ask at a later head for what is answered; let one pass that no
+/// task links; or hold a repository back in which the caller has no task.
+#[test]
+fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
+    let mut case = Case::open("told")?;
+    let stays = |case: &Case, key: &str| -> Outcome<String> {
+        let pr = case.github.prs.get(URL).ok_or("the request")?;
+        Ok(case.desk.co(key).stays_draft(&case.github, pr)?.unwrap_or_default())
+    };
+    let first = "1. src/net.rs:2 `http.get(first);` (site-read): silent, refusing";
+    for key in ["developer", "team-lead"] {
+        let why = stays(&case, key)?;
+        assert!(why.starts_with("its author answers these first.\n"), "{why}");
+        assert_eq!(places(&why), [first], "{why}");
+    }
+    assert_eq!(case.recorded("asked")?, [""; 0], "a look records nothing");
+    case.link("developer", Some(&ANSWERS))?;
+    assert_eq!(stays(&case, "developer")?, "");
+
+    case.push(&"b".repeat(40), TWO);
+    let second = "2. src/net.rs:4 `http.get(second);` (site-read): silent, refusing";
+    assert_eq!(places(&stays(&case, "developer")?), [second]);
+
+    let mut other = case.github.prs.get(URL).ok_or("the request")?.clone();
+    other.reference = format!("https://github.com/{REPO}/pull/71").parse()?;
+    let why = case.desk.co("developer").stays_draft(&case.github, &other)?;
+    let why = why.ok_or("a request of no task is held back")?;
+    assert!(why.starts_with("no open task links https://"), "{why}");
+
+    let asked_in = |key: &str, repo: &str| case.desk.co(key).asked_in(Some(repo));
+    let one = |id: &str| Some(AskedTask::One(id.to_owned()));
+    assert_eq!(asked_in("developer", REPO)?, one(&case.desk.task));
+    assert_eq!(asked_in("developer", "acme/elsewhere")?, None);
+    assert_eq!(asked_in("nobody", REPO)?, None);
+    let anywhere = |key: &str| case.desk.co(key).asked_in(None);
+    assert_eq!(anywhere("developer")?, one(&case.desk.task));
+    assert_eq!(anywhere("nobody")?, None);
+    Ok(())
+}
+
+/// Of several tasks the one where the author took an open row in the repository is named, and none where that tells no
+/// one. Breaks: name the first task, or count a row that is done.
+#[test]
+fn the_task_of_a_new_pull_request_is_that_of_the_row_its_author_took() -> Outcome {
+    let case = Case::open("told")?;
+    let second = case.desk.fresh(&[])?;
+    let asked = |repo: Option<&str>| case.desk.co("developer").asked_in(repo);
+    assert_eq!(asked(Some(REPO))?, Some(AskedTask::OneOf));
+    assert_eq!(AskedTask::OneOf.to_string(), "<task>");
+    let plan = |state: &str| {
+        let row = format!("| A. work | dry-developer (took; was free (developer)) | {REPO} | {state} |");
+        let text = format!("| task | owner | files it owns | state |\n|---|---|---|---|\n{row}\n");
+        std::fs::write(case.desk.store().root().join(&second).join("plan.md"), text)
+    };
+    plan("open")?;
+    let one = Some(AskedTask::One(second.clone()));
+    assert_eq!(asked(Some(REPO))?, one);
+    assert_eq!(asked(None)?, one);
+    plan("done")?;
+    assert_eq!(asked(Some(REPO))?, Some(AskedTask::OneOf));
     Ok(())
 }
 
@@ -913,16 +989,62 @@ fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
     Ok(())
 }
 
-/// Breaks: refuse a verdict for a missing or a wrong answer; keep an answer whose line or finding is not there; leave
-/// out the finding that an answer led to; ask again, or record twice, what is answered at the same head.
+/// Who reads the change is put what its verdict will answer, so the verdict goes through at the first try. Breaks: put them
+/// without a record, and the verdict may ask others; put them to the author, at a merged request, or again once they are answered.
 #[test]
-fn a_verdict_records_its_reviewer_s_own_answers_and_waits_for_none() -> Outcome {
-    let case = Case::by_role()?;
-    let said = case.own("peer", &[], &[])?;
+fn a_reader_of_the_change_is_put_what_its_verdict_answers() -> Outcome {
+    let mut case = Case::by_role()?;
+    case.link("developer", None)?;
+    let read = |case: &Case, key: &str| -> Outcome<Option<String>> {
+        let pr = case.github.prs.get(URL).ok_or("the request")?;
+        Ok(case.desk.co(key).ask_reader(&case.github, pr, None)?)
+    };
+    let put = read(&case, "peer")?.ok_or("asked nothing")?;
+    let before = case.before("peer")?.ok_or("asked nothing")?;
+    assert_eq!(format!("{put}No verdict is recorded yet.\n"), before);
+    assert_eq!(case.recorded("review-asked")?.len(), 1, "both are one asking");
+    assert_eq!(read(&case, "developer")?, None, "its author");
+    assert_eq!(read(&case, "nobody")?, None, "who has no role there");
+
+    let found = Found {
+        place: "src/net.rs:1",
+        ..DROPPED
+    };
+    let case_answer = OwnEntry {
+        question: "case",
+        finding: None,
+        ..READS
+    };
+    case.own("peer", &[found], &[READS, case_answer])?;
+    assert_eq!(read(&case, "peer")?, None, "each is answered");
+
+    case.push(&"c".repeat(40), &["#[derive(Clone, Serialize)]", "struct Row;"]);
+    let pr = case.github.prs.get_mut(URL).ok_or("the request")?;
+    pr.state = PrState::Merged;
+    assert_eq!(read(&case, "peer")?, None, "it is merged");
+    Ok(())
+}
+
+/// Breaks: record a verdict with one question open; lose the answers of a refused verdict; keep an answer whose line or
+/// finding is not there; ask again what is answered at the same head, or at an earlier head of the same request; ask a
+/// role that has no questions.
+#[test]
+fn a_verdict_waits_for_its_reviewer_s_own_answers() -> Outcome {
+    let mut case = Case::by_role()?;
+    let refused = case.own_refused("peer", &[], &[])?;
     assert!(
-        said.starts_with("the verdict stands; 2 question(s) of your role have no answer."),
-        "{said}"
+        refused.starts_with("no verdict is recorded: 2 question(s) of your role have no answer."),
+        "{refused}"
     );
+    assert!(
+        refused.contains("\n- reads (stored-shape: src/net.rs:1): Who reads it?\n"),
+        "{refused}"
+    );
+    let again = format!(
+        "`co verdict {} {URL} --sha {} --findings <file>`",
+        case.desk.task, case.head
+    );
+    assert!(refused.ends_with(&format!("{again}.")), "{refused}");
     assert_eq!(case.recorded("review-asked")?.len(), 1, "it is asked by its verdict");
     assert!(case.recorded("review-answered")?.is_empty());
 
@@ -944,8 +1066,8 @@ fn a_verdict_records_its_reviewer_s_own_answers_and_waits_for_none() -> Outcome 
             ..READS
         },
     ];
-    let said = case.own("peer", &[found], &wrong)?;
-    let lines: Vec<&str> = said.lines().take(3).collect();
+    let refused = case.own_refused("peer", &[found], &wrong)?;
+    let lines: Vec<&str> = refused.lines().take(4).collect();
     let at = &case.head;
     assert_eq!(
         lines,
@@ -953,32 +1075,57 @@ fn a_verdict_records_its_reviewer_s_own_answers_and_waits_for_none() -> Outcome 
             "your answer is not recorded: reads: this review has no finding 2".to_owned(),
             format!("your answer is not recorded: reads: shown src/net.rs:9 is no line with text at {at}"),
             "your answer is not recorded: past is no question of your role here".to_owned(),
+            "no verdict is recorded: 2 question(s) of your role have no answer. \"cannot\" with its reason is an \
+             answer."
+                .to_owned(),
         ]
     );
 
-    let right = [
-        READS,
-        OwnEntry {
-            question: "case",
-            shown: None,
-            cannot: Some("a test holds each"),
-            finding: None,
-        },
-    ];
-    assert_eq!(case.own("peer", &[found], &right)?, "", "nothing is open");
+    let refused = case.own_refused("peer", &[found], &[READS])?;
+    assert!(
+        refused.starts_with("no verdict is recorded: 1 question(s)"),
+        "{refused}"
+    );
+    assert!(!refused.contains("- reads"), "{refused}");
+    assert_eq!(case.recorded("review-answered")?.len(), 1, "the answer it gave is kept");
+
+    let case_answer = OwnEntry {
+        question: "case",
+        shown: None,
+        cannot: Some("a test holds each"),
+        finding: None,
+    };
+    assert_eq!(case.own("peer", &[found], &[case_answer])?, "", "nothing is open");
     assert_eq!(
         case.own("peer", &[], &[])?,
         "",
         "the answers stand for a verdict given anew"
     );
-    assert_eq!(case.own("peer", &[found], &right)?, "", "the same file again");
-    let again = case.before("peer")?.ok_or("asked nothing")?;
-    assert!(again.starts_with("you answered each question of the "), "{again}");
-    let [answered] = &case.recorded("review-answered")?[..] else {
-        return Err("one line of answers".into());
-    };
+    let asked = case.before("peer")?.ok_or("asked nothing")?;
+    assert!(asked.starts_with("you answered each question of the "), "{asked}");
+    let answered = case.recorded("review-answered")?.join("\n");
     assert!(answered.contains("\"finding\": 1"), "{answered}");
     assert!(answered.contains("a test holds each"), "{answered}");
+
+    case.push(&"c".repeat(40), &["#[derive(Clone, Serialize)]", "struct Row;"]);
+    let later = case.own_refused("peer", &[], &[])?;
+    assert!(later.starts_with("no verdict is recorded: 1 question(s)"), "{later}");
+    assert!(later.contains("\n- past: "), "only what is new: {later}");
+    let past = OwnEntry {
+        question: "past",
+        shown: None,
+        cannot: Some("nothing stands past it"),
+        finding: None,
+    };
+    assert_eq!(
+        case.own("peer", &[], &[past])?,
+        "",
+        "the rest stand from the first head"
+    );
+
+    let none = Case::with_sets("told")?;
+    let said = none.own("peer", &[], &[])?;
+    assert!(!said.contains("of your role"), "no set is for a reviewer: {said}");
     Ok(())
 }
 
