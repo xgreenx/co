@@ -15,7 +15,8 @@ use co_web::{WebPage, sample};
 use regex::Regex;
 
 use super::Setting;
-use super::expected::{Checkout, Expected, FILE};
+use super::checkout::Checkout;
+use super::expected::{Expected, FILE};
 use crate::cmd::hook::closed::SETTINGS;
 use crate::cmd::hook::settings::{Standing, Standings};
 use crate::cmd::update::beside::Folder;
