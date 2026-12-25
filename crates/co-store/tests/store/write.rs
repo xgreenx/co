@@ -2094,3 +2094,36 @@ fn the_store_is_excluded_on_a_line_of_its_own() {
     );
     assert_eq!(git(&main, &["status", "--porcelain", "--untracked-files=all"]), "");
 }
+
+/// Break: commit by the repository's settings, as before, and a `git config user.name` in any worktree names every
+/// later commit of co's.
+#[test]
+fn co_commits_by_the_users_own_name_not_the_repositorys() {
+    let fixture = GitStore::opened();
+    fixture.git(&["config", "user.name", "trial"]);
+    fixture.git(&["config", "user.email", "trial@example.com"]);
+    let own = Watched::new(|call: &Call<'_>| {
+        let done = call.run();
+        if call.sub == "config" && call.names("--global") {
+            let value: &[u8] = if call.names("user.name") {
+                b"Owner\n"
+            } else {
+                b"owner@example.com\n"
+            };
+            return Ok(Done {
+                code: Some(0),
+                stdout: value.to_vec(),
+                ..done.unwrap_or_else(|e| panic!("{e}"))
+            });
+        }
+        done
+    });
+    let store = fixture.store_with(own);
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+        .expect("the write");
+    assert_eq!(
+        fixture.git(&["log", "-1", "--format=%an <%ae>"]).trim(),
+        "Owner <owner@example.com>"
+    );
+}

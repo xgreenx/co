@@ -196,6 +196,7 @@ impl Store {
                 writing: Mutex::default(),
                 index: Mutex::default(),
                 guarded: OnceLock::new(),
+                identity: OnceLock::new(),
             }),
             ..self
         }
@@ -303,8 +304,7 @@ impl Store {
                 })
                 .collect();
             if altered.is_empty() {
-                self.run(&["commit", "-q", "-m", message], None)?;
-                return self.mark();
+                return self.commit_staged(message);
             }
             for (path, before, after) in &altered {
                 if staged

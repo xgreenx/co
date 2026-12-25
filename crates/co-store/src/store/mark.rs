@@ -11,6 +11,33 @@ use super::{HEADS, Store, StoreError};
 pub const MARK: &str = "refs/co/tasks";
 
 impl Store {
+    /// Commits what is staged with `message`, by the user as their own settings name them, and moves the mark to it. A
+    /// name set in the repository's shared settings, which `git config` in any worktree writes, names nobody here.
+    pub(crate) fn commit_staged(&self, message: &str) -> Result<(), StoreError> {
+        let mut args: Vec<String> = Vec::new();
+        for (key, value) in self.identity() {
+            args.extend(["-c".to_owned(), format!("{key}={value}")]);
+        }
+        args.extend(["commit", "-q", "-m", message].map(str::to_owned));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.run(&args, None)?;
+        self.mark()
+    }
+
+    /// The user's name and address from their own settings, read once for this store; none where they set none.
+    fn identity(&self) -> &[(&'static str, String)] {
+        self.identity.get_or_init(|| {
+            ["user.name", "user.email"]
+                .into_iter()
+                .filter_map(|key| {
+                    let value = self.run(&["config", "--global", "--get", key], None).ok()?;
+                    let value = value.trim();
+                    (!value.is_empty()).then(|| (key, value.to_owned()))
+                })
+                .collect()
+        })
+    }
+
     /// Moves the mark to the branch's head: after each commit of co's.
     pub(crate) fn mark(&self) -> Result<(), StoreError> {
         self.run(&["update-ref", MARK, HEADS], None)?;

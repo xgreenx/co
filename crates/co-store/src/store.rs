@@ -350,6 +350,8 @@ pub struct ReadStore {
     index: Mutex<Arc<Index>>,
     /// Whether this store laid its branch's guard, once at its first write.
     guarded: OnceLock<()>,
+    /// Who its commits are by, from the user's own git settings.
+    identity: OnceLock<Vec<(&'static str, String)>>,
 }
 
 impl fmt::Debug for ReadStore {
@@ -378,6 +380,7 @@ impl ReadStore {
             writing: Mutex::default(),
             index: Mutex::default(),
             guarded: OnceLock::new(),
+            identity: OnceLock::new(),
         }
     }
 

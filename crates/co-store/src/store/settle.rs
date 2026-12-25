@@ -51,8 +51,7 @@ impl Store {
             self.run(&["reset", "-q"], Some(&owned))?;
         }
         if staged.len() > owned.len() {
-            self.run(&["commit", "-q", "-m", "Edits to task files"], None)?;
-            self.mark()?;
+            self.commit_staged("Edits to task files")?;
             let edited = staged.keys().filter(|path| !Store::owned(path));
             let folders = edited.filter_map(|path| Store::folder_of(path)).map(str::to_owned);
             self.journal_folders(&folders.collect());
