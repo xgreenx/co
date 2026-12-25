@@ -277,6 +277,34 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take only the lines that `co hook settings` prints; or take a startup's program from the folder the session
+/// starts in, where a branch can bring one.
+#[test]
+fn a_hook_may_start_the_program_of_co_update_at_once() -> Outcome {
+    let (startup, main) = (
+        r#"\"$CLAUDE_PROJECT_DIR\"/bin/co "#,
+        r#"\"$HOME/your-company/bin/co\" "#,
+    );
+    let program = r#"\"$HOME/your-company/bin/co-current\" "#;
+    let direct = |startup_runs: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        let checkout = Checkout::open()?;
+        let path = checkout.0.path().join(".claude/settings.json");
+        let text = fs::read_to_string(&path)?;
+        assert_eq!((text.matches(startup).count(), text.matches(main).count()), (1, 8));
+        let of_main = format!(r#"CO_CHECKOUT=\"$HOME/your-company\" {program}"#);
+        fs::write(&path, text.replace(main, &of_main).replace(startup, startup_runs))?;
+        let mut faults = checkout.faults()?;
+        faults.retain(|fault| fault.contains("hook"));
+        Ok(faults)
+    };
+    let of_project = format!(r#"CO_CHECKOUT=\"$CLAUDE_PROJECT_DIR\" {program}"#);
+    assert_eq!(direct(&of_project)?, Vec::<String>::new());
+    let planted = r#"CO_CHECKOUT=\"$CLAUDE_PROJECT_DIR\" \"$CLAUDE_PROJECT_DIR/bin/co-current\" "#;
+    let [fault] = direct(planted)?.try_into().map_err(|faults| format!("{faults:?}"))?;
+    assert!(fault.contains("prints it: SessionStart for startup: "), "{fault}");
+    Ok(())
+}
+
 /// What co asks of every company. Each is written wrong alone; the break is to leave its question out of `Found::at`.
 #[test]
 fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
