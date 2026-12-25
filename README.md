@@ -45,12 +45,6 @@ The program is `target/debug/co`. It reads a company's settings from the file be
 
 While you change the code, `cargo build --locked -p co-cli --profile work` builds an optimised `target/work/co` that compiles again only what a change reaches. A release takes `--release`.
 
-On ARM Linux, one dependency needs two processor features named:
-
-```sh
-export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+fp16,+fhm"
-```
-
 ## Try it
 
 The sample's `co` works on a separate folder, named in `CO_STORE`. There it takes the session that `CLAUDE_CODE_SESSION_ID` names, so the tasks need no Claude Code: stay in your clone and give each new terminal these two lines first.
