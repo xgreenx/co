@@ -261,7 +261,10 @@ impl Place {
         let verdict = ["verdict", TASK, LINK, "--sha", HEAD, "--findings", &review];
         self.passes(Who::Second, &verdict, "")?;
         let thread = self.store().join(TASK).join(THREAD);
-        let text = fs::read_to_string(&thread).map_err(|e| Refusal::new(format!("{}: {e}", thread.display())))?;
+        let text = fs::read_to_string(&thread)
+            .if_there()
+            .map_err(|e| Refusal::new(format!("{}: {e}", thread.display())))?
+            .unwrap_or_default();
         let given = format!("({}) at {}", Who::Second.name(), &HEAD[..7]);
         if text
             .lines()
