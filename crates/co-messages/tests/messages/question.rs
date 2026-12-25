@@ -86,6 +86,7 @@ impl Kitchen {
             needs: Vec::new(),
             told: Vec::new(),
             owner: None,
+            unlike: Vec::new(),
             kept_by: None,
             blocks: false,
         }
@@ -148,6 +149,7 @@ pub(crate) fn up(advice: &str) -> Reply {
         advice: advice.to_owned(),
         details: Box::default(),
         recommend: None,
+        unlike: Vec::new(),
     }
 }
 

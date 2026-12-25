@@ -5,7 +5,8 @@
 //! company's checkout and its worktrees.
 //!
 //! While `build/shell.toml` has `closed = true`, a Bash or Monitor line that names a path `.claude/settings.json` closes is
-//! refused too. With `refuse_crashed = true` so is a command whose check begins and crashes.
+//! refused too. With `refuse_crashed = true` so is a command whose check begins and crashes. While `build/lanes.toml` has
+//! `by_hand`, a member's line that starts a build or test past the queue is refused with the command that queues it.
 //!
 //! It sees Write, Edit and MultiEdit, and in a Bash line `>`, `>>`, `tee`, `cp` and `mv`, past a `cd` and the variables
 //! the line sets. A script that opens a file itself is not seen.
@@ -20,12 +21,14 @@ use std::process::ExitCode;
 use clap::Args;
 use co_core::{Refusal, ToolUseId};
 use co_memory::MemoryToml;
+use co_run::Lanes;
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
 
 use crate::Context;
 use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::closed::{Closed, Refused};
+use crate::cmd::hook::pastqueue::PastQueue;
 use crate::cmd::hook::post::Event;
 use crate::cmd::hook::repaired::{self, Repaired, ShellToml};
 use co_usage::shell::Ran;
@@ -114,6 +117,13 @@ impl PreInput {
         });
         let closed = self.closed(ctx);
         let refusal = refused.or_else(|| closed.as_ref().ok()?.clone().map(Cow::Owned));
+        let refusal = refusal.or_else(|| {
+            let past = self.past_queue(ctx).unwrap_or_else(|why| {
+                goes_on(&why);
+                None
+            });
+            past.map(Cow::Owned)
+        });
         match (refusal, closed) {
             (Some(why), _) => Some(Decision::Refused {
                 hook_event_name: Event::PreToolUse,
@@ -209,6 +219,24 @@ impl PreInput {
             Some(instead) => format!("{refused} {instead}"),
             None => refused.to_string(),
         }))
+    }
+
+    /// Why the call's line is refused, when a member starts a build or a test with it that the queue starts.
+    fn past_queue(&self, ctx: &Context<'_>) -> Result<Option<String>, Refusal> {
+        let line = self.call.tool_input.command.as_deref();
+        let tool = self.call.tool_name.as_str();
+        let Some(line) = line.filter(|_| SHELL.contains(&tool) || tool == TERMINAL) else {
+            return Ok(None);
+        };
+        let Some(lanes) = Lanes::if_there(ctx.company.build())? else {
+            return Ok(None);
+        };
+        let Some(past) = PastQueue::of(&lanes, line) else {
+            return Ok(None);
+        };
+        let store = ctx.company.reader()?;
+        let member = ctx.company.staff_member(store).is_some() || ctx.company.manager(store)?.is_some();
+        Ok(member.then(|| past.to_string()))
     }
 
     /// Whether the call writes into the memory folder of a Claude project under `home`.

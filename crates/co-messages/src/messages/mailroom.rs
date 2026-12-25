@@ -35,8 +35,9 @@ use super::presses::{PressedAct, Presses};
 use super::questions::{Open, Questions};
 use super::recent::Recent;
 use super::record::{
-    Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, MergeLine, Merged,
-    MessageId, Met, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Settling, Switch, Until, Wake,
+    Awaited, AwaitedDone, AwaitedJoined, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, MergeLine,
+    Merged, MessageId, Met, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Settling, Switch, Until,
+    Wake,
 };
 use super::self_merges::{SelfMerges, StartedMerge};
 use super::shown::DecisionsShown;
@@ -823,6 +824,17 @@ impl Mailroom {
         self.awaited_item(item).map(|item| item.by.as_str())
     }
 
+    /// The sessions that hear the answer to `item` beside those it names, while it is on the owner's list.
+    pub(crate) fn joined(&self, item: u32) -> impl Iterator<Item = &str> {
+        self.index.joined.get(&item).into_iter().flatten().map(String::as_str)
+    }
+
+    /// The sessions that hear how `item` left the owner's list: who added it, then who joined it.
+    pub(crate) fn hearers<'a>(&'a self, item: &'a Awaited) -> impl Iterator<Item = &'a str> {
+        let joined = self.joined(item.n).filter(|member| *member != item.by);
+        iter::once(item.by.as_str()).chain(joined)
+    }
+
     /// The number the next item on the owner's list gets.
     pub(crate) fn next_item(&self) -> u32 {
         self.index.last_item.saturating_add(1)
@@ -854,8 +866,9 @@ impl Mailroom {
     }
 
     /// What `run`, which stands as `now` at `at`, appends: each item it ends taken off the owner's list, and one message
-    /// to each manager who added one; then, once the run ended, one to each manager an approval was told to. An
-    /// approval's message rides, since the run goes on by itself; its end, or a rejection, wakes.
+    /// to each manager who added one and each member who joined it; then, once the run ended, one to each manager who
+    /// added an item that an approval took off. An approval's message rides, since the run goes on by itself; its end,
+    /// or a rejection, wakes.
     pub(crate) fn run_moved(&self, run: &RunRef, now: &RunNow, at: At) -> Vec<Record> {
         let mut records = Vec::new();
         let mut told: BTreeMap<(&str, RunEnding), Vec<&Awaited>> = BTreeMap::new();
@@ -884,7 +897,9 @@ impl Mailroom {
             if matches!(ending, RunEnding::Approved(_)) {
                 approved.insert(&item.by);
             }
-            told.entry((item.by.as_str(), ending)).or_default().push(item);
+            for member in self.hearers(item) {
+                told.entry((member, ending.clone())).or_default().push(item);
+            }
         }
         let mut notices: Vec<WatcherNotice> = told
             .iter()
@@ -920,8 +935,8 @@ impl Mailroom {
     }
 
     /// What an `ending` of `pr`, which came at `at`, appends: each item waiting on it taken off the owner's list, and
-    /// one message to each manager who added one; those managers. An approval ends no item added after it, nor one
-    /// whose button merges: that waits for the merge.
+    /// one message to each manager who added one and each member who joined it. An approval ends no item added after it,
+    /// nor one whose button merges: that waits for the merge.
     pub(crate) fn ending(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> Vec<Record> {
         let over = |item: &&Awaited| match ending {
             Ending::Approved(_) => item.at <= at && !matches!(item.button, Some(Act::Merge { .. })),
@@ -935,7 +950,9 @@ impl Mailroom {
                 at,
                 ending: ending.clone(),
             }));
-            adders.entry(&item.by).or_default().push(item);
+            for member in self.hearers(item) {
+                adders.entry(member).or_default().push(item);
+            }
         }
         let told = adders
             .iter()
@@ -1207,6 +1224,17 @@ impl WatcherLines {
         }
         Ok(heard)
     }
+
+    /// The last of its texts that `counts`, in the order logged.
+    pub fn last(&self, counts: impl Fn(&str) -> bool) -> Result<Option<String>, MailroomError> {
+        for line in self.0.iter().rev() {
+            let sent = line.message()?;
+            if counts(&sent.text) {
+                return Ok(Some(sent.text));
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// Which file of the log a line is in.
@@ -1291,6 +1319,8 @@ struct Index {
     item_tasks: BTreeMap<u32, TaskId>,
     /// Each time an item on it was put off or taken back, by its number.
     later: BTreeMap<u32, Vec<AwaitedLater>>,
+    /// The sessions that joined each open item.
+    joined: BTreeMap<u32, BTreeSet<String>>,
     /// The number of the last item put on the owner's list; 0 before the first.
     last_item: u32,
     /// The last press of each item's button.
@@ -1440,6 +1470,11 @@ impl Index {
                     self.places(edited.n, Some(&edited.details));
                 }
                 self.presses.edited(edited.n);
+            }
+            Record::AwaitedJoined(AwaitedJoined { n, members, .. }) => {
+                if self.items.contains_key(n) {
+                    self.joined.entry(*n).or_default().extend(members.iter().cloned());
+                }
             }
             Record::AwaitedLater(later) => {
                 self.list_changes += 1;
@@ -1650,6 +1685,7 @@ impl Index {
     fn ends(&mut self, n: u32, at: At, by: EndedBy) -> Option<Awaited> {
         let item = self.items.remove(&n)?;
         self.rewritten.remove(&n);
+        self.joined.remove(&n);
         if self.item_tasks.contains_key(&n) {
             let item = item.clone();
             self.ended.insert(n, EndedItem { item, at, by });

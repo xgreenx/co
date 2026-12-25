@@ -21,7 +21,7 @@ use co_store::called::called;
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
 use co_store::roster::Roster;
-use co_store::task::{Judge, MissingError, OwnChecks, Said, Task, Turn};
+use co_store::task::{Judge, MissingError, NoReviews, OwnChecks, Said, Task, Turn};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -283,17 +283,18 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                         allowed: one.own,
                     };
                     match one.approved(&head.sha, &mut carry, &own) {
-                        Ok(Some(standing)) if kept.due(standing.at, now) => match judge.ruling(&one.pr, &standing.said)
-                        {
-                            Ok(ruling) => {
-                                kept.told = Some(now);
-                                due.push((one, head, standing, ruling != Ruling::Company));
+                        Ok(Some(standing)) if kept.due(standing.at, now) => {
+                            match judge.ruling(&one.pr, &standing.said, &NoReviews) {
+                                Ok(ruling) => {
+                                    kept.told = Some(now);
+                                    due.push((one, head, standing, ruling != Ruling::Company));
+                                }
+                                // It stays untold, too: whose merge it is is not known.
+                                Err(error) => {
+                                    tracing::warn!(%error, pr = %one.pr, "co_watch::approved: its files were not read");
+                                }
                             }
-                            // It stays untold, too: whose merge it is is not known.
-                            Err(error) => {
-                                tracing::warn!(%error, pr = %one.pr, "co_watch::approved: its files were not read");
-                            }
-                        },
+                        }
                         Ok(_) => {}
                         // It stays untold, so the next pass asks again; the other PRs are told of now.
                         Err(error) => {

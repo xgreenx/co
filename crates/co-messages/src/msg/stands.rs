@@ -30,7 +30,7 @@ impl Answer<StandsRoute> for Standing {
     fn answer(&self, asking: &Asking, (): ()) -> Result<Option<String>, Refusal> {
         let roster =
             Roster::of(&*self.store).map_err(|e| Refusal::new(format!("the daemon cannot read the roster: {e}")))?;
-        if let Some(hold) = roster.hold {
+        if let Some(hold) = roster.full_hold() {
             return Ok(Some(hold.to_string()));
         }
         Ok(self.stops.line(&asking.member))
