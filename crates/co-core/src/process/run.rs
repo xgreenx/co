@@ -284,15 +284,13 @@ impl System {
             .argv
             .split_first()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "an empty argv"))?;
-        // A bare name beside an environment of its own makes the standard library fork, which copies the page tables of
-        // the whole process: 32 ms a start with 300 MB held, 6 by a path.
-        let found = command.env.as_ref().and_then(|env| env.which(program));
-        let mut child = Spawn::new(found.as_deref().unwrap_or(Path::new(program)));
-        child
-            .arg0(program)
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        // The standard library forks for a bare name beside an environment: 32 ms with 300 MB held, 6 by a path.
+        let cwd = command.cwd.as_deref().unwrap_or(Path::new(""));
+        let bare = command.env.as_ref().filter(|_| !program.contains('/'));
+        let path = bare.and_then(|env| env.on_path(program, cwd).next().filter(|path| path.is_absolute()));
+        let mut child = Spawn::new(path.as_deref().unwrap_or(Path::new(program)));
+        child.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        child.arg0(program);
         child.stdin(if command.input.is_some() {
             Stdio::piped()
         } else {
