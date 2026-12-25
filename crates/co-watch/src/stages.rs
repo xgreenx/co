@@ -23,7 +23,7 @@ use co_store::raised::TellsQuestions as _;
 use co_store::steps::{RowSteps, Steps};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Lacks, Next, Requested, Row, RowRequest, Stage, Stood, Waits};
+use co_store::{Lacks, Next, Requested, Row, RowRequest, Served, Stage, Stood, Waits};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -103,7 +103,7 @@ impl From<&Steps> for StepsDone {
 impl Standing {
     fn of(stood: &Stood, requests: &[RowRequest], steps: Option<&Steps>) -> Standing {
         let mut requests: Vec<&RowRequest> = requests.iter().collect();
-        requests.sort_by_key(|one| matches!(one.stands, Requested::Merged { .. }));
+        requests.sort_by_key(|one| matches!(one.stands, Requested::Merged(_)));
         Standing {
             stage: stood.next.stage(),
             steps: steps.map(StepsDone::from),
@@ -190,10 +190,29 @@ pub struct StageReads<G> {
     pub room: Arc<Room>,
     /// The commit this program was built at; none for a development build, which passes for the newest.
     pub built: Option<String>,
-    /// Whether this program holds the merge of each request asked about, which never changes while it runs.
-    pub held: Mutex<HashMap<PullRequestRef, bool>>,
+    /// What GitHub said of each merge it was asked about.
+    pub held: Mutex<HashMap<PullRequestRef, Learned>>,
     /// The clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
+}
+
+/// What an ask whether this program holds a merge came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Learned {
+    /// GitHub told it, and it never changes while the program runs.
+    Holds(bool),
+    /// GitHub did not tell it at this moment.
+    Failed(Timestamp),
+}
+
+impl Learned {
+    /// Whether GitHub is asked again at `now`.
+    fn is_due(self, now: Timestamp) -> bool {
+        match self {
+            Learned::Holds(_) => false,
+            Learned::Failed(at) => now.duration_since(at).unsigned_abs() >= PERIOD,
+        }
+    }
 }
 
 /// The requests of the rows asked for, as GitHub and the reviews tell them.
@@ -270,19 +289,20 @@ impl<G> StageReads<G> {
         Ok(())
     }
 
-    /// Whether this program holds each merged one of `prs`: yes for one of another repository, which nothing builds in.
-    /// One that nobody read yet is left out.
+    /// Whether each merged one of `prs` serves: this program tells it for its own repository alone, and a development
+    /// build passes for the newest. One that nobody read yet is left out.
     fn merged(&self, prs: &BTreeSet<PullRequestRef>, told: &mut Told) {
         let held = self.held.lock().whole();
         told.stands.extend(prs.iter().filter_map(|pr| {
-            let serves = if self.is_built_in(pr) { *held.get(pr)? } else { true };
-            Some((pr.clone(), Requested::Merged { serves }))
+            let served = match held.get(pr) {
+                _ if pr.repo.as_str() != PROGRAM_REPOSITORY => Served::Untold,
+                _ if self.built.is_none() => Served::Held,
+                Some(Learned::Holds(true)) => Served::Held,
+                Some(Learned::Holds(false)) => Served::Lacking,
+                Some(Learned::Failed(_)) | None => return None,
+            };
+            Some((pr.clone(), Requested::Merged(served)))
         }));
-    }
-
-    /// Whether a build of this program may lack the merge of `pr`.
-    fn is_built_in(&self, pr: &PullRequestRef) -> bool {
-        self.built.is_some() && pr.repo.as_str() == PROGRAM_REPOSITORY
     }
 }
 
@@ -306,24 +326,33 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
             .map(drop)
     }
 
-    /// Reads and keeps whether this program holds each merge that an open row stands on and nobody read yet.
+    /// Reads and keeps whether this program holds each merge that an open row stands on, asking again after [`PERIOD`]
+    /// where GitHub did not tell.
     pub fn learn(&self) -> Result<(), Refusal> {
         let Some(built) = &self.built else { return Ok(()) };
         let merges: BTreeSet<PullRequestRef> = self.staff.read(|index, _| {
             let open = index.tasks().filter(|task| task.open());
             let linked = open.flat_map(|task| task.pr_rows.keys().filter(|pr| task.merged(pr)));
-            linked.filter(|pr| self.is_built_in(pr)).cloned().collect()
+            linked
+                .filter(|pr| pr.repo.as_str() == PROGRAM_REPOSITORY)
+                .cloned()
+                .collect()
         })?;
-        let new: Vec<PullRequestRef> = {
-            let held = self.held.lock().whole();
-            merges.into_iter().filter(|pr| !held.contains_key(pr)).collect()
+        let now = self.clock.now();
+        let due: Vec<PullRequestRef> = {
+            let mut held = self.held.lock().whole();
+            let due = |pr: &PullRequestRef| held.get(pr).is_none_or(|learned| learned.is_due(now));
+            let due: Vec<_> = merges.into_iter().filter(due).collect();
+            // Failed until told: whichever read below fails, the next ask waits.
+            held.extend(due.iter().map(|pr| (pr.clone(), Learned::Failed(now))));
+            due
         };
-        if new.is_empty() {
+        if due.is_empty() {
             return Ok(());
         }
         let mut merges = self
             .github
-            .settlements(&new)?
+            .settlements(&due)?
             .into_iter()
             .filter_map(|(pr, settlement)| {
                 let commit = settlement.commit?;
@@ -331,7 +360,7 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
             });
         let ask = |(pr, commit): (PullRequestRef, Sha)| -> Result<(), GitHubError> {
             let holds = self.github.contains(&pr.repo, &commit, built)?;
-            self.held.lock().whole().insert(pr, holds);
+            self.held.lock().whole().insert(pr, Learned::Holds(holds));
             Ok(())
         };
         let mut last = Ok(());

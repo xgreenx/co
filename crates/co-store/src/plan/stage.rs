@@ -26,23 +26,11 @@ pub enum Stage {
     /// Its requests are approved, and their checks passed.
     ReadyToMerge,
     /// Its requests merged, and the program that serves lacks one of them.
+    Unreleased,
+    /// Its requests merged, and nothing here tells whether one of them serves.
     Merged,
     /// All that merged of it serves, and its member has not ended it yet.
     Live,
-}
-
-impl Stage {
-    /// Each of them, in their order.
-    pub const ALL: [Stage; 8] = [
-        Stage::Stopped,
-        Stage::Waiting,
-        Stage::NotStarted,
-        Stage::Working,
-        Stage::InReview,
-        Stage::ReadyToMerge,
-        Stage::Merged,
-        Stage::Live,
-    ];
 }
 
 impl fmt::Display for Stage {
@@ -54,7 +42,8 @@ impl fmt::Display for Stage {
             Stage::Working => "working",
             Stage::InReview => "in review",
             Stage::ReadyToMerge => "ready to merge",
-            Stage::Merged => "merged, waits for a version",
+            Stage::Unreleased => "merged, waits for a version",
+            Stage::Merged => "merged, last look",
             Stage::Live => "live, last look",
         })
     }
@@ -82,10 +71,18 @@ pub enum Requested {
         lacks: Lacks,
     },
     /// It merged.
-    Merged {
-        /// Whether what serves holds it: false for a program's change that no serving version has yet.
-        serves: bool,
-    },
+    Merged(Served),
+}
+
+/// Whether what serves holds a merge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Served {
+    /// It does.
+    Held,
+    /// No serving version has it yet.
+    Lacking,
+    /// Nothing here tells: a site, a service or a contract is deployed after its merge.
+    Untold,
 }
 
 /// What a request's approves lack at its head.
@@ -124,6 +121,8 @@ pub enum Next {
     Merge,
     /// A version that holds it serves.
     Serve,
+    /// Its member finds out whether it serves, and ends it, or goes on with its next part.
+    Confirm,
     /// Its member looks at it live and ends it, or goes on with its next part.
     Look,
 }
@@ -181,8 +180,9 @@ impl Next {
             Next::Merge => 4,
             Next::Finish => 5,
             Next::Serve => 6,
-            Next::Look => 7,
-            Next::Lift(_) | Next::Come(_) | Next::Begin(_) | Next::Write => 8,
+            Next::Confirm => 7,
+            Next::Look => 8,
+            Next::Lift(_) | Next::Come(_) | Next::Begin(_) | Next::Write => 9,
         }
     }
 
@@ -195,7 +195,8 @@ impl Next {
             Next::Write | Next::Finish | Next::Mend => Stage::Working,
             Next::Answer | Next::Approve(_) | Next::Check => Stage::InReview,
             Next::Merge => Stage::ReadyToMerge,
-            Next::Serve => Stage::Merged,
+            Next::Serve => Stage::Unreleased,
+            Next::Confirm => Stage::Merged,
             Next::Look => Stage::Live,
         }
     }
@@ -221,8 +222,9 @@ impl From<&Requested> for Next {
                 ..
             } => Next::Check,
             Requested::Open { .. } => Next::Merge,
-            Requested::Merged { serves: false } => Next::Serve,
-            Requested::Merged { serves: true } => Next::Look,
+            Requested::Merged(Served::Lacking) => Next::Serve,
+            Requested::Merged(Served::Untold) => Next::Confirm,
+            Requested::Merged(Served::Held) => Next::Look,
         }
     }
 }
@@ -244,6 +246,9 @@ impl fmt::Display for Next {
             Next::Check => f.write_str("approved, its checks still run"),
             Next::Merge => f.write_str("approved, the merge"),
             Next::Serve => f.write_str("a version of co that holds it"),
+            Next::Confirm => {
+                f.write_str("its member looks whether it serves and ends it, or goes on with its next part")
+            }
             Next::Look => f.write_str("its member looks at it live and ends it, or goes on with its next part"),
         }
     }
@@ -252,9 +257,7 @@ impl fmt::Display for Next {
 impl Stood {
     /// Where an open row in `state` stands with these requests, which last changed at `moved`.
     pub fn of(state: &RowState<'_>, requests: &[RowRequest], moved: Option<At>) -> Stood {
-        let merged = requests
-            .iter()
-            .filter(|one| matches!(one.stands, Requested::Merged { .. }));
+        let merged = requests.iter().filter(|one| matches!(one.stands, Requested::Merged(_)));
         Stood {
             next: Next::of(state, requests),
             merged: merged.count(),

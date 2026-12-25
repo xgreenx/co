@@ -13,11 +13,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::{MergeTable, PrState, PullRequestRef, Repo, Ruling, Sha, Verdict, Whole as _};
-use co_github::{Activity, ByPr, Ci, FileDiff, GitHub, GitHubError, KeptCarry, MergeStatus, Tips};
+use co_github::{Activity, ByPr, Ci, GitHub, GitHubError, KeptCarry, MergeStatus, Tips};
 use co_messages::messages::room::{Part, Room};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{
-    Ahead as _, Carries, ChangedPaths, Judge, KeptFiles, Listing, MergeState, Merger, NoReviews, Said, Task,
+    Ahead as _, Carries, ChangedPaths, FilesAt, Judge, KeptFiles, Listing, MergeState, Merger, NoReviews, Said, Task,
     Tasks as _, Who,
 };
 use jiff::Timestamp;
@@ -33,8 +33,6 @@ pub(crate) const PERIOD: Duration = Duration::from_secs(5 * 60);
 /// How soon GitHub is asked again for a merge state it was working out, whose end it does not announce, and after a read
 /// that failed.
 const SOON: Duration = Duration::from_secs(15);
-/// How long a request's list of files stands at one head: a new base changes it there too.
-const LISTED: Duration = Duration::from_secs(60 * 60);
 /// The shortest time from the start of one look to the next, so that a burst of events is read once.
 const REST: Duration = Duration::from_secs(2);
 
@@ -113,7 +111,9 @@ pub struct Standing {
     pub merge: Option<Merge>,
     state: Option<Kept<MergeState>>,
     activity: Option<Kept<Arc<Activity>>>,
-    listed: Option<Arc<Listed>>,
+    listed: Option<Arc<FilesAt>>,
+    /// The head at which GitHub last did not list its files, and when.
+    refused: Option<(Sha, Timestamp)>,
 }
 
 /// What GitHub told, and when.
@@ -137,20 +137,10 @@ impl Kept<MergeState> {
     }
 }
 
-/// The files a request changes at a head.
-#[derive(Debug)]
-struct Listed {
-    head: Sha,
-    /// When they are asked again.
-    until: Timestamp,
-    /// Each path, old ones too; none where GitHub did not tell all.
-    paths: Option<Vec<String>>,
-}
-
 impl ChangedPaths for Standing {
     /// Its own, whatever the request: nothing else is kept here.
     fn paths(&self, _: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
-        Ok(self.files().map(<[String]>::to_vec))
+        Ok(self.files())
     }
 }
 
@@ -172,16 +162,18 @@ impl Standing {
 
     /// The path of each file it changes at its head, and the old path of each it renames; none where they are not read
     /// yet, or GitHub did not tell all.
-    pub fn files(&self) -> Option<&[String]> {
+    pub fn files(&self) -> Option<Vec<String>> {
         let (ci, listed) = (self.ci.as_ref()?, self.listed.as_ref()?);
-        (listed.head == ci.head).then_some(listed.paths.as_deref()).flatten()
+        listed.paths().filter(|_| listed.head() == Some(&ci.head))
     }
 
-    /// The head its files are to be listed at now; none for a draft, or where a list stands.
-    fn unlisted(&self, now: Timestamp) -> Option<&Sha> {
+    /// The head its files are to be listed at; none for a draft, or where GitHub refused them there within [`PERIOD`]
+    /// before `now`.
+    fn listable(&self, now: Timestamp) -> Option<&Sha> {
         let ci = self.ci.as_ref().filter(|ci| !ci.draft)?;
-        let stands = |listed: &Arc<Listed>| listed.head == ci.head && now < listed.until;
-        (!self.listed.as_ref().is_some_and(stands)).then_some(&ci.head)
+        let refused =
+            |(head, at): &(Sha, Timestamp)| *head == ci.head && now.duration_since(*at).unsigned_abs() < PERIOD;
+        (!self.refused.as_ref().is_some_and(refused)).then_some(&ci.head)
     }
 }
 
@@ -297,7 +289,7 @@ impl Told {
         let (folds, carried) = look.folds(&listing, &refs, &checks, carry);
         let at_merge = || folds.values().flat_map(|fold| &fold.at_merge);
         let mut states = look.states(&refs, &checks, at_merge());
-        let mut merges = look.merges(at_merge(), &states);
+        let mut merges = look.merges(at_merge(), &checks, &states);
         let mut activities = look.activities(&refs);
         let (whole, paused) = (look.whole, look.paused);
         let standing = |pr: PullRequestRef| {
@@ -307,6 +299,7 @@ impl Told {
                 state: states.remove(&pr),
                 activity: activities.remove(&pr),
                 listed: last.of(&pr).and_then(|standing| standing.listed.clone()),
+                refused: last.of(&pr).and_then(|standing| standing.refused.clone()),
             };
             (pr, standing)
         };
@@ -515,6 +508,7 @@ impl Look<'_> {
     fn merges<'m>(
         &mut self,
         at_merge: impl Iterator<Item = &'m AtMerge>,
+        checks: &ByPr<Ci>,
         states: &ByPr<Kept<MergeState>>,
     ) -> BTreeMap<PullRequestRef, Merge> {
         let at_merge: BTreeMap<&PullRequestRef, &AtMerge> = at_merge.map(|one| (&one.pr, one)).collect();
@@ -536,7 +530,9 @@ impl Look<'_> {
             };
             let merger = if state.state == PrState::Open {
                 let files = self.outside.files;
-                let ruling = self.ask(|| files.ruling(&judge, (pr, one.head.as_ref()), (&one.said, &NoReviews), now));
+                // GitHub lists the files at the head it names, whichever the reviews are in at.
+                let at = checks.get(pr).map(|ci| &ci.head).or(one.head.as_ref());
+                let ruling = self.ask(|| files.ruling(&judge, (pr, at), (&one.said, &NoReviews), now));
                 match ruling {
                     Some(Ruling::Company) => Some(Merger::Manager),
                     Some(Ruling::Owner(_)) => Some(Merger::Owner),
@@ -793,13 +789,12 @@ impl OpenRequests {
         thread::Builder::new().name("co standings".to_owned()).spawn(move || {
             loop {
                 let (began, seen) = (Instant::now(), self.changes());
-                let look = AssertUnwindSafe(|| self.look(&looks, &files));
+                let look = AssertUnwindSafe(|| self.look(&looks, &files).map(|()| self.list(&looks, &files, seen)));
                 match panic::catch_unwind(look) {
                     Ok(Ok(())) => {}
                     Ok(Err(error)) => tracing::warn!(%error, "co_watch::standings: the look failed"),
                     Err(_) => tracing::error!("co_watch::standings: the look panicked"),
                 }
-                self.list(&looks, seen);
                 self.room.wait(began + REST, |_| None::<()>);
                 self.room.wait(Instant::now() + self.told().rest(), |_| {
                     (self.changes() != seen).then_some(())
@@ -838,25 +833,24 @@ impl OpenRequests {
         }
     }
 
-    /// Lists the files of each request whose list does not stand, one after the other, until something came after
+    /// Lists the files of each request that `files` does not hold, one after the other, until something came after
     /// `seen`: the next look goes first, and the rest are listed after it.
-    pub fn list(&self, looks: &RequestSources, seen: [u64; 2]) {
+    pub fn list(&self, looks: &RequestSources, files: &KeptFiles, seen: [u64; 2]) {
         let mut told = Told::clone(&self.told());
         let mut read = false;
         for (pr, standing) in &mut told.requests {
-            let Some(head) = standing.unlisted(looks.store.now()).cloned() else {
+            let now = looks.store.now();
+            let Some(head) = standing.listable(now).cloned() else {
                 continue;
             };
-            let files = looks.github.whole_files(pr).inspect_err(|error| {
-                tracing::warn!(%error, %pr, "co_watch::standings::OpenRequests::list: GitHub did not list its files");
-            });
-            let long = if files.is_ok() { LISTED } else { PERIOD };
-            let files = files.ok().flatten();
-            standing.listed = Some(Arc::new(Listed {
-                head,
-                until: looks.store.now() + long,
-                paths: files.map(|files| files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect()),
-            }));
+            match files.list(&*looks.github, pr, Some(&head), now) {
+                Ok(listed) if standing.listed.as_ref().is_some_and(|last| Arc::ptr_eq(last, &listed)) => continue,
+                Ok(listed) => standing.listed = Some(listed),
+                Err(error) => {
+                    tracing::warn!(%error, %pr, "co_watch::standings::OpenRequests::list: GitHub did not list its files");
+                    standing.refused = Some((head, now));
+                }
+            }
             read = true;
             if self.changes() != seen {
                 break;
