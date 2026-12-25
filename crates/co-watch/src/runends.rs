@@ -1,15 +1,16 @@
-//! The run ends duty: tells each member once how its run in the machine's queue ended, so nobody watches the queue.
+//! The run ends duty: tells each member once that its hold of the machine's queue began and how each run of its own ended,
+//! so nobody watches the queue.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::Refusal;
+use co_core::{At, Refusal};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
-use co_run::{End, Runs, Seen, State};
+use co_run::{End, Entry, Runs, Seen, State};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -37,11 +38,30 @@ pub struct RunEndsTold {
     /// The runs that were not over then.
     #[serde(default)]
     pub open: BTreeSet<u64>,
+    /// Those of them that are holds whose owner heard that their turn came.
+    #[serde(default)]
+    pub begun: BTreeSet<u64>,
 }
 
 impl RunEnds {
     fn output(&self, id: u64) -> String {
         format!("its output: {}", self.runs.log(id).display())
+    }
+
+    /// What the owner of a hold reads once its turn came.
+    fn began(entry: &Entry, started: At) -> String {
+        let end = entry
+            .what
+            .part
+            .and_then(|part| Timestamp::from(started).checked_add(part).ok());
+        let end = end.map_or_else(
+            || format!("until `co run out {} --because …`", entry.id),
+            |end| format!("until {}", At::from(end)),
+        );
+        format!(
+            "**Your hold {} of the queue has begun:** nothing starts here {end}.",
+            entry.id
+        )
     }
 
     /// What the owner of a run that is over reads; none where it knows, having ended the run itself.
@@ -85,13 +105,25 @@ impl Duty for RunEnds {
         // The first pass tells of nothing: what is over then ended before anybody asked.
         let ended = if told.last.is_some() { over.as_slice() } else { &[] };
         // Whoever is no member has no address.
+        let holds = open.iter().filter(|seen| seen.entry.what.command.is_empty());
+        let begun: BTreeMap<u64, (&Entry, At)> = holds
+            .filter_map(|seen| Some((seen.entry.id, (&seen.entry, seen.entry.started?))))
+            .collect();
         let tells = self.staff.read(|_, roster| {
-            ended
+            let began = begun
                 .iter()
-                .filter(|seen| roster.member(&seen.entry.what.owner).is_some())
-                .filter_map(|seen| Some(Tell::notice(&seen.entry.what.owner, self.told(seen)?, Wake::Now)))
+                .filter(|(id, _)| !told.begun.contains(id))
+                .map(|(_, (entry, started))| (&entry.what.owner, RunEnds::began(entry, *started)));
+            let over = ended
+                .iter()
+                .filter_map(|seen| Some((&seen.entry.what.owner, self.told(seen)?)));
+            began
+                .chain(over)
+                .filter(|(owner, _)| roster.member(owner).is_some())
+                .map(|(owner, text)| Tell::notice(owner, text, Wake::Now))
                 .collect()
         })?;
+        told.begun = begun.into_keys().collect();
         told.last = open
             .iter()
             .chain(&over)

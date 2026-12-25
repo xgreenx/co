@@ -6,6 +6,7 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use co_core::{Build, ConfigError, Refusal, Repo};
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 
 use crate::entry::What;
@@ -84,6 +85,8 @@ pub struct Front {
     /// Whether nothing runs beside it.
     #[serde(default)]
     pub alone: bool,
+    /// How long one that goes alone may take from its turn on; without it, as long as it needs.
+    pub part: Option<SignedDuration>,
 }
 
 /// How a repository's runs start.

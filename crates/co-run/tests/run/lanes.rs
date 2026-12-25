@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use co_core::Build;
 use co_fixtures::github::Repo as _;
 use co_run::{Files, Front, Lane, Lanes, NamedTests, Places, What};
+use jiff::SignedDuration;
 use tempfile::TempDir;
 
 use crate::Machine;
@@ -17,6 +18,7 @@ programs = ["cargo test", "cargo check", "all-tests"]
 
 [front.measurement]
 alone = true
+part = "20m"
 
 [repo."ada/engine"]
 run = "build/run.sh"
@@ -55,8 +57,14 @@ fn only_a_listed_program_with_its_first_word_starts() {
 #[test]
 fn a_run_goes_ahead_for_a_listed_reason_alone() {
     let lanes = lanes();
-    assert_eq!(lanes.front("pin").ok(), Some(Front { alone: false }));
-    assert_eq!(lanes.front("measurement").ok(), Some(Front { alone: true }));
+    assert_eq!(lanes.front("pin").ok(), Some(Front::default()));
+    assert_eq!(
+        lanes.front("measurement").ok(),
+        Some(Front {
+            alone: true,
+            part: Some(SignedDuration::from_mins(20))
+        })
+    );
     assert!(lanes.front("hurry").is_err());
 }
 
