@@ -22,6 +22,7 @@ use super::web::{Page, WEB, Web};
 use super::{CompanyDaemon, FOLDER};
 use crate::Context;
 use crate::cmd::msg::Print as _;
+use crate::cmd::settings::Setting;
 
 /// How long one call of git or gh may take.
 const CALL: Duration = Duration::from_secs(60);
@@ -341,11 +342,13 @@ impl Live<'_> {
     }
 }
 
-/// Whether a change of `file` reaches more than the page: the version of `co`, or settings and acts beside it.
+/// Whether a change of `file` reaches more than the page: the version of `co`, its acts, or settings that a service reads
+/// only at its start. A table that is not among the settings counts as one of those.
 fn more_than_page(file: &str) -> bool {
-    let settings = file
-        .strip_prefix("build/")
-        .is_some_and(|name| !name.contains('/') && name.ends_with(".toml"));
+    let settings = file.strip_prefix("build/").is_some_and(|name| {
+        let known = Setting::ALL.into_iter().find(|setting| setting.file() == name);
+        known.map_or(!name.contains('/') && name.ends_with(".toml"), Setting::at_start)
+    });
     let holds = |folder: &str| file.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
     file != WEB && (settings || holds(FOLDER) || holds(ACTS))
 }

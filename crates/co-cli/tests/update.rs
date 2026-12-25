@@ -2982,6 +2982,14 @@ impl Origin {
         Ok(String::from_utf8(out).expect("its output"))
     }
 
+    /// Commits a change of each of `files` of `build/`.
+    fn settings(&self, files: &[&str]) {
+        for file in files {
+            fs::write(self.folder.join("build").join(file), "two").expect("the settings");
+        }
+        self.folder.commit_all("other settings");
+    }
+
     /// The commit of the main checkout, and what is not committed there.
     fn main(&self) -> (String, String) {
         let git = |args| self.paged.checkout.git(args);
@@ -3063,15 +3071,13 @@ fn a_newer_page_waits_until_the_request_before_it_is_merged() {
     );
 }
 
-/// A pull that brings settings beside the page is refused with the main checkout as it was, since it restarts every
-/// service. Break: pull without a look at the other files.
+/// A pull that brings settings a service reads only at its start is refused with the main checkout as it was, since it
+/// restarts every service; of a file read at each use it says nothing. Break: pull without a look at the other files.
 #[test]
-fn a_page_does_not_go_live_by_a_pull_that_brings_settings() {
+fn a_page_does_not_go_live_by_a_pull_that_brings_settings_read_at_the_start() {
     let mut origin = Origin::open();
     origin.approved = true;
-    let settings = origin.folder.join("build").join("company.toml");
-    fs::write(settings, "two").expect("the settings");
-    origin.folder.commit_all("other settings");
+    origin.settings(&["company.toml", "lanes.toml", "routing.toml"]);
     let before = origin.main();
 
     origin.live().expect("a request");
@@ -3080,10 +3086,26 @@ fn a_page_does_not_go_live_by_a_pull_that_brings_settings() {
     assert!(
         refused
             .to_string()
-            .contains("restarts every service: build/company.toml."),
+            .contains("restarts every service: build/company.toml, build/routing.toml."),
         "{refused}"
     );
     assert_eq!(origin.main(), before);
+}
+
+/// Settings that are read at each use come with the page. Break: refuse every table of `build/`.
+#[test]
+fn a_page_goes_live_by_a_pull_that_brings_settings_read_at_each_use() {
+    let mut origin = Origin::open();
+    origin.approved = true;
+    origin.settings(&["lanes.toml"]);
+
+    origin.live().expect("a request");
+    let live = origin.live().expect("live");
+
+    assert!(
+        live.ends_with(&format!("live: example/page@{}\n", origin.pages[1])),
+        "{live}"
+    );
 }
 
 /// A server that serves another commit after the pull is a failure that names both. Break: take any answer for the

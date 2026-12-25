@@ -1,0 +1,1 @@
+- **`co page live` stops for less:** a pull that also brings settings read at each use, such as `lanes.toml`, no longer keeps the page back. Another version of `co`, its acts and settings that a service reads only at its start still do.
