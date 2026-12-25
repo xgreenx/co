@@ -11,6 +11,7 @@ use std::time::Duration;
 use co_core::{Command, CommandRunner as _, Done, IfThere as _, Refusal, Replace as _, Repo, Sha, System};
 use co_web::{Served, WebPage};
 use serde::Deserialize;
+use toml::de::Error as TomlError;
 
 use super::beside::{Folder, Listed};
 use super::pin::Source;
@@ -39,6 +40,17 @@ struct Web {
     commit: Sha,
 }
 
+impl Source {
+    /// The page that `web`, the text of [`WEB`], names.
+    pub(crate) fn named(web: &str) -> Result<Source, TomlError> {
+        let Web { repository, commit } = toml::from_str(web)?;
+        Ok(Source {
+            repo: repository,
+            rev: commit,
+        })
+    }
+}
+
 /// Where an update asks the page's server which commit it serves.
 pub trait Page {
     /// What the server that starts again says, for `within` at most: `PageSocket::serves`.
@@ -61,17 +73,14 @@ impl Update<'_> {
             return Ok(None);
         }
         let named = self.printed(&["show", &format!("{commit}:{WEB}")])?;
-        let web: Web = toml::from_str(&String::from_utf8_lossy(&named)).map_err(|e| {
+        let page = Source::named(&String::from_utf8_lossy(&named)).map_err(|e| {
             Stop::new(
                 None,
                 Step::Page,
                 format!("{WEB} does not read: {e}; {CURRENT} still serves"),
             )
         })?;
-        Ok(Some(Source {
-            repo: web.repository,
-            rev: web.commit,
-        }))
+        Ok(Some(page))
     }
 
     /// Lays the page of `sources` beside its `binary` once `binary` read it, or takes away the one that no settings
