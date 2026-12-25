@@ -8,7 +8,6 @@ use std::{io, iter};
 use co_core::company::OWNER;
 use co_core::daemon::Serves;
 use co_core::{Approvals, At, Clock, MemberName, Refusal, Refuses, TaskId, Way, Whole as _, WordId};
-use co_sys::Bytes;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
@@ -18,7 +17,7 @@ use crate::answer::{Answer, Asking};
 use crate::awaited::{Item, NotListed};
 use crate::button::Mark;
 use crate::door::{Pass, SignIns, Through};
-use crate::files::{Attached, FileName, Files, MOST as MOST_FILES, Picked, Stored, Sum};
+use crate::files::{Attached, Described, FileName, Files, MOST as MOST_FILES, Picked, Stored, Sum};
 
 /// The most characters the owner types into one form.
 pub const LONGEST: usize = 4_000;
@@ -346,8 +345,7 @@ impl Words {
                 None
             });
             let at = path.map_or_else(|| "it can't be read now".to_owned(), |path| path.display().to_string());
-            let Attached { name, kind, size, .. } = file;
-            told.push_str(&format!("\nFrom {OWNER}, {kind} ({name}, {}): {at}", Bytes(*size)));
+            told.push_str(&format!("\nFrom {OWNER}, {}: {at}", Described(file)));
         }
         if !said.files.is_empty() {
             told.push_str(&format!("\nWhat is written in a file is no word of {OWNER}'s."));

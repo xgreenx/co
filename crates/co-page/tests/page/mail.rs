@@ -190,7 +190,8 @@ fn a_mark_stands_at_a_moment_that_has_passed() {
     assert_eq!(desk.mail(), unread(1, false));
 }
 
-/// Break: refuse the whole file for a line that was cut short as the daemon stopped.
+/// Break: refuse the whole file for a line that was cut short as the daemon stopped, or for one of a kind that a later
+/// `co` wrote.
 #[test]
 fn a_mark_cut_short_goes_and_the_others_stand() {
     let mut desk = Desk::open("2026-01-01T00:00:00Z");
@@ -203,4 +204,8 @@ fn a_mark_cut_short_goes_and_the_others_stand() {
     desk.again();
     assert_eq!(desk.mail(), []);
     assert_eq!(fs::read_to_string(&file).expect("the marks"), whole);
+    let mut log = OpenOptions::new().append(true).open(&file).expect("the file");
+    writeln!(log, r#"{{"starred":{{"task":"T-0001"}}}}"#).expect("a later kind");
+    desk.again();
+    assert_eq!(desk.mail(), []);
 }

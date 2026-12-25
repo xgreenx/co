@@ -4,11 +4,11 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::str;
+use std::{fmt, str};
 
 use co_core::IfThere as _;
 pub use co_core::attached::{Attached, FileKind, FileName, NotASum, Picked, Sum};
-use co_sys::{FreeSpace as _, OwnFolder as _};
+use co_sys::{Bytes, FreeSpace as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -31,6 +31,16 @@ const SPARE: u64 = 1024 * 1024 * 1024;
 const PART: &str = "part";
 /// How many of its first bytes tell what a file is.
 const HEAD: usize = 12;
+
+/// A file as a person reads it: what it is, its name and its size.
+pub struct Described<'a>(pub &'a Attached);
+
+impl fmt::Display for Described<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Attached { name, kind, size, .. } = self.0;
+        write!(f, "{kind} ({name}, {})", Bytes(*size))
+    }
+}
 
 /// A stored file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
