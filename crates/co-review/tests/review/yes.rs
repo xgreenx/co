@@ -161,7 +161,7 @@ fn it_passes_a_path_of_the_owners_too() -> Outcome {
 }
 
 /// Breaks, each in turn: ask one of the two alone; take an approve of another commit, one that names another decision or
-/// two of them, or a review beside the seats; judge the names only as the request is read.
+/// two of them, a review beside the seats, or one that asks for changes.
 #[test]
 fn the_architect_and_the_security_auditor_both_name_the_decision_at_the_commit() -> Outcome {
     let desk = Desk::asking()?;
@@ -184,8 +184,13 @@ fn the_architect_and_the_security_auditor_both_name_the_decision_at_the_commit()
         sha: Some(commit_id(OLD)),
         ..auditor(&[yes])
     };
+    let changes = Verdict {
+        decision: Decision::Changes,
+        ..auditor(&[yes])
+    };
     for (given, why) in [
         (beside, "nobody reviewed it".to_owned()),
+        (changes, "dry-security-auditor asks for changes".to_owned()),
         (old, "dry-security-auditor approves another commit".to_owned()),
         (auditor(&[]), "dry-security-auditor names no decision".to_owned()),
         (auditor(&[another]), format!("dry-security-auditor names {another}")),
@@ -200,15 +205,53 @@ fn the_architect_and_the_security_auditor_both_name_the_decision_at_the_commit()
     }
 
     desk.write_as("security-auditor", auditor(&[yes]))?;
-    let requests = [request(Some(yes))?, request(Some(yes))?];
-    let github = github();
+    assert_eq!(
+        desk.merge_with("manager", &github(), &request(Some(yes))?)?,
+        Ok(Some(yes))
+    );
+    Ok(())
+}
+
+/// Break: judge the names only as the request is read, and one taken back while the first of several merges still merges
+/// the next.
+#[test]
+fn the_names_are_read_again_right_before_the_merge() -> Outcome {
+    let (desk, github, pr) = Desk::path_of_the_owners()?;
+    let url = pr.to_string();
+    let (yes, another) = (desk.say_yes()?, desk.say_yes()?);
+    desk.both_name(&url, yes)?;
+    let asked = MergeRequest {
+        pr,
+        ..request(Some(yes))?
+    };
+    let requests = [asked.clone(), asked];
     let mut co = desk.co("manager");
     let mut attempts = co.merge(github.merging(), &requests, |_, _| ());
     assert!(attempts.next().ok_or("the first")?.merged.is_ok());
-    desk.write_as("architect", naming(URL, "architect", &[another]))?;
+    desk.write_as("architect", naming(&url, "architect", &[another]))?;
     let second = attempts.next().ok_or("the second")?.merged;
     let says = second.expect_err("the architect names another").to_string();
     assert!(says.contains(&format!("dry-architect names {another}")), "{says}");
+    Ok(())
+}
+
+/// Break: ask for a role that the company lacks, and it merges nothing by such a decision.
+#[test]
+fn a_company_without_an_architect_asks_the_security_auditor_alone() -> Outcome {
+    let desk = Desk::asking()?.without_a_lead();
+    let yes = desk.say_yes()?;
+    let refused = desk
+        .merge_with("manager", &github(), &request(Some(yes))?)?
+        .unwrap_err();
+    assert!(
+        refused.ends_with(": security-auditor: nobody reviewed it."),
+        "{refused}"
+    );
+    desk.write_as("security-auditor", naming(URL, "security-auditor", &[yes]))?;
+    assert_eq!(
+        desk.merge_with("manager", &github(), &request(Some(yes))?)?,
+        Ok(Some(yes))
+    );
     Ok(())
 }
 
