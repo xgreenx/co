@@ -1,9 +1,9 @@
 //! What kinds of files a closed folder holds, by the endings of their names, and which kinds alone a search reads.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::MetadataExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use co_usage::shell::Ran;
 use jiff::Timestamp;
@@ -33,36 +33,50 @@ const PLAIN_LONG: [&str; 12] = [
     "--word-regexp",
 ];
 
-/// The endings of the files in a folder that holds files alone.
+/// The most folders of one closed place whose files are told: a search looks at each of them again.
+const MOST: usize = 200;
+
+/// The endings of all files in a folder and below it.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Kinds {
-    /// When a name in the folder changed last.
-    changed: Timestamp,
+    /// The folder and each one below it, by its way from there, with when a name in it changed last.
+    folders: BTreeMap<PathBuf, Timestamp>,
     /// In small letters; a name without a dot adds none.
     endings: BTreeSet<String>,
 }
 
 impl Kinds {
-    /// Those of `folder`; none where it holds a folder or a link, whose own names would count too, or doesn't read.
+    /// Those of `folder`; none where a link stands in it, where one of its folders doesn't read, or past [`MOST`].
     pub(crate) fn of(folder: &Path) -> Option<Kinds> {
-        // Asked for first: what comes while the names are read makes it another folder.
-        let changed = changed(folder)?;
-        let mut endings = BTreeSet::new();
-        for file in fs::read_dir(folder).ok()? {
-            let file = file.ok()?;
-            if !file.file_type().ok()?.is_file() {
+        let (mut folders, mut endings) = (BTreeMap::new(), BTreeSet::new());
+        let mut left = vec![PathBuf::new()];
+        while let Some(within) = left.pop() {
+            // Asked for first: what comes while the names are read makes it another folder.
+            let changed = changed(&folder.join(&within))?;
+            for file in fs::read_dir(folder.join(&within)).ok()? {
+                let file = file.ok()?;
+                let kind = file.file_type().ok()?;
+                if kind.is_dir() {
+                    left.push(within.join(file.file_name()));
+                } else if !kind.is_file() {
+                    return None;
+                } else if let Some((_, ending)) = file.file_name().to_str()?.rsplit_once('.') {
+                    endings.insert(ending.to_lowercase());
+                }
+            }
+            folders.insert(within, changed);
+            if folders.len() + left.len() > MOST {
                 return None;
             }
-            if let Some((_, ending)) = file.file_name().to_str()?.rsplit_once('.') {
-                endings.insert(ending.to_lowercase());
-            }
         }
-        Some(Kinds { changed, endings })
+        Some(Kinds { folders, endings })
     }
 
     /// Whether `folder`, whose kinds these are, surely holds no file with one of `endings`.
     pub(crate) fn lack(&self, folder: &Path, endings: &[String]) -> bool {
-        !endings.iter().any(|ending| self.endings.contains(ending)) && changed(folder) == Some(self.changed)
+        let mut folders = self.folders.iter();
+        !endings.iter().any(|ending| self.endings.contains(ending))
+            && folders.all(|(within, then)| changed(&folder.join(within)) == Some(*then))
     }
 }
 

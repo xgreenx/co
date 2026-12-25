@@ -1309,10 +1309,20 @@ fn a_search_for_files_of_a_kind_that_no_closed_folder_holds_passes() -> Outcome 
     assert!(desk.refuses(keys)?);
     assert!(!desk.refuses(source)?);
 
-    // Whose files another folder in it holds, nobody says.
-    fs::create_dir(place.join("more"))?;
+    // The folders in it count too, each with what came after the walk.
+    let below = place.join("more/below");
+    fs::create_dir_all(&below)?;
+    assert!(desk.refuses(source)?, "the folder came after the walk");
+    desk.listed(Timestamp::now())?;
+    assert!(!desk.refuses(source)?);
+    fs::write(below.join("b.rs"), "key")?;
+    assert!(desk.refuses(source)?, "the file came after the walk");
     desk.listed(Timestamp::now())?;
     assert!(desk.refuses(source)?);
+    fs::remove_file(below.join("b.rs"))?;
+    symlink("/", below.join("out"))?;
+    desk.listed(Timestamp::now())?;
+    assert!(desk.refuses(source)?, "a link may lead to any file");
     Ok(())
 }
 
