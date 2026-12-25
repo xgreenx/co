@@ -23,7 +23,7 @@ use co_github::{
     Tips,
 };
 use co_messages::queue::HeldPr;
-use co_review::merge::{Attempt, MergeRequest, Merging, Reading, StopKind};
+use co_review::merge::{Attempt, MergeRequest, Merging, Reading, StopKind, Trunk};
 use co_store::roster::Change;
 use co_store::task::{Carries, CarryError, Step, Turn};
 
@@ -54,6 +54,7 @@ pub(crate) trait Merges: Sized {
             acting: self,
             acts: Acts::read(Path::new("no folder"), true).expect("no table"),
             again: AT_ONCE,
+            trunk: Trunk::default(),
         }
     }
 }

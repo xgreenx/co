@@ -5,9 +5,10 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::slice;
 
-use co_core::{At, ByHand, Changed, MainRow, PrState, PullRequestRef, Refusal, Repo, RunRef, Sha};
+use co_core::{At, ByHand, Changed, PrState, PullRequestRef, Refusal, Repo, RunRef, Sha};
 use co_github::{
-    Act, Committed, Ended, Gate, GitHub, GitHubError, Login, MergeStatus, Note, RequiredChecks, RollupState, Touched,
+    Act, Committed, Ended, Gate, GitHub, GitHubError, Login, MainRow, MergeStatus, Note, RequiredChecks, RollupState,
+    Touched,
 };
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_messages::msg::self_merge::{Complete, Standing};
@@ -173,7 +174,7 @@ impl Leaves {
     /// What the checks on the default branch of `repo` leave to a person, as `mains` names them: of each workflow, the
     /// last run that says something of its files. One that was cancelled, got no machine or still goes on says nothing.
     /// A job that is `spared` keeps nothing, and hides no older run while another job of its own did not pass.
-    fn red(
+    pub(crate) fn red(
         github: &impl GitHub,
         repo: &Repo,
         mains: &[MainRow],

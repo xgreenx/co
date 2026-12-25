@@ -12,8 +12,8 @@ use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _, Serves as _};
 use co_core::{
     Assigned, At, Body, Build, Clock as _, Command, CommandRunner, CompanyRoles, Config, Decision, Done, Env, Home,
-    Limit, MANAGER, MainRow, MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo,
-    Routing, RunError, RunRef, Sha, StaffLimits, Unassigned, Verdict,
+    Limit, MANAGER, MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo, Routing,
+    RunError, RunRef, Sha, StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
@@ -22,8 +22,8 @@ use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, commit_id, pull, se
 use co_github::github::pull_request::Account;
 use co_github::{
     ActionsRun, Activity, Asked, Association, CheckStands, Ci, Compare, Conclusion, GitHubReview, Head, HeadCheck,
-    Issue, IssueText, Known, Login, Note, Outcome, PostId, ReviewState, RollupState, RunEvent, RunStand, RunStatus,
-    SearchHit, SearchKind, Settlement, Title,
+    Issue, IssueText, Known, Login, MainRow, Note, Outcome, PostId, ReviewState, RollupState, RunEvent, RunStand,
+    RunStatus, SearchHit, SearchKind, Settlement, Title,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
