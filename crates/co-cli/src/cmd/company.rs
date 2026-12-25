@@ -49,7 +49,7 @@ use co_review::new_features::NewFeatures;
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
-use co_review::split::SplitAnswer;
+use co_review::split::{Needs, SplitAnswer};
 use co_review::verdict::{Judgment, Word};
 use co_store::Row;
 use co_store::called::{self, called};
@@ -2058,6 +2058,8 @@ impl Post<'_, '_> {
             let asks = co.asks_split(id, &planned.owes, (&planned.before, &planned.after));
             let told = format_args!("The rows stand, and the next write of the plan answers:\n{asks}\n");
             self.out.print(told)?;
+        } else if co.config.routing.asks_split {
+            self.out.print(Needs::of(&planned.before, &planned.after))?;
         }
         Ok(())
     }
