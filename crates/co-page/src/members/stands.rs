@@ -78,7 +78,7 @@ pub enum Unable {
 
 impl Unable {
     /// Why the member of `row` cannot work; none for one that could.
-    pub(super) fn of(row: &StaffRow, limits: &dyn AtLimit) -> Option<Unable> {
+    pub(crate) fn of(row: &StaffRow, limits: &dyn AtLimit) -> Option<Unable> {
         match row.state {
             Presence::Working => None,
             Presence::Idle | Presence::Headless => limits.limited(row).then_some(Unable::Limit),
@@ -122,7 +122,7 @@ impl Wait {
 
 /// Why each member may stand still, by its name.
 #[derive(Default)]
-pub(super) struct Reasons {
+pub(crate) struct Reasons {
     /// The members with an open row.
     busy: HashSet<MemberName>,
     /// The test runs that go on or wait for their turn.
@@ -133,7 +133,7 @@ pub(super) struct Reasons {
 
 impl Reasons {
     /// Why the member `name`, which does not work now and could, does not; none for one that is free.
-    pub(super) fn of(&self, name: &MemberName) -> Option<Stands> {
+    pub(crate) fn of(&self, name: &MemberName) -> Option<Stands> {
         let busy = self.busy.contains(name);
         let others = self.others.get(name).filter(|_| busy);
         let held = || self.runs.get(name).into_iter().chain(others);
@@ -144,7 +144,7 @@ impl Reasons {
     }
 
     /// Counts the open runs of `tests` in this machine's queue.
-    pub(super) fn queued(&mut self, tests: &TestRuns) {
+    pub(crate) fn queued(&mut self, tests: &TestRuns) {
         for run in tests.here.iter().flatten().filter(|run| run.ended.is_none()) {
             let Some(owner) = &run.owner else { continue };
             if run.what.as_ref().is_some_and(|what| what.holds) {
@@ -161,7 +161,7 @@ impl Reasons {
     }
 
     /// Counts the open asks of members to others.
-    pub(super) fn asked(&mut self, asks: Vec<OpenAsk>) {
+    pub(crate) fn asked(&mut self, asks: Vec<OpenAsk>) {
         for ask in asks.into_iter().filter(|ask| ask.state != traffic::Waits::Old) {
             self.others.entry(ask.from).or_default().take(Some(Wait {
                 what: Some(WaitsFor::Answer),
@@ -174,7 +174,7 @@ impl Reasons {
     }
 
     /// Counts the rows that `plan`, an open task's, says are taken and have something left to do.
-    pub(super) fn rows(&mut self, plan: &Plan) {
+    pub(crate) fn rows(&mut self, plan: &Plan) {
         let rows = plan.unfinished();
         let taken = rows.iter().filter_map(|row| match row.cell() {
             Some(OwnerCell::Took { by, .. }) => by.parse().ok(),
@@ -185,7 +185,7 @@ impl Reasons {
 
     /// Counts the open requests of `task`, whose checks stand as `tests` has them, and its open blockers and
     /// `questions`.
-    pub(super) fn task(&mut self, task: &Task, questions: &TaskQuestions, tests: &TestRuns, reader: &Reader) {
+    pub(crate) fn task(&mut self, task: &Task, questions: &TaskQuestions, tests: &TestRuns, reader: &Reader) {
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         for (pr, by) in task.unsettled_links() {
