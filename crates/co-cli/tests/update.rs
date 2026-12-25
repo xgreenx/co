@@ -3774,8 +3774,8 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
 }
 
 /// A version's request says how to link it, or is linked to the row that the call names; either way it says what its author
-/// answers first. A later call that names the row says it again before it merges. Breaks: open it without `--draft`; link
-/// it at the first call alone; at a later one alone.
+/// answers first. The later call, which another member may make, links nothing. Breaks: open it without `--draft`; link
+/// it at the later call too.
 #[test]
 fn a_version_s_request_is_a_draft_whose_questions_are_printed() {
     let mut versions = Versions::open("");
@@ -3790,11 +3790,7 @@ fn a_version_s_request_is_a_draft_whose_questions_are_printed() {
     versions.row = Some("T-0001/Menu".parse().expect("a row"));
     versions.approved = true;
     let live = versions.go("0.3.0").expect("live");
-    let asked = format!("{link} at {head} of co-0.3.0 is for T-0001/Menu. left: ");
-    assert!(
-        live.starts_with(&asked) && live.contains(&format!("merged {link}\n")),
-        "{live}"
-    );
+    assert!(live.starts_with(&format!("merged {link}\n")), "{live}");
 
     let back = versions.go("back").expect("a request");
     let link = Origin::link(2);
