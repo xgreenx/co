@@ -40,6 +40,7 @@ use co_review::holds::Holds;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading};
+use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
 use co_review::verdict::{Judgment, Word};
@@ -103,7 +104,7 @@ pub enum ForwardArgs {
         reviews: Option<String>,
     },
     /// Take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
-    /// you can take now.
+    /// you can take now and the merged pull requests that nobody has read since.
     Take {
         /// The task.
         #[arg(requires = "row")]
@@ -257,6 +258,10 @@ impl Command for ForwardArgs {
                 let member = co.standing(&roster)?;
                 let asked = Post { place, out: &mut *out }.asked(store);
                 out.print(format_args!("{}\n", co.free_rows(member, &asked)?))?;
+                let unread = co.unread_merges(member)?;
+                if !unread.0.is_empty() {
+                    out.print(format_args!("{unread}\n"))?;
+                }
             }
             ForwardArgs::Take { id: Some(id), row } => {
                 if let Some(stands) = ask::<StandsRoute>(place.daemon()?, &(), ANSWER)? {
@@ -306,6 +311,11 @@ impl Command for ForwardArgs {
                 if let Finish::Closed(closed) = finish {
                     let ended = Post { place, out }.rows_ended(&mut co, &id, &closed.planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
+                    match ask::<PieceRoute>(place.daemon()?, &PieceAsk::Ended, ANSWER) {
+                        Ok(Some(piece)) => out.print(format_args!("{piece}\n"))?,
+                        Ok(None) => {}
+                        Err(error) => tracing::warn!(%error, "co finish: no next piece was named"),
+                    }
                 }
             }
             ForwardArgs::Unassign { id, member } => {
@@ -845,6 +855,10 @@ pub struct MergeArgs {
     /// One that does not link the PR stops the merge until --read, and one for a single act has to link it.
     #[arg(long)]
     decision: Option<DecisionId>,
+    /// The merged PR that this one takes back, by the owner's yes that --decision names. A check that failed or still
+    /// runs doesn't stop it then, where git's own revert of that merge gives the same files.
+    #[arg(long, value_name = "URL", requires = "decision")]
+    reverts: Option<PullRequestRef>,
 }
 
 /// A word that names no merge line.
@@ -881,6 +895,7 @@ impl MergeArgs {
             re,
             read,
             decision,
+            reverts,
         } = self;
         if !re.is_empty() && (url.is_some() || at.is_some()) {
             return (Vec::new(), vec![Refusal::new(format!("{}.", MergeArgs::EITHER))]);
@@ -900,6 +915,7 @@ impl MergeArgs {
             unnamed: None,
             read: *read,
             decision: *decision,
+            reverts: reverts.clone(),
         });
         let mut requests: Vec<MergeRequest> = named.into_iter().collect();
         let mut refused = Vec::new();
@@ -924,6 +940,7 @@ impl MergeArgs {
                 unnamed: line.unnamed.clone(),
                 read: *read,
                 decision: *decision,
+                reverts: reverts.clone(),
             };
             match requests.iter_mut().find(|same| same.is(&request)) {
                 Some(same) => same.joined(request.unnamed),
@@ -1532,7 +1549,8 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Tells `member` `first` and the free rows it can take now, which wakes it; the writer reads it as a line of this
+    /// Tells `member` `first` and the free rows it can take now, or with none the merged pull requests to read, which
+    /// wakes it; the writer reads it as a line of this
     /// command's output.
     fn tell_free(&mut self, co: &Company<'_>, member: &str, first: String) -> Result<(), Refusal> {
         let roster = Roster::of(co.store)?;
@@ -1540,7 +1558,13 @@ impl Post<'_, '_> {
             return Ok(());
         };
         let free = co.free_rows(standing, &self.asked(co.store))?;
-        let text = format!("{first} {free}");
+        let mut text = format!("{first} {free}");
+        if free.0.is_empty() {
+            let unread = co.unread_merges(standing)?;
+            if !unread.0.is_empty() {
+                text += &format!("\n{unread}");
+            }
+        }
         match (member == co.session.id, free.0.is_empty()) {
             (true, _) => self.out.print(format_args!("{text}\n")),
             (false, true) => self.tell(member, text, Kind::Notice),

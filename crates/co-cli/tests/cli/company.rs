@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use clap::Parser;
 use co_cli::cmd::company::{CompanyArgs, VerdictReads};
 use co_cli::{Command as _, Context};
+use co_core::Home;
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{
@@ -28,15 +29,19 @@ use co_messages::envelope::{
     Envelope, Kind, Message, MessageId, Outgoing, ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute,
     StandsRoute,
 };
+use co_messages::files::Picked;
 use co_messages::messages::record::Wake;
+use co_messages::msg::answer_files::NoteFilesRoute;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
+use co_messages::word::AnswerRoomRoute;
+use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
-use co_store::store::{Store, StoreError};
-use co_store::task::{Step, TaskFile, Tasks};
+use co_store::store::{Store, StoreError, Writer};
+use co_store::task::{LoadError, NoCarry, Step, TaskFile, Tasks};
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -85,9 +90,14 @@ struct Queue {
     resolved: Vec<Resolve>,
     /// Whether the caller asked for the owner's decisions new to it.
     decided: bool,
+    /// Whether a member's file has room.
+    roomy: bool,
 }
 
-/// What a route is asked: a message, a resolution of an ask, the id of a message to show, or a task.
+/// The line of a next piece.
+const PIECE: &str = "Your next piece";
+
+/// What a route is asked: a message, a resolution of an ask, the id of a message to show, a task, or when a next piece is asked for.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
@@ -97,6 +107,8 @@ enum Written {
     Shown(MessageId),
     Read(Vec<MessageId>),
     Tasks(Vec<TaskId>),
+    Piece(PieceAsk),
+    Files(Vec<Picked>),
 }
 
 impl Post {
@@ -243,6 +255,14 @@ impl Case {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
                 }
+                (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(PIECE)),
+                (NoteFilesRoute::NAME, Some(Written::Files(files)), _) => {
+                    match files.iter().any(|file| file.name.to_string() == "hidden.txt") {
+                        true => Answer::refused("the page may not show hidden.txt"),
+                        false => Answer::of(&()),
+                    }
+                }
+                (AnswerRoomRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").roomy),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
                 (ReadRoute::NAME, Some(Written::Read(ids)), _) => {
                     let read = |item: &Item| matches!(item, Item::Unread { id, .. } if ids.contains(id));
@@ -405,6 +425,49 @@ impl Case {
     }
 }
 
+/// Breaks: store a note's file without asking for room, and refused notes fill the disk; or take it from anywhere, and a
+/// credential goes out; or leave the daemon's judge out, and the page gets what it may not show.
+#[test]
+fn a_note_s_file_comes_from_the_member_s_folder_and_needs_room() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    case.plan("| task | owner | state |\n|---|---|---|\n| A. the oven | free (developer) | open |\n");
+    let took = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(took.code, Some(0), "{}", took.err);
+    let own = Home::at(case.home.path()).work().join("dev-9");
+    fs::create_dir_all(&own).expect("its folder");
+    let picture = own.join("oven.png");
+    fs::write(&picture, "\u{89}PNG").expect("a picture");
+    let picture = picture.display().to_string();
+    let elsewhere = case.saved("oven.png", "a picture");
+    let tell = |file: &str| {
+        case.co(
+            "dev-9",
+            &["tell", &case.task, "--body-file", "-", "--file", file],
+            "It bakes.",
+        )
+    };
+    let full = tell(&picture);
+    assert!(full.err.contains("no room for a file"), "{}", full.err);
+    post.1.lock().expect("the queue").roomy = true;
+    let outside = tell(&elsewhere);
+    assert!(outside.err.contains("a file goes out from there"), "{}", outside.err);
+    let notes = || case.folder.store().load(&case.task).expect("the task").notes().count();
+    let hidden = own.join("hidden.txt");
+    fs::write(&hidden, "what the page never shows").expect("a text");
+    let judged = tell(&hidden.display().to_string());
+    assert!(
+        judged.err.contains("the page may not show hidden.txt"),
+        "{}",
+        judged.err
+    );
+    assert_eq!(notes(), 0);
+    let told = tell(&picture);
+    assert_eq!(told.code, Some(0), "{}", told.err);
+    assert_eq!(notes(), 1);
+}
+
 /// Breaks: ask for a row as before, and the command is refused; list by the task alone, and the architect reads the
 /// developer's row; take the task without a row, and it lists nothing it was asked for.
 #[test]
@@ -426,6 +489,45 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take() {
     assert_eq!((ran.code, ran.out.as_str()), (Some(0), "No row is free for you now.\n"));
     let ran = case.co("dev-9", &["take", &case.task], "");
     assert_eq!(ran.code, Some(2), "a task needs its row: {}", ran.err);
+}
+
+/// Break: print the free rows alone, and nobody hears of a merged pull request to read.
+#[test]
+fn a_take_without_a_row_names_the_merged_requests_to_read() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("arch-9", "architect");
+    let linked = PrLinked {
+        url: pull(URL),
+        author: String::new(),
+    };
+    let merged = PrSettled {
+        url: pull(URL),
+        state: PrState::Merged,
+    };
+    // The command reads the clock of the machine, so the merge is as new as that says.
+    let store = Store::folder(case.folder.root());
+    for body in [Body::PrLinked(linked), Body::PrSettled(merged)] {
+        let writer = Writer {
+            session: &session("local_developer"),
+            routing: case.folder.routing(),
+            carry: &mut NoCarry,
+        };
+        store
+            .append(&case.task, |_| Ok::<_, LoadError>(body), writer, None)
+            .expect("the merge");
+    }
+    let ran = case.co("arch-9", &["take"], "");
+    let line = format!(
+        "\n- `co pr diff {URL}`, then `co verdict {} {URL} --findings <file> --sha ",
+        case.task
+    );
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(
+        ran.out.starts_with("No row is free for you now.\nOr read one") && ran.out.contains(&line),
+        "{}",
+        ran.out
+    );
 }
 
 /// A member whose last row ends is woken with the rows it can take next. Breaks: send it as a notice, and the member
@@ -460,7 +562,8 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
 }
 
 /// Breaks: leave the learned question to a plan that somebody writes, and a member that ends its row is asked nothing; run
-/// a second end as the first; take a message that no log holds as a proof.
+/// a second end as the first; take a message that no log holds as a proof; keep the next piece from the member that ended
+/// its row.
 #[test]
 fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     let case = Case::new();
@@ -485,6 +588,7 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     let plan = case.file("plan.md");
     assert!(plan.contains("| A. the docs | dev-9 | | done |"), "{plan}");
     assert!(ran.out.contains("Did you learn"), "{}", ran.out);
+    assert!(ran.out.ends_with(&format!("{PIECE}\n")), "{}", ran.out);
     let again = case.co("dev-9", &["finish", task, "A", "--result", &report], "");
     assert!(
         again.out.starts_with("row A was over already: done, since "),

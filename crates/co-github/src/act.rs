@@ -247,7 +247,8 @@ pub struct Before {
     /// Whether the pull request was a draft. One that became a draft since is held back, and no start marks it ready.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub draft: bool,
-    /// Whether the owner pressed a button for it, rather than the company starting it by itself.
+    /// Whether the owner pressed a button for it, or has a merge taken back by their recorded word, rather than the
+    /// company starting it by itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pressed: bool,
 }
@@ -391,6 +392,12 @@ pub(crate) trait OnGitHub {
         None
     }
 
+    /// Why the checks that the branch requires keep it from starting, after the look `before` it: one that hasn't passed,
+    /// on a merge that the owner didn't press.
+    fn unpassed(&self, _: &Gh, _: &Before) -> Result<Option<String>, GitHubError> {
+        Ok(None)
+    }
+
     /// The pull request whose rules hold it back; none for an act on none.
     fn ruled(&self) -> Option<&PullRequestRef> {
         None
@@ -475,8 +482,15 @@ pub enum ActError {
 /// Starts acts and tells what became of them. The caller stores what [`Acting::before`] gives, and only then calls
 /// [`Acting::start`]; after a stop in between it calls [`Acting::seen`], never `start` again.
 pub trait Acting {
-    /// Reads what stands there, and that `doer` can start `act`, which the owner `pressed` or not. It changes nothing.
+    /// Reads what stands there, and that `doer` can start `act`, which the owner `pressed` or not: their recorded word for
+    /// a revert counts as a press. It changes nothing.
     fn before(&self, act: &Act, doer: &Doer, pressed: bool) -> Result<Before, ActError>;
+
+    /// Refuses `act` where it merges anything but the taking back of `undone`, as far as git tells here.
+    fn takes_back(&self, _: &Act, undone: &PullRequestRef) -> Result<(), ActError> {
+        let why = format!("whether it only takes back {undone} is not known here");
+        Err(ActError::Stands(why))
+    }
 
     /// Has `doer` start `act` once, then reads what became of it.
     fn start(&self, act: &Act, doer: &Doer, before: &Before) -> Seen;

@@ -13,6 +13,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::at::{At, AtError};
+use crate::attached::Attached;
 use crate::blank;
 use crate::chat::{ChatMessage, ChatPerson};
 use crate::company::read_role_or_owner;
@@ -233,6 +234,15 @@ pub struct LastRows {
     pub rows: BTreeSet<String>,
 }
 
+/// A member heard of a row that it can start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PieceNamed {
+    /// The member's session.
+    pub member: String,
+    /// The row's id.
+    pub row: String,
+}
+
 /// The task was placed on an orbit, last of those there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moved {
@@ -348,6 +358,16 @@ impl StepTaken {
     pub const AUTO: &str = "auto:";
     /// The closing note of a task whose work merged before its steps caught up.
     pub const FINISHED: &str = "finished:";
+}
+
+/// What a member that works on a task tells the owner, in the task's talk on the page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Told {
+    /// The text.
+    pub text: String,
+    /// The files it carries, as the machine of the page holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attached>,
 }
 
 /// The members a task's close left owing their answer on what they learned, by session: each one's queue holds the
@@ -985,6 +1005,7 @@ bodies! {
     Taken => "taken",
     Finished => "finished",
     LastRows => "last-rows",
+    PieceNamed => "piece-named",
     Moved => "moved",
     Paused => "paused",
     Resumed => "resumed",
@@ -993,6 +1014,7 @@ bodies! {
     Released => "released",
     KeptBack => "kept-back",
     Chatted => "chatted",
+    Told => "told",
 }
 
 /// One line of a task's log: when, by which session, and what.

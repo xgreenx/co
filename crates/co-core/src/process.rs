@@ -14,7 +14,6 @@ mod own;
 mod run;
 mod sessions;
 mod start;
-mod unwound;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -37,7 +36,6 @@ pub use own::{HoldError, Own, Owned};
 pub use run::{Command, CommandRunner, Done, Exited, RunError, System};
 pub use sessions::{Attendance, Presence, Sessions, SessionsError, Wakes};
 pub use start::ProcessStart;
-pub use unwound::{Unwound, Waiting};
 
 use jiff::tz::TimeZone;
 

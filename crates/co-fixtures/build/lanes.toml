@@ -6,8 +6,11 @@ main = 1
 
 [front.pin]
 
+# Nothing runs beside it, for `part` at the most. Whoever needs longer adds the next part while the one before it runs, and
+# the runs that wait go between the two.
 [front.measurement]
 alone = true
+part = "20m"
 
 [repo."ada/engine"]
 ci = { check = "ci", covers = ["cargo test"] }

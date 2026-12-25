@@ -10,6 +10,7 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-row","session":"local_s","url":"https://github.com/o/r/pull/1","row":"A1"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"outside","session":"local_s","url":"https://github.com/o/r/pull/1","author":"someone"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"settled","session":"local_s","url":"https://github.com/o/r/pull/1","state":"merged"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"told","session":"local_s","text":"The oven is in.","files":[{"sum":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"oven.png","kind":"png","size":8}]}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"published","session":"local_s","release":"release:o/r@v1.2"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"held","session":"local_s","url":"https://github.com/o/r/pull/1","until":"https://github.com/o/r/pull/2"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"tagged","session":"local_s","url":"https://github.com/o/r/pull/1","importance":"security","groups":[["security-auditor"],["architect","team-lead"]]}
@@ -49,3 +50,4 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"chatted","session":"local_s","message":{"chat":"slack","conversation":"T0EXAMPLE/C0TEAM","time":"1766000002.000100"},"thread":{"chat":"slack","conversation":"T0EXAMPLE/C0TEAM","time":"1766000001.000100"},"from":{"chat":"slack","person":"T0EXAMPLE/U0ADA"}}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"finished","session":"local_s","row":"A","results":["https://github.com/acme/site/pull/7"]}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"finished","session":"local_s","row":"B","results":[],"dropped":"no use for it"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"piece-named","session":"local_s","member":"local_m","row":"A"}
