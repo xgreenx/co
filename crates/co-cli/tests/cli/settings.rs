@@ -129,8 +129,9 @@ fn one_program_serves_the_company_of_the_file_beside_it() -> Outcome {
     Ok(())
 }
 
-/// A checkout of the sample company, with a search that holds back each text with `zebra` in it.
-struct Checkout(TempDir);
+/// A checkout of the sample company, with a search that holds back each text with `zebra` in it, and the home that
+/// `co settings check` runs in.
+struct Checkout(TempDir, TempDir);
 
 impl Checkout {
     fn open() -> Result<Checkout, Box<dyn Error>> {
@@ -145,7 +146,15 @@ impl Checkout {
         dir.path()
             .join("build/names.sh")
             .script("#!/bin/sh\n! grep -q zebra\n")?;
-        Ok(Checkout(dir))
+        Ok(Checkout(dir, tempfile::tempdir()?))
+    }
+
+    /// The skill `name` in its home, whose text is `text`.
+    fn skill(self, name: &str, text: &str) -> Result<Checkout, Box<dyn Error>> {
+        let folder = self.1.path().join(".claude/skills").join(name);
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("SKILL.md"), text)?;
+        Ok(self)
     }
 
     /// `file` with `from` written over by `to`.
@@ -166,6 +175,7 @@ impl Checkout {
         let ran = Command::new(installed.program()?)
             .args(["settings", "check"])
             .arg(self.0.path())
+            .env("HOME", self.1.path())
             .env("PATH", env::join_paths(folders)?)
             .output()?;
         let said = String::from_utf8(ran.stdout)?;
@@ -297,6 +307,33 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
             "{file}: {told}: {faults:#?}"
         );
     }
+    Ok(())
+}
+
+/// Each `co` command and option that a brief, a role's text or a skill names is one of this program's, else it is a
+/// fault at its file and line; a folder named `co` is no command. Break: leave `Texts::unknown` out of `Found::at`.
+#[test]
+fn a_command_that_a_text_names_is_one_of_this_program_s() -> Outcome {
+    let brief = "Read `co msg sned <id>`, then `co take <task> <row> --fast`.\n\
+                 Known: `co msg send <name> --re <id> --body-file -`, `cd co && co order --all`, `co version`.\n";
+    let skill = "# Rust\n\n```sh\n~/your-company/bin/co roles sync --pinned abc\n```\n";
+    let checkout = Checkout::open()?
+        .turned("build/templates/brief/developer.md", "", brief)?
+        .turned("build/templates/card/stop.md", "", "Then `$co order --al`.\n")?
+        .skill("rust", skill)?;
+    let home = checkout.1.path().display().to_string();
+    let file = "build/templates/brief/developer.md";
+    assert_eq!(
+        checkout.faults()?,
+        [
+            format!("- {file}:1: `msg sned <id>`: co msg has no command sned"),
+            format!("- {file}:1: `take <task> <row> --fast`: co take has no option --fast"),
+            "- build/templates/card/stop.md:1: `order --al`: co order has no option --al".to_owned(),
+            format!(
+                "- {home}/.claude/skills/rust/SKILL.md:4: `roles sync --pinned abc`: co roles sync has no option --pinned"
+            ),
+        ]
+    );
     Ok(())
 }
 

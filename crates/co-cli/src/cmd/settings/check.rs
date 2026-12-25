@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use clap::CommandFactory as _;
 use co_command::git::PublicClones;
 use co_core::company::Settings;
 use co_core::{Build, Config, Env, IfThere as _, Refusal, pattern};
@@ -15,8 +16,10 @@ use co_web::{WebPage, sample};
 use regex::Regex;
 
 use super::checkout::{Checkout, Within as _};
+use super::commands::Texts;
 use super::expected::{Expected, FILE};
 use super::{SecretValue, Setting};
+use crate::Cli;
 use crate::cmd::hook::closed::SETTINGS;
 use crate::cmd::hook::settings::{Standing, Standings};
 use crate::cmd::update::beside::Folder;
@@ -51,8 +54,8 @@ pub struct Found {
 }
 
 impl Found {
-    /// What is wrong in the checkout `root`; the page it names is fetched with `env`.
-    pub fn at(root: &Path, env: &Env) -> Result<Found, Refusal> {
+    /// What is wrong in the checkout `root` and in the skills below `skills`; the page it names is fetched with `env`.
+    pub fn at(root: &Path, env: &Env, skills: &Path) -> Result<Found, Refusal> {
         let root = root
             .canonicalize()
             .map_err(|e| Refusal::new(format!("{}: {e}", root.display())))?;
@@ -69,6 +72,8 @@ impl Found {
         found.company(&root, &build);
         found.texts(&root, &build);
         found.page(&root, env);
+        let unknown = Texts::of(&root, skills).unknown(&Cli::command());
+        found.wrong.extend(unknown.iter().map(ToString::to_string));
         match Checkout::of(&root) {
             Ok(checkout) => {
                 found.briefs(&checkout);
