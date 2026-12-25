@@ -47,32 +47,28 @@ While you change the code, `cargo build --locked -p co-cli --profile work` build
 
 ## Try it
 
-The sample's `co` works on a separate folder, named in `CO_STORE`. There it takes the session that `CLAUDE_CODE_SESSION_ID` names, so the tasks need no Claude Code: stay in your clone and give each new terminal these two lines first.
-
-```sh
-export CO_STORE="$PWD/target/store"
-export CLAUDE_CODE_SESSION_ID=trial
-```
-
-**To open the page too,** start Claude Code in your clone and have it run the blocks: the page's first passkey is let in by a code that you type to it. It names its session itself, so leave the second line out. Its shell keeps no variable, so it puts the first line before each block. The daemon, the page's server and the proxy run in terminals of yours, with the first line alone.
+The sample's `co` works on a separate folder, named in `CO_STORE`. It knows who calls it by the Claude Code session it runs in, so start Claude Code in your clone and have it run these commands. Its shell keeps no variable from one call to the next, so each block sets `CO_STORE`.
 
 Make the folder and its first task, which your session manages:
 
 ```sh
+export CO_STORE="$PWD/target/store"
 git init -q -b tasks "$CO_STORE"
 target/debug/co task new --repo acme/site "Set up the company"
 git -C "$CO_STORE" add . && git -C "$CO_STORE" commit -q -m "The first task"
 ```
 
-The daemon reads the tasks from a git branch, which exists with this first commit. Start it in a second terminal, and stop it with Ctrl+C when you are done:
+The daemon reads the tasks from a git branch, which exists with this first commit. Start it in the background, and stop it when you are done:
 
 ```sh
+export CO_STORE="$PWD/target/store"
 target/debug/co daemon --tasks "$CO_STORE"
 ```
 
 Then open a task, move it on and look at it:
 
 ```sh
+export CO_STORE="$PWD/target/store"
 target/debug/co task new --repo acme/site "The sign-in page"
 target/debug/co step T-0002 triage
 target/debug/co route T-0002 --yes unknown
@@ -93,6 +89,7 @@ The page is a repository of its own, [`co-ui`](https://github.com/xgreenx/co-ui)
    ```
 2. **The server** runs beside the daemon. Its log names its socket file:
    ```sh
+   export CO_STORE="$PWD/target/store"
    RUST_LOG=info target/debug/co page
    ```
 3. **The proxy** listens for this computer alone and tells the server who comes, whatever a browser says of it. Write the path of the socket file for `<socket>`:
@@ -108,12 +105,14 @@ The page is a repository of its own, [`co-ui`](https://github.com/xgreenx/co-ui)
    EOF
    caddy run --config target/Caddyfile
    ```
-4. **The first sign-in** takes a passkey. Have Claude Code let the page take one:
+4. **The first sign-in** takes a passkey. Let the page take one, from the Claude Code session that made the first task:
    ```sh
+   export CO_STORE="$PWD/target/store"
    target/debug/co page take-new
    ```
-   Open `http://co.localhost:8444` in Chrome or Firefox and make the passkey there. The page shows a code. Type it to Claude Code yourself, and have it run this:
+   Open `http://co.localhost:8444` in Chrome or Firefox and make the passkey there. The page shows a code. Type it to that session yourself, since it counts only as your own words there, and have it run this:
    ```sh
+   export CO_STORE="$PWD/target/store"
    target/debug/co page add <the code>
    ```
 
