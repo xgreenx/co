@@ -100,6 +100,16 @@ impl Files {
         })
     }
 
+    /// The path of each file, from the clone's top.
+    pub fn paths(&self) -> Result<Vec<PathBuf>, TreeError> {
+        let named = Files::git(
+            &self.clone,
+            None,
+            &["ls-tree", "-r", "-z", "--name-only", self.tree.as_str()],
+        )?;
+        Ok(named.split_terminator('\0').map(PathBuf::from).collect())
+    }
+
     /// Whether `command` has cargo build what the folder it is asked in belongs to.
     fn cargo_here(command: &[String]) -> bool {
         let elsewhere = command.iter().any(|word| word.starts_with("--manifest-path"));
