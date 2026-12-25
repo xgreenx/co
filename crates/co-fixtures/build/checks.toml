@@ -14,6 +14,11 @@
 #   over `percent` of one processor core, and once more when it is under that bar again. Its memory is the smallest of three
 #   readings half a minute apart. Its processor time counts since it was last judged, or since its start where that is
 #   later. Under an hour of either it is judged once the hour is full.
+# - `role_pin = { branch = "main" }` tells by how many commits the pin of `[personality]` in `roles.toml` trails that branch.
+# - `[check.mcp_server]` tells what keeps a session that starts now from an MCP server of this machine: `entry`, its name
+#   in `~/.claude.json`; `url`, where it listens; `helper`, the program in the main checkout that gives its headers;
+#   `answers`, the HTTP status it gives a request without them; `beside`, other entries that have to be there; `mend`, what
+#   the message ends with. `NO_PROXY` in the `env` of `~/.claude/settings.json` has to hold the address's host.
 #
 # [[check]]
 # name = "backups"

@@ -133,6 +133,18 @@ mod reads {
         }
     }
 
+    /// Break: count the commits of the base that the head lacks.
+    #[test]
+    fn a_head_is_ahead_by_the_commits_its_base_lacks() {
+        let answer = r#"{"status": "diverged", "ahead_by": 12, "behind_by": 3}"#;
+        let script = ScriptedGh::new(&[Answer::ok(answer)]);
+
+        let ahead = script.gh().ahead(&repo("o/r"), &sha(MERGE), "main");
+
+        assert_eq!(ahead.expect("an answer"), 12);
+        assert!(script.calls()[0].contains(&format!("repos/o/r/compare/{MERGE}...main")));
+    }
+
     #[test]
     fn a_compare_keeps_each_files_patch_and_old_path() {
         let answer = format!(

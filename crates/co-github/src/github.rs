@@ -94,6 +94,8 @@ pub trait GitHub: Sync {
     fn compare(&self, repo: &Repo, base: &str, head: &str) -> Result<Compare>;
     /// Whether `head`'s history holds commit `ancestor`.
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool>;
+    /// How many commits `head` has that `base` lacks.
+    fn ahead(&self, repo: &Repo, base: &Sha, head: &str) -> Result<u64>;
     /// The newest commit `base` and `head` share, as GitHub's compare names it.
     fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha>;
     /// The PR's commits, oldest first; GitHub lists at most 250.
