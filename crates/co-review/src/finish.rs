@@ -96,7 +96,7 @@ pub enum Finish {
     /// It was over: nothing is written.
     Over {
         /// The row.
-        row: Row,
+        row: Box<Row>,
         /// When it ended and by whom, where its task's log says so.
         at: Option<(At, String)>,
     },
@@ -287,6 +287,74 @@ impl States {
     }
 }
 
+/// A row about to end, with what tells whether it can.
+struct Ending<'a> {
+    task: &'a Task,
+    row: &'a Row,
+    /// Its owner's member id; none where its owner cell names no member of the task.
+    owner: Option<&'a str>,
+    states: &'a States,
+    plans: &'a Waits,
+}
+
+impl Ending<'_> {
+    /// Whether its owner has another row of the task to do.
+    fn another(&self) -> bool {
+        let owner = self.owner.and_then(|owner| self.task.names.get(owner));
+        self.plans.rows(&self.task.id).iter().any(|other| {
+            other.unfinished() && other.line != self.row.line && owner.is_some_and(|name| other.owned_by(name))
+        })
+    }
+
+    /// The pull requests to settle first: those its state names, and those its owner linked, but where `named` says
+    /// what the row leaves and they may belong to another row.
+    fn open(&self, requests: &Requests<'_>, named: bool) -> Vec<PullRequestRef> {
+        let mut open: Vec<PullRequestRef> = Vec::new();
+        let in_state = PullRequestRef::linked(self.row.state.as_deref().unwrap_or_default());
+        let theirs = requests.open().into_iter().filter(|_| !named || !self.another());
+        for pr in in_state.chain(theirs) {
+            if self.states.is_open(&pr) && !open.contains(&pr) {
+                open.push(pr);
+            }
+        }
+        open
+    }
+
+    /// What it leaves: what `proofs` names, else its owner's merged pull requests. Refused while something is missing.
+    fn results(&self, proofs: &[Proof]) -> Result<Vec<String>, Refusal> {
+        let (id, row) = (&self.task.id, self.row.id());
+        let requests = Requests::of(self.task, self.owner.unwrap_or_default());
+        let open = self.open(&requests, !proofs.is_empty());
+        if !open.is_empty() {
+            let or = match self.another() && proofs.is_empty() {
+                true => {
+                    "\nOne that belongs to another row of yours there may stay: then name what this one leaves with \
+                     --result."
+                }
+                false => "",
+            };
+            return Err(Refusal::new(format!(
+                "row {row} of {id} has open pull requests. Each is merged or closed first:{}{or}",
+                listed(&open)
+            )));
+        }
+        let results: Vec<String> = match proofs.is_empty() {
+            true => {
+                let merged = requests.merged(self.row, self.states);
+                merged.iter().map(ToString::to_string).collect()
+            }
+            false => proofs.iter().map(ToString::to_string).collect(),
+        };
+        if results.is_empty() {
+            return Err(Refusal::new(format!(
+                "nothing shows what row {row} of {id} leaves: no pull request of its owner merged there since it was \
+                 taken. Name it: --result <link, file, M-id or P-id>."
+            )));
+        }
+        Ok(results)
+    }
+}
+
 /// `prs`, one a line.
 fn listed(prs: &[PullRequestRef]) -> String {
     prs.iter().map(|pr| format!("\n- {pr}")).collect()
@@ -346,7 +414,7 @@ impl Company<'_> {
                     }
                     _ => None,
                 });
-                return Ok(Finish::Over { row, at });
+                return Ok(Finish::Over { row: Box::new(row), at });
             }
             if row.state.is_none() {
                 return Err(Refusal::new(format!(
@@ -358,11 +426,19 @@ impl Company<'_> {
                 .into());
             }
             let (state, results, dropped) = match how {
-                How::Done(proofs) => (
-                    "done",
-                    self.results(&task, &row, owner, proofs, &states, &before)?,
-                    None,
-                ),
+                How::Done(proofs) => {
+                    for proof in proofs {
+                        self.holds(proof, &states)?;
+                    }
+                    let ending = Ending {
+                        task: &task,
+                        row: &row,
+                        owner,
+                        states: &states,
+                        plans: &before,
+                    };
+                    ("done", ending.results(proofs)?, None)
+                }
                 How::Dropped(because) => {
                     if because.trim().is_empty() {
                         return Err(Refusal::new("a row is given up for a reason: --because \"<why>\"").into());
@@ -469,62 +545,6 @@ impl Company<'_> {
             ))
             .into()),
         }
-    }
-
-    /// What `row` of `task` leaves, `owner` its owner's member id, refused while something of it is missing.
-    fn results(
-        &self,
-        task: &Task,
-        row: &Row,
-        owner: Option<&str>,
-        proofs: &[Proof],
-        states: &States,
-        plans: &Waits,
-    ) -> Result<Vec<String>, CompanyError> {
-        for proof in proofs {
-            self.holds(proof, states)?;
-        }
-        let requests = Requests::of(task, owner.unwrap_or_default());
-        let in_state = PullRequestRef::linked(row.state.as_deref().unwrap_or_default());
-        let mut open: Vec<PullRequestRef> = in_state.filter(|pr| states.is_open(pr)).collect();
-        let owner_name = owner.and_then(|owner| task.names.get(owner));
-        let another = plans.rows(&task.id).iter().any(|other| {
-            other.unfinished() && other.line != row.line && owner_name.is_some_and(|name| other.owned_by(name))
-        });
-        let theirs: Vec<PullRequestRef> = requests.open().into_iter().filter(|pr| states.is_open(pr)).collect();
-        if !another || proofs.is_empty() {
-            open.extend(theirs.into_iter().filter(|pr| !open.contains(pr)).collect::<Vec<_>>());
-        }
-        if !open.is_empty() {
-            let or = match another {
-                true => {
-                    "\nOne that belongs to another row of yours there may stay: then name what this one leaves with \
-                     --result."
-                }
-                false => "",
-            };
-            return Err(Refusal::new(format!(
-                "row {} of {} has open pull requests. Each is merged or closed first:{}{or}",
-                row.id(),
-                task.id,
-                listed(&open)
-            ))
-            .into());
-        }
-        let mut results: Vec<String> = proofs.iter().map(ToString::to_string).collect();
-        if proofs.is_empty() {
-            results = requests.merged(row, states).iter().map(ToString::to_string).collect();
-        }
-        if results.is_empty() {
-            return Err(Refusal::new(format!(
-                "nothing shows what row {} of {} leaves: no pull request of its owner merged there since it was taken. \
-                 Name it: --result <link, file, M-id or P-id>.",
-                row.id(),
-                task.id
-            ))
-            .into());
-        }
-        Ok(results)
     }
 
     /// Refuses a proof that shows no end: a pull request not merged, a file that is not there or a decision nobody took.
