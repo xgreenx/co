@@ -22,7 +22,7 @@ use co_store::order::Subtask;
 use co_store::raised::TellsQuestions as _;
 use co_store::steps::{RowSteps, Steps};
 use co_store::store::{ReadStore, StoreError};
-use co_store::task::{ChangedPaths, Task, TaskFile, Tasks as _};
+use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Lacks, Next, Requested, Row, RowRequest, Stage, Stood, Waits};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -196,15 +196,6 @@ pub struct StageReads<G> {
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
-/// The files of a request as the daemon keeps them.
-struct KeptPaths<'a>(Option<&'a [String]>);
-
-impl ChangedPaths for KeptPaths<'_> {
-    fn paths(&self, _: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
-        Ok(self.0.map(<[String]>::to_vec))
-    }
-}
-
 /// The requests of the rows asked for, as GitHub and the reviews tell them.
 #[derive(Default)]
 struct Told {
@@ -263,12 +254,7 @@ impl<G> StageReads<G> {
                 continue;
             }
             let Some(reviewed) = reviewed else { continue };
-            let left = reviewed.left(
-                &ci.head,
-                &self.config,
-                &KeptPaths(standing.files()),
-                &mut kept.carried(),
-            );
+            let left = reviewed.left(&ci.head, &self.config, standing, &mut kept.carried());
             let lacks = match left {
                 Ok(Left::Changes(_)) => Lacks::Changes,
                 Ok(Left::Reviews(groups)) => Lacks::Approves(groups.unwrap_or_default()),

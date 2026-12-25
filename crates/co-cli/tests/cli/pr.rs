@@ -20,11 +20,13 @@ use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
 use co_messages::messages::record::MergeLine;
 use co_messages::queue::Item;
 use co_review::merge::MergeRequest;
+use co_review::state::{Remembered, StateRoute};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{StoreError, Writer};
 use co_store::task::{NoCarry, Task, Tasks};
 use serde::Serialize;
+use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
 use crate::ran::{Ran, short_home};
@@ -77,18 +79,23 @@ struct Case {
 
 impl Case {
     fn new() -> Case {
+        let case = Case::alone();
+        case.daemon();
+        case
+    }
+
+    /// The same with no daemon.
+    fn alone() -> Case {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
         let home = short_home();
-        let case = Case {
+        Case {
             folder,
             home,
             task,
             tools: TempDir::new().expect("a tools folder"),
             sent: Arc::default(),
-        };
-        case.daemon();
-        case
+        }
     }
 
     /// A daemon at the store's socket that takes each message and names an empty queue to every other ask, for as long
@@ -561,6 +568,35 @@ fn a_check_answers_as_state_does() {
     twice.sort_unstable();
     all.sort_unstable();
     assert_eq!(all, twice);
+}
+
+/// What the daemon keeps of a request is printed with its time, and GitHub is asked only where it keeps none. Breaks: ask
+/// GitHub all the same; print nothing where the daemon has no answer.
+#[test]
+fn a_state_the_daemon_keeps_is_printed_without_github() {
+    let printed = |kept: Option<Remembered>| {
+        let case = Case::alone();
+        case.gh(&"a".repeat(40), &"b".repeat(40));
+        let stand_in = StandIn {
+            home: case.home.path(),
+            tasks: case.folder.root(),
+        };
+        stand_in.serve(
+            move |asked: Request<IgnoredAny>| match asked.route == StateRoute::NAME {
+                true => Answer::of(&kept),
+                false => Answer::of(&Vec::<Item>::new()),
+            },
+        );
+        let ran = case.co("developer", &["pr", "state", NEW], case.home.path());
+        (ran.out, case.gh_calls().is_empty())
+    };
+    let kept = Remembered {
+        text: format!("{NEW}: open\n"),
+        at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+    };
+    let told = format!("{NEW}: open\nas GitHub told it at 2026-12-17T10:00:00+00:00\n");
+    assert_eq!(printed(Some(kept)), (told, true));
+    assert!(!printed(None).1, "GitHub is asked");
 }
 
 /// The stand-in `gh` writes each call it gets, and a refused merge makes none.

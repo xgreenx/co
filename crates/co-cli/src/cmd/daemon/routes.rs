@@ -11,6 +11,7 @@ use super::own_runs::OwnRuns;
 use super::passing::Passing;
 use super::pieces::Pieces;
 use super::rests::Rests;
+use super::states::States;
 use co_core::daemon::Handler;
 use co_core::{
     At, Build, Clock, Env, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System, SystemClock,
@@ -85,6 +86,7 @@ use co_page::wishes::WishList;
 use co_page::written::Written;
 use co_review::company::CompanyError;
 use co_review::decided::Holdings as _;
+use co_review::state::StateRoute;
 use co_run::Runs;
 use co_shown::{Line, PageFile, Site};
 use co_staff::staff::Standings;
@@ -602,6 +604,10 @@ impl<'d> Routes<'d> {
             identify: identify.clone(),
             on_the_way: Mutex::default(),
         };
+        let states = States {
+            looks: self.daemon.looks(&self.room, &self.github),
+            standings: Arc::clone(&self.standings),
+        };
         let news = News {
             looks: self.daemon.looks(&self.room, &self.github),
             store: Arc::clone(&self.daemon.store),
@@ -713,6 +719,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<question::MineRoute, _>::of(questioning, identify.clone())),
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
+            Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
             Arc::new(rests),
             Arc::new(freshness),
             Arc::new(pieces),

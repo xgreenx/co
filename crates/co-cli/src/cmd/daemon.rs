@@ -20,6 +20,7 @@ pub mod rests;
 pub mod routes;
 pub mod spent;
 pub mod staffed;
+pub mod states;
 
 use std::env;
 use std::fmt;
