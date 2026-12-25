@@ -423,7 +423,7 @@ fn an_answer_takes_the_files_that_the_page_may_show() {
     let resolving = post.desk.resolving();
     let notes = NoteFiles {
         files: resolving.files,
-        room: resolving.sending.room.clone(),
+        room: resolving.sending.room,
     };
     let judged = |file: &Attached| Desk::ask::<NoteFilesRoute, _>(notes.clone(), ME, &vec![file.clone().into()]);
     let refused = judged(&hidden).expect_err("a note's text with a hidden task");
