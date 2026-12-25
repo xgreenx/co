@@ -1016,11 +1016,10 @@ mod solved {
             Carries::step(&mut carry, &pr, &b, &given).expect("told"),
             Some(step.clone())
         );
-        case.based(&merged, &tip);
         let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic()).looking(looking(true));
-        let merged = commit_id(&merged);
-        assert_eq!(carry.step(&pr, &merged, &given).expect("told"), Some(Step::default()));
         assert_eq!(Carries::step(&mut carry, &pr, &b, &given).expect("told"), None);
+        let merged = carry.step(&pr, &commit_id(&merged), &given);
+        assert_eq!(merged.expect("told"), Some(Step::default()));
     }
 
     /// Both add lines at one place. Those of the PR stand before main's or after them, never among them or around

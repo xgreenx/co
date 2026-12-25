@@ -203,7 +203,8 @@ fn an_approve_that_stands_says_none_of_its_checks() {
         checks: vec!["not-critical".to_owned()],
         ..On::pr(FIRST, SEATS).ballot("security-auditor", Decision::Approve)
     };
-    case.by("security-auditor", verdict);
+    case.by("security-auditor", verdict)
+        .approves("team-lead", FIRST, &["docs/**"]);
     let mut pushed = Pushed {
         files: &["docs/plan.md"],
         ..Pushed::default()
