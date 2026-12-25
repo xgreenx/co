@@ -283,8 +283,6 @@ fn each_form_makes_its_sentence() {
         row,
     };
     assert_eq!(desk.sentence(6, assign(None)), "Move ada to T-0001.");
-    let row = RowName::try_from("Oven".to_owned()).unwrap();
-    assert_eq!(desk.sentence(19, assign(Some(row))), "Move ada to row Oven of T-0001.");
     let free = |on| Word::Free {
         task: task("T-0001"),
         on,
@@ -324,6 +322,8 @@ fn each_form_makes_its_sentence() {
     assert_eq!(desk.sentence(15, quiet(false)), "This Mac builds at full speed.");
     let undo = Word::Undo { word: id("W-0009") };
     assert_eq!(desk.sentence(16, undo), "Undo: Move T-0001 to Next.");
+    let row = RowName::try_from("Oven".to_owned()).unwrap();
+    assert_eq!(desk.sentence(19, assign(Some(row))), "Move ada to row Oven of T-0001.");
 }
 
 /// Break: quote a pressed sentence as the owner's text.
