@@ -472,7 +472,7 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     assert_eq!(page.started(), [(merge(false), true)]);
 }
 
-/// Break: tell of a hold, that of a request it joins too, or of a conflict alone, and the owner never learns that his
+/// Break: tell of a hold, or that of a request it joins too, alone, and the owner never learns that his
 /// last press failed, when, nor where to look.
 #[test]
 fn a_merge_that_waits_for_a_member_keeps_how_its_last_press_failed() {
@@ -487,10 +487,10 @@ fn a_merge_that_waits_for_a_member_keeps_how_its_last_press_failed() {
     };
     let by = "dev-2".to_owned();
     page.pressing.room.conflicts([(pr, Mending { head, by })].into());
-    let Stand::Conflict { why, failed, .. } = page.stand() else {
-        panic!("it conflicts: {:?}", page.stand());
+    let Stand::Failed { next: Some(next), .. } = page.stand() else {
+        panic!("it can be pressed again: {:?}", page.stand());
     };
-    assert_eq!((why, failed), (Vec::new(), last.clone()));
+    assert_eq!(next.shown.notes, ["Conflict, dev-2 is fixing it."]);
     page.pressing.room.conflicts(BTreeMap::new());
     page.is_held();
     let Stand::Held { why: more, failed, .. } = page.stand() else {
