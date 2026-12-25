@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
-use co_core::company::{APP_LOGIN, OWNER_LOGIN};
+use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
 use co_core::{Approvals, At, Build, Config, Doer, Repo};
 use co_fixtures::Program;
 use co_fixtures::clock::StoppedAt;
@@ -227,6 +227,84 @@ fn the_owners_account_merges_at_the_head_that_was_named() {
     let call = ["api", "-X", "PUT", "repos/acme/site/pulls/12/merge", "--input", "-"];
     assert_eq!(script.calls()[4], call);
     assert_eq!(script.body(5), format!(r#"{{"sha":"{HEAD}","merge_method":"squash"}}"#));
+}
+
+/// [`open`], opened by the account `login` of this `kind`, GitHub's number 7.
+fn opened(login: &str, kind: &str) -> Answer {
+    let Answer { stdout, .. } = open();
+    let user = format!(r#""user":{{"login":"{login}","type":"{kind}","id":7}},"node_id""#);
+    Answer::ok(stdout.replace(r#""node_id""#, &user))
+}
+
+/// What GitHub would write below the title of a squash.
+fn squash_text(body: &str) -> Answer {
+    let body = body.replace('\n', "\\n");
+    Answer::ok(format!(r#"{{"data":{{"node":{{"viewerMergeBodyText":"{body}"}}}}}}"#))
+}
+
+/// Breaks, each in turn: write no text; add the line where it stands; sign for a person; leave out the empty line after
+/// a sentence, or put one between two lines of the end.
+#[test]
+fn a_squash_of_a_request_that_the_app_opened_is_signed_off_by_it() {
+    let app = format!(
+        "Signed-off-by: {name} <7+{name}@users.noreply.github.com>",
+        name = &*BOT_LOGIN
+    );
+    let person = "Signed-off-by: Ann <ann@example.com>";
+    let merges = |how: MergeMethod, login: &str, kind: &str, body: Option<&str>| {
+        let act = Act::Merge {
+            pr: PR.parse().expect("a pull request"),
+            head: sha(HEAD),
+            base: "main".into(),
+            how,
+            approves: false,
+        };
+        let mut answers = vec![open(), passed(), opened(login, kind)];
+        answers.extend(body.map(squash_text));
+        answers.extend([Answer::ok("{}"), pull(HEAD, "main", Some(&OWNER_LOGIN))]);
+        let script = ScriptedGh::new(&answers);
+        let company = Company::new(script.gh());
+        let seen = company.doers().start(&act, &doer("owner"), &before(&OWNER_LOGIN));
+        assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
+        script.body(answers.len() - 1)
+    };
+    let body = |how: &str, text: Option<String>| {
+        let text = text.map(|text| format!(r#","commit_message":"{}""#, text.replace('\n', "\\n")));
+        format!(
+            r#"{{"sha":"{HEAD}","merge_method":"{how}"{}}}"#,
+            text.unwrap_or_default()
+        )
+    };
+    for (written, signed) in [
+        ("", Some(app.clone())),
+        ("Why.", Some(format!("Why.\n\n{app}"))),
+        (person, Some(format!("{person}\n{app}"))),
+        (&format!("Why.\n\n{app}"), None),
+        (&format!("* one\n\n{app}\n\n* two\n\n{person}"), None),
+    ] {
+        let sent = merges(MergeMethod::Squash, &BOT_LOGIN, "Bot", Some(written));
+        assert_eq!(sent, body("squash", signed), "{written:?}");
+    }
+    let own_words = [
+        (MergeMethod::Squash, "ann", "User", "squash"),
+        (MergeMethod::Squash, "helper[bot]", "Bot", "squash"),
+        (MergeMethod::Rebase, &*BOT_LOGIN, "Bot", "rebase"),
+        (MergeMethod::Merge, &*BOT_LOGIN, "Bot", "merge"),
+    ];
+    for (how, login, kind, name) in own_words {
+        assert_eq!(merges(how, login, kind, None), body(name, None), "{login}");
+    }
+}
+
+/// Break: merge with GitHub's own text where it can't be read, and the main branch turns red.
+#[test]
+fn a_squash_whose_text_cant_be_read_isnt_sent() {
+    let failed = Answer::failed("gh: Bad gateway (HTTP 502)");
+    let script = ScriptedGh::new(&[open(), passed(), opened(&BOT_LOGIN, "Bot"), failed, open()]);
+    let company = Company::new(script.gh());
+    let seen = company.doers().start(&merge(), &doer("owner"), &before(&OWNER_LOGIN));
+    assert!(!matches!(seen, Seen::Done { .. }), "{seen:?}");
+    assert_eq!(script.writes(), 0);
 }
 
 /// GitHub calls each of these mergeable, as it does for an account that the rule doesn't bind. Breaks, each in turn: ask

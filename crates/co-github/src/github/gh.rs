@@ -22,7 +22,7 @@ use crate::github::api::Api;
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
     ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
-    NEWEST, NewestRaw, RELEASE, ReleaseAt, SettledRaw, StateRaw,
+    NEWEST, NewestRaw, RELEASE, ReleaseAt, SQUASH, SettledRaw, SquashAt, StateRaw,
 };
 use crate::github::listed::ViewedPr;
 use crate::github::pause::{Pauses, Quota};
@@ -150,6 +150,12 @@ impl Gh {
         self.api
             .holder()
             .rest(&format!("repos/{}/pulls/{}", pr.repo, pr.number))
+    }
+
+    /// What GitHub would write below the title of the squash of `pull`.
+    pub(crate) fn squash_text(&self, pull: &Pulled) -> Result<String> {
+        let found: SquashAt = self.api.holder().graphql(SQUASH, &[("id", &pull.node_id)])?;
+        Ok(found.node.body)
     }
 
     /// What GitHub answers to `method` at `route` with `body`, a write on the account of `sign`.

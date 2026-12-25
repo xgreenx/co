@@ -5,7 +5,7 @@ use std::slice;
 use co_core::{PrState, PullRequestRef, Sha};
 use serde::Serialize;
 
-use crate::act::{Act, ActError, Before, HeldBack, OnGitHub, Stood, WaitsOn};
+use crate::act::{Act, ActError, Before, HeldBack, OnGitHub, Prepared, Stood, WaitsOn};
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
 use crate::github::rest::{MergeableState, Pulled};
@@ -113,7 +113,35 @@ impl<'a> OnPull<'a> {
     }
 }
 
+/// Whether `line` is one of the lines that end a commit's message, such as `Signed-off-by: A Name <mail>`.
+fn trails(line: &str) -> bool {
+    let key = line.split_once(": ").map(|(key, _)| key);
+    key.is_some_and(|key| !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+}
+
 impl OnPull<'_> {
+    /// `pull` can be sent. GitHub makes who opened a request the author of its squash and writes the sign-offs of its
+    /// commits alone, so that the App's own is added where it opened the request and none stands.
+    fn goes(self, github: &Gh, pull: &Pulled) -> Result<Prepared, GitHubError> {
+        let squashes = self.merges.is_some_and(|(how, _)| how == MergeMethod::Squash);
+        let Some(sign_off) = pull.app_sign_off().filter(|_| squashes) else {
+            return Ok(Prepared::Goes { text: None });
+        };
+        let text = github.squash_text(pull)?;
+        if text.lines().any(|line| line.eq_ignore_ascii_case(&sign_off)) {
+            return Ok(Prepared::Goes { text: None });
+        }
+        let text = text.trim_end();
+        let between = match text.lines().next_back() {
+            None => "",
+            Some(last) if trails(last) => "\n",
+            Some(_) => "\n\n",
+        };
+        Ok(Prepared::Goes {
+            text: Some(format!("{text}{between}{sign_off}")),
+        })
+    }
+
     /// Reads the open pull request `again` while `goes_on` holds for it.
     fn settle(self, github: &Gh, again: AskAgain, pull: &mut Pulled, goes_on: impl Fn(&Pulled) -> bool) {
         let goes_on = |pull: &Pulled| pull.state == PrState::Open && goes_on(pull);
@@ -202,22 +230,19 @@ impl OnGitHub for OnPull<'_> {
     }
 
     /// Marks a draft ready, since GitHub merges none, and reads it again: what holds it back shows only then.
-    fn prepare(
-        &self,
-        github: &Gh,
-        again: AskAgain,
-        sign: Sign<'_>,
-        before: &Before,
-    ) -> Result<Option<String>, GitHubError> {
+    fn prepare(&self, github: &Gh, again: AskAgain, sign: Sign<'_>, before: &Before) -> Result<Prepared, GitHubError> {
         if self.merges.is_none() {
-            return Ok(None);
+            return Ok(Prepared::Goes { text: None });
         }
         let mut pull = github.pulled(self.pr)?;
         if !pull.draft {
-            return Ok(None);
+            return self.goes(github, &pull);
         }
         if !before.draft {
-            return Ok(self.stops(&pull, before));
+            return match self.stops(&pull, before) {
+                Some(why) => Ok(Prepared::Stopped(why)),
+                None => self.goes(github, &pull),
+            };
         }
         let ready = MarkedReady {
             query: MARK_READY,
@@ -229,7 +254,10 @@ impl OnGitHub for OnPull<'_> {
         });
         let still = pull.draft.then(|| "GitHub still shows a draft".to_owned());
         let why = still.or_else(|| self.stops(&pull, before));
-        Ok(why.map(|why| format!("it was marked ready, and {why}")))
+        match why {
+            Some(why) => Ok(Prepared::Stopped(format!("it was marked ready, and {why}"))),
+            None => self.goes(github, &pull),
+        }
     }
 
     fn may_wait(&self, before: &Before) -> bool {
@@ -271,13 +299,23 @@ impl OnGitHub for OnPull<'_> {
         Some(self.pr)
     }
 
-    fn send(&self, github: &Gh, _: AskAgain, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {
+    fn send(
+        &self,
+        github: &Gh,
+        _: AskAgain,
+        sign: Sign<'_>,
+        text: Option<String>,
+    ) -> Result<Option<String>, GitHubError> {
         let (route, sha) = (format!("repos/{}/pulls/{}", self.pr.repo, self.pr.number), self.head);
         match self.merges {
             Some((how, _)) => github.write(
                 "PUT",
                 &format!("{route}/merge"),
-                &Merging { sha, merge_method: how },
+                &Merging {
+                    sha,
+                    merge_method: how,
+                    commit_message: text,
+                },
                 sign,
             ),
             None => {
@@ -310,6 +348,9 @@ struct ReadyOf<'a> {
 struct Merging<'a> {
     sha: &'a Sha,
     merge_method: MergeMethod,
+    /// What stands below the commit's title; GitHub's own text where it is left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commit_message: Option<String>,
 }
 
 /// The body that approves a pull request.
