@@ -57,16 +57,16 @@ fn a_fault_reaches_the_daemon_with_the_commit_and_the_engine() {
     let page = installed.page(company.clone());
     let sum = page.get("/answers/page.follow").headers["Page-Sum"].clone();
     company.asked::<FollowRoute>();
-    let named = |sum: &str| {
+    let named = |sum: &str, file: &str| {
         format!(
             r#"{{"page":"{sum}","stumbles":[
-            {{"kind":"error","name":"TypeError","at":{{"file":"main.js","line":210,"column":7}},"times":3}},
+            {{"kind":"error","name":"TypeError","at":{{"file":"{file}","line":210,"column":7}},"times":3}},
             {{"kind":"promise","times":1}},
             {{"kind":"picture","times":2}},
             {{"kind":"slow","press":"take_back","ms":2400,"times":2}}]}}"#
         )
     };
-    let answer = page.post("/stumble", &headers(), &named(&sum));
+    let answer = page.post("/stumble", &headers(), &named(&sum, "main.js"));
     assert_eq!(answer.status, "HTTP/1.1 204 No Content");
     let times = |n: u32| NonZeroU32::new(n).expect("a count");
     let at = Spot {
@@ -98,7 +98,7 @@ fn a_fault_reaches_the_daemon_with_the_commit_and_the_engine() {
     };
     assert_eq!(company.asked::<StumbleRoute>(), [stumbled]);
 
-    let other = page.post("/stumble", &headers(), &named("another"));
+    let other = page.post("/stumble", &headers(), &named("another", "gone.js"));
     assert_eq!(other.status, "HTTP/1.1 204 No Content");
     assert!(company.asked::<StumbleRoute>().is_empty(), "a page of other files");
     let early = page.post("/stumble", &headers(), PICTURE);

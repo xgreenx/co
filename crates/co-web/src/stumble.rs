@@ -30,13 +30,16 @@ struct List {
 }
 
 impl List {
-    /// The list in `body`, each script in the words of `page`; none for one that does not fit.
-    fn read(body: &[u8], page: &WebPage) -> Option<List> {
-        let mut list: List = serde_json::from_slice(body).ok()?;
-        if !(1..=NAMED).contains(&list.stumbles.len()) {
-            return None;
-        }
-        for stumble in &mut list.stumbles {
+    /// The list in `body`; none for one that does not fit.
+    fn read(body: &[u8]) -> Option<List> {
+        let list: List = serde_json::from_slice(body).ok()?;
+        (1..=NAMED).contains(&list.stumbles.len()).then_some(list)
+    }
+
+    /// Its faults, each script in the words of `page`; none where `page` has no such script.
+    fn within(self, page: &WebPage) -> Option<Vec<Stumble>> {
+        let mut stumbles = self.stumbles;
+        for stumble in &mut stumbles {
             if let Stumble::Error {
                 at: Some(Spot { file, .. }),
                 ..
@@ -49,7 +52,7 @@ impl List {
                 *file = page.script(file)?.to_owned();
             }
         }
-        Some(list)
+        Some(stumbles)
     }
 }
 
@@ -89,12 +92,17 @@ impl Stumbles {
         if !self.takes(Instant::now()) {
             return Ok(Answer::TooMany);
         }
-        let Some(List { page: sum, stumbles }) = List::read(body, page) else {
+        let Some(list) = List::read(body) else {
             return Ok(Answer::BadRequest);
         };
-        if sum.as_ref().is_some_and(|sum| sum != page.sum()) {
+        let named = list.page.is_some();
+        // Before its scripts are looked for: another page may have one that this one lacks.
+        if list.page.as_ref().is_some_and(|sum| sum != page.sum()) {
             return Ok(Answer::Taken);
         }
+        let Some(stumbles) = list.within(page) else {
+            return Ok(Answer::BadRequest);
+        };
         let engine = head.one("user-agent")?.and_then(Engine::named);
         let commit = page.commit();
         for stumble in &stumbles {
@@ -102,7 +110,7 @@ impl Stumbles {
                 %stumble,
                 engine = engine.map(tracing::field::display),
                 commit = commit.map(tracing::field::display),
-                named = sum.is_some(),
+                named,
                 "co web: the page stumbled"
             );
         }
