@@ -1,6 +1,7 @@
 //! A question that a manager puts to the owner, through its served routes and the owner's words: it goes on the owner's
 //! list, the owner's answer or decision ends it and wakes who needs it, and the answer goes on record once.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -88,6 +89,10 @@ impl Company for Listed {
 
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
         Ok(None)
+    }
+
+    fn carried(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        Ok(BTreeSet::new())
     }
 }
 

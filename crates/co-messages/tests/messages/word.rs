@@ -1,6 +1,7 @@
 //! The owner's words: the sentence each form makes, what is refused before anything is written, and the log that alone
 //! proves one.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::Write as _;
 use std::path::Path;
@@ -10,7 +11,7 @@ use co_core::{At, Build, Config, MemberName, Orbit, Refusal, TaskId, Way, WordId
 use co_fixtures::clock::Hands;
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
-use co_messages::files::{FileKind, Files, MOST, Picked};
+use co_messages::files::{FileKind, Files, MOST, Picked, Sum};
 use co_messages::word::{Came, Company, Form, FormId, NotSaid, Said, Word, Words};
 use co_store::called::called;
 use jiff::{SignedDuration, Timestamp};
@@ -48,6 +49,10 @@ impl Company for Studio {
 
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
         Ok(None)
+    }
+
+    fn carried(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        Ok(BTreeSet::new())
     }
 }
 

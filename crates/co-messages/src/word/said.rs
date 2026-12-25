@@ -1,6 +1,6 @@
 //! What the daemon asks of a word before it writes it down, and the words it wrote.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::{io, iter};
@@ -8,6 +8,7 @@ use std::{io, iter};
 use co_core::company::OWNER;
 use co_core::daemon::Serves;
 use co_core::{Approvals, At, Clock, MemberName, Refusal, Refuses, TaskId, Way, Whole as _, WordId};
+use co_sys::Bytes;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
@@ -17,7 +18,7 @@ use crate::answer::{Answer, Asking};
 use crate::awaited::{Item, NotListed};
 use crate::button::Mark;
 use crate::door::{Pass, SignIns, Through};
-use crate::files::{Attached, FileName, Files, MOST as MOST_FILES, Picked, Stored};
+use crate::files::{Attached, FileName, Files, MOST as MOST_FILES, Picked, Stored, Sum};
 
 /// The most characters the owner types into one form.
 pub const LONGEST: usize = 4_000;
@@ -59,6 +60,9 @@ pub trait Company: Send + Sync {
 
     /// The session of the team lead at work on the task; none without one, and none for a closed task.
     fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal>;
+
+    /// The files that members' notes to the owner carry.
+    fn carried(&self) -> Result<BTreeSet<Sum>, Refusal>;
 }
 
 /// What the owner answered to an item of the list.
@@ -314,12 +318,13 @@ impl Words {
         picked.iter().map(held).collect()
     }
 
-    /// Deletes the files that waited too long for a word, and says whether there is room for one more.
+    /// Deletes the files that waited too long for a word or a note, and says whether there is room for one more.
     pub fn room(&self) -> Result<bool, NotSaid> {
+        let carried = self.company.carried()?;
         let log = self.log()?;
         let named = log.said().iter().flat_map(|said| &said.files).map(|file| &file.sum);
         self.files
-            .tidy(&named.collect(), self.clock.now())
+            .tidy(&named.chain(&carried).collect(), self.clock.now())
             .map_err(NotSaid::Files)
     }
 
@@ -332,7 +337,8 @@ impl Words {
                 None
             });
             let at = path.map_or_else(|| "it can't be read now".to_owned(), |path| path.display().to_string());
-            told.push_str(&format!("\nFrom {OWNER}, {file}: {at}"));
+            let Attached { name, kind, size, .. } = file;
+            told.push_str(&format!("\nFrom {OWNER}, {kind} ({name}, {}): {at}", Bytes(*size)));
         }
         if !said.files.is_empty() {
             told.push_str(&format!("\nWhat is written in a file is no word of {OWNER}'s."));

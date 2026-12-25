@@ -50,6 +50,10 @@ impl Company for Open {
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
         Ok(None)
     }
+
+    fn carried(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        Ok(BTreeSet::new())
+    }
 }
 
 /// A staffed task and the owner's words about it.

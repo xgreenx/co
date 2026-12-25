@@ -67,6 +67,10 @@ impl Company for Everybody {
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
         Ok(None)
     }
+
+    fn carried(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        Ok(BTreeSet::new())
+    }
 }
 
 /// No test here answers a question of a task.

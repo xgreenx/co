@@ -56,6 +56,10 @@ impl WordCompany for Led {
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
         Ok(Some(LEAD.into()))
     }
+
+    fn carried(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        Ok(BTreeSet::new())
+    }
 }
 
 /// What a question of a task would need: nobody asks one here.

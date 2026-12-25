@@ -1,13 +1,16 @@
 //! What a word of the owner's may name, as the company stands now.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use co_core::{Build, MANAGER, MemberName, Refusal, StaffLimits, TEAM_LEAD, TaskId};
 use co_messages::awaited::Item;
+use co_messages::files::Sum;
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::Room;
 use co_messages::word::Company;
 use co_roles::roles::Catalog;
+use co_store::task::Task;
 
 /// The owner's list, the members, the tasks and the roles, each read as it is asked for.
 pub struct Now {
@@ -57,6 +60,13 @@ impl Company for Now {
             let lead = found.lead(&gone)?;
             // Without a team lead, the manager runs the task.
             (found.members.get(lead)? == TEAM_LEAD).then(|| lead.to_owned())
+        })
+    }
+
+    fn carried(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        self.staff.read(|index, _| {
+            let notes = index.tasks().flat_map(Task::notes);
+            notes.flat_map(|note| &note.told.files).map(|file| file.sum.clone()).collect()
         })
     }
 }
