@@ -38,6 +38,9 @@ pub struct OpenSeat {
     pub name: String,
     /// Since when.
     pub since: At,
+    /// What its call says; kept in the daemon.
+    #[serde(skip)]
+    pub text: String,
 }
 
 /// An open request that is ready for its reviews.
@@ -128,10 +131,8 @@ impl CalledSends {
         };
         let positions = Turn::positions(slice::from_ref(&seat.group));
         let id = seat.readers.iter().find_map(|member| {
-            self.sending.room.read(|mailroom| {
-                let inbox = mailroom.inbox(member);
-                inbox.reviews_asked(&pr, &followed.author).next().map(|sent| sent.id)
-            })
+            let room = &self.sending.room;
+            room.read(|mailroom| mailroom.inbox(member).told(&[&seat.text]).map(|sent| sent.id))
         });
         let (name, since) = (&seat.name, seat.since);
         let about = id.map_or_else(String::new, |id| {

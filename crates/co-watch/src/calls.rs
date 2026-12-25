@@ -76,7 +76,7 @@ pub struct Looked {
     /// The open seats of each request at the commit named, and how many events its task had then: they stay the same
     /// until another event or commit.
     vacant: HashMap<PullRequestRef, (usize, Sha, Vec<Vacant>)>,
-    /// When a request whose files did not read is read again.
+    /// When a request whose files did not read is read again, or a call closed without a verdict goes out again.
     next: Option<Timestamp>,
 }
 
@@ -106,6 +106,12 @@ struct Call {
     at: At,
     /// What it says.
     text: String,
+    /// The newest commit while its ask was open.
+    sha: Sha,
+    /// Whether it says that nobody can fill the seat.
+    nobody: bool,
+    /// Since when its ask is closed without a verdict.
+    closed: Option<At>,
 }
 
 /// Why a pass told nothing.
@@ -327,14 +333,13 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             looked.insert(pr, live);
         }
         if unread {
-            self.again(now);
+            self.wake(now + AGAIN);
         }
         Ok(())
     }
 
-    /// Has the next pass come [`AGAIN`] after `now` at the latest: no event tells that GitHub answers again.
-    fn again(&mut self, now: Timestamp) {
-        let then = now + AGAIN;
+    /// Has the next pass come at `then` at the latest: no event tells of it.
+    fn wake(&mut self, then: Timestamp) {
         self.looked.next = Some(self.looked.next.map_or(then, |next| next.min(then)));
     }
 
@@ -503,28 +508,51 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         one.map_or_else(|| reader(lead, true), |one| reader(one, false))
     }
 
-    /// The ask that stands for `vacant` already: the one that `calls` name for it, else one they name for no other
-    /// seat. A lead can hold the word about a seat that nobody can fill beside the call for their own.
-    fn asked(&self, round: &Round<'_>, vacant: &Vacant, calls: &[&Call]) -> Option<Call> {
-        let named = |text: &str, own: bool| {
-            let mut seats = calls.iter().filter(|call| (call.group == vacant.group) == own);
-            seats.any(|call| call.text == text)
-        };
-        self.sends.room.read(|mailroom| {
-            let mut readers = round.readers(vacant).into_iter().filter(|member| !round.off(member));
-            readers.find_map(|member| {
-                let inbox = mailroom.inbox(&member);
-                let asks = || inbox.reviews_asked(&round.open.pr, &round.open.author);
-                let sent = asks()
-                    .find(|sent| named(&sent.text, true))
-                    .or_else(|| asks().find(|sent| !named(&sent.text, false)))?;
-                Some(Call {
-                    group: vacant.group.clone(),
-                    to: member,
-                    at: sent.at,
-                    text: sent.text.clone(),
-                })
+    /// The open ask that calls for `vacant` already: it says what the last call did, or what one would say now. No
+    /// other counts, though it names the request: a question about it asks for no review.
+    fn asked(&self, round: &Round<'_>, vacant: &Vacant, last: Option<&Call>) -> Option<Call> {
+        let last = last.filter(|call| !call.nobody).map(|call| call.text.as_str());
+        let mut readers = round.readers(vacant).into_iter().filter(|member| !round.off(member));
+        readers.find_map(|to| {
+            let reader = Reader { to, nobody: false };
+            let words = Words {
+                round,
+                vacant,
+                reader: &reader,
+            }
+            .to_string();
+            let (at, text) = self.sends.room.read(|mailroom| {
+                let inbox = mailroom.inbox(&reader.to);
+                let sent = inbox.told(&[last.unwrap_or(&words), &words])?;
+                Some((sent.at, sent.text.clone()))
+            })?;
+            Some(Call {
+                group: vacant.group.clone(),
+                to: reader.to,
+                at,
+                text,
+                sha: round.sha.clone(),
+                nobody: false,
+                closed: None,
             })
+        })
+    }
+
+    /// `call` where it still keeps `vacant` from a new one, though no ask of it is open: for [`EVERY`] or until a
+    /// push, while its reader can fill the seat, so that who said "taken" reads on unasked.
+    fn kept(&mut self, call: &Call, round: &Round<'_>, vacant: &Vacant, now: Timestamp) -> Option<Call> {
+        let sits = call.to == MANAGER || round.readers(vacant).contains(&call.to);
+        if !sits || round.off(&call.to) || call.sha != *round.sha {
+            return None;
+        }
+        let closed = call.closed.unwrap_or_else(|| now.into());
+        let until = Timestamp::from(closed) + EVERY;
+        (now < until).then(|| {
+            self.wake(until);
+            Call {
+                closed: Some(closed),
+                ..call.clone()
+            }
         })
     }
 }
@@ -597,20 +625,22 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             let mut out: Vec<Call> = Vec::new();
             let mut seen = Vec::new();
             for seat in seats {
-                let stands = before
-                    .iter()
-                    .find(|call| call.group == seat.group && !seat.ended(call) && !round.off(&call.to));
+                let busy = out.iter().map(|call| call.to.clone()).collect();
+                let reader = self.reader(&round, seat, &busy, &given);
+                let mut last = before.iter().filter(|call| call.group == seat.group);
+                let last = last.find(|call| !seat.ended(call));
                 // An ask that moved to another member keeps its words, and its call goes with it.
-                let calls: Vec<&Call> = before.iter().chain(&out).collect();
-                let call = self.asked(&round, seat, &calls).or_else(|| stands.cloned());
+                let call = self.asked(&round, seat, last).or_else(|| match last? {
+                    // The word that nobody can fill the seat stays until somebody can.
+                    last if last.nobody => reader.nobody.then(|| last.clone()),
+                    last => self.kept(last, &round, seat, now),
+                });
                 let call = match call {
                     Some(call) => {
                         stand.insert(call.text.clone());
                         call
                     }
                     None => {
-                        let busy = out.iter().map(|call| call.to.clone()).collect();
-                        let reader = self.reader(&round, seat, &busy, &given);
                         let text = Words {
                             round: &round,
                             vacant: seat,
@@ -624,6 +654,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                             to: reader.to,
                             at: now.into(),
                             text,
+                            sha: sha.clone(),
+                            nobody: reader.nobody,
+                            closed: None,
                         }
                     }
                 };
@@ -632,6 +665,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                     readers: round.readers(seat),
                     name: members.directory.label(&call.to).to_owned(),
                     since: call.at,
+                    text: call.text.clone(),
                 });
                 out.push(call);
             }

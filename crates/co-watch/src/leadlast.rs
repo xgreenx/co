@@ -326,8 +326,6 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
         let open = self
             .staff
             .read(|index, roster| Open::all((index, roster), &questions, &self.routing, &self.looked))?;
-        let called = open.iter().filter(|open| open.called);
-        let called: HashSet<String> = called.map(|open| open.pr.to_string()).collect();
         let (mut wanted, unknown) = self.wanted(open);
         let waits = self.looked.waits.values().filter_map(|(_, wait)| wait.as_ref());
         self.looked.next = waits.map(|wait| wait.due).filter(|due| *due > now).min();
@@ -360,11 +358,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
         } else {
             self.github.heads(&prs)?
         };
-        for (url, rung) in told.0.iter().filter(|(url, _)| !stand.contains_key(*url)) {
-            // An ask for the verdict stands as the lead's call, which that duty ends.
-            if !(called.contains(url) && rung.decide.is_empty()) {
-                self.sends.take_back(&rung.text)?;
-            }
+        for (_, rung) in told.0.iter().filter(|(url, _)| !stand.contains_key(*url)) {
+            self.sends.take_back(&rung.text)?;
         }
         told.0 = stand;
 
