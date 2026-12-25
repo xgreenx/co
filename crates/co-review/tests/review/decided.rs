@@ -14,7 +14,7 @@ use co_ledger::Projects;
 use co_ledger::decisions::PAGE;
 use co_ledger::decisions::{Decision, Ends, Level, Reach};
 use co_review::decided::Holdings as _;
-use co_review::finish::How;
+use co_review::finish::{How, Proof};
 use co_review::plan::HandFile;
 use co_store::log::LogRow as _;
 use co_store::task::Step;
@@ -116,7 +116,8 @@ fn the_page_moves_a_decision_to_over_as_its_row_and_its_task_close() -> Outcome 
     let mut co = desk.co("manager");
     let (url, state) = (pull(pr!(9)), PrState::Merged);
     desk.write_as("manager", PrSettled { url, state })?;
-    co.finish(desk.id(), "A", How::Done(&[]), None::<&FakeGitHub>)?;
+    let left = [Proof::Link(pr!(9).to_owned())];
+    co.finish(desk.id(), "A", How::Done(&left), None::<&FakeGitHub>)?;
     assert_eq!(over(&desk.file(PAGE.name())), ["P-0001"]);
     let counts = || Ok::<_, Box<dyn Error>>(desk.store().holding_counts(&Projects::of(co.build)?)?);
     assert_eq!(counts()?, BTreeMap::from([(desk.task.clone(), 2)]));
