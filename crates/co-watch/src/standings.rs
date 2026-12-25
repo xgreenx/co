@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::{MergeTable, PrState, PullRequestRef, Repo, Ruling, Sha, Verdict, Whole as _};
-use co_github::{ByPr, Ci, GitHub, GitHubError, KeptCarry, MergeStatus, Tips};
+use co_github::{ByPr, Ci, GitHub, GitHubError, KeptCarry, MergeStatus, Step, Tips};
 use co_messages::messages::room::{Part, Room};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{
@@ -414,6 +414,8 @@ impl Look<'_> {
 pub struct Carried {
     heads: HashMap<(PullRequestRef, Sha), Option<Vec<Sha>>>,
     counts: HashMap<(PullRequestRef, Question), Option<bool>>,
+    /// What each request changes otherwise since a verdict, by the question whether it counts.
+    steps: HashMap<(PullRequestRef, Question), Option<Option<Step>>>,
 }
 
 /// A yes or no a carry gives on a verdict, by the commits that decide it.
@@ -478,13 +480,19 @@ impl Carried {
             .iter()
             .filter(|(_, told)| told.is_none())
             .map(|((pr, _), _)| pr);
-        heads.chain(counts)
+        let steps = self
+            .steps
+            .iter()
+            .filter(|(_, told)| told.is_none())
+            .map(|((pr, _), _)| pr);
+        heads.chain(counts).chain(steps)
     }
 
     /// Drops what it holds of each request that is not to `keep`.
     fn keep(&mut self, keep: impl Fn(&PullRequestRef) -> bool) {
         self.heads.retain(|(pr, _), _| keep(pr));
         self.counts.retain(|(pr, _), _| keep(pr));
+        self.steps.retain(|(pr, _), _| keep(pr));
     }
 
     fn counts(&self, pr: &PullRequestRef, question: Question) -> Result<bool, Untold> {
@@ -506,6 +514,11 @@ impl Carries for &Carried {
 
     fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, Untold> {
         self.counts(pr, Question::kept(sha, verdict))
+    }
+
+    fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, Untold> {
+        let told = self.steps.get(&(pr.clone(), Question::kept(sha, verdict)));
+        told.cloned().flatten().ok_or(Untold)
     }
 
     fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, Untold> {
@@ -558,6 +571,15 @@ impl<C: Carries + ?Sized> Carries for Recorder<'_, C> {
 
     fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, C::Error> {
         self.count(pr, Question::kept(sha, verdict), |carry| carry.kept(pr, sha, verdict))
+    }
+
+    fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, C::Error> {
+        let answer = self.carry.step(pr, sha, verdict);
+        let kept = answer.as_ref().ok().cloned();
+        self.carried
+            .steps
+            .insert((pr.clone(), Question::kept(sha, verdict)), kept);
+        answer
     }
 
     fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, C::Error> {

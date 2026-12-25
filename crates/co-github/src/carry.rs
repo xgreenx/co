@@ -982,6 +982,11 @@ impl<'a> Carry<'a> {
         told(pr).map_err(GitHubError::Kept)
     }
 
+    /// The tip of the base that `pr` is compared with.
+    pub fn tip(&mut self, pr: &PullRequestRef) -> Result<Sha> {
+        self.base(pr).map(|base| base.tip)
+    }
+
     fn alike(&self, repo: &Repo, pairs: [(&Sha, &Sha); 2], whole: bool) -> Result<bool> {
         self.known.alike(self.github, repo, pairs, whole)
     }

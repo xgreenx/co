@@ -23,6 +23,7 @@ mod plan;
 mod plan_one_row;
 mod query;
 mod queue;
+mod recalls;
 mod renamed;
 mod roster;
 mod snapshot;

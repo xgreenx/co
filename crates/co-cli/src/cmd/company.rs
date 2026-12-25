@@ -1832,7 +1832,10 @@ impl crate::Company<'_> {
     pub(crate) fn carry<'g>(&self, github: &'g impl GitHub) -> Result<Option<Carry<'g>>, Refusal> {
         Ok(match self.copy_folder() {
             Some(_) => None,
-            None => Some(Carry::new(github, Known::home(self.home()?), Carry::monotonic())),
+            None => {
+                let carry = Carry::new(github, Known::home(self.home()?), Carry::monotonic());
+                Some(carry.looking(self.config()?.routing.second_look.clone()))
+            }
         })
     }
 }

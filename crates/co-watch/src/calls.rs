@@ -15,7 +15,7 @@ use co_core::{
     At, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef, Refusal, Sha,
     ShortSha as _, StaffRow, TEAM_LEAD,
 };
-use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, KeptCarry};
+use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, KeptCarry, Measured};
 use co_messages::members::{KeptStaff, Members};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
@@ -33,6 +33,7 @@ pub use board::{CallBoard, CallNews, CalledSends, CallsRoute, Followed, OpenSeat
 
 use self::board::Moved;
 use crate::duty::{Duty, News, Tell};
+use crate::recalls::{Push, Pushes, Reader as PushReader};
 use crate::unbegun::Attendance;
 
 /// How often the requests are read with no change of a task and no event, at least.
@@ -67,6 +68,8 @@ pub struct Calls<G, A> {
     pub news: CallNews,
     /// Where the open seats are shown.
     pub board: CallBoard,
+    /// Where it is written whom the files that the approves name would have called.
+    pub pushes: Pushes,
     /// What the passes before found.
     pub looked: Looked,
 }
@@ -455,6 +458,40 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .collect())
     }
 
+    /// Writes whom the files that the approves of `task`'s request `open` name call at `live`'s commit; nothing where
+    /// nobody judged it before. A failure is told to the log alone: the calls go out all the same.
+    fn written(&self, open: &Open, task: &Task, live: &Live, carry: &mut Carry<'_>) {
+        let pr = &open.pr;
+        let base = carry.tip(pr);
+        let looks = task.turns(&mut Measured(carry)).looks(pr, &live.sha, None);
+        let push = match (base, looks) {
+            (_, Ok(looks)) if looks.is_empty() => return,
+            (Ok(base), Ok(looks)) => Push {
+                at: live.read.into(),
+                pr: pr.clone(),
+                task: open.task.clone(),
+                head: live.sha.clone(),
+                base,
+                enforced: self.config.routing.second_look.enforce_reviews,
+                readers: looks
+                    .iter()
+                    .map(|look| PushReader::of(look, task.reviewer(look.member, look.verdict)))
+                    .collect(),
+            },
+            (Err(error), _) => {
+                tracing::warn!(%error, %pr, "co_watch::calls: whom the named files call was not read");
+                return;
+            }
+            (_, Err(error)) => {
+                tracing::warn!(%error, %pr, "co_watch::calls: whom the named files call was not read");
+                return;
+            }
+        };
+        if let Err(error) = self.pushes.add(&push) {
+            tracing::warn!(%error, %pr, "co_watch::calls: whom the named files call was not written");
+        }
+    }
+
     /// The open seats of each of `open`, which GitHub told as ready, and the requests of which that is not known.
     fn vacancies(&mut self, open: &[Open]) -> (HashMap<PullRequestRef, Vec<Vacant>>, BTreeSet<String>) {
         let reads = Arc::clone(&self.carry);
@@ -471,16 +508,23 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             }
             let before = self.looked.vacant.get(&one.pr);
             let same = before.filter(|(events, sha, _)| *events == one.events && *sha == live.sha);
+            let pushed = before.is_none_or(|(_, sha, _)| *sha != live.sha);
+            let mut judged = |task: &Task| {
+                if pushed {
+                    self.written(one, task, live, &mut carry);
+                }
+                self.vacant(one, task, live, &mut carry)
+            };
             let seats = match (same, &one.changed) {
                 (Some((.., seats)), _) => Ok(seats.clone()),
-                (None, Some(task)) => self.vacant(one, task, live, &mut carry),
+                (None, Some(task)) => judged(task),
                 (None, None) => {
                     // Its commit moved and its task did not.
                     let read = self
                         .staff
                         .read(|index, _| index.task_of(&(&one.pr).into()).ok().flatten().cloned());
                     match read {
-                        Ok(Some(task)) => self.vacant(one, &task, live, &mut carry),
+                        Ok(Some(task)) => judged(&task),
                         Ok(None) | Err(_) => {
                             unknown.insert(one.pr.to_string());
                             continue;

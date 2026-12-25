@@ -5,6 +5,7 @@ use std::fmt;
 
 use co_core::{DEVELOPER, Decision, Globs, PullRequestRef, Sha, Subject, TEAM_LEAD, Verdict};
 use co_github::Step;
+use indexmap::IndexMap;
 
 use super::turn::Tally;
 use super::{Carries, Entry, Turns};
@@ -24,6 +25,8 @@ pub enum Recall {
     Unnamed(String),
     /// Another member asks for a change in the same position.
     Refused,
+    /// It asked for a change itself.
+    Asked,
 }
 
 impl fmt::Display for Recall {
@@ -35,18 +38,19 @@ impl fmt::Display for Recall {
             Recall::Named(file) => write!(f, "named {file}"),
             Recall::Unnamed(file) => write!(f, "nobody named {file}"),
             Recall::Refused => f.write_str("its position asks for a change"),
+            Recall::Asked => f.write_str("asked for a change"),
         }
     }
 }
 
-/// An approve given at an earlier commit, over what changed since.
+/// A reviewer's last verdict given at an earlier commit, over what changed since.
 #[derive(Clone, Debug)]
 pub struct Look<'t> {
     /// Its member.
     pub member: &'t str,
-    /// The approve.
+    /// The verdict.
     pub verdict: &'t Verdict,
-    /// What the request changes otherwise since.
+    /// What the request changes otherwise since; nothing where it was read as it is, or for one that asks for a change.
     pub step: Step,
     /// Why its reviewer reads the request again; none where the approve stands.
     pub recall: Option<Recall>,
@@ -60,6 +64,8 @@ pub(crate) struct Recalls<'a, 't> {
     pub(crate) tally: &'a Tally<'t>,
     /// The thread's entries, oldest first, without the author's own.
     pub(crate) thread: Vec<(Seat<'t>, &'t Verdict)>,
+    /// The head.
+    pub(crate) sha: Option<&'a Sha>,
 }
 
 impl<'t> Recalls<'_, 't> {
@@ -92,18 +98,30 @@ impl<'t> Recalls<'_, 't> {
             .or_else(|| seats().next())
     }
 
-    /// The positions in which a member's last verdict asks for a change.
-    fn refusing(&self) -> BTreeSet<&'t str> {
-        let last: indexmap::IndexMap<Seat<'t>, &Verdict> = self.thread.iter().copied().collect();
-        let refusing = last
-            .into_iter()
-            .filter(|(_, verdict)| verdict.decision == Decision::Changes);
-        refusing.map(|((_, role), _)| role).collect()
-    }
-
-    /// Each approve that was given at an earlier commit, with why its reviewer reads the request again.
+    /// Each reviewer whose last verdict was given at an earlier commit, with why it reads the request again.
     pub(crate) fn looks(self) -> Vec<Look<'t>> {
-        let (one, refusing) = (self.one(), self.refusing());
+        let one = self.one();
+        let last: IndexMap<Seat<'t>, &'t Verdict> = self.thread.iter().copied().collect();
+        let asking = last.iter().filter(|(_, verdict)| verdict.decision == Decision::Changes);
+        let refusing: BTreeSet<&str> = asking.map(|((_, role), _)| *role).collect();
+        // Those that need no list: what they read stands, or they asked for a change.
+        let plain = last
+            .iter()
+            .filter(|(seat, verdict)| verdict.sha.as_ref() != self.sha && !self.tally.stepped.contains_key(*seat));
+        let plain = plain.filter_map(|(&(member, role), &verdict)| {
+            let recall = match verdict.decision {
+                Decision::Changes => Some(Recall::Asked),
+                // GitHub does not show what changed since, or the task counts it no more.
+                Decision::Approve if !self.tally.whole.contains_key(&(member, role)) => return None,
+                Decision::Approve => None,
+            };
+            Some(Look {
+                member,
+                verdict,
+                step: Step::default(),
+                recall,
+            })
+        });
         let approves = self.tally.whole.values().filter(|v| v.decision == Decision::Approve);
         let given: Vec<&Verdict> = approves
             .copied()
@@ -139,20 +157,26 @@ impl<'t> Recalls<'_, 't> {
                     recall: recall(),
                 }
             })
+            .chain(plain)
             .collect()
     }
 }
 
 impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
-    /// Each approve of `pr` that was given before `sha` and that the changes since may leave standing, with why its
-    /// reviewer reads the request again. `until` as in [`Turns::ballots`].
+    /// Each reviewer of `pr` whose last verdict was given before `sha`, with why it reads the request again; without one
+    /// of whom GitHub does not show what changed since. `until` as in [`Turns::ballots`].
     pub fn looks(&mut self, pr: &PullRequestRef, sha: &Sha, until: Option<usize>) -> Result<Vec<Look<'t>>, C::Error> {
         let subject = Subject::from(pr);
         let tally = self.tally(&subject, Some(sha), until)?;
-        Ok(self.recalls(&tally, &subject, until).looks())
+        Ok(self.recalls(&tally, (&subject, Some(sha)), until).looks())
     }
 
-    pub(crate) fn recalls<'a>(&self, tally: &'a Tally<'t>, subject: &Subject, until: Option<usize>) -> Recalls<'a, 't> {
+    pub(crate) fn recalls<'a>(
+        &self,
+        tally: &'a Tally<'t>,
+        (subject, sha): (&Subject, Option<&'a Sha>),
+        until: Option<usize>,
+    ) -> Recalls<'a, 't> {
         let task = self.task;
         let author = subject.pull_request().and_then(|pr| task.self_reviewer(pr));
         let thread = task.thread(subject);
@@ -164,6 +188,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         Recalls {
             tally,
             thread: given.filter(|((member, _), _)| Some(*member) != author).collect(),
+            sha,
         }
     }
 }

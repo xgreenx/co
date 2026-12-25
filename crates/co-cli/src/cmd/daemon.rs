@@ -101,6 +101,7 @@ use co_watch::passedkeys::PassedKeys;
 use co_watch::power::{Pmset, Power};
 use co_watch::published::Releases;
 use co_watch::quiet::SlowBuilds;
+use co_watch::recalls::Pushes;
 use co_watch::reminders::DueReminders;
 use co_watch::resolved::Resolved;
 use co_watch::ring::RingState;
@@ -518,7 +519,8 @@ impl Daemon {
             store
         });
         let known = Known::home(&home);
-        let carry = KeptCarry::new(serves.github(&main), known.clone(), Carry::monotonic());
+        let carry = KeptCarry::new(serves.github(&main), known.clone(), Carry::monotonic())
+            .looking(config.routing.second_look.clone());
         Ok(Daemon {
             known,
             carry: Arc::new(carry),
@@ -1068,6 +1070,7 @@ impl Daemon {
                 attendance: Present(self.standings(room, self.limits()?)),
                 news: calls,
                 board,
+                pushes: Pushes(Records::of(&self.home, &self.id).folder.join(Pushes::FILE)),
                 looked: calls::Looked::default(),
             };
             running.start(&duties, calls).map_err(started)?;

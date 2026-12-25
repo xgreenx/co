@@ -88,6 +88,7 @@ impl LiveLooks {
     /// Which approves count at a head.
     fn carry(&self) -> Carry<'_> {
         Carry::new(&*self.github, self.known.clone(), Carry::monotonic())
+            .looking(self.config.routing.second_look.clone())
     }
 
     /// What the buttons do. A sentence that can't be read is left out; the act stays what it is.

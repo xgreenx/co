@@ -627,7 +627,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         if tally.stepped.is_empty() {
             return Ok(tally.whole);
         }
-        let looks = self.recalls(&tally, subject, until).looks();
+        let looks = self.recalls(&tally, (subject, sha), until).looks();
         let stand = looks.into_iter().filter(|look| look.recall.is_none());
         let stand: Vec<_> = stand
             .map(|look| ((look.member, look.verdict.role.as_str()), look.verdict))
