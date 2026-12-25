@@ -6,7 +6,7 @@ use std::sync::Arc;
 use co_core::daemon::Serves as _;
 use co_core::{Build, Created};
 use co_page::link::PrLink;
-use co_page::plans::RowState;
+use co_page::plans::Progress;
 use co_page::wishes::{Kind, Wish, WishList, Wishes};
 use co_shown::Line;
 
@@ -41,6 +41,7 @@ impl Page {
         WishList {
             build: Build::at(self.home.path().join("build")),
             store: Arc::clone(self.store().reading()),
+            questions: self.questions.clone(),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
         }
@@ -52,7 +53,7 @@ fn company() -> Page {
     let page = Page::open();
     page.hire("local_dev", "dev-1");
     let rows = [
-        "Cart | dev-1 | open",
+        "Cart | dev-1 (took; was free (developer)) | open",
         "Till | dev-1 | done",
         "Shelf | free (developer) | open",
         "Door | dev-1 | open after Cart",
@@ -65,7 +66,7 @@ fn company() -> Page {
 }
 
 /// The rows of `wish` with their states, then those no plan has.
-fn rows(wish: &Wish) -> (Vec<(&str, RowState)>, Vec<&str>) {
+fn rows(wish: &Wish) -> (Vec<(&str, Progress)>, Vec<&str>) {
     let rows = wish.rows.iter().map(|row| (row.row.as_str(), row.state));
     (rows.collect(), wish.lost.iter().map(|row| row.row.as_str()).collect())
 }
@@ -91,7 +92,7 @@ fn a_wish_says_what_it_is_and_which_rows_make_it() {
         (wish.number, wish.wish.as_str(), text(&wish.said), text(&wish.section)),
         (Some(7), "A shelf of books", "23 Dec".into(), "The shop".into())
     );
-    assert_eq!(rows(wish), (vec![("Shelf", RowState::Waiting)], vec![]));
+    assert_eq!(rows(wish), (vec![("Shelf", Progress::Waiting)], vec![]));
     let link = PrLink {
         owner: "acme".into(),
         repo: "shop".into(),

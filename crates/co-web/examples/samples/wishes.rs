@@ -31,7 +31,7 @@ const LIST: &str = "\
 
 /// The rows of the plans its wishes name.
 const PLANS: [&str; 2] = [
-    "| Calendar | dev-1 | open |\n| Paper | dev-1 | done |\n",
+    "| Calendar | dev-1 (took; was free (developer)) | open |\n| Paper | dev-1 | done |\n",
     "| Stops | dev-1 | done |\n| Ferry | dev-1 | dropped |\n",
 ];
 
@@ -46,6 +46,7 @@ pub(crate) fn sample() -> Outcome<Wishes> {
     }
     fs::write(company.tasks().join("T-0001/wishes.md"), LIST)?;
     let route = WishList {
+        questions: company.room(Vec::new())?,
         build: company.build(),
         store: Arc::clone(company.store().reading()),
         staff: company.staff(),

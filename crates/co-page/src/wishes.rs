@@ -6,13 +6,14 @@ use co_core::daemon::{Route, Serves};
 use co_core::{Build, PullRequestRef, Refusal, Repo, TaskId};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, PageFile, Screens};
+use co_store::raised::TellsQuestions;
 use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
 use co_store::{Plan, TableLine};
 use serde::{Deserialize, Serialize};
 
 use crate::link::PrLink;
-use crate::plans::{Named, Places, Plans, RowState, TaskRow, named, tasks};
+use crate::plans::{Named, Places, Plans, Progress, RowsNow, TaskRow, named, tasks};
 use crate::reader::Reader;
 
 /// `page.wishes`: the list `page.toml` names, in its order.
@@ -102,6 +103,8 @@ pub struct WishList {
     pub store: Arc<ReadStore>,
     /// The members and the tasks' repositories.
     pub staff: Arc<KeptStaff>,
+    /// The questions a row may wait for.
+    pub questions: Arc<dyn TellsQuestions + Send + Sync>,
     /// The judge of what the page never shows.
     pub screens: Arc<dyn Screens>,
 }
@@ -127,26 +130,38 @@ impl Serves for WishList {
         let cells: Vec<String> = cells.collect();
         let places = self.staff.read(|index, _| Places::of(index))?;
         let plans = Plans::of(&self.store, cells.iter().flat_map(|cell| tasks(cell)));
-        let plans = self.staff.read(|index, _| plans.beside(&[], index, self.store.now()))?;
+        let sources = Sources {
+            now: RowsNow::of(&self.store, &self.staff, &*self.questions)?,
+            plans,
+            places,
+        };
         let keeper = path.split('/').next().unwrap_or_default();
         let wishes = list.lines().filter_map(|line| {
             // A bare `#7` in a line is a pull request of the task that keeps the list or of one the line names.
             let named = tasks(line.cell(ROW).unwrap_or_default());
             let repos = named
-                .flat_map(|task| places.repos(task.as_str()))
-                .chain(places.repos(keeper));
-            reader.wish(&line, &plans, &places, &repos.collect::<Vec<_>>())
+                .flat_map(|task| sources.places.repos(task.as_str()))
+                .chain(sources.places.repos(keeper));
+            reader.wish(&line, &sources, &repos.collect::<Vec<_>>())
         });
         Ok(Wishes {
             wishes: wishes.collect(),
-            unread: plans.unread(),
+            unread: sources.plans.unread(),
         })
     }
 }
 
+/// What the rows that the wishes name are read from.
+struct Sources {
+    plans: Plans,
+    places: Places,
+    now: RowsNow,
+}
+
 impl Reader {
     /// The wish `line` of the list holds; none for a line that holds none, or names what the page never shows.
-    fn wish(&self, line: &TableLine<'_>, plans: &Plans, places: &Places, repos: &[Repo]) -> Option<Wish> {
+    fn wish(&self, line: &TableLine<'_>, sources: &Sources, repos: &[Repo]) -> Option<Wish> {
+        let Sources { plans, places, now } = sources;
         let (kind, wish) = match (line.cell(ACTION), line.cell(WISH)) {
             (Some(action), _) => (Kind::Action, action),
             (None, Some(wish)) => (Kind::Wish, wish),
@@ -176,7 +191,7 @@ impl Reader {
                         .screen
                         .names([task.as_str(), &written.line], &places.repos(task.as_str())) => {}
                 Some(written) => {
-                    let state = self.row_state(written, &plan.rows, plans);
+                    let state = now.progress(&task, written);
                     rows.extend(row.map(|row| TaskRow { task, row, state }));
                 }
             }
@@ -209,14 +224,14 @@ impl Reader {
 /// merge. All rows done says nothing of whether the thing is live, so the written state stands and differs.
 fn reckoned<'w>(written: &'w str, rows: &[TaskRow]) -> (&'w str, bool) {
     let states = rows.iter().map(|row| row.state);
-    let mut counted = states.filter(|state| *state != RowState::Dropped).peekable();
+    let mut counted = states.filter(|state| *state != Progress::Dropped).peekable();
     if counted.peek().is_none() || ![PLANNED, IN_WORK].contains(&written) {
         return (written, false);
     }
-    if counted.clone().all(|state| state == RowState::Done) {
+    if counted.clone().all(|state| state == Progress::Done) {
         return (written, true);
     }
-    match written == PLANNED && counted.any(|state| state != RowState::Waiting) {
+    match written == PLANNED && counted.any(|state| state != Progress::Waiting) {
         true => (IN_WORK, true),
         false => (written, false),
     }

@@ -770,6 +770,7 @@ impl<'d> Routes<'d> {
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
         let open = self.open_tasks();
         let rows = TaskPlan {
+            questions: self.room.clone(),
             store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -835,6 +836,7 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
         };
         let wishes = WishList {
+            questions: self.room.clone(),
             build: self.daemon.build.clone(),
             store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
