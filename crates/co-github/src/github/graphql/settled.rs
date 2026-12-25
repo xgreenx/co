@@ -4,7 +4,6 @@ use co_core::{PrState, Sha};
 use serde::Deserialize;
 
 use crate::github::graphql::{Author, Fragment, Named, Oid, STATE_BATCH};
-use crate::github::login::Login;
 use crate::github::pull_request::{Association, Settlement, Title};
 use crate::github::stamp::Stamp;
 
