@@ -20,7 +20,9 @@
           "taken": "2026-05-04T09:35:00+00:00",
           "written": null,
           "free_for": null,
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "taken"
         },
         {
           "id": "Basket",
@@ -33,7 +35,9 @@
           "taken": null,
           "written": null,
           "free_for": null,
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Receipt",
@@ -43,7 +47,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Search",
@@ -53,7 +59,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Labels",
@@ -63,7 +71,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Opening",
@@ -73,7 +83,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Stock",
@@ -83,12 +95,20 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         }
       ],
       "filled": {
         "done": 18,
         "all": 25
+      },
+      "points": {
+        "open": 0,
+        "done": 36,
+        "open_without": 7,
+        "done_without": 0
       },
       "spec": null,
       "prs": [
@@ -137,7 +157,9 @@
           "taken": null,
           "written": null,
           "free_for": null,
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Routes",
@@ -147,7 +169,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Delays",
@@ -157,7 +181,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Holidays",
@@ -167,7 +193,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Night",
@@ -177,7 +205,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Map",
@@ -187,7 +217,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Screen",
@@ -197,7 +229,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Sound",
@@ -207,7 +241,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Tickets",
@@ -217,7 +253,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Colours",
@@ -227,7 +265,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Print",
@@ -237,12 +277,20 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         }
       ],
       "filled": {
         "done": 9,
         "all": 20
+      },
+      "points": {
+        "open": 0,
+        "done": 18,
+        "open_without": 11,
+        "done_without": 0
       },
       "spec": null,
       "prs": [
@@ -282,6 +330,12 @@
         "done": 8,
         "all": 8
       },
+      "points": {
+        "open": 0,
+        "done": 16,
+        "open_without": 0,
+        "done_without": 0
+      },
       "spec": null,
       "prs": [],
       "decisions": [],
@@ -306,7 +360,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Names",
@@ -316,7 +372,9 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         },
         {
           "id": "Paper",
@@ -326,12 +384,20 @@
           "taken": null,
           "written": null,
           "free_for": "developer",
-          "on_hold": null
+          "on_hold": null,
+          "points": null,
+          "state": "open"
         }
       ],
       "filled": {
         "done": 3,
         "all": 6
+      },
+      "points": {
+        "open": 0,
+        "done": 6,
+        "open_without": 3,
+        "done_without": 0
       },
       "spec": null,
       "prs": [],
@@ -350,6 +416,12 @@
       "merges_without_owner": true,
       "rows": [],
       "filled": null,
+      "points": {
+        "open": 0,
+        "done": 0,
+        "open_without": 0,
+        "done_without": 0
+      },
       "spec": null,
       "prs": [],
       "decisions": [],

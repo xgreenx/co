@@ -17,7 +17,7 @@ use co_store::order::Orders;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::store::ReadStore;
 use co_store::task::{Place, Step, Take, Task, TaskFile, Tasks as _};
-use co_store::{Plan, Row, RowState, unmarked};
+use co_store::{Plan, Points, Row, RowState, unmarked};
 use indexmap::IndexMap;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -29,7 +29,7 @@ pub use prs::{Next, OpenPr};
 
 use crate::decisions::Places;
 use crate::features::{FeatureCounts, Specs, Told, Unread};
-use crate::plans::ids;
+use crate::plans::{RowsNow, ids};
 use crate::reader::{Links as _, Reader};
 use crate::written::Written;
 
@@ -80,6 +80,9 @@ pub struct OpenTask {
     pub rows: Vec<OpenRow>,
     /// How much of its plan is done; none for a plan without rows.
     pub filled: Option<Filled>,
+    /// How much work its plan is, by the points of the rows counted there.
+    #[serde(default)]
+    pub points: Work,
     /// How many of its features are how far; none where it has none.
     #[serde(default)]
     pub spec: Option<Told<FeatureCounts>>,
@@ -112,6 +115,58 @@ pub struct OpenRow {
     pub free_for: Option<Line>,
     /// What it waits for, where its state says so.
     pub on_hold: Option<Line>,
+    /// How much work it is; none where its plan says not.
+    #[serde(default)]
+    pub points: Option<Points>,
+    /// Where it stands.
+    #[serde(default)]
+    pub state: Stand,
+}
+
+/// Where an open row stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stand {
+    /// Whoever it is for may begin it.
+    Open,
+    /// A member took it and works on it.
+    Taken,
+    /// It cannot begin until something else has come.
+    Waits,
+    /// A person holds it.
+    Held,
+    /// The member who took it has a request of it open.
+    InReview,
+    /// Something this reader has no word for.
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+impl From<RowState<'_>> for Stand {
+    fn from(state: RowState<'_>) -> Stand {
+        match state {
+            RowState::Ready(_) => Stand::Open,
+            RowState::Taken(_) => Stand::Taken,
+            RowState::Waits { .. } => Stand::Waits,
+            RowState::Held(_) => Stand::Held,
+            RowState::InReview { .. } => Stand::InReview,
+            RowState::Done | RowState::Dropped => Stand::Other,
+        }
+    }
+}
+
+/// How much work a plan is: the sums of its rows' points, and how many rows say none and so are in no sum.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Work {
+    /// The open rows' points.
+    pub open: u32,
+    /// The done ones'.
+    pub done: u32,
+    /// How many open rows say no points.
+    pub open_without: usize,
+    /// How many done ones say none.
+    pub done_without: usize,
 }
 
 /// How many of a plan's rows are done.
@@ -190,12 +245,13 @@ impl Serves for OpenTasks {
         let specs = Specs::of(&self.store, shown.iter().map(|head| &head.id), &tasks)
             .inspect_err(|error| tracing::warn!(%error, "co-page: how far the features are is not known"))
             .ok();
+        let now = RowsNow::of(&self.store, &self.staff, &*self.questions)?;
         let read = shown.into_iter().map(|head| {
             let decided = standing.as_ref().map(|(standing, places)| {
                 let own = standing.get(head.id.as_str()).map_or(&[][..], Vec::as_slice);
                 reader.decided(own, places)
             });
-            self.open_task(head, decided, specs.as_ref(), &reader)
+            self.open_task(head, decided, specs.as_ref(), (&reader, &now))
         });
         let read: Vec<(OpenTask, bool)> = read.collect();
         let mut unread_in: Vec<TaskId> = missing;
@@ -215,7 +271,7 @@ impl OpenTasks {
         head: Head,
         decided: Option<Vec<Decided>>,
         specs: Option<&Specs>,
-        reader: &Reader,
+        (reader, now): (&Reader, &RowsNow),
     ) -> (OpenTask, bool) {
         let text = |file| {
             let text = self.store.text(head.id.as_str(), file);
@@ -225,7 +281,7 @@ impl OpenTasks {
         let (plan, intake) = (text(TaskFile::Plan), text(TaskFile::Intake));
         let whole = plan.is_some() && intake.is_some() && decided.is_some();
         let written = self.written.lines(&self.store, &head.id);
-        let (rows, filled) = reader.rows(&head, &Plan::from(plan.unwrap_or_default().as_str()), &written);
+        let (rows, filled, points) = reader.rows(&head, &Plan::from(plan.unwrap_or_default().as_str()), &written, now);
         let task = OpenTask {
             title: reader.line(&head.title, &head.repos),
             goal: intake.as_deref().and_then(|intake| reader.goal(&head, intake)),
@@ -236,6 +292,7 @@ impl OpenTasks {
             merges_without_owner: head.merges_without_owner,
             rows,
             filled,
+            points,
             spec: match specs {
                 Some(specs) => specs.counts(&head.id),
                 None => Some(Told::Unread(Unread::Unread)),
@@ -272,6 +329,7 @@ struct Numbered<'r> {
     /// Its id on the page.
     id: &'r str,
     written: Option<At>,
+    state: Stand,
 }
 
 impl Head {
@@ -312,10 +370,17 @@ impl Reader {
         self.line(&unmarked(&paragraph[..end]), &head.repos)
     }
 
-    /// The open rows of `plan`, the plan of the task of `head` with its lines `written`, and how many of its rows are done. A row that names what
-    /// the page never shows is in neither.
-    fn rows(&self, head: &Head, plan: &Plan, written: &BTreeMap<String, Timestamp>) -> (Vec<OpenRow>, Option<Filled>) {
+    /// The open rows of `plan`, the plan of the task of `head` with its lines `written`, each where it stands `now`, how
+    /// many of its rows are done, and how much work they are. A row that names what the page never shows is in none.
+    fn rows(
+        &self,
+        head: &Head,
+        plan: &Plan,
+        written: &BTreeMap<String, Timestamp>,
+        now: &RowsNow,
+    ) -> (Vec<OpenRow>, Option<Filled>, Work) {
         let mut open = Vec::new();
+        let mut work = Work::default();
         let mut filled = Filled { done: 0, all: 0 };
         let rows = plan.rows();
         for (row, id) in rows.iter().zip(ids(&rows)) {
@@ -323,25 +388,41 @@ impl Reader {
             if names {
                 continue;
             }
+            let points = row.points.map_or(0, |points| u32::from(u8::from(points)));
+            let without = usize::from(row.points.is_none());
             match RowState::ended(row) {
-                Some(RowState::Done) => filled.done += 1,
-                None if row.open() => open.push(self.row(
-                    &Numbered {
-                        row,
-                        id: &id,
-                        written: written.get(&row.line).map(|at| At::from(*at)),
-                    },
-                    head,
-                )),
+                Some(RowState::Done) => {
+                    filled.done += 1;
+                    work.done += points;
+                    work.done_without += without;
+                }
+                None if row.open() => {
+                    work.open += points;
+                    work.open_without += without;
+                    open.push(self.row(
+                        &Numbered {
+                            row,
+                            id: &id,
+                            written: written.get(&row.line).map(|at| At::from(*at)),
+                            state: now.stand(&head.id, row),
+                        },
+                        head,
+                    ));
+                }
                 _ => continue,
             }
             filled.all += 1;
         }
-        (open, (filled.all > 0).then_some(filled))
+        (open, (filled.all > 0).then_some(filled), work)
     }
 
     fn row(&self, numbered: &Numbered<'_>, head: &Head) -> OpenRow {
-        let Numbered { row, id, written } = *numbered;
+        let Numbered {
+            row,
+            id,
+            written,
+            state,
+        } = *numbered;
         let repos = &head.repos;
         let label = self.label(row, repos);
         OpenRow {
@@ -353,6 +434,8 @@ impl Reader {
             written,
             free_for: row.free_for().and_then(|role| self.line(role, repos)),
             on_hold: row.on_hold().and_then(|state| self.line(&unmarked(state), repos)),
+            points: row.points,
+            state,
         }
     }
 }

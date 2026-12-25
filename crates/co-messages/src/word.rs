@@ -104,6 +104,13 @@ pub enum Word {
         /// Its new orbit.
         to: Orbit,
     },
+    /// Gives a row of a task's plan up.
+    Cancel {
+        /// The task.
+        task: TaskId,
+        /// The row.
+        row: RowName,
+    },
     /// Stops all work.
     Stop,
     /// Lets all work go on after a stop.
@@ -160,6 +167,7 @@ impl Word {
             | Word::Free { .. }
             | Word::Orbit { .. }
             | Word::RowOrbit { .. }
+            | Word::Cancel { .. }
             | Word::Stop
             | Word::GoOn
             | Word::Later { .. }
@@ -178,6 +186,7 @@ impl Word {
             | Word::Free { task, .. }
             | Word::Orbit { task, .. }
             | Word::RowOrbit { task, .. }
+            | Word::Cancel { task, .. }
             | Word::Pause { task, .. } => Some(task),
             Word::Answer { .. }
             | Word::AskBack { .. }
@@ -208,6 +217,7 @@ impl Word {
             | Word::About { .. }
             | Word::Staff { .. }
             | Word::Assign { .. }
+            | Word::Cancel { .. }
             | Word::Stop
             | Word::GoOn
             | Word::Undo { .. } => false,
@@ -236,6 +246,7 @@ impl Word {
             Word::Free { task, on: false } => format!("In {task}, ask me before every merge."),
             Word::Orbit { task, to } => format!("Move {task} to {}.", Place(*to)),
             Word::RowOrbit { task, row, to } => format!("Move {row} of {task} to {}.", Place(*to)),
+            Word::Cancel { task, row } => format!("Cancel {row} of {task}."),
             Word::Stop => "Stop all work.".to_owned(),
             Word::GoOn => "Let all work go on.".to_owned(),
             Word::Later { item, until } => {
