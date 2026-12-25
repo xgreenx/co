@@ -309,9 +309,9 @@ impl Desk {
 
     /// The same desk where one of `requires` alone reviews a move of the line in `path` that names a commit of `of`,
     /// and none where it is empty.
-    pub(crate) fn with_a_line_pinned(mut self, path: &str, of: &str, requires: &[&str]) -> Outcome<Desk> {
+    pub(crate) fn with_a_line_pinned(mut self, repo: &str, path: &str, of: &str, requires: &[&str]) -> Outcome<Desk> {
         self.config.approvals.merge.pins.push(PinnedLine {
-            repo: REPO.parse()?,
+            repo: repo.parse()?,
             path: path.to_owned(),
             key: "commit".to_owned(),
             of: of.parse()?,

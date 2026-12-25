@@ -505,24 +505,34 @@ impl Company<'_, Store> {
                 mergeable,
             } = looked;
             let merged = match mergeable {
-                Ok(mergeable) => {
-                    let pinned = mergeable.pinned.clone();
-                    mergeable.merge(&by, |method, yes| {
-                        // It may take seconds, in which a stop can come.
-                        before(request, method);
-                        let yes = self.unstopped(by.github, request, yes)?;
-                        if let Some((task_id, proven)) = pinned {
-                            self.proven(request, &task_id, &proven)?;
-                        }
-                        Ok(yes)
-                    })
-                }
+                Ok(mergeable) => self.land(&by, mergeable, &before),
                 Err(why) => self
                     .merged_with_approval(&by, request, state.as_ref(), &before)
                     .unwrap_or_else(|| Err(why.into())),
             };
             moved |= merged.is_ok();
             Attempt { request, state, merged }
+        })
+    }
+
+    /// Merges what `mergeable` holds: `before` hears how as it is about to start, then the store is read last for a stop,
+    /// and a pinned line that moves on its facts has them written into its thread.
+    fn land<G: GitHub, A: Acting>(
+        &mut self,
+        by: &Merging<'_, G, A>,
+        mergeable: Mergeable<'_>,
+        before: impl Fn(&MergeRequest, MergeMethod),
+    ) -> Result<Merged, Refusal> {
+        let request = mergeable.request;
+        let pinned = mergeable.pinned.clone();
+        mergeable.merge(by, |method, yes| {
+            // It may take seconds, in which a stop can come.
+            before(request, method);
+            let yes = self.unstopped(by.github, request, yes)?;
+            if let Some((task_id, proven)) = pinned {
+                self.proven(request, &task_id, &proven)?;
+            }
+            Ok(yes)
         })
     }
 

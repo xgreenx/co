@@ -16,7 +16,7 @@ use co_core::{
 };
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at, opened};
 use co_fixtures::pr;
-use co_fixtures::tasks::{AT, HEAD, URL, commit_id, pull, step, subject, verdict_of};
+use co_fixtures::tasks::{AT, HEAD, REPO, URL, commit_id, pull, step, subject, verdict_of};
 use co_github::{
     Act, ActError, Acting, Activity, AskAgain, Association, Before, Ci, GitHubReview, Head, HeldBack, IssueText, Login,
     MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PR_FILES, ReviewDecision, ReviewState, RollupState, Seen,
@@ -946,10 +946,12 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
 #[test]
 fn the_authors_approve_never_stands_for_the_review_of_a_pinned_line() -> Outcome {
     let task = Desk::open()?.task;
-    let desk =
-        Desk::open()?
-            .on_own_checks(vec![&task])?
-            .with_a_line_pinned("docs/site.toml", SECOND_REPO, &["team-lead"])?;
+    let desk = Desk::open()?.on_own_checks(vec![&task])?.with_a_line_pinned(
+        REPO,
+        "docs/site.toml",
+        SECOND_REPO,
+        &["team-lead"],
+    )?;
     desk.write_as("developer", approve(URL, "developer", &["team-lead"]))?;
     let unproven = "since its pinned line's fact fails: it changes more than the `commit` line of docs/site.toml";
     let [lacks] = lacks("team-lead");
