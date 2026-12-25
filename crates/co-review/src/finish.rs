@@ -18,6 +18,9 @@ use co_store::{Plan, Row, Wait, Waits};
 use crate::company::{Company, CompanyError, not_one};
 use crate::plan::{HandFile, LastPlanned, Planned};
 
+mod seen;
+pub use seen::{LiveLook, LiveLookError};
+
 /// What a row leaves, by which its end is shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Proof {
@@ -73,11 +76,20 @@ impl fmt::Display for Proof {
     }
 }
 
+/// What a member says of a row that is done.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Done<'a> {
+    /// What it leaves beside its merged pull requests.
+    pub results: &'a [Proof],
+    /// What was seen of it live.
+    pub seen: Option<&'a LiveLook>,
+}
+
 /// How a row ends.
 #[derive(Clone, Copy, Debug)]
 pub enum How<'a> {
-    /// Its work is in, and leaves these beside its merged pull requests.
-    Done(&'a [Proof]),
+    /// Its work is in.
+    Done(Done<'a>),
     /// Its lead gives it up, for this reason.
     Dropped(&'a str),
 }
@@ -440,7 +452,7 @@ impl Company<'_> {
     /// then a named result is enough. A row that is over is left as it is.
     ///
     /// The other rows of the owner that its merged pull requests are for end with it, but for one that waits or has
-    /// another pull request open.
+    /// another pull request open. A row that changes a program says what was seen of it live, else it is refused.
     pub fn finish(
         &mut self,
         task_id: &TaskId,
@@ -458,7 +470,7 @@ impl Company<'_> {
         )?;
         let linked = task.prs.keys().cloned();
         let given = match how {
-            How::Done(proofs) => proofs,
+            How::Done(done) => done.results,
             How::Dropped(_) => &[],
         };
         let given = given.iter().filter_map(|proof| match proof {
@@ -507,8 +519,8 @@ impl Company<'_> {
                 .into());
             }
             let (state, results, dropped, joined) = match how {
-                How::Done(proofs) => {
-                    for proof in proofs {
+                How::Done(done) => {
+                    for proof in done.results {
                         self.holds(proof, &states)?;
                     }
                     let ending = Ending {
@@ -518,7 +530,12 @@ impl Company<'_> {
                         states: &states,
                         plans: &before,
                     };
-                    ("done", ending.results(proofs)?, None, ending.joined())
+                    let (results, joined) = (ending.results(done.results)?, ending.joined());
+                    ending.seen(done, &results)?;
+                    for (row, results) in &joined {
+                        Ending { row, ..ending }.seen(done, results)?;
+                    }
+                    ("done", results, None, joined)
                 }
                 How::Dropped(because) => {
                     if because.trim().is_empty() {
@@ -528,7 +545,11 @@ impl Company<'_> {
                 }
             };
             let shared = joined.iter().flat_map(|(_, results)| results);
-            for text in results.iter().chain(&dropped).chain(shared) {
+            let seen = match how {
+                How::Done(done) => done.seen.map(ToString::to_string),
+                How::Dropped(_) => None,
+            };
+            for text in results.iter().chain(&dropped).chain(&seen).chain(shared) {
                 self.clean(text)?;
             }
             let last = LastPlanned::of(store, task_id.as_str())?;
@@ -553,6 +574,7 @@ impl Company<'_> {
                 row: row.id().to_owned(),
                 results: results.clone(),
                 dropped,
+                seen: seen.clone(),
             };
             let mut task = self.append(write, task_id.as_str(), finished.into(), None)?;
             for (row, results) in &joined {
@@ -560,6 +582,7 @@ impl Company<'_> {
                     row: row.id().to_owned(),
                     results: results.clone(),
                     dropped: None,
+                    seen: seen.clone(),
                 };
                 task = self.append(write, task_id.as_str(), finished.into(), None)?;
             }

@@ -478,7 +478,12 @@ impl Case {
 
     /// `row` of the task ended by `key` with a page it leaves.
     fn finished(&self, key: &str, row: &str) -> Ran {
-        let left = ["--result", "https://example.org/left"];
+        let left = [
+            "--result",
+            "https://example.org/left",
+            "--seen",
+            "the page there: it opens",
+        ];
         self.co(key, &[&["finish", &self.task, row][..], &left].concat(), "")
     }
 

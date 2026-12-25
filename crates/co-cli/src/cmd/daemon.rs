@@ -137,6 +137,7 @@ use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::Print;
 use crate::cmd::reading::AppReads;
 use crate::cmd::update::Job;
+use crate::provenance::Provenance;
 use crate::unwound::Unwound;
 use crate::{Checked, Command as CliCommand, Context};
 
@@ -1042,6 +1043,7 @@ impl Daemon {
             staff: Arc::clone(&kept),
             store: Arc::clone(self.store.reading()),
             sends: duties.sends.clone(),
+            version: Provenance::here().to_string(),
         };
         running.start(&duties, last).map_err(started)?;
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(self.store.reading()));
