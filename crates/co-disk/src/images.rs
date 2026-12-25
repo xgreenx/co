@@ -109,18 +109,18 @@ impl Images<'_> {
     pub(crate) fn keeps(&self, image: &Image, users: &Result<Users, UsersError>) -> Option<String> {
         let repository = image.name.split_once('@').map(|(repository, _)| repository);
         if !repository.is_some_and(|repository| self.named.iter().any(|named| named == repository)) {
-            return Some("the settings do not name it".to_owned());
+            return Some("we don't know what it is, so it stays".to_owned());
         }
         if image.name == TRIMMER {
-            return Some("Docker's space is given back with it".to_owned());
+            return Some("the clean-up itself needs it".to_owned());
         }
         match users {
-            Ok(users) if users.docker_off => Some("nobody knows who uses it while Docker is off".to_owned()),
+            Ok(users) if users.docker_off => Some("we can't tell who uses it while Docker is off".to_owned()),
             Ok(users) => users
                 .images
                 .contains(&image.id)
                 .then(|| "a container was made from it".to_owned()),
-            Err(error) => Some(format!("nobody knows who uses it: {error}")),
+            Err(error) => Some(format!("we can't tell who uses it: {error}")),
         }
     }
 
