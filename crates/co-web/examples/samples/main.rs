@@ -755,6 +755,7 @@ impl Mail<'_> {
             reply: None,
             moved_from: None,
             asks_back: false,
+            files: Vec::new(),
             follows: None,
             offer: false,
             wake: None,

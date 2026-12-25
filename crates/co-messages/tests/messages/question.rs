@@ -12,6 +12,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Sent, Wake};
 use co_messages::msg::question::Questioning;
+use co_messages::msg::resolve::Resolving;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::question::{
     AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, RaisedRoute, Reply, Waits as _, Whom,
@@ -299,8 +300,13 @@ fn an_answer_by_message_and_a_mark_both_say_that_the_question_stays_open() {
             text: "Yes.".to_owned(),
             notice: false,
             ask: false,
+            files: Vec::new(),
         };
-        let resolved = Desk::ask::<ResolveRoute, _>(sending(), LEAD, &reply).expect("an answer");
+        let resolving = Resolving {
+            sending: sending(),
+            ..kitchen.desk.resolving()
+        };
+        let resolved = Desk::ask::<ResolveRoute, _>(resolving, LEAD, &reply).expect("an answer");
         resolved.sent().expect("a message").question
     };
     let first = kitchen.asked();

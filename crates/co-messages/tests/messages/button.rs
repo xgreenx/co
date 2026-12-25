@@ -225,6 +225,9 @@ fn a_page_sends_one_press_of_a_known_kind() {
     assert_eq!(read(&on).expect("a step"), Sent::GoOn { list: 1, press });
     let skip = r#"{"send":"skip","list":1,"item":4}"#;
     assert_eq!(read(skip).expect("a step"), Sent::Skip { list: 1, item: 4 });
+    let back = read(r#"{"send":"take_back","item":4}"#).expect("a step");
+    assert_eq!(back, Sent::TakeBack { item: 4 });
+    assert_eq!(back.mark().expect("a mark"), None, "a click is enough");
     for wrong in [
         format!(r#"{{"item":4,"mark":"{mark}"}}"#),
         r#"{"send":"press","item":4}"#.to_owned(),
