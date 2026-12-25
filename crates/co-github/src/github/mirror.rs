@@ -84,6 +84,9 @@ impl Source {
     }
 }
 
+/// How many merges of the base one mended request may take between two looks.
+const STEPS: usize = 20;
+
 /// The folder of the copies, one for each repository.
 #[derive(Clone, Debug)]
 pub struct Mirrors {
@@ -202,6 +205,38 @@ impl Mirror<'_> {
             args.extend(["-p", head.as_str()]);
         }
         self.sha(self.git(&args)?.trim()).map(Some)
+    }
+
+    /// Whether `head` brings nothing of its own beyond `covered`: each step from there merges commits of the base in, which
+    /// stands at `tip`, and differs from git's own merge in no file but those that conflict.
+    pub fn only_takes_the_base(&self, covered: &Sha, head: &Sha, tip: &Sha) -> Result<bool> {
+        let most = format!("--max-count={}", STEPS + 1);
+        let printed = self.git(&["log", "--first-parent", "--format=%H %T %P", &most, head.as_str()])?;
+        for step in printed.lines() {
+            let parts: Vec<&str> = step.split(' ').collect();
+            match parts[..] {
+                [commit, ..] if commit == covered.as_str() => return Ok(true),
+                [_, tree, ours, theirs] if self.is_mended(tree, &self.sha(ours)?, &self.sha(theirs)?, tip)? => {}
+                _ => return Ok(false),
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether `tree` is what merging `theirs`, a commit of the base that stands at `tip`, into `ours` gives, but for the
+    /// files that conflict there.
+    fn is_mended(&self, tree: &str, ours: &Sha, theirs: &Sha, tip: &Sha) -> Result<bool> {
+        if self.fork(tip, theirs)?.as_ref() != Some(theirs) {
+            return Ok(false);
+        }
+        Ok(match self.merge(ours, theirs)? {
+            Merging::Clean(merged) => merged == tree,
+            Merging::Conflicts { tree: left, files } => {
+                let other = self.git(&["diff-tree", "-r", "-z", "--name-only", &left, tree])?;
+                let mut other = other.split('\0').filter(|file| !file.is_empty());
+                other.all(|file| files.iter().any(|conflicts| conflicts == file))
+            }
+        })
     }
 
     /// Where `head` left `base`; none where the two share no commit.

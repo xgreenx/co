@@ -33,11 +33,81 @@ fn a_merge_is_clean_or_conflicts_or_fails() {
         panic!("the two merge")
     };
     assert_eq!(at.run(&["cat-file", "-t", &tree]), "tree");
-    assert_eq!(
-        merge(&theirs).expect("a merge"),
-        Merging::Conflicts(vec!["a.txt".to_owned()])
+    let conflict = merge(&theirs).expect("a merge");
+    assert!(
+        matches!(&conflict, Merging::Conflicts { files, .. } if files == &["a.txt"]),
+        "{conflict:?}"
     );
     assert!(merge(&"f".repeat(40)).is_err(), "no such commit");
+}
+
+/// The request changes `a.txt`, and so does the base, twice. Breaks, each in turn: compare no tree, and a line hidden in a
+/// merge is covered; look at the newest step alone, and one hidden below it is; ask nothing of the second parent, and any
+/// branch comes in.
+#[test]
+fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
+    let suite = Suite::open().expect("a folder");
+    let at = suite.root().join("work");
+    at.init("main");
+    let commit = |files: &[(&str, &str)]| {
+        for (file, text) in files {
+            fs::write(at.join(file), text).expect("a file");
+        }
+        at.run(&["add", "-A"]);
+        at.run(&["commit", "-q", "-m", "a step"]);
+        at.run(&["rev-parse", "HEAD"])
+    };
+    // A merge of `theirs` into `ours` that leaves `files` so.
+    let merged = |ours: &str, theirs: &str, files: &[(&str, &str)]| {
+        at.run(&["checkout", "-q", "--detach", ours]);
+        at.run(&["merge", "-q", "--no-commit", "--no-ff", "-s", "ours", theirs]);
+        commit(files)
+    };
+    commit(&[("a.txt", "one\n"), ("b.txt", "b\n")]);
+    at.run(&["checkout", "-q", "-b", "request"]);
+    let pressed = commit(&[("a.txt", "request\n")]);
+    at.run(&["checkout", "-q", "main"]);
+    let base = commit(&[("a.txt", "base\n"), ("c.txt", "c\n")]);
+    let tip = commit(&[("d.txt", "d\n")]);
+
+    let mended = [("a.txt", "both\n"), ("c.txt", "c\n")];
+    let once = merged(&pressed, &base, &mended);
+    let twice = merged(&once, &tip, &[("d.txt", "d\n")]);
+    let hidden = merged(&pressed, &base, &[mended[0], mended[1], ("b.txt", "more\n")]);
+    let above_it = merged(&hidden, &tip, &[("d.txt", "d\n")]);
+    let clean_and_more = merged(&once, &tip, &[("d.txt", "d\n"), ("a.txt", "more\n")]);
+    at.run(&["checkout", "-q", "--detach", &once]);
+    let plain = commit(&[("a.txt", "again\n")]);
+    at.run(&["checkout", "-q", "--detach", &base]);
+    let beside = commit(&[("e.txt", "e\n")]);
+    let foreign = merged(&pressed, &beside, &[mended[0], mended[1], ("e.txt", "e\n")]);
+
+    let mirrors = Mirrors {
+        folder: suite.root().join("mirrors"),
+        source: Source::github(FetchLogin::Nobody),
+    };
+    let mirror = mirrors.of(&repo("acme/site"));
+    fs::create_dir_all(mirror.git_dir().parent().expect("a folder")).expect("a folder");
+    at.run(&["clone", "-q", "--bare", ".", &mirror.git_dir().display().to_string()]);
+    let all = "+refs/tests/*:refs/tests/*";
+    let cases = [
+        ("the pressed commit", &pressed, true),
+        ("one merge", &once, true),
+        ("two merges", &twice, true),
+        ("a line more in another file", &hidden, false),
+        ("the same below a clean merge", &above_it, false),
+        ("a line more in a clean merge", &clean_and_more, false),
+        ("a plain commit", &plain, false),
+        ("a branch that is not the base", &foreign, false),
+    ];
+    for (n, (_, head, _)) in cases.iter().enumerate() {
+        at.run(&["update-ref", &format!("refs/tests/{n}"), head]);
+    }
+    at.run(&["push", "-q", &mirror.git_dir().display().to_string(), all]);
+    for (why, head, covered) in cases {
+        let found = mirror.only_takes_the_base(&sha(&pressed), &sha(head), &sha(&tip));
+        assert_eq!(found.expect("git answers"), covered, "{why}");
+    }
 }
 
 /// Break: list what a merge brought in from its other side, or read any number for a request's.
