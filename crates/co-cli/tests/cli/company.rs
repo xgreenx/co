@@ -1341,7 +1341,7 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
         ("G. door", 5),
         ("H. roof", 5),
     ]
-    .map(|(label, points)| format!("| {label} | free (developer) | `build/co/cli.py` | {points} |\n"));
+    .map(|(label, points)| format!("| {label} | free (developer) | `build/co/cli.py` | {points} | open |\n"));
     case.plan(&format!("{POINTED}{}", free.concat()));
     for (key, row) in [
         ("dev-row", "C"),
