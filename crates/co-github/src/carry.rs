@@ -2,6 +2,7 @@
 //! as they were; and which verdicts read the PR's own lines as they are at a commit, whatever base they were
 //! given on.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
 use std::convert::Infallible;
 use std::error::Error;
@@ -502,12 +503,21 @@ impl<'a> Carry<'a> {
         answer
     }
 
-    /// The failure already read for `pr` at `sha`, reused as an answer is.
+    /// The failure already read for `pr` at `sha`, reused as an answer is; one from before this carry began goes.
     fn unfailed(&self, pr: &PullRequestRef, sha: &Sha) -> Result<(), CarryError> {
-        match self.read.failed.enter().get(&(pr.clone(), sha.clone())) {
-            Some((at, error)) if *at >= self.begun && self.fresh(*at, (self.clock)()) => Err(error.clone()),
-            _ => Ok(()),
+        let mut failed = self.read.failed.enter();
+        let Entry::Occupied(kept) = failed.entry((pr.clone(), sha.clone())) else {
+            return Ok(());
+        };
+        let at = kept.get().0;
+        if at < self.begun {
+            kept.remove();
+            return Ok(());
         }
+        if self.fresh(at, (self.clock)()) {
+            return Err(kept.get().1.clone());
+        }
+        Ok(())
     }
 
     /// Keeps `error` as the PR's at `sha`, timed after the read, which may have waited out its deadline.
