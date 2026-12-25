@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use co_core::{Build, CompanySession, DecisionId, Presence, Refusal, SessionRecord};
+use co_core::{Build, CompanySession, DecisionId, Presence, Refusal};
 use co_ledger::LogError;
 use co_ledger::decisions::Ledger;
 use co_messages::messages::record::Wake;
@@ -70,8 +70,8 @@ impl fmt::Display for Offered<'_> {
     }
 }
 
-/// The members that no person stopped and that have no row to work on now, or work on none: what a member at rest has
-/// open waits for somebody else.
+/// The members that no person stopped and that have no row to work on now, or rest between two turns: what such a member
+/// has open waits for somebody else. One whose session is down with a row to work on hears nothing.
 pub struct Idle<'m> {
     busy: BTreeSet<String>,
     cuts: Box<dyn Cuts + 'm>,
@@ -89,8 +89,8 @@ impl<'m> Idle<'m> {
         if !busy.is_empty() {
             match machine.records() {
                 Ok(sessions) => busy.retain(|member| {
-                    let alive = |record: &SessionRecord| machine.alive(record);
-                    sessions.presence(member, alive, false) == Presence::Working
+                    let state = machine.presence(member, &sessions);
+                    !matches!(state, Presence::Idle | Presence::Headless)
                 }),
                 Err(error) => tracing::warn!(%error, "the offers count each member with an open row as at work"),
             }
