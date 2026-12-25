@@ -20,6 +20,7 @@ What `main` has and no version yet.
 **What you may add**
 
 - A column `after` in a plan's tables, with the rows a row comes after, of another task's plan as well: `Mark, T-0002 Runs`. A pull request's link stands there until it is merged, the link of a release's page or `release:owner/name@tag` until GitHub shows it published, a day such as `2026-12-31` until it begins. A row in the state `waiting` can start once these have come.
+- **`co msg park --until` takes all that a plan's row can wait for:** a row with its task (`T-0001 Menu`), a question or one answer to it (`Q-0001 yes`), a release and a day, beside an answer, a pull request and a moment. The ask comes back to its member's queue once that has come, or can never come, and the word says which. The member that asked hears at once why its ask waits and until when.
 - A line in your members' cards that a row ends with `co finish <task> <row>`.
 - **The page knows what the owner has read.** `page.mail` names each open task where an answer, a note, a question or a merge is unread, with how many. The page marks a talk as read up to the newest entry it showed, and the mark holds on every device. All that was said before the update counts as read. `page.talk` also shows the questions that wait on the owner, and what merged, one line a day.
 - **`co tell <task> --body-file -` writes a note to the owner** into the task's talk on the page, with `--file <path>` once for each picture, PDF or other file. Any member of an open task may write one.

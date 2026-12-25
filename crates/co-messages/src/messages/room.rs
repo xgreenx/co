@@ -12,7 +12,7 @@ use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::{Needed, Stands};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
-use super::record::{Ending, Met, MessageId, Record, RunNow, Sent, Settling, Until};
+use super::record::{Ending, MessageId, Met, Record, RunNow, Sent, Settling, Until};
 
 /// The daemon's [`Mailroom`], shared by every `msg.*` answer.
 pub struct Room {

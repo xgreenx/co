@@ -12,7 +12,7 @@ use std::str::FromStr;
 use co_core::details::{Details, Say};
 use co_core::{At, Lenient, OneLine as _, PullRequestRef, RunRef, Sha, StoreJson, TooLong, WordId};
 use co_github::{Act, Before, Seen};
-use co_store::{Need, Stands, What};
+use co_store::{Need, Stands};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
@@ -280,10 +280,9 @@ impl FromStr for Until {
             return Ok(Until::Time(at));
         }
         let need = Need::of(text.trim());
-        match &need.what {
-            What::Row { task: Some(_), id } if !id.is_empty() => Ok(Until::Need(need)),
-            What::Question { .. } | What::Release(_) | What::Day(_) => Ok(Until::Need(need)),
-            What::Row { .. } | What::Draft(_) | What::Request(_) => Err(UntilError(text.to_owned())),
+        match need.is_whole() {
+            true => Ok(Until::Need(need)),
+            false => Err(UntilError(text.to_owned())),
         }
     }
 }
@@ -314,6 +313,16 @@ pub struct Parked {
     pub until: Until,
     /// Why it waits.
     pub reason: String,
+}
+
+impl From<Parked> for Record {
+    /// Its line, of a kind of its own where what returns the ask is a plan's need.
+    fn from(parked: Parked) -> Record {
+        match parked.until {
+            Until::Need(_) => Record::ParkedNeed(parked),
+            Until::Answer(_) | Until::Settled(_) | Until::Time(_) => Record::Parked(parked),
+        }
+    }
 }
 
 /// The daemon's word that a pull request an ask waits for merged or closed, read from GitHub after `watch.github`
@@ -831,6 +840,10 @@ pub enum Record {
     Decided(Decided),
     /// An ask parked.
     Parked(Parked),
+    /// One parked until a plan's need: a `co` that reads none in a `parked` line passes over this kind, its daemon
+    /// starts, and the ask stands in its member's queue.
+    #[serde(rename = "parked_need")]
+    ParkedNeed(Parked),
     /// A pull request an ask waits on merged or closed.
     Settled(Settled),
     /// What an ask waits for came, or never comes.

@@ -1009,6 +1009,7 @@ impl Daemon {
                 Releases {
                     store: store.clone(),
                     github: self.github(),
+                    room: Arc::clone(room),
                     routing: self.config.routing.clone(),
                 },
             )

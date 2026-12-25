@@ -1373,7 +1373,7 @@ impl Index {
                 }
             }
             Record::Read(Read { id, reader, at }) => self.inbox(reader).read(*id, *at),
-            Record::Parked(Parked { id, by, until, .. }) => {
+            Record::Parked(Parked { id, by, until, .. }) | Record::ParkedNeed(Parked { id, by, until, .. }) => {
                 let until = match until {
                     Until::Answer(answered) => Until::Answer(self.latest(*answered)),
                     Until::Settled(_) | Until::Time(_) | Until::Need(_) => until.clone(),

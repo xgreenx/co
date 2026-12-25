@@ -11,8 +11,9 @@ use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MessageId, Outgoing, SentTo};
 use crate::files::Attached;
 use crate::members::Reach;
+use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Line, Mailroom};
-use crate::messages::record::{Parked, Record, Sent, Until};
+use crate::messages::record::{Parked, Record, Sent, Until, Wake};
 use crate::msg::answer_files::AnswerFiles;
 use crate::queue::{Resolve, ResolveRoute, Resolved};
 use crate::send::{Resolves, Sending};
@@ -234,6 +235,8 @@ impl Sending {
     /// The caller's ask `item` parked until `until`, for `reason`: out of its queue until the event comes. A moment
     /// that has passed parks nothing, nor an answer that has come, nor the answer to a message that asks none or to the
     /// ask itself. A pull request is read again once the park stands, so one that settled meanwhile returns the ask.
+    /// What a plan's row can wait for beside these, the daemon judges once the park stands. A member that asked it hears
+    /// the reason and until when, so that it goes on with something else.
     fn park(&self, asking: &Asking, item: MessageId, until: Until, reason: String) -> Result<Until, Refusal> {
         if reason.trim().is_empty() {
             return Err(Refusal::new("a park needs its reason: why the ask waits"));
@@ -266,8 +269,9 @@ impl Sending {
             }
         }
         let member = asking.member.as_str();
+        let directory = self.staff.reach()?.directory;
         let staged = |mailroom: &Mailroom| {
-            mailroom.open_ask(member, item)?;
+            let asker = mailroom.open_ask(member, item)?.sender.clone();
             if let Until::Answer(answered) = until {
                 if !mailroom.holds(answered) {
                     return Err(Refusal::new(format!(
@@ -290,14 +294,24 @@ impl Sending {
                     )));
                 }
             }
-            let parked = Record::Parked(Parked {
+            let told = directory.staff.contains(&asker).then(|| {
+                let text = format!(
+                    "{} answers {item} later: {}\nIt waits for {until} and comes back to their queue then, so you need \
+                     not ask again.",
+                    asking.name,
+                    reason.trim()
+                );
+                WatcherNotice::to_member(&asker, text, at, Wake::Now)
+            });
+            let mut records = mailroom.numbered(told.into_iter());
+            records.push(Record::from(Parked {
                 id: item,
                 by: member.to_owned(),
                 at,
                 until: until.clone(),
                 reason,
-            });
-            Ok((vec![parked], ()))
+            }));
+            Ok((records, ()))
         };
         self.room
             .append(staged, |_, ()| ())

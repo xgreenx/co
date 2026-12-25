@@ -162,6 +162,16 @@ impl Need {
         Need { text, what }
     }
 
+    /// Whether it says what to wait for with no plan around it, and that can come: a row with its task, a question, a
+    /// request, a release that is out or a day.
+    pub fn is_whole(&self) -> bool {
+        match &self.what {
+            What::Row { task, id } => task.is_some() && !id.is_empty(),
+            What::Draft(_) => false,
+            What::Question { .. } | What::Request(_) | What::Release(_) | What::Day(_) => true,
+        }
+    }
+
     /// The row it names, by its task and its id, where a row of the task `own` names it; none for another thing.
     pub fn row<'n>(&'n self, own: &'n str) -> Option<(&'n str, &'n str)> {
         match &self.what {

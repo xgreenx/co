@@ -1,5 +1,6 @@
 //! The rows that waited and wait no more: each one's owners hear what came, a free one is offered, and a task's lead
-//! hears which of its rows ended and which wait for something that never comes.
+//! hears which of its rows ended and which wait for something that never comes. An ask parked until such a thing comes
+//! back to its member's queue.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -8,13 +9,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use co_core::{Body, FileStamp, Finished, MANAGER, PrState, Refusal, TaskId};
+use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_store::raised::{Answer, TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Need, Row, Stands, Wait, Waits, What};
+use co_store::{Need, Needed, Row, Stands, Wait, Waits, What};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -92,6 +94,9 @@ pub enum ResolvedError {
     /// The roster did not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
+    /// The return of a parked ask did not log.
+    #[error(transparent)]
+    Log(#[from] MailroomError),
     /// Nobody could tell how the questions of the open tasks stand.
     #[error("the questions of the open tasks did not read: {0}")]
     Questions(Refusal),
@@ -107,6 +112,8 @@ struct Look {
     waits: Waits,
     /// The open tasks' questions, with their answers.
     questions: TaskQuestions,
+    /// What asks are parked until, and how it stands.
+    parked: Vec<Needed>,
 }
 
 impl Look {
@@ -118,8 +125,10 @@ impl Look {
             .filter_map(|task| task.id.parse().ok())
             .collect();
         let questions = room.of(&open).map_err(ResolvedError::Questions)?;
-        let waits = Waits::of(&tasks, |id| store.text(id, TaskFile::Plan), now, &questions)?;
+        let needs: Vec<Need> = room.read(|mailroom| mailroom.needs().cloned().collect());
+        let waits = Waits::with(&tasks, |id| store.text(id, TaskFile::Plan), now, &questions, &needs)?;
         Ok(Look {
+            parked: needs.into_iter().map(|need| waits.alone(need)).collect(),
             roster: Roster::of(store)?,
             tasks,
             waits,
@@ -375,6 +384,7 @@ impl<O: Offering> Duty for Resolved<O> {
 
     fn pass(&mut self, told: &mut ResolvedTold, now: Timestamp) -> Result<Vec<Tell>, ResolvedError> {
         let look = Look::of(&self.store, &self.room, now)?;
+        self.room.meet(&look.parked, now.into())?;
         let (waiting, never) = (look.waiting(), look.never());
         let mut tells = Vec::new();
         let mut owed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -425,17 +435,19 @@ struct Seen {
     outside: [usize; 4],
 }
 
-/// How many changes were counted: of the store, of the sessions while these count, and the ends of questions.
-#[derive(Clone, Copy, PartialEq)]
+/// How many changes were counted: of the store, of the sessions while these count, and the ends of questions; and what
+/// asks are parked until.
+#[derive(Clone, PartialEq)]
 struct Followed {
+    parked: BTreeSet<String>,
     store: u64,
     sessions: Option<u64>,
     questions: usize,
 }
 
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
-/// request linked, settled or opened again, a release published, or a question ended. While a free row waits for a member at rest, a
-/// change of the sessions too.
+/// request linked, settled or opened again, a release published, a question ended, or an ask parked until another thing
+/// than before. While a free row waits for a member at rest, a change of the sessions too.
 struct PlanNews {
     store: Arc<ReadStore>,
     room: Arc<Room>,
@@ -472,24 +484,26 @@ impl PlanNews {
 impl News for PlanNews {
     fn wait(&mut self) -> io::Result<()> {
         loop {
-            let seen = self.moves;
+            let seen = self.moves.clone();
             let moves = self.room.wait(Instant::now() + IDLE, |mailroom| {
                 let owes = self.owes.load(Ordering::SeqCst);
                 let moves = Followed {
+                    parked: mailroom.needs().map(|need| need.text.clone()).collect(),
                     store: self.room.moves(Part::Store),
                     sessions: owes.then(|| self.room.moves(Part::Staff)),
                     questions: mailroom.questions().ends(),
                 };
-                (seen != Some(moves)).then_some(moves)
+                (seen.as_ref() != Some(&moves)).then_some(moves)
             });
             let Some(moves) = moves else {
                 continue;
             };
+            let rests = moves.sessions.is_some() && moves.sessions != seen.as_ref().and_then(|seen| seen.sessions);
+            let ended = seen.as_ref().is_some_and(|seen| seen.questions != moves.questions);
+            let parked = seen.is_some_and(|seen| !moves.parked.is_subset(&seen.parked));
             self.moves = Some(moves);
-            let rests = moves.sessions.is_some() && moves.sessions != seen.and_then(|seen| seen.sessions);
-            let ended = seen.is_some_and(|seen| seen.questions != moves.questions);
             let look = self.look().ok();
-            if rests || ended || look.is_none() || look != self.seen {
+            if rests || ended || parked || look.is_none() || look != self.seen {
                 self.seen = look;
                 return Ok(());
             }

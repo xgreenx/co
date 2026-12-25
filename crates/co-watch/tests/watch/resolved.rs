@@ -426,6 +426,20 @@ fn a_row_waits_for_a_request_until_it_is_merged() {
     assert!(heard[1].starts_with(&format!("T-0001: `{three}` is linked in no task, so nobody hears")));
 }
 
+/// Breaks: judge only what rows wait for, and an ask parked until a row stays out for good; return what is open still.
+#[test]
+fn an_ask_parked_until_a_row_comes_back_as_the_row_ends_or_is_in_no_plan() {
+    let desk = Desk::waits(&["| Menu | dry-developer | | open |"]);
+    let asks = [("M-200101", "T-0001 Menu"), ("M-200102", "T-0001 Nowhere")].map(|(id, need)| desk.parks(id, need));
+    assert_eq!(desk.queue(), []);
+    desk.pass(&[]);
+    assert_eq!(desk.queue(), [asks[1]], "no plan has it");
+    desk.finished("Menu", "menu.md");
+    desk.after(&["| Menu | dry-developer | | done |"]);
+    desk.pass(&[]);
+    assert_eq!(desk.queue(), asks);
+}
+
 /// Break: read the day once at the start, or sleep over its first hour.
 #[test]
 fn a_row_waits_for_a_day_until_it_begins() {
