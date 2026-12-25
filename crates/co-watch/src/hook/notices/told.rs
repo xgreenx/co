@@ -49,6 +49,8 @@ pub(crate) enum Topic {
     Commit(String),
     /// Passed CI at a head.
     Passed(Sha),
+    /// Every review in at a head.
+    Complete(Sha),
     /// Red CI at a head, by when its first check failed: a rerun that fails again is told again.
     Red { head: Sha, failed: Option<At> },
 }
@@ -84,7 +86,11 @@ pub(crate) enum Told {
         draft: bool,
         /// What is left to do once it passed, in words; none where that was not read, or a merge line was sent.
         left: Option<String>,
+        /// Whether that is its merge line alone.
+        complete: bool,
     },
+    /// The last review came in at `head`, whose CI ended before; and what is left to do, in words.
+    Complete { head: Sha, left: String },
 }
 
 impl Told {
@@ -101,13 +107,14 @@ impl Told {
         }
     }
 
-    /// When it reaches the member: passed CI, a merge none of its own PRs waited on, and what comes from outside the
-    /// repository, ask nothing of it at once.
+    /// When it reaches the member: passed CI that leaves no merge line to send, a merge none of its own PRs waited on, and
+    /// what comes from outside the repository, ask nothing of it at once.
     pub(crate) fn wake(&self) -> Wake {
         match self {
             Told::Merged { freed, .. } if freed.is_empty() => Wake::Ride,
             Told::Ci {
                 outcome: Outcome::Passed,
+                complete: false,
                 ..
             }
             | Told::Outside { .. } => Wake::Ride,
@@ -117,6 +124,7 @@ impl Told {
             | Told::Reviewed { .. }
             | Told::Commented { .. }
             | Told::Committed { .. }
+            | Told::Complete { .. }
             | Told::Ci { .. } => Wake::Now,
         }
     }
@@ -130,6 +138,7 @@ impl Told {
             Told::Reviewed { id, .. } => Topic::Review(*id),
             Told::Commented { link, .. } | Told::Outside { link } => Topic::Comment(link.clone()),
             Told::Committed { link, .. } => Topic::Commit(link.clone()),
+            Told::Complete { head, .. } => Topic::Complete(head.clone()),
             Told::Ci {
                 head,
                 outcome: Outcome::Passed,
@@ -225,6 +234,7 @@ impl Told {
                 let left = left.as_ref().map(|left| format!(". {left}")).unwrap_or_default();
                 format!("{task}: {url}: CI passed at {}{left}", head.short_sha())
             }
+            Told::Complete { head, left } => format!("{task}: {url} at {}: {left}", head.short_sha()),
         }
     }
 }

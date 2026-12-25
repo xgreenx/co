@@ -6,15 +6,16 @@
 //! A merge's notice rides; it wakes only a member whose own open PR was stacked on the merged one, as a close unmerged
 //! wakes that member.
 //! Passed CI rides too, and is told to each reviewer whose verdict the head left behind: one with an open ask for the
-//! PR's review wakes. A push is told to each reviewer whose verdict it left behind, in a notice that rides
-//! ([`Pushed`]). The end of a release's runs wakes the release operator who approved its commit ([`Approved`]). Of a PR
-//! no open task links it reads only, where its state moved, whether it requests the owner's review ([`Requests`]). A PR
-//! an ask is parked until is read for its merge or close first, linked or not, and its settle logged returns those asks
-//! to their queues; the same read, and an approval by the owner, takes the items that wait on the PR off the owner's
-//! list. A PR the owner merged where he alone merges is told to the managers too. The same read records the PR's merge,
-//! close or reopening in each open task linking it, and the worker's start takes as moved each PR that merged or closed
-//! with an ask or an item still waiting on it or its task still holding it open, for what no webhook said; that read is
-//! tried again at each event until GitHub answers. Of a comment or a review from outside the repository it reads
+//! PR's review wakes. A push to a head that runs no check is told to them a minute later, in a notice that rides
+//! ([`Pushed`]). The author hears that every review is in, once the last came and CI passed, and wakes. The end of a
+//! release's runs wakes the release operator who approved its commit ([`Approved`]). Of a PR no open task links it
+//! reads only, where its state moved, whether it requests the owner's review ([`Requests`]). A PR an ask is parked until
+//! is read for its merge or close first, linked or not, and its settle logged returns those asks to their queues; the
+//! same read, and an approval by the owner, takes the items that wait on the PR off the owner's list. A PR the owner
+//! merged where he alone merges is told to the managers too. The same read records the PR's merge, close or reopening in
+//! each open task linking it, and the worker's start takes as moved each PR that merged or closed with an ask or an item
+//! still waiting on it or its task still holding it open, for what no webhook said; that read is tried again at each
+//! event until GitHub answers. Of a comment or a review from outside the repository it reads
 //! nothing: the member who linked the PR gets its link from the event alone, one in an [`HOUR`] for each PR. News a
 //! failed read or notice left untold is kept, each once, and told first at the next event the worker takes. What it took
 //! and has not told is in a file, so the next start tells it. A panic while telling drops the news it held, and the
@@ -32,7 +33,7 @@ mod waiting;
 pub use rooms::{GitHubSettlements, Notify, RoomNotices, Settles, TaskSettles};
 pub use waiting::Full;
 
-use crate::event::{GitHubEvent, GitHubRoute, PrChange};
+use crate::event::{ApprovedRoute, GitHubEvent, GitHubRoute, PrChange};
 use crate::headchecks::HeadChecks;
 use crate::hook::delivery::Kind;
 use crate::hook::linked::{Linked, Present};
@@ -71,6 +72,20 @@ const KEPT: usize = 1024;
 const TOLD: NonZeroUsize = NonZeroUsize::new(4096).expect("4096 is not zero");
 /// How long after a link from outside the repository the next one on the same PR is told.
 const HOUR: SignedDuration = SignedDuration::from_hours(1);
+
+/// The `watch.approved` route's handler, which hands the worker of [`Notices`] each approve.
+pub struct Approves {
+    waiting: Arc<Waiting>,
+}
+
+impl Serves for Approves {
+    type Route = ApprovedRoute;
+    type Error = Full;
+
+    fn serve(&self, pr: PullRequestRef) -> Result<(), Full> {
+        self.waiting.add(Item::Pr(pr, News::Approve))
+    }
+}
 
 /// The `watch.github` route's handler: it queues each event's news for the worker and answers at once.
 pub struct Notices {
@@ -199,6 +214,7 @@ impl Notices {
             behind: true,
             kept: VecDeque::new(),
             fresh: BTreeMap::new(),
+            unchecked: BTreeMap::new(),
         };
         thread::Builder::new()
             .name("co watch.github".to_owned())
@@ -220,6 +236,13 @@ impl Notices {
                 }
             })?;
         Ok(Notices { waiting, checks: heard })
+    }
+
+    /// What hands the same worker each approve of a member's.
+    pub fn approves(&self) -> Approves {
+        Approves {
+            waiting: Arc::clone(&self.waiting),
+        }
     }
 
     /// Queues the news `event` may bring: of the PR it names, else, for a workflow's run alone, of its commit's runs;
@@ -280,7 +303,7 @@ impl Serves for Notices {
 /// review requests and the issues it looks for, the member and thing of each notice it told, when it last told a link
 /// from outside on each PR, whether each contributor is one of a repository's own people, whether what ended while no
 /// daemon ran is still to be read, the news a failed read or notice left untold, oldest first, and the PRs whose head
-/// waits for its first workflow, by when that wait ends.
+/// waits for its first workflow, by when that wait ends, and those pushed to, by when their head has a check if any.
 struct Teller<G> {
     reads: WorkerReads<G>,
     github: Arc<G>,
@@ -297,6 +320,7 @@ struct Teller<G> {
     behind: bool,
     kept: VecDeque<Item>,
     fresh: BTreeMap<PullRequestRef, At>,
+    unchecked: BTreeMap<PullRequestRef, At>,
 }
 
 impl<G: GitHub> Teller<G> {
@@ -328,19 +352,21 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// How long the worker rests without news, until a red main branch is due to its team lead or a head's wait for its
-    /// first workflow ends; none for no such.
+    /// first workflow or check ends; none for no such.
     fn rests(&self) -> Option<Duration> {
-        let settles = self.fresh.values().min().map(|at| Timestamp::from(*at));
+        let settles = self.fresh.values().chain(self.unchecked.values()).min();
+        let settles = settles.map(|at| Timestamp::from(*at));
         let next = self.trunk.next().into_iter().chain(settles).min()?;
         Some(Duration::try_from(next.duration_since(self.reads.clock.now())).unwrap_or_default())
     }
 
-    /// Reads the checks of each PR again whose head's wait for its first workflow ended: no event tells of that.
+    /// Reads the checks of each PR again whose head's wait for its first workflow or check ended: no event tells of that.
     fn waited(&mut self) {
         let now = self.reads.clock.now().into();
         let due: Vec<_> = self.fresh.extract_if(.., |_, settles| *settles <= now).collect();
-        for (pr, _) in due {
-            let news = Item::Pr(pr, News::Ci);
+        let pushed: Vec<_> = self.unchecked.extract_if(.., |_, due| *due <= now).collect();
+        let due = due.into_iter().map(|(pr, _)| Item::Pr(pr, News::Ci));
+        for news in due.chain(pushed.into_iter().map(|(pr, _)| Item::Pr(pr, News::Unchecked))) {
             if self.follow(&news).is_err() {
                 self.keep(news);
             }
@@ -348,10 +374,11 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// What the next daemon tells if this one ends now: the kept news, and the CI of each head that waits for its first
-    /// workflow.
+    /// workflow or check.
     fn untold(&self) -> VecDeque<Item> {
         let fresh = self.fresh.keys().map(|pr| Item::Pr(pr.clone(), News::Ci));
-        self.kept.iter().cloned().chain(fresh).collect()
+        let pushed = self.unchecked.keys().map(|pr| Item::Pr(pr.clone(), News::Unchecked));
+        self.kept.iter().cloned().chain(fresh).chain(pushed).collect()
     }
 
     /// Tells the kept news, oldest first, then `news`, an event having come: news that fails again is kept for the next
@@ -430,17 +457,19 @@ impl<G: GitHub> Teller<G> {
             News::Moved => self.moved(pr, linked.as_ref())?,
             News::Pushed => self.pushed_to(pr, linked.as_ref())?,
             News::Review => self.approved(pr)?,
-            News::Aside | News::Comment | News::Ci => {}
+            News::Unchecked => return self.unchecked(pr),
+            News::Aside | News::Comment | News::Ci | News::Approve => {}
         }
         let Some(linked) = linked else {
             tracing::debug!(%url, "co watch.github: no open task links it");
             return match news {
                 News::Moved | News::Pushed | News::Aside => self.requested(pr),
-                News::Review | News::Comment | News::Ci => Ok(()),
+                News::Review | News::Comment | News::Ci | News::Unchecked | News::Approve => Ok(()),
             };
         };
         let told = match news {
-            News::Moved | News::Pushed | News::Aside => Ok(Vec::new()),
+            News::Approve => return self.complete(pr, &linked),
+            News::Moved | News::Pushed | News::Aside | News::Unchecked => Ok(Vec::new()),
             News::Review => self.reviewed(pr),
             News::Comment => self.commented(pr),
             News::Ci => self.ci(pr).map(Vec::from_iter),
@@ -452,6 +481,10 @@ impl<G: GitHub> Teller<G> {
                 return Err(Untold);
             }
         };
+        if news == News::Ci && told.is_empty() {
+            // One somebody else opened gets no word of its checks, and its merge line is told all the same.
+            return self.complete(pr, &linked);
+        }
         let passed = told.iter().find_map(Told::ready).cloned();
         let mut untold = Ok(());
         for told in told {

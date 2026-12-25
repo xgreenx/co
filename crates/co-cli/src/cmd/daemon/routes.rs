@@ -717,6 +717,7 @@ impl<'d> Routes<'d> {
             Arc::new(self.followed.merges.clone()),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
+        let approves = route.approves();
         let arrivals = Arrivals { route, hears, arrived };
         let titles = ListedTitles {
             merges: Arc::new(self.merges()),
@@ -724,6 +725,7 @@ impl<'d> Routes<'d> {
         };
         Ok(vec![
             Arc::new(arrivals),
+            Arc::new(approves),
             prs,
             self.versions.clone(),
             Arc::new(wakes),

@@ -30,6 +30,10 @@ pub(crate) enum News {
     Comment,
     /// CI ended on the PR's head.
     Ci,
+    /// The PR was pushed to a while ago: its head may run no check at all.
+    Unchecked,
+    /// A member's approve of the PR was recorded.
+    Approve,
 }
 
 impl News {

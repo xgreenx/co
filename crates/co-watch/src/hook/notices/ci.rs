@@ -1,4 +1,4 @@
-//! How CI ended on a pull request, and what is left to do once it passed.
+//! How CI ended on a pull request, and what is left to do once it passed or a review came in after it.
 
 use crate::hook::left::{Left, Reviewed};
 use crate::hook::linked::Linked;
@@ -6,12 +6,12 @@ use crate::hook::logged::Untold;
 use crate::hook::notices::Teller;
 use crate::hook::notices::told::Told;
 use co_core::{PullRequestRef, Sha};
-use co_github::{Ci, GitHub, GitHubError, Outcome};
+use co_github::{Ci, GitHub, GitHubError, Outcome, RequiredChecks};
 use std::slice;
 
 impl<G: GitHub> Teller<G> {
     /// `told` for the member `linked` names; where it tells that CI passed, with what is left to do for `pr`, and none
-    /// where the member heard of this head's CI before, whatever was left then.
+    /// where the member heard of this head's CI before, whatever was left then, or that every review is in there.
     pub(crate) fn with_left(
         &mut self,
         pr: &PullRequestRef,
@@ -25,41 +25,91 @@ impl<G: GitHub> Teller<G> {
             outcome: Outcome::Passed,
             draft,
             left,
+            complete,
             ..
         } = &mut told
         {
-            if self.told.contains(&key) || self.log.told_opening(&opening)?.contains(&linked.to) {
+            let last = Told::Complete {
+                head: head.clone(),
+                left: Left::COMPLETE.to_owned(),
+            };
+            if self.told.contains(&key)
+                || self.log.told_opening(&opening)?.contains(&linked.to)
+                || self.log.told_opening(&last.text(linked, &url))?.contains(&linked.to)
+            {
                 return Ok(None);
             }
-            *left = self
-                .left(pr, linked, head, *draft)
-                .map(|read| read.text(pr, head, &self.co));
+            // The checks are news without it, so one that was not read is told of no more.
+            let read = self.left(pr, linked, head, *draft).unwrap_or_default();
+            *complete = matches!(read, Some(Left::Line(_)));
+            *left = read.map(|read| read.text(pr, head, &self.co));
         }
         Ok(Some(told))
     }
 
-    /// What is left to do for `pr` at `head`; none where no task or GitHub told it, where it is over, or where its merge
-    /// line was sent.
-    fn left(&self, pr: &PullRequestRef, linked: &Linked, head: &Sha, draft: bool) -> Option<Left> {
+    /// Tells the member `linked` names that every review of `pr` is in and its merge line is left, where its checks
+    /// passed or its head runs none: once for a head, whether this or the end of its CI told it.
+    pub(crate) fn complete(&mut self, pr: &PullRequestRef, linked: &Linked) -> Result<(), Untold> {
+        let read = self.reads.checks.read(slice::from_ref(pr), self.reads.clock.now());
+        let read = read.map_err(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: the checks of an approved PR were not read");
+            Untold
+        })?;
+        let Some(ci) = read.into_values().next() else {
+            return Ok(());
+        };
+        let none = matches!(ci.required_checks(), RequiredChecks::Absent(required) if required.is_empty());
+        if ci.outcome() != Some(Outcome::Passed) && !none {
+            return Ok(());
+        }
+        let Some(left @ Left::Line(_)) = self.left(pr, linked, &ci.head, ci.draft)? else {
+            return Ok(());
+        };
+        let url = pr.to_string();
+        let passed = Told::Ci {
+            head: ci.head.clone(),
+            outcome: Outcome::Passed,
+            failing: Vec::new(),
+            failed: None,
+            draft: false,
+            left: Some(Left::COMPLETE.to_owned()),
+            complete: true,
+        };
+        if self.log.told_opening(&passed.text(linked, &url))?.contains(&linked.to) {
+            return Ok(());
+        }
+        let told = Told::Complete {
+            left: left.text(pr, &ci.head, &self.co),
+            head: ci.head,
+        };
+        self.say(linked, &url, &told)
+    }
+
+    /// What is left to do for `pr` at `head`; none where no task tells it, where it is over, or where its merge line was
+    /// sent. Untold where the task or GitHub did not read.
+    fn left(&self, pr: &PullRequestRef, linked: &Linked, head: &Sha, draft: bool) -> Result<Option<Left>, Untold> {
         let config = &self.reads.config;
         let reviewed = self.reads.staff.read(|index, roster| {
             let gone = roster.gone(&self.reads.limits);
             Reviewed::of(pr, &linked.to, (index, roster), gone, config)
         });
-        let reviewed = reviewed.unwrap_or_else(|e| {
+        let reviewed = reviewed.map_err(|e| {
             tracing::warn!(url = %pr, error = %e, "co watch.github: the task of its reviews was not read");
-            None
+            Untold
         })?;
+        let Some(reviewed) = reviewed else {
+            return Ok(None);
+        };
         if draft {
-            return Some(Left::Ready);
+            return Ok(Some(Left::Ready));
         }
         let mut carry = self.carry();
         match reviewed.left(head, config, &*self.github, &mut carry) {
-            Ok(Left::Line(_)) if self.settles.lined(pr, head) => None,
-            Ok(left) => Some(left),
+            Ok(Left::Line(_)) if self.settles.lined(pr, head) => Ok(None),
+            Ok(left) => Ok(Some(left)),
             Err(e) => {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: what it still needs was not read");
-                None
+                Err(Untold)
             }
         }
     }
@@ -87,6 +137,7 @@ impl<G: GitHub> Teller<G> {
                 failed: ci.failed,
                 draft: ci.draft,
                 left: None,
+                complete: false,
             })
         }))
     }

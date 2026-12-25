@@ -19,8 +19,8 @@ use co_core::Home;
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{
-    At, Blocker, Body, Build, Env, Pid, PieceNamed, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock,
-    TaskId, WATCHER,
+    At, Blocker, Body, Build, Env, Pid, PieceNamed, PrLinked, PrSettled, PrState, PullRequestRef, Refusal,
+    SessionRecord, SystemClock, TaskId, WATCHER,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
@@ -52,6 +52,7 @@ use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, NoCarry, Step, TaskFile, Tasks};
 use co_watch::duty::Duty as _;
+use co_watch::event::ApprovedRoute;
 use co_watch::resolved::{Resolved as OpenRows, ResolvedTold};
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
@@ -101,6 +102,8 @@ struct Queue {
     resolved: Vec<Resolve>,
     /// Each message marked taken.
     taken: Vec<MessageId>,
+    /// Each PR whose approve the daemon heard of.
+    approved: Vec<PullRequestRef>,
     /// Whether the caller asked for the owner's decisions new to it.
     decided: bool,
     /// Whether a member's file has room.
@@ -130,6 +133,7 @@ fn piece() -> GivenPiece {
 enum Written {
     Decisions(DecisionsAsk),
     Message(Outgoing),
+    Approved(PullRequestRef),
     Resolution(Resolve),
     Shown(MessageId),
     Read(Vec<MessageId>),
@@ -316,6 +320,11 @@ impl Case {
                 }
                 (AnswerRoomRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").roomy),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
+                (ApprovedRoute::NAME, Some(Written::Approved(_)), Some(refusal)) => Answer::refused(refusal),
+                (ApprovedRoute::NAME, Some(Written::Approved(pr)), None) => {
+                    taken.1.lock().expect("the queue").approved.push(pr);
+                    Answer::of(&())
+                }
                 (TakenRoute::NAME, Some(Written::Shown(id)), _) => {
                     taken.1.lock().expect("the queue").taken.push(id);
                     Answer::of(&Marked {
@@ -1609,18 +1618,6 @@ impl Desk {
             self.thread().display()
         )
     }
-
-    /// The message the team lead gets once the PR's required approvals are complete, `since` its own verdict those of
-    /// these reviewers.
-    fn complete(&self, since: &str) -> String {
-        format!(
-            "{}: {URL} at {}: every required approval is in. Given since your own verdict, by {since}: read them in {}. \
-             The merge step is yours, with no word of the manager.",
-            self.case.task,
-            &HEAD[..7],
-            self.thread().display()
-        )
-    }
 }
 
 /// test_one_write_one_wake_up_named_subagent. Breaks: print no `thread:` line, and the writer cannot name the thread
@@ -1848,89 +1845,30 @@ fn a_changes_after_the_team_leads_approve_waits_for_its_call() {
     assert_eq!(desk.inbox("developer").len(), 1);
 }
 
-/// test_the_approval_that_completes_those_required_messages_the_team_lead_once. Breaks: drop the check of the task
-/// before the write in `tell_leads`, and a second approve tells the lead again; leave `told` out of `notify`, and the
-/// writer is asked to wake the lead it just messaged.
+/// The daemon hears of each approve and tells the author once the last came. Breaks: tell it of a `changes`; tell it of
+/// the last approve alone, which `co verdict` cannot know for sure; message the team lead, or name the one that merges
+/// for the writer to wake.
 #[test]
-fn the_approval_that_completes_those_required_messages_the_team_lead_once() {
+fn an_approve_is_handed_to_the_daemon_and_wakes_nobody_once_the_reviews_are_complete() {
     let desk = Desk::new();
+    let approved = || desk.sent.1.lock().expect("the queue").approved.len();
+    desk.judge("team-lead", &["changes", "--note", "a name"]);
+    assert_eq!(approved(), 0);
     desk.approve(&["developer", "security-auditor", "team-lead", "architect"]);
-    assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
+    assert_eq!(approved(), 4);
     let out = desk.approve(&["peer"]);
-    assert!(
-        out.contains("sent M-0001 to local_team-lead: dry-team-lead; rang the session of dry-team-lead\n"),
-        "{out}"
-    );
-    assert!(!out.contains("notify local_team-lead"), "{out}");
-    assert_eq!(
-        desk.inbox("team-lead"),
-        [desk.complete("architect (dry-architect), developer (dry-peer)")]
-    );
-    desk.approve(&["peer"]);
-    assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
-    assert_eq!(desk.sent.waiting(), 0, "nobody else hears");
-}
-
-/// Break: name each approve since the lead's own verdict, whether or not it counts.
-#[test]
-fn the_team_lead_hears_of_no_approval_that_fills_no_seat() {
-    let desk = Desk::new();
-    let limits = desk.build.join("limits.toml");
-    fs::remove_file(&limits).expect("the shipped limits");
-    let limited = "[[limit]]\nmember = \"extra\"\nnever = \"reviews\"\nreason = \"a word\"\n";
-    fs::write(limits, limited).expect("one limit");
-    desk.case.hire("extra", "developer");
-    desk.approve(&["developer", "security-auditor", "team-lead", "architect"]);
-    let out = desk.approve(&["extra"]);
-    assert!(out.contains("beside the seats"), "{out}");
-    desk.approve(&["peer"]);
-    assert_eq!(
-        desk.inbox("team-lead"),
-        [desk.complete("architect (dry-architect), developer (dry-peer)")]
-    );
-}
-
-/// test_the_team_leads_own_approval_messages_nobody. Break: tell every lead, and the lead hears of its own approve.
-#[test]
-fn the_team_leads_own_approval_messages_nobody() {
-    let desk = Desk::new();
-    let out = desk.approve(&["developer", "security-auditor", "peer", "architect", "team-lead"]);
-    assert!(!out.contains("sent M-"), "{out}");
+    assert_eq!(desk.sent.1.lock().expect("the queue").approved, vec![pull(URL); 5]);
+    assert!(!out.contains("notify ") && !out.contains("sent M-"), "{out}");
     assert_eq!(desk.sent.waiting(), 0);
 }
 
-/// Break: tell each lead whose approve is in, and the one that left the staff is written to.
-#[test]
-fn a_team_lead_that_left_the_staff_is_not_told_the_approvals_are_in() {
-    let desk = Desk::new();
-    desk.approve(&["developer", "security-auditor", "team-lead", "architect"]);
-    desk.fire("team-lead");
-    desk.approve(&["peer"]);
-    assert_eq!(desk.sent.waiting(), 0);
-}
-
-/// test_the_team_lead_is_messaged_once_the_last_objection_is_lifted. Break: read `complete` from the task before
-/// the write, and the lead never hears that the approvals are in.
-#[test]
-fn the_team_lead_is_messaged_once_the_last_objection_is_lifted() {
-    let desk = Desk::new();
-    desk.approve(&["developer", "security-auditor", "team-lead"]);
-    desk.judge("architect", &["changes", "--note", "lock order"]);
-    desk.approve(&["peer"]);
-    assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
-    desk.approve(&["architect"]);
-    assert_eq!(
-        desk.inbox("team-lead"),
-        [desk.complete("developer (dry-peer), architect (dry-architect)")]
-    );
-}
-
-/// test_a_message_that_fails_leaves_the_verdict. Breaks: return a failed send, to the developer or to the team lead,
-/// as the command's refusal, and the member reruns a verdict that landed.
+/// test_a_message_that_fails_leaves_the_verdict. Breaks: return a failed send, to the developer or to the daemon, as
+/// the command's refusal, and the member reruns a verdict that landed.
 #[test]
 fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
     let desk = Desk::answering(Some("disk full"));
-    desk.approve(&["developer", "peer", "security-auditor", "architect"]);
+    let approved = desk.approve(&["developer", "peer", "security-auditor", "architect"]);
+    assert!(approved.contains("recorded: developer approve"), "{approved}");
     let out = desk.judge("team-lead", &["changes", "--note", "a name"]);
     assert_eq!(
         out,
@@ -1948,14 +1886,7 @@ fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
         out.starts_with(&format!("recorded: developer approve on {URL} at {HEAD}\n")),
         "{out}"
     );
-    assert!(
-        out.contains(&format!(
-            "notify local_team-lead (dry-team-lead): your turn: {} at {}\n",
-            desk.thread().display(),
-            &HEAD[..7]
-        )),
-        "{out}"
-    );
+    assert!(!out.contains("notify "), "the merge is the author's to ask for: {out}");
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
     let last = task.verdicts().next_back().expect("a verdict");
     assert_eq!((last.session, last.body.role.as_str()), ("local_peer", "developer"));
@@ -2039,8 +1970,7 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
     assert_eq!(
         out,
         format!(
-            "recorded: developer approve on {URL} at {HEAD}, checks build, lint, test\nthread: {path}\n\
-             sent M-0001 to local_team-lead: dry-team-lead; rang the session of dry-team-lead\n",
+            "recorded: developer approve on {URL} at {HEAD}, checks build, lint, test\nthread: {path}\n",
             path = desk.thread().display()
         )
     );
@@ -2190,10 +2120,10 @@ fn watcher_ask(id: &str) -> Item {
 }
 
 /// Breaks: leave the author's ask open, and the reviewer answers it by hand after its verdict; answer each ask that
-/// names the PR, and the lead's question is closed by a verdict that does not answer it; or answer the watcher, which
-/// reads nothing.
+/// names the PR, and the lead's question is closed by a verdict that does not answer it; answer the watcher, which reads
+/// nothing; or answer an approve in words, which the daemon tells once the last one came.
 #[test]
-fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
+fn a_verdict_ends_the_author_s_ask_for_it_and_no_other() {
     for decision in ["approve", "changes"] {
         let desk = Desk::new();
         desk.sent.1.lock().expect("the queue").open = vec![
@@ -2212,12 +2142,12 @@ fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
             files: Vec::new(),
         };
         let queue = desk.sent.1.lock().expect("the queue");
-        assert_eq!(queue.resolved, [answer], "{decision}");
-        assert_eq!(
-            queue.taken,
-            ["M-0014".parse::<MessageId>().expect("an id")],
-            "{decision}"
-        );
+        let ids = |ids: &[&str]| -> Vec<MessageId> { ids.iter().map(|id| id.parse().expect("an id")).collect() };
+        let (resolved, taken) = match decision {
+            "approve" => (vec![], ids(&["M-0011", "M-0014"])),
+            _ => (vec![answer], ids(&["M-0014"])),
+        };
+        assert_eq!((&queue.resolved, &queue.taken), (&resolved, &taken), "{decision}");
         let watcher = SETTLED.replace("M-0011 from dry-developer", "M-0014 from co-watch");
         assert_eq!(settled(&printed), [SETTLED, &watcher], "{decision}");
     }
@@ -2237,7 +2167,7 @@ fn an_approve_after_the_reviewers_own_changes_asks_the_author_for_a_note() {
             other => panic!("{other:?}"),
         }));
     }
-    assert_eq!(texts, [false, false, true]);
+    assert_eq!(texts, [false, true], "the lead's approve is told by the daemon");
 }
 
 /// The line that says the developer's ask `M-0011` is answered.

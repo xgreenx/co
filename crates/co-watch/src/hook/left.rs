@@ -24,6 +24,9 @@ pub(crate) enum Left {
 }
 
 impl Left {
+    /// How the words on a merge line begin.
+    pub(crate) const COMPLETE: &'static str = "Every review is in.";
+
     /// The notice's words on it for `pr` at `head`, a command written with `co`.
     pub(crate) fn text(&self, pr: &PullRequestRef, head: &Sha, co: &Path) -> String {
         match self {
@@ -32,7 +35,8 @@ impl Left {
             Left::Reviews(Some(groups)) => format!("Left: an approve of {}.", Turn::positions(groups)),
             Left::Reviews(None) => "Left: its reviews; no approve counts at this head.".to_owned(),
             Left::Line(to) => format!(
-                "Every review is in. Left: `{} msg send {to} --merge {pr} --sha {head} --body-file -`.",
+                "{} Left: `{} msg send {to} --merge {pr} --sha {head} --body-file -`.",
+                Left::COMPLETE,
                 co.display()
             ),
         }

@@ -116,6 +116,15 @@ impl Route for GitHubRoute {
     type Answer = ();
 }
 
+/// `watch.approved`: a member's approve of a pull request was recorded, which may have been the last it waited for.
+pub struct ApprovedRoute;
+
+impl Route for ApprovedRoute {
+    const NAME: &'static str = "watch.approved";
+    type Ask = PullRequestRef;
+    type Answer = ();
+}
+
 /// `watch.missed`: the webhook listener had no room or no descriptor for a while, a request's time ran out, or the
 /// daemon did not take an event, so GitHub may hold events whose delivery failed.
 pub struct MissedRoute;
