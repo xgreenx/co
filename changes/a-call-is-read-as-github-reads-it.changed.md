@@ -1,0 +1,1 @@
+- **A `gh api` call is read as GitHub reads it.** The shim reads its route without the query, the escapes and the steps up, and a JSON body by its texts. A body that GitHub reads as JSON and that does not read is refused.

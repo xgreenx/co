@@ -4,11 +4,16 @@ use std::iter;
 use std::sync::LazyLock;
 
 use co_core::pattern;
+use percent_encoding::percent_decode_str;
 use regex::Regex;
 
+use crate::python::Pattern;
+
 /// The REST route that merges a pull request, whole.
-static MERGE_ROUTE: LazyLock<Regex> =
-    pattern!(r"^(?:https://api\.github\.com)?/?repos/([\w.-]+/[\w.-]+)/pulls/\d+/merge/?$");
+static MERGE_ROUTE: LazyLock<Regex> = pattern!(r"(?i)^repos/([\w.-]+/[\w.-]+)/pulls/\d+/merge$");
+
+/// The host and API prefix of a full `gh api` URL.
+static API_PREFIX: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"^https?://[^/]+/(?:api/v3/)?").plain(false));
 
 /// `gh api`'s options that take a value.
 pub(crate) const API_VALUED: [&str; 17] = [
@@ -67,10 +72,23 @@ impl GhArgs {
 pub(crate) struct ApiArgs<'a>(pub &'a [String]);
 
 impl ApiArgs<'_> {
-    /// The route: the first word that is neither a flag nor a valued flag's value.
+    /// The route as GitHub reads it, of the first word that is neither a flag nor a valued flag's value: without the
+    /// API's address, the query and the slashes at its ends, each escape and each step up read.
     pub(crate) fn route(self) -> Option<String> {
         let mut words = self.words();
-        words.find_map(|Flag { name, .. }| (!name.starts_with('-') || name == "-").then_some(name))
+        let word = words.find_map(|Flag { name, .. }| (!name.starts_with('-') || name == "-").then_some(name))?;
+        let path = API_PREFIX.replace(&word, "");
+        let path = path.split(['?', '#']).next().unwrap_or_default();
+        let path = percent_decode_str(path).decode_utf8_lossy();
+        let mut steps: Vec<&str> = Vec::new();
+        for step in path.split('/') {
+            match step {
+                "" | "." => {}
+                ".." => drop(steps.pop()),
+                step => steps.push(step),
+            }
+        }
+        Some(steps.join("/"))
     }
 
     /// Its words in their order, a valued flag with its value, any other word by itself.
