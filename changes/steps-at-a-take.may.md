@@ -1,1 +1,0 @@
-- **`co take` prints the row's steps,** or asks for them where it has none. `co plan steps T-0001/Menu --open 2` takes back a mark, and `co plan … --steps-file` names each done step that a new list drops.

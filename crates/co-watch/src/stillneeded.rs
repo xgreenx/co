@@ -233,7 +233,12 @@ impl Kept<'_> {
         });
         days.filter_map(|what| match what {
             What::Day(day) => Some(day),
-            What::Row { .. } | What::Request(_) | What::Release(_) | What::Draft(_) | What::Question { .. } => None,
+            What::Row { .. }
+            | What::Request(_)
+            | What::Release(_)
+            | What::Draft(_)
+            | What::Run(_)
+            | What::Question { .. } => None,
         })
         .filter(|day| *day > today)
         .min()

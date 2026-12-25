@@ -181,10 +181,16 @@ impl Found {
             .extend(own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")));
     }
 
-    /// The files co lays stand as it lays them in the checkout `root`, and the hooks git runs in its repository are
-    /// co's. An older text of co's in a hook is told: the program that serves laid it, and `co update` lays the new one.
+    /// The files co lays stand as it lays them in the checkout `root`, but for one whose setting is missing, which is
+    /// told; and the hooks git runs in its repository are co's. An older text of co's in a hook is told: the program
+    /// that serves laid it, and `co update` lays the new one.
     fn laid(&mut self, root: &Path, places: &Places, env: &Env) {
         for laid in Laid::ALL {
+            // What co can't write without a setting is told, so a company without it keeps working.
+            if let Some(wanting) = laid.wants(places) {
+                self.told.push(format!("{laid}: {wanting}"));
+                continue;
+            }
             match laid.unlike(root, places) {
                 Ok(None) => {}
                 Ok(Some(unlike)) => self.wrong.push(format!("{laid}: {unlike}; `co settings lay` lays it")),

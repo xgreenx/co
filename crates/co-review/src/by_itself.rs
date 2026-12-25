@@ -336,10 +336,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let state = self.state(github, pr)?;
         let (judged, act) = self.judged(github, mains, &Self::request(&line, sha), &state)?;
         leaves.extend(judged);
+        let subject = pr.into();
+        let thread = task.thread(&subject);
+        let last = thread.iter().rfind(|entry| entry.verdict().is_some());
         let merge = act.map(|act| Complete {
             line: line.clone(),
             act,
             approved: state.approved.by,
+            judged: last.map(|entry| entry.event.at),
+            wait: self.config.approvals.merge.wait_by_itself(),
         });
         Ok(Found {
             line: Some(line),

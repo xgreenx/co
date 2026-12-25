@@ -706,9 +706,9 @@ impl<O: Offering> Duty for Resolved<O> {
 struct Seen {
     /// Each open task's plan file, and whether the owner paused the task.
     plans: BTreeMap<String, (Option<FileStamp>, bool)>,
-    /// How many pull requests the tasks link, how many of these are settled, how many merged, and how many
-    /// releases are out.
-    outside: [usize; 4],
+    /// How many pull requests the tasks link, how many of these are settled, how many merged, how many
+    /// releases are out, and how many runs are over.
+    outside: [usize; 5],
     /// The owner's hold.
     hold: Option<Hold>,
 }
@@ -722,7 +722,7 @@ struct Followed {
 }
 
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
-/// request linked, settled or opened again, a release published, a question ended, the owner's hold began or ended, or an
+/// request linked, settled or opened again, a release published, a run over, a question ended, the owner's hold began or ended, or an
 /// ask parked until another thing than before.
 struct PlanNews {
     store: Arc<ReadStore>,
@@ -751,6 +751,7 @@ impl PlanNews {
                 settled.count(),
                 merged.count(),
                 tasks.iter().map(|task| task.published.len()).sum(),
+                tasks.iter().map(|task| task.runs_over.len()).sum(),
             ],
             hold: Roster::of(&*self.store).ok().and_then(|roster| roster.hold),
         })
