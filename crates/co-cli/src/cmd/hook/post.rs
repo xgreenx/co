@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use clap::Args;
 use co_core::daemon::{Unanswered, ask};
-use co_core::{Home, HookRoom, Refusal, Replace as _, ToolUseId};
+use co_core::{Home, HookRoom, Lenient, Refusal, Replace as _, ToolUseId};
 use co_messages::envelope::{PostAsk, PostRoute, Posted};
 use co_messages::msg::shown::Shown;
 use co_sys::{OwnFolder as _, PlainFile as _};
@@ -24,8 +24,10 @@ use thiserror::Error;
 use crate::Context;
 use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::lines::Lines;
+use crate::cmd::hook::longrun::LongRuns;
 use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::notes::{Brought, Showable};
+use crate::cmd::hook::refused::Gained;
 use crate::cmd::msg::Desk;
 
 /// How long the ask of the daemon waits: a tool's result waits on it.
@@ -60,6 +62,9 @@ pub(crate) struct PostInput {
     /// The folder the session stands in.
     #[serde(default)]
     cwd: Option<String>,
+    /// How long the tool call took, in milliseconds.
+    #[serde(default, deserialize_with = "Lenient::option")]
+    duration_ms: Option<u64>,
     /// The words of the prompt; absent after a tool.
     #[serde(default)]
     prompt: Option<String>,
@@ -326,7 +331,16 @@ impl PostHook {
             Ok(None) => {}
             Ok(Some((conversation, input, home))) => {
                 let lines = Lines::of(&home);
-                let refused = lines.refused(&conversation, text);
+                let Gained { refused, ended } = lines.gained(&conversation, text);
+                let runs = LongRuns::of(&home, &conversation);
+                if let (Some(id), Some(call), Some(folder)) = (input.call(), &call, &input.cwd) {
+                    runs.keep(
+                        id,
+                        call,
+                        folder,
+                        Duration::from_millis(input.duration_ms.unwrap_or_default()),
+                    );
+                }
                 let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
                 let mut room = HookRoom::hook();
                 for part in &added {
@@ -341,6 +355,10 @@ impl PostHook {
                 let mut room = HookRoom::hook();
                 for part in &added {
                     room.take(&format!("{part}{GAP}"));
+                }
+                for question in runs.questions(ctx.company.build(), &ended, room) {
+                    room.take(&format!("{question}{GAP}"));
+                    added.push(question);
                 }
                 let mut steps: Vec<Brought<'_>> = input.step(call.as_ref()).into_iter().collect();
                 steps.extend(refused.iter().map(Brought::refused));
