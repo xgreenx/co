@@ -431,12 +431,21 @@ impl Runs {
         })
     }
 
-    /// The try of run `id` that ended at `at` on another machine, which ran nothing of it.
+    /// A try of run `id` on another machine that begins at `at`, for when that runs nothing of it.
     pub(crate) fn shut(&self, id: u64, at: At) -> Result<Shut, RunsError> {
         let newest = self.ids()?.last().copied().unwrap_or(id);
         let others = self.only(|other| other != id)?.into_iter();
         let others = others.filter(|seen| seen.state.open() && seen.entry.what.lane == Lane::Away);
         let others = others.map(|seen| seen.entry.id).collect();
+        Ok(Shut { at, newest, others })
+    }
+
+    /// `tried` as one that ended at `at`: a run that was added meanwhile is one of the others.
+    pub(crate) fn refused(&self, tried: Shut, at: At) -> Result<Shut, RunsError> {
+        let ids = self.ids()?;
+        let mut others = tried.others;
+        others.extend(ids.iter().filter(|id| **id > tried.newest));
+        let newest = ids.last().copied().unwrap_or(tried.newest);
         Ok(Shut { at, newest, others })
     }
 

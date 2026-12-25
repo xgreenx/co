@@ -187,6 +187,11 @@ impl Turn {
     /// machine where it goes nowhere else.
     pub fn run(mut self, script: Option<PathBuf>, clock: &impl Clock) -> Result<Option<Turn>, TurnError> {
         let away = self.lane() == Lane::Away;
+        // Looked up before the script asks: what ends there meanwhile is news already.
+        let tried = match away && self.entry.what.server.is_some() {
+            true => Some(self.runs.shut(self.entry.id, clock.now().into())?),
+            false => None,
+        };
         let end = if self.entry.what.command.is_empty() {
             self.hold()
         } else if away && script.is_none() {
@@ -195,7 +200,10 @@ impl Turn {
             self.command(script)
         };
         match end {
-            End::Refused if away && self.entry.what.server.is_some() => return self.shut(clock).map(Some),
+            End::Refused if let Some(tried) = tried => {
+                self.entry.shut = Some(self.runs.refused(tried, clock.now().into())?);
+                return self.anew().map(Some);
+            }
             End::Refused | End::Unstarted(_) if away && self.entry.what.server.is_none() => {
                 return self.back().map(Some);
             }
@@ -212,11 +220,6 @@ impl Turn {
 
     fn back(mut self) -> Result<Turn, TurnError> {
         self.entry.what.lane = Lane::of(&self.entry.what.command);
-        self.anew()
-    }
-
-    fn shut(mut self, clock: &impl Clock) -> Result<Turn, TurnError> {
-        self.entry.shut = Some(self.runs.shut(self.entry.id, clock.now().into())?);
         self.anew()
     }
 

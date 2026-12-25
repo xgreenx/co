@@ -213,10 +213,9 @@ impl<'c, 'e> Queue<'c, 'e> {
         let work = work.canonicalize().unwrap_or(work);
         let roster = Roster::of(&**self.company.reader()?)?;
         let owner = roster
-            .members()
-            .iter()
-            .find(|member| member.harness != CLAUDE && clone.starts_with(work.join(&member.name)));
-        Ok(owner.map(|member| format!("the code is {}'s, who works in {}", member.name, member.harness)))
+            .harnesses()
+            .find(|(name, harness)| *harness != CLAUDE && clone.starts_with(work.join(name)));
+        Ok(owner.map(|(name, harness)| format!("the code is {name}'s, who works in {harness}")))
     }
 
     /// Adds a run and starts its process, which waits for the turn.
