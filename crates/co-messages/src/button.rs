@@ -463,6 +463,9 @@ pub enum Stand {
         at: At,
         /// The page on GitHub to follow it on, once there is one.
         link: Option<String>,
+        /// What it waits for before it goes on; none for one that runs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waits: Option<String>,
     },
     /// Its act is done.
     Done {
@@ -507,7 +510,7 @@ impl Stand {
                 iter::once(by).chain(why).map(String::as_str).chain(failed).collect()
             }
             Stand::Listed { .. } => Vec::new(),
-            Stand::Pressed { link, .. } => link.iter().map(String::as_str).collect(),
+            Stand::Pressed { link, waits, .. } => link.iter().chain(waits).map(String::as_str).collect(),
             Stand::Done { link, .. } | Stand::Unanswered { link, .. } => vec![link],
             Stand::Failed { why, link, next, .. } => {
                 let next = next.iter().flat_map(|next| next.shown.texts());
