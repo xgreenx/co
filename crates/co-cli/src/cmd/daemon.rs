@@ -107,7 +107,7 @@ use co_watch::selfmerge::Unmerged;
 use co_watch::stillneeded::StillNeeded;
 use co_watch::storelink::StoreLink;
 use co_watch::stuck::Stuck;
-use co_watch::toolless::Toolless;
+use co_watch::toolless::{Read, Toolless};
 use co_watch::unbegun::{Clocks, Unbegun};
 use co_watch::unjudged::Unjudged;
 use co_watch::unnamed::{LostEntries, StoreScreens};
@@ -994,6 +994,7 @@ impl Daemon {
         let toolless = Toolless {
             staff: StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(self.store.reading())),
             given: WakeGiven(self.build.clone()),
+            read: Read::default(),
         };
         running.start(&duties, toolless).map_err(started)?;
         let leads = LeadLast {
