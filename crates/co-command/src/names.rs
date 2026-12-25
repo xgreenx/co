@@ -15,15 +15,17 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::company::{BOT_LOGIN, PUBLIC_REPOSITORIES};
-use co_core::{Build, ConfigError, Credentials, Env, Home, IfThere as _, Refuses, RunError, pattern};
+use co_core::{Build, ConfigError, Env, Home, IfThere as _, Refuses, RunError, pattern};
 use regex::{Match, Regex};
 use serde::Deserialize;
 use sha1::{Digest as _, Sha1};
 use thiserror::Error;
 
+mod credentials;
 mod push;
 mod shapes;
 
+use credentials::Credentials;
 use push::Git;
 use shapes::Shape;
 
@@ -76,11 +78,19 @@ impl Refuses for NamesError {}
 
 /// `names.toml`.
 #[derive(Debug, Default, Deserialize)]
-struct NamesFile {
+#[serde(deny_unknown_fields)]
+pub struct NamesFile {
     #[serde(default)]
     outside: Vec<Outside>,
     #[serde(default)]
     instead: BTreeMap<String, String>,
+}
+
+impl NamesFile {
+    /// That of `build`; an empty one where there is none.
+    pub fn of(build: &Build) -> Result<NamesFile, ConfigError> {
+        Ok(build.read_if_there(SETTINGS)?.unwrap_or_default())
+    }
 }
 
 /// A file of others, known by its path and git's name for its bytes.
@@ -241,7 +251,7 @@ impl Names {
             let pattern = (!of.is_empty()).then(|| Regex::new(&pattern));
             pattern.transpose().map_err(NamesError::Words)
         };
-        let NamesFile { outside, instead } = build.read_if_there(SETTINGS)?.unwrap_or_default();
+        let NamesFile { outside, instead } = NamesFile::of(build)?;
         let git = Git::new(env);
         let mut signers = vec![BOT_LOGIN.to_string()];
         signers.extend(git.global("user.name")?);

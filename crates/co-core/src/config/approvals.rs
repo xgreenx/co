@@ -12,7 +12,7 @@ use crate::named;
 use crate::seen::AsSeen;
 
 use super::merge::{MergeRow, MergeTable};
-use super::{APPROVALS, Build, ConfigError, Group};
+use super::{Build, ConfigError, Group};
 
 /// A gate of approvals.toml.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -106,14 +106,15 @@ struct Gates {
     push: GateRow,
 }
 
+/// The shapes of a credential that a table of approvals.toml refuses.
 #[derive(Deserialize)]
-struct Refused {
+pub struct CredentialShapes {
     refuse: Vec<String>,
 }
 
-impl Refused {
+impl CredentialShapes {
     /// Its patterns, `table` named in an error; an empty list would let every credential pass.
-    fn patterns(&self, table: &str) -> Result<Arc<[Regex]>, ConfigError> {
+    pub fn patterns(&self, table: &str) -> Result<Arc<[Regex]>, ConfigError> {
         if self.refuse.is_empty() {
             return Err(ConfigError::Empty {
                 place: format!("[{table}] refuse"),
@@ -140,8 +141,8 @@ pub(crate) struct ApprovalsFile {
     roles: Vec<String>,
     #[serde(default)]
     store: Store,
-    threads: Refused,
-    notes: Refused,
+    threads: CredentialShapes,
+    notes: CredentialShapes,
     gate: Gates,
 }
 
@@ -189,7 +190,7 @@ impl Approvals {
     }
 
     /// Whether what a pattern's `mixed` group names, when it has one, holds a digit and a letter: a word alone is none.
-    fn counts(found: &Captures<'_>) -> bool {
+    pub fn counts(found: &Captures<'_>) -> bool {
         found.name("mixed").is_none_or(|value| {
             let has = |kind: fn(&char) -> bool| value.as_str().chars().any(|c| kind(&c));
             has(char::is_ascii_digit) && has(char::is_ascii_alphabetic)
@@ -199,37 +200,6 @@ impl Approvals {
     /// The gate `name`; every gate is present once loaded.
     pub fn gate(&self, name: GateName) -> Option<&Gate> {
         self.gates.get(&name)
-    }
-}
-
-/// The part of approvals.toml that lists the shapes of a credential.
-#[derive(Deserialize)]
-struct CredentialsFile {
-    threads: Refused,
-    notes: Refused,
-}
-
-/// Every shape of a credential in approvals.toml, a message's and a note's.
-#[derive(Clone, Debug)]
-pub struct Credentials(Vec<Arc<[Regex]>>);
-
-impl Credentials {
-    /// Those of `build`.
-    pub fn of(build: &Build) -> Result<Credentials, ConfigError> {
-        let CredentialsFile { threads, notes } = build.read(APPROVALS)?;
-        Ok(Credentials(vec![
-            threads.patterns("threads")?,
-            notes.patterns("notes")?,
-        ]))
-    }
-
-    /// Where each credential starts in `text`.
-    pub fn places(&self, text: &str) -> impl Iterator<Item = usize> {
-        let found = self.0.iter().flat_map(|kinds| kinds.iter());
-        found.flat_map(|kind| {
-            let all = kind.captures_iter(text).filter(Approvals::counts);
-            all.filter_map(|found| Some(found.get(0)?.start()))
-        })
     }
 }
 
