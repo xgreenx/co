@@ -8,13 +8,14 @@ use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::Arc;
 
 use co_core::company::OWNER;
 use co_core::{Approvals, At, Build, Config, DecisionId};
 use co_fixtures::Suite;
 use co_ledger::decisions::{
-    Asker, Decision, Draft, Ends, Hold, Ledger, Level, Moment, Over, Reach, Recall, Said, SaidError, Sorting, Source,
-    SourceError, Unit, WORDS_DECIDE,
+    Asker, Decision, Draft, Ends, Hold, KeptLedger, Ledger, Level, Moment, Over, Reach, Recall, Said, SaidError,
+    Sorting, Source, SourceError, Unit, WORDS_DECIDE,
 };
 use co_ledger::{LogError, Projects, Signature};
 use co_store::log::LogRow as _;
@@ -900,6 +901,24 @@ fn a_row_that_names_its_id_twice_is_refused() {
         matches!(&refused, Err(LogError::Unread { line: 1, source, .. }) if source.to_string().contains("duplicate field `id`")),
         "{refused:?}"
     );
+}
+
+/// Breaks: read the log at each call; keep the first read for good, one from before the log included.
+#[test]
+fn a_kept_ledger_is_read_again_only_once_its_log_changed() -> Outcome {
+    let disk = Disk::open()?;
+    let kept = KeptLedger::of(Arc::clone(disk.store.reading()));
+    let none = kept.read()?;
+    assert_eq!((none.ledger.newest().len(), none.stamp), (0, None));
+
+    let first = disk.add(row("2026-11-26", "chat:1", "s", "w"))?;
+    let one = kept.read()?.ledger;
+    assert_eq!(one.newest(), [&first]);
+    assert!(Arc::ptr_eq(&one, &kept.read()?.ledger));
+
+    let second = disk.add(row("2026-11-26", "chat:2", "s", "w"))?;
+    assert_eq!(kept.read()?.ledger.newest(), [&second, &first]);
+    Ok(())
 }
 
 /// test_a_task_id_spelt_unlike_its_folder_is_refused

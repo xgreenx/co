@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
@@ -106,6 +107,8 @@ struct Office {
     kitchen: Kitchen,
     book: Arc<Book>,
     mail: WordMail,
+    /// What the mail wakes.
+    woken: Receiver<()>,
 }
 
 impl Office {
@@ -119,6 +122,7 @@ impl Office {
             book.clone(),
             Arc::clone(&kitchen.words),
         );
+        let (wakes, woken) = mpsc::sync_channel(1);
         let mail = WordMail {
             store: Arc::clone(kitchen.folder.shared()),
             words: Arc::clone(&kitchen.words),
@@ -134,8 +138,14 @@ impl Office {
             questions: kitchen.questioning.clone(),
             routing: kitchen.folder.routing().clone(),
             clock: sending.clock,
+            wakes,
         };
-        Office { kitchen, book, mail }
+        Office {
+            kitchen,
+            book,
+            mail,
+            woken,
+        }
     }
 
     /// The developer's question, with the manager.
@@ -843,6 +853,29 @@ fn words_that_are_none_of_the_answers_go_to_the_asker_and_the_item_stays() {
     assert_eq!(office.kept(), []);
 }
 
+/// Breaks: record the decision before the owner hears that their answer is sent, and they wait for the store; wake
+/// nothing, and the decision comes a minute later.
+#[test]
+fn the_owner_hears_that_an_answer_is_sent_before_its_decision_is_recorded() {
+    let office = Office::new();
+    let (_, item) = office.with_the_owner();
+    let word = Word::Answer {
+        item: item.n,
+        mark: item.mark().expect("a mark"),
+        text: "no".to_owned(),
+    };
+    let mark = office.mail.words.ask(word.clone(), &[]).expect("a sentence").mark;
+
+    let said = office.mail.say(inside(SAFARI), &sent(1, mark, word));
+
+    assert!(matches!(said, Worded::Said { .. }), "{said:?}");
+    assert!(office.last(DEVELOPER).text.contains("The menu waits"));
+    assert_eq!(office.kept(), []);
+    office.woken.try_recv().expect("the thread that records it is awake");
+    office.mail.tend();
+    assert_eq!(office.kept().len(), 1);
+}
+
 /// Breaks: end the question only once its decision is recorded; try no second time; tell the managers with each try.
 #[test]
 fn an_answer_whose_decision_fails_ends_its_question_and_is_recorded_later() {
@@ -861,7 +894,7 @@ fn an_answer_whose_decision_fails_ends_its_question_and_is_recorded_later() {
     };
     assert_eq!(told(), 0, "it may pass");
 
-    office.kitchen.desk.wind(SignedDuration::from_mins(10));
+    office.kitchen.desk.wind(SignedDuration::from_mins(2));
     for _ in 0..2 {
         office.mail.deliver().expect("the word went");
     }
