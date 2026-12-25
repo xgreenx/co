@@ -57,6 +57,7 @@ impl Main {
         let github = self.github();
         let by = Merging {
             trunk: Trunk { mains: &mains, mends },
+            files: None,
             ..github.merging()
         };
         let mut co = desk.co("manager");
