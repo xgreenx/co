@@ -36,16 +36,16 @@ to = "team-lead"
 const NOON: &str = "2026-12-08T12:00:00Z";
 
 /// A main checkout with a `checks.toml` and its programs.
-struct Checkout(TempDir);
+pub(crate) struct Checkout(TempDir);
 
 impl Checkout {
-    fn new() -> Checkout {
+    pub(crate) fn new() -> Checkout {
         let root = tempfile::tempdir().expect("a checkout");
         fs::create_dir_all(root.path().join("build/checks")).expect("its folders");
         Checkout(root)
     }
 
-    fn program(&self, name: &str, text: &str) {
+    pub(crate) fn program(&self, name: &str, text: &str) {
         let path = self.root().join("build/checks").join(name);
         path.script(&format!("#!/bin/sh\n{text}\n")).expect("a program");
     }
@@ -59,7 +59,7 @@ impl Checkout {
         Check::all(&self.build()).map_err(|e| e.to_string())
     }
 
-    fn duty(&self) -> Checks<System> {
+    pub(crate) fn duty(&self) -> Checks<System> {
         Checks::new(
             self.load(ROWS).expect("the checks"),
             self.0.path().to_owned(),
