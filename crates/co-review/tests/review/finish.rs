@@ -181,8 +181,8 @@ fn a_request_linked_for_a_row_holds_and_ends_that_row_alone() -> Outcome {
     let desk = desk(&["| A. one | dev-row | | open |", "| B. two | dev-row | | open |"])?;
     let linked_for = |url: &str, row: &str| -> Outcome {
         desk.linked_by("dev-row", url)?;
-        let (url, row) = (pull(url), row.to_owned());
-        desk.write_as("dev-row", PrRow { url, row })
+        let (url, row, beside) = (pull(url), row.to_owned(), Vec::new());
+        desk.write_as("dev-row", PrRow { url, row, beside })
     };
     linked_for(ONE, "A")?;
     linked_for(TWO, "B")?;
@@ -212,14 +212,13 @@ fn a_merged_request_ends_each_row_of_its_owner_that_owes_nothing_else() -> Outco
     ])?;
     desk.linked_by("dev-row", ONE)?;
     desk.linked_by("dev-row", TWO)?;
-    let linked_for = |url: &str, row: &str| {
+    let linked_for = |url: &str, row: &str, beside: &[&str]| {
         let (url, row) = (pull(url), row.to_owned());
-        desk.write_as("dev-row", PrRow { url, row })
+        let beside = beside.iter().map(|&one| one.to_owned()).collect();
+        desk.write_as("dev-row", PrRow { url, row, beside })
     };
-    for row in ["A", "B", "C", "D", "E"] {
-        linked_for(ONE, row)?;
-    }
-    linked_for(TWO, "C")?;
+    linked_for(ONE, "E", &["A", "B", "C", "D"])?;
+    linked_for(TWO, "C", &[])?;
     let merged = |url: &str| {
         let (url, state) = (pull(url), PrState::Merged);
         desk.write_as("manager", PrSettled { url, state })

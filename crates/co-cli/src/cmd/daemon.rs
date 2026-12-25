@@ -5,6 +5,7 @@ pub mod deciding;
 mod givesback;
 pub mod hearing;
 pub mod managers;
+pub mod news;
 pub mod now;
 pub mod own_runs;
 pub mod parts;
@@ -80,6 +81,7 @@ use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{
     GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable, WorkerReads,
 };
+use co_watch::lastmerge::LastMerge;
 use co_watch::leadlast::{LeadLast, Looked};
 use co_watch::leadless::Leadless;
 use co_watch::moves::{Moves, Sources};
@@ -957,6 +959,12 @@ impl Daemon {
             looked: Looked::default(),
         };
         running.start(&duties, leads).map_err(started)?;
+        let last = LastMerge {
+            staff: Arc::clone(&kept),
+            store: Arc::clone(self.store.reading()),
+            sends: duties.sends.clone(),
+        };
+        running.start(&duties, last).map_err(started)?;
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(self.store.reading()));
         running.start(&duties, Safeguards { staff }).map_err(started)?;
         let store = self.store.clone();
@@ -1013,6 +1021,11 @@ impl Daemon {
                 running.start(&duties, unmerged).map_err(started)?;
             }
         }
+        match self.left_approvals() {
+            Ok(Some(left)) => running.start(&duties, left).map_err(started)?,
+            Ok(None) => {}
+            Err(error) => tracing::error!(%error, "co daemon: no approval that a dead run left is taken back"),
+        }
         let judge = self.looks(room, &self.github());
         let offers = Offers::of(Arc::clone(&kept), sending, self.github(), judge, offers);
         running.start(&duties, offers).map_err(started)?;
@@ -1068,6 +1081,7 @@ impl Daemon {
                 Releases {
                     store: store.clone(),
                     github: self.github(),
+                    room: Arc::clone(room),
                     routing: self.config.routing.clone(),
                 },
             )

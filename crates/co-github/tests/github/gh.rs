@@ -4,9 +4,9 @@ use co_fixtures::tasks::commit_id;
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{At, Changed, PrState, RunError};
+use co_core::{At, Changed, Conclusion, PrState, RunError};
 use co_fixtures::github::{Answer, ScriptedGh, opened};
-use co_github::{Compare, FileDiff, GitHub, GitHubError, PullRequest, SearchKind};
+use co_github::{Compare, FileDiff, GitHub, GitHubError, PullRequest, PushKind, SearchKind};
 
 use crate::{repo, sha};
 
@@ -326,6 +326,49 @@ fn a_failing_call_is_an_error_with_its_stderr() {
         matches!(&found, Err(GitHubError::Failed { stderr, .. }) if stderr.contains("HTTP 502")),
         "{found:?}"
     );
+}
+
+/// GitHub's own words of a head, each list over all its pages. Breaks: read the first page alone; take a rule without
+/// checks for a refusal; or keep a branch's `/` in the query.
+#[test]
+fn a_head_s_record_is_read_from_its_branch_its_rules_and_its_checks() {
+    let zeros = "0".repeat(40);
+    let pull = format!(
+        r#"{{"head":{{"sha":"{HEAD}","ref":"feat/deal","repo":{{"full_name":"acme/site"}}}},"base":{{"ref":"main"}},"auto_merge":null}}"#
+    );
+    let moved = |kind: &str, by: &str, before: &str, after: &str| {
+        format!(r#"{{"activity_type":"{kind}","actor":{by},"before":"{before}","after":"{after}"}}"#)
+    };
+    let app = r#"{"login":"acme-agent[bot]","type":"Bot","id":7}"#;
+    let pushes = format!(
+        "[{},{}]",
+        moved("force_push", "null", MERGE, HEAD),
+        moved("branch_creation", app, &zeros, MERGE)
+    );
+    let rules = r#"[{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":
+        [{"context":"tests","integration_id":15}]}}]"#;
+    let run = |name: &str, end: &str| {
+        format!(r#"{{"check_runs":[{{"name":"{name}","app":{{"id":15}},"conclusion":{end}}}]}}"#)
+    };
+    let runs = format!("{}{}", run("tests", r#""success""#), run("lints", "null"));
+    let script = ScriptedGh::new(&[pull, pushes, rules.to_owned(), runs].map(Answer::ok));
+    let pr = "https://github.com/acme/site/pull/12".parse().expect("a PR link");
+    let record = script.gh().head_record(&pr).expect("the record");
+    assert!(record.own && !record.by_itself);
+    assert_eq!(record.head, commit_id(HEAD));
+    let kinds: Vec<PushKind> = record.pushes.iter().map(|push| push.kind).collect();
+    assert_eq!(kinds, [PushKind::Moved, PushKind::BranchCreation]);
+    assert!(record.pushes[0].by.is_none());
+    assert_eq!(record.pushes[1].before, commit_id(&zeros));
+    assert_eq!((record.required.len(), record.required[0].app), (1, Some(15)));
+    let ends: Vec<_> = record
+        .runs
+        .iter()
+        .map(|run| (&*run.name, run.conclusion.clone()))
+        .collect();
+    assert_eq!(ends, [("tests", Some(Conclusion::Success)), ("lints", None)]);
+    let asked = script.calls()[1].join(" ");
+    assert!(asked.contains("activity?ref=refs%2Fheads%2Ffeat%2Fdeal"), "{asked}");
 }
 
 /// GitHub writes its times with a `Z` and co keeps them as `At`, which writes `+00:00`.

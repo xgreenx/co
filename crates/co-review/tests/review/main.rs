@@ -3,6 +3,7 @@
 
 mod advance;
 mod answers;
+mod approval;
 mod assign;
 mod at_rest;
 mod block;
@@ -25,6 +26,7 @@ mod link;
 mod merge;
 mod merges;
 mod new;
+mod news;
 mod next_piece;
 mod note;
 mod offer;

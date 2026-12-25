@@ -7,11 +7,12 @@ use std::{env, fs};
 
 use co_command::ghapp::{AppConfig, AppError, Mint as _};
 use co_command::git::GitValue;
-use co_core::{Acts, ActsError, Approvals, Build, Doer, Home, Repo, SystemClock};
+use co_core::{Acts, ActsError, Approvals, Build, Doer, Home, PullRequestRef, Repo, Sha, SystemClock};
 use co_github::{
     Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, FetchLogin, Gh, HeldBack, Mirrors, Programs, Seen,
     Source, TakenBack,
 };
+use co_sys::FileLock;
 
 /// The folder of the acts' locks in the daemon's state folder.
 const LOCKS: &str = "acts";
@@ -127,5 +128,17 @@ impl Acting for CompanyDoers {
 
     fn waits(&self, act: &Act, before: &Before) -> Option<HeldBack> {
         self.doers().waits(act, before)
+    }
+
+    fn reserve(&self, pr: &PullRequestRef) -> Result<FileLock, ActError> {
+        self.doers().reserve(pr)
+    }
+
+    fn withdraw(&self, act: &Act) -> Result<(), ActError> {
+        self.doers().withdraw(act)
+    }
+
+    fn take_back_left(&self, pr: &PullRequestRef) -> Result<Vec<Sha>, ActError> {
+        self.doers().take_back_left(pr)
     }
 }

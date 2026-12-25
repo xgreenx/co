@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use co_core::{DecisionId, Every, ForWhom, Paused, TaskId};
+use co_core::{DecisionId, Every, ForWhom, Orbit, Paused, TaskId};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::next_piece::{Looking, NextPiece, PieceAsk};
@@ -200,6 +200,29 @@ fn an_own_row_comes_first_and_a_recent_ask_before_the_others() -> Outcome {
     };
     assert_eq!(named(&running)?.as_deref(), Some("F"), "its own rows wait for the run");
     assert_eq!(named(&Beside::default())?.as_deref(), Some("A"));
+    Ok(())
+}
+
+/// Breaks: name a member's own rows in the plan's order; or put the orbit before the owner's recent ask.
+#[test]
+fn the_own_row_on_the_soonest_orbit_comes_first_after_a_recent_ask() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[
+        ("A", "dev-row", "P-0012", "open"),
+        ("B", "dev-row", "any", "open"),
+        ("C", "dev-row", "any", "open"),
+    ])?;
+    for (row, to) in [("A", Orbit::Later), ("C", Orbit::Now)] {
+        desk.co("manager").place_row(&desk.task, row, to)?;
+    }
+    let asked = Beside {
+        asked: BTreeSet::from(["P-0012".parse()?]),
+        ..Beside::default()
+    };
+    let piece = desk.piece_beside("dev-row", Ended, &asked)?;
+    assert_eq!(piece.map(|piece| piece.row.id().to_owned()).as_deref(), Some("A"));
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("C"));
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("B"));
     Ok(())
 }
 

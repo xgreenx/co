@@ -55,6 +55,7 @@ use co_store::task::{Carries, CarryError, Step, Task, Tasks, Who};
 use co_store::{Became, Given, Row};
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{ApprovedRoute, GitHubEvent, GitHubRoute};
+use co_watch::leftapprovals::LeftApprovals;
 use jiff::tz::TimeZone;
 use thiserror::Error;
 
@@ -493,6 +494,8 @@ impl Command for ForwardArgs {
                     let roster = Roster::of(&**store)?;
                     let undone = planned.undone(&task, &roster);
                     out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
+                    let astray = planned.astray(&task, &store.tasks()?.tasks);
+                    out.print(astray.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                     let mut post = Post { place, out };
                     post.brief_changed(&co, &id, &planned)?;
                     let ended = post.rows_ended(&mut co, &id, &planned);
@@ -982,9 +985,10 @@ pub enum PrArgs {
         /// The checkout's branch, empty when detached; goes with --head.
         #[arg(long, requires = "head")]
         branch: Option<String>,
-        /// The row of the task's plan it is for; your only open row there without it. The link takes it for you.
+        /// The row of the task's plan it is for, once for each of several, in place of those named before; your only open
+        /// row there without it. The link takes it for you.
         #[arg(long)]
-        row: Option<String>,
+        row: Vec<String>,
         /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
         #[arg(long)]
         answers: Option<BodyFile>,
@@ -1183,6 +1187,27 @@ impl MergeArgs {
             acts: Acts::installed(co.build)?,
             again: AskAgain::default(),
         };
+        // Ahead of every look: a merge may not go by an approval that an earlier run left.
+        let left = LeftApprovals {
+            acting: &doers,
+            repos: by.acts.approves_as_owner(),
+        };
+        let tasks = co.store.as_ref().tasks()?.tasks;
+        let mut unknown = Vec::new();
+        for looked in left.take_back(&tasks) {
+            out.print(&looked)?;
+            if looked.taken.is_err() {
+                unknown.push(looked.pr);
+            }
+        }
+        let (unread, requests): (Vec<_>, Vec<_>) =
+            requests.into_iter().partition(|request| unknown.contains(&&request.pr));
+        refused.extend(unread.iter().map(|request| {
+            Refusal::new(format!(
+                "{} is not merged while GitHub doesn't tell what approval stands there.",
+                request.pr
+            ))
+        }));
         let out = RefCell::new(out);
         // What it says stops no merge, nor does a line that can't be written.
         let before = |request: &MergeRequest, how| {
@@ -1212,11 +1237,15 @@ impl MergeArgs {
                     by,
                     unnamed,
                     yes,
+                    approved,
                 }) => {
                     for line in unnamed {
                         out.print(format_args!("{line}\n"))?;
                     }
                     let login = by.map(|login| format!(", as {login}")).unwrap_or_default();
+                    if approved {
+                        out.print(format_args!("approved {pr} at {sha} from {OWNER}'s account\n"))?;
+                    }
                     out.print(format_args!("merged {pr} at {sha} by {method}{login}\n"))?;
                     if let Some(yes) = yes {
                         out.print(format_args!("{yes}\n"))?;
@@ -1325,12 +1354,13 @@ impl PrArgs {
                     .transpose()
                     .map_err(|e| Refusal::new(format!("--answers {e}")))?;
                 let co = &mut acting()?;
-                let row = row.map(|row| co.open_row(&id, &row)).transpose()?;
+                let open = row.iter().map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
+                let rows = open.collect::<Result<Vec<OpenRow>, Refusal>>()?;
                 let linking = co.may_link(id.as_str(), &url)?;
                 if linking == Linking::Again {
                     post.out
                         .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
-                    post.row_of(co, &id, &url, row)?;
+                    post.rows_of(co, &id, &url, rows)?;
                     if answers.is_some() || co.asks_authors()? {
                         let sha = github.pull_request(Some(&url.to_string()), None, cwd)?.head_sha;
                         let at = AskedAt {
@@ -1377,7 +1407,7 @@ impl PrArgs {
                     let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
                     post.routed(task, &url, linker)?;
                 }
-                post.row_of(co, &id, &url, row)?;
+                post.rows_of(co, &id, &url, rows)?;
                 let author = co.session.id.clone();
                 post.last_row(co, &id, &author, &[]);
                 if let Linking::Corrects(before) = linking {
@@ -1809,6 +1839,22 @@ impl Post<'_, '_> {
             (false, true) => self.tell(member, text, Kind::Notice),
             (false, false) => self.tell(member, text, Kind::Offer),
         }
+    }
+
+    /// Records which rows of `task`'s plan `pr` is for, each of `named` or the linker's only open one, and says them.
+    fn rows_of(
+        &mut self,
+        co: &mut Company<'_>,
+        task: &TaskId,
+        pr: &PullRequestRef,
+        named: Vec<OpenRow>,
+    ) -> Result<(), Refusal> {
+        if named.is_empty() {
+            return self.row_of(co, task, pr, None);
+        }
+        named
+            .into_iter()
+            .try_for_each(|row| self.row_of(co, task, pr, Some(row)))
     }
 
     /// Records which row of `task`'s plan `pr` is for, `named` or the linker's only open one, and says it, or asks for it.

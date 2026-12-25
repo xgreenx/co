@@ -208,7 +208,15 @@ fn a_row_let_go_with_an_open_request_is_taken_once_answered() -> Outcome {
         author: String::new(),
     };
     desk.write_to(&desk.task, "dev-9", link)?;
-    desk.write_to(&desk.task, "dev-9", PrRow { url, row: "A".into() })?;
+    desk.write_to(
+        &desk.task,
+        "dev-9",
+        PrRow {
+            url,
+            row: "A".into(),
+            beside: Vec::new(),
+        },
+    )?;
     desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
     desk.questions
         .0
@@ -269,10 +277,12 @@ fn a_row_let_go_leaves_the_open_request_that_is_for_others_too() -> Outcome {
             author: String::new(),
         };
         desk.write_to(&desk.task, "dev-9", link)?;
-        for row in ["A", "B"] {
-            let (url, row) = (url.clone(), row.to_owned());
-            desk.write_to(&desk.task, "dev-9", PrRow { url, row })?;
-        }
+        let named = PrRow {
+            url: url.clone(),
+            row: "B".into(),
+            beside: vec!["A".into()],
+        };
+        desk.write_to(&desk.task, "dev-9", named)?;
     }
     let state = PrState::Merged;
     desk.write_as(
@@ -291,6 +301,7 @@ fn a_row_let_go_leaves_the_open_request_that_is_for_others_too() -> Outcome {
     let alone = PrRow {
         url: shared.clone(),
         row: "A".into(),
+        beside: Vec::new(),
     };
     let gone = PrRowLeft {
         url: shared.clone(),

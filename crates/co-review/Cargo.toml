@@ -38,6 +38,8 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# co-sys: the lock a doer in the tests hands out.
+co-sys.workspace = true
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 
 [lints]

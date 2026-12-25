@@ -5,6 +5,8 @@
 {"v": 1, "kind": "decided", "id": "G-0002", "at": "2026-12-17T11:00:00+00:00", "by": "local_a", "decision": "Ship it.", "owner": "local_b"}
 {"v": 1, "kind": "parked", "id": "M-0007", "by": "local_b", "at": "2026-12-17T11:01:00+00:00", "until": "M-200000", "reason": "Waits on the base."}
 {"v": 1, "kind": "settled", "pr": "https://github.com/o/r/pull/7", "at": "2026-12-17T11:02:00+00:00"}
+{"v": 1, "kind": "parked_need", "id": "M-0007", "by": "local_b", "at": "2026-12-17T11:02:10+00:00", "until": "T-0002 Menu", "reason": "Waits on the menu."}
+{"v": 1, "kind": "met", "until": "T-0002 Menu", "at": "2026-12-17T11:02:30+00:00", "stands": "done"}
 {"v": 1, "kind": "merge_line", "id": "M-200000", "by": "local_a", "pr": "https://github.com/o/r/pull/7", "sha": "9a8b7c"}
 {"v": 1, "kind": "merge_line", "id": "M-200000", "by": "local_a", "pr": "https://github.com/o/r/pull/7", "sha": "9a8b7c", "tested_on": "0f1e2d"}
 {"v": 1, "kind": "merge_line", "id": "M-200000", "by": "local_a", "pr": "https://github.com/o/r/pull/7", "sha": "9a8b7c", "tested_on": "0f1e2d", "by_itself": {}}

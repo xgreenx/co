@@ -33,7 +33,7 @@ use crate::roster::{Roster, Session};
 pub use ahead::Ahead;
 pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
-pub use judge::{Judge, KeptFiles, Said};
+pub use judge::{Judge, KeptFiles, Pin, Proven, Said};
 pub(crate) use judged::Judged;
 pub use missing::{MissingError, OwnChecks};
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};
@@ -490,10 +490,8 @@ impl Task {
                 self.outside.insert(outside.url.clone(), outside.author.clone());
             }
             Body::PrRow(named) => {
-                let rows = self.pr_rows.entry(named.url.clone()).or_default();
-                if !rows.contains(&named.row) {
-                    rows.push(named.row.clone());
-                }
+                let rows = named.beside.iter().chain([&named.row]).cloned();
+                self.pr_rows.insert(named.url.clone(), rows.collect());
             }
             Body::PrRowLeft(left) => {
                 if let Some(rows) = self.pr_rows.get_mut(&left.url) {
@@ -590,6 +588,7 @@ impl Task {
             | Body::Finished(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
+            | Body::NewsNamed(_)
             | Body::Message(_) => {}
         }
         if let Some(subject) = Entry::threaded(&event) {

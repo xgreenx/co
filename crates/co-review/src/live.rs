@@ -89,7 +89,7 @@ impl Live {
         }
         // By its two commits: the PR's own list may be of a later head.
         let change = github.compare(repo, base.as_str(), pr.head_sha.as_str())?;
-        Judge { table, github }.pinned(repo, &change.files)
+        Ok(Judge { table, github }.pin(repo, &change.files)?.groups())
     }
 
     /// The PR at its head, for a record at `sha`; none when that is another commit.

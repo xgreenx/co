@@ -176,11 +176,12 @@ impl<'r> Board<'r> {
 
     /// The rows of its own that `member` can work on now, none of a paused task. Where some of its open pull requests
     /// name no row, those of a task with more ready rows than such requests are all here: nothing tells which of them
-    /// the requests are for.
+    /// the requests are for. Those of each task go as [`Task::by_row_orbit`] has them.
     pub(crate) fn to_start(&self, member: &Member) -> Vec<FreeRow> {
         let of = |open: &OpenTask<'_>| {
             let share = open.share(member, self);
-            let ready = if share.to_start() > 0 { share.ready } else { Vec::new() };
+            let mut ready = if share.to_start() > 0 { share.ready } else { Vec::new() };
+            ready.sort_by(|one, other| open.task.by_row_orbit(one, other));
             let rows = ready.into_iter().map(|row| FreeRow {
                 task: open.task.id.clone(),
                 row: row.clone(),

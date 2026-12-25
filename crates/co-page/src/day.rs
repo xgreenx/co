@@ -382,7 +382,8 @@ impl Reader {
             | Body::Finished(_)
             | Body::Left(_)
             | Body::LastRows(_)
-            | Body::PieceNamed(_) => return None,
+            | Body::PieceNamed(_)
+            | Body::NewsNamed(_) => return None,
         })
     }
 }

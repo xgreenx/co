@@ -236,6 +236,7 @@ fn a_row_is_begun_once_all_it_waits_for_has_come() {
     let row = PrRow {
         url: url.parse().expect("a link"),
         row: "Shelf".into(),
+        beside: Vec::new(),
     };
     page.log("T-0001", 1, "local_dev", linked(url));
     page.log("T-0001", 1, "local_dev", row.into());

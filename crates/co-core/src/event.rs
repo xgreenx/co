@@ -271,6 +271,13 @@ pub struct PieceNamed {
     pub row: String,
 }
 
+/// A member heard of the task's news up to this line's time, which it is to tell the owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewsNamed {
+    /// The member's session.
+    pub member: String,
+}
+
 /// The task was placed on an orbit, last of those there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moved {
@@ -468,13 +475,16 @@ pub struct PrLinked {
     pub author: String,
 }
 
-/// A plan row a linked PR is for, beside those named before.
+/// The plan rows a linked PR is for, in place of those named before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrRow {
     /// The PR's link.
     pub url: PullRequestRef,
     /// The row's id.
     pub row: String,
+    /// The ids of its other rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<String>,
 }
 
 /// A plan row that leaves a linked PR, which goes on for its other rows.
@@ -1058,6 +1068,7 @@ bodies! {
     Left => "left",
     LastRows => "last-rows",
     PieceNamed => "piece-named",
+    NewsNamed => "news-named",
     Moved => "moved",
     Paused => "paused",
     Resumed => "resumed",

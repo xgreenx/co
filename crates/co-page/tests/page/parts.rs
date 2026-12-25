@@ -100,11 +100,12 @@ fn an_open_pull_request_says_whose_move_it_is() {
     assert_eq!((pr.next, pr.since), (Next::Author, at(1)));
     assert_eq!(pr.rows, Vec::<String>::new());
 
-    let named = ["Shelf", "Cart"].map(|row| {
-        let (url, row) = (OPEN.parse().expect("a link"), row.to_owned());
-        PrRow { url, row }.into()
-    });
-    let [pr] = prs(named.into()).try_into().expect("one pull request");
+    let named = PrRow {
+        url: OPEN.parse().expect("a link"),
+        row: "Cart".into(),
+        beside: vec!["Shelf".into()],
+    };
+    let [pr] = prs(vec![named.into()]).try_into().expect("one pull request");
     assert_eq!(pr.rows, ["Shelf", "Cart"]);
 
     let [pr] = prs(vec![approve("developer")]).try_into().expect("one pull request");
