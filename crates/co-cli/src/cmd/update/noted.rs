@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use co_core::{Replace as _, Seen, Source, Whole as _, listen};
+use co_core::{Replace as _, Seen, Whole as _, listen};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -63,10 +63,19 @@ pub struct Noted {
     pub main: BTreeMap<PathBuf, Found>,
 }
 
+/// Where a setting was read from.
+#[derive(Clone, Copy, Debug)]
+pub enum Source {
+    /// The disk.
+    Disk,
+    /// Origin's main.
+    Main,
+}
+
 impl From<Seen<'_>> for Found {
     fn from(seen: Seen<'_>) -> Found {
         match seen {
-            Seen::Text(text) => Found::text(text),
+            Seen::Text(text) | Seen::Main(text) => Found::text(text),
             Seen::Stands => Found::There,
             Seen::Missing => Found::Missing,
         }
@@ -94,7 +103,11 @@ impl Noted {
 
     /// Notes in the notes of this process that a read of `path` from `source` found `seen`. Nothing happens before a job
     /// began its notes; notes that cannot be written are logged, and the update starts that job anew.
-    fn read(source: Source, path: &Path, seen: Seen<'_>) {
+    fn read(path: &Path, seen: Seen<'_>) {
+        let source = match seen {
+            Seen::Main(_) => Source::Main,
+            Seen::Text(_) | Seen::Stands | Seen::Missing => Source::Disk,
+        };
         let mut notes = NOTES.lock().whole();
         let Some(noted) = notes.as_mut() else {
             return;

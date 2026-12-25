@@ -6,37 +6,27 @@ use std::sync::OnceLock;
 /// What a read of a setting found.
 #[derive(Clone, Copy, Debug)]
 pub enum Seen<'t> {
-    /// The file's text.
+    /// The file's text on the disk.
     Text(&'t [u8]),
+    /// The file's text as origin's main holds it.
+    Main(&'t [u8]),
     /// A file stood there; only that it stood was read.
     Stands,
     /// No file stood there.
     Missing,
 }
 
-/// Where a setting was read from.
-#[derive(Clone, Copy, Debug)]
-pub enum Source {
-    /// The disk.
-    Disk,
-    /// Origin's main.
-    Main,
-}
-
-/// Hears each read of a setting: where from, its path, and what it found.
-pub type Listener = fn(Source, &Path, Seen<'_>);
-
 /// The listener of this process. Every `Build` reads through here, the fresh ones a daemon part makes too.
-static LISTENER: OnceLock<Listener> = OnceLock::new();
+static LISTENER: OnceLock<fn(&Path, Seen<'_>)> = OnceLock::new();
 
-/// Names the listener of this process; one named before stays.
-pub fn listen(listener: Listener) {
+/// Names the listener of this process, which hears the path and the find of each read; one named before stays.
+pub fn listen(listener: fn(&Path, Seen<'_>)) {
     LISTENER.get_or_init(|| listener);
 }
 
-/// Tells the listener, where there is one, that a read of `path` from `source` found `seen`.
-pub(crate) fn heard(source: Source, path: &Path, seen: Seen<'_>) {
+/// Tells the listener, where there is one, that a read of `path` found `seen`.
+pub(crate) fn heard(path: &Path, seen: Seen<'_>) {
     if let Some(listener) = LISTENER.get() {
-        listener(source, path, seen);
+        listener(path, seen);
     }
 }

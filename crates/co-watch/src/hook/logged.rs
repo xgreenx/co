@@ -1,10 +1,14 @@
 //! What the watcher told each member, as its own log holds it: a text reaches a member once, across the daemon's
 //! restarts too.
 
-use crate::hook::notices::{Notify, Untold};
+use crate::hook::notices::Notify;
 use co_messages::messages::record::Wake;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
+
+/// News left untold because a read or a notice failed; its warning is logged where it failed.
+#[derive(Debug)]
+pub(crate) struct Untold;
 
 /// Where the watcher's notices go, and the members each text was told to: those its log held when first looked at, and
 /// those told since.

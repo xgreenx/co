@@ -15,7 +15,7 @@ use serde::de::DeserializeOwned;
 
 use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
-use crate::heard::{Seen, Source, heard};
+use crate::heard::{Seen, heard};
 use crate::home::Home;
 use crate::process::{Command, CommandRunner, Done, Env, RunError};
 use crate::realpath::Realpath;
@@ -263,14 +263,14 @@ impl Build {
     pub fn text(&self, name: &str) -> Result<String, ConfigError> {
         let path = self.root.join(name);
         if let Some(text) = self.pinned.get(&path.realpath()) {
-            heard(Source::Disk, &path, Seen::Text(text.as_bytes()));
+            heard(&path, Seen::Text(text.as_bytes()));
             return Ok(text.clone());
         }
         let read = Build::on_disk(name, &path);
         match &read {
-            Ok(text) => heard(Source::Disk, &path, Seen::Text(text.as_bytes())),
+            Ok(text) => heard(&path, Seen::Text(text.as_bytes())),
             Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
-                heard(Source::Disk, &path, Seen::Missing);
+                heard(&path, Seen::Missing)
             }
             Err(_) => {}
         }
@@ -328,7 +328,7 @@ impl Build {
             .run(&command)
             .and_then(Done::checked)
             .map_err(|error| Refusal::new(format!("{name} on origin's main is not read: {error}")))?;
-        heard(Source::Main, &self.root.join(name), Seen::Text(&shown.stdout));
+        heard(&self.root.join(name), Seen::Main(&shown.stdout));
         Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
     }
 

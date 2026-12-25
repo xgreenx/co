@@ -1,18 +1,20 @@
 //! What a member that comes to rest is told of: the rows it took that nothing moves on, and the words that say so.
 
 use std::collections::BTreeSet;
+use std::fs;
 use std::time::Duration;
 
-use co_core::TaskId;
+use co_core::{QuestionId, TaskId};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::at_rest::{AtRest, Heard, Unheld};
 use co_review::free::FreeRow;
+use co_store::raised::{Answer, Stands};
 use co_store::roster::Roster;
 use co_store::task::Tasks as _;
 use jiff::SignedDuration;
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{Desk, LATER, Outcome, question, unanswered};
 
 impl Desk {
     /// The rows of the member `name` that nothing moves on, `moved` told as the tasks that something does.
@@ -79,6 +81,34 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
     let begun = co.open_row(&task, "A")?;
     co.row_of(&task, &pull(pr!(21)), Some(begun))?;
     assert_eq!(still(&none)?, Vec::<String>::new(), "its request is open");
+    Ok(())
+}
+
+/// A taken row that its lead lets wait for a question is not asked about while that is open, and again once it is
+/// answered. Break: read the board without the questions, and the answered row stays silent.
+#[test]
+fn a_taken_row_that_waits_for_a_question_stands_still_once_that_is_answered() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-row", "developer", "claude")?;
+    let table = "| row | owner | after | state |\n|---|---|---|---|\n| A. the gate | dev-row | | open |\n";
+    fs::write(desk.path("plan.md"), table)?;
+    desk.co("dev-row").take(desk.id(), "A")?;
+    let still = || desk.standing("dev-row", &BTreeSet::new()).map(|rows| rows.len());
+    assert_eq!(still()?, 1, "it waits for nothing");
+    let taken = desk.file("plan.md");
+    let waits = taken.replace(") | | open |", ") | Q-0012 | open |");
+    assert_ne!(waits, taken);
+    fs::write(desk.path("plan.md"), waits)?;
+    desk.questions.0.replace(Some(vec![question("Q-0012", unanswered())?]));
+    assert_eq!(still()?, 0, "the question is open");
+    desk.questions
+        .0
+        .replace(Some(vec![question("Q-0012", Stands::Ended(LATER.parse()?))?]));
+    desk.questions.1.replace(vec![(
+        "Q-0012".parse::<QuestionId>()?,
+        Answer::Words("one file".to_owned()),
+    )]);
+    assert_eq!(still()?, 1, "it is answered");
     Ok(())
 }
 

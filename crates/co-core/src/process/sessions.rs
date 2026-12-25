@@ -128,21 +128,35 @@ impl SessionRecords {
     /// Every record in the folder, live or not; one that does not read is skipped, and a folder that is not there holds
     /// none.
     pub fn all(&self) -> Result<Sessions, SessionsError> {
+        let files = self.files()?;
+        Ok(Sessions(
+            files.iter().filter_map(|file| SessionRecord::read(file)).collect(),
+        ))
+    }
+
+    /// The processes that a record is named after, one that does not read yet too: Claude Code makes the file, then
+    /// writes it.
+    pub fn pids(&self) -> Result<Vec<i32>, SessionsError> {
+        let files = self.files()?;
+        let named = files.iter().filter_map(|file| file.file_stem()?.to_str()?.parse().ok());
+        Ok(named.collect())
+    }
+
+    /// The records' files; a folder that is not there holds none.
+    fn files(&self) -> Result<Vec<PathBuf>, SessionsError> {
         let unread = |source| SessionsError {
             folder: self.0.clone(),
             source,
         };
         let Some(entries) = fs::read_dir(&self.0).if_there().map_err(unread)? else {
-            return Ok(Sessions::default());
+            return Ok(Vec::new());
         };
-        let mut records = Vec::new();
+        let mut files = Vec::new();
         for entry in entries {
-            let path = entry.map_err(unread)?.path();
-            if path.extension().is_some_and(|extension| extension == "json") {
-                records.extend(SessionRecord::read(&path));
-            }
+            files.push(entry.map_err(unread)?.path());
         }
-        Ok(Sessions(records))
+        files.retain(|file| file.extension().is_some_and(|extension| extension == "json"));
+        Ok(files)
     }
 }
 

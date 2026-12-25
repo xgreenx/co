@@ -1,7 +1,7 @@
 //! The commands a Bash line runs, each a program and its arguments. It reads words, not a whole shell: quotes, escapes,
 //! comments and heredoc bodies are honoured, and a command inside a quoted substitution is not seen.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::iter;
 use std::mem;
@@ -17,8 +17,9 @@ const BETWEEN: &str = ";|&()\n";
 /// The signs that open a file for a command.
 const OPENERS: [char; 2] = ['<', '>'];
 /// Stand for these signs in quotes, or behind a backslash, while a line is read: there they are text, and neither open
-/// a file nor end a command.
-const QUOTED: [(char, char); 4] = [
+/// a file nor end a command, as the one that ends a `find -exec`.
+const QUOTED: [(char, char); 5] = [
+    (';', '\u{F8FB}'),
     ('>', '\u{F8FF}'),
     ('<', '\u{F8FE}'),
     ('(', '\u{F8FD}'),
@@ -31,17 +32,18 @@ const BEFORE: [&str; 13] = [
 /// The programs that run the command after them, past options of their own.
 const RUNNERS: [&str; 2] = ["nice", "env"];
 /// A heredoc's operator and its end word.
-static HEREDOC: LazyLock<Regex> = pattern!(r#"(?:^|[^<])<<-?\s*['"]?(\w+)['"]?"#);
+static HEREDOC: LazyLock<Regex> = pattern!(r#"(?:^|[^<])(<<)-?\s*['"]?(\w+)['"]?"#);
 /// Standard error or output sent where the other goes, as in `2>&1`.
 static REDIRECT: LazyLock<Regex> = pattern!(r"\d?>&\d");
-/// Output and errors sent to one file, as in `&> log`, and a file written over whatever the shell's options say, as in
+/// Output and errors sent to one file, as in `&> log` and `>& log`, and a file written over whatever the shell's options say, as in
 /// `>| log`: operators the lexer would split.
-static WHOLE: LazyLock<Regex> = pattern!(r"&>|>\|");
+static WHOLE: LazyLock<Regex> = pattern!(r"&>|>&|>\|");
 /// A variable set before a program, as in `CI=1 cargo test`.
 static SET: LazyLock<Regex> = pattern!(r"^\w+=");
 /// A variable set on a line, and its value, with what a `$(…)` in it runs.
-static ASSIGNED: LazyLock<Regex> =
-    pattern!(r#"(?m)(?:^|[\s;&|(])(\w+)=("[^"\n]*"|'[^'\n]*'|(?:\$\([^()\n]*\)|[^\s;&|)])*)"#);
+static ASSIGNED: LazyLock<Regex> = pattern!(
+    r#"(?m)(?:^|[\s;&|(])(\w+)=("[^"\n]*"|'[^'\n]*'|\((?:\$\([^()\n]*\)|[^()])*\)|(?:\$\([^()\n]*\)|[^\s;&|)])*)"#
+);
 /// A variable read, as `$NAME` or `${NAME}`.
 static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 
@@ -250,26 +252,126 @@ impl Ran {
 
     /// `line` with each `$NAME` and `${NAME}` it sets itself, and `home` for `$HOME`, in place; a name set twice reads
     /// as its last value from there on. It holds no heredoc's text and no heredoc's operator, so what is read from it
-    /// again opens none. A name past [`FILLED`] stays as it is spelled.
+    /// again opens none. A list reads as its words. A name past [`FILLED`] stays as it is spelled.
     pub fn with_variables(line: &str, home: &str) -> String {
+        Ran::with(line, home, Ran::value)
+    }
+
+    /// The same, where a variable that holds a list or what a command prints stays as it stands.
+    pub fn with_known_variables(line: &str, home: &str) -> String {
+        Ran::with(line, home, |value| {
+            let known = !value.starts_with('(') && !value.contains("$(") && !value.contains('`');
+            known.then(|| Ran::bare(value))
+        })
+    }
+
+    /// A variable's value without the quotes round it.
+    fn bare(value: &str) -> String {
+        value.trim_matches(['"', '\'']).to_owned()
+    }
+
+    /// `line` without its heredocs, and with none of their operators, which would open one when it is read again.
+    fn unfed(line: &str) -> String {
         let script = Ran::without_heredocs(line);
-        let script = HEREDOC.replace_all(&script, |found: &Captures<'_>| found[0].replacen("<<", " ", 1));
+        HEREDOC
+            .replace_all(&script, |found: &Captures<'_>| found[0].replacen("<<", " ", 1))
+            .into_owned()
+    }
+
+    /// `line` with each variable in place that `read` finds a value for in what it is set to.
+    fn with(line: &str, home: &str, read: impl Fn(&str) -> Option<String>) -> String {
+        let script = Ran::unfed(line);
         let mut values = HashMap::from([("HOME".to_owned(), home.to_owned())]);
         let mut whole = String::new();
         let mut left = FILLED;
         let mut from = 0;
-        for set in ASSIGNED.captures_iter(&script) {
-            let (name, value) = (&set[1], set.get(2).map_or("", |value| value.as_str()));
-            let end = set.get_match().end();
+        while let Some((name, value, end)) = Ran::set_after(&script, from) {
             whole.push_str(&Ran::filled(&script[from..end], &values, &mut left));
-            values.insert(
-                name.to_owned(),
-                Ran::filled(value.trim_matches(['"', '\'']), &values, &mut left),
-            );
+            match read(value) {
+                Some(value) => values.insert(name.to_owned(), Ran::filled(&value, &values, &mut left)),
+                None => values.remove(name),
+            };
             from = end;
         }
         whole.push_str(&Ran::filled(&script[from..], &values, &mut left));
         whole
+    }
+
+    /// The first variable that `script` sets behind `from`, its value, and where the next one may be set.
+    fn set_after(script: &str, from: usize) -> Option<(&str, &str, usize)> {
+        let set = ASSIGNED.captures_at(script, from)?;
+        let (name, value) = (set.get(1)?.as_str(), set.get(2)?);
+        // What looks like a list may be quoted text, and its `)` stand far behind: what is set in between counts.
+        let end = match value.as_str().starts_with('(') {
+            true => value.start() + 1,
+            false => value.end(),
+        };
+        Some((name, value.as_str(), end))
+    }
+
+    /// `line`, without its heredocs, once for each value of a name that it sets to more than one and reads: the name
+    /// reads as that value from where it is set to it, and before that as the one set last. None where that is more text
+    /// than [`FILLED`]. What seems to set a name may be quoted text or a word of a list, so the shell may read an earlier
+    /// value than the last.
+    pub fn with_each_value(line: &str) -> Option<Vec<String>> {
+        let script = Ran::unfed(line);
+        let read: HashSet<&str> = VARIABLE
+            .captures_iter(&script)
+            .filter_map(|name| Some(name.get(1)?.as_str()))
+            .collect();
+        let mut sets = Vec::new();
+        let mut values: HashMap<&str, Vec<String>> = HashMap::new();
+        let mut from = 0;
+        while let Some((name, value, end)) = Ran::set_after(&script, from) {
+            if read.contains(name)
+                && let Some(value) = Ran::value(value)
+            {
+                let held = values.entry(name).or_default();
+                if !held.contains(&value) {
+                    held.push(value.clone());
+                }
+                if held.len() > 1 && held.len() * script.len() > FILLED {
+                    return None;
+                }
+                sets.push((name, value, end));
+            }
+            from = end;
+        }
+        let most = values.values().map(Vec::len).max().unwrap_or_default();
+        let mut left = FILLED;
+        (0..most)
+            .filter(|_| most > 1)
+            .map(|at| {
+                let mut now: HashMap<String, String> = HashMap::new();
+                let mut whole = String::new();
+                let mut from = 0;
+                for (name, value, end) in &sets {
+                    whole.push_str(&Ran::filled_whole(&script[from..*end], &now, &mut left)?);
+                    if now.get(*name).is_none_or(|held| values[name].get(at) != Some(held)) {
+                        now.insert((*name).to_owned(), value.clone());
+                    }
+                    from = *end;
+                }
+                whole.push_str(&Ran::filled_whole(&script[from..], &now, &mut left)?);
+                Some(whole)
+            })
+            .collect()
+    }
+
+    /// What a variable set to `value` reads as.
+    fn value(value: &str) -> Option<String> {
+        match value.strip_prefix('(') {
+            // On one line and without its brackets, which would end the command it stands in.
+            Some(list) => list.strip_suffix(')').map(|words| words.trim().replace('\n', " ")),
+            None => Some(Ran::bare(value)),
+        }
+    }
+
+    /// `text` with each variable `values` holds in place; none where that is longer than `left`, which it takes from.
+    fn filled_whole(text: &str, values: &HashMap<String, String>, left: &mut usize) -> Option<String> {
+        let held = VARIABLE.captures_iter(text).filter_map(|name| values.get(&name[1]));
+        *left = left.checked_sub(text.len() + held.map(String::len).sum::<usize>())?;
+        Some(Ran::filled(text, values, &mut FILLED.clone()))
     }
 
     /// `text` with each variable `values` holds in place, as long as `left` has room for its value.
@@ -307,7 +409,7 @@ impl Ran {
 /// A line's heredoc.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Heredoc {
-    /// The text line that opens it.
+    /// The command that opens it, with each text line it stands on, one behind the heredoc's text included.
     line: String,
     /// Where on that line its operator stands.
     at: usize,
@@ -334,6 +436,74 @@ impl Heredoc {
     }
 }
 
+/// A text line, as [`Quotes`] read it.
+struct Row {
+    /// Without the quotes and backslashes of a comment behind a command.
+    text: String,
+    /// Where the command it ends in begins, as far as a bracket tells: behind the last one still open.
+    inner: Option<usize>,
+    /// Where all is closed that was open before it.
+    closed: usize,
+    /// Whether the next line goes on with its command.
+    goes_on: bool,
+}
+
+/// The quotes and brackets that are open, from one text line to the next.
+#[derive(Default)]
+struct Quotes {
+    /// Their signs, the innermost last; `$` for a `$'`, in which a backslash counts.
+    open: Vec<char>,
+}
+
+impl Quotes {
+    fn read(&mut self, text: &str) -> Row {
+        let mut closed = self.open.is_empty().then_some(0);
+        // How many signs were open at each bracket of this line, and where it ends.
+        let mut brackets = Vec::new();
+        let (mut read, mut before) = (String::with_capacity(text.len()), ' ');
+        let (mut escaped, mut comment) = (false, false);
+        for c in text.chars() {
+            let before = mem::replace(&mut before, c);
+            if comment && matches!(c, '\'' | '"' | '\\') {
+                continue;
+            }
+            read.push(c);
+            // A bracket holds commands as the line does.
+            let quote = self.open.last().copied().filter(|open| *open != '(');
+            match (quote, c) {
+                _ if comment => {}
+                _ if escaped => escaped = false,
+                (None | Some('"' | '$'), '\\') => escaped = true,
+                (None, '#') => comment = before.is_whitespace() || BETWEEN.contains(before),
+                (None, '\'') if before == '$' => self.open.push('$'),
+                (None, '\'' | '"' | '(') => self.open.push(c),
+                (Some('"'), '(') if before == '$' => self.open.push(c),
+                (None, ')') | (Some('$'), '\'') => _ = self.open.pop(),
+                (Some(open), _) if open == c => _ = self.open.pop(),
+                _ => {}
+            }
+            while brackets.last().is_some_and(|(open, _)| *open > self.open.len()) {
+                brackets.pop();
+            }
+            if c == '('
+                && self.open.last() == Some(&c)
+                && brackets.last().is_none_or(|(open, _)| *open < self.open.len())
+            {
+                brackets.push((self.open.len(), read.len()));
+            }
+            if closed.is_none() && self.open.is_empty() {
+                closed = Some(read.len());
+            }
+        }
+        Row {
+            text: read,
+            inner: brackets.last().map(|(_, at)| *at),
+            closed: closed.unwrap_or_default(),
+            goes_on: escaped || self.open.last().is_some_and(|open| *open != '('),
+        }
+    }
+}
+
 /// A command line taken apart.
 #[derive(Debug, Default)]
 pub struct Script {
@@ -349,8 +519,13 @@ impl From<&str> for Script {
     fn from(line: &str) -> Script {
         let mut script = Script::default();
         let mut open: VecDeque<(String, Heredoc)> = VecDeque::new();
+        let mut quotes = Quotes::default();
+        // The text lines of the command that goes on.
+        let mut before = String::new();
         for text in line.lines() {
-            if let Some((end, heredoc)) = open.front_mut() {
+            if before.is_empty()
+                && let Some((end, heredoc)) = open.front_mut()
+            {
                 if text.trim() != end {
                     heredoc.body.push_str(text);
                     heredoc.body.push('\n');
@@ -359,19 +534,52 @@ impl From<&str> for Script {
                 script.heredocs.extend(open.pop_front().map(|(_, heredoc)| heredoc));
                 continue;
             }
-            if text.trim_start().starts_with('#') {
+            if before.is_empty() && text.trim_start().starts_with('#') {
                 continue;
             }
-            open.extend(HEREDOC.captures_iter(text).map(|found| {
+            let row = quotes.read(text);
+            let (text, goes_on) = (row.text, row.goes_on);
+            // A command in a bracket begins there, and one behind the end of an earlier one's quote behind that.
+            let closed = if before.is_empty() { row.closed } else { 0 };
+            let from = row.inner.unwrap_or(closed);
+            let operators = HEREDOC
+                .captures_iter(&text)
+                .filter_map(|found| Some((found.get(1)?.start(), found[2].to_owned())));
+            let operators = operators.collect::<Vec<_>>();
+            // One that stands before it, or waits for its text, belongs to the command around.
+            let apart = open.is_empty() && operators.first().is_none_or(|(at, _)| *at >= from);
+            let from = if apart { from } else { 0 };
+            if from > 0 {
+                before.clear();
+            }
+            let start = before.len();
+            before.push_str(&text[from..]);
+            open.extend(operators.into_iter().map(|(at, end)| {
                 let heredoc = Heredoc {
-                    line: text.to_owned(),
-                    at: found.get_match().start(),
+                    line: String::new(),
+                    at: start + at - from,
                     body: String::new(),
                 };
-                (found[1].to_owned(), heredoc)
+                (end, heredoc)
             }));
-            script.commands.push_str(text);
+            script.commands.push_str(&text);
             script.commands.push('\n');
+            if goes_on {
+                before.push('\n');
+                continue;
+            }
+            let ended = script.heredocs.iter_mut().rev();
+            for heredoc in ended.take_while(|heredoc| heredoc.line.trim_end().ends_with('|')) {
+                heredoc.line = format!("{} {before}", heredoc.line);
+            }
+            for (_, heredoc) in &mut open {
+                heredoc.line.clone_from(&before);
+            }
+            before.clear();
+        }
+        // A command that still goes on at the end.
+        for (_, heredoc) in open.iter_mut().filter(|_| !before.is_empty()) {
+            heredoc.line.clone_from(&before);
         }
         script.unended = !open.is_empty();
         script.heredocs.extend(open.into_iter().map(|(_, heredoc)| heredoc));

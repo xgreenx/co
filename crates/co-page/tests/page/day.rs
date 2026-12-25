@@ -8,7 +8,7 @@ use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_core::{
     At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Moved, Orbit, PrSettled, PrState, Refusal,
-    ReposAdded, Resolved, Tags, Taken, TaskId, Trigger, Verdict,
+    ReposAdded, Resolved, RowMoved, Tags, Taken, TaskId, Trigger, Verdict,
 };
 use co_fixtures::tasks::{assigned, linked, pull, step, subject};
 use co_messages::members::KeptStaff;
@@ -239,6 +239,12 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
         }
         .into(),
     );
+    let moved = RowMoved {
+        row: "Cart".into(),
+        to: Some(Orbit::Later),
+        word: None,
+    };
+    page.log("T-0001", 10, "local_manager", moved.into());
     page.log("T-0002", 0, "local_manager", created());
     page.log("T-0002", 2, "local_manager", step(Step::Execution, ""));
 
@@ -299,6 +305,15 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
             },
         ),
         happened(9, "T-0001", Some("manager"), Did::Moved { to: Orbit::Now }),
+        happened(
+            10,
+            "T-0001",
+            Some("manager"),
+            Did::RowMoved {
+                row: Some(line("Cart")),
+                to: Some(Orbit::Later),
+            },
+        ),
     ];
     assert_eq!(day.events, expected);
     assert_eq!((day.next, day.unread), (None, 0));

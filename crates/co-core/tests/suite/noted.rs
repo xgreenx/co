@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use co_core::{Acts, Build, Seen, Source, Whole as _, listen};
+use co_core::{Acts, Build, Seen, Whole as _, listen};
 use tempfile::TempDir;
 
 /// What a read found, as the listener keeps it.
@@ -19,15 +19,14 @@ enum Heard {
 static HEARD: Mutex<Vec<(PathBuf, Heard)>> = Mutex::new(Vec::new());
 
 /// Hears a read from the disk.
-fn hear(source: Source, path: &Path, seen: Seen<'_>) {
+fn hear(path: &Path, seen: Seen<'_>) {
     let heard = match seen {
         Seen::Text(text) => Heard::Text(text.to_vec()),
         Seen::Stands => Heard::Stands,
         Seen::Missing => Heard::Missing,
+        Seen::Main(_) => return,
     };
-    if matches!(source, Source::Disk) {
-        HEARD.lock().whole().push((path.to_owned(), heard));
-    }
+    HEARD.lock().whole().push((path.to_owned(), heard));
 }
 
 /// One test at a time hears the process's reads.

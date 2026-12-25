@@ -108,7 +108,7 @@ impl PageCommand {
             PageCommand::List => out.print(List(&ask::<SignedInRoute>(daemon, &(), ANSWER)?))?,
             PageCommand::TakeNew => {
                 let until = ask::<TakeNewRoute>(daemon, &(), ANSWER)?;
-                out.print(format_args!("the page takes new proofs until {until}\n"))?;
+                out.print(format_args!("the page takes new proofs at /door/new until {until}\n"))?;
             }
             PageCommand::Add(PageAdd { code }) => out.print(Added(&ask::<EnrollRoute>(daemon, &code, ANSWER)?))?,
             PageCommand::TakeOff(PageTakeOff { number }) => {

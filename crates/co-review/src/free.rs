@@ -104,7 +104,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// The rows that `co take` gives `member` now and that wait for nothing: the free ones before those that name another
     /// member; of each, those citing a decision of `asked` first, then in the order of the company's list of tasks, each
-    /// plan's as it has them.
+    /// task's as [`Task::by_row_orbit`] has them.
     pub fn free_rows(&self, member: &Member, asked: &BTreeSet<DecisionId>) -> Result<FreeRows, CompanyError> {
         let limits = self.build.limits()?;
         let store = self.store.as_ref();

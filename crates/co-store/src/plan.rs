@@ -1,8 +1,10 @@
 //! The rows of a task's `plan.md` tables: each row's label, owner cell and state.
 
+mod after;
 mod label;
 mod owner;
 mod state;
+mod typed;
 mod waits;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -14,10 +16,12 @@ use indexmap::IndexMap;
 use jiff::civil::Date;
 use regex::{Captures, Regex};
 
+pub use after::{Became, Cell, Given, HandState, Ordered, Split, Ungiven, Unstated};
 pub use label::{Label, unmarked};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
 pub use state::RowState;
+pub use typed::{Typed, Untyped};
 pub use waits::{Need, Needed, Outside, Stands, Wait, Waits, What};
 
 use crate::task::Take;
@@ -59,6 +63,10 @@ const BESIDE: [&str; 5] = [
 const WAITED_FOR: [&str; 3] = ["waits for", "after", "starts after"];
 /// The column that lists what a row waits for, each by its name alone.
 const NEEDS: &str = WAITED_FOR[1];
+/// The column of how much work a row is.
+const POINTS: &str = "points";
+/// The column of which features of its task a row serves.
+const FEATURE: &str = "feature";
 /// The columns whose text says nothing of a row's order, beside its first: the files it owns.
 const FILES: [&str; 2] = ["files it owns", "files"];
 /// What a cell says a row comes after, to the end of the clause: `after Mark and Runs`, `waits on Mark`.
@@ -138,8 +146,9 @@ pub struct Row {
     pub state: Option<String>,
     /// The `files it owns` or `files` cell, empty in a table with neither.
     pub files: String,
-    /// The `runs in parallel with` cell: the rows it runs beside, or those it waits for. Empty in a table without one.
-    pub beside: String,
+    /// The `runs in parallel with` cell without its notes in parentheses, the rows it goes before and the one it cannot
+    /// run beside: the rows it runs beside, or those it waits for. Empty in a table without one.
+    beside: String,
     /// What its cells, but for the first and the files, say it comes after.
     pub after: Vec<After>,
     /// What its `after` column lists; empty in a table without one.
@@ -188,29 +197,30 @@ impl Row {
         !name.is_empty() && whole(&self.owner, name, name_char).is_some()
     }
 
-    /// Whether its `runs in parallel with` cell names `other`, by its id, as more than a note in parentheses, a row it
-    /// goes before or the one row it cannot run beside.
+    /// Whether its `runs in parallel with` cell names `other`, by its id.
     fn beside_names(&self, other: &Row) -> bool {
-        let cell = PARENS.replace_all(&self.beside, "");
-        other.named_in(&NOT_FIRST.replace_all(&cell, ""))
+        other.named_in(&self.beside)
     }
 
     /// Whether it says that it comes after `other`, another row of its plan.
     fn comes_after(&self, other: &Row) -> bool {
-        self.id() != other.id() && self.after.iter().any(|clause| other.named_in(&clause.names))
+        self.after.iter().any(|clause| other.named_in(&clause.names)) && self.id() != other.id()
     }
 
     /// Whether `prose` names it. An id in small letters alone is the first word of a label without a name, such as
     /// `the`, and says nothing there.
     fn named_in(&self, prose: &str) -> bool {
-        let plain = self.id().chars().all(char::is_lowercase);
-        !plain && whole(prose, self.id(), name_char).is_some()
+        if prose.is_empty() {
+            return false;
+        }
+        let id = self.id();
+        !id.chars().all(char::is_lowercase) && whole(prose, id, name_char).is_some()
     }
 
     /// Whether it waits for `other`, a row of its plan: it says so, or names that row beside it and is not named back,
     /// as two rows that run side by side name each other.
     fn waits_for(&self, other: &Row) -> bool {
-        self.comes_after(other) || self.id() != other.id() && self.beside_names(other) && !other.beside_names(self)
+        self.comes_after(other) || self.beside_names(other) && self.id() != other.id() && !other.beside_names(self)
     }
 
     /// Whether its name, with or without its id, starts with `release` or `report`.
@@ -543,7 +553,9 @@ impl Plan {
                         .any(|h| h == "state")
                         .then(|| get("state").unwrap_or_default()),
                     files: first(&FILES),
-                    beside: first(&BESIDE),
+                    beside: NOT_FIRST
+                        .replace_all(&PARENS.replace_all(&first(&BESIDE), ""), "")
+                        .into_owned(),
                     after: table
                         .header
                         .iter()
@@ -578,6 +590,11 @@ impl Plan {
     /// The open rows with something left to do ([`Row::unfinished`]).
     pub fn unfinished(&self) -> Vec<Row> {
         self.rows().into_iter().filter(Row::unfinished).collect()
+    }
+
+    /// The unfinished row with the id `id`; none for a closed one and for a name of no row.
+    pub fn unfinished_row(&self, id: &str) -> Option<Row> {
+        self.rows().into_iter().find(|row| row.unfinished() && row.id() == id)
     }
 
     /// Ids of the rows that read otherwise here than in `planned`: changed, added or removed.
@@ -616,12 +633,11 @@ impl Plan {
                 let Some(cell) = written.get(line.trim()) else {
                     continue;
                 };
-                let edges: Vec<usize> = pipes(line).collect();
-                let (Some(&start), Some(&end)) = (edges.get(column), edges.get(column + 1)) else {
+                let Some(spliced) = spliced(line, column, cell) else {
                     continue;
                 };
                 let ending = &lines[*i][line.len()..];
-                lines[*i] = format!("{} {cell} {}{ending}", &line[..start + 1], &line[end..]);
+                lines[*i] = format!("{spliced}{ending}");
             }
         }
         lines.concat()
@@ -841,6 +857,13 @@ impl<'r> FromIterator<&'r str> for Counts<'r> {
         }
         Counts(counts)
     }
+}
+
+/// `line` with its cell at `column` reading `cell`; none where it has no such cell.
+fn spliced(line: &str, column: usize, cell: &str) -> Option<String> {
+    let edges: Vec<usize> = pipes(line).collect();
+    let (start, end) = (*edges.get(column)?, *edges.get(column + 1)?);
+    Some(format!("{} {cell} {}", &line[..start + 1], &line[end..]))
 }
 
 /// Where each pipe markdown does not escape as `\|` stands in `line`.

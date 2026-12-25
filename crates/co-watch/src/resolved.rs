@@ -411,6 +411,11 @@ impl Look {
         if free.is_empty() {
             return Ok((tells, unheard));
         }
+        // The first offer is the one that a member at rest reads first.
+        free.sort_by(|one: &Vacancy<'_>, other| {
+            let rows = || one.task.by_row_orbit(one.row, other.row);
+            one.task.by_orbit(other.task).then_with(rows)
+        });
         for (one, offer) in free.iter().zip(offers.offers(&free)?) {
             let (task, id) = (one.task, one.row.id());
             match offer {

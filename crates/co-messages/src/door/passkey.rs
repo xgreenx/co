@@ -185,10 +185,9 @@ impl Drawn {
 impl Passkeys {
     /// The passkeys of the page at `host`.
     pub fn new(host: &SiteName, clock: Arc<dyn Clock + Send + Sync>) -> io::Result<Passkeys> {
-        let name = host.split_once(':').map_or(&**host, |(name, _)| name);
         Ok(Passkeys {
-            origin: format!("https://{host}"),
-            host: Sha256::digest(name).into(),
+            origin: host.origin(),
+            host: Sha256::digest(host.name()).into(),
             seal: <[u8; 64]>::random()?,
             answered: Mutex::default(),
             clock,

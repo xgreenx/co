@@ -18,6 +18,7 @@ mod renamed;
 mod roles;
 mod rows;
 mod runs;
+mod stands;
 mod steps;
 mod stumble;
 mod switches;
