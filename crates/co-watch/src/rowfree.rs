@@ -76,6 +76,8 @@ pub struct RowfreeTold {
 /// A member asked whether it still works on its row.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Asked {
+    /// Its name.
+    by: String,
     at: Timestamp,
     /// What it was asked.
     text: String,
@@ -324,6 +326,7 @@ impl<A: Attendance, B: TakesBack> Rowfree<A, B> {
                 );
                 let tell = Tell::owed(&taker.session, &text, Wake::Now);
                 let asked = Asked {
+                    by: taken.by.to_owned(),
                     at: now,
                     text,
                     answered: None,
@@ -393,23 +396,27 @@ impl<A: Attendance, B: TakesBack> Duty for Rowfree<A, B> {
                 .filter(|taken| !taken.held())
             {
                 let row = taken.row.id();
-                let was = asked.remove(row);
+                let was = match asked.get(row) {
+                    Some(was) if was.by == taken.by => asked.remove(row),
+                    _ => None,
+                };
                 let stays = |error: &Refusal| {
                     tracing::warn!(task = %task.id, row, %error, "rowfree: a row stays with its member");
                 };
-                let (next, over) = match self.find(&taken, was.clone()).inspect_err(stays) {
-                    Err(_) => (was.clone(), None),
-                    Ok(Found::Worked(asked)) => (asked.filter(|asked| asked.answered.is_some()), None),
+                let next = match self.find(&taken, was.clone()) {
+                    Ok(Found::Worked(asked)) => Ok(asked.filter(|asked| asked.answered.is_some())),
                     Ok(Found::Quiet(asked, tell)) => {
                         tells.extend(tell);
-                        (Some(asked), None)
+                        Ok(Some(asked))
                     }
-                    Ok(Found::Over(left)) => (None, Some(left)),
+                    Ok(Found::Over(left)) => match task.id.parse() {
+                        Ok(id) => self.gives.take_back(&id, taken.at(), left).map(|()| None),
+                        Err(_) => Ok(None),
+                    },
+                    Err(error) => Err(error),
                 };
-                if let (Some(left), Ok(id)) = (over, task.id.parse()) {
-                    let freed = self.gives.take_back(&id, taken.at(), left);
-                    let _ = freed.inspect_err(stays);
-                }
+                // Unread or unwritten, it is as the last pass left it.
+                let next = next.inspect_err(stays).unwrap_or_else(|_| was.clone());
                 match next {
                     Some(next) => {
                         told.asked
@@ -422,7 +429,7 @@ impl<A: Attendance, B: TakesBack> Duty for Rowfree<A, B> {
             }
             before.insert(task.id.clone(), asked);
         }
-        // What is left was asked about rows that are done, held or somebody else's by now.
+        // What is left was asked about rows that are done, held, paused or somebody else's by now.
         for asked in before.values().flat_map(BTreeMap::values) {
             self.sends.take_back(&asked.text)?;
         }

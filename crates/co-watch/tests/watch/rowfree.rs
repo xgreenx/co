@@ -1,5 +1,6 @@
 //! The rows their member works on no more: which come free again, which stay, who hears of one and what its log keeps.
 
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -52,14 +53,20 @@ impl Attendance for Rows {
 }
 
 /// Gives a row back as the company does: the cell the take replaced, and the let-go in the log.
-struct Gives(Arc<Store>);
+struct Gives {
+    store: Arc<Store>,
+    refuses: bool,
+}
 
 impl TakesBack for Gives {
     fn take_back(&self, task: &TaskId, taken: Option<At>, left: Left) -> Result<(), Refusal> {
+        if self.refuses {
+            return Err(Refusal::new("the log is held"));
+        }
         let id = task.to_string();
-        let held = self.0.load(&id).unwrap();
+        let held = self.store.load(&id).unwrap();
         assert_eq!(held.row_takes.get(&left.row).map(|take| take.at), taken);
-        let plan = self.0.root().join(&id).join("plan.md");
+        let plan = self.store.root().join(&id).join("plan.md");
         let text = fs::read_to_string(&plan).unwrap();
         fs::write(
             &plan,
@@ -72,7 +79,7 @@ impl TakesBack for Gives {
             routing: &routing,
             carry: &mut NoCarry,
         };
-        self.0
+        self.store
             .append(&id, |_| Ok::<_, LoadError>(left.into()), writer, None)
             .unwrap();
         Ok(())
@@ -94,6 +101,8 @@ struct Case {
     rows: Rows,
     queue: TempDir,
     clones: Clones,
+    /// Whether a row can't be given back.
+    refuses: Cell<bool>,
 }
 
 impl Case {
@@ -129,16 +138,21 @@ impl Case {
             rows: Rows(Arc::new(Mutex::new(staff))),
             queue: tempfile::tempdir().unwrap(),
             clones: Clones::open(),
+            refuses: Cell::new(false),
         };
         case.plan(row);
-        case.log(Taken {
+        case.takes(PEER, "dry-peer", repos);
+        case
+    }
+
+    fn takes(&self, member: &str, name: &str, repos: &[&str]) {
+        self.log(Taken {
             role: "developer".to_owned(),
-            member: PEER.to_owned(),
-            name: "dry-peer".to_owned(),
+            member: member.to_owned(),
+            name: name.to_owned(),
             row: "Menu".to_owned(),
             repos: repos.iter().map(ToString::to_string).collect(),
         });
-        case
     }
 
     fn plan(&self, row: &str) {
@@ -247,7 +261,6 @@ impl Case {
         self.desk.room.add(vec![Record::QuestionAsked(asked)]).unwrap();
     }
 
-    /// Whom a pass told, and what.
     /// The pass that frees the row, a day after the one that asked its member.
     fn freed(&self) -> Vec<(String, String)> {
         assert_eq!(self.told(), [(PEER.to_owned(), asks(AT))]);
@@ -255,6 +268,7 @@ impl Case {
         self.told_at(NEXT)
     }
 
+    /// Whom a pass told, and what.
     fn told(&self) -> Vec<(String, String)> {
         self.told_at(NOW)
     }
@@ -265,7 +279,10 @@ impl Case {
             store: Arc::clone(self.desk.store.reading()),
             sends: self.desk.duties.sends.clone(),
             attendance: self.rows.clone(),
-            gives: Gives(Arc::clone(&self.desk.store)),
+            gives: Gives {
+                store: Arc::clone(&self.desk.store),
+                refuses: self.refuses.get(),
+            },
             runs: Runs::at(self.queue.path()).unwrap(),
             work: self.clones.dir().join("work"),
             runner: Arc::new(System::default()),
@@ -454,6 +471,30 @@ fn a_clone_that_does_not_read_keeps_the_row() {
     fs::write(case.clones.dir().join("work/dry-peer/menu/.git/index"), "no index").unwrap();
     assert_eq!(case.told(), []);
     assert!(case.cell().starts_with("dry-peer (took"));
+}
+
+/// Break: read what another was asked as asked of whoever has the row now.
+#[test]
+fn a_question_ends_where_another_takes_the_row() {
+    let case = Case::new();
+    assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
+    case.plan("| Menu: the page | dry-team-lead (took; was free (developer)) | | open |");
+    case.takes(LEAD, "dry-team-lead", &[]);
+    assert_eq!(case.told_at("2026-12-18T11:00:00Z"), [(LEAD.to_owned(), asks(AT))]);
+    assert_eq!(case.asked(), [""; 0]);
+}
+
+/// Break: forget the question where the row can't be given back.
+#[test]
+fn a_row_that_could_not_be_given_back_is_given_back_by_the_next_pass() {
+    let case = Case::new();
+    assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
+    case.refuses.set(true);
+    assert_eq!(case.told_at(NEXT), []);
+    assert_eq!(case.asked(), [asks(AT)]);
+    case.refuses.set(false);
+    assert!(!case.told_at("2026-12-19T11:00:00Z").is_empty());
+    assert_eq!(case.cell(), "free (developer)");
 }
 
 /// Breaks, each in turn: wait a day for a member who left; free the row of one whom a limit stops as fast.
