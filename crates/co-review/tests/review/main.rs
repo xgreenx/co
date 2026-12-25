@@ -22,7 +22,6 @@ mod fixture;
 mod free;
 mod fresh;
 mod handover;
-mod joined;
 mod last_row;
 mod learned;
 mod leave;

@@ -137,7 +137,7 @@ fn a_take_past_the_allowance_says_what_is_in_work() -> Outcome {
     Ok(())
 }
 
-/// Break: join rows past the allowance, or stop at the first one that does not fit.
+/// Break: join rows past the allowance, stop at the first one that does not fit, or log the named row's take alone.
 #[test]
 fn one_take_gives_the_small_rows_that_fit_and_leaves_the_rest_free() -> Outcome {
     let desk = desk(
@@ -148,7 +148,8 @@ fn one_take_gives_the_small_rows_that_fit_and_leaves_the_rest_free() -> Outcome 
             ("C", FREE, "3", "open"),
         ],
     )?;
-    let Took { row, joined, .. } = desk.co("dev-a").take(desk.id(), "A")?;
+    let Took { task, row, joined } = desk.co("dev-a").take(desk.id(), "A")?;
+    assert!(joined.iter().all(|row| task.row_takes.contains_key(row.id())));
     let joined: Vec<&str> = joined.iter().map(|row| row.id()).collect();
     assert_eq!((row.id(), joined), ("A", vec!["B"]));
     assert_eq!(desk.fitting()?, Vec::<String>::new(), "C stays free for somebody else");

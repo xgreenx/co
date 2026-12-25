@@ -52,7 +52,7 @@ impl Desk {
     }
 
     /// The id of the row named to the member `name` that asks `ask` now.
-    fn piece(&self, name: &str, ask: PieceAsk) -> Outcome<Option<String>> {
+    pub(crate) fn piece(&self, name: &str, ask: PieceAsk) -> Outcome<Option<String>> {
         let piece = self.piece_beside(name, ask, &Beside::default())?;
         Ok(piece.map(|piece| piece.row.id().to_owned()))
     }
