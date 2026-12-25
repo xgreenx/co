@@ -14,8 +14,9 @@ use co_github::github::Result;
 use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Compare, FileDiff,
     Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, Headline, HeldBack, Issue, IssueText, JobAttempt, Landed,
-    LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText,
-    PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement, Tips, Touched, WorkflowRun,
+    LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note, PR_FILES, PinState,
+    PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement, Tips, Touched,
+    WorkflowRun,
 };
 use tempfile::TempDir;
 
