@@ -211,6 +211,41 @@ fn a_member_hears_once_that_its_hold_began() {
 }
 
 /// Break: write the command and the log for each run, and a hold's owner reads two empty marks and an empty log's path.
+/// Breaks: tell of it at each pass, before it is long, or of a run in the main lane; or give a quiet run no more time.
+#[test]
+fn a_member_hears_once_that_its_run_keeps_the_short_lane() {
+    for (lane, quiet, minutes, told) in [
+        (Lane::Short, false, 4, false),
+        (Lane::Short, false, 5, true),
+        (Lane::Short, true, 19, false),
+        (Lane::Short, true, 20, true),
+        (Lane::Main, false, 60, false),
+    ] {
+        let case = Case::new();
+        let of = |owner| What {
+            lane,
+            ..Case::what(owner, &["cargo", "test"])
+        };
+        let [run, _behind] = [ADA, "dev"].map(|owner| case.runs.add(of(owner), now()).expect("a place"));
+        let mut entry: Entry = run.entry().clone();
+        entry.quiet = quiet;
+        entry.started = Some((Timestamp::from(now()) - SignedDuration::from_mins(minutes)).into());
+        let file = case.folder.path().join(format!("{}.json", entry.id));
+        fs::write(file, serde_json::to_string(&entry).expect("a document")).expect("its file");
+        let text = format!(
+            "**Run 1 may hang:** it has had the short lane for {minutes} minutes, and 1 run waits behind it. Look at its \
+             output, and end it if it hangs: `co run out 1 --because …`."
+        );
+        let expected = if told {
+            vec![("local_ada".to_owned(), text)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(case.told(), expected, "{lane}, quiet {quiet}, {minutes} minutes");
+        assert_eq!(case.told(), []);
+    }
+}
+
 #[test]
 fn a_hold_somebody_else_ended_is_told_without_a_command() {
     let case = Case::new();
