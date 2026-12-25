@@ -19,8 +19,6 @@ const BEFORE: [&str; 10] = ["!", "do", "elif", "else", "if", "then", "time", "un
 const UNREAD: [&str; 3] = ["case", "coproc", "function"];
 /// A variable read, by its name.
 static READ: LazyLock<Regex> = pattern!(r"\$\{?[#!=^~]*(\w+|[@*])");
-/// What sets a variable of that name for the commands of its own statement.
-static SETS: LazyLock<Regex> = pattern!(r"(?:^|[\s;&|(])(?:(?:for|select)\s+(\w+)\b|read\s+([^;&|<>\n]*)|(\w+)\+?=)");
 
 /// A statement of a line.
 #[derive(Debug)]
@@ -50,52 +48,41 @@ impl Reach {
             commands.clone().count() == all.len() && commands.zip(all).all(alike)
         };
         let parts = apart.filter(whole).unwrap_or_else(|| vec![(&line, all.to_vec())]);
-        let own = |text: &str| -> BTreeSet<String> {
-            let names = SETS.captures_iter(text).flat_map(|sets| {
-                let names = sets.iter().skip(1).flatten().map(|names| names.as_str().to_owned());
-                names.collect::<Vec<_>>()
-            });
-            names
-                .flat_map(|names| names.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
-                .collect()
-        };
+        // From the last on: the variables that a deletion behind them takes its names from.
+        let mut wanted = BTreeSet::new();
         let mut statements = Vec::new();
-        for (at, (text, commands)) in parts.iter().enumerate() {
-            let mut inner = false;
+        for (text, commands) in parts.iter().rev() {
+            let filled_here = wanted.iter().any(|name: &String| mentions(text, name));
+            let mut inner = filled_here;
             for arg in commands.iter().filter(|ran| deletes(ran)).flat_map(|ran| &ran.args) {
                 // The numbers of a process name no file that another command printed.
-                let arg = &arg.replace("$$", "").replace("$!", "");
-                let read = READ.captures_iter(arg).map(|name| name.extract::<1>().1[0]);
-                let mut unnamed = arg.contains('`');
-                let mut signs = arg.matches('$').count();
-                for name in read {
-                    signs -= 1;
-                    // The shell sets those that no line does.
-                    let given = name.starts_with(|c: char| !c.is_alphabetic()) || name == "REPLY";
-                    unnamed |= given || mentions(text, name);
-                    if given || own(text).contains(name) {
-                        continue;
-                    }
-                    let before = parts.iter().take(at).map(|(before, _)| *before);
-                    for (statement, _) in statements
-                        .iter_mut()
-                        .zip(before)
-                        .filter(|(_, text)| mentions(text, name))
-                    {
-                        let Statement { handed, inner, .. }: &mut Statement = statement;
-                        (*handed, *inner) = (true, true);
-                    }
-                }
-                inner |= unnamed || signs > 0;
+                let arg = arg.replace("$$", "").replace("$!", "");
+                let names = read_in(&arg).collect::<Vec<_>>();
+                // A sign without a name opens a command.
+                inner |= arg.contains('`') || arg.matches('$').count() > names.len();
+                inner |= names.iter().any(|name| is_given(name) || mentions(text, name));
+                wanted.extend(names.into_iter().map(str::to_owned));
             }
             let loops = commands.iter().any(|ran| ran.program == "read");
+            let handed =
+                filled_here || loops && inner || commands.iter().flat_map(started_on_names).any(|ran| deletes(&ran));
+            if inner || handed {
+                // A heredoc's text stands in no statement.
+                let from = if filled.contains("<<") { filled } else { text };
+                wanted.extend(read_in(from).map(str::to_owned));
+            }
+            // The command that sets those that have no name of their own.
+            if wanted.iter().any(|name| is_given(name)) {
+                wanted.extend(["read", "set"].map(str::to_owned));
+            }
             statements.push(Statement {
                 text: (*text).to_owned(),
                 commands: commands.len(),
-                handed: loops && inner || commands.iter().flat_map(started_on_names).any(|ran| deletes(&ran)),
+                handed,
                 inner,
             });
         }
+        statements.reverse();
         Reach(statements)
     }
 
@@ -120,6 +107,16 @@ impl Reach {
         // One in a heredoc stands in no statement.
         own.peek().is_none() || own.any(|statement| statement.inner || statement.handed)
     }
+}
+
+/// The variables that `text` reads.
+fn read_in(text: &str) -> impl Iterator<Item = &str> {
+    READ.captures_iter(text).map(|name| name.extract::<1>().1[0])
+}
+
+/// Whether the shell sets `name` by itself, as `$1`, `$@` and `$REPLY`.
+fn is_given(name: &str) -> bool {
+    name == "REPLY" || !name.starts_with(char::is_alphabetic) && !name.starts_with('_')
 }
 
 /// Whether `text` holds `name` other than to read it.
