@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use co_core::{At, Every, Finished, ForWhom, MANAGER, TEAM_LEAD};
-use co_review::fresh::{EndedRow, HandOver};
+use co_review::fresh::{Due, EndedRow, HandOver};
 use co_review::next_piece::PieceAsk::Ended;
 use co_store::raised::Stands;
 use co_store::roster::{Began, Change, Roster};
@@ -192,5 +192,32 @@ fn a_member_that_waits_takes_no_row_and_hears_of_none() -> Outcome {
     desk.begins("dev-row", "c-2", CLEARED, true)?;
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
     desk.co("dev-row").take(desk.id(), "F")?;
+    Ok(())
+}
+
+/// Break: count the note from the row's end alone, and a member that worked on after it loses what it did since.
+#[test]
+fn a_note_older_than_what_the_member_wrote_since_is_asked_for_anew() -> Outcome {
+    let work = tempfile::tempdir()?;
+    let mut desk = desk(ForWhom::Every(Every::All))?;
+    desk.plan(&[("A", "free (developer)", "any", "open")])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let ended: Timestamp = LATER.parse()?;
+    desk.go_to(ended);
+    desk.logs_end("dev-row", "A", None)?;
+    let HandOver(note) = HandOver::of(work.path(), "dev-row");
+    fs::create_dir(note.parent().ok_or("a folder")?)?;
+    fs::write(&note, "Go on with B")?;
+    let noted = |desk: &Desk, minutes: u64| -> Outcome<Vec<bool>> {
+        let written = SystemTime::from(ended) + Duration::from_secs(60 * minutes);
+        File::options().write(true).open(&note)?.set_modified(written)?;
+        let due = desk.co("dev-row").due_fresh(&Roster::of(desk.store())?, work.path())?;
+        Ok(due.values().map(Due::noted).collect())
+    };
+    assert_eq!(noted(&desk, 5)?, [true]);
+    desk.go_to(ended + Duration::from_secs(60 * 10));
+    desk.linked_to(&desk.task, "https://github.com/acme/shop/pull/12")?;
+    assert_eq!(noted(&desk, 5)?, [false], "it opened a request since");
+    assert_eq!(noted(&desk, 15)?, [true]);
     Ok(())
 }

@@ -76,14 +76,16 @@ impl HandOver {
 pub struct Due {
     /// The row it ended last.
     pub ended: EndedRow,
+    /// When it last wrote to a task's log, that end included: an older note says nothing of it.
+    pub wrote: At,
     /// Its note.
     pub note: HandOver,
 }
 
 impl Due {
-    /// Whether it wrote its note since that end, so that it can begin anew.
+    /// Whether its note is newer than all it wrote to a task's log, so that it can begin anew.
     pub fn noted(&self) -> bool {
-        self.note.written_since(self.ended.at)
+        self.note.written_since(self.wrote)
     }
 
     /// What tells the member to write its note.
@@ -194,6 +196,19 @@ impl FreshStart<'_> {
         let plan = |id: &str| store.text(id, TaskFile::Plan);
         let listing = store.tasks()?;
         let told = questions.named_in(store, &listing.tasks)?;
+        let wrote = |session: &str, ended: At| {
+            let last = listing.iter().filter_map(|task| {
+                let since = task.events.iter().rev().take_while(|event| event.at > ended);
+                since
+                    .map(|event| (event.at, &event.session))
+                    .find(|(_, by)| *by == session)
+            });
+            last.map(|(at, _)| at).max().unwrap_or(ended)
+        };
+        let awaiting: Vec<_> = awaiting
+            .into_iter()
+            .map(|(session, ended)| (wrote(&session, ended.at), session, ended))
+            .collect();
         let board = Board::of(
             Crew::of(roster, allowance).past_hold(),
             listing,
@@ -201,14 +216,14 @@ impl FreshStart<'_> {
             store.now(),
             &told,
         )?;
-        let due = awaiting.into_iter().filter_map(|(session, ended)| {
+        let due = awaiting.into_iter().filter_map(|(wrote, session, ended)| {
             let (member, running) = (roster.by_session(&session)?, roster.running.get(&session)?);
             let writes = board.to_start(member).iter().any(|row| {
                 let take = board.take(row).filter(|take| take.name == member.name);
                 take.is_some_and(|take| take.at > running.since)
             });
             let note = HandOver::of(work, &member.name);
-            (!writes).then_some((session, Due { ended, note }))
+            (!writes).then_some((session, Due { ended, wrote, note }))
         });
         Ok(due.collect())
     }
