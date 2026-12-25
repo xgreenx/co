@@ -38,7 +38,7 @@ impl Log {
     }
 
     fn done(&mut self, id: ReminderId) -> Result<Reminder, Box<dyn Error>> {
-        let closed = self.reminders()?.close(id, now()?)?;
+        let closed = self.reminders()?.close(id, None, now()?)?;
         self.kept(closed)
     }
 }

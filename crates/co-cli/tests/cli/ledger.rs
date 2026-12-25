@@ -193,6 +193,7 @@ impl Desk {
 
     fn remind(&self, key: &str, command: RemindCommand) -> Result<String, Refusal> {
         self.by(key, |office| command.run(office))
+            .map(|reminded| reminded.to_string())
     }
 
     fn recall(&self, terms: &[&str], all: bool) -> Result<String, Refusal> {
@@ -874,6 +875,7 @@ fn only_the_manager_writes_reminders() -> Outcome {
             due: day("2026-11-05"),
             text: text.into(),
             link: None,
+            row: None,
         })
     };
     assert_eq!(
@@ -890,7 +892,11 @@ fn only_the_manager_writes_reminders() -> Outcome {
         due: day("2026-11-09"),
     });
     assert_eq!(desk.remind("manager", moved)?, "R-0001 due 2026-11-09, postponed 1\n");
-    let done = RemindCommand::Done(RemindDone { id: "R-0001".parse()? });
+    let done = RemindCommand::Done(RemindDone {
+        id: "R-0001".parse()?,
+        seen: None,
+        fails: None,
+    });
     assert_eq!(desk.remind("manager", done)?, "R-0001 done\n");
     assert_eq!(desk.log("reminders")?.lines().count(), 3);
     Ok(())
@@ -1242,6 +1248,7 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
         due: day("2026-10-07"),
         text: "Decide who opens the shop on Monday".into(),
         link: None,
+        row: None,
     });
     desk.remind("manager", reminder)?;
 

@@ -97,7 +97,7 @@ fn a_postponed_reminder_comes_again_on_its_new_day_and_a_done_one_never() {
     let id = |number: &str| number.parse().unwrap();
     let day = "2026-12-23".parse().unwrap();
     desk.remind(|open, now| open.postpone(id("R-0001"), day, now.into()).unwrap().1);
-    desk.remind(|open, now| open.close(id("R-0002"), now.into()).unwrap().1);
+    desk.remind(|open, now| open.close(id("R-0002"), None, now.into()).unwrap().1);
     let moved = "- R-0001, due 2026-12-23, set by you on 2026-12-01, postponed 1: ask again";
     assert_eq!(desk.reminded(NEXT).as_deref(), Some(moved));
 }

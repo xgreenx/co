@@ -10,7 +10,7 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::{ChatTaskId, DecisionId, Home, MANAGER, Refusal, TaskId, daemon};
 use co_github::github::GitHub;
-use co_ledger::Projects;
+use co_ledger::{Projects, Reminders};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::{QueueCheck, Stop};
@@ -45,6 +45,8 @@ const TELL_DEADLINE: Duration = Duration::from_secs(10);
 /// How long `co queue` waits for the daemon: it folds every task's log and asks GitHub which earlier heads each
 /// waiting PR's head carries.
 const QUEUE: Duration = Duration::from_secs(50);
+/// How many later looks that ended a task's page shows, the last ones.
+const LOOKED_SHOWN: usize = 5;
 
 /// `task`, `queue` and `publish`: the task store's commands.
 #[derive(Debug, Subcommand)]
@@ -247,7 +249,23 @@ impl ShowArgs {
             }
             None => String::new(),
         };
-        Ok(format!("{page}{split}{}", decided.page()))
+        let reminders = Reminders::of(store).map_err(|e| refused(&e))?;
+        let mut looks = String::new();
+        for (reminder, look) in reminders.looks() {
+            if look.row.task.as_str() == id {
+                looks += &format!(
+                    "  {}, by {} on {}: {}\n",
+                    look.row, look.by, reminder.due, reminder.text
+                );
+            }
+        }
+        for (look, found) in reminders.looked(id).take(LOOKED_SHOWN) {
+            looks += &format!("  {} {found}\n", look.row);
+        }
+        if !looks.is_empty() {
+            looks.insert_str(0, "Later looks at rows that ended:\n");
+        }
+        Ok(format!("{page}{looks}{split}{}", decided.page()))
     }
 }
 

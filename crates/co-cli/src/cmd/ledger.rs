@@ -4,6 +4,7 @@
 pub mod decision;
 pub mod gripes;
 mod known;
+mod remind;
 
 use self::decision::{Added, DecisionCommand};
 use self::gripes::{GripeArgs, GripesArgs, GripesCommand};
@@ -23,7 +24,6 @@ use co_core::{
 use co_github::GitHub;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
 use co_ledger::needs::{Needs, Reads};
-use co_ledger::reminders::Reminders;
 use co_ledger::{Day, Guide, Projects};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
@@ -31,6 +31,7 @@ use co_messages::queue::QueueCheck;
 use co_reader::Screen;
 use co_review::plan::Planned;
 use co_store::called::called;
+use co_store::order::Subtask;
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Judge, Listing, NoReviews, Task, TaskFile, Tasks};
@@ -57,7 +58,7 @@ pub enum LedgerArgs {
     Recall(RecallArgs),
     /// What waits on the owner: merges, blocking issues, reminders, questions, reviews and our stale PRs.
     Needs(NeedsArgs),
-    /// Dated reminders for the owner (manager).
+    /// Dated reminders for the owner (manager), and later looks at rows that ended (any member).
     #[command(subcommand)]
     Remind(RemindCommand),
     /// Notes members are shown: send one back to its reader, end it, or say what brings it.
@@ -115,11 +116,15 @@ pub enum RemindCommand {
 pub struct RemindAdd {
     /// YYYY-MM-DD.
     pub due: Day,
-    /// What to do.
+    /// What to do; for a later look, what to see and the number to compare it with.
     pub text: String,
     /// The issue or PR it is about.
     #[arg(long)]
     pub link: Option<String>,
+    /// The row, such as T-0001/Menu, that is looked at again that day. It is closed or closes without waiting for the
+    /// look; you are asked for it that day, or another member of your role once you are gone.
+    #[arg(long, conflicts_with = "link")]
+    pub row: Option<Subtask>,
 }
 
 /// `co remind move`.
@@ -136,6 +141,12 @@ pub struct RemindMove {
 pub struct RemindDone {
     /// R-….
     pub id: ReminderId,
+    /// Of a later look: it still works, and this was seen.
+    #[arg(long, conflicts_with = "fails")]
+    pub seen: Option<String>,
+    /// Of a later look: it works no more, and why. The lead of the row's task hears it.
+    #[arg(long)]
+    pub fails: Option<String>,
 }
 
 /// The task files recall reads before meetings, in the order ties keep.
@@ -243,7 +254,17 @@ impl Command for LedgerArgs {
                 &company.github()?,
                 company.daemon()?,
             )?,
-            LedgerArgs::Remind(remind) => remind.run(&writes()?)?,
+            LedgerArgs::Remind(remind) => {
+                let reminded = remind.run(&writes()?)?;
+                let mut printed = reminded.to_string();
+                if let Some(broken) = reminded.broken.filter(|_| company.copy_folder().is_none()) {
+                    printed.push_str(&match broken.tell(company) {
+                        Ok(sent) => format!("told: {sent}\n"),
+                        Err(error) => format!("the lead of {} is not told: {error}\n", broken.row),
+                    });
+                }
+                printed
+            }
             LedgerArgs::Gripe(gripe) => gripe.run(&writes()?)?,
             LedgerArgs::Gripes(GripesArgs { answer: None, all }) => GripesArgs::list(all, &reads()?)?,
             LedgerArgs::Gripes(GripesArgs {
@@ -571,36 +592,6 @@ impl NeedsArgs {
                 )
             }
             false => format!("{}{}", Listed(waits.as_deref()), needs.text()),
-        })
-    }
-}
-
-impl RemindCommand {
-    /// Adds, postpones or closes a reminder under the store lock, the caller checked as the manager first.
-    pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
-        office.store.write(|write| {
-            office.managers(&format!("reminders for {OWNER} belong"))?;
-            let open = Reminders::of(write)?;
-            let (said, line, kind) = match self {
-                RemindCommand::Add(add) => {
-                    let (r, line) = open.add(add.due, &add.text, add.link.as_deref(), office.now)?;
-                    (format!("{} due {}: {}\n", r.id, r.due, r.text), line, "reminder")
-                }
-                RemindCommand::Move(moved) => {
-                    let (r, line) = open.postpone(moved.id, moved.due, office.now)?;
-                    (
-                        format!("{} due {}, postponed {}\n", r.id, r.due, r.postponed),
-                        line,
-                        "reminder moved",
-                    )
-                }
-                RemindCommand::Done(done) => {
-                    let (r, line) = open.close(done.id, office.now)?;
-                    (format!("{} done\n", r.id), line, "reminder done")
-                }
-            };
-            write.add_rows(&[line], kind)?;
-            Ok(said)
         })
     }
 }
