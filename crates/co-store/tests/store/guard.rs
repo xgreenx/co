@@ -95,3 +95,18 @@ fn someone_elses_hook_stays() {
     written(&fixture.store());
     assert_eq!(fs::read_to_string(&hook).expect("the hook"), "#!/bin/sh\nexit 0\n");
 }
+
+/// Break: lay the hook in `.git/hooks` by name, and a `core.hooksPath` set in the repository's settings skips it.
+#[test]
+fn the_hook_goes_where_the_repositorys_settings_send_git() {
+    let fixture = GitStore::open();
+    fixture.git(&["config", "core.hooksPath", "elsewhere"]);
+    written(&fixture.store());
+    let refused = member_git(fixture.root(), &["commit", "-q", "--allow-empty", "-m", "trial"], None);
+    assert!(
+        !refused.status.success(),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(fixture.root().join("elsewhere/reference-transaction").is_file());
+}

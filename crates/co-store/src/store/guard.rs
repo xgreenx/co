@@ -32,18 +32,29 @@ impl ReadStore {
     /// Lays the hook where it is missing or an older text of co's. Someone else's hook stays, with a warning, and so
     /// does a hook that could not be laid: the store writes on, its next commit still checked against its logs.
     pub(crate) fn guard(&self) {
-        let laid = self
-            .common_folder()
-            .and_then(|common| Ok(Self::lay(&common.join("hooks"))?));
+        let laid = self.hooks().and_then(|hooks| Ok(Self::lay(&hooks)?));
         if let Err(e) = laid {
             tracing::warn!(root = %self.root.display(), error = %e, "co-store: the branch's guard is not laid");
         }
     }
 
-    /// The repository's folder its work trees share, where its hooks are.
-    fn common_folder(&self) -> Result<PathBuf, Unlaid> {
-        let common = self.run(&["rev-parse", "--git-common-dir"], None)?;
-        Ok(self.root.join(common.trim()))
+    /// Where git looks for the repository's hooks: `core.hooksPath` as the repository's or the user's settings give
+    /// it, read against the main checkout, else the `hooks` of the folder its work trees share. co's own git sets the
+    /// path to nothing on its command line, which is no setting of theirs.
+    fn hooks(&self) -> Result<PathBuf, Unlaid> {
+        let common = self
+            .root
+            .join(self.run(&["rev-parse", "--git-common-dir"], None)?.trim());
+        let set = self.run(&["config", "--show-origin", "--get-all", "core.hooksPath"], None)?;
+        let named = set
+            .lines()
+            .filter(|line| !line.starts_with("command line:"))
+            .filter_map(|line| line.split_once('\t'))
+            .next_back();
+        Ok(match named {
+            Some((_, path)) => common.parent().unwrap_or(&common).join(path.trim()),
+            None => common.join("hooks"),
+        })
     }
 
     fn lay(hooks: &Path) -> io::Result<()> {
