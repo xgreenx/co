@@ -25,6 +25,7 @@ mod event;
 mod file_stamp;
 mod git_dir;
 mod globs;
+mod heard;
 mod home;
 mod hook_room;
 mod ids;
@@ -71,6 +72,7 @@ pub use event::{
 pub use file_stamp::{FileStamp, LastChange};
 pub use git_dir::GitDir;
 pub use globs::Globs;
+pub use heard::{Seen, listen};
 pub use home::Home;
 pub use hook_room::HookRoom;
 pub use ids::{AccountNumber, CompanySession, IdError, MemberName, ProviderId, TaskId};
