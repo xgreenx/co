@@ -47,8 +47,8 @@ const VALUED: [&str; 4] = ["--config", "-Z", "-C", "--color"];
 /// The first command of a line that belongs into the queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PastQueue {
-    /// Its program and arguments; none for the queue's own script, whose command stands in one of them.
-    command: Option<Vec<String>>,
+    /// Its program and arguments, as the queue's settings spell them.
+    command: Vec<String>,
     /// The variables that the line sets for it alone.
     set: Vec<String>,
 }
@@ -103,7 +103,7 @@ impl PastQueue {
         }
         let command = PastQueue::plain(words);
         lanes.queued_only(&command).then(|| PastQueue {
-            command: lanes.admits(&command).is_ok().then_some(command),
+            command,
             set: Vec::new(),
         })
     }
@@ -143,10 +143,7 @@ impl Display for PastQueue {
             write!(f, "{name}={} ", shlex::try_quote(value).unwrap_or_default())?;
         }
         f.write_str("co run add --task <task> -- ")?;
-        match &self.command {
-            Some(command) => f.write_str(&shlex::try_join(command.iter().map(String::as_str)).unwrap_or_default())?,
-            None => f.write_str("<command>")?,
-        }
+        f.write_str(&shlex::try_join(self.command.iter().map(String::as_str)).unwrap_or_default())?;
         f.write_str("`. It tells you when the run has ended.")?;
         if !self.set.is_empty() {
             f.write_str(" A variable reaches a run on this machine alone, not one that goes to another.")?;

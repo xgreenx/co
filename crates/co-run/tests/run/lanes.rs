@@ -254,7 +254,7 @@ fn a_command_that_picks_tests_says_which() {
     }
 }
 
-/// Breaks: leave out the list, the free programs, the script or the words after `--`.
+/// Breaks: leave out the list, the free programs or the words after `--`.
 #[test]
 fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
     let read = |settings: &str| {
@@ -267,7 +267,7 @@ fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
     for (line, queued) in [
         ("cargo test --workspace", true),
         ("all-tests", true),
-        ("run.sh /work/engine", true),
+        ("run.sh /work/engine", false),
         ("cargo test -- --help", true),
         ("cargo check", false),
         ("cargo tree", false),

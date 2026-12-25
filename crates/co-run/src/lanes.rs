@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use co_core::{Build, ConfigError, Refusal, Repo};
 use jiff::SignedDuration;
@@ -368,22 +368,14 @@ impl Lanes {
         )))
     }
 
-    /// Whether a member starts `command` through the queue alone: it is one the queue starts, or the script that starts
-    /// one, and the settings leave neither to be started by hand. One that asks for its help, its version or a list
-    /// of its tests is free.
+    /// Whether a member starts `command` through the queue alone: the queue starts it, and the settings don't leave it to
+    /// be started by hand. One that asks for its help, its version or a list of its tests is free.
     pub fn queued_only(&self, command: &[String]) -> bool {
         let Some(free) = &self.by_hand else { return false };
         let starts = |programs: &[Program]| programs.iter().any(|program| program.starts(command));
         let asks = |word: &String| ["--help", "-h", "--version", "-V", "--list"].contains(&word.as_str());
         let own = command.iter().take_while(|word| *word != "--");
-        (starts(&self.programs) || self.is_script(command)) && !starts(free) && !own.into_iter().any(asks)
-    }
-
-    /// Whether `command` is a script that lays out a repository's runs.
-    fn is_script(&self, command: &[String]) -> bool {
-        let name = command.first().and_then(|word| Path::new(word).file_name());
-        let mut scripts = self.repo.values().filter_map(|repo| repo.run.as_deref());
-        name.is_some() && scripts.any(|script| script.file_name() == name)
+        starts(&self.programs) && !starts(free) && !own.into_iter().any(asks)
     }
 
     /// How a run with this reason goes ahead of the others.
