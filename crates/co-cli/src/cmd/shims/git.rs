@@ -26,7 +26,7 @@ pub struct GitArgs {
 
 impl GitArgs {
     /// Runs git in place of this process; returns only where the call is refused or git does not start.
-    pub(super) fn run(self, company: &Company<'_>) -> Result<ExitCode, Refusal> {
+    pub(crate) fn run(self, company: &Company<'_>) -> Result<ExitCode, Refusal> {
         let cwd = env::current_dir().map_err(|error| Refusal::new(format!("this process's folder: {error}")))?;
         let mut env = company.env().clone();
         // `bin/co` set the variable for this call alone: a co that git's hooks run from another checkout serves its own.
