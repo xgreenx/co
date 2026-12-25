@@ -137,12 +137,18 @@ fn a_closed_path_is_refused_where_the_approvals_do_not_read() -> Outcome {
     Ok(())
 }
 
-/// Breaks: fill the whole line with a value, not what stands behind it alone; look for values in a heredoc's text; leave the
-/// bound on the text out; read the names in step, the first values of all together; or hold a value as it is written.
+/// Breaks: fill the whole line with a value, not what stands behind it alone; look for values in a heredoc's text; leave a
+/// bound on the text or the ways out; read the names in step, the first values of all together; or hold a value as it is written.
 #[test]
 fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
     let made_up = |many: usize| (0..many).map(|at| format!("D=/x{at} ")).collect::<String>();
+    let twice = |names: &str| {
+        names
+            .chars()
+            .map(|name| format!("{name}=/x; {name}=/y; ls ${name}; "))
+            .collect::<String>()
+    };
     for line in [
         format!("a=(x {}); D=~; echo ' D=/y'; cat $D/.vault/a", made_up(100)),
         format!("a=(x {}); D=~; a=(x D=/y); cat $D/.vault/a", made_up(2)),
@@ -151,6 +157,7 @@ fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
         "E=x; D=~; echo ' D=/tmp'; E=.vault; cat $D/$E/a".to_owned(),
         "D=~; D=$D/.vault; echo ' D=/x'; cat $D/a".to_owned(),
         "H=~; echo ' H=/tmp'; D=$H/.vault; echo ' D=/tmp'; cat $D/a".to_owned(),
+        twice("ABCDEFGJKL"),
     ] {
         assert!(desk.refuses(&line)?, "{line:.60}");
     }
@@ -161,6 +168,7 @@ fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
         "D=~/work; cp -R $D /tmp/there; D=~; cd $D".to_owned(),
         "D=~/work; D=$D/notes; cat $D/a".to_owned(),
         "A=~; B=a; A=/tmp; B=b; cat $A/$B".to_owned(),
+        twice("ABCDE"),
         format!("cat > /tmp/page.html <<'E'\n{marks}${{x}}\nE\nls /tmp"),
         calls,
     ] {

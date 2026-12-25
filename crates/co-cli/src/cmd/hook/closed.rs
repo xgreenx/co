@@ -273,8 +273,8 @@ impl fmt::Display for Refused {
         match self {
             Refused::Names(named) => named.fmt(f),
             Refused::Crowded => f.write_str(
-                "This command sets one variable too many times to tell which paths it names. Give each value a name of \
-                 its own, or put the command into a script file.",
+                "This command gives its variables too many values to tell which paths it names. Give each value a name \
+                 of its own, or put the command into a script file.",
             ),
         }
     }

@@ -57,6 +57,8 @@ static LISTED: LazyLock<Regex> = pattern!(r#""(\$\{\w+\[@\]\})""#);
 
 /// The most text that a line's variables are filled in with, in bytes: `A=$A$A` doubles a value each time.
 const FILLED: usize = 1 << 20;
+/// The most ways to give the variables of a line their values: each is judged as a line of its own.
+const MOST_WAYS: usize = 1_000;
 
 /// One command of a line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -367,7 +369,7 @@ impl Ran {
 
     /// `line`, without its heredocs, once for each way to give each name that it reads and sets to more than one value one
     /// of them: a name reads as that value from where it is set to it, and before that as the one set last. None where
-    /// that is more text than [`FILLED`]. What seems to set a name may be quoted text or a word of a list, so the shell
+    /// that is more text than [`FILLED`] or more than [`MOST_WAYS`]. What seems to set a name may be quoted text or a word of a list, so the shell
     /// may read an earlier value than the last.
     pub fn with_each_value(line: &str) -> Option<Vec<String>> {
         let script = Ran::unfed(line);
@@ -400,7 +402,7 @@ impl Ran {
         let ways = values
             .values()
             .try_fold(1_usize, |ways, held| ways.checked_mul(held.len()))?;
-        if ways.checked_mul(script.len())? > FILLED {
+        if ways > MOST_WAYS || ways * script.len() > FILLED {
             return None;
         }
         let mut left = FILLED;
