@@ -160,6 +160,33 @@ fn a_message_log_renamed_and_begun_anew_lets_the_next_write_go_on() {
     written(&store, "{\"n\": 2}").expect("the write after");
 }
 
+/// A message log cut short, its old text in a file added in another folder, lost its lines: logs roll over in their own
+/// folder. Break: let a file added anywhere keep a log, and the cut goes on unseen.
+#[test]
+fn a_log_cut_short_is_kept_by_no_file_added_in_another_folder() {
+    let fixture = GitStore::open();
+    let store = fixture.store();
+    let messages = fixture.root().join("messages");
+    fs::create_dir_all(&messages).expect("the messages' folder");
+    fs::write(messages.join("current.jsonl"), "{\"m\": 1}\n").expect("the message log");
+    beside(&fixture, &["add", "-A"]);
+    beside(&fixture, &["commit", "-q", "-m", "a message"]);
+    written(&store, "{\"n\": 1}").expect("the first write");
+    let elsewhere = fixture.root().join("notes");
+    fs::create_dir_all(&elsewhere).expect("another folder");
+    fs::write(elsewhere.join("copy.jsonl"), "{\"m\": 1}\n").expect("the old text elsewhere");
+    fs::write(messages.join("current.jsonl"), "").expect("the log cut short");
+    beside(&fixture, &["add", "-A"]);
+    beside(&fixture, &["commit", "-q", "-m", "cut"]);
+
+    let refused = written(&store, "{\"n\": 2}");
+
+    let Err(StoreError::Foreign { path, .. }) = &refused else {
+        panic!("{refused:?}")
+    };
+    assert_eq!(path, "messages/current.jsonl");
+}
+
 /// An older tree of a task committed on top stops at its log, though its `status.md` differs too. Break: let any file
 /// co writes anew decide, and the refusal names the status in place of the log that lost its lines.
 #[test]
