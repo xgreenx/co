@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::details::Details;
-use co_core::{Acts, Clock, Doer, Refusal, TaskId};
+use co_core::{Acts, Clock, Doer, Refusal, Sha, TaskId};
 use co_fixtures::github::nothing_before;
 use co_github::{Act, ActError, Acting, Before, HeldBack, MergeMethod, RequiredChecks, Rules, Seen, WaitsOn};
 use co_messages::awaited::Item;
@@ -155,6 +155,8 @@ pub(crate) struct World {
     started: Mutex<Vec<(Act, bool)>>,
     /// What still holds back a press that waits.
     waits: Mutex<Option<HeldBack>>,
+    /// What the pull request ends at, where that covers the press; an error where nobody can tell.
+    mended: Mutex<Option<Result<Sha, Refusal>>>,
     room: Mutex<Option<Arc<Room>>>,
 }
 
@@ -184,6 +186,11 @@ impl Looks for World {
             return Err(Refusal::new("GitHub gave no answer"));
         }
         Ok(self.shown(act))
+    }
+
+    fn mended(&self, act: &Act) -> Result<Option<Sha>, Refusal> {
+        let mended = self.mended.lock().expect("the commit").clone().transpose()?;
+        Ok(mended.filter(|head| head != act.head()))
     }
 }
 
@@ -639,6 +646,30 @@ fn a_press_that_waits_merges_once_its_way_is_free() {
     assert_eq!(told.len(), 2, "one press and one end: {told:?}");
 }
 
+/// The conflict is mended by a merge of the base. Breaks, each in turn: merge at the commit the owner pressed, and GitHub
+/// refuses it; leave his approval at the old one, and the new one has none; end the press where nobody can tell what the
+/// new commit brings, and he has to press again.
+#[test]
+fn a_press_that_waits_goes_on_at_the_commit_that_mends_the_conflict() {
+    let page = Page::with(merge(true), vec![done(), waits(WaitsOn::Conflict)]);
+    page.press();
+    let ends_at = |head| *page.world.mended.lock().expect("the commit") = Some(head);
+
+    ends_at(Err(Refusal::new("git gave no answer")));
+    page.shows(None, Vec::new(), vec![not_done("It is open.")]);
+    page.pressing.read_again(signed_in);
+    assert_eq!(page.started().len(), 2);
+    assert!(page.waits_for().is_some());
+
+    ends_at(Ok(LATER.parse().expect("a commit")));
+    page.shows(None, vec![done(), done()], vec![not_done("It is open.")]);
+    page.pressing.read_again(signed_in);
+    page.pressing.read_again(signed_in);
+    let at_the_new_one = merge_at(LATER, true).steps().into_iter().map(|act| (act, true));
+    assert_eq!(page.started()[2..], at_the_new_one.collect::<Vec<_>>());
+    assert_eq!(page.item(), None);
+}
+
 /// The approval is given once. Break: count the steps from the start again, and the merge starts twice.
 #[test]
 fn a_merge_that_waits_after_its_approval_starts_alone() {
@@ -734,7 +765,7 @@ fn a_press_that_waits_ends_after_seven_days_by_a_stop_of_all_work_and_with_its_s
         .read_again(|_| Err(Refusal::new("the sign-ins do not read")));
     assert!(page.waits_for().is_some());
     page.pressing.read_again(|browser| Ok(*browser != laptop()));
-    assert!(matches!(page.stand(), Stand::Failed { why, .. } if why.contains("signed out")));
+    assert!(matches!(page.stand(), Stand::Failed { why, .. } if why.contains("sign-in ended")));
     assert_eq!(page.started().len(), 1);
 }
 

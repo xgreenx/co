@@ -167,6 +167,20 @@ impl Act {
         }
     }
 
+    /// The same act at `head`.
+    pub fn at(&self, head: &Sha) -> Act {
+        let mut act = self.clone();
+        match &mut act {
+            Act::Merge { head: at, .. }
+            | Act::Approve { head: at, .. }
+            | Act::StartWorkflow { head: at, .. }
+            | Act::Rerun { head: at, .. }
+            | Act::ApproveRun { head: at, .. }
+            | Act::PublishRelease { head: at, .. } => head.clone_into(at),
+        }
+        act
+    }
+
     /// The page on GitHub to look at where nothing gave a link to what became of it: the pull request, the run, the
     /// workflow's runs, the repository's releases.
     pub fn page(&self) -> String {
