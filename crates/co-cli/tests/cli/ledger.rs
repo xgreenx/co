@@ -1330,7 +1330,7 @@ fn a_note_is_given_what_brings_it_or_why_nothing_can() -> Outcome {
     let tone = desk.shown(resting("Keep the owner's tense.", "How close do I stay?", flow()))?;
     let give = |id: Option<NoteId>, body: &str, save: bool| {
         let file = desk.folder.root().join("moment.txt");
-        fs::write(&file, body)?;
+        fs::write(&file, body).expect("the lines");
         let command = NoteCommand::Moment(NoteMomentArgs {
             id,
             body_file: id.map(|_| BodyFile::Path(file)),
