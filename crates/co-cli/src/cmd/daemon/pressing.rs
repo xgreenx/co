@@ -228,7 +228,7 @@ impl Daemon {
             acting: Arc::new(doers),
             secrets: Arc::new(self.config.approvals.clone()),
             busy: Busy::default(),
-            waiting: Waiting::default(),
+            waiting: Waiting::open(folder.join(Waiting::FILE)),
         })
     }
 }

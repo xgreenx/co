@@ -81,7 +81,7 @@ impl Company {
             acting: Arc::new(Ready),
             secrets: Arc::new(Ready),
             busy: Busy::default(),
-            waiting: Waiting::default(),
+            waiting: Waiting::open(self.home.path().join(Waiting::FILE)),
         });
         buttons.read_due();
         Ok(Arc::new(buttons))

@@ -242,7 +242,7 @@ impl Page {
             acting: world.clone(),
             secrets: Arc::new(Password),
             busy: Busy::default(),
-            waiting: Waiting::default(),
+            waiting: Waiting::open(folder.path().join(Waiting::FILE)),
         }
     }
 
