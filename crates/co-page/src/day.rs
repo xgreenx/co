@@ -352,6 +352,7 @@ impl Reader {
             | Body::MergesWithoutOwner(_)
             | Body::Released(_)
             | Body::KeptBack(_)
+            | Body::Needed(_)
             | Body::Chatted(_)
             | Body::Told(_)
             | Body::Joined(_)
@@ -383,6 +384,7 @@ impl Reader {
             | Body::Left(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
+            | Body::PlanSplit(_)
             | Body::NewsNamed(_)
             | Body::FeatureSaid(_) => return None,
         })

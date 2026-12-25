@@ -68,16 +68,16 @@ impl Rewritten {
 
 /// Break: default to on, or need the line.
 #[test]
-fn a_plan_s_save_asks_about_waits_only_where_the_routing_table_says_so() {
+fn a_plan_s_write_asks_about_its_split_only_where_the_routing_table_says_so() {
     let company = Rewritten::new();
     let asks = || {
         Config::load(&company.build())
             .expect("the tables load")
             .routing
-            .ask_waits
+            .asks_split
     };
     assert!(!asks());
-    company.rewrite("routing.toml", "", "ask_waits = true\n");
+    company.rewrite("routing.toml", "", "asks_split = true\n");
     assert!(asks());
 }
 

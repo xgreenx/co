@@ -16,14 +16,20 @@ use co_run::{
     End, Entry, Files, Follow, GRACE, Goes, Lane, Lanes, Out, Parts, Place, Places, Runs, RunsError, Seen, State, Stop,
     Turn, What,
 };
+use co_store::Plan;
 use co_store::called::called;
 use co_store::roster::{CLAUDE, Directory, FOLDER, Roster};
 use co_store::store::ReadStore;
+use co_store::task::{TaskFile, Tasks as _};
 use co_watch::kernel::Kernel;
 use co_watch::runqueue::{Asked, Said};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::{Checked, Command as CliCommand, Company, Context};
+
+mod stopped;
+
+use stopped::Stopped;
 
 /// The hidden command a run's own process is started with.
 const TURN: &str = "turn";
@@ -53,6 +59,9 @@ pub struct AddArgs {
     /// The task it is for.
     #[arg(long)]
     task: Option<TaskId>,
+    /// The row of that task it is for: under a stop, one that goes on lets it run.
+    #[arg(long, requires = "task")]
+    row: Option<String>,
     /// Go ahead of the runs that wait, for one of the reasons `lanes.toml` lists.
     #[arg(long)]
     front: Option<String>,
@@ -135,6 +144,8 @@ impl Caller {
 /// The owner's stop of all work, as the staff log of the store tells it.
 struct StaffHold {
     store: Arc<ReadStore>,
+    /// The run it holds.
+    what: What,
     /// Whether the run's log says already why it waits.
     said: Cell<bool>,
 }
@@ -178,6 +189,20 @@ impl Stop for StaffHold {
         }
         self.changed()
     }
+
+    fn takes_out(&self) -> Option<Out> {
+        // A hold of the queue builds nothing.
+        if self.what.command.is_empty() {
+            return None;
+        }
+        match Stopped::of(&self.store, &self.what.owner) {
+            Ok(stopped) => stopped?.out(&self.what, SystemClock.now().into()),
+            Err(error) => {
+                tracing::warn!(%error, "co run: the stop's rows did not read, so the run starts");
+                None
+            }
+        }
+    }
 }
 
 /// The changes of the queue's folder, as the kernel tells of them.
@@ -219,6 +244,44 @@ impl<'c, 'e> Queue<'c, 'e> {
             .harnesses()
             .find(|(name, harness)| *harness != CLAUDE && clone.starts_with(work.join(name)));
         Ok(owner.map(|(name, harness)| format!("the code is {name}'s, who works in {harness}")))
+    }
+
+    /// Refused where the owner's stop holds `what`, or where it names a row its task's plan does not have. A store
+    /// that does not read lets it through, with a warning.
+    fn stopped(&self, what: &What) -> Result<(), Refusal> {
+        let store = match self.company.reader() {
+            Ok(store) => store,
+            Err(error) => {
+                tracing::warn!(%error, "co run: the store did not read, so the stop is not asked");
+                return Ok(());
+            }
+        };
+        if let (Some(task), Some(row)) = (&what.task, &what.row) {
+            match store.text(task.as_str(), TaskFile::Plan) {
+                Ok(plan)
+                    if Plan::from(plan.as_str())
+                        .rows()
+                        .iter()
+                        .all(|planned| planned.id() != row) =>
+                {
+                    return Err(Refusal::new(format!("not queued: {task} has no row {row}")));
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, "co run: the plan did not read, so its row is not checked"),
+            }
+        }
+        match Stopped::of(store, &what.owner) {
+            Ok(stopped) => {
+                match stopped.and_then(|stopped| stopped.why(what.task.as_ref(), what.row.as_deref(), &what.command)) {
+                    Some(why) => Err(Refusal::new(format!("not queued: {why}"))),
+                    None => Ok(()),
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "co run: the stop's rows did not read, so the run is queued");
+                Ok(())
+            }
+        }
     }
 
     /// Adds a run and starts its process, which waits for the turn.
@@ -323,6 +386,7 @@ impl AddArgs {
         let mut what = What {
             owner: Caller::of(queue.company)?.name,
             task: self.task,
+            row: self.row,
             repo: files.repo,
             clone: files.clone,
             folder: files.folder,
@@ -344,6 +408,7 @@ impl AddArgs {
                  `away` in `lanes.toml`, and a run that goes alone stays here"
             )));
         }
+        queue.stopped(&what)?;
         let lane = what.lane;
         // A repository's own script says where its runs start: at the top of the tree.
         let starts = match what.repo.as_ref().and_then(|repo| lanes.script(repo, lane)) {
@@ -543,6 +608,7 @@ impl HoldArgs {
         let id = queue.start(What {
             owner: caller.name,
             task: None,
+            row: None,
             repo: None,
             clone: queue.company.main_checkout()?,
             folder: PathBuf::new(),
@@ -577,6 +643,7 @@ impl TurnArgs {
         };
         let stop = StaffHold {
             store: Arc::clone(queue.company.reader()?),
+            what: what.clone(),
             said: Cell::new(false),
         };
         let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?;

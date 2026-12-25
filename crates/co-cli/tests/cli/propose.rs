@@ -159,6 +159,7 @@ impl Member {
                 keeps: None,
                 wanted: None,
                 word: None,
+                by: None,
                 asked: None,
             };
             decision.log_line().line().expect("a line") + "\n"

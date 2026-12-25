@@ -1,5 +1,5 @@
-//! A Bash call whose line zsh would misread, put right before it runs: for the members `build/shell.toml` serves, with
-//! each change written down.
+//! A Bash call whose line zsh would misread, put right before it runs, and one that starts a container without a label,
+//! given the task's: for the members `build/shell.toml` serves, with each change written down.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -9,6 +9,7 @@ use co_watch::listed::FirstFew;
 use serde::{Deserialize, Serialize};
 
 use crate::Company;
+use crate::cmd::hook::labelled::{Labels, Taker, Unlabelled};
 use crate::cmd::hook::misread::{Misread, Repair};
 use crate::cmd::hook::post::Kept;
 
@@ -38,6 +39,9 @@ pub struct ShellToml {
     /// What a member does instead of using a path that a rule closes, by the rule as `.claude/settings.json` spells it.
     #[serde(default)]
     pub(crate) instead: BTreeMap<String, String>,
+    /// The labels of a member's containers; without them none gets one.
+    #[serde(default)]
+    container: Option<Labels>,
 }
 
 impl ShellToml {
@@ -64,7 +68,7 @@ pub(crate) struct Call<'c> {
     pub(crate) id: Option<&'c ToolUseId>,
 }
 
-/// One line put right, as the log at [`Repaired::log`] holds it.
+/// One line changed, as the log at [`Repaired::log`] holds it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Repaired {
     /// When.
@@ -90,14 +94,17 @@ impl Repaired {
     }
 
     /// `call`'s line put right and written down, with what the member reads of it; none when zsh reads it as it is
-    /// meant, or the settings leave the caller out.
+    /// meant and each container it starts has a label or its caller no open row, or the settings leave the caller out.
     pub(crate) fn of(company: &Company<'_>, call: &Call<'_>) -> Result<Option<(Repaired, String)>, Refusal> {
         let settings = ShellToml::of(company.build())?;
         if !settings.on {
             return Ok(None);
         }
         let misread = Misread::of(call.line);
-        if misread.repairs().is_empty() {
+        let right = misread.put_right(call.line);
+        let bare = settings.container.as_ref().map(|labels| Unlabelled::of(&right, labels));
+        let bare = bare.filter(|bare| !bare.is_empty());
+        if misread.repairs().is_empty() && bare.is_none() {
             return Ok(None);
         }
         let store = company.reader()?;
@@ -109,19 +116,33 @@ impl Repaired {
         let Some(member) = member.filter(|name| settings.serves(name)) else {
             return Ok(None);
         };
+        let mut told = Vec::new();
+        if !misread.repairs().is_empty() {
+            told.push(Repaired::told(misread.repairs()));
+        }
+        let mut ran = right.clone();
+        if let Some(bare) = bare
+            && let Some(task) = Taker(&member).task(store)?
+        {
+            ran = bare.labelled(&right, &task);
+            told.push(bare.told(&task));
+        }
+        if told.is_empty() {
+            return Ok(None);
+        }
         let repaired = Repaired {
             at: At::from(company.now()),
             member,
             conversation: call.conversation.map(str::to_owned),
             call: call.id.cloned(),
             written: call.line.to_owned(),
-            ran: misread.put_right(call.line),
+            ran,
         };
         let path = Repaired::log(company.home()?);
         Kept(&path)
             .append(&repaired)
             .map_err(|e| Refusal::new(format!("{}: {e}", path.display())))?;
-        Ok(Some((repaired, Repaired::told(misread.repairs()))))
+        Ok(Some((repaired, told.join(" "))))
     }
 
     /// What the member reads of `repairs`: each place once, as it ran and as the line spells it.

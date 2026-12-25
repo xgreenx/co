@@ -184,7 +184,12 @@ impl Company<'_> {
                 }
             };
             let (before, after) = write.replace(task_id, file.file(), with_rows, file.name())?;
-            Ok(Planned { file, before, after })
+            Ok(Planned {
+                file,
+                before,
+                after,
+                owes: Vec::new(),
+            })
         })
     }
 }

@@ -264,7 +264,7 @@ pub struct Unconfirmed {
     pub id: DecisionId,
     /// What it settles.
     pub settles: String,
-    /// Who said it asks for nothing; none where it was recorded so.
+    /// Who said it asks for nothing; none in a line older than the recorder.
     pub by: Option<String>,
 }
 

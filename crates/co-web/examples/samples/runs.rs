@@ -97,6 +97,7 @@ impl Queue {
             what: What {
                 owner: owner.into(),
                 task: Some(task.parse()?),
+                row: None,
                 repo: Some("acme/site".parse()?),
                 clone: "/work/site".into(),
                 folder: "".into(),

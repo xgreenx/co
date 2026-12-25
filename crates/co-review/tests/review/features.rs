@@ -1,10 +1,12 @@
 //! `co plan <task> spec.md`: the features of a task, and the names its rows give them.
 
 use std::collections::BTreeSet;
+use std::fs;
 
 use co_core::Body;
 use co_review::new_features::NewFeatures;
 use co_review::plan::{HandFile, Rewrite};
+use co_review::split::{SplitAnswer, UNREAD};
 use co_store::task::{Step, Tasks as _};
 
 use crate::fixture::{Desk, Outcome, Refused as _};
@@ -152,7 +154,8 @@ fn a_new_feature_gets_its_line_and_the_row_that_builds_it() -> Outcome {
     desk.co("team-lead").plan(&desk.rewrite(HandFile::Plan, &held, None))?;
     let new: NewFeatures = new_features(&desk.task).parse()?;
 
-    desk.co("team-lead").plan_features(&desk.task.parse()?, &new)?;
+    desk.co("team-lead")
+        .plan_features(&desk.task.parse()?, &new, SplitAnswer::Missing)?;
 
     let spec = SPEC
         .replace("A task has a chat.", "Each task has its own chat.")
@@ -211,7 +214,10 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
         let text = file.replacen(was, now, 1);
         assert_ne!(text, file, "{was}");
         let refused = match text.parse::<NewFeatures>() {
-            Ok(new) => desk.co("team-lead").plan_features(&desk.task.parse()?, &new).refused(),
+            Ok(new) => desk
+                .co("team-lead")
+                .plan_features(&desk.task.parse()?, &new, SplitAnswer::Missing)
+                .refused(),
             Err(refusal) => refusal.to_string(),
         };
         assert!(refused.contains(why), "{refused}");
@@ -220,9 +226,77 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
     }
     let new: NewFeatures = file.parse()?;
     desk.co("manager").step(&desk.task, Step::Done, "stopped: a trial")?;
-    let refused = desk.co("team-lead").plan_features(&desk.task.parse()?, &new).refused();
+    let refused = desk
+        .co("team-lead")
+        .plan_features(&desk.task.parse()?, &new, SplitAnswer::Missing)
+        .refused();
     assert!(
         refused.contains("is closed, so nobody would build it there"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+/// Breaks: refuse the owner's words for want of an answer; ask of the plan's next write nothing, or go on asking of rows
+/// that closed; or take the words of the answer before the owner's for a new one.
+#[test]
+fn rows_that_a_decision_opened_are_answered_for_at_the_plan_s_next_write() -> Outcome {
+    let desk = Desk::open()?.asking_split();
+    let id = desk.task.parse()?;
+    let held = plan("Files");
+    let answer = SplitAnswer::Given("first = \"Cart\"\nbeside = \"nothing\"\ntests = \"dev-1\"");
+    let plans = |held: &str, text: &str, split: SplitAnswer<'_>| {
+        desk.co("team-lead").plan(&Rewrite {
+            split,
+            ..desk.rewrite(HandFile::Plan, text, Some(held))
+        })
+    };
+    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    desk.co("team-lead").plan(&Rewrite {
+        split: answer,
+        ..desk.rewrite(HandFile::Plan, &held, None)
+    })?;
+    let new: NewFeatures = new_features(&desk.task).parse()?;
+
+    let written = desk.co("team-lead").plan_features(&id, &new, SplitAnswer::Owed)?;
+
+    let opened = written.last().ok_or("the plan")?;
+    assert_eq!(opened.owes, ["Find"]);
+    let held = &opened.after;
+    let words = held.replace("words are found", "each word is found");
+    for (split, why) in [
+        (SplitAnswer::Missing, "nothing is written yet."),
+        (answer, "the answer on the split repeats the last one"),
+    ] {
+        let refused = plans(held, &words, split).refused();
+        assert!(refused.starts_with(why) && refused.contains("anew: Find."), "{refused}");
+    }
+    let line = held
+        .lines()
+        .find(|line| line.contains("words are found"))
+        .ok_or("the row")?;
+    let closed = held.replace(line, &line.replace("| open |", "| dropped |"));
+    assert!(plans(held, &closed, SplitAnswer::Missing)?.owes.is_empty());
+    Ok(())
+}
+
+/// Break: give the reason why the counts do not read in place of the question, and a planner cannot tell what to answer.
+#[test]
+fn the_question_on_a_split_stands_where_nobody_tells_the_questions_that_rows_wait_for() -> Outcome {
+    let desk = Desk::open()?.asking_split();
+    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    let waits = plan("Files").replace("| any |", "| Q-0001 |");
+    fs::write(desk.path("plan.md"), &waits)?;
+    desk.questions.0.replace(None);
+    let more = waits.replace("| 1 |", "| 2 |");
+
+    let refused = desk
+        .co("team-lead")
+        .plan(&desk.rewrite(HandFile::Plan, &more, Some(&waits)));
+
+    let refused = refused.refused();
+    assert!(
+        refused.contains(UNREAD) && refused.contains("--split-file"),
         "{refused}"
     );
     Ok(())

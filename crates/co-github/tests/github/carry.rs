@@ -1265,6 +1265,48 @@ mod announced {
         assert_eq!(kept.based_on("f"), (true, 4), "the event named another base");
     }
 
+    /// Break: let `Carry::heads` reuse its answer whatever event of the PR came since.
+    #[test]
+    fn an_event_of_the_pr_has_its_earlier_heads_read_again() {
+        let cache = TempDir::new().expect("a folder");
+        let (sha, parents) = (
+            commit_id(&"d".repeat(40)),
+            ["b", "c"].map(|one| commit_id(&one.repeat(40))),
+        );
+        Known::new(cache.path()).keep_parents(&repo(REPO), &sha, &parents);
+        let kept = Kept::of(one_pr(), &cache);
+        let look = || {
+            let heads = kept.carry.carry().heads(&pull(URL), &sha);
+            heads.expect("GitHub answers");
+            kept.github.pulls()
+        };
+        kept.hear(News::Other);
+        assert_eq!([look(), look()], [1, 1]);
+        kept.at(SECOND);
+        kept.hear(News::PullRequest(pull(URL).number, None));
+        kept.at(2 * SECOND);
+        assert_eq!([look(), look()], [2, 2]);
+    }
+
+    /// Who comes later in the same minute is spared a GitHub that refuses; a pass of its own asks it anew. Break: let
+    /// `Carry::begun` be zero for each, or now for each.
+    #[test]
+    fn a_pass_asks_again_for_what_failed_before_it_began() {
+        let cache = TempDir::new().expect("a folder");
+        let kept = Kept::of(one_pr(), &cache);
+        kept.github.failing_once.lock().expect("no panic").insert(Batch::Bases);
+        let given = verdict(&"b".repeat(40), Some(&"f".repeat(40)));
+        for look in ["first", "second"] {
+            let read = kept.carry.lend(|carry| carry.on_base(&pull(URL), &given));
+            read.expect_err(look);
+            assert_eq!(kept.github.pulls(), 1, "{look}");
+        }
+        kept.at(SECOND);
+        let read = kept.carry.carry().on_base(&pull(URL), &given);
+        assert!(read.expect("GitHub answers"));
+        assert_eq!(kept.based_on("f"), (true, 2), "the others find the pass's answer");
+    }
+
     /// Break: leave `KeptCarry::missed` empty.
     #[test]
     fn a_missed_event_ends_what_stood_by_the_events() {

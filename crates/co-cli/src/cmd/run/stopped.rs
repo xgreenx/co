@@ -1,0 +1,84 @@
+//! The runs that the owner's stop with excepted rows holds. A run is for the row it names; else for the open rows its
+//! member owns in the task it names, or for that task as a whole where the member owns none there, as a reviewer's
+//! run is; else for every open row its member owns. It goes on where one of those rows goes on.
+
+use co_core::company::OWNER;
+use co_core::{At, Refusal, TaskId};
+use co_run::{Out, What};
+use co_store::Plan;
+use co_store::roster::{Hold, Roster};
+use co_store::store::ReadStore;
+use co_store::task::{TaskFile, Tasks as _};
+
+/// The owner's stop as it stands for the runs of one member.
+pub(crate) struct Stopped {
+    hold: Hold,
+    /// The open rows the member owns, each as its task and its id.
+    owned: Vec<(String, String)>,
+}
+
+impl Stopped {
+    /// The stop as it stands for the runs of `owner`. None while no hold stands, and while one stops every turn: the
+    /// queue waits that one out.
+    pub(crate) fn of(store: &ReadStore, owner: &str) -> Result<Option<Stopped>, Refusal> {
+        let Some(hold) = Roster::of(store)?.hold.filter(|hold| !hold.of_every_turn()) else {
+            return Ok(None);
+        };
+        let mut owned = Vec::new();
+        for task in store.tasks()?.tasks.into_iter().filter(|task| task.open()) {
+            let plan = store.text(&task.id, TaskFile::Plan)?;
+            let rows = Plan::from(plan.as_str()).open_rows().into_iter();
+            owned.extend(
+                rows.filter(|row| row.owned_by(owner))
+                    .map(|row| (task.id.clone(), row.id().to_owned())),
+            );
+        }
+        Ok(Some(Stopped { hold, owned }))
+    }
+
+    /// Why the stop holds a run of `task` for `row`, with the command that adds it for a row that goes on; none where
+    /// the run goes on.
+    pub(crate) fn why(&self, task: Option<&TaskId>, row: Option<&str>, command: &[String]) -> Option<String> {
+        let going = |(task, row): &&(String, String)| !self.hold.holds(task, row);
+        let held = match (task, row) {
+            (Some(task), Some(row)) => self.hold.holds(task.as_str(), row),
+            (Some(task), None) => {
+                let mut here = self.owned.iter().filter(|(of, _)| of == task.as_str()).peekable();
+                match here.peek() {
+                    Some(_) => !here.any(|owned| going(&owned)),
+                    None => self.hold.going(task.as_str()).next().is_none(),
+                }
+            }
+            (None, _) => !self.owned.iter().any(|owned| going(&owned)),
+        };
+        if !held {
+            return None;
+        }
+        // The member's own row that goes on, else one of the task's, else any.
+        let mine = self
+            .owned
+            .iter()
+            .find(going)
+            .map(|(task, row)| (task.as_str(), row.as_str()));
+        let of_task = task.and_then(|task| Some((task.as_str(), self.hold.going(task.as_str()).next()?)));
+        let any = self.hold.except.iter().find_map(|named| named.split_once('/'));
+        let again = match mine.or(of_task).or(any) {
+            Some((task, row)) => {
+                let words = shlex::try_join(command.iter().map(String::as_str)).unwrap_or_default();
+                format!("; a run for a row that goes on names it: `co run add --task {task} --row {row} -- {words}`")
+            }
+            None => String::new(),
+        };
+        Some(format!("{}{again}", self.hold))
+    }
+
+    /// Who takes a waiting run out at its turn, and why; none where it goes on.
+    pub(crate) fn out(&self, what: &What, at: At) -> Option<Out> {
+        let why = self.why(what.task.as_ref(), what.row.as_deref(), &what.command)?;
+        Some(Out {
+            by: format!("{OWNER}'s stop"),
+            why,
+            at,
+        })
+    }
+}

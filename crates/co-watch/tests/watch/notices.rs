@@ -21,9 +21,9 @@ use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{
-    ActionsRun, Activity, Asked, Association, CheckStands, Ci, Compare, Conclusion, GitHubReview, Head, HeadCheck,
-    Issue, IssueText, Known, Login, MainRow, Note, Outcome, PostId, ReviewState, RollupState, RunEvent, RunStand,
-    RunStatus, SearchHit, SearchKind, Settlement, Title,
+    ActionsRun, Activity, Asked, Association, Carry, CheckStands, Ci, Compare, Conclusion, GitHubReview, Head,
+    HeadCheck, Issue, IssueText, KeptCarry, Known, Login, MainRow, Note, Outcome, PostId, ReviewState, RollupState,
+    RunEvent, RunStand, RunStatus, SearchHit, SearchKind, Settlement, Title,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
@@ -364,6 +364,8 @@ impl Worker {
             }),
             mains: on.mains.clone(),
         };
+        let known = Known::home(&on.home);
+        let carry = KeptCarry::new(on.github.clone(), known, Carry::monotonic());
         let ports = GitHubPorts {
             reads: WorkerReads {
                 staff,
@@ -377,7 +379,7 @@ impl Worker {
                 roles: on.roles.clone(),
                 build: on.build.clone(),
                 reach: Arc::clone(&on.reach),
-                known: Known::home(&on.home),
+                carry: Arc::new(carry),
                 clock: Arc::new(on.clock.clone()),
             },
             ledgers: Ledgers {
