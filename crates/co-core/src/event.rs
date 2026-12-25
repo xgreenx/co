@@ -234,6 +234,15 @@ pub struct LastRows {
     pub rows: BTreeSet<String>,
 }
 
+/// A member heard of a row that it can start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PieceNamed {
+    /// The member's session.
+    pub member: String,
+    /// The row's id.
+    pub row: String,
+}
+
 /// The task was placed on an orbit, last of those there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moved {
@@ -996,6 +1005,7 @@ bodies! {
     Taken => "taken",
     Finished => "finished",
     LastRows => "last-rows",
+    PieceNamed => "piece-named",
     Moved => "moved",
     Paused => "paused",
     Resumed => "resumed",

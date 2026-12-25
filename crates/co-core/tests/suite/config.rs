@@ -81,6 +81,21 @@ fn a_plan_s_save_asks_about_waits_only_where_the_routing_table_says_so() {
     assert!(asks());
 }
 
+/// Break: take a missing line for every member, or read `all` as the name of one.
+#[test]
+fn a_next_piece_is_named_to_nobody_until_the_routing_table_says_to_whom() {
+    let company = Rewritten::new();
+    let serves = |name: &str| {
+        let config = Config::load(&company.build()).expect("the tables load");
+        config.routing.next_piece.serves(name)
+    };
+    assert!(!serves("dev-1"));
+    company.rewrite("routing.toml", "", "next_piece = [\"dev-1\"]\n");
+    assert!(serves("dev-1") && !serves("dev-2"));
+    company.rewrite("routing.toml", "[\"dev-1\"]", "\"all\"");
+    assert!(serves("dev-2"));
+}
+
 /// Break: read past a key nobody knows, and `reviews.toml` lists no role without a word.
 #[test]
 fn a_list_of_roles_under_another_key_is_refused() {

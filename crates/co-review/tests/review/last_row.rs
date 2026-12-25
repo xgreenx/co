@@ -28,7 +28,7 @@ fn desk() -> Outcome<Desk> {
 
 impl Desk {
     /// The plan of `rows`, each its id, owner cell, the rows beside it and state.
-    fn plan(&self, rows: &[(&str, &str, &str, &str)]) -> Outcome {
+    pub(crate) fn plan(&self, rows: &[(&str, &str, &str, &str)]) -> Outcome {
         let mut text =
             "| task | owner | files it owns | runs in parallel with | state |\n|---|---|---|---|---|\n".to_owned();
         for (id, owner, beside, state) in rows {
@@ -42,7 +42,7 @@ impl Desk {
     }
 
     /// `url` linked to `task` by dev-row.
-    fn linked_to(&self, task: &str, url: &str) -> Outcome {
+    pub(crate) fn linked_to(&self, task: &str, url: &str) -> Outcome {
         self.write_to(
             task,
             "dev-row",

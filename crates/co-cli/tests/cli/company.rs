@@ -36,6 +36,7 @@ use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_messages::word::AnswerRoomRoute;
+use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
@@ -93,7 +94,10 @@ struct Queue {
     roomy: bool,
 }
 
-/// What a route is asked: a message, a resolution of an ask, the id of a message to show, or a task.
+/// The line of a next piece.
+const PIECE: &str = "Your next piece";
+
+/// What a route is asked: a message, a resolution of an ask, the id of a message to show, a task, or when a next piece is asked for.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
@@ -103,6 +107,7 @@ enum Written {
     Shown(MessageId),
     Read(Vec<MessageId>),
     Tasks(Vec<TaskId>),
+    Piece(PieceAsk),
     Files(Vec<Picked>),
 }
 
@@ -250,6 +255,7 @@ impl Case {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
                 }
+                (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(PIECE)),
                 (NoteFilesRoute::NAME, Some(Written::Files(files)), _) => {
                     match files.iter().any(|file| file.name.to_string() == "hidden.txt") {
                         true => Answer::refused("the page may not show hidden.txt"),
@@ -556,7 +562,8 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
 }
 
 /// Breaks: leave the learned question to a plan that somebody writes, and a member that ends its row is asked nothing; run
-/// a second end as the first; take a message that no log holds as a proof.
+/// a second end as the first; take a message that no log holds as a proof; keep the next piece from the member that ended
+/// its row.
 #[test]
 fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     let case = Case::new();
@@ -581,6 +588,7 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     let plan = case.file("plan.md");
     assert!(plan.contains("| A. the docs | dev-9 | | done |"), "{plan}");
     assert!(ran.out.contains("Did you learn"), "{}", ran.out);
+    assert!(ran.out.ends_with(&format!("{PIECE}\n")), "{}", ran.out);
     let again = case.co("dev-9", &["finish", task, "A", "--result", &report], "");
     assert!(
         again.out.starts_with("row A was over already: done, since "),

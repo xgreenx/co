@@ -28,6 +28,7 @@ mod lines;
 pub mod link;
 pub mod live;
 pub mod merge;
+pub mod next_piece;
 pub mod offer;
 pub mod outside;
 pub mod plan;

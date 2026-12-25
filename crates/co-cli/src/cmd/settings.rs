@@ -311,7 +311,7 @@ impl Setting {
     /// The keys at the top of the file that switch a guard, each of which is off where the file leaves it out.
     fn switches(self) -> &'static [&'static str] {
         match self {
-            Setting::Routing => &["ask_waits"],
+            Setting::Routing => &["ask_waits", "next_piece"],
             Setting::Shell => &["on", "closed"],
             _ => &[],
         }

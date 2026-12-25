@@ -40,6 +40,7 @@ use co_review::holds::Holds;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading};
+use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
 use co_review::verdict::{Judgment, Word};
@@ -310,6 +311,11 @@ impl Command for ForwardArgs {
                 if let Finish::Closed(closed) = finish {
                     let ended = Post { place, out }.rows_ended(&mut co, &id, &closed.planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
+                    match ask::<PieceRoute>(place.daemon()?, &PieceAsk::Ended, ANSWER) {
+                        Ok(Some(piece)) => out.print(format_args!("{piece}\n"))?,
+                        Ok(None) => {}
+                        Err(error) => tracing::warn!(%error, "co finish: no next piece was named"),
+                    }
                 }
             }
             ForwardArgs::Unassign { id, member } => {

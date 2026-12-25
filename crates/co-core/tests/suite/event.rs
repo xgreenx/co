@@ -33,7 +33,7 @@ fn verdict(line: &str) -> Verdict {
 fn each_kind_comes_back_as_written() {
     let text = include_str!("../fixtures/event/every-kind.jsonl");
     let lines = json_lines(text);
-    assert_eq!(lines.len(), 52);
+    assert_eq!(lines.len(), 53);
     for line in lines {
         let event = Event::from_json(line).expect("reads").expect("a known kind");
         assert_eq!(event.to_json().expect("writes"), line);
