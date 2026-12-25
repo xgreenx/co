@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use co_cli::cmd::ledger::decision::{
-    Added, DecisionAdd, DecisionEnd, DecisionFix, DecisionList, DecisionShow, DecisionSort, DecisionWork, ReachFlags,
-    Recorded, Replaces, Worked,
+    Added, DecisionAdd, DecisionConfirm, DecisionEnd, DecisionFix, DecisionList, DecisionShow, DecisionSort,
+    DecisionWork, ReachFlags, Recorded, Replaces, Worked,
 };
 use co_cli::cmd::ledger::{NeedsArgs, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove};
 use co_cli::cmd::msg::BodyFile;
@@ -530,6 +530,61 @@ fn a_decision_that_asks_for_nothing_goes_to_its_tasks_lead() -> Outcome {
     assert_eq!(wider.lead, None);
     let some = desk.recorded("manager", desk.touching("Talk")?)?;
     assert_eq!(some.lead, None);
+    Ok(())
+}
+
+/// A decision that asks for nothing to be built counts at once, and waits for a second person: the task's lead for the
+/// manager's word, the manager for the lead's. Breaks: let the one who said it confirm it; let a developer confirm it;
+/// confirm one twice; keep it waiting once its features are named.
+#[test]
+fn nothing_to_build_waits_for_a_second_person() -> Outcome {
+    let desk = Desk::open();
+    let none = DecisionAdd {
+        task: Some(desk.task.parse()?),
+        reach: reach("task", Some("all"), "task"),
+        ..decision("Be brief")
+    };
+    let id = desk.recorded("manager", none)?.decision.id;
+    let confirm = |key: &str, id| desk.by(key, |pen| DecisionConfirm { id }.run(pen));
+    for key in ["manager", "developer"] {
+        let refused = confirm(key, id).expect_err("the lead confirms").to_string();
+        assert!(
+            refused.contains("a second person confirms it: dry-team-lead"),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        confirm("team-lead", id)?,
+        format!("{id}: confirmed: it asks for nothing to be built\n")
+    );
+    let twice = confirm("team-lead", id).expect_err("confirmed already").to_string();
+    assert!(twice.contains("waits for no confirmation"), "{twice}");
+
+    let later = DecisionAdd {
+        task: Some(desk.task.parse()?),
+        reach: reach("task", Some("all"), "task"),
+        ..desk.touching("Talk")?
+    };
+    let later = desk.recorded("manager", later)?.decision.id;
+    let work = |feature: &str| DecisionWork {
+        id: later,
+        feature: Some(feature.parse().expect("features")),
+        features: None,
+        split_file: None,
+    };
+    desk.by("team-lead", |pen| work("none").run(pen, || MAIN.parse()))?;
+    let own = confirm("team-lead", later)
+        .expect_err("the lead's own word")
+        .to_string();
+    assert!(
+        own.contains("on the word of dry-team-lead; a second person confirms it: manager"),
+        "{own}"
+    );
+    desk.by("team-lead", |pen| work("Talk").run(pen, || MAIN.parse()))?;
+    let built = confirm("manager", later).expect_err("it asks for Talk").to_string();
+    assert!(built.contains("waits for no confirmation"), "{built}");
+    desk.by("team-lead", |pen| work("none").run(pen, || MAIN.parse()))?;
+    assert!(confirm("manager", later)?.contains("confirmed"));
     Ok(())
 }
 

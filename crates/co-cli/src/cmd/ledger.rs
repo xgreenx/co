@@ -210,6 +210,7 @@ impl Command for LedgerArgs {
                 let worked = work.run(&writes()?, || company.new_pin())?;
                 format!("{worked}{}", built(worked.planned.as_ref())?)
             }
+            LedgerArgs::Decision(DecisionCommand::Confirm(confirm)) => confirm.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::End(end)) => end.run(&writes()?)?,
