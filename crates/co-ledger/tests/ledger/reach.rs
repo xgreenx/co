@@ -2,7 +2,8 @@
 //! state and the day, what a later row says of an old one, and the lists and the page made of them.
 
 use std::error::Error;
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 
 use co_core::company::OWNER;
 use co_core::{Approvals, Body, Build, Config, Refusal};
@@ -294,8 +295,7 @@ fn a_moment_that_knows_the_tasks_opens_no_log_of_theirs() -> Outcome {
         assert_eq!(hold(&task, true)?, Hold::Holds);
         assert_eq!(hold(&task, false)?, Hold::Over(Over::Task));
         assert_eq!(hold(&rows, true)?, Hold::Over(Over::Rows));
-        fs::remove_file(own.join("plan.md"))?;
-        fs::create_dir(own.join("plan.md"))?;
+        fs::set_permissions(own.join("plan.md"), Permissions::from_mode(0o000))?;
         assert_eq!(hold(&task, true)?, Hold::Holds);
         Ok(())
     });
