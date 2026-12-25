@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
@@ -40,6 +40,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
 
+use crate::member::Member;
 use crate::ran::{Ran, short_home};
 use crate::stand_in::{Answer, StandIn};
 
@@ -245,17 +246,12 @@ impl Case {
 
     /// `co <args>` run by the member `local_<key>` on this case's store, `input` on its standard input.
     fn co(&self, key: &str, args: &[&str], input: &str) -> Ran {
-        Ran::given(
-            Command::new(env!("CARGO_BIN_EXE_co"))
-                .args(args)
-                .env_clear()
-                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-                .env("HOME", self.home.path())
-                .env("CO_STORE", self.folder.root())
-                .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
-                .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}")),
-            input,
-        )
+        Member {
+            home: self.home.path(),
+            store: self.folder.root(),
+            session: &format!("local_{key}"),
+        }
+        .co(&format!("claude-{key}"), args, input)
     }
 
     /// `key` hired onto the staff as `role`, under the session `local_<key>` and the name `key`.
