@@ -169,9 +169,10 @@ impl Checkout {
             .output()?;
         let said = String::from_utf8(ran.stdout)?;
         let faultless = !said.lines().any(|line| line.starts_with("- "));
+        // 3 is a list with a fault in it; 1 says that co could not check.
         assert_eq!(
-            ran.status.success(),
-            faultless,
+            ran.status.code(),
+            Some(if faultless { 0 } else { 3 }),
             "{said}{}",
             String::from_utf8_lossy(&ran.stderr)
         );

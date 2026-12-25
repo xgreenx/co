@@ -47,7 +47,7 @@ use crate::cmd::hook::triggers::Table;
 use crate::cmd::hook::unlisted::AsksToml;
 use crate::cmd::msg::Print;
 use crate::cmd::update::version::Trials;
-use crate::{Checked, Command, Context};
+use crate::{Checked, Command, Context, NO};
 
 /// `co settings`: reads every setting, and prints those the services read at their start, one name a line, as
 /// `co update` asks for them.
@@ -97,7 +97,7 @@ impl Command for SettingsArgs {
             ctx.out.print(&found)?;
             return Ok(match found.wrong().is_empty() {
                 true => ExitCode::SUCCESS,
-                false => ExitCode::FAILURE,
+                false => ExitCode::from(NO),
             });
         }
         let main = ctx.company.main_checkout()?;
