@@ -15,6 +15,7 @@ What `main` has and no version yet.
 - **Name your page if you use the owner's page:** the program holds none any more. Write `build/web.toml` with the `repository` of your page and `commit`, the full id of a commit on its `main`, and `co update` lays it beside the program. Without the file `co page` gives answers and no page.
 
 - **Change scripts that call `co run hold`:** `--until <moment>` is gone. `--front <reason>` names a reason of `lanes.toml` that goes alone, and `--for 20m` counts from the hold's turn on, so one that waited loses nothing.
+- **Push a draft before a whole test run.** Where `lanes.toml` names a repository's `ci`, `co run add` takes a command that `covers` lists only once GitHub answered or failed it. A test you name, a run in front and one for another machine start as before.
 
 **What you may add**
 
@@ -34,6 +35,7 @@ What `main` has and no version yet.
 - `cargo build --profile work`: an optimised build for working on `co`, which after a changed line compiles again only what it reaches.
 
 - **Measurements in parts:** `part = "20m"` under a reason in `lanes.toml` that goes alone. A run past it is ended with all it started, and a hold ends there. Whoever needs longer adds the next part while the one before it runs: the runs that wait go between the two. The owner of a hold hears when it begins.
+- `[mac] reasons = ["macos"]` in `lanes.toml`: the reasons `co run add --mac` takes. Without the list it takes any text.
 
 **Changed**
 
