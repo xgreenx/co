@@ -75,7 +75,7 @@ use co_watch::alertwatch::{DailyLine, Kubectl, SiteAlerts};
 use co_watch::approved::Approved;
 use co_watch::authorless::Authorless;
 use co_watch::calls::{self, CallBoard, CallNews, Calls};
-use co_watch::checks::{Checks, TestsOf};
+use co_watch::checks::{Checks, OwnChecks, OwnCosts, TestsOf};
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
 use co_watch::diskspace::{DiskOf, DiskSpace};
@@ -963,7 +963,10 @@ impl Daemon {
                 self.main.clone(),
                 System::default(),
                 Env::current(),
-                tests,
+                OwnChecks {
+                    tests,
+                    costs: Box::new(OwnCosts),
+                },
             );
             let checks = checks.hearing(docker);
             running.start(&duties, checks).map_err(started)?;

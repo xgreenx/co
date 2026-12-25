@@ -10,7 +10,7 @@ use co_docker::Labels;
 use co_fixtures::tasks::{TaskFolder, session, step};
 use co_store::store::ReadStore;
 use co_store::task::Step;
-use co_watch::checks::{Check, Checks, ChecksTold, TestsOf};
+use co_watch::checks::{Check, Checks, ChecksTold, OwnChecks, OwnCosts, TestsOf};
 use co_watch::dockerkeep::DockerNews;
 use co_watch::duty::Duty as _;
 use jiff::{SignedDuration, Timestamp};
@@ -132,6 +132,15 @@ impl Company {
 
     /// One pass of the check `hours` after T-0001 was closed: what it tells, and why it failed.
     fn looks(&self, hours: i64, removes: bool) -> (Vec<String>, Option<String>) {
+        let labels = Labels {
+            test_of: "test-of".to_owned(),
+            keep: "keep".to_owned(),
+        };
+        self.looks_by(Some(labels), hours, removes)
+    }
+
+    /// The same, where the company gives `labels`.
+    fn looks_by(&self, labels: Option<Labels>, hours: i64, removes: bool) -> (Vec<String>, Option<String>) {
         let build = tempfile::tempdir().expect("a build");
         let row = format!(
             "[[check]]\nname = \"tests\"\nevery = \"1d\"\nto = \"team-lead\"\n\
@@ -142,10 +151,7 @@ impl Company {
         let tests = TestsOf {
             home: Home::at("/home/ada"),
             store: Arc::new(ReadStore::folder(self.tasks.root())),
-            labels: Some(Labels {
-                test_of: "test-of".to_owned(),
-                keep: "keep".to_owned(),
-            }),
+            labels,
         };
         let (news, heard) = DockerNews::of();
         news.answered();
@@ -154,7 +160,10 @@ impl Company {
             build.path().to_owned(),
             self.docker.clone(),
             Env::current(),
-            tests,
+            OwnChecks {
+                tests,
+                costs: Box::new(OwnCosts),
+            },
         );
         let mut duty = duty.hearing(Some(heard));
         let now = self.closed + SignedDuration::from_hours(hours);
@@ -298,6 +307,18 @@ fn a_list_or_a_task_that_does_not_read_is_a_failed_check() {
     assert_eq!(company.gone(), Vec::<String>::new());
 }
 
+/// Break: take a company without labels for one whose tests leave nothing, and nobody learns that none is removed.
+#[test]
+fn a_company_that_gives_no_labels_has_a_failed_check() {
+    let company = Company::new();
+    company.container(1, "left", "exited", OF_CLOSED);
+    let (told, failed) = company.looks_by(None, 24, true);
+    assert!(told.is_empty(), "{told:?}");
+    let why = failed.expect("a failure");
+    assert!(why.contains("needs the labels of `[container]` in shell.toml"), "{why}");
+    assert!(company.docker.held(|held| held.asked.is_empty()));
+}
+
 /// Break: let it run where nobody keeps Docker's machine, and a daemon over a copy of the store removes real containers.
 #[test]
 fn it_waits_where_nothing_is_heard_of_docker() {
@@ -317,7 +338,10 @@ fn it_waits_where_nothing_is_heard_of_docker() {
         build.path().to_owned(),
         company.docker.clone(),
         Env::current(),
-        tests,
+        OwnChecks {
+            tests,
+            costs: Box::new(OwnCosts),
+        },
     );
     let tells = duty.pass(&mut ChecksTold::default(), Timestamp::now()).expect("a pass");
     assert!(tells.is_empty() && duty.tried().is_empty());
