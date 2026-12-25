@@ -1057,15 +1057,16 @@ fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
     assert!(reason.contains(&format!("\n- ask {ask} from dev-1 at ")), "{reason}");
 
     drop(serving);
-    let down = hook(stop);
-    assert_eq!((down.code, down.out.as_str()), (Some(0), ""));
-    assert!(
-        down.err
-            .starts_with("co hook stop: the daemon did not say what your queue holds: "),
-        "{}",
-        down.err
-    );
-    ends(again);
+    for stdin in [stop, again] {
+        let down = hook(stdin);
+        assert_eq!((down.code, down.out.as_str()), (Some(0), ""));
+        assert!(
+            down.err
+                .starts_with("co hook stop: the daemon did not say what your queue holds: "),
+            "{}",
+            down.err
+        );
+    }
 }
 
 /// Through the co binary and a real daemon: a member whose last message asks a manager something and holds nobody hears
