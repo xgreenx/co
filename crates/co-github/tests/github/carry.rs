@@ -189,6 +189,17 @@ mod carries {
         assert_eq!(case.carried(&b), vec![a]);
     }
 
+    /// Break: ask for the merge's lines once the branch has answered that it holds the commit merged in.
+    #[test]
+    fn a_merge_s_base_and_its_lines_are_asked_for_together() {
+        let (mut case, a) = case("a_merge_s_base_and_its_lines_are_asked_for_together");
+        case.main_moves("main moved");
+        let b = case.merge_base(&[]);
+        case.head(&b);
+        case.github.together = vec![Together::new(vec![Read::Contains, Read::Compare], 3)];
+        assert_eq!(case.carried(&b), vec![a]);
+    }
+
     /// Break: comparing context lines too.
     #[test]
     fn a_conflict_resolved_in_context_lines_carries() {

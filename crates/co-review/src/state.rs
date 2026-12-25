@@ -318,6 +318,17 @@ impl LastVerdict {
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Where `pr` stands: as `github` has it, with the verdicts of the task that links it.
     pub fn state(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
+        self.gathered(github, pr, || None)
+    }
+
+    /// [`Company::state`] with the pull request's `files` where they were asked for meanwhile; none where that read
+    /// failed, so that whoever needs them asks again.
+    fn gathered(
+        &mut self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        files: impl FnOnce() -> Option<Option<Vec<FileDiff>>>,
+    ) -> Result<State, CompanyError> {
         let at = At::from(self.store.as_ref().now());
         let asked = Instant::now();
         let (standing, tips) = Standing::read(github, pr)?;
@@ -329,7 +340,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             holds: self.holds.on(pr),
             standing,
             waits: Ok(None),
-            files: OnceLock::new(),
+            files: files().map_or_else(OnceLock::new, OnceLock::from),
             pin: OnceLock::new(),
         };
         // The pin is judged here, where the store's reviews are at hand; a later read without them finds it kept.
@@ -344,9 +355,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// Where `pr` stands, as [`Company::state`] has it, with the path of an open one whose merge waits for a check that
-    /// no approve at its head says.
+    /// no approve at its head says. Its files are asked for beside the head, so a push meanwhile may leave them those of
+    /// the head before: this is to read, and no merge goes by it.
     pub fn stands(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
-        let mut state = self.state(github, pr)?;
+        let mut state = thread::scope(|scope| {
+            let files = scope.spawn(|| github.whole_files(pr));
+            self.gathered(github, pr, || files.joined().ok())
+        })?;
         if state.standing.merge.state != PrState::Open || state.reviews.is_none() {
             return Ok(state);
         }

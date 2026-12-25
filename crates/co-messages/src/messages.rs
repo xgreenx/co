@@ -3,6 +3,7 @@
 pub mod ended;
 pub mod inbox;
 mod lately;
+pub mod left_open;
 pub mod lists;
 pub mod mailroom;
 pub mod presses;
@@ -22,7 +23,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, Refusal, StoreJson, WordId};
+use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, Refusal, StoreJson, TEAM_LEAD, WordId};
 use co_store::roster::{Directory, Except};
 use co_store::{Need, Needed, Stands};
 use serde::Serialize;
@@ -96,6 +97,20 @@ impl WatcherNotice {
         Ok(WatcherNotice {
             address: MANAGER.to_owned(),
             to: directory.resolve(MANAGER)?,
+            text,
+            at,
+            wake,
+        })
+    }
+
+    /// One to each team lead, or to the managers where the company has none.
+    pub(crate) fn to_leads(directory: &Directory, text: String, at: At, wake: Wake) -> Result<WatcherNotice, Refusal> {
+        let Ok(to) = directory.resolve(TEAM_LEAD) else {
+            return WatcherNotice::to_managers(directory, text, at, wake);
+        };
+        Ok(WatcherNotice {
+            address: TEAM_LEAD.to_owned(),
+            to,
             text,
             at,
             wake,

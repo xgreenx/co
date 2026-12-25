@@ -278,7 +278,7 @@ impl Proposal<'_> {
     pub fn of(self, company: &Company<'_>, store: &Store, folder: &Path) -> Result<String, Refusal> {
         let refused = |what: &str, error: &dyn Error| Refusal::new(format!("{what}: {error}"));
         let transcripts = Transcripts::of(company, store)?;
-        let session = company.conversation()?;
+        let session = company.conversation(store)?;
         let session = session.ok_or_else(|| Refusal::new("run it inside your Claude Code session"))?;
         let id = session.parse::<SessionId>().map_err(|e| refused("your session", &e))?;
         let transcript = Transcript::of_session(&transcripts.projects, &id)

@@ -12,8 +12,9 @@ use std::process::ExitCode;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use crate::cmd::settings::head::HeadCheck;
 use clap::{Args, Subcommand};
-use co_core::company::OWNER;
+use co_core::company::{OWNER, REPOSITORY};
 use co_core::daemon::ask;
 use co_core::{
     Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
@@ -50,6 +51,7 @@ use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
 use co_review::split::{Needs, SplitAnswer};
+use co_review::time_given::Times;
 use co_review::verdict::{Judgment, Word};
 use co_review::wanted::Wanted;
 use co_store::Row;
@@ -459,6 +461,15 @@ impl Command for ForwardArgs {
                         // The row is taken, whatever its steps are.
                         Err(why) => out.print(format_args!("{row}: its steps are not known: {why}\n"))?,
                     }
+                }
+                match Times::of(co.build) {
+                    Ok(times) => {
+                        if let Some(times) = times {
+                            out.print(times.given([row].into_iter().chain(&took.joined)))?;
+                        }
+                    }
+                    // The rows are taken, whatever their time is.
+                    Err(why) => out.print(format_args!("The time for this is not known: {why}\n"))?,
                 }
                 if let Some(with) = took.with() {
                     out.print(format_args!(
@@ -1341,6 +1352,13 @@ impl MergeArgs {
             out.print(format_args!("whether a main branch is red is not known: {why}\n"))?;
             Ok::<_, Refusal>(Vec::new())
         })?;
+        let checkout = place.main_checkout()?;
+        let head = HeadCheck {
+            repository: &REPOSITORY,
+            checkout: &checkout,
+            home: place.home()?,
+            env: place.env(),
+        };
         let by = Merging {
             github: &**github,
             acting: &doers,
@@ -1350,6 +1368,7 @@ impl MergeArgs {
                 mains: &mains,
                 mends: self.mends.as_deref(),
             },
+            files: Some(&head),
         };
         // Ahead of every look: a merge may not go by an approval that an earlier run left.
         let left = LeftApprovals {
@@ -1403,8 +1422,9 @@ impl MergeArgs {
                     yes,
                     approved,
                     trunk,
+                    files,
                 }) => {
-                    for line in unnamed.into_iter().chain(trunk) {
+                    for line in unnamed.into_iter().chain(files).chain(trunk) {
                         out.print(format_args!("{line}\n"))?;
                     }
                     let login = by.map(|login| format!(", as {login}")).unwrap_or_default();

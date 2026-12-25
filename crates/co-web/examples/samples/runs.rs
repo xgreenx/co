@@ -115,6 +115,7 @@ impl Queue {
             process: None,
             started: started.map(at).transpose()?,
             place: None,
+            quiet: false,
             shut: None,
             ended: ended.map(at).transpose()?,
             end,

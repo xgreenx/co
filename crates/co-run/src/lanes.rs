@@ -9,13 +9,16 @@ use co_core::{Build, ConfigError, Refusal, Repo};
 use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 
+use crate::copies::{Building, Copies};
 use crate::entry::What;
+use crate::quiet::{Quiet, Quietly};
+use crate::runs::Runs;
 
 /// The file's name in the build folder.
 const FILE: &str = "lanes.toml";
 
 /// What the queue may start, which reasons go ahead of the others, and how each repository's runs start.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lanes {
     programs: Vec<Program>,
@@ -35,6 +38,12 @@ pub struct Lanes {
     /// What makes only this machine answer a run.
     #[serde(default)]
     mac: Mac,
+    /// How the runs over a copy build.
+    #[serde(default)]
+    copies: Building,
+    /// How a run goes while the machine is kept quiet.
+    #[serde(default)]
+    quiet: Quietly,
     #[serde(default)]
     repo: BTreeMap<Repo, RepoRun>,
 }
@@ -121,6 +130,9 @@ pub struct Front {
 struct RepoRun {
     /// The script that lays out the tree and runs the command, in the company's checkout.
     run: Option<PathBuf>,
+    /// Whether its runs here go over a copy of the files that `co` keeps, and `run` is not asked.
+    #[serde(default)]
+    copy: bool,
     /// The script that has another machine run the command, in the company's checkout.
     away: Option<PathBuf>,
     /// The check on GitHub that answers some of its runs.
@@ -487,9 +499,20 @@ impl Lanes {
     pub fn script(&self, repo: &Repo, lane: Lane) -> Option<&PathBuf> {
         let scripts = self.repo.get(repo)?;
         match lane {
-            Lane::Short | Lane::Main => scripts.run.as_ref(),
+            Lane::Short | Lane::Main => scripts.run.as_ref().filter(|_| !scripts.copy),
             Lane::Away => scripts.away.as_ref(),
         }
+    }
+
+    /// The copies that the runs of `repo` go over in `lane`, beside the queue `runs`; none where they go elsewhere.
+    pub fn copies(&self, repo: &Repo, lane: Lane, runs: &Runs) -> Option<Copies> {
+        let copied = lane != Lane::Away && self.repo.get(repo)?.copy;
+        copied.then(|| Copies::of(runs, repo, self.copies.clone()))
+    }
+
+    /// How runs go quietly while `file` stands.
+    pub fn quiet(&self, file: Option<PathBuf>) -> Quiet {
+        Quiet::new(file, self.quiet.clone())
     }
 
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.

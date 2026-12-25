@@ -255,6 +255,10 @@ pub enum Read {
     Search,
     /// A compare of two commits.
     Compare,
+    /// Whether a branch or a head holds a commit.
+    Contains,
+    /// A list of a PR's files.
+    Files,
     /// A batched read.
     Batch(Batch),
 }
@@ -868,6 +872,7 @@ impl GitHub for FakeGitHub {
 
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>> {
         self.file_reads.fetch_add(1, Ordering::Relaxed);
+        self.arrive(Read::Files)?;
         let url = pr.to_string();
         let files = self
             .files
@@ -932,6 +937,7 @@ impl GitHub for FakeGitHub {
     }
 
     fn contains(&self, repo: &RepoName, ancestor: &Sha, head: &str) -> Result<bool> {
+        self.arrive(Read::Contains)?;
         let local = self.read(Asked::Contains(repo.to_string(), ancestor.to_string(), head.to_owned()))?;
         if self
             .holds

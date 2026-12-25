@@ -763,6 +763,51 @@ fn a_duty_s_news_brings_its_next_pass_at_once() {
     running.stop();
 }
 
+/// A duty whose every way to hear of a change fails, and its passes with them.
+struct Deaf;
+
+impl Duty for Deaf {
+    const NAME: &'static str = "deaf";
+    type Told = ();
+    type Error = io::Error;
+
+    fn every(&self, _: Timestamp) -> Duration {
+        BOUND * 100
+    }
+
+    fn follows(&self) -> Vec<PathBuf> {
+        vec![PathBuf::from("/no/such/folder/file")]
+    }
+
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        Err(io::Error::other("no news"))
+    }
+
+    fn pass(&mut self, _: &mut (), _: Timestamp) -> Result<Vec<Tell>, Self::Error> {
+        Err(io::Error::other("no pass"))
+    }
+}
+
+/// A reader of the log knows a warning by its words, so a second duty that fails is a new one there.
+/// Break: name the duty in a field alone.
+#[test]
+fn a_warning_of_a_duty_that_fails_names_it_in_its_words() {
+    let desk = Desk::new();
+    let (passed, turn) = Warnings::during(|| desk.duties.turn(&mut Deaf));
+    assert!(matches!(passed, Passed::Failed));
+    let mut running = Running::default();
+    let (started, start) = Warnings::during(|| running.start(&desk.duties, Deaf));
+    started.unwrap();
+    running.stop();
+    for (log, words) in [
+        (&turn, "duties: the turn of deaf failed; what it told stands"),
+        (&start, "duties: no change there brings deaf a pass"),
+        (&start, "duties: no news there brings deaf a pass"),
+    ] {
+        assert!(log.contains(words), "{words}: {log}");
+    }
+}
+
 /// Set in the child that the next test runs itself in: the lines come from threads of the duty's own.
 const CHILD: &str = "CO_TEST_NEWS_CHILD";
 const TEST: &str = "duties::news_that_ends_is_a_warning_only_while_its_duty_runs";
@@ -782,7 +827,7 @@ fn news_that_ends_is_a_warning_only_while_its_duty_runs() {
         return;
     }
     let log = Warnings::everywhere();
-    let heard_no_more = || log.text().matches("its news is heard no more").count();
+    let heard_no_more = || log.text().matches("the news of heard is heard no more").count();
     for (stops, warnings) in [(true, 0), (false, 1)] {
         let desk = Desk::new();
         let (post, posts) = mpsc::channel();
