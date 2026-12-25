@@ -786,7 +786,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             // A review from another thread decided none of these.
             return Ok(objectors.clone());
         };
-        let approved = |entry: &&Entry<'t>| entry.counted().is_some_and(|v| v.decision == Decision::Approve);
+        let approved = |entry: &&Entry<'t>| entry.verdict().is_some_and(|v| v.decision == Decision::Approve);
         let dropped: BTreeSet<(&str, &str)> = thread[at..]
             .iter()
             .filter(approved)
@@ -795,7 +795,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         // A seat handed back to re-review this commit (`overruled`) brings the lead a new call with its answer here.
         let recast: BTreeSet<(&str, &str)> = thread[at + 1..]
             .iter()
-            .filter(|entry| entry.verdict().is_some_and(|v| v.sha.as_ref() == sha))
+            .filter(|entry| entry.counted().is_some_and(|v| v.sha.as_ref() == sha))
             .filter_map(|entry| task.seat(entry))
             .collect();
         let older: BTreeSet<(&str, &str)> = self
