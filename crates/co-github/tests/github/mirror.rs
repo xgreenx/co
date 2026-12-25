@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use co_fixtures::Suite;
-use co_fixtures::github::Repo as _;
+use co_fixtures::github::{Answer, Repo as _, ScriptedGh};
 use co_github::{FetchLogin, Merging, Mirrors, Source};
 
 use crate::{repo, sha};
@@ -82,31 +82,38 @@ fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
     let beside = commit(&[("e.txt", "e\n")]);
     let foreign = merged(&pressed, &beside, &[mended[0], mended[1], ("e.txt", "e\n")]);
 
+    let origin = suite.root().join("acme/site.git");
+    fs::create_dir_all(&origin).expect("a folder");
+    at.run(&["clone", "-q", "--bare", ".", &origin.display().to_string()]);
     let mirrors = Mirrors {
         folder: suite.root().join("mirrors"),
-        source: Source::github(FetchLogin::Nobody),
+        source: Source {
+            address: format!("file://{}/", suite.root().display()),
+            protocol: "file",
+            login: FetchLogin::Nobody,
+        },
     };
-    let mirror = mirrors.of(&repo("acme/site"));
-    fs::create_dir_all(mirror.git_dir().parent().expect("a folder")).expect("a folder");
-    at.run(&["clone", "-q", "--bare", ".", &mirror.git_dir().display().to_string()]);
-    let all = "+refs/tests/*:refs/tests/*";
     let cases = [
-        ("the pressed commit", &pressed, true),
-        ("one merge", &once, true),
-        ("two merges", &twice, true),
-        ("a line more in another file", &hidden, false),
-        ("the same below a clean merge", &above_it, false),
-        ("a line more in a clean merge", &clean_and_more, false),
-        ("a plain commit", &plain, false),
-        ("a branch that is not the base", &foreign, false),
+        ("the pressed commit", &pressed, "open", false),
+        ("one merge", &once, "open", true),
+        ("one merge of a closed one", &once, "closed", false),
+        ("two merges", &twice, "open", true),
+        ("a line more in another file", &hidden, "open", false),
+        ("the same below a clean merge", &above_it, "open", false),
+        ("a line more in a clean merge", &clean_and_more, "open", false),
+        ("a plain commit", &plain, "open", false),
+        ("a branch that is not the base", &foreign, "open", false),
     ];
-    for (n, (_, head, _)) in cases.iter().enumerate() {
-        at.run(&["update-ref", &format!("refs/tests/{n}"), head]);
-    }
-    at.run(&["push", "-q", &mirror.git_dir().display().to_string(), all]);
-    for (why, head, covered) in cases {
-        let found = mirror.only_takes_the_base(&sha(&pressed), &sha(head), &sha(&tip));
-        assert_eq!(found.expect("git answers"), covered, "{why}");
+    for (why, head, state, covered) in cases {
+        let to = format!("+{head}:refs/pull/12/head");
+        at.run(&["push", "-q", &origin.display().to_string(), &to]);
+        let script = ScriptedGh::new(&[Answer::ok(format!(
+            r#"{{"state":"{state}","merged":false,"merged_by":null,"head":{{"sha":"{head}"}},"base":{{"ref":"main"}},
+                "mergeable_state":"clean","draft":false,"node_id":"PR_12"}}"#
+        ))]);
+        let request = "https://github.com/acme/site/pull/12".parse().expect("a pull request");
+        let found = mirrors.mended(&script.gh(), &request, &sha(&pressed), "main");
+        assert_eq!(found.expect("git answers"), covered.then(|| sha(head)), "{why}");
     }
 }
 

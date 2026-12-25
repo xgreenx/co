@@ -7,13 +7,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner as _, Done, PullRequestRef, Repo, RunError, Sha};
+use co_core::{Command, CommandRunner as _, Done, PrState, PullRequestRef, Repo, RunError, Sha};
 use co_sys::OwnFolder as _;
 
 use crate::github::Result;
 use crate::github::actions::Landed;
 use crate::github::ancestry::{Ancestry, Fork};
 use crate::github::error::GitHubError;
+use crate::github::gh::Gh;
 use crate::github::merging::Merging;
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::MergeMethod;
@@ -112,6 +113,21 @@ impl Mirrors {
             git,
         }
     }
+
+    /// The newest commit of `pr`, as `github` and its copy show it, where that brings nothing of its own since `covered`
+    /// but merges of `base` and the conflicts they mend. None where it still ends at `covered`, and where it isn't open
+    /// or brings more.
+    pub fn mended(&self, github: &Gh, pr: &PullRequestRef, covered: &Sha, base: &str) -> Result<Option<Sha>> {
+        let pull = github.pulled(pr)?;
+        if pull.state != PrState::Open || pull.head.sha == *covered {
+            return Ok(None);
+        }
+        let mirror = self.of(&pr.repo);
+        mirror.fetch(&BTreeSet::from([base.to_owned()]), &BTreeSet::from([pr.number]))?;
+        let head = mirror.head(pr.number)?;
+        let mends = mirror.only_takes_the_base(covered, &head, &mirror.base(base)?)?;
+        Ok(mends.then_some(head))
+    }
 }
 
 /// The copy of one repository.
@@ -209,7 +225,7 @@ impl Mirror<'_> {
 
     /// Whether `head` brings nothing of its own beyond `covered`: each step from there merges commits of the base in, which
     /// stands at `tip`, and differs from git's own merge in no file but those that conflict.
-    pub fn only_takes_the_base(&self, covered: &Sha, head: &Sha, tip: &Sha) -> Result<bool> {
+    fn only_takes_the_base(&self, covered: &Sha, head: &Sha, tip: &Sha) -> Result<bool> {
         let most = format!("--max-count={}", STEPS + 1);
         let printed = self.git(&["log", "--first-parent", "--format=%H %T %P", &most, head.as_str()])?;
         for step in printed.lines() {

@@ -6,8 +6,8 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
 use std::{io, slice, thread};
 
-use co_core::{Acts, ActsError, Build, Config, Env, PullRequestRef, Refusal, SystemClock, WATCHER};
-use co_github::{Act, AskAgain, Carry, Gh, Known};
+use co_core::{Acts, ActsError, Build, Config, Env, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
+use co_github::{Act, AskAgain, Carry, Gh, Known, Mirrors};
 use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
 use co_messages::members::{KeptStaff, Staff};
@@ -35,6 +35,9 @@ use super::Daemon;
 use crate::cmd::doers::CompanyDoers;
 use crate::main_head::MainHead;
 
+/// The folder in the daemon's state of the copies that a press on a mended pull request is judged in.
+const PRESSED: &str = "pressed-mirrors";
+
 /// An act or a merge line as GitHub and the store tell of it, read anew for each look.
 pub struct LiveLooks {
     github: Arc<Gh>,
@@ -43,6 +46,8 @@ pub struct LiveLooks {
     store: Arc<Store>,
     known: Known,
     room: Arc<Room>,
+    /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
+    mirrors: Mirrors,
 }
 
 /// The holds in the daemon's own mailroom.
@@ -141,6 +146,20 @@ impl Looks for LiveLooks {
         let mut company = self.company();
         Ok(company.look_at(&self.github, Some(self.carry()), &self.buttons(), act)?)
     }
+
+    fn mended(&self, act: &Act) -> Result<Option<Sha>, Refusal> {
+        match act {
+            Act::Merge { pr, head, base, .. } => {
+                let mended = self.mirrors.mended(&self.github, pr, head, base);
+                mended.map_err(Refusal::of)
+            }
+            Act::Approve { .. }
+            | Act::StartWorkflow { .. }
+            | Act::Rerun { .. }
+            | Act::ApproveRun { .. }
+            | Act::PublishRelease { .. } => Ok(None),
+        }
+    }
 }
 
 impl Daemon {
@@ -164,6 +183,7 @@ impl Daemon {
             store: Arc::clone(&self.store),
             known: self.known.clone(),
             room: Arc::clone(room),
+            mirrors: self.mirrors(PRESSED),
         }
     }
 

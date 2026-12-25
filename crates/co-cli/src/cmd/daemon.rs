@@ -117,7 +117,7 @@ const MESSAGES: &str = "messages";
 /// What the stop judgements read of the transcripts, in the daemon's state folder, saved as it ends.
 const READS: &str = "transcript-reads";
 /// The folder of the repositories' copies in the daemon's state.
-const MIRRORS: &str = "mirrors";
+pub const MIRRORS: &str = "mirrors";
 /// The file of GitHub's news that is taken and not told, in the daemon's state.
 const UNTOLD: &str = "github-untold.json";
 /// The settings folder of the main checkout, whose roles name their weekly runs.
@@ -935,7 +935,7 @@ impl Daemon {
             };
             running.start(&duties, deploys).map_err(started)?;
         }
-        let mirrors = self.mirrors();
+        let mirrors = self.mirrors(MIRRORS);
         let conflicts = Conflicts::of(self.github(), Arc::clone(&kept), mirrors, conflicts, Arc::clone(room));
         running.start(&duties, conflicts).map_err(started)?;
         match self.self_merging(room, &kept, sending.clone(), merges.clone()) {
@@ -1012,15 +1012,16 @@ impl Daemon {
         Ok(Some(running))
     }
 
-    /// The copies of the repositories in which git tries merges, signed in as the App where it is installed.
-    pub fn mirrors(&self) -> Mirrors {
+    /// The copies of the repositories in which git tries merges, in the folder `name` of the daemon's state, signed in as
+    /// the App where it is installed.
+    pub fn mirrors(&self, name: &str) -> Mirrors {
         let login = if AppConfig::named(&self.build) {
             FetchLogin::Helper(GitValue::AppHelper.to_string())
         } else {
             FetchLogin::Home
         };
         Mirrors {
-            folder: self.home.state_dir(&self.id).join(MIRRORS),
+            folder: self.home.state_dir(&self.id).join(name),
             source: Source::github(login),
         }
     }

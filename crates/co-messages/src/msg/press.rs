@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Condvar, Mutex};
 use std::{iter, slice};
 
-use co_core::{Acts, At, Clock, Doer, Refusal, Whole as _};
+use co_core::{Acts, At, Clock, Doer, Refusal, Sha, Whole as _};
 use co_github::{Act, ActError, Acting, Before, HeldBack, Seen};
 use co_store::called::called;
 use co_store::roster::RosterError;
@@ -41,6 +41,10 @@ use waiting::WaitingPress;
 pub trait Looks: Send + Sync {
     /// `act` as the owner reads it before a press.
     fn look(&self, act: &Act) -> Result<Look, Refusal>;
+
+    /// The newest commit of the pull request that `act` merges, where it only took its base in since the act's own: a
+    /// press on the one covers the other. None where it still ends there, and where it brings anything else.
+    fn mended(&self, act: &Act) -> Result<Option<Sha>, Refusal>;
 }
 
 /// Why a press starts nothing.
@@ -489,6 +493,7 @@ impl Pressing {
                 browser: browser.to_owned(),
                 button: item.button.clone(),
                 step,
+                head: item.moved_to(&act),
                 before: before.clone(),
             };
             let told = mailroom.awaited_item(n).filter(|_| alone);
@@ -621,7 +626,8 @@ impl Begun {
             tried,
             _held,
         } = self;
-        let steps = item.button.as_ref().map(Act::steps).unwrap_or_default();
+        let button = item.button.as_ref().map(|button| button.at(now.act.head()));
+        let steps = button.as_ref().map(Act::steps).unwrap_or_default();
         loop {
             let step = now.nth + 1;
             let seen = pressing.acting.start(&now.act, &now.doer, &now.before);

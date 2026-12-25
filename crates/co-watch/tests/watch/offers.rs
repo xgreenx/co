@@ -235,6 +235,7 @@ impl Desk {
             browser: "the laptop".to_owned(),
             button: item.button.clone(),
             step: 0,
+            head: None,
             before: nothing_before(at),
         }));
     }

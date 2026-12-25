@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use co_core::{Acts, Clock, Doer, Refusal};
+use co_core::{Acts, Clock, Doer, Refusal, Sha};
 use co_fixtures::github::nothing_before;
 use co_fixtures::staff::held;
 use co_github::{Act, ActError, Acting, Before, HeldBack, MergeMethod, Seen};
@@ -142,6 +142,10 @@ impl World {
 impl Looks for World {
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
         Ok(self.look_at(act))
+    }
+
+    fn mended(&self, _: &Act) -> Result<Option<Sha>, Refusal> {
+        Ok(None)
     }
 }
 
