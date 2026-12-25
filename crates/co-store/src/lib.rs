@@ -14,6 +14,7 @@
 
 pub mod board;
 pub mod called;
+pub mod goal;
 pub mod index;
 pub mod log;
 pub mod order;

@@ -57,6 +57,7 @@ pub mod safeguards;
 pub mod selfmerge;
 pub mod slots;
 pub mod state;
+pub mod stillneeded;
 pub mod storelink;
 pub mod stuck;
 pub mod toolless;
