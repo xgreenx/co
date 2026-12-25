@@ -1038,8 +1038,8 @@ fn a_feature_without_a_row_is_told_to_the_plans_writer_and_at_the_close() {
     case.daemon();
     let plan = |feature: &str| {
         format!(
-            "| task | owner | after | feature | state |\n|---|---|---|---|---|\n\
-             | Room | free (developer) | any | {feature} | open |\n"
+            "| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n\
+             | Room | free (developer) | any | 1 | {feature} | open |\n"
         )
     };
     let silent = "rows Room say nothing of a feature";
