@@ -27,7 +27,7 @@ mod speech;
 use answers::{Answers, Judged};
 use shapes::Shapes;
 pub use sign_in::{HttpsAddress, Identity, Provider, Shows, SignIn};
-pub use site::{HeaderName, Site, SiteError, SiteName};
+pub use site::{HeaderName, ProxyHeaders, Site, SiteError, SiteName};
 pub use speech::Speech;
 
 /// The file's name in the build folder.
@@ -76,6 +76,8 @@ pub struct PageFile {
     versions: Option<VersionsReport>,
     /// Where the page stands and who opens it; none for a company that serves none.
     site: Option<Site>,
+    /// The headers of the proxy before the page, for `co page door`; none where nobody named them.
+    proxy: Option<ProxyHeaders>,
     /// The program behind the page's microphone; none for a page without one.
     speech: Option<Speech>,
     /// The member or the role that is told of a fault the page met; without one it stands in the page's log alone.
