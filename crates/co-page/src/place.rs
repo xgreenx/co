@@ -36,7 +36,7 @@ pub(crate) enum Number {
     Message(MessageId),
     /// A pull request.
     PullRequest(PullRequestRef),
-    /// An item that left the owner's list.
+    /// An item of the owner's list, one that left it too.
     Item(u32),
 }
 
@@ -67,6 +67,18 @@ impl Place {
     /// The place of the entry `number` that a log wrote down at `at`.
     pub(crate) fn logged(at: At, number: Number) -> Place {
         Place::new(TimeZone::UTC.to_datetime(Timestamp::from(at)), number)
+    }
+
+    /// Its moment, for the entry of a log.
+    pub(crate) fn at(&self) -> At {
+        TimeZone::UTC
+            .to_timestamp(self.at)
+            .map_or_else(|_| Timestamp::UNIX_EPOCH.into(), At::from)
+    }
+
+    /// Whether its moment is still to come at `now`, also one that lies past every timestamp.
+    pub(crate) fn comes_after(&self, now: Timestamp) -> bool {
+        self.at > TimeZone::UTC.to_datetime(now)
     }
 
     /// Its day, in UTC.

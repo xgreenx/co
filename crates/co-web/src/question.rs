@@ -15,6 +15,7 @@ use co_page::disk::{AskDisk, DiskRoute};
 use co_page::follow::{FollowRoute, Marks};
 use co_page::history::HistoryRoute;
 use co_page::look::LookRoute;
+use co_page::mail::MailRoute;
 use co_page::members::MembersRoute;
 use co_page::merges::{MergeTitlesRoute, MergesRoute};
 use co_page::notes::NotesRoute;
@@ -96,7 +97,7 @@ pub(crate) struct Question {
 }
 
 /// Every one a page may ask.
-pub(crate) const QUESTIONS: [Question; 22] = [
+pub(crate) const QUESTIONS: [Question; 23] = [
     Question::whole::<TasksRoute>(include_str!("../answers/page.tasks.json")),
     Question::of::<RowsRoute>(include_str!("../answers/page.rows.json")),
     Question::whole::<WaitsRoute>(include_str!("../answers/page.waits.json")),
@@ -113,6 +114,7 @@ pub(crate) const QUESTIONS: [Question; 22] = [
         read: |fields, daemon, _| answer::<DiskRoute>(&fields.disk()?, daemon),
     },
     Question::of::<TalkRoute>(include_str!("../answers/page.talk.json")),
+    Question::whole::<MailRoute>(include_str!("../answers/page.mail.json")),
     Question::of::<HistoryRoute>(include_str!("../answers/page.history.json")),
     Question::whole::<NotesRoute>(include_str!("../answers/page.notes.json")),
     Question::of::<DecisionsRoute>(include_str!("../answers/page.decisions.json")),

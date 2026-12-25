@@ -1,4 +1,4 @@
-//! The owner's words over a copy of a store, where no press starts anything.
+//! The owner's words over a copy of a store, and how far they read, where no press starts anything.
 
 use std::sync::Arc;
 
@@ -6,7 +6,7 @@ use co_core::Way;
 use co_core::daemon::Serves;
 
 use super::judged::Judges;
-use super::routes::{Became, FromBrowser, PressRoute};
+use super::routes::{Became, FromBrowser, KeepsSeen, PressRoute};
 use crate::button::Sent;
 use crate::door::{Browser, SignInError, SignIns, Through};
 use crate::word::{Came, WordMail, Worded};
@@ -21,14 +21,17 @@ pub struct WordsAlone {
     pub door: Arc<SignIns>,
     /// Where they go.
     pub words: Arc<WordMail>,
+    /// How far the owner read.
+    pub seen: Arc<dyn KeepsSeen>,
     /// What judges each answer before it leaves.
     pub judges: Judges,
 }
 
 impl WordsAlone {
     /// What `sent` of `browser`, which came by `way`, became.
-    fn take(&self, way: Way, browser: &Browser, sent: &Sent) -> Worded {
-        match sent {
+    fn take(&self, way: Way, browser: &Browser, sent: &Sent) -> Became {
+        let worded = match sent {
+            Sent::Seen { task, place } => return self.seen.became(task, place),
             Sent::Ask { word, files } => self.words.ask(word, files),
             Sent::Word(form) => {
                 let came = Came {
@@ -45,7 +48,8 @@ impl WordsAlone {
             | Sent::Docker { .. }
             | Sent::SelfMerge { .. }
             | Sent::End { .. } => Worded::Refused(A_COPY.to_owned()),
-        }
+        };
+        Became::Word(self.judges.now(&self.words.room).word(worded))
     }
 }
 
@@ -58,7 +62,6 @@ impl Serves for WordsAlone {
         let Some(browser) = self.door.press(way, &ask.pass)? else {
             return Ok(None);
         };
-        let worded = self.take(way, &browser, &ask.sent);
-        Ok(Some(Became::Word(self.judges.now(&self.words.room).word(worded))))
+        Ok(Some(self.take(way, &browser, &ask.sent)))
     }
 }

@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use co_core::{Build, CompanySession, DecisionId, Presence, Refusal, SessionRecord};
+use co_core::{Build, CompanySession, DecisionId, Presence, Refusal};
 use co_ledger::LogError;
 use co_ledger::decisions::Ledger;
 use co_messages::messages::record::Wake;
@@ -18,7 +18,7 @@ use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, Store};
 use co_store::task::Task;
 use co_watch::duty::Tell;
-use co_watch::resolved::Offering;
+use co_watch::resolved::{Offer, Offering};
 use co_watch::ring::{Cuts, Processes as _};
 use jiff::{SignedDuration, Timestamp};
 
@@ -70,8 +70,8 @@ impl fmt::Display for Offered<'_> {
     }
 }
 
-/// The members that no person stopped and that have no row to work on now, or work on none: what a member at rest has
-/// open waits for somebody else.
+/// The members that no person stopped and that have no row to work on now, or rest between two turns: what such a member
+/// has open waits for somebody else. One whose session is down with a row to work on hears nothing.
 pub struct Idle<'m> {
     busy: BTreeSet<String>,
     cuts: Box<dyn Cuts + 'm>,
@@ -89,8 +89,8 @@ impl<'m> Idle<'m> {
         if !busy.is_empty() {
             match machine.records() {
                 Ok(sessions) => busy.retain(|member| {
-                    let alive = |record: &SessionRecord| machine.alive(record);
-                    sessions.presence(member, alive, false) == Presence::Working
+                    let state = machine.presence(member, &sessions);
+                    !matches!(state, Presence::Idle | Presence::Headless)
                 }),
                 Err(error) => tracing::warn!(%error, "the offers count each member with an open row as at work"),
             }
@@ -123,7 +123,7 @@ pub struct LiveOffers {
 }
 
 impl Offering for LiveOffers {
-    fn offers(&self, task: &Task, row: &Row) -> Result<Vec<Tell>, Refusal> {
+    fn offer(&self, task: &Task, row: &Row) -> Result<Offer, Refusal> {
         let store = self.store.reading();
         let roster = Roster::of(&**store)?;
         let asked = store.recent_asks(Timestamp::now()).unwrap_or_else(|error| {
@@ -131,7 +131,11 @@ impl Offering for LiveOffers {
             BTreeSet::new()
         });
         let Some(freed) = Freed::of(row.clone(), task, &roster, &asked, &self.build.limits()?) else {
-            return Ok(Vec::new());
+            return Ok(Offer::Nobody);
+        };
+        let takers = match &freed.takers {
+            Ok(takers) if !takers.is_empty() => takers,
+            _ => return Ok(Offer::Nobody),
         };
         let company = self.looks.company();
         let idle = Idle::of(&company, &roster, &self.machine)?;
@@ -141,9 +145,14 @@ impl Offering for LiveOffers {
             co: &self.co,
         }
         .to_string();
-        let takers = freed.takers.iter().flatten().filter(|member| idle.hears(member));
-        Ok(takers
+        let tells: Vec<Tell> = takers
+            .iter()
+            .filter(|member| idle.hears(member))
             .map(|member| Tell::notice(&member.session, text.clone(), Wake::Now))
-            .collect())
+            .collect();
+        Ok(match tells.is_empty() {
+            true => Offer::AtWork,
+            false => Offer::Told(tells),
+        })
     }
 }
