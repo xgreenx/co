@@ -16,6 +16,7 @@ pub mod board;
 pub mod called;
 pub mod index;
 pub mod log;
+pub mod numbers;
 pub mod page;
 mod plan;
 pub mod publish;
