@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use co_core::{At, PullRequestRef};
+use co_core::{At, PullRequestRef, WATCHER};
 
 use super::record::{MessageId, Sent, Until};
 use crate::envelope::Prompting;
@@ -146,6 +146,13 @@ impl Inbox {
         self.asks
             .iter()
             .any(|a| PullRequestRef::linked(&a.sent.text).any(|linked| linked == *pr))
+    }
+
+    /// The first open ask that links `pr` alone, from the watcher or from `author`.
+    pub fn review_asked(&self, pr: &PullRequestRef, author: &str) -> Option<&Sent> {
+        let asks = self.asks.iter().map(|ask| &ask.sent);
+        asks.filter(|sent| sent.sender == WATCHER || sent.sender == author)
+            .find(|sent| PullRequestRef::sole_link(&sent.text).as_ref() == Some(pr))
     }
 
     /// Parks each ask parked until `event` until `instead`.

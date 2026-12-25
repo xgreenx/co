@@ -88,6 +88,7 @@ use co_store::publish::LOG;
 use co_store::queue::Queues;
 use co_store::task::KeptFiles;
 use co_usage::Tally;
+use co_watch::calls::{CallBoard, CallNews, CalledSends};
 use co_watch::conflicts::ConflictNews;
 use co_watch::conflicts::given::{GivenRoute, Givens};
 use co_watch::deploys::RunNews;
@@ -183,6 +184,10 @@ pub struct Followed {
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.
     pub merges: OfferNews,
+    /// What hears of the requests whose reviewers are called.
+    pub calls: CallNews,
+    /// Their open seats, by which an ask by hand is refused.
+    pub board: CallBoard,
     /// Where members ask for Docker's machine; none where no settings describe one.
     pub docker: Option<DockerDesk>,
 }
@@ -601,6 +606,10 @@ impl<'d> Routes<'d> {
             taken: Arc::new(reading.clone()),
             records: Records::of(home, id),
         };
+        let called = CalledSends {
+            sending: sending.clone(),
+            board: self.followed.board.clone(),
+        };
         let givens = Givens {
             records: Records::of(home, id),
             mirrors: self.daemon.mirrors(MIRRORS),
@@ -614,7 +623,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<DecisionsRoute, _>::of(decisions, identify.clone())),
             Arc::new(Served::<StandsRoute, _>::of(standing, identify.clone())),
             Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
-            Arc::new(Served::<SendRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
             Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
@@ -732,6 +741,7 @@ impl<'d> Routes<'d> {
             self.followed.conflicts.clone(),
             Arc::new(self.followed.offers.clone()),
             Arc::new(self.followed.merges.clone()),
+            Arc::new(self.followed.calls.clone()),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let approves = route.approves();

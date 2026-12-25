@@ -391,7 +391,7 @@ impl Task {
     }
 
     /// The review groups of the tags standing on a PR.
-    pub(crate) fn tagged_groups(&self, pr: &PullRequestRef) -> Vec<&Group> {
+    pub fn tagged_groups(&self, pr: &PullRequestRef) -> Vec<&Group> {
         let tagged = self.tagged.get(pr).into_iter();
         tagged.flat_map(|by| by.values().flatten()).collect()
     }

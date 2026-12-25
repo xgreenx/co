@@ -95,12 +95,19 @@ pub struct Routing {
     pub news: ForWhom,
     /// From when a row that names a member is open to the others of its role; never where nothing says it.
     pub named_rows_free: Option<At>,
+    /// `co` calls the reviewers of each pull request linked from then on; of none where nothing says it.
+    pub reviewers_called: Option<At>,
 }
 
 impl Routing {
     /// Whether at `now` a row that names a member who has not begun it is open to the others of its role.
     pub fn frees_named_rows(&self, now: Timestamp) -> bool {
         self.named_rows_free.is_some_and(|from| Timestamp::from(from) <= now)
+    }
+
+    /// Whether `co` calls the reviewers of a pull request linked at `linked`.
+    pub fn calls_reviewers(&self, linked: At) -> bool {
+        self.reviewers_called.is_some_and(|from| from <= linked)
     }
 }
 
@@ -224,6 +231,7 @@ pub(crate) struct RoutingFile {
     #[serde(default)]
     news: ForWhom,
     named_rows_free: Option<At>,
+    reviewers_called: Option<At>,
     triage: Triage,
     review: Review,
     escalation: Escalation,
@@ -292,6 +300,7 @@ impl TryFrom<RoutingFile> for Routing {
             next_piece: raw.next_piece,
             news: raw.news,
             named_rows_free: raw.named_rows_free,
+            reviewers_called: raw.reviewers_called,
         })
     }
 }
