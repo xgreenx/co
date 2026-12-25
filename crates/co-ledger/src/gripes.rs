@@ -7,9 +7,11 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{Approvals, At, DecisionId, Refuses, RowId};
+use co_store::Plan;
 use co_store::log::LogRow;
 use co_store::order::Subtask;
-use co_store::task::Tasks;
+use co_store::store::StoreError;
+use co_store::task::{TaskFile, Tasks};
 use jiff::{SignedDuration, SignedDurationRound, Unit};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -112,14 +114,27 @@ pub enum Mend {
     Waits,
     /// Done.
     Done,
-    /// Dropped, or no longer in the plan.
+    /// Dropped, or not in the plan.
     Dropped,
+}
+
+impl Mend {
+    /// How the plan of its task in `tasks` holds `subtask`.
+    pub fn of(tasks: &(impl Tasks + ?Sized), subtask: &Subtask) -> Result<Mend, StoreError> {
+        let plan = Plan::from(tasks.text(subtask.task.as_str(), TaskFile::Plan)?.as_str());
+        let row = plan.rows().into_iter().find(|row| row.id() == subtask.row);
+        Ok(match row {
+            Some(row) if row.done() => Mend::Done,
+            Some(row) if !row.closed() => Mend::Waits,
+            _ => Mend::Dropped,
+        })
+    }
 }
 
 /// Where a gripe stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing<'g> {
-    /// Nobody has answered it, or it was named again after its end.
+    /// Nobody has answered it, its subtask was dropped, or it was named again after it was over.
     Open,
     /// This subtask mends it and is not done yet.
     InMend(&'g Subtask),
@@ -134,7 +149,7 @@ pub struct Gripe {
     pub id: GripeId,
     /// Each time it was named, the first one first.
     pub named: Vec<Naming>,
-    /// Its last end; one that it was named again after stands no longer.
+    /// Its last end.
     pub end: Option<Ended>,
 }
 
@@ -143,8 +158,8 @@ pub struct Gripe {
 pub struct Ended {
     /// What it ends by.
     pub end: End,
-    /// How often it had been named by then.
-    named: usize,
+    /// Whether it was named again after it was over.
+    opened: bool,
 }
 
 impl Gripe {
@@ -165,8 +180,11 @@ impl Gripe {
     }
 
     /// Where it stands, `mend` telling how the plan holds a subtask.
-    pub fn standing<E>(&self, mend: impl FnOnce(&Subtask) -> Result<Mend, E>) -> Result<Standing<'_>, E> {
-        let Some(Ended { end, .. }) = self.end.as_ref().filter(|ended| ended.named == self.named.len()) else {
+    pub fn standing(
+        &self,
+        mend: impl FnOnce(&Subtask) -> Result<Mend, StoreError>,
+    ) -> Result<Standing<'_>, StoreError> {
+        let Some(Ended { end, .. }) = self.end.as_ref().filter(|ended| !ended.opened) else {
             return Ok(Standing::Open);
         };
         Ok(match end {
@@ -177,6 +195,14 @@ impl Gripe {
             },
             End::Decision { .. } | End::No { .. } => Standing::Ended(end),
         })
+    }
+
+    /// Named once more; `opens` where it was over by then.
+    fn again(&mut self, naming: Naming, opens: bool) {
+        self.named.push(naming);
+        if let Some(end) = &mut self.end {
+            end.opened |= opens;
+        }
     }
 
     /// Its words, in all the ways it was named.
@@ -212,7 +238,7 @@ pub enum Named<'g> {
 }
 
 /// Why a gripe is not recorded.
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[derive(Debug, Error)]
 pub enum GripeError {
     /// It has no text.
     #[error("a gripe needs its text")]
@@ -226,6 +252,9 @@ pub enum GripeError {
     /// No gripe has the id.
     #[error("{0} is no gripe: `co gripes --all` lists them")]
     Unknown(GripeId),
+    /// The plan of the subtask that mends it could not be read.
+    #[error(transparent)]
+    Store(#[from] StoreError),
 }
 
 impl Refuses for GripeError {}
@@ -266,6 +295,9 @@ enum Row {
     /// A gripe named once more.
     Again {
         id: GripeId,
+        /// Whether it was over by then, and so is open again.
+        #[serde(default)]
+        opens: bool,
         #[serde(flatten)]
         naming: Naming,
     },
@@ -307,17 +339,14 @@ impl FromStr for Gripes {
                         });
                     }
                 }
-                Row::Again { id, naming } => {
+                Row::Again { id, opens, naming } => {
                     if let Some(gripe) = gripes.held.get_mut(&id) {
-                        gripe.named.push(naming);
+                        gripe.again(naming, opens);
                     }
                 }
                 Row::Ended { id, end, .. } => {
                     if let Some(gripe) = gripes.held.get_mut(&id) {
-                        gripe.end = Some(Ended {
-                            end,
-                            named: gripe.named.len(),
-                        });
+                        gripe.end = Some(Ended { end, opened: false });
                     }
                 }
             }
@@ -359,36 +388,38 @@ impl Gripes {
             .collect()
     }
 
-    /// Records `naming` on the gripe `which` means, or answers those near it. Refused where its text is none, or no line,
-    /// or holds a credential as `approvals` tells one.
-    pub fn name(&self, which: Which, mut naming: Naming, approvals: &Approvals) -> Result<Named<'_>, GripeError> {
+    /// Records `naming` on the gripe `which` means, or answers those near it. One that was over is open again; one in mend,
+    /// as `mend` tells, stays so. Refused where its text is none, or no line, or holds a credential as `approvals` tells
+    /// one.
+    pub fn name(
+        &self,
+        which: Which,
+        mut naming: Naming,
+        approvals: &Approvals,
+        mend: impl FnOnce(&Subtask) -> Result<Mend, StoreError>,
+    ) -> Result<Named<'_>, GripeError> {
         naming.text = Gripes::line(&naming.text, approvals)?;
-        let known = match which {
-            Which::Same(id) => Some(self.held.get(&id).ok_or(GripeError::Unknown(id))?),
-            Which::New => None,
-            Which::Unsaid => {
-                let near = self.near(&naming.text);
-                if !near.is_empty() {
-                    return Ok(Named::Near(near));
-                }
-                None
+        if let Which::Same(id) = which {
+            let mut gripe = self.held.get(&id).ok_or(GripeError::Unknown(id))?.clone();
+            let opens = gripe.end.is_some() && !matches!(gripe.standing(mend)?, Standing::InMend(_));
+            gripe.again(naming.clone(), opens);
+            let line = Row::Again { id, opens, naming }.into();
+            return Ok(Named::Recorded { gripe, line });
+        }
+        if which == Which::Unsaid {
+            let near = self.near(&naming.text);
+            if !near.is_empty() {
+                return Ok(Named::Near(near));
             }
-        };
-        let id = known.map_or_else(|| GripeId::after(self.added), |gripe| gripe.id);
-        let mut gripe = known.cloned().unwrap_or(Gripe {
+        }
+        let id = GripeId::after(self.added);
+        let gripe = Gripe {
             id,
-            named: Vec::new(),
+            named: vec![naming.clone()],
             end: None,
-        });
-        gripe.named.push(naming.clone());
-        let row = match known {
-            Some(_) => Row::Again { id, naming },
-            None => Row::Added { id, naming },
         };
-        Ok(Named::Recorded {
-            gripe,
-            line: row.into(),
-        })
+        let line = Row::Added { id, naming }.into();
+        Ok(Named::Recorded { gripe, line })
     }
 
     /// The gripe `id` ended by `end`, and the line that records it; an earlier end is replaced.
@@ -405,7 +436,7 @@ impl Gripes {
         let mut gripe = self.held.get(&id).ok_or(GripeError::Unknown(id))?.clone();
         gripe.end = Some(Ended {
             end: end.clone(),
-            named: gripe.named.len(),
+            opened: false,
         });
         let row = Row::Ended {
             id,

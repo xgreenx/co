@@ -9,10 +9,7 @@ use co_ledger::Signature;
 use co_ledger::decisions::Ledger;
 use co_ledger::gripes::{End, Gripe, GripeId, Gripes, Mend, Minutes, Named, Naming, Standing, Which};
 use co_messages::envelope::{Kind, Outgoing, SendRoute};
-use co_store::Plan;
 use co_store::order::Subtask;
-use co_store::store::StoreError;
-use co_store::task::{TaskFile, Tasks};
 
 use super::{Office, Pen, Staffed};
 use crate::cmd::msg::ANSWER;
@@ -31,7 +28,7 @@ pub struct GripeArgs {
     /// The subtask you worked on, such as T-0001/Menu.
     #[arg(long)]
     pub row: Option<Subtask>,
-    /// The gripe that this one is, `G-0001`: it then counts once more, and stands open again where it had ended.
+    /// The gripe that this one is, `G-0001`: it then counts once more, and is open again where it was over.
     #[arg(long, conflicts_with = "new")]
     pub same: Option<GripeId>,
     /// It is none of the near ones that `co` showed.
@@ -75,22 +72,6 @@ pub struct GripesEnd {
     pub no: Option<String>,
 }
 
-/// The subtasks as their tasks' plans hold them.
-trait Subtasks: Tasks {
-    /// How the plan holds `subtask`; dropped where it names none.
-    fn mend(&self, subtask: &Subtask) -> Result<Mend, StoreError> {
-        let plan = Plan::from(self.text(subtask.task.as_str(), TaskFile::Plan)?.as_str());
-        let row = plan.rows().into_iter().find(|row| row.id() == subtask.row);
-        Ok(match row {
-            Some(row) if row.done() => Mend::Done,
-            Some(row) if !row.closed() => Mend::Waits,
-            _ => Mend::Dropped,
-        })
-    }
-}
-
-impl<T: Tasks + ?Sized> Subtasks for T {}
-
 /// A gripe as a list prints it.
 struct Shown<'g> {
     gripe: &'g Gripe,
@@ -129,7 +110,7 @@ impl GripeArgs {
         let staffed = Staffed::of(office.office.store, office.build)?;
         office.store.write(|write| {
             if let Some(row) = &self.row
-                && write.mend(row)? == Mend::Dropped
+                && Mend::of(write, row)? == Mend::Dropped
             {
                 return Err(Refusal::new(format!("{row} is no subtask of its task's plan")));
             }
@@ -146,10 +127,12 @@ impl GripeArgs {
                 minutes: self.lost,
             };
             let gripes = Gripes::of(write)?.shown(|task| staffed.shows(task, office.session));
-            match gripes.name(which, naming, &office.config.approvals)? {
+            match gripes.name(which, naming, &office.config.approvals, |subtask| {
+                Mend::of(write, subtask)
+            })? {
                 Named::Recorded { gripe, line } => {
                     write.add_rows(&[line], "gripe")?;
-                    let standing = Standing::Open;
+                    let standing = gripe.standing(|subtask| Mend::of(write, subtask))?;
                     Ok(Shown {
                         gripe: &gripe,
                         standing,
@@ -159,7 +142,7 @@ impl GripeArgs {
                 Named::Near(near) => {
                     let mut said = "not recorded yet. Is it one of these?\n".to_owned();
                     for gripe in near.into_iter().take(NEAR) {
-                        let standing = gripe.standing(|subtask| write.mend(subtask))?;
+                        let standing = gripe.standing(|subtask| Mend::of(write, subtask))?;
                         said.push_str(&Shown { gripe, standing }.to_string());
                     }
                     said.push_str("Then send it again with `--same <its id>`. If it is none of them, with `--new`.");
@@ -177,7 +160,7 @@ impl GripesArgs {
         let gripes = Gripes::of(office.store)?.shown(|task| staffed.shows(task, office.session));
         let mut listed = String::new();
         for gripe in gripes.by_cost() {
-            let standing = gripe.standing(|subtask| office.store.mend(subtask))?;
+            let standing = gripe.standing(|subtask| Mend::of(office.store, subtask))?;
             if all || !matches!(standing, Standing::Ended(_)) {
                 listed.push_str(&Shown { gripe, standing }.to_string());
             }
@@ -219,7 +202,7 @@ impl GripesEnd {
         office.store.write(|write| {
             office.managers("the answer to a gripe belongs")?;
             match &end {
-                End::Subtask { subtask } if write.mend(subtask)? == Mend::Dropped => {
+                End::Subtask { subtask } if Mend::of(write, subtask)? == Mend::Dropped => {
                     return Err(Refusal::new(format!(
                         "{subtask} is no subtask that mends anything: the plan has dropped it or has no such row"
                     )));

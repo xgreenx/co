@@ -7,6 +7,7 @@ use co_ledger::gripes::{End, Gripe, GripeError, GripeId, Line, Mend, Minutes, Na
 use co_ledger::{Gripes, LogError, Signature};
 use co_store::log::LogRow as _;
 use co_store::order::Subtask;
+use co_store::store::StoreError;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -14,6 +15,8 @@ type Outcome = Result<(), Box<dyn Error>>;
 struct Log {
     text: String,
     approvals: Approvals,
+    /// How the plan holds each subtask.
+    mend: Mend,
 }
 
 impl Log {
@@ -21,6 +24,7 @@ impl Log {
         Ok(Log {
             text: String::new(),
             approvals: Config::load(&Build::compiled())?.approvals,
+            mend: Mend::Waits,
         })
     }
 
@@ -43,7 +47,7 @@ impl Log {
             minutes: lost.map(str::parse).transpose()?,
         };
         let gripes = self.gripes()?;
-        match gripes.name(which, naming, &self.approvals)? {
+        match gripes.name(which, naming, &self.approvals, plan(self.mend))? {
             Named::Recorded { gripe, line } => {
                 self.keep(&line)?;
                 Ok(gripe)
@@ -68,7 +72,7 @@ fn now() -> Result<At, Box<dyn Error>> {
 }
 
 /// The plan while it holds each subtask as `mend`.
-fn plan(mend: Mend) -> impl FnOnce(&Subtask) -> Result<Mend, LogError> {
+fn plan(mend: Mend) -> impl FnOnce(&Subtask) -> Result<Mend, StoreError> {
     move |_| Ok(mend)
 }
 
@@ -125,31 +129,36 @@ fn the_dearest_gripe_stands_first_then_the_one_named_most() -> Outcome {
     Ok(())
 }
 
-/// Break: end it when its subtask is planned, keep it ended when that is dropped, or let a new naming leave the end.
+/// A gripe in mend stays there however often it is met, and is over with its subtask; one that was over is open again.
+/// Break: end it when its subtask is planned, keep it ended when that is dropped, open it with each naming, or with none.
 #[test]
-fn a_gripe_ends_once_its_subtask_is_done_and_opens_when_it_is_named_again() -> Outcome {
+fn a_gripe_ends_once_its_subtask_is_done_and_opens_when_it_is_named_after_that() -> Outcome {
     let mut log = Log::new()?;
     let id = log.name(Which::New, "bo", "The oven queue is long", None)?.id;
     let subtask: Subtask = "T-0001/Oven".parse()?;
     let end = End::Subtask {
         subtask: subtask.clone(),
     };
-    let ended = log.end(id, end.clone())?;
-    assert_eq!(ended.standing(plan(Mend::Waits))?, Standing::InMend(&subtask));
-    assert_eq!(ended.standing(plan(Mend::Done))?, Standing::Ended(&end));
-    assert_eq!(ended.standing(plan(Mend::Dropped))?, Standing::Open);
+    log.end(id, end.clone())?;
+    let met = log.name(Which::Same(id), "cy", "Still long", None)?;
+    assert_eq!(met.standing(plan(Mend::Waits))?, Standing::InMend(&subtask));
+    assert_eq!(met.standing(plan(Mend::Done))?, Standing::Ended(&end));
+    assert_eq!(met.standing(plan(Mend::Dropped))?, Standing::Open);
+    assert_eq!(log.gripes()?.by_cost(), [&met]);
 
-    let read = log.gripes()?;
-    assert_eq!(read.by_cost(), [&ended]);
-    let again = log.name(Which::Same(id), "cy", "Still long", None)?;
+    log.mend = Mend::Done;
+    let again = log.name(Which::Same(id), "cy", "Long once more", None)?;
     assert_eq!(again.standing(plan(Mend::Done))?, Standing::Open);
     assert_eq!(again.end.as_ref().map(|ended| &ended.end), Some(&end));
+    assert_eq!(log.gripes()?.by_cost(), [&again]);
 
     let no = End::No {
         reason: "One oven is enough".to_owned(),
     };
     let refused = log.end(id, no.clone())?;
     assert_eq!(refused.standing(plan(Mend::Dropped))?, Standing::Ended(&no));
+    let again = log.name(Which::Same(id), "bo", "Not enough", None)?;
+    assert_eq!(again.standing(plan(Mend::Done))?, Standing::Open);
     Ok(())
 }
 
@@ -164,11 +173,11 @@ fn a_gripe_is_one_line_without_a_credential() -> Outcome {
         let error = log.name(which, "bo", text, None).expect_err(text);
         error.downcast::<GripeError>().map(|error| *error)
     };
-    assert_eq!(refused(Which::New, "  ")?, GripeError::Empty);
-    assert_eq!(refused(Which::New, "Cold\ntea")?, GripeError::Control);
+    assert!(matches!(refused(Which::New, "  ")?, GripeError::Empty));
+    assert!(matches!(refused(Which::New, "Cold\ntea")?, GripeError::Control));
     assert!(matches!(refused(Which::New, &secret)?, GripeError::Secret(_)));
     let unknown = "G-0009".parse()?;
-    assert_eq!(refused(Which::Same(unknown), "Cold tea")?, GripeError::Unknown(unknown));
+    assert!(matches!(refused(Which::Same(unknown), "Cold tea")?, GripeError::Unknown(id) if id == unknown));
     let no = End::No { reason: " ".to_owned() };
     assert!(log.end(id, no).is_err());
     assert_eq!(log.text, before);
@@ -190,7 +199,7 @@ fn a_gripe_of_a_hidden_task_is_not_shown_and_keeps_its_id() -> Outcome {
         text: "Cold tea".to_owned(),
         minutes: None,
     };
-    let Named::Recorded { gripe, .. } = shown.name(Which::Unsaid, naming, &log.approvals)? else {
+    let Named::Recorded { gripe, .. } = shown.name(Which::Unsaid, naming, &log.approvals, plan(log.mend))? else {
         panic!("a hidden gripe is near");
     };
     assert_eq!(gripe.id.to_string(), "G-0002");
