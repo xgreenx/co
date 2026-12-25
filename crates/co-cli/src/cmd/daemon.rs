@@ -1039,6 +1039,11 @@ impl Daemon {
         let offers = Offers::of(Arc::clone(&kept), sending, self.github(), judge, offers);
         running.start(&duties, offers).map_err(started)?;
         running.start(&duties, self.resolved(room, &kept)).map_err(started)?;
+        let overdue = passing::Overdue {
+            offers: self.offers(room, &kept),
+            next: None,
+        };
+        running.start(&duties, overdue).map_err(started)?;
         let rowfree = Rowfree {
             store: Arc::clone(self.store.reading()),
             sends: duties.sends.clone(),

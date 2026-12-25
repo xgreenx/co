@@ -230,6 +230,12 @@ impl Offers {
         Offers::by_key(self.duty.offers.pass_on(member, &roster).expect("the offers"))
     }
 
+    /// What the clock tells at `now`, each with its member's key, and when the next rows come up.
+    fn overdue(&self, now: Timestamp) -> (Vec<(String, String)>, Option<Timestamp>) {
+        let (tells, next) = self.duty.offers.overdue(now).expect("the offers");
+        (Offers::by_key(tells), next)
+    }
+
     /// `tells`, each with its member's key or its address.
     fn by_key(tells: Vec<Tell>) -> Vec<(String, String)> {
         let key = |address: String| address.strip_prefix("local_").map(str::to_owned).unwrap_or(address);
@@ -1174,6 +1180,36 @@ fn a_free_row_goes_to_the_next_member_as_the_turn_of_the_one_before_ends_without
     );
     assert_eq!(offers.over("dev-a"), [], "the row is dev-c's to take");
     assert_eq!(offers.over("dev-c"), [], "nobody else rests");
+}
+
+/// Breaks: wait for the turn's end alone, and dev-b never hears row C while dev-a is busy; pass a row on before its time;
+/// name no next moment, and the clock comes late; or offer a row that was taken.
+#[test]
+fn a_free_row_goes_to_the_next_member_ten_minutes_after_the_last_one_heard_of_it() {
+    let case = Case::new();
+    case.daemon();
+    for key in ["dev-a", "dev-b", "dev-c"] {
+        case.hire(key, "developer");
+    }
+    let mut offers = case.offers();
+    let row = "| C. ring | free (developer) | `build/co/C.py` | 5 |";
+    let offer = case.offer("", "C", row);
+    case.plan(&format!("{POINTED}{row}\n"));
+    case.commit_plan();
+    let before = Timestamp::now();
+    assert_eq!(offers.next(), [("dev-a".to_owned(), offer.clone())]);
+    let (early, next) = offers.overdue(before);
+    let due = next.expect("the row comes up");
+    assert_eq!(early, []);
+    assert!(due.duration_since(before) >= SignedDuration::from_mins(9), "{due}");
+    assert_eq!(offers.overdue(due - SignedDuration::from_secs(1)), (Vec::new(), next));
+    assert_eq!(offers.overdue(due), (vec![("dev-b".to_owned(), offer)], None));
+    let (early, next) = offers.overdue(Timestamp::now());
+    assert_eq!(early, [], "it is dev-b's to take");
+    assert!(next.is_some_and(|next| next >= due));
+    let ran = case.co("dev-b", &["take", &case.task, "C"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert_eq!(offers.overdue(due + SignedDuration::from_hours(1)), (Vec::new(), None));
 }
 
 /// Breaks: drop the mark, and its offer reads like the rest; read every decision as recent, and row C,

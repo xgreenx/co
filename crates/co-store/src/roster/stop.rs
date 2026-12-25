@@ -4,11 +4,11 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use co_core::{At, Refusal};
+use co_core::{At, PullRequestRef, Refusal};
 use jiff::Timestamp;
 
 use super::{Hold, Roster, RosterError};
-use crate::task::Tasks;
+use crate::task::{Task, Tasks};
 
 /// A hold that was lifted: its excepted rows, when it began and when it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,6 +103,12 @@ impl Roster {
     /// wait for it. A hold that excepts rows stops work row by row instead.
     pub fn full_hold(&self) -> Option<&Hold> {
         self.hold.as_ref().filter(|hold| hold.of_every_turn())
+    }
+
+    /// The hold that stops the merge of `pr`, a pull request of `task`, while one stands ([`Hold::holds_request`]).
+    pub fn hold_of_merge(&self, task: &Task, pr: &PullRequestRef) -> Option<&Hold> {
+        let rows = task.pr_rows.get(pr).map_or(&[][..], Vec::as_slice);
+        self.hold.as_ref().filter(|hold| hold.holds_request(&task.id, rows))
     }
 
     /// How long holds stopped `row` of `task` between `from` and `to`, the one that stands counted to `to`.
