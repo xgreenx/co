@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::slice;
 
-use co_core::{At, ByHand, Changed, PrState, PullRequestRef, Refusal, Repo, RunRef, Sha};
+use co_core::{At, ByHand, Changed, Decision, PrState, PullRequestRef, Refusal, Repo, RunRef, Sha};
 use co_github::{
     Act, Committed, Ended, Gate, GitHub, GitHubError, Login, MainRow, MergeStatus, Note, RequiredChecks, RollupState,
     Touched,
@@ -64,6 +64,9 @@ pub enum Leaves {
     /// What `co pr merge` stops on, tells or gives to read.
     #[error("{}", .0.why)]
     Stop(Stop),
+    /// Its head moved on since the line, whose author sends another with the next review of their own.
+    #[error("{}", .0.why)]
+    Moved(Stop),
     /// The owner merges it.
     #[error("{0}")]
     Owner(Refusal),
@@ -135,6 +138,16 @@ impl Leaves {
         matches!(self, Leaves::Red { .. } | Leaves::Unwatched(_) | Leaves::Unsaid { .. })
     }
 
+    /// Whether the line was sent before its request is through: a review is missing or asks for changes, or a push came
+    /// after it. `co` calls the reviewers and tells the author what they say, so it is told to nobody else.
+    fn is_early(&self) -> bool {
+        match self {
+            Leaves::Moved(_) => true,
+            Leaves::Stop(stop) => stop.kind == StopKind::Review,
+            _ => false,
+        }
+    }
+
     /// Who clears it.
     fn clears(&self) -> &'static str {
         match self {
@@ -144,6 +157,7 @@ impl Leaves {
             | Leaves::NoCommit(_)
             | Leaves::Closed(_)
             | Leaves::Circle(_)
+            | Leaves::Moved(_)
             | Leaves::Headless(_) => "its author clears it",
             Leaves::Stop(stop) => match stop.kind {
                 StopKind::ForGood | StopKind::Conflict | StopKind::Rule | StopKind::Draft | StopKind::Run => {
@@ -290,7 +304,12 @@ impl Found {
             {
                 Standing::Untold
             }
-            _ if leaves.iter().any(|why| matches!(why, Leaves::After(_))) => Standing::Waits,
+            _ if leaves
+                .iter()
+                .any(|why| why.is_early() || matches!(why, Leaves::After(_))) =>
+            {
+                Standing::Waits
+            }
             _ if leaves.iter().any(|why| matches!(why, Leaves::Running)) => Standing::Runs,
             _ => Standing::Left {
                 base: leaves.iter().any(Leaves::of_base),
@@ -339,11 +358,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let subject = pr.into();
         let thread = task.thread(&subject);
         let last = thread.iter().rfind(|entry| entry.verdict().is_some());
+        let noted = thread.iter().rev().find_map(|entry| {
+            let verdict = entry
+                .verdict()
+                .filter(|verdict| verdict.decision == Decision::Approve)?;
+            let by = task.member_id(&entry.event.session);
+            let noted = Some(by) != author.map(String::as_str) && !verdict.findings.is_empty();
+            noted.then(|| (task.reviewer(by, verdict).to_owned(), entry.event.at))
+        });
         let merge = act.map(|act| Complete {
             line: line.clone(),
             act,
             approved: state.approved.by,
             judged: last.map(|entry| entry.event.at),
+            noted,
             wait: self.config.approvals.merge.wait_by_itself(),
         });
         Ok(Found {
@@ -433,8 +461,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut leaves: Vec<Leaves> = Vec::new();
         let owners = self.owner_merges(github, request, state)?;
         leaves.extend(owners.map(|why| Leaves::Owner(Refusal::new(why))));
-        leaves.extend(self.stops(github, request, state)?.into_iter().map(Leaves::Stop));
         let State { standing, .. } = state;
+        let moved = standing.merge.state == PrState::Open && standing.ci.head != request.sha;
+        let leaf = if moved { Leaves::Moved } else { Leaves::Stop };
+        leaves.extend(self.stops(github, request, state)?.into_iter().map(leaf));
         if standing.merge.status == MergeStatus::Unknown {
             leaves.push(Leaves::Unsettled);
         }

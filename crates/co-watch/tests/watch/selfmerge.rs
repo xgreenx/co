@@ -173,6 +173,7 @@ fn complete(line: MergeLine) -> Complete {
         },
         approved: vec!["developer dry-peer".to_owned()],
         judged: None,
+        noted: None,
         wait: SignedDuration::ZERO,
         line,
     }
@@ -264,6 +265,30 @@ impl Desk {
 
     fn add(&self, record: Record) {
         self.room.add(vec![record]).expect("a record");
+    }
+
+    /// The message of `line`, from its author to the manager.
+    fn sends(&self, line: &MergeLine) {
+        self.add(Record::Sent(Sent {
+            id: line.id,
+            at: NOW.parse().expect("a moment"),
+            sender: AUTHOR.to_owned(),
+            name: "dry-developer".to_owned(),
+            to: vec![MANAGER.to_owned()],
+            address: "manager".to_owned(),
+            text: "Merge it.".to_owned(),
+            answer: false,
+            reply: None,
+            meeting: None,
+            notice: false,
+            no_deadline: false,
+            moved_from: None,
+            asks_back: false,
+            files: Vec::new(),
+            follows: None,
+            offer: false,
+            wake: None,
+        }));
     }
 
     fn switches(&self, on: bool) {
@@ -469,26 +494,7 @@ fn a_complete_line_waits_the_time_its_company_gives_a_hold() {
         let desk = Desk::open();
         let line = line("M-900001", URL, HEAD, true);
         if sent {
-            desk.add(Record::Sent(Sent {
-                id: line.id,
-                at: NOW.parse().expect("a moment"),
-                sender: AUTHOR.to_owned(),
-                name: "dry-developer".to_owned(),
-                to: vec![MANAGER.to_owned()],
-                address: "manager".to_owned(),
-                text: "Merge it.".to_owned(),
-                answer: false,
-                reply: None,
-                meeting: None,
-                notice: false,
-                no_deadline: false,
-                moved_from: None,
-                asks_back: false,
-                files: Vec::new(),
-                follows: None,
-                offer: false,
-                wake: None,
-            }));
+            desk.sends(&line);
         }
         let complete = Complete {
             judged: judged.map(|at| at.parse().expect("a moment")),
@@ -526,6 +532,39 @@ fn a_complete_line_waits_the_time_its_company_gives_a_hold() {
     let told = unlogged.passes(6).join("");
     assert!(told.contains("the log does not hold M-900001"), "{told}");
     assert_eq!(unlogged.started(), Vec::<String>::new());
+}
+
+/// Breaks: merge past an approve with a finding that came after the line; stop at one from before it; or tell its author at
+/// each pass, or nobody.
+#[test]
+fn an_approve_with_a_finding_after_the_line_goes_to_its_author_first() {
+    let noted = |at: &str| {
+        let mut desk = Desk::open();
+        let line = line("M-900001", URL, HEAD, true);
+        desk.sends(&line);
+        let complete = Complete {
+            noted: Some(("dry-peer".to_owned(), at.parse().expect("a moment"))),
+            ..complete(line)
+        };
+        desk.says(URL, Ok(Standing::Merges(Box::new(complete))));
+        let tells = desk.duty.pass(&mut desk.told, desk.now).expect("a pass");
+        (desk, tells)
+    };
+    let (mut desk, tells) = noted("2026-12-20T10:01:00+00:00");
+    let [tell] = &tells[..] else {
+        panic!("one ask: {tells:?}")
+    };
+    assert_eq!((tell.address.as_str(), tell.notice), (AUTHOR, false));
+    assert!(
+        tell.text.contains("dry-peer approved it with a finding"),
+        "{}",
+        tell.text
+    );
+    assert_eq!(desk.passes(400), Vec::<String>::new());
+    assert_eq!(desk.started(), Vec::<String>::new());
+
+    let (before, tells) = noted("2026-12-20T09:59:00+00:00");
+    assert_eq!((before.started(), tells.len()), (vec![URL.to_owned()], 0));
 }
 
 /// Break: go on to the next line while nobody knows whether the first merged.

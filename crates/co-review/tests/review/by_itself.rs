@@ -5,8 +5,8 @@ use std::sync::atomic::Ordering;
 
 use co_core::company::OWNER_LOGIN;
 use co_core::{
-    At, Conclusion, Decision, MergesWithoutOwner, PrRow, PrState, PrTagged, PullRequestRef, Refusal, Verdict,
-    Whole as _,
+    At, Conclusion, Decision, Fix, MergesWithoutOwner, PrRow, PrState, PrTagged, PullRequestRef, Refusal, Tags,
+    Trigger, Verdict, Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, TRUNK, app};
 use co_fixtures::pr;
@@ -219,6 +219,56 @@ fn a_complete_request_tells_when_its_last_verdict_was_given() -> Outcome {
     };
     request.desk.write_as("team-lead", again)?;
     assert_eq!(judged(&request)?, Some(later));
+    Ok(())
+}
+
+/// Breaks: tell the managers of a line whose review is missing or asks for changes, or whose head moved on; or keep quiet
+/// of what a person has to clear once the reviews are in.
+#[test]
+fn a_line_sent_before_its_reviews_waits_in_silence() -> Outcome {
+    let missing: Edit = |request| {
+        request.desk = Complete::on(Desk::open()?)?;
+        request.changes("Cargo.lock");
+        Ok(())
+    };
+    let moved: Edit = |request| {
+        request.line()?.sha = OLDER.to_owned();
+        Ok(())
+    };
+    for early in [missing, |request| request.ask_changes(), moved] {
+        let mut request = Complete::open()?;
+        early(&mut request)?;
+        assert_eq!(request.found()?.standing(), Standing::Waits, "{:?}", request.leaves()?);
+    }
+    let mut by_hand = Complete::open()?;
+    by_hand.changes("Cargo.lock");
+    assert!(matches!(by_hand.found()?.standing(), Standing::Left { .. }));
+    Ok(())
+}
+
+/// Breaks: take a finding of the author's own, or one of a `changes`; or pass over an approve that has one.
+#[test]
+fn a_complete_request_tells_who_approved_it_with_a_finding() -> Outcome {
+    let mut request = Complete::open()?;
+    let noted = |request: &Complete| -> Outcome<Option<(String, At)>> {
+        Ok(request.found()?.merge.ok_or("it is not complete")?.noted)
+    };
+    assert_eq!(noted(&request)?, None);
+    request.desk = request.desk.later();
+    let again = Verdict {
+        sha: Some(commit_id(HEAD)),
+        findings: vec![Tags {
+            place: "src/page.rs:3".to_owned(),
+            trigger: Trigger::Crafted,
+            fix: Fix::Small,
+            rule: "none".to_owned(),
+            text: "Name it for what it holds.".to_owned(),
+        }],
+        ..verdict_of("team-lead", Decision::Approve)
+    };
+    request.desk.write_as("team-lead", again)?;
+    let (_, at) = noted(&request)?.ok_or("nobody")?;
+    assert_eq!(at, LATER.parse()?);
     Ok(())
 }
 

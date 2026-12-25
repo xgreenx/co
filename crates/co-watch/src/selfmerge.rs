@@ -188,27 +188,31 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
         Ok(Standing::Waits)
     }
 
-    /// When the wait of `complete` after its line and the last verdict on it ends; none where it is over at `now`, or there is none.
-    fn waits(&self, complete: &Complete, now: Timestamp) -> Result<Option<Timestamp>, Refusal> {
-        if complete.wait <= SignedDuration::ZERO {
+    /// What `complete` still waits for at `now`, by its line's moment in the log: its author, where an approve with a
+    /// finding came after the line, or the end of the wait after the line and the last verdict; none where it is over.
+    fn waits(&self, complete: &Complete, now: Timestamp) -> Result<Option<Standing>, Refusal> {
+        if complete.wait <= SignedDuration::ZERO && complete.noted.is_none() {
             return Ok(None);
         }
         let id = complete.line.id;
         let logged = self.sending.room.read(|mailroom| mailroom.line(id));
         let logged = logged.ok_or_else(|| Refusal::new(format!("the log does not hold {id}")))?;
         let asked = Timestamp::from(logged.message().map_err(Refusal::of)?.at);
+        if let Some((by, _)) = complete.noted.as_ref().filter(|(_, at)| Timestamp::from(*at) > asked) {
+            return Ok(Some(Standing::Noted(by.clone())));
+        }
         let last = complete.judged.map_or(asked, |judged| asked.max(judged.into()));
         let until = last + complete.wait;
-        Ok((until > now).then_some(until))
+        Ok((until > now).then_some(Standing::Until(until)))
     }
 
     /// Judges the line on `pr` at `now`, and merges it where nothing is missing at a second look either.
     fn look(&mut self, pr: &PullRequestRef, now: Timestamp) -> Result<Standing, Refusal> {
         let first = self.judge.standing(pr)?;
         if let Standing::Merges(complete) = &first
-            && let Some(until) = self.waits(complete, now)?
+            && let Some(waits) = self.waits(complete, now)?
         {
-            return Ok(Standing::Until(until));
+            return Ok(waits);
         }
         match first {
             Standing::Merges(_) => match self.judge.standing(pr)? {
@@ -260,6 +264,8 @@ impl<G, J, A> SelfMerging<G, J, A> {
                     }
                 }
             }
+            // Its author is told, by the pass.
+            Ok(Standing::Noted(_)) => Vec::new(),
             Ok(Standing::Until(until)) => {
                 read.again = until;
                 Vec::new()
@@ -373,7 +379,7 @@ where
         let stands = |pr: &PullRequestRef| lines.iter().any(|(line, _)| line.pr == *pr);
         self.judged.reads.retain(|pr, _| stands(pr));
         told.retain(|pr, _| stands(pr));
-        let mut left = Vec::new();
+        let (mut left, mut tells) = (Vec::new(), Vec::new());
         for (line, subject) in lines {
             let read = self.judged.reads.get(&line.pr);
             if read.is_some_and(|read| !read.is_due(&line.pr, &subject, &named, now)) {
@@ -388,6 +394,17 @@ where
             if !self.is_on() {
                 break;
             }
+            if let Ok(Standing::Noted(by)) = &looked {
+                let why = format!("{by} approved it with a finding after the line");
+                if !Told::news(told, &line, vec![why.clone()]).is_empty() {
+                    let text = format!(
+                        "Your merge line on {} at {} merges nothing: {why}. Read it. Then either push what it asks for, or \
+                         send the line again.",
+                        line.pr, line.sha
+                    );
+                    tells.push(Tell::ask(line.by.clone(), text, Wake::Now));
+                }
+            }
             let why = self.keep(&line, subject, looked, now);
             for why in Told::news(told, &line, why) {
                 let why = self.sending.secrets.clean(why);
@@ -395,11 +412,11 @@ where
                 left.push(format!("- {} at {}: {why}", line.pr, line.sha));
             }
         }
-        if left.is_empty() {
-            return Ok(Vec::new());
+        if !left.is_empty() {
+            let text = format!("These merge lines do not merge by themselves:\n{}", left.join("\n"));
+            tells.push(Tell::notice(MANAGER, text, Wake::Now));
         }
-        let text = format!("These merge lines do not merge by themselves:\n{}", left.join("\n"));
-        Ok(vec![Tell::notice(MANAGER, text, Wake::Now)])
+        Ok(tells)
     }
 }
 

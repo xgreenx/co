@@ -37,6 +37,8 @@ pub struct Complete {
     pub approved: Vec<String>,
     /// When the last verdict on it was given; none where it has none.
     pub judged: Option<At>,
+    /// The last approve with a finding that another member gave, and when.
+    pub noted: Option<(String, At)>,
     /// How long after the line and that verdict it merges at the earliest.
     pub wait: SignedDuration,
 }
@@ -48,6 +50,8 @@ pub enum Standing {
     ByHand,
     /// Another request's merge is missing, which GitHub tells.
     Waits,
+    /// This member approved with a finding after the line was sent: its author reads it and sends another line.
+    Noted(String),
     /// Nothing is missing but the time until then.
     Until(Timestamp),
     /// The end of a check is missing, which GitHub tells.
