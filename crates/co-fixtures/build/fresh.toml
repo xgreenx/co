@@ -1,0 +1,4 @@
+# After how many requests of others that a member judged its conversation ends and an empty one begins.
+for = ["dev-2"]
+after = 7
+latest = 10

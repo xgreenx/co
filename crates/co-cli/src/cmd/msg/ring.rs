@@ -21,6 +21,7 @@ use co_core::{
 use co_messages::members::{KeptStaff, Members};
 use co_messages::question::RaisedRoute;
 use co_review::fresh::FreshStart;
+use co_review::fresh_reviews::FreshReviews;
 use co_session::conversation::Reads;
 use co_session::cuts;
 use co_session::session::SessionId;
@@ -94,6 +95,7 @@ impl Ring {
             kept: kept.clone(),
             limits,
             fresh_start: routing.fresh_start,
+            fresh_reviews: FreshReviews::of(build).map_err(|e| refused(&e))?,
             allowance: routing.allowance,
             work: home.work(),
             questions: Box::new(Asked(daemon.clone())),
@@ -151,6 +153,8 @@ pub struct Company {
     pub limits: StaffLimits,
     /// Whose sessions begin an empty conversation once a row of their own has ended.
     pub fresh_start: ForWhom,
+    /// For whom reviews end one too, and how many.
+    pub fresh_reviews: Option<FreshReviews>,
     /// The points a member may hold.
     pub allowance: u8,
     /// The folder that holds the members' folders.
@@ -215,15 +219,21 @@ impl Read<'_> {
         let Some(roster) = &self.roster else {
             return BTreeSet::new();
         };
-        let served = &self.company.fresh_start;
         let Company {
             store,
             work,
             questions,
             allowance,
+            fresh_start: served,
+            fresh_reviews: reviews,
             ..
-        } = self.company;
-        let due = FreshStart { served, roster }.due(store, &**questions, *allowance, work);
+        } = &self.company;
+        let fresh = FreshStart {
+            served,
+            roster,
+            reviews: reviews.as_ref(),
+        };
+        let due = fresh.due(store, &**questions, *allowance, work);
         due.inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))
             .unwrap_or_default()
             .into_iter()

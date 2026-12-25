@@ -34,11 +34,13 @@ pub enum Laid {
     PublicClones,
     /// What the application in Slack can reach on the machine.
     SlackSandbox,
+    /// git for a session: a read goes to the real git, any other call to `co git`.
+    GitShim,
 }
 
 impl Laid {
     /// Every one of them.
-    pub const ALL: [Laid; 7] = [
+    pub const ALL: [Laid; 8] = [
         Laid::Launcher,
         Laid::PostMerge,
         Laid::PrePush,
@@ -46,6 +48,7 @@ impl Laid {
         Laid::PublicConfig,
         Laid::PublicClones,
         Laid::SlackSandbox,
+        Laid::GitShim,
     ];
 
     /// Its path in the checkout.
@@ -58,13 +61,14 @@ impl Laid {
             Laid::PublicConfig => "build/git-hooks/program/config",
             Laid::PublicClones => "build/git-hooks/public.config",
             Laid::SlackSandbox => "build/slack/sandbox",
+            Laid::GitShim => "bin/shims/git",
         }
     }
 
     /// Whether it is a program that its owner runs.
     pub fn runs(self) -> bool {
         match self {
-            Laid::Launcher | Laid::PostMerge | Laid::PrePush | Laid::PublicPrePush => true,
+            Laid::Launcher | Laid::PostMerge | Laid::PrePush | Laid::PublicPrePush | Laid::GitShim => true,
             Laid::PublicConfig | Laid::PublicClones | Laid::SlackSandbox => false,
         }
     }
@@ -79,6 +83,7 @@ impl Laid {
             Laid::PublicConfig => include_str!("laid/public.config"),
             Laid::PublicClones => return PublicClones::of(&places.checkout.0, &places.public),
             Laid::SlackSandbox => include_str!("laid/sandbox.sb"),
+            Laid::GitShim => include_str!("laid/git-shim.sh"),
         };
         places.fill(template)
     }
@@ -155,8 +160,15 @@ pub enum Installed {
 }
 
 impl Installed {
-    /// Every one of them.
-    pub const ALL: [Installed; 3] = [Installed::PostMerge, Installed::PostRewrite, Installed::PrePush];
+    /// The ones the checkout at `root` needs. The hooks after a merge or a rebase update co to the pin of
+    /// `build/co/Cargo.toml`, so a checkout without that file needs the pre-push hook alone.
+    pub fn of(root: &Path) -> io::Result<Vec<Installed>> {
+        Ok(if root.join("build/co/Cargo.toml").try_exists()? {
+            vec![Installed::PostMerge, Installed::PostRewrite, Installed::PrePush]
+        } else {
+            vec![Installed::PrePush]
+        })
+    }
 
     /// Its name in the folder of hooks.
     pub fn name(self) -> &'static str {

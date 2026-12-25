@@ -278,6 +278,7 @@ impl Runs {
             process: None,
             started: None,
             place: None,
+            quiet: false,
             shut: None,
             ended: None,
             end: None,
@@ -443,6 +444,20 @@ impl Runs {
         self.only(|_| true)
     }
 
+    /// The runs added at `since` or later, the newest first, by their files alone. One that does not read is left out with
+    /// a warning.
+    pub fn added_since(&self, since: At) -> Result<Vec<Entry>, RunsError> {
+        let mut found = Vec::new();
+        for id in self.ids()?.into_iter().rev() {
+            match Runs::read::<Entry>(&self.file(id, "json")) {
+                Ok(Some(entry)) if entry.added < since => break,
+                Ok(entry) => found.extend(entry),
+                Err(error) => tracing::warn!(id, %error, "co_run::runs::Runs::added_since: a run is left out"),
+            }
+        }
+        Ok(found)
+    }
+
     /// The tasks for which a run of the member named `owner` waits or goes on; none among them for a run that names no
     /// task. `over` is what the caller found over before.
     pub fn queued(&self, owner: &str, over: &mut Over) -> Result<BTreeSet<Option<TaskId>>, RunsError> {
@@ -466,7 +481,8 @@ impl Runs {
 
     /// Where `mine` stands in a lane of `places`. Two runs of one clone never go at once on this machine, so each clone
     /// that runs or goes first in the lane takes one place, however many runs it has. On another machine each run has a
-    /// place apart, and [`Parts::fair`] says whose turn is next. `over` is what `mine` found over before.
+    /// place apart, and [`Parts::fair`] says whose turn is next. A quiet run goes once no
+    /// other one does on this machine. `over` is what `mine` found over before.
     pub fn standing(&self, mine: &Entry, places: NonZeroUsize, over: &mut Over) -> Result<Standing, RunsError> {
         let (mut ahead, mut unread) = (Vec::new(), Vec::new());
         let mut taken = BTreeSet::new();
@@ -490,6 +506,8 @@ impl Runs {
         for Seen { entry, alive, .. } in others {
             let same_lane = entry.what.lane == mine.what.lane;
             let alone = (entry.what.alone || mine.what.alone) && entry.what.lane != Lane::Away;
+            // Those that wait are no bar: one decides at a time, and the next then sees who started.
+            let alone = alone || mine.quiet && entry.started.is_some() && entry.what.lane != Lane::Away;
             if !alive
                 || entry.shut.is_some()
                 || !(same_lane || alone)

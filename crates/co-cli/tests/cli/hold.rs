@@ -191,6 +191,7 @@ impl Case {
             kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
+            fresh_reviews: None,
             allowance: 5,
             questions: Box::new(Untold),
             work: PathBuf::new(),

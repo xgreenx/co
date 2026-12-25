@@ -2,11 +2,14 @@
 //! revokes.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
 use std::fs;
 use std::time::SystemTime;
 
 use co_core::company::{OWNER, OWNER_LOGIN, OWNER_WORD};
-use co_core::{At, Build, CompanyRoles, Env, Home, PANEL, Refusal, WATCHER};
+use co_core::{
+    At, Build, CompanyRoles, Env, HOST_SESSION, Home, PANEL, Pid, Proc, Refusal, SessionRecord, SessionRecords, WATCHER,
+};
 use co_fixtures::Suite;
 use co_fixtures::store::GitStore;
 use co_session::prompt::Prompted;
@@ -159,6 +162,60 @@ fn a_session_runs_its_newest_conversation_since_its_last_empty_one() {
     assert_eq!(runs(&log), running("c-3", cleared, &["c-2"]));
     log.push(began("2026-12-17T14:00:00+00:00", "c-2", false));
     assert_eq!(runs(&log), running("c-2", cleared, &[]), "a person went back to it");
+}
+
+/// A cleared session keeps the flags it started with, and only its record names the new conversation. Breaks: take the
+/// record's without asking the log, and a record somebody wrote names any conversation; refuse whenever the two
+/// differ, and a cleared member has none.
+#[test]
+fn a_cleared_session_runs_the_conversation_its_log_and_its_record_name() -> Result<(), Box<dyn Error>> {
+    let began = |conversation: &str, empty: bool| {
+        Change::Began(Began {
+            at: at("2026-12-17T11:00:00+00:00"),
+            session: "local_a1".to_owned(),
+            conversation: conversation.to_owned(),
+            empty,
+        })
+    };
+    let log = [began("c-1", false), began("c-2", true)];
+    let (heard, cleared) = (log[..1].roster(), log.roster());
+    let runs = |roster: &Roster, resumed: &str, recorded: &str| -> Result<Option<String>, Box<dyn Error>> {
+        let folder = Suite::open()?;
+        let claude = Proc {
+            pid: Pid(4242),
+            ppid: Pid(1),
+            exe: "/Users/x/.local/share/claude/versions/2.1.0".to_owned(),
+            argv: ["claude", "--resume", resumed].map(str::to_owned).to_vec(),
+            env: Some([(HOST_SESSION.to_owned(), "local_a1".to_owned())].into()),
+            since: 0,
+        };
+        let record = SessionRecord {
+            pid: Some(claude.pid.0),
+            proc_start: Some(claude.start().started),
+            session_id: Some(recorded.to_owned()),
+            ..SessionRecord::default()
+        };
+        fs::write(folder.root().join("4242.json"), serde_json::to_vec(&record)?)?;
+        Ok(roster.conversation(&SessionRecords(folder.root().to_owned()), &[claude]))
+    };
+    assert_eq!(runs(&heard, "c-1", "c-1")?.as_deref(), Some("c-1"), "resumed");
+    assert_eq!(runs(&cleared, "c-1", "c-2")?.as_deref(), Some("c-2"), "cleared");
+    assert_eq!(
+        runs(&cleared, "c-2", "c-2")?.as_deref(),
+        Some("c-2"),
+        "resumed after it"
+    );
+    assert_eq!(
+        runs(&cleared, "c-1", "c-9")?,
+        None,
+        "a record of a conversation no start told of"
+    );
+    assert_eq!(
+        runs(&Roster::default(), "c-1", "c-2")?,
+        None,
+        "a session the log says nothing of"
+    );
+    Ok(())
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! The pre-push hook of a clone of a repository strangers read: nothing is sent unless the company's search passes.
+//! The pre-push hook of a clone of a repository strangers read: nothing is sent unless `co names push` passes.
 
 use std::fs;
 use std::path::PathBuf;
@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 use super::text;
 
-/// A checkout holding the hook co lays, and the search it runs where one is given.
+/// A checkout holding the hook co lays, and a `bin/co` in place of the search where one is given.
 struct Checkout(TempDir);
 
 impl Checkout {
@@ -20,13 +20,14 @@ impl Checkout {
         fs::create_dir_all(hook.parent().expect("its folder")).expect("its folder");
         hook.script(&text(Laid::PublicPrePush)).expect("the hook");
         if let Some(search) = search {
+            fs::create_dir_all(checkout.0.path().join("bin")).expect("bin");
             checkout.search().script(search).expect("the search");
         }
         checkout
     }
 
     fn search(&self) -> PathBuf {
-        self.0.path().join("build/names.sh")
+        self.0.path().join("bin/co")
     }
 
     /// The hook as git runs it before a push to `origin`.
@@ -50,9 +51,9 @@ fn nothing_is_pushed_where_the_search_fails() {
     assert!(!Checkout::open(Some("#!/bin/sh\nexit 1\n")).push().success());
 }
 
-/// The search is asked of the push, by its remote. Break: leave `push` or the remote out of the call.
+/// The search is asked of the push, by its remote. Break: leave `names push` or the remote out of the call.
 #[test]
 fn a_push_the_search_passes_goes() {
-    let checkout = Checkout::open(Some("#!/bin/sh\n[ \"$1 $2\" = \"push origin\" ]\n"));
+    let checkout = Checkout::open(Some("#!/bin/sh\n[ \"$1 $2 $3\" = \"names push origin\" ]\n"));
     assert!(checkout.push().success());
 }

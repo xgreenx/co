@@ -77,6 +77,9 @@ pub struct Entry {
     /// Which of its lane's places it took then, from 1 on.
     #[serde(default)]
     pub place: Option<usize>,
+    /// Whether it went quietly then: by itself, with one job.
+    #[serde(default)]
+    pub quiet: bool,
     /// Its last try on another machine that ran nothing of it, while it waits for that machine to answer somebody.
     #[serde(default)]
     pub shut: Option<Shut>,

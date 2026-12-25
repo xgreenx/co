@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use clap::CommandFactory as _;
@@ -44,12 +44,16 @@ static DOCUMENT: LazyLock<Regex> = pattern!(r"`(docs/[\w.-]+\.md)`");
 /// A step of the flow's table, and one of the short flow.
 static STEP: LazyLock<Regex> = pattern!(r"(?m)^\| (\d+) \| \*\*([^*]+)\*\*");
 static SHORT_STEP: LazyLock<Regex> = pattern!(r"(?m)^(\d+)\. \*\*([^*]+)\*\*");
+/// The line of a file that a fault names, `:12:`: lines above it that come or go move it.
+static LINE: LazyLock<Regex> = pattern!(r":\d+:");
 /// The title of a decision, and of its rule.
 static DECISION: LazyLock<Regex> = pattern!(r"(?m)^- \*\*(D-\d{3}) .*$");
 
 /// What a check found.
 #[derive(Debug, Default)]
 pub struct Found {
+    /// The checkout it looked at.
+    root: PathBuf,
     wrong: Vec<String>,
     told: Vec<String>,
     /// What is wrong in the skills of the home: none of the checkout's, so no fault of it.
@@ -63,7 +67,10 @@ impl Found {
             .canonicalize()
             .map_err(|e| Refusal::new(format!("{}: {e}", root.display())))?;
         let build = Build::at(root.join("build"));
-        let mut found = Found::default();
+        let mut found = Found {
+            root: root.clone(),
+            ..Found::default()
+        };
         let expected = match build.read::<Expected>(FILE) {
             Ok(expected) => Some(expected),
             Err(e) => {
@@ -91,6 +98,19 @@ impl Found {
     /// Each thing that is wrong.
     pub fn wrong(&self) -> &[String] {
         &self.wrong
+    }
+
+    /// What is wrong here that `before` doesn't have, whatever line of a file and whatever checkout each names.
+    pub fn beyond(&self, before: &Found) -> Vec<&str> {
+        let had: BTreeSet<String> = before.wrong.iter().map(|fault| before.said(fault)).collect();
+        let new = self.wrong.iter().filter(|fault| !had.contains(&self.said(fault)));
+        new.map(String::as_str).collect()
+    }
+
+    /// `fault` without the checkout's folder and the line of a file it names.
+    fn said(&self, fault: &str) -> String {
+        let fault = fault.replace(&self.root.display().to_string(), "");
+        LINE.replace_all(&fault, ":").into_owned()
     }
 
     /// Notes what `checked` says is wrong with `what`.
@@ -178,7 +198,14 @@ impl Found {
                 return;
             }
         };
-        for hook in Installed::ALL {
+        let needed = match Installed::of(root) {
+            Ok(needed) => needed,
+            Err(e) => {
+                self.wrong.push(format!("git's hooks: {e}"));
+                return;
+            }
+        };
+        for hook in needed {
             let path = hooks.path(hook.name());
             match hook.unlike(&hooks, places) {
                 Ok(None) => {}
