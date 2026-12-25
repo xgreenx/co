@@ -21,7 +21,7 @@ use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, DirectoryError, Member, Roster, RosterError, Session};
 use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
-use co_store::{Plan, Row, Stands, Wait, Waits};
+use co_store::{Need, Plan, Row, Stands, Wait, Waits, What};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
@@ -186,15 +186,25 @@ pub struct Company<'a, S = Store> {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// How the questions of the open ones of `tasks` stand, which every wait of a row on one reads. Asked before a
-    /// write, which holds the store while it lasts.
+    /// How the questions stand that the open ones of `tasks` wait for, which every wait of a row reads. Asked before a
+    /// write, which holds the store while it lasts, and only where a let-go or a plan's row names a question.
     pub fn questions_of(&self, tasks: &[Arc<Task>]) -> Result<TaskQuestions, CompanyError> {
-        let open: Vec<TaskId> = tasks
-            .iter()
-            .filter(|task| task.open())
-            .filter_map(|task| task.id.parse().ok())
-            .collect();
-        Ok(self.questions.of(&open)?)
+        let store = self.store.as_ref();
+        let names_one = |task: &Arc<Task>| -> Result<bool, StoreError> {
+            let question = |need: &Need| matches!(need.what, What::Question { .. });
+            let rows = Plan::from(store.text(&task.id, TaskFile::Plan)?.as_str()).rows();
+            Ok(!task.row_lefts.is_empty() || rows.iter().flat_map(|row| &row.needs).any(question))
+        };
+        let mut asking = Vec::new();
+        for task in tasks.iter().filter(|task| task.open()) {
+            if names_one(task)? {
+                asking.extend(task.id.parse::<TaskId>().ok());
+            }
+        }
+        match asking.is_empty() {
+            true => Ok(TaskQuestions::default()),
+            false => Ok(self.questions.of(&asking)?),
+        }
     }
 
     /// The member of `roster` this session is, refused to one that is none.
