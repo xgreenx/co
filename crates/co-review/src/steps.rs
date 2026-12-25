@@ -53,10 +53,20 @@ impl Company<'_> {
             let step = steps
                 .numbered(number)
                 .ok_or_else(|| Refusal::new(format!("{row} has {} steps, and no step {number}", steps.all())))?;
-            if step.text.sight().is_some() {
+            if step.mark.is_some() == done {
+                return Ok(Stepped {
+                    steps: steps.clone(),
+                    lost: Vec::new(),
+                });
+            }
+            if let Some(shown) = &step.shown {
+                return Err(Refusal::new(format!("`co` saw `{shown}`, so `{}` is done", step.text)).into());
+            }
+            if done && step.text.sight().is_some() && !steps.takes_by_hand(step) {
                 return Err(Refusal::new(format!(
                     "`co` marks `{}` by itself: a step `request:` with a request linked to the row, `merged:` with its \
-                     merge, `live:` with `co finish --seen`",
+                     merge, `live:` with `co finish --seen`. By hand it is marked for a request that was over before \
+                     the row had steps, and none is left",
                     step.text
                 ))
                 .into());

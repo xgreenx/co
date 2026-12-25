@@ -1,13 +1,14 @@
 //! How long the rows of a take may take, by their points.
 
+use std::error::Error;
 use std::fs;
 
 use co_core::Build;
 use co_ledger::gripes::Minutes;
-use co_review::time_given::{TimeGiven, Times};
+use co_ledger::times::{TimeGiven, Times};
 use co_store::Plan;
 
-use crate::fixture::Outcome;
+type Outcome = Result<(), Box<dyn Error>>;
 
 const TIMES: &str = "[points]\n0 = \"30m\"\n3 = \"1h\"\n5 = \"1h30m\"\n";
 

@@ -1,0 +1,102 @@
+//! What GitHub shows to a stranger.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::time::Duration;
+
+use co_core::{Command, CommandRunner, Done, Env, Repo, Sha};
+
+use super::Stays;
+use super::git::Git;
+
+/// How long GitHub has to name its branches, and to hand out a commit.
+const NAMES: Duration = Duration::from_secs(20);
+const FETCH: Duration = Duration::from_secs(60);
+
+/// What git says where GitHub asks a stranger to sign in: the repository is private, or there is none.
+const HIDDEN: &str = "could not read Username";
+
+/// GitHub, asked as somebody it does not know.
+pub(crate) struct GitHub<'a> {
+    pub(crate) address: &'a str,
+    pub(crate) runner: &'a dyn CommandRunner,
+}
+
+/// What it shows of a repository now.
+pub(crate) struct Shown {
+    /// The head of `main`, which the clone holds then.
+    pub(crate) main: Sha,
+    /// The heads of all branches and pull requests.
+    pub(crate) heads: BTreeSet<Sha>,
+}
+
+impl GitHub<'_> {
+    /// Runs git in `folder` with no helper, no settings and no question, so it has no sign-in to offer. It goes by the
+    /// address's scheme alone, which is https for GitHub.
+    fn ask(&self, folder: &Path, words: &[&str], deadline: Duration) -> Result<Done, Stays> {
+        let scheme = self.address.split(':').next().unwrap_or_default();
+        let env = [
+            ("PATH", "/usr/bin:/bin"),
+            ("HOME", "/var/empty"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_TERMINAL_PROMPT", "0"),
+            ("GIT_ASKPASS", "/usr/bin/false"),
+            ("GIT_ALLOW_PROTOCOL", scheme),
+        ];
+        let env = Env(env
+            .map(|(name, value)| (name.into(), value.into()))
+            .into_iter()
+            .collect());
+        let argv = ["/usr/bin/git", "-c", "credential.helper="].iter().chain(words);
+        let command = Command::new(argv.map(|word| (*word).to_owned()), deadline);
+        let done = self.runner.run(&command.cwd(folder).env(env));
+        done.map_err(|error| {
+            tracing::warn!(%error, "co run: GitHub does not say what it shows");
+            Stays::Shut("GitHub does not answer".to_owned())
+        })
+    }
+
+    /// What it shows of `repo`. The head of `main` is in the clone then: without it, what the clone has of `main` would
+    /// count as shown to nobody.
+    pub(crate) fn shown(&self, git: &Git<'_>, repo: &Repo) -> Result<Shown, Stays> {
+        let from = format!("{}/{repo}", self.address);
+        let asked = self.ask(Path::new("/"), &["ls-remote", &from], NAMES)?;
+        if asked.said().contains(HIDDEN) {
+            return Err(Stays::here("GitHub shows its repository to no stranger"));
+        }
+        if !asked.succeeded() {
+            return Err(Stays::Shut("GitHub does not answer".to_owned()));
+        }
+        let named = String::from_utf8_lossy(&asked.stdout);
+        let heads: BTreeMap<&str, Sha> = named
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .filter_map(|(commit, name)| Some((name, commit.parse().ok()?)))
+            .collect();
+        let Some(main) = heads.get("refs/heads/main").cloned() else {
+            return Err(Stays::here("its repository has no main"));
+        };
+        if !git.holds(&main)? {
+            // It writes no ref and no FETCH_HEAD, so the member's clone looks as before.
+            let words = [
+                "-c",
+                "gc.auto=0",
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--no-recurse-submodules",
+                &from,
+                main.as_str(),
+            ];
+            if !self.ask(git.clone, &words, FETCH)?.succeeded() {
+                return Err(Stays::Shut("GitHub does not hand out its main".to_owned()));
+            }
+        }
+        Ok(Shown {
+            main,
+            heads: heads.into_values().collect(),
+        })
+    }
+}

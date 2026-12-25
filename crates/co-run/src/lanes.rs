@@ -9,6 +9,7 @@ use co_core::{Build, ConfigError, Refusal, Repo};
 use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 
+use crate::away::Leaves;
 use crate::copies::{Building, Copies};
 use crate::entry::What;
 use crate::quiet::{Quiet, Quietly};
@@ -31,6 +32,8 @@ pub struct Lanes {
     /// How many runs another machine takes at once.
     #[serde(default = "Lanes::one")]
     away: NonZeroUsize,
+    /// What another machine may run; without it the script of each repository alone says no.
+    leaves: Option<Leaves>,
     /// With fewer GB free on the disk, a run here first removes the programs that ended runs built; never without it.
     programs_need_gb: Option<u64>,
     #[serde(default)]
@@ -99,7 +102,7 @@ impl Places {
 /// A program the queue may start, with the first word after it where it needs one: `cargo test`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(from = "String")]
-struct Program(Vec<String>);
+pub(crate) struct Program(Vec<String>);
 
 impl From<String> for Program {
     fn from(listed: String) -> Program {
@@ -152,7 +155,7 @@ pub struct Ci {
 }
 
 impl Program {
-    fn starts(&self, command: &[String]) -> bool {
+    pub(crate) fn starts(&self, command: &[String]) -> bool {
         !self.0.is_empty() && command.starts_with(&self.0)
     }
 }
@@ -405,6 +408,11 @@ impl Lanes {
     /// The GB that stay free on the disk before any program that a run built.
     pub fn programs_need_gb(&self) -> Option<u64> {
         self.programs_need_gb
+    }
+
+    /// What another machine may run; none where the settings don't say it.
+    pub fn leaving(&self) -> Option<&Leaves> {
+        self.leaves.as_ref()
     }
 
     /// Whether `what` asks another machine first: its repository has a script for that, and nothing binds it to this
