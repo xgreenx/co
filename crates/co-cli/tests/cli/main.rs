@@ -55,6 +55,7 @@ mod publish;
 mod push_stop;
 mod queue;
 mod ran;
+mod rehearsal;
 mod renamed;
 mod repaired;
 mod resumer;

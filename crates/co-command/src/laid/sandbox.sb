@@ -1,0 +1,39 @@
+; What the company's application in Slack can reach on this Mac: the system, its own folder, the clones it answers
+; from, the door to the team, and servers on port 443. HOME is the home folder, CO the program, GIT and CLAUDE the two it
+; starts beside curl, DOOR the door's socket, each without a symbolic link in it. What it starts stands in the same
+; sandbox.
+(version 1)
+(allow default)
+
+; Everybody's files, and what any program leaves for another.
+(deny file-read* file-write* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp")
+  (subpath "/private/var/folders") (subpath (param "HOME")))
+(allow file-read-metadata (subpath (param "HOME")) (literal "/Users"))
+; What `co` reads at its start: its settings beside it, and two of the company's tables.
+(allow file-read* (literal (string-append (param "CO") ".toml"))
+  (literal (string-append (param "HOME") "/@CHECKOUT@/build/routing.toml"))
+  (literal (string-append (param "HOME") "/@CHECKOUT@/build/approvals.toml")))
+(allow file-read* (literal (param "CO")) (literal (param "GIT")) (literal (param "CLAUDE"))
+  (subpath (string-append (param "HOME") "/.local/share/co/slack")))
+(allow file-read* file-write* (subpath (string-append (param "HOME") "/.config/co/slack")))
+(deny file-write* (require-not (require-any (subpath (string-append (param "HOME") "/.config/co/slack"))
+  (literal "/dev/null"))))
+
+; This Mac's own servers and other programs' sockets stay closed, but for the door and the names of hosts.
+(deny network*)
+(allow network-outbound (remote tcp "*:443"))
+(deny network-outbound (remote ip "localhost:*"))
+(allow network-outbound (literal "/private/var/run/mDNSResponder") (literal (param "DOOR")))
+
+; No service of the system: none of the four programs needs one. So the keychain, the clipboard and the settings of other
+; programs are closed, and nothing is started outside, an application that macOS opens included.
+(deny mach-lookup)
+(deny mach-register)
+(deny user-preference*)
+(deny appleevent-send)
+(deny lsopen)
+(deny job-creation)
+(deny process-exec*)
+(allow process-exec* (literal (param "CO")) (literal (param "GIT")) (literal (param "CLAUDE")) (literal "/usr/bin/curl"))
+(deny signal)
+(allow signal (target same-sandbox))

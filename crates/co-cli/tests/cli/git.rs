@@ -14,10 +14,10 @@ use crate::settings::settings;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
-/// The shim's text.
-const SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/laid/git");
-/// The hook that checks a push's address.
-const HOOK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/laid/pre-push");
+/// The shim's text, as co lays it at `bin/shims/git`.
+const SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../co-command/src/laid/git-shim.sh");
+/// The hook that checks a push's address, as co lays it at `build/git-hooks/company/pre-push`.
+const HOOK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../co-command/src/laid/pre-push.sh");
 /// The repository that [`settings`] names.
 const REPOSITORY: &str = "lin/office";
 /// The author that the settings' App writes as.
@@ -229,6 +229,39 @@ fn git_runs_with_two_transports_and_traces_that_hide_credentials() -> Outcome {
                 assert_eq!(String::from_utf8(out.stdout)?, line, "{program}: {set:?}");
             }
         }
+    }
+    Ok(())
+}
+
+/// The shim never runs itself or another copy of it, however PATH spells their folders. The limit on its processor time
+/// ends one that would. Breaks, each in turn: keep the slashes at a folder's end, and two copies call each other; leave
+/// out the look for its own file.
+#[test]
+fn a_read_finds_the_real_git_behind_each_spelling_of_the_shims_folder() -> Outcome {
+    let office = Office::open()?;
+    let real = office.echoing()?;
+    fs::create_dir_all(office.path("copy/shims"))?;
+    office.path("copy/shims/git").copy_of(Path::new(SHIM))?;
+    symlink(office.path("main/bin/shims"), office.path("other"))?;
+    let shim = office.path("main/bin/shims/git").display().to_string();
+    for folders in [
+        &["main/bin/shims"][..],
+        &["main/bin/shims/"],
+        &["main/bin/shims//"],
+        &["copy/shims/", "main/bin/shims/"],
+        &["other"],
+    ] {
+        let shims: String = folders
+            .iter()
+            .map(|folder| format!("{}:", office.path(folder).display()))
+            .collect();
+        let limited = ["-c", "ulimit -t 2; exec \"$0\" status", &shim];
+        let out = office
+            .command("/bin/sh", "clone", &limited)
+            .env("PATH", format!("{shims}{real}"))
+            .output()?;
+        let said = String::from_utf8(out.stdout)?;
+        assert_eq!(said, "git https:file hidden status\n", "{folders:?}: {}", out.status);
     }
     Ok(())
 }

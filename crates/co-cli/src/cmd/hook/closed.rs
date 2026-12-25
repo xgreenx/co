@@ -1573,7 +1573,8 @@ impl Look<'_> {
         }
         if program == "find" {
             let runs = ran.args.iter().any(|arg| RUNNERS.contains(&arg.as_str()));
-            return kept_in(args, runs);
+            let words: Vec<&str> = args.collect();
+            return kept_in(&words, runs);
         }
         let speaks = SPEAKERS.contains(&program);
         let digs = program == "git" && matches!(ran.verb(), Some("diff" | "log" | "show"));
@@ -2209,13 +2210,20 @@ fn goes_on(code: &str) -> bool {
 }
 
 /// The arguments of `find` without the paths it leaves out, as the one after `-not -path`: where it `runs` a program,
-/// without any path it tests, since `Search` holds those against what it finds.
-fn kept_in<'r>(args: impl Iterator<Item = &'r str>, runs: bool) -> Vec<&'r str> {
+/// without any path it tests, since `Search` holds those against what it finds. Nor does a pattern name a path where the
+/// `find` neither shows nor enters a folder that passes it, as the one of `-name target -prune`.
+fn kept_in<'r>(args: &[&'r str], runs: bool) -> Vec<&'r str> {
+    let find = Find::of(args);
+    let pruned = |test: &str, pattern: &str| {
+        let mut tests = find.patterns.iter().copied();
+        tests.any(|own| own.test == test && own.pattern == pattern && find.passes_folders(own))
+    };
     let mut before = ("", "");
+    let args = args.iter().copied();
     args.filter(|arg| {
         let (not, option) = before;
         before = (option, arg);
-        !((runs || matches!(not, "-not" | "!")) && PATHS.contains(&option))
+        !((runs || matches!(not, "-not" | "!")) && PATHS.contains(&option) || pruned(option, arg))
     })
     .collect()
 }

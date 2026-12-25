@@ -39,7 +39,7 @@ mod pr_state;
 mod process;
 mod realpath;
 mod refusal;
-mod replace;
+pub mod replace;
 mod role;
 mod row_id;
 mod scoped;

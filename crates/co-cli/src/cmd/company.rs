@@ -22,6 +22,7 @@ use co_core::{
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, MainRow};
 use co_ledger::needs::Question;
+use co_ledger::times::Times;
 use co_ledger::{Consent, ConsentError};
 use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
 use co_messages::messages::record::{IdError, MergeLine};
@@ -51,7 +52,6 @@ use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
 use co_review::split::{Needs, SplitAnswer};
-use co_review::time_given::Times;
 use co_review::verdict::{Judgment, Word};
 use co_review::wanted::Wanted;
 use co_store::Row;

@@ -16,6 +16,7 @@ pub mod board;
 pub mod by_id;
 pub mod called;
 pub mod goal;
+pub mod hooks;
 pub mod index;
 pub mod log;
 pub mod order;

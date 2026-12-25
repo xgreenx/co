@@ -1,0 +1,6 @@
+# git's settings in each clone of a public repository of ours: `public.config`, which every session's settings include,
+# includes this file there.
+[user]
+	email = your-login@users.noreply.github.com
+[core]
+	hooksPath = ~/your-company/build/git-hooks/program

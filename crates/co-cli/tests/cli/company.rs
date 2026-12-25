@@ -19,14 +19,14 @@ use co_core::Home;
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{
-    At, Blocker, Body, Build, Env, Pid, PieceNamed, PrLinked, PrSettled, PrState, PullRequestRef, Refusal,
+    At, Blocker, Body, Build, Env, Pid, PieceNamed, PrLinked, PrRow, PrSettled, PrState, PullRequestRef, Refusal,
     SessionRecord, SystemClock, TaskId, WATCHER,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::name;
 use co_fixtures::store::git;
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, pull, session};
+use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, linked, pull, session};
 use co_fixtures::transcript::StopMark;
 use co_github::{Carry, Known};
 use co_messages::envelope::{
@@ -1806,6 +1806,26 @@ impl Desk {
     /// Writes `text` as that plan, past the command.
     pub(crate) fn plans(&self, text: &str) {
         fs::write(self.case.path("plan.md"), text).expect("a plan");
+    }
+
+    /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.
+    pub(crate) fn merged(&self, url: &str, row: &str) {
+        let of = PrRow {
+            url: pull(url),
+            row: row.to_owned(),
+            beside: Vec::new(),
+        };
+        let settled = PrSettled {
+            url: pull(url),
+            state: PrState::Merged,
+        };
+        for body in [linked(url), of.into(), settled.into()] {
+            let written = self
+                .case
+                .folder
+                .append(&self.case.task, &session("local_developer"), body, None);
+            written.expect("an event");
+        }
     }
 
     /// Puts `now` where the routing table says `was`.
