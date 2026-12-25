@@ -17,7 +17,7 @@ const ASKED: &str = "M-0001";
 
 /// A message of `sender`.
 fn sent(sender: &str, text: String) -> Record {
-    let at: At = "2026-01-05T10:00:00Z".parse().expect("a time");
+    let at: At = "2026-01-05T10:00:00+00:00".parse().expect("a time");
     Record::Sent(Sent {
         id: "M-0002".parse().expect("an id"),
         at,
