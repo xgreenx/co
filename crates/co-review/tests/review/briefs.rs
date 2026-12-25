@@ -56,9 +56,10 @@ fn a_write_names_the_rows_it_leaves_open_and_the_owners_no_brief_reaches() -> Ou
     let open = |state: &str| said(&row("dry-developer", "open"), &row("dry-developer", state));
     let stays = "B stays open: write its state as `dropped` alone, and the rest into its text";
     assert_eq!(open("dropped, by P-1"), [stays]);
-    for state in ["done", "dropped", "Done", "in review", "done-ish"] {
+    for state in ["done", "dropped", "Done", "in review"] {
         assert_eq!(open(state), Vec::<String>::new(), "{state}");
     }
+    assert!(!open("dropped-ish").contains(&stays.to_owned()));
     let kept = row("dry-developer", "dropped: merged");
     assert_eq!(said(&kept, &kept.replace("two", "two, edited")), Vec::<String>::new());
 

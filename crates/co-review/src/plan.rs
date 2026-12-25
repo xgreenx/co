@@ -479,7 +479,8 @@ impl Planned {
                     "{id} stays open: write its state as `dropped` alone, and the rest into its text"
                 ));
             }
-            if let Some(hold) = row.on_hold().filter(|_| restated && row.held_for().is_empty()) {
+            let endless = restated && !row.half_closed() && row.held_for().is_empty();
+            if let Some(hold) = row.on_hold().filter(|_| endless) {
                 let mut words = hold.split(|c: char| !c.is_alphanumeric());
                 let owner = |word: &str| {
                     [OWNER_WORD, &*OWNER_NAME_WORD]
