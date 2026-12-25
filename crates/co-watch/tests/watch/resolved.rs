@@ -3,9 +3,7 @@
 use std::fs;
 use std::slice;
 use std::sync::Arc;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use co_core::{Finished, Moved, Orbit, Paused, PrLinked, PrSettled, PrState, Refusal, Resumed, RowMoved};
 use co_fixtures::pr;
@@ -50,7 +48,7 @@ impl Offering for To {
 
 impl Offering for AtWork {
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
-        Ok(rows.iter().map(|_| Offer::AtWork).collect())
+        Ok(rows.iter().map(|_| Offer::Told(Vec::new())).collect())
     }
 }
 
@@ -103,8 +101,6 @@ impl Desk {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(&self.room),
             offers,
-            owes: Arc::default(),
-            rest: Duration::ZERO,
         }
     }
 
@@ -299,18 +295,6 @@ fn the_rows_that_come_free_at_once_are_offered_by_their_orbit() {
     assert_eq!(texts, ["T-0001 Second is free", "T-0001 First is free"]);
 }
 
-/// Break: read who had the row from the last pass alone, and the member who lost it is offered it once at rest.
-#[test]
-fn an_offer_that_waits_keeps_who_had_the_row() {
-    let desk = Desk::waits(&["| New | dry-peer (took; was free (developer)) | | open |"]);
-    assert_eq!(desk.heard(), []);
-    desk.after(&["| New | free (developer) | | open |"]);
-    for _ in 0..2 {
-        assert_eq!(desk.duties.turn(&mut desk.duty(AtWork)), Passed::Told(Vec::new()));
-    }
-    assert_eq!(desk.heard(), [told(PEER, "T-0001 New is free, dry-peer had it")]);
-}
-
 /// Break: tell nobody, and a member whose own row was let go by the one who took it never hears that it is theirs.
 #[test]
 fn a_row_meant_for_a_member_is_told_to_them_when_another_lets_it_go() {
@@ -338,76 +322,27 @@ fn a_record_of_the_waiting_rows_alone_offers_none_but_those() {
     assert_eq!(duty.pass(&mut told, now).unwrap(), []);
 }
 
-/// Breaks: tell the lead that no member can take the row, or forget it once nobody at rest heard of it; follow the
-/// store alone, and the last wait never ends.
+/// A member at work hears of its next piece as its turn ends. Breaks: tell the lead that no member can take the row; or
+/// offer it again at a later pass, and a member hears of it twice.
 #[test]
-fn a_free_row_is_offered_once_a_member_comes_to_rest() {
+fn a_row_that_comes_free_while_its_takers_work_is_offered_to_nobody() {
     let free = "| Last | free (developer) | Mark | waiting |";
     let desk = Desk::waits(&["| Mark | dry-developer | | open |", free]);
     assert_eq!(desk.heard(), []);
     desk.after(&["| Mark | dry-developer | | done |", free]);
-    let mut busy = desk.duty(AtWork);
-    let mut news = busy.news().unwrap().unwrap();
-    news.wait().unwrap();
-    assert_eq!(desk.duties.turn(&mut busy), Passed::Told(Vec::new()));
-    desk.room.moved(Part::Staff);
-    news.wait().unwrap();
-    assert_eq!(desk.heard(), [told(PEER, "T-0001 Last is free")]);
+    assert_eq!(desk.duties.turn(&mut desk.duty(AtWork)), Passed::Told(Vec::new()));
     assert_eq!(desk.heard(), []);
 }
 
-/// Break: ask whether an offer is owed before the wait and not at each look, and the row waits for the next change of a
-/// plan.
+/// Break: follow no change of the store, and a row that comes free is offered an hour later.
 #[test]
-fn a_wait_that_began_before_an_offer_was_owed_ends_with_the_sessions() {
+fn a_changed_plan_brings_a_pass() {
     let desk = Desk::waits(&[]);
-    assert_eq!(desk.heard(), []);
+    let mut news = desk.duty(AtWork).news().unwrap().unwrap();
+    news.wait().unwrap();
     desk.after(&["| Last | free (developer) | | open |"]);
-    let mut busy = desk.duty(AtWork);
-    let mut news = busy.news().unwrap().unwrap();
-    news.wait().unwrap();
-    let (says, heard) = mpsc::channel();
-    let waiting = thread::spawn(move || {
-        says.send(()).unwrap();
-        news.wait().unwrap();
-        says.send(()).unwrap();
-    });
-    heard.recv().unwrap();
-    let still = heard.recv_timeout(Duration::from_millis(200));
-    assert_eq!(still, Err(RecvTimeoutError::Timeout), "nothing ends the wait yet");
-    assert_eq!(desk.duties.turn(&mut busy), Passed::Told(Vec::new()));
-    desk.room.moved(Part::Staff);
-    heard.recv_timeout(Duration::from_secs(10)).unwrap();
-    waiting.join().unwrap();
-}
-
-/// Breaks: bring a pass at each change of the sessions, forget one that came while they rested, or let a change of the
-/// plan wait with them.
-#[test]
-fn the_sessions_bring_a_pass_once_in_their_rest_and_the_plan_at_once() {
-    let free = "| Last | free (developer) | | open |";
-    let desk = Desk::waits(&[]);
-    assert_eq!(desk.heard(), []);
-    desk.after(&[free]);
-    let mut busy = desk.duty(AtWork);
-    busy.rest = Duration::from_millis(300);
-    let mut news = busy.news().unwrap().unwrap();
-    assert_eq!(desk.duties.turn(&mut busy), Passed::Told(Vec::new()));
-    let first = Instant::now();
-    news.wait().unwrap();
-    desk.room.moved(Part::Staff);
-    news.wait().unwrap();
-    assert!(first.elapsed() >= busy.rest, "{:?}", first.elapsed());
-
-    busy.rest = Duration::from_secs(60 * 60);
-    let mut news = busy.news().unwrap().unwrap();
-    news.wait().unwrap();
-    desk.room.moved(Part::Staff);
-    desk.after(&[free, "| More | free (developer) | | open |"]);
     desk.room.moved(Part::Store);
-    let changed = Instant::now();
     news.wait().unwrap();
-    assert!(changed.elapsed() < busy.rest);
 }
 
 /// Break: tell the owner of a row that a person holds, or of an edit that took the name out as of an end.

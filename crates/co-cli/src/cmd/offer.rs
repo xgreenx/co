@@ -169,9 +169,6 @@ impl LiveOffers {
             .filter(|member| Some(member.name.as_str()) == left)
             .collect();
         let hearing = if first.is_empty() { resting } else { first };
-        if hearing.is_empty() {
-            return Offer::AtWork;
-        }
         let text = Offered {
             task: &one.task.id,
             freed,
