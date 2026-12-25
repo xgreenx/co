@@ -9,8 +9,8 @@ use std::str::FromStr;
 
 use co_core::company::OWNER;
 use co_core::{
-    Acts, AskedMethod, At, AtError, Critical, Decision, DecisionId, GateName, MANAGER, PrState, PullRequestRef,
-    Refusal, RowIdError, Ruling, Sha,
+    Acts, AskedMethod, At, AtError, Critical, Decision, DecisionId, GateName, MANAGER, Message, PrState,
+    PullRequestRef, Refusal, RowIdError, Ruling, Sha,
 };
 use co_github::{
     Act, ActError, Acting, AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Note,
@@ -19,7 +19,7 @@ use co_github::{
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
 use co_store::called::called;
-use co_store::task::{Judge, Listing, Task, Tasks};
+use co_store::task::{Judge, Listing, Pin, Proven, Task, Tasks};
 use thiserror::Error;
 
 use crate::answers::AskedAt;
@@ -27,6 +27,7 @@ use crate::company::{Company, CompanyError};
 use crate::decided::Yes;
 use crate::holds::Held;
 use crate::state::{LastVerdict, Quoted, Standing, State};
+use crate::verdict::Writer;
 
 /// What keeps a request from merging inside a joint one.
 pub(crate) enum PartStop {
@@ -276,6 +277,8 @@ pub struct Mergeable<'a> {
     unnamed: Vec<String>,
     /// The owner's yes, where the merge is theirs.
     yes: Option<Yes>,
+    /// The task that links it and the facts its pinned line moves on, where all four hold.
+    pinned: Option<(String, Proven)>,
 }
 
 impl Mergeable<'_> {
@@ -460,7 +463,7 @@ impl State {
     }
 }
 
-impl<S: AsRef<ReadStore>> Company<'_, S> {
+impl Company<'_> {
     /// Merges each of `requests` on its own as the answer is iterated, in their order: one refused stops no other. Every
     /// PR is read before the first merges. While GitHub works out whether one of them merges it is asked again, and after
     /// that wait every PR is read anew. One that could not merge is read anew once another merged, which may have lifted
@@ -489,10 +492,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 mergeable,
             } = looked;
             let merged = mergeable.map_err(Refusal::from).and_then(|mergeable| {
+                let pinned = mergeable.pinned.clone();
                 mergeable.merge(&by, |method, yes| {
                     // It may take seconds, in which a stop can come.
                     before(request, method);
-                    Ok(self.unstopped(by.github, request, yes)?)
+                    let yes = self.unstopped(by.github, request, yes)?;
+                    if let Some((task_id, proven)) = pinned {
+                        self.proven(request, &task_id, &proven)?;
+                    }
+                    Ok(yes)
                 })
             });
             moved |= merged.is_ok();
@@ -500,6 +508,25 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
+    /// Writes into the thread of `request`'s PR in `task_id`, as this session, the facts its pinned line moves on.
+    fn proven(&mut self, request: &MergeRequest, task_id: &str, proven: &Proven) -> Result<(), CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            let Writer { role, name, .. } = self.pr_writer(&*write, task_id, None, "")?;
+            let message = Message {
+                subject: (&request.pr).into(),
+                sha: request.sha.clone(),
+                role,
+                required: proven.groups.clone().into(),
+                name,
+            };
+            self.append(write, task_id, message.into(), Some(&proven.to_string()))?;
+            Ok(())
+        })
+    }
+}
+
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// [`Company::look`] at each of `requests`, all of them anew once GitHub worked out whether each merges, or the asks
     /// for that are spent.
     fn settled<'r>(
@@ -705,12 +732,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let method = self.method(request, &state.standing.merge)?;
         let unnamed = stops.into_iter().filter(|stop| stop.kind == StopKind::Run);
         let unnamed = unnamed.map(|stop| stop.why).collect();
+        // GitHub's silence here writes no facts: the stops above told it.
+        let pinned = match (&state.reviews, state.pin(github, &self.config.approvals.merge)) {
+            (Some((task_id, _)), Ok(Pin::Proven(proven))) => Some((task_id.clone(), proven.clone())),
+            _ => None,
+        };
         Ok(Mergeable {
             request,
             method,
             base: state.standing.ci.base.clone(),
             unnamed,
             yes: yeses.pop(),
+            pinned,
         })
     }
 
@@ -718,9 +751,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// reviews. It is not open or at another head than `state`'s, and then nothing else is told; it is a draft,
     /// stacked, held by a member or joins a request that is, or goes into a branch that is not the repo's default;
     /// GitHub blocks it; a person's changes request or the manager's changes at its head stand; a review group its
-    /// change needs has not approved it; no merge line names a test run the repo asks for its files. To be read, and
-    /// left out where it is older than the moment `request` names: open points, a reviewer's standing changes, and
-    /// checks that failed or still run.
+    /// change needs has not approved it, but for a pinned line that asks none, on facts GitHub tells now; no merge line
+    /// names a test run the repo asks for its files. To be read, and left out where it is older than the moment
+    /// `request` names: open points, a reviewer's standing changes, and checks that failed or still run.
     pub fn stops(
         &self,
         github: &impl GitHub,
@@ -797,7 +830,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             )));
         }
         if let (Some(_), Some(lacks)) = (&state.reviews, state.approved.lacks()) {
-            stops.push(Stop::new(StopKind::Review, format!("{pr} has {lacks}.")));
+            // Read again at the merge: a pinned line whose four facts hold and that asks no role needs no approve.
+            let pin = state.pin(github, &self.config.approvals.merge);
+            let why = match pin {
+                Ok(Pin::Proven(proven)) if proven.groups.is_empty() => None,
+                Ok(Pin::Not | Pin::Proven(_)) => Some(format!("{pr} has {lacks}.")),
+                Ok(Pin::Unproven(fact)) => {
+                    Some(format!("{pr} has {lacks}, since its pinned line's fact fails: {fact}."))
+                }
+                Err(error) => Some(format!(
+                    "{pr} has {lacks}, since GitHub did not say whether its pinned line may move on no review: {error}."
+                )),
+            };
+            stops.extend(why.map(|why| Stop::new(StopKind::Review, why)));
         }
         let runs = self.unnamed(github, request, state)?.into_iter();
         stops.extend(runs.map(|why| Stop::new(StopKind::Run, why)));

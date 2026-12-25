@@ -90,6 +90,8 @@ pub struct FakeGitHub {
     pub renamed: BTreeMap<String, String>,
     /// The patch of each path that has one, as a PR's own file list gives it.
     pub patches: BTreeMap<String, String>,
+    /// How many lines each path's patch adds and removes, by path; 1 where unnamed.
+    pub changes: BTreeMap<String, u64>,
     /// Each local revision's commit.
     pub commits: BTreeMap<String, String>,
     /// The commits on origin's main.
@@ -845,7 +847,7 @@ impl GitHub for FakeGitHub {
                     previous_filename: previous,
                     blob: None,
                     patch: self.patches.get(path).cloned(),
-                    changes: 1,
+                    changes: self.changes.get(path).copied().unwrap_or(1),
                 }
             })
             .collect())

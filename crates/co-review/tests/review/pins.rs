@@ -3,14 +3,16 @@
 
 use std::collections::BTreeSet;
 
-use co_core::{Build, Config, Critical, Group, HeldBy, Ruling, Sha};
+use co_core::{Build, Config, Critical, Decision, Group, HeldBy, Ruling, Sha};
 use co_fixtures::github::{FakeGitHub, opened};
-use co_fixtures::tasks::{HEAD, URL, commit_id, pull};
-use co_github::{ActionsRun, Compare, Conclusion, FileDiff, JobAttempt, RunEvent, RunStatus};
+use co_fixtures::tasks::{HEAD, URL, commit_id, pull, verdict_of};
+use co_github::{ActionsRun, Compare, Conclusion, FileDiff, JobAttempt, MergeMethod, RunEvent, RunStatus};
 use co_review::live::{Live, Read};
-use co_store::task::{Judge, Said};
+use co_review::merge::{MergeRequest, StopKind};
+use co_store::task::{Judge, Said, Task};
 
-use crate::fixture::Outcome;
+use crate::fixture::{Desk, LATER, Outcome};
+use crate::merge::{Merge, github as merging};
 
 /// A path that the sample tables take a security auditor's and an architect's review for.
 const PATH: &str = "build/company.toml";
@@ -74,12 +76,18 @@ impl Case {
     }
 
     fn github(&self) -> FakeGitHub {
-        let mut github = FakeGitHub::default();
+        let mut github = merging();
         let mut pr = opened(pull(URL), HEAD);
         pr.base_sha = Some(commit_id(BASE));
         github.prs.insert(URL.to_owned(), pr);
         let paths = self.files.iter().map(|file| file.filename.clone()).collect();
         github.files.insert(URL.to_owned(), paths);
+        for file in &self.files {
+            github
+                .patches
+                .extend(file.patch.clone().map(|patch| (file.filename.clone(), patch)));
+            github.changes.insert(file.filename.clone(), file.changes);
+        }
         let compare = Compare {
             files: self.files.clone(),
             merge_base: BASE.to_owned(),
@@ -231,7 +239,11 @@ fn a_pinned_line_that_requires_no_role_moves_on_no_review() -> Outcome {
     assert!(needs.is_empty(), "{needs:?}");
     assert_eq!(ruling, Ruling::Company);
 
-    let (needs, _) = Case { main: vec![], ..Case::good() }.stands_by(&unreviewed)?;
+    let (needs, _) = Case {
+        main: vec![],
+        ..Case::good()
+    }
+    .stands_by(&unreviewed)?;
     assert!(needs.contains(&vec!["security-auditor".to_owned()]), "{needs:?}");
     Ok(())
 }
@@ -247,5 +259,158 @@ fn a_pinned_line_without_its_roles_does_not_read() -> Outcome {
         return Err("a pin without `requires` was read".into());
     };
     assert!(error.to_string().contains("requires"), "{error}");
+    Ok(())
+}
+
+/// A path the merge tests' table asks no test run for.
+const DOCS: &str = "docs/site.toml";
+
+impl Case {
+    /// The same move in [`DOCS`].
+    fn in_docs(mut self) -> Case {
+        self.files[0].filename = DOCS.to_owned();
+        self
+    }
+
+    /// What the review stop of PR 9's merge says on `desk`, if it has one.
+    fn unreviewed(&self, desk: &Desk) -> Outcome<Option<String>> {
+        Case::unreviewed_on(desk, &self.github())
+    }
+
+    /// The same where `github` answers.
+    fn unreviewed_on(desk: &Desk, github: &FakeGitHub) -> Outcome<Option<String>> {
+        let request = MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint: false,
+            unnamed: None,
+            read: None,
+            decision: None,
+            reverts: None,
+        };
+        let mut co = desk.co("team-lead");
+        let state = co.state(github, &request.pr)?;
+        let stops = co.stops(github, &request, &state)?;
+        let mut review = stops.into_iter().filter(|stop| stop.kind == StopKind::Review);
+        Ok(review.next().map(|stop| stop.why))
+    }
+
+    /// The method PR 9 merged by when the team lead asks, having read all before `read`, or why it was refused; and
+    /// its thread.
+    fn merged(&self, desk: &Desk, read: Option<&str>) -> Outcome<(Result<MergeMethod, String>, String)> {
+        let github = self.github();
+        let read = read.map(str::parse).transpose()?;
+        let merged = Merge {
+            desk,
+            github: &github,
+            read,
+        }
+        .by("team-lead")?;
+        Ok((merged, desk.held(&Task::thread_path(&pull(URL)))?))
+    }
+}
+
+/// Breaks: keep `Company::stops`' review stop for a proven move that asks no role, and it asks for an approval; leave
+/// out `Company::proven`, and the thread holds no facts.
+#[test]
+fn a_pinned_line_that_asks_no_role_needs_no_approval_and_its_merge_writes_the_facts() -> Outcome {
+    let desk = Desk::open()?.with_a_line_pinned(DOCS, OF, &[])?;
+    let case = Case::good().in_docs();
+    assert_eq!(case.unreviewed(&desk)?, None);
+    let (merged, thread) = case.merged(&desk, None)?;
+    assert!(merged.is_ok(), "{merged:?}");
+    for fact in [
+        format!("It moves the `commit` line of {DOCS} to {OF}@{NEW}"),
+        "it changes that line and nothing else".to_owned(),
+        format!("{NEW} is on main of {OF}"),
+        format!("it is only ahead of {WAS}"),
+        "every check passed there".to_owned(),
+    ] {
+        assert!(thread.contains(&fact), "{fact} in {thread}");
+    }
+
+    let led = Desk::open()?.with_a_line_pinned(DOCS, OF, &["team-lead"])?;
+    let lacks = case
+        .unreviewed(&led)?
+        .ok_or("no review stop for the team lead's line")?;
+    assert_eq!(lacks, format!("{URL} has no approval of its newest version."));
+    Ok(())
+}
+
+/// Break: drop the objections from `State::unread`, and the move merges over the developer's changes.
+#[test]
+fn a_reviewers_standing_changes_stop_a_pinned_line_that_asks_no_role_until_read() -> Outcome {
+    let desk = Desk::open()?.with_a_line_pinned(DOCS, OF, &[])?;
+    desk.write_as("developer", verdict_of("developer", Decision::Changes))?;
+    let desk = desk.later();
+    let (merged, thread) = Case::good().in_docs().merged(&desk, None)?;
+    let Err(why) = merged else {
+        return Err(format!("merged over the changes: {merged:?}").into());
+    };
+    assert!(why.contains("still asking for changes"), "{why}");
+    assert!(!thread.contains("every check passed there"), "{thread}");
+    let (merged, _) = Case::good().in_docs().merged(&desk, Some(LATER))?;
+    assert!(merged.is_ok(), "{merged:?}");
+    Ok(())
+}
+
+/// Break: let `Company::stops` lift the review stop on any pinned move, and each of these needs no approval.
+#[test]
+fn a_pinned_line_whose_fact_fails_needs_its_approvals_and_names_the_fact() -> Outcome {
+    let desk = Desk::open()?.with_a_line_pinned(DOCS, OF, &[])?;
+    let red = ActionsRun {
+        conclusion: Some(Conclusion::Failure),
+        ..Case::good().run
+    };
+    for (case, fact) in [
+        (
+            Case::patched(&format!("{}\n+other = 1", moves(WAS, NEW)), 3),
+            "it changes more than the `commit` line",
+        ),
+        (
+            Case {
+                main: vec![],
+                ..Case::good()
+            },
+            "is not on its repository's main",
+        ),
+        (
+            Case {
+                follows: vec![],
+                ..Case::good()
+            },
+            "is not only ahead of",
+        ),
+        (
+            Case {
+                run: red,
+                ..Case::good()
+            },
+            "has no run of .github/workflows/ci.yml on main that ended in success",
+        ),
+    ] {
+        let lacks = case.in_docs().unreviewed(&desk)?.ok_or(fact)?;
+        assert!(
+            lacks.contains("no approval of its newest version") && lacks.contains(fact),
+            "{lacks}"
+        );
+    }
+    Ok(())
+}
+
+/// Break: take GitHub's silence on the pinned commit for a proven move, and it needs no approval.
+#[test]
+fn a_pinned_line_needs_its_approvals_while_github_is_silent_on_its_commit() -> Outcome {
+    let desk = Desk::open()?.with_a_line_pinned(DOCS, OF, &[])?;
+    let mut case = Case::good().in_docs();
+    case.main.clear();
+    case.follows.clear();
+    let mut github = case.github();
+    github.lacks.clear();
+    let silent = Case::unreviewed_on(&desk, &github)?.ok_or("no review stop")?;
+    assert!(
+        silent.contains("GitHub did not say whether its pinned line may move"),
+        "{silent}"
+    );
     Ok(())
 }

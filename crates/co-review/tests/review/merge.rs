@@ -240,15 +240,15 @@ pub(crate) fn review(id: u64, state: ReviewState) -> GitHubReview {
 }
 
 /// A merge of PR 9 at [`HEAD`], with the moment `--read` names or none.
-struct Merge<'a> {
-    desk: &'a Desk,
-    github: &'a FakeGitHub,
-    read: Option<At>,
+pub(crate) struct Merge<'a> {
+    pub(crate) desk: &'a Desk,
+    pub(crate) github: &'a FakeGitHub,
+    pub(crate) read: Option<At>,
 }
 
 impl Merge<'_> {
     /// The method GitHub was asked to merge by when the member `key` asks, or why it was refused.
-    fn by(&self, key: &str) -> Outcome<Result<MergeMethod, String>> {
+    pub(crate) fn by(&self, key: &str) -> Outcome<Result<MergeMethod, String>> {
         let Merge { desk, github, read } = *self;
         let request = MergeRequest {
             pr: URL.parse()?,
@@ -946,11 +946,15 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
 #[test]
 fn the_authors_approve_never_stands_for_the_review_of_a_pinned_line() -> Outcome {
     let task = Desk::open()?.task;
-    let desk = Desk::open()?
-        .on_own_checks(vec![&task])?
-        .with_a_line_pinned("docs/site.toml", "team-lead")?;
+    let desk =
+        Desk::open()?
+            .on_own_checks(vec![&task])?
+            .with_a_line_pinned("docs/site.toml", SECOND_REPO, &["team-lead"])?;
     desk.write_as("developer", approve(URL, "developer", &["team-lead"]))?;
-    assert_eq!(desk.stops(None, &["docs/site.toml"])?, lacks("team-lead"));
+    let unproven = "since its pinned line's fact fails: it changes more than the `commit` line of docs/site.toml";
+    let [lacks] = lacks("team-lead");
+    let lacks = lacks.replace("team-lead.", &format!("team-lead, {unproven}."));
+    assert_eq!(desk.stops(None, &["docs/site.toml"])?, [lacks]);
     assert_eq!(desk.stops(None, &["docs/flow.md"])?, [""; 0]);
     Ok(())
 }
