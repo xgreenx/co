@@ -17,7 +17,7 @@ use thiserror::Error;
 use crate::log::LogRow;
 use crate::plan::{Plan, Row};
 use crate::store::StoreError;
-use crate::task::{Task, TaskFile, Tasks};
+use crate::task::{Place, Task, TaskFile, Tasks};
 
 /// The version of the log's lines.
 const VERSION: u32 = 1;
@@ -257,27 +257,37 @@ pub enum End {
     Last,
 }
 
-impl From<Orbit> for End {
-    /// The end nearest to an orbit: only what is wanted now goes first.
-    fn from(orbit: Orbit) -> End {
-        match orbit {
-            Orbit::Now => End::First,
-            Orbit::Next | Orbit::Later => End::Last,
-        }
+impl End {
+    /// The keys of an order that puts `key` at this end of `placed`.
+    pub fn of<K: Clone + PartialEq>(self, key: &K, placed: Vec<Placed<K>>) -> Vec<K> {
+        let at = match self {
+            End::First => 0,
+            End::Last => placed.len(),
+        };
+        Placed::put(key, at, placed)
     }
 }
 
-impl End {
-    /// The keys of an order that puts `key` at this end of `placed`. What is new stays unnamed where it still stands
-    /// last.
-    pub fn of<K: Clone + PartialEq>(self, key: &K, placed: Vec<Placed<K>>) -> Vec<K> {
-        let rest = placed.into_iter().filter(|one| one.key != *key);
-        match self {
-            End::First => {
-                let named = rest.filter(|one| !one.new).map(|one| one.key);
-                iter::once(key.clone()).chain(named).collect()
-            }
-            End::Last => rest.map(|one| one.key).chain(iter::once(key.clone())).collect(),
+impl<K: Clone + PartialEq> Placed<K> {
+    /// The keys of an order that puts `key` behind the first `at` others of `placed`. What is new stays unnamed where it
+    /// still stands last.
+    fn put(key: &K, at: usize, placed: Vec<Placed<K>>) -> Vec<K> {
+        let mut before: Vec<Placed<K>> = placed.into_iter().filter(|one| one.key != *key).collect();
+        let behind = before.split_off(at.min(before.len()));
+        let before = before.into_iter().map(|one| one.key);
+        let behind = behind.into_iter().filter(|one| !one.new).map(|one| one.key);
+        before.chain(iter::once(key.clone())).chain(behind).collect()
+    }
+
+    /// The keys of an order that puts `key` where a move to the orbit `to` wants it: first, behind the last other one that
+    /// `now` says is wanted now, or last.
+    fn on(to: Orbit, key: &K, placed: Vec<Placed<K>>, now: impl Fn(&K) -> bool) -> Vec<K> {
+        let others = placed.iter().filter(|one| one.key != *key);
+        let wanted = others.zip(1..).filter(|(one, _)| now(&one.key)).last();
+        match to {
+            Orbit::Now => End::First.of(key, placed),
+            Orbit::Next => Placed::put(key, wanted.map_or(0, |(_, at)| at), placed),
+            Orbit::Later => End::Last.of(key, placed),
         }
     }
 }
@@ -485,9 +495,10 @@ impl Orders {
         Change::log_text(tasks)?.parse()
     }
 
-    /// Whether one was ever written.
+    /// Whether the manager ever said which work of all tasks comes first: by an order of the tasks, or by a row's own place.
+    /// An order of one task's rows says it of that task alone.
     pub fn stand(&self) -> bool {
-        self.tasks.stands() || !self.rows.is_empty() || self.set.base != Base::default()
+        self.tasks.stands() || self.set.base != Base::default()
     }
 
     /// The open rows of `tasks`, each task with its plan's rows, in the one order they are offered in: the tasks in
@@ -557,15 +568,19 @@ impl Orders {
         let Ok(id) = task.id.parse::<TaskId>() else {
             return Ok(None);
         };
+        let wanted_now = |place: Place| place.orbit == Orbit::Now;
         Ok(match body {
             Body::Moved(moved) if self.tasks.stands() => {
-                let placed = self.placed_tasks(tasks.tasks()?.iter());
+                let listing = tasks.tasks()?;
+                let placed = self.placed_tasks(listing.iter());
+                let wanted = listing.iter().filter(|task| task.place().is_some_and(wanted_now));
+                let now: HashSet<TaskId> = wanted.filter_map(|task| task.id.parse().ok()).collect();
                 Some(Change::Tasks {
                     written: Stamp {
                         base: self.tasks.base,
                         ..written
                     },
-                    keys: End::from(moved.to).of(&id, placed),
+                    keys: Placed::on(moved.to, &id, placed, |key| now.contains(key)),
                 })
             }
             Body::RowMoved(moved) if self.of_task(&id).stands() => {
@@ -583,7 +598,9 @@ impl Orders {
                         base: self.of_task(&id).base,
                         ..written
                     },
-                    keys: End::from(*to).of(&subtask, placed),
+                    keys: Placed::on(*to, &subtask, placed, |key| {
+                        task.row_places.get(&key.row).copied().is_some_and(wanted_now)
+                    }),
                     of: id,
                 })
             }

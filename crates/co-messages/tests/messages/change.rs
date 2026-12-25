@@ -250,12 +250,12 @@ fn each_word_changes_its_task_under_its_number() {
     assert!(!task.merges_without_owner());
 }
 
-/// Once an order is written, a press puts its task or row at an end of it. Breaks: write the task's line alone; or write
-/// an order again when the same word comes again.
+/// Once an order is written, a press moves its task or row in it: to an end, or on `next` behind what is wanted now.
+/// Breaks: write the task's line alone; write an order again when the same word comes again; or put `next` last.
 #[test]
 fn a_press_moves_its_task_and_its_row_in_the_orders_that_stand() {
     let desk = Desk::open();
-    desk.plans(&["A | dev-1 | open", "B | dev-1 | open"]);
+    desk.plans(&["A | dev-1 | open", "B | dev-1 | open", "C | dev-1 | open"]);
     let other: TaskId = desk.tasks.staffed().id.parse().expect("a task's id");
     let written = || Stamp {
         at: "2026-12-17T10:00:00+00:00".parse().expect("a time"),
@@ -273,7 +273,7 @@ fn a_press_moves_its_task_and_its_row_in_the_orders_that_stand() {
     let rows = Order::Subtasks {
         written: written(),
         of: desk.task.clone(),
-        keys: vec![row("A"), row("B")],
+        keys: vec![row("A"), row("B"), row("C")],
     };
     let lines = desk
         .tasks
@@ -286,6 +286,8 @@ fn a_press_moves_its_task_and_its_row_in_the_orders_that_stand() {
     desk.apply(&said).expect("the move");
     desk.apply(&said).expect("the same word again");
     desk.press(2, desk.row_orbit("B", Orbit::Now)).expect("the row's move");
+    desk.press(3, desk.row_orbit("C", Orbit::Next))
+        .expect("the next one's move");
 
     let store = desk.tasks.store();
     let orders = Orders::of(&**store.reading()).expect("the orders");
@@ -305,10 +307,10 @@ fn a_press_moves_its_task_and_its_row_in_the_orders_that_stand() {
     let placed = orders.placed_rows(&desk.stands(), &desk.task, plan.rows());
     assert_eq!(
         placed.into_iter().map(|one| one.key).collect::<Vec<_>>(),
-        [row("B"), row("A")]
+        [row("B"), row("C"), row("A")]
     );
     let log = store.text_at("order/events.jsonl").expect("the log");
-    assert_eq!(log.lines().count(), 4);
+    assert_eq!(log.lines().count(), 5);
 }
 
 /// The daemon can end between the word and its change, so the page sends the form again. Break: change whatever the log

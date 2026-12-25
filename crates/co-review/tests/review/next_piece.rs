@@ -7,6 +7,7 @@ use co_core::{DecisionId, Every, ForWhom, Moved, Orbit, Paused, RowMoved, TaskId
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::next_piece::{Looking, NextPiece, PieceAsk};
+use co_store::order::{End, Subtask};
 use co_store::roster::{Change, Roster};
 use jiff::SignedDuration;
 
@@ -230,6 +231,28 @@ fn the_own_row_on_the_soonest_orbit_comes_first_after_a_recent_ask() -> Outcome 
     assert_eq!(piece.map(|piece| piece.row.id().to_owned()).as_deref(), Some("A"));
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("C"));
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("B"));
+    Ok(())
+}
+
+/// Break: take an order of one task's rows for one of all work, and no recent ask of the owner's goes first any more.
+#[test]
+fn an_order_inside_one_task_leaves_the_recent_asks_first() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[
+        ("A by P-0009", "dev-row", "any", "open"),
+        ("B", "dev-row", "any", "open"),
+    ])?;
+    let second = Subtask {
+        task: desk.id().clone(),
+        row: "B".to_owned(),
+    };
+    desk.co("manager").place_row(&second, End::First)?;
+    let asked = Beside {
+        asked: BTreeSet::from(["P-0009".parse()?]),
+        ..Beside::default()
+    };
+    let piece = desk.piece_beside("dev-row", Ended, &asked)?;
+    assert_eq!(piece.map(|piece| piece.row.id().to_owned()).as_deref(), Some("A"));
     Ok(())
 }
 
