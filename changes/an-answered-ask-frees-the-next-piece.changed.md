@@ -1,0 +1,1 @@
+- **The next piece leaves out a row whose owner waits for an answer.** A member that took a row and asked somebody since is not told to start that row until the answer is there: it hears of its next one. A question it asked counts too, as it did already for the rows that `co` calls quiet.
