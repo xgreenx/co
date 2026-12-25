@@ -38,7 +38,7 @@ pub use stopped::{Failed, FailedRoute, Step, Tell, Told};
 pub use swapped::Job;
 pub use web::Page;
 
-mod beside;
+pub(crate) mod beside;
 mod checked;
 mod fetch;
 pub mod live;
@@ -47,7 +47,7 @@ mod noted;
 mod pin;
 mod stopped;
 mod swapped;
-mod web;
+pub(crate) mod web;
 
 /// The symlink that names the binary serving now.
 pub(crate) const CURRENT: &str = "co-current";

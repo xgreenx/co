@@ -61,23 +61,30 @@ impl PublicClones {
             })
             .collect()
     }
-}
 
-impl fmt::Display for PublicClones {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "# Written by `co hook clones` from `public` in company.toml.")?;
-        for repo in PUBLIC_REPOSITORIES.iter() {
-            writeln!(f, "# {repo}")?;
+    /// The file of a company whose checkout and public repositories these are.
+    pub fn of(checkout: &str, public: &[&str]) -> String {
+        let mut text = "# Written by `co hook clones` from `public` in company.toml.\n".to_owned();
+        for repo in public {
+            text += &format!("# {repo}\n");
             let slashes = repo.replace('/', "/**/");
             for before in ["**/", "*:"] {
                 for after in ["", "/**", ".git", ".git/**"] {
                     let name = PublicClones::in_any_case(&format!("{slashes}{after}"));
-                    writeln!(f, "[includeIf \"hasconfig:remote.*.url:{before}{name}\"]")?;
-                    writeln!(f, "\tpath = ~/{CHECKOUT}/build/git-hooks/program/config")?;
+                    text += &format!(
+                        "[includeIf \"hasconfig:remote.*.url:{before}{name}\"]\n\tpath = \
+                         ~/{checkout}/build/git-hooks/program/config\n"
+                    );
                 }
             }
         }
-        Ok(())
+        text
+    }
+}
+
+impl fmt::Display for PublicClones {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&PublicClones::of(&CHECKOUT, &PUBLIC_REPOSITORIES))
     }
 }
 

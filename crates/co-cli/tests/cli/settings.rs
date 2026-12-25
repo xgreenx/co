@@ -154,21 +154,32 @@ impl Checkout {
         Ok(self)
     }
 
-    /// What `co settings check` prints of it, one line for each fault; its exit code says whether there is one.
-    fn faults(&self) -> Result<Vec<String>, Box<dyn Error>> {
+    /// What `co settings check` prints of it.
+    fn said(&self) -> Result<String, Box<dyn Error>> {
         let installed = Installed::with(&settings("office"))?;
         let ran = Command::new(installed.program()?)
             .args(["settings", "check"])
             .arg(self.0.path())
             .output()?;
-        let faults: Vec<String> = String::from_utf8(ran.stdout)?.lines().map(str::to_owned).collect();
+        let said = String::from_utf8(ran.stdout)?;
+        let faultless = !said.lines().any(|line| line.starts_with("- "));
         assert_eq!(
             ran.status.success(),
-            faults.is_empty(),
-            "{}",
+            faultless,
+            "{said}{}",
             String::from_utf8_lossy(&ran.stderr)
         );
-        Ok(faults)
+        Ok(said)
+    }
+
+    /// The faults among it, one a line.
+    fn faults(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        Ok(self
+            .said()?
+            .lines()
+            .filter(|line| line.starts_with("- "))
+            .map(str::to_owned)
+            .collect())
     }
 }
 
@@ -211,6 +222,174 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
         let faults = Checkout::open()?.turned(expected, from, to)?.faults()?;
         assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
     }
+    Ok(())
+}
+
+/// What co asks of every company. Each is written wrong alone; the break is to leave its question out of `Found::at`.
+#[test]
+fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
+    let (settings, roles) = (".claude/settings.json", "build/roles.toml");
+    for (file, from, to, told) in [
+        (
+            settings,
+            "hook write || true",
+            "hook wrote || true",
+            "no hook as `co hook settings` prints it: PreToolUse for Bash|",
+        ),
+        (
+            settings,
+            "\"timeout\": 30",
+            "\"timeout\": 1",
+            "prints it: SessionStart: \"$HOME/your-company/bin/co\" shims, 30 seconds",
+        ),
+        (
+            settings,
+            "{",
+            "{ \"disableAllHooks\": true,",
+            "`disableAllHooks` turns each hook off",
+        ),
+        (
+            "build/git-hooks/public.config",
+            "[cC][oO]",
+            "co",
+            "it is not what `co hook clones` prints",
+        ),
+        ("build/limits.toml", "", "limit = 1\n", "build/limits.toml: "),
+        (
+            roles,
+            "[role.reviewer]\ntitle = \"Reviewer\"\ncard = \"reviewer\"",
+            "[role.reviewer]\ntitle = \"Reviewer\"\ncard = \"developer\"",
+            "the card reviewer stands there or in docs/org.md, not in both",
+        ),
+        (
+            "build/templates/brief/developer.md",
+            "",
+            "$pr\n",
+            "the brief of developer: ",
+        ),
+        (
+            "build/templates/brief/review.md",
+            "$pr",
+            "$request",
+            "the review brief of reviewer: ",
+        ),
+    ] {
+        let faults = Checkout::open()?.turned(file, from, to)?.faults()?;
+        assert!(
+            faults.iter().any(|fault| fault.contains(told)),
+            "{file}: {told}: {faults:#?}"
+        );
+    }
+    Ok(())
+}
+
+/// A hook of the company's own beside the printed ones is no fault. Break: hold each hook against the printed ones.
+#[test]
+fn a_hook_of_the_company_s_own_is_told_and_no_fault() -> Outcome {
+    let own = "\"Stop\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"bin/bell\" }] },";
+    let checkout = Checkout::open()?.turned(".claude/settings.json", "\"Stop\": [", own)?;
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    assert!(
+        checkout
+            .said()?
+            .contains("a hook that co does not print: Stop: bin/bell")
+    );
+    Ok(())
+}
+
+/// A table that no program reads does nothing, and nobody is told. A reader of the company's own counts where it names
+/// the table. Break: take each reader's word.
+#[test]
+fn a_table_that_nobody_reads_is_a_fault() -> Outcome {
+    let with = |reader: Option<&str>| -> Result<Vec<String>, Box<dyn Error>> {
+        let checkout = Checkout::open()?;
+        fs::write(checkout.0.path().join("build/ideas.toml"), "")?;
+        let Some(text) = reader else { return checkout.faults() };
+        fs::write(checkout.0.path().join("build/daily.py"), text)?;
+        let read_by = "[read-by]\n\"ideas.toml\" = \"build/daily.py\"\n\n[[text]]";
+        checkout.turned("build/expected.toml", "[[text]]", read_by)?.faults()
+    };
+    assert!(with(None)?[0].starts_with("- build/ideas.toml: nobody reads it"));
+    assert!(with(Some("open('other.toml')"))?[0].contains("build/daily.py does not name ideas.toml"));
+    assert!(with(Some("open('ideas.toml')"))?.is_empty());
+    Ok(())
+}
+
+/// The long texts and the short ones beside them. Breaks, each in turn: compare no steps, no decisions, no length of a
+/// rule, no length of them all, and no place of `recall.toml`.
+#[test]
+fn a_short_text_lists_what_the_long_one_has_and_stays_short() -> Outcome {
+    let with = |file: &str, text: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        let checkout = Checkout::open()?;
+        for (name, text) in [
+            ("docs/flow.md", "| 1 | **Intake** | a |\n| 2 | **Plan** | b |\n"),
+            ("docs/flow-steps.md", "1. **Intake** a\n2. **Plan** b\n"),
+            ("docs/decisions.md", "- **D-001 One** a\n- **D-002 Two** b\n"),
+            ("docs/rules.md", "- **D-001 One** a\n- **D-002 Two** b\n"),
+            ("build/recall.toml", "guides = [\"docs\"]\n"),
+            (file, text),
+        ] {
+            fs::write(checkout.0.path().join(name), text)?;
+        }
+        checkout.faults()
+    };
+    assert!(
+        with("docs/other.md", "")?.is_empty(),
+        "{:#?}",
+        with("docs/other.md", "")?
+    );
+    let long = format!("- **D-001 One** {}\n- **D-002 Two** b\n", "a".repeat(420));
+    let agent = "Read `docs/org.md` and `docs/other.md`.";
+    for (file, text, told) in [
+        (
+            "docs/flow-steps.md",
+            "1. **Intake** a\n2. **Planning** b\n",
+            "differs from docs/flow.md in 2 Plan, 2 Planning",
+        ),
+        (
+            "docs/flow-steps.md",
+            "2. **Plan** b\n1. **Intake** a\n",
+            "differs from docs/flow.md in the order, or one twice",
+        ),
+        (
+            "docs/flow.md",
+            "No table.\n",
+            "docs/flow.md: nothing in it reads as docs/flow-steps.md lists it",
+        ),
+        (
+            "docs/rules.md",
+            "- **D-001 One** a\n",
+            "docs/rules.md: it differs from docs/decisions.md in D-002",
+        ),
+        ("docs/rules.md", &long, "docs/rules.md: D-001 has 420 bytes or more"),
+        (
+            "build/recall.toml",
+            "guides = [\"docs\", \"notes\"]\n",
+            "build/recall.toml: notes holds no text",
+        ),
+        ("build/templates/agent.md", agent, "docs/other.md: No such file"),
+    ] {
+        let faults = with(file, text)?;
+        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+    }
+    let checkout = Checkout::open()?;
+    fs::write(
+        checkout.0.path().join("build/templates/agent.md"),
+        "Read `docs/org.md`.",
+    )?;
+    fs::write(
+        checkout.0.path().join("docs/org.md"),
+        format!(
+            "{}{}",
+            fs::read_to_string(checkout.0.path().join("docs/org.md"))?,
+            "a".repeat(19_000)
+        ),
+    )?;
+    let faults = checkout.faults()?;
+    assert!(
+        faults.iter().any(|fault| fault.contains("19000 are too many")),
+        "{faults:#?}"
+    );
     Ok(())
 }
 

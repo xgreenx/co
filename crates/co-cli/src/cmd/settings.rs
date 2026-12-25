@@ -88,9 +88,12 @@ impl Command for SettingsArgs {
     /// reads the names.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         if let Some(Alone::Check { folder }) = self.alone {
-            let found = Found::at(&folder.map_or_else(|| ctx.company.main_checkout(), Ok)?)?;
+            let found = Found::at(
+                &folder.map_or_else(|| ctx.company.main_checkout(), Ok)?,
+                ctx.company.env(),
+            )?;
             ctx.out.print(&found)?;
-            return Ok(match found.is_empty() {
+            return Ok(match found.wrong().is_empty() {
                 true => ExitCode::SUCCESS,
                 false => ExitCode::FAILURE,
             });

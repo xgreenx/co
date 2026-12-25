@@ -1,6 +1,7 @@
 //! `build/expected.toml`: what a company's own settings and texts must answer. `co settings check` asks each line. A
 //! line gives one or more cases of a kind, and in `why` what they hold.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -10,7 +11,7 @@ use co_core::{
     Build, Changed, Command, CommandRunner as _, Config, GateName, Group, Refusal, Repo, Ruling, StaffLimits, System,
     Work,
 };
-use co_roles::roles::{Catalog, Compose, Member, Part, Reviewer, Templates};
+use co_roles::roles::{Catalog, Compose, Member, Part, Reviewer, Role, Templates};
 use serde::Deserialize;
 
 use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
@@ -36,6 +37,9 @@ const SEARCH: Duration = Duration::from_secs(20);
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Expected {
+    /// The tables of `build/` that a program of the company's own reads, each with that program's file.
+    #[serde(default, rename = "read-by")]
+    pub(super) read_by: BTreeMap<String, String>,
     text: Lines<TextLine>,
     trigger: Lines<TriggerLine>,
     closed: Lines<ClosedLine>,
@@ -249,6 +253,42 @@ struct NameLine {
     held: bool,
 }
 
+impl Checkout {
+    /// The brief of `role` for a member of a task.
+    pub(super) fn brief(&self, role: &Role) -> Result<String, String> {
+        let member = Member {
+            task: "T-0001",
+            name: "dev-api",
+            manager: "local_abc",
+            reports: "lead-9",
+            runs: 10,
+            about: None,
+            pin: PIN,
+        };
+        self.compose().brief(role, &member).map_err(|e| e.to_string())
+    }
+
+    /// Its brief for a review.
+    pub(super) fn review(&self, role: &Role) -> Result<String, String> {
+        let reviewer = Reviewer {
+            pr: PR,
+            name: "review-5",
+            manager: "local_abc",
+            runs: 3,
+            pin: PIN,
+            personality: PERSONALITY,
+        };
+        self.compose().review(role, &reviewer).map_err(|e| e.to_string())
+    }
+
+    fn compose(&self) -> Compose<'_> {
+        Compose {
+            root: &self.root,
+            catalog: &self.catalog,
+        }
+    }
+}
+
 /// What is wrong with one line.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Unmet {
@@ -265,22 +305,22 @@ impl fmt::Display for Unmet {
 }
 
 /// What the lines are asked of: one checkout's settings and texts, each read once.
-pub struct Ground {
-    root: PathBuf,
-    build: Build,
-    catalog: Catalog,
+pub(super) struct Checkout {
+    pub(super) root: PathBuf,
+    pub(super) build: Build,
+    pub(super) catalog: Catalog,
     config: Config,
     limits: StaffLimits,
     closed: Closed,
 }
 
-impl Ground {
+impl Checkout {
     /// The settings of the checkout `root`.
-    pub fn of(root: &Path) -> Result<Ground, Refusal> {
+    pub(super) fn of(root: &Path) -> Result<Checkout, Refusal> {
         let build = Build::at(root.join("build"));
         let refused =
             |what: &str, why: &dyn fmt::Display| Refusal::new(format!("build/{FILE} is not asked: {what}: {why}"));
-        Ok(Ground {
+        Ok(Checkout {
             catalog: Catalog::load(&build).map_err(|e| refused("the roles", &e))?,
             config: Config::load(&build).map_err(|e| refused("the settings", &e))?,
             limits: build.limits().map_err(|e| refused("limits.toml", &e))?,
@@ -360,30 +400,30 @@ trait Asked {
 
     fn why(&self) -> &str;
 
-    /// Every case of it that `ground` answers otherwise; an error for a line that can't be asked.
-    fn unmet(&self, ground: &Ground) -> Result<Vec<String>, String>;
+    /// Every case of it that `checkout` answers otherwise; an error for a line that can't be asked.
+    fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String>;
 }
 
 impl Expected {
-    /// Every line that `ground` answers otherwise.
-    pub fn unmet(&self, ground: &Ground) -> Vec<Unmet> {
+    /// Every line that `checkout` answers otherwise.
+    pub fn unmet(&self, checkout: &Checkout) -> Vec<Unmet> {
         let mut unmet = Vec::new();
-        self.text.ask(ground, &mut unmet);
-        self.trigger.ask(ground, &mut unmet);
-        self.closed.ask(ground, &mut unmet);
-        self.credential.ask(ground, &mut unmet);
-        self.groups.ask(ground, &mut unmet);
-        self.merge.ask(ground, &mut unmet);
-        self.limits.ask(ground, &mut unmet);
-        self.name.ask(ground, &mut unmet);
+        self.text.ask(checkout, &mut unmet);
+        self.trigger.ask(checkout, &mut unmet);
+        self.closed.ask(checkout, &mut unmet);
+        self.credential.ask(checkout, &mut unmet);
+        self.groups.ask(checkout, &mut unmet);
+        self.merge.ask(checkout, &mut unmet);
+        self.limits.ask(checkout, &mut unmet);
+        self.name.ask(checkout, &mut unmet);
         unmet
     }
 }
 
 impl<T: Asked> Lines<T> {
-    fn ask(&self, ground: &Ground, unmet: &mut Vec<Unmet>) {
+    fn ask(&self, checkout: &Checkout, unmet: &mut Vec<Unmet>) {
         for line in &self.0 {
-            let said = line.unmet(ground).unwrap_or_else(|why| vec![why]);
+            let said = line.unmet(checkout).unwrap_or_else(|why| vec![why]);
             unmet.extend(said.into_iter().map(|said| Unmet {
                 kind: T::KIND,
                 why: line.why().to_owned(),
@@ -395,52 +435,33 @@ impl<T: Asked> Lines<T> {
 
 impl TextLine {
     /// Each text with its name and the role `{role}` stands for.
-    fn texts(&self, ground: &Ground) -> Result<Vec<(String, String, String)>, String> {
-        let catalog = &ground.catalog;
-        let compose = Compose {
-            root: &ground.root,
-            catalog,
+    fn texts(&self, checkout: &Checkout) -> Result<Vec<(String, String, String)>, String> {
+        let catalog = &checkout.catalog;
+        let role = |key: &String| catalog.role(key).map_err(|e| e.to_string());
+        let brief = |role: &Role| {
+            Ok((
+                format!("the brief of {}", role.key),
+                checkout.brief(role)?,
+                role.key.clone(),
+            ))
         };
-        let brief = |key: &String| {
-            let member = Member {
-                task: "T-0001",
-                name: "dev-api",
-                manager: "local_abc",
-                reports: "lead-9",
-                runs: 10,
-                about: None,
-                pin: PIN,
-            };
-            let role = catalog.role(key).map_err(|e| e.to_string())?;
-            let text = compose.brief(role, &member).map_err(|e| e.to_string())?;
-            Ok((format!("the brief of {key}"), text, key.clone()))
+        let review = |role: &Role| {
+            let text = checkout.review(role)?;
+            Ok((format!("the review brief of {}", role.key), text, role.key.clone()))
         };
         match &self.of {
-            Texts::Brief(roles) => roles.iter().map(brief).collect(),
-            Texts::EveryBrief => {
-                let common = catalog.roles.iter().filter(|(_, role)| role.brief.is_empty());
-                common.map(|(key, _)| brief(key)).collect()
-            }
-            Texts::Review(roles) => roles
-                .iter()
-                .map(|key| {
-                    let reviewer = Reviewer {
-                        pr: PR,
-                        name: "review-5",
-                        manager: "local_abc",
-                        runs: 3,
-                        pin: PIN,
-                        personality: PERSONALITY,
-                    };
-                    let role = catalog.role(key).map_err(|e| e.to_string())?;
-                    let text = compose.review(role, &reviewer).map_err(|e| e.to_string())?;
-                    Ok((format!("the review brief of {key}"), text, key.clone()))
-                })
+            Texts::Brief(roles) => roles.iter().map(|key| brief(role(key)?)).collect(),
+            Texts::EveryBrief => catalog
+                .roles
+                .values()
+                .filter(|role| role.brief.is_empty())
+                .map(brief)
                 .collect(),
+            Texts::Review(roles) => roles.iter().map(|key| review(role(key)?)).collect(),
             Texts::File(files) => files
                 .iter()
                 .map(|file| {
-                    let text = std::fs::read_to_string(ground.root.join(file)).map_err(|e| format!("{file}: {e}"))?;
+                    let text = std::fs::read_to_string(checkout.root.join(file)).map_err(|e| format!("{file}: {e}"))?;
                     Ok((file.clone(), text, String::new()))
                 })
                 .collect(),
@@ -455,12 +476,12 @@ impl Asked for TextLine {
         &self.why
     }
 
-    fn unmet(&self, ground: &Ground) -> Result<Vec<String>, String> {
+    fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
         if self.has.is_empty() && self.lacks.is_empty() {
             return Err("it names no phrase".to_owned());
         }
         let mut unmet = Vec::new();
-        for (name, text, role) in self.texts(ground)? {
+        for (name, text, role) in self.texts(checkout)? {
             let mut part = text.as_str();
             if let Some([from, to]) = &self.between {
                 let start = part.find(from).ok_or_else(|| format!("{name} has no {from:?}"))?;
@@ -472,7 +493,7 @@ impl Asked for TextLine {
             }
             let mut rest = part;
             for phrase in &self.has {
-                let phrase = ground.filled(phrase, &role)?;
+                let phrase = checkout.filled(phrase, &role)?;
                 match rest.find(&phrase) {
                     Some(at) => rest = &rest[at + phrase.len()..],
                     None if part.contains(&phrase) => {
@@ -482,7 +503,7 @@ impl Asked for TextLine {
                 }
             }
             for phrase in &self.lacks {
-                let phrase = ground.filled(phrase, &role)?;
+                let phrase = checkout.filled(phrase, &role)?;
                 if part.contains(&phrase) {
                     unmet.push(format!("{name} has {phrase:?}"));
                 }
@@ -554,8 +575,8 @@ impl Asked for TriggerLine {
         &self.why
     }
 
-    fn unmet(&self, ground: &Ground) -> Result<Vec<String>, String> {
-        let table = Table::of(&ground.build).map_err(|e| e.to_string())?;
+    fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
+        let table = Table::of(&checkout.build).map_err(|e| e.to_string())?;
         if let Some(rule) = self.fires.iter().find(|rule| !table.names(rule)) {
             return Err(format!("triggers.toml has no rule {rule}"));
         }
@@ -596,14 +617,14 @@ impl Asked for ClosedLine {
         &self.why
     }
 
-    fn unmet(&self, ground: &Ground) -> Result<Vec<String>, String> {
+    fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
         let folder = match &self.folder {
-            Some(folder) => PathBuf::from(ground.filled(folder, "")?),
-            None => ground.root.clone(),
+            Some(folder) => PathBuf::from(checkout.filled(folder, "")?),
+            None => checkout.root.clone(),
         };
         let mut unmet = Vec::new();
         for line in &self.lines {
-            let refused = ground.closed.refused(line, &folder, Path::new(HOME));
+            let refused = checkout.closed.refused(line, &folder, Path::new(HOME));
             let said = match (&self.gives, &refused) {
                 (Gate::Runs, None) => continue,
                 (Gate::RefusedBy(words), Some(Refused::Names(named)))
@@ -628,11 +649,11 @@ impl Asked for CredentialLine {
         &self.why
     }
 
-    fn unmet(&self, ground: &Ground) -> Result<Vec<String>, String> {
-        let approvals = &ground.config.approvals;
+    fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
+        let approvals = &checkout.config.approvals;
         let mut unmet = Vec::new();
         for line in &self.texts {
-            let text = ground.filled(line, "")?;
+            let text = checkout.filled(line, "")?;
             let found = match self.r#in {
                 Kept::Note => approvals.note_secret(&text),
                 Kept::Message => approvals.secret(&text),
@@ -657,12 +678,12 @@ impl Asked for GroupsLine {
         &self.why
     }
 
-    fn unmet(&self, ground: &Ground) -> Result<Vec<String>, String> {
+    fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
         let said = |groups: &[Group]| listed(&groups.iter().map(|group| group.join(" or ")).collect::<Vec<_>>());
         let mut unmet = Vec::new();
         for file in &self.files {
             let one = [file.clone()];
-            let needs = ground.config.required(&self.repository, &one, GateName::Merge, &[]);
+            let needs = checkout.config.required(&self.repository, &one, GateName::Merge, &[]);
             if needs != self.needs {
                 unmet.push(format!("{file} needs {}, not {}", said(&needs), said(&self.needs)));
             }
@@ -684,9 +705,9 @@ impl Asked for MergeLine {
         &self.why
     }
 
-    fn unmet(&self, ground: &Ground) -> Result<Vec<String>, String> {
-        let merge = &ground.config.approvals.merge;
-        let line = ground.filled(&self.line, "")?;
+    fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
+        let merge = &checkout.config.approvals.merge;
+        let line = checkout.filled(&self.line, "")?;
         let given = |role: &str, check: &str| {
             let approve = self.approve.as_ref();
             approve.is_some_and(|approve| approve.role == role && approve.check == check)
@@ -730,20 +751,20 @@ impl Asked for LimitsLine {
         &self.why
     }
 
-    fn unmet(&self, ground: &Ground) -> Result<Vec<String>, String> {
+    fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
         let mut unmet = Vec::new();
         for member in &self.members {
             for piece in &self.work {
                 let over = match piece {
-                    Piece::Message(text) => ground
+                    Piece::Message(text) => checkout
                         .limits
                         .over(member, Work::Message(text))
                         .map(|over| over.to_string()),
-                    Piece::Row(repos) => ground
+                    Piece::Row(repos) => checkout
                         .limits
                         .over(member, Work::Row(repos))
                         .map(|over| over.to_string()),
-                    Piece::Any => ground.limits.off(member).map(|limit| limit.to_string()),
+                    Piece::Any => checkout.limits.off(member).map(|limit| limit.to_string()),
                 };
                 let said = match (&self.gives, over) {
                     (Taken::Taken, None) => continue,
@@ -765,11 +786,11 @@ impl Asked for NameLine {
         &self.why
     }
 
-    fn unmet(&self, ground: &Ground) -> Result<Vec<String>, String> {
-        let search = ground.build.path().join("names.sh").display().to_string();
+    fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
+        let search = checkout.build.path().join("names.sh").display().to_string();
         let mut unmet = Vec::new();
         for line in &self.texts {
-            let text = ground.filled(line, "")?;
+            let text = checkout.filled(line, "")?;
             let search = Command::new([search.clone(), "text".to_owned()], SEARCH).input(text);
             let done = System::default().run(&search).map_err(|e| e.to_string())?;
             let held = match done.code {
