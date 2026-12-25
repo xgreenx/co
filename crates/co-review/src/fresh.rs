@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use co_core::daemon::Route;
-use co_core::{At, Body, Event, ForWhom, FreshReviews, MANAGER, PullRequestRef, Subject, TEAM_LEAD};
+use co_core::{At, Body, Event, ForWhom, MANAGER, PullRequestRef, Subject, TEAM_LEAD};
 use co_messages::messages::left_open::LeftOpen;
 use co_messages::messages::record::MessageId;
 use co_store::raised::TellsQuestions;
@@ -19,6 +19,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::company::{Company, CompanyError, Named as _};
+use crate::fresh_reviews::FreshReviews;
 use crate::last_row::{Board, Crew, Open};
 
 /// A row that a member finished or let go of. One that its lead gave up is not the lead's own work.
@@ -415,24 +416,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The members of `roster` that begin an empty conversation before anything new, as [`FreshStart::awaiting`] finds
     /// them with whom the company names for it.
     pub fn awaiting_fresh(&self, roster: &Roster) -> Result<BTreeMap<String, EndedRow>, CompanyError> {
-        Ok(self.fresh_start(roster).awaiting(self.store.as_ref())?)
+        Ok(self.fresh_start(roster, None).awaiting(self.store.as_ref())?)
     }
 
     /// The members whose memory nothing needs any more, as [`FreshStart::due`] finds them;
     /// `work` holds the members' folders.
     pub fn due_fresh(&self, roster: &Roster, work: &Path) -> Result<BTreeMap<String, Due>, CompanyError> {
         let allowance = self.config.routing.allowance;
-        self.fresh_start(roster)
+        let reviews = FreshReviews::of(self.build)?;
+        self.fresh_start(roster, reviews.as_ref())
             .due(self.store.as_ref(), &*self.questions, allowance, work)
     }
 
-    /// The rule of the company's settings over `roster`.
-    fn fresh_start<'a>(&'a self, roster: &'a Roster) -> FreshStart<'a> {
-        let routing = &self.config.routing;
+    fn fresh_start<'a>(&'a self, roster: &'a Roster, reviews: Option<&'a FreshReviews>) -> FreshStart<'a> {
         FreshStart {
-            served: &routing.fresh_start,
+            served: &self.config.routing.fresh_start,
             roster,
-            reviews: routing.fresh_reviews.as_ref(),
+            reviews,
         }
     }
 }

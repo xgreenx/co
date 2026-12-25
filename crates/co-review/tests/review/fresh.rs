@@ -1,14 +1,17 @@
 //! Whose memory still holds a row they ended, until they begin an empty conversation.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs::{self, File};
+use std::num::NonZeroU8;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use co_core::{At, Decision, Every, Finished, ForWhom, MANAGER, TEAM_LEAD, Verdict};
+use co_core::{At, Build, Decision, Every, Finished, ForWhom, MANAGER, TEAM_LEAD, Verdict};
 use co_fixtures::tasks::{commit_id, subject, verdict_of};
 use co_messages::messages::left_open::LeftOpen;
-use co_review::fresh::{Due, EndedRow, HandOver, Over};
+use co_review::fresh::{Due, EndedRow, FreshStart, HandOver, Over};
+use co_review::fresh_reviews::FreshReviews;
 use co_review::next_piece::PieceAsk::Ended;
 use co_store::raised::Stands;
 use co_store::roster::{Began, Change, Roster};
@@ -66,11 +69,20 @@ impl Desk {
         )
     }
 
+    /// The members whose conversation is over where `reviews` end one too, by session.
+    fn due(&self, reviews: Option<&FreshReviews>) -> Outcome<BTreeMap<String, Due>> {
+        let (co, roster) = (self.co("dev-row"), Roster::of(self.store())?);
+        let fresh = FreshStart {
+            served: &co.config.routing.fresh_start,
+            roster: &roster,
+            reviews,
+        };
+        Ok(fresh.due(self.store().as_ref(), &self.questions, 8, Path::new("/work"))?)
+    }
+
     /// The members whose conversation is over, each with by what.
-    fn over(&self) -> Outcome<Vec<String>> {
-        let due = self
-            .co("dev-row")
-            .due_fresh(&Roster::of(self.store())?, Path::new("/work"))?;
+    fn over(&self, reviews: Option<&FreshReviews>) -> Outcome<Vec<String>> {
+        let due = self.due(reviews)?;
         Ok(due.into_values().map(|due| due.over.to_string()).collect())
     }
 
@@ -251,6 +263,36 @@ fn a_note_older_than_what_the_member_wrote_since_is_asked_for_anew() -> Outcome 
     Ok(())
 }
 
+/// The rule that `after` reviews of `members` end a conversation, `latest` of them in any case.
+fn rule(members: ForWhom, after: u8, latest: u8) -> FreshReviews {
+    let number = |number| NonZeroU8::new(number).expect("a number");
+    FreshReviews {
+        members,
+        after: number(after),
+        latest: number(latest),
+    }
+}
+
+/// Breaks: take a missing file for a rule; read 0 as a number; let the latest come first; or pass over an unknown key.
+#[test]
+fn the_settings_say_whose_reviews_end_a_conversation_and_how_many() -> Outcome {
+    let build = tempfile::tempdir()?;
+    let read = || FreshReviews::of(&Build::at(build.path().to_owned()));
+    assert_eq!(read()?, None);
+    let good = "for = [\"aud-1\"]\nafter = 7\nlatest = 10\n";
+    fs::write(build.path().join("fresh.toml"), good)?;
+    assert_eq!(read()?, Some(rule(ForWhom::Members(vec!["aud-1".to_owned()]), 7, 10)));
+    for (part, bad) in [
+        ("after = 7", "after = 0"),
+        ("after = 7", "after = 11"),
+        ("latest", "last"),
+    ] {
+        fs::write(build.path().join("fresh.toml"), good.replace(part, bad))?;
+        read().expect_err(bad);
+    }
+    Ok(())
+}
+
 /// Breaks: end it by reviews where the settings give no number, or for a member they do not name; count a request twice, or the member's own; end it a review
 /// early; or keep the member from a row while its count is reached.
 #[test]
@@ -261,18 +303,17 @@ fn enough_reviews_of_others_requests_end_a_conversation() -> Outcome {
         (Some("dev-row"), vec!["reviewed 2 requests".to_owned()]),
     ] {
         let desk = desk(ForWhom::Every(Every::All))?;
-        let desk = named.into_iter().fold(desk, |desk, name| {
-            desk.fresh_after(ForWhom::Members(vec![name.to_owned()]), 2, 3)
-        });
+        let reviews = named.map(|name| rule(ForWhom::Members(vec![name.to_owned()]), 2, 3));
+        let reviews = reviews.as_ref();
         desk.begins("dev-row", "c-1", HEARD, false)?;
         let desk = desk.later();
         desk.linked_to(&desk.task, "https://github.com/acme/shop/pull/12")?;
         for (request, letter) in [(12, "a"), (21, "a"), (21, "b")] {
             desk.judges("dev-row", request, letter)?;
         }
-        assert_eq!(desk.over()?, [""; 0], "{named:?}: one of another, twice");
+        assert_eq!(desk.over(reviews)?, [""; 0], "{named:?}: one of another, twice");
         desk.judges("dev-row", 22, "a")?;
-        assert_eq!(desk.over()?, over, "{named:?}");
+        assert_eq!(desk.over(reviews)?, over, "{named:?}");
         assert_eq!(desk.awaiting()?, [], "{named:?}: it may take a row");
     }
     Ok(())
@@ -282,7 +323,8 @@ fn enough_reviews_of_others_requests_end_a_conversation() -> Outcome {
 /// where rounds never end.
 #[test]
 fn another_round_keeps_the_memory_up_to_the_latest_number() -> Outcome {
-    let mut desk = desk(ForWhom::Every(Every::All))?.fresh_after(ForWhom::Every(Every::All), 2, 4);
+    let mut desk = desk(ForWhom::Every(Every::All))?;
+    let reviews = rule(ForWhom::Every(Every::All), 2, 4);
     desk.begins("dev-row", "c-1", HEARD, false)?;
     let start: Timestamp = LATER.parse()?;
     let mut minutes = 0;
@@ -294,11 +336,11 @@ fn another_round_keeps_the_memory_up_to_the_latest_number() -> Outcome {
     judges(&mut desk, "dev-row", 21, "a")?;
     judges(&mut desk, "dev-two", 21, "b")?;
     judges(&mut desk, "dev-row", 22, "a")?;
-    assert_eq!(desk.over()?, [""; 0], "21 is at a newer commit");
+    assert_eq!(desk.over(Some(&reviews))?, [""; 0], "21 is at a newer commit");
     judges(&mut desk, "dev-row", 23, "a")?;
-    assert_eq!(desk.over()?, [""; 0]);
+    assert_eq!(desk.over(Some(&reviews))?, [""; 0]);
     judges(&mut desk, "dev-row", 24, "a")?;
-    assert_eq!(desk.over()?, ["reviewed 4 requests"], "the latest number");
+    assert_eq!(desk.over(Some(&reviews))?, ["reviewed 4 requests"], "the latest number");
     Ok(())
 }
 
@@ -306,7 +348,8 @@ fn another_round_keeps_the_memory_up_to_the_latest_number() -> Outcome {
 /// the row it writes.
 #[test]
 fn reviews_end_no_conversation_in_the_middle_of_a_row() -> Outcome {
-    let desk = desk(ForWhom::Every(Every::All))?.fresh_after(ForWhom::Every(Every::All), 1, 2);
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let reviews = rule(ForWhom::Every(Every::All), 1, 2);
     desk.plan(&[("A", "free (developer)", "any", "open")])?;
     desk.co("dev-row").take(desk.id(), "A")?;
     let now: Timestamp = desk.store().now();
@@ -319,12 +362,12 @@ fn reviews_end_no_conversation_in_the_middle_of_a_row() -> Outcome {
     let mut desk = desk;
     desk.go_to(now + Duration::from_secs(120));
     desk.judges("dev-row", 21, "a")?;
-    assert_eq!(desk.over()?, [""; 0], "it writes A");
+    assert_eq!(desk.over(Some(&reviews))?, [""; 0], "it writes A");
     fs::write(
         desk.path("plan.md"),
         desk.file("plan.md").replacen("| open |", "| done |", 1),
     )?;
-    assert_eq!(desk.over()?, ["reviewed a request"]);
+    assert_eq!(desk.over(Some(&reviews))?, ["reviewed a request"]);
     Ok(())
 }
 
@@ -332,14 +375,13 @@ fn reviews_end_no_conversation_in_the_middle_of_a_row() -> Outcome {
 /// or leave the member's asks and holds out of the text that opens the next one.
 #[test]
 fn a_review_under_way_keeps_the_memory_and_the_next_conversation_hears_what_is_open() -> Outcome {
-    let desk = desk(ForWhom::Every(Every::All))?.fresh_after(ForWhom::Every(Every::All), 1, 2);
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let reviews = rule(ForWhom::Every(Every::All), 1, 2);
     desk.begins("dev-row", "c-1", HEARD, false)?;
     desk.begins("dev-two", "c-2", HEARD, false)?;
     let desk = desk.later();
     let due = |key: &str| -> Outcome<Due> {
-        let mut due = desk
-            .co("dev-row")
-            .due_fresh(&Roster::of(desk.store())?, Path::new("/work"))?;
+        let mut due = desk.due(Some(&reviews))?;
         Ok(due.remove(&format!("local_{key}")).ok_or("it is over")?)
     };
     let reading = LeftOpen {

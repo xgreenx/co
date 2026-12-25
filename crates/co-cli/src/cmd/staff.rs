@@ -889,11 +889,11 @@ impl StartInput {
             return Ok(Start::Same);
         };
         let written = || -> Result<Option<Began>, Refusal> {
-            let routing = &company.config()?.routing;
+            let served = &company.config()?.routing.fresh_start;
             let fresh = FreshStart {
-                served: &routing.fresh_start,
+                served,
                 roster: &roster,
-                reviews: routing.fresh_reviews.as_ref(),
+                reviews: None,
             };
             let Some(began) = self.began(&fresh, session, company.now().into()) else {
                 return Ok(None);

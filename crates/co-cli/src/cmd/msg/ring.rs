@@ -15,12 +15,13 @@ use std::time::SystemTime;
 use clap::Args;
 use co_core::daemon::{Socket, StoreId, StoreKind, ask};
 use co_core::{
-    Build, Clock, CompanySession, Config, ForWhom, FreshReviews, Home, IfThere as _, MANAGER, Pid, Presence, Refusal,
-    SessionRecord, SessionRecords, Sessions, SessionsError, StaffLimits, System, SystemClock, TaskId, Wakes,
+    Build, Clock, CompanySession, Config, ForWhom, Home, IfThere as _, MANAGER, Pid, Presence, Refusal, SessionRecord,
+    SessionRecords, Sessions, SessionsError, StaffLimits, System, SystemClock, TaskId, Wakes,
 };
 use co_messages::members::{KeptStaff, Members};
 use co_messages::question::RaisedRoute;
 use co_review::fresh::FreshStart;
+use co_review::fresh_reviews::FreshReviews;
 use co_session::conversation::Reads;
 use co_session::cuts;
 use co_session::session::SessionId;
@@ -94,7 +95,7 @@ impl Ring {
             kept: kept.clone(),
             limits,
             fresh_start: routing.fresh_start,
-            fresh_reviews: routing.fresh_reviews,
+            fresh_reviews: FreshReviews::of(build).map_err(|e| refused(&e))?,
             allowance: routing.allowance,
             work: home.work(),
             questions: Box::new(Asked(daemon.clone())),
