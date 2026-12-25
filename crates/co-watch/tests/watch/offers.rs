@@ -171,6 +171,7 @@ impl Desk {
             no_deadline: false,
             moved_from: None,
             asks_back: false,
+            files: Vec::new(),
             follows: None,
             offer: false,
             wake: None,

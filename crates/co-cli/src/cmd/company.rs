@@ -1428,6 +1428,7 @@ impl Post<'_, '_> {
                 text: text.trim_end().to_owned(),
                 notice: true,
                 ask: false,
+                files: Vec::new(),
             };
             ask::<ResolveRoute>(self.place.daemon()?, &answer, ANSWER)?;
             self.out.print(format_args!(
