@@ -322,11 +322,22 @@ impl Page {
         company: impl Daemon + Send + Sync + 'static,
         speech: Option<Speech>,
     ) -> Page {
+        Page::at(Page::site(), way, laid, company, speech)
+    }
+
+    /// The page of a company that stands at `site`.
+    fn at(
+        site: Site,
+        way: Way,
+        laid: Option<WebPage>,
+        company: impl Daemon + Send + Sync + 'static,
+        speech: Option<Speech>,
+    ) -> Page {
         let folder = tempfile::tempdir().expect("a folder");
         let socket = folder.path().join("page.sock");
         let listener = UnixListener::bind(&socket).expect("the socket binds");
         let files = Files::beside(folder.path());
-        thread::spawn(move || Server::new(Page::site(), laid, company, files, speech).serve(way, &listener));
+        thread::spawn(move || Server::new(site, laid, company, files, speech).serve(way, &listener));
         Page { socket, folder }
     }
 
@@ -882,6 +893,27 @@ fn a_step_at_the_door_comes_from_a_page_of_this_site_alone() {
         assert_eq!(page.send(&request).status, "HTTP/1.1 403 Forbidden", "{from}");
     }
     assert!(company.asked_by::<StartRoute, _>(Way::Inside).is_empty());
+}
+
+/// Break: compare with `https` whatever the host, and a page on the owner's own machine is refused each press.
+#[test]
+fn a_page_on_this_machine_takes_what_it_sent_over_http() {
+    let company = Company::default().replies::<StartRoute>(&Reply::Answer(begun()));
+    let host = "co.localhost:8444";
+    let site = Site {
+        host: host.parse().expect("a host"),
+        ..Page::site()
+    };
+    let page = Page::at(site, Way::Inside, None, company, None);
+    let owner = OWNER.replace("Proxy-Host: page.test", &format!("Proxy-Host: {host}"));
+    let sent = |scheme: &str| {
+        page.send(&format!(
+            "POST /door/start HTTP/1.1\r\n{owner}{SAFARI}Origin: {scheme}://{host}\r\nSec-Fetch-Site: same-origin\r\n\
+             Content-Length: 6\r\n\r\n\"join\""
+        ))
+    };
+    assert_eq!(sent("http").status, "HTTP/1.1 200 OK");
+    assert_eq!(sent("https").status, "HTTP/1.1 403 Forbidden");
 }
 
 /// Breaks: take the cookie for the pass, and what the browser sends of itself presses; answer a press that the daemon
