@@ -2,9 +2,10 @@
 //! unread message that asks for something, an ask it owes or a closed task's answer it owes, and lets the turn end at
 //! once under the owner's hold or a person's stop. Its block carries the unread messages' text. A notice or an offer
 //! waits for the next wake on its own. A member whom `next_piece` in `routing.toml` names reads there which piece of work
-//! it starts next, and the turn goes on with it. Before that it hears, once, of a last message that asks a lead something
-//! and holds nobody, and of a row it took that no request, run or wait moves on. `hook prompt` adds the member's unread messages beside its next prompt,
-//! and `hook post` to its next tool result. `hook failed` says when a failed command's output lost its end.
+//! it starts next, and the turn goes on with it. Before that it hears, once, of a last message that asks a lead
+//! something and holds nobody, and of a row it took that no request, run or wait moves on. `hook prompt` adds the
+//! member's unread messages beside its next prompt, and `hook post` to its next tool result. `hook failed` says when a
+//! failed command's output lost its end.
 //! `hook write` puts a Bash line right that zsh would misread, and refuses a write into Claude Code's own memory
 //! folders. `hook triggers` prints where the plain trigger
 //! rules of `build/triggers.toml` fire in a conversation's transcript. `hook settings` prints the settings that call

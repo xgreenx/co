@@ -984,7 +984,7 @@ fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
     let serving = lab.serving_by_home();
     let co = |session: &str, args: &[&str]| lab.run_as(session, args);
     let hook = |stdin: &str| lab.run_fed(stdin, &["hook", "stop"]);
-    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false, "transcript_path": "/nowhere.jsonl"}"#;
+    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
     let again = r#"{"hook_event_name": "Stop", "stop_hook_active": true}"#;
     let ends = |stdin: &str| {
         let ran = hook(stdin);
@@ -1138,7 +1138,7 @@ fn the_stop_hook_counts_a_normal_turn_end_for_the_ringer() {
     };
 
     assert_eq!(counted(), 0);
-    hook(r#"{"hook_event_name": "Stop", "stop_hook_active": false, "transcript_path": "/nowhere.jsonl"}"#);
+    hook(r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#);
     assert_eq!(counted(), 1);
     hook(r#"{"hook_event_name": "Stop", "stop_hook_active": true}"#);
     assert_eq!(counted(), 2);
@@ -1172,7 +1172,7 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
         let ran = co("local_peer", &forward);
         assert_eq!(ran.err, format!("co: reminders for {OWNER} belong to the manager\n"));
     };
-    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false, "transcript_path": "/nowhere.jsonl"}"#;
+    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
     let turn_end = || {
         let ran = lab.run_fed(stop, &["hook", "stop"]);
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
