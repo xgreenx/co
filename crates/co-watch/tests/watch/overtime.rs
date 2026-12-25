@@ -108,12 +108,12 @@ impl Desk {
 }
 
 impl Desk {
-    /// An ask of the baker's that the cook reads at `clock`.
-    fn hands(&self, clock: &str, id: &str) -> MessageId {
+    /// An ask of the baker's that `reader` reads at `clock`.
+    fn hands(&self, reader: &str, clock: &str, id: &str) -> MessageId {
         let (id, at) = (id.parse().unwrap(), Desk::moment(clock));
         let ask = WatcherNotice {
-            address: COOK.to_owned(),
-            to: vec![COOK.to_owned()],
+            address: reader.to_owned(),
+            to: vec![reader.to_owned()],
             text: "Which flour?".to_owned(),
             at,
             wake: Wake::Now,
@@ -125,7 +125,7 @@ impl Desk {
             ..ask.sent(id)
         };
         self.room.add(vec![Record::Sent(sent)]).unwrap();
-        self.room.mark_read(COOK, &[id], at).unwrap();
+        self.room.mark_read(reader, &[id], at).unwrap();
         id
     }
 
@@ -146,12 +146,13 @@ impl Desk {
     }
 }
 
-/// Breaks: ask at each pass; count from when it was sent; ask of one that is parked; or count the time before the park's
+/// Breaks: ask at each pass; count from when it was sent; ask of one that is parked, or of one whose member left; or count the time before the park's
 /// end.
 #[test]
 fn an_ask_has_the_time_of_one_point_from_its_read_or_the_end_of_its_park() {
     let desk = Desk::kitchen(&[]);
-    let [first, second] = [("10:00", "M-200101"), ("10:04", "M-200102")].map(|(clock, id)| desk.hands(clock, id));
+    let [first, second] = [("10:00", "M-200101"), ("10:04", "M-200102")].map(|(clock, id)| desk.hands(COOK, clock, id));
+    desk.hands("local_gone", "10:00", "M-200103");
     desk.waits_for_a_run("10:05", second);
     assert_eq!(desk.asks("10:14"), [""; 0]);
     let question = |ask: MessageId, used: &str| {
@@ -178,7 +179,7 @@ fn an_ask_has_the_time_of_one_point_from_its_read_or_the_end_of_its_park() {
 fn the_first_pass_asks_of_no_ask() {
     let desk = Desk::new();
     desk.hire(COOK, "cook", "developer");
-    desk.hands("10:00", "M-200101");
+    desk.hands(COOK, "10:00", "M-200101");
     assert_eq!(desk.asks("12:00"), [""; 0]);
     assert_eq!(desk.asks("12:05"), [""; 0]);
 }

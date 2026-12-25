@@ -265,19 +265,26 @@ impl Duty for Overtime {
         told.asked = Some(asked);
         let stopped = look.roster.hold.as_ref().is_some_and(|hold| hold.except.is_empty());
         if let Some(given) = times.time(Points::ONE).filter(|_| !stopped) {
-            tells.extend(self.late(&mut told.asks, given, now));
+            tells.extend(self.late(&mut told.asks, &look.roster, given, now));
         }
         Ok(tells)
     }
 }
 
 impl Overtime {
-    /// The question to each member whose asks had `given` and are in its hands still at `now`, but for those `told`.
-    fn late(&self, told: &mut Option<BTreeSet<MessageId>>, given: Minutes, now: Timestamp) -> Vec<Tell> {
+    /// The question to each member of the staff whose asks had `given` and are in its hands still at `now`, but for those `told`.
+    fn late(
+        &self,
+        told: &mut Option<BTreeSet<MessageId>>,
+        roster: &Roster,
+        given: Minutes,
+        now: Timestamp,
+    ) -> Vec<Tell> {
         let whole = SignedDuration::from_mins(i64::from(given.0));
         let mut late: BTreeMap<String, Vec<Late>> = BTreeMap::new();
         self.room.read(|mailroom| {
-            for (member, sent, since) in mailroom.in_hands() {
+            let staff = |member: &str| roster.by_session(member).is_some();
+            for (member, sent, since) in mailroom.in_hands().filter(|(member, ..)| staff(member)) {
                 let used = now.duration_since(since.into());
                 if used >= whole {
                     late.entry(member.to_owned()).or_default().push(Late {
