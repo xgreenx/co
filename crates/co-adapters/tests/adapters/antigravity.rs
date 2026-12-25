@@ -406,7 +406,10 @@ fn only_a_status_that_finds_no_sign_in_names_the_owners_step() {
     let installed = Installed::new();
     let home = installed.root.path().join("state");
     let asks = |script: &str| {
-        Program::script(installed.executable(), script);
+        installed
+            .executable()
+            .script(&format!("#!/bin/sh\n{script}\n"))
+            .expect("the executable");
         installed.adapter().signed_in(&card(), &home)
     };
     let recorded = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/antigravity/status.stderr");
