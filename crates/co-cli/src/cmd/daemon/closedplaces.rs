@@ -1,7 +1,8 @@
 //! The list of the places that the settings close at any depth: a walk makes it anew each hour, and once the settings
 //! change.
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -29,16 +30,20 @@ pub struct ClosedPlaces {
 }
 
 impl ClosedPlaces {
-    /// Walks, and puts the list in place whole.
-    fn list(main: PathBuf, home: &Home, state: PathBuf) -> Result<(), Refusal> {
+    /// Walks, and puts the list in place whole; once more where the settings changed meanwhile.
+    fn list(main: &Path, home: &Home, state: &Path) -> Result<(), Refusal> {
         if let Err(error) = ThisThread::background() {
             tracing::warn!(%error, "the walk for the closed places goes at the daemon's own priority");
         }
-        let began = Timestamp::now();
-        let places = Closed::of(&main, home.path())?.places(began)?;
-        places.save(&state)?;
-        tracing::info!(took = %Timestamp::now().duration_since(began), "the closed places are listed");
-        Ok(())
+        let settings = || fs::read(main.join(SETTINGS)).map_err(Refusal::of);
+        loop {
+            let (began, read) = (Timestamp::now(), settings()?);
+            Closed::of(main, home.path())?.places(began)?.save(state)?;
+            tracing::info!(took = %Timestamp::now().duration_since(began), "the closed places are listed");
+            if settings()? == read {
+                return Ok(());
+            }
+        }
     }
 }
 
@@ -55,8 +60,11 @@ impl Duty for ClosedPlaces {
         vec![self.main.join(SETTINGS)]
     }
 
-    /// Starts the next walk, and says how the last one failed.
+    /// Starts the next walk, unless one goes on still, and says how the last one failed.
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, Refusal> {
+        if self.walk.as_ref().is_some_and(|walk| !walk.is_finished()) {
+            return Ok(Vec::new());
+        }
         let last = match self.walk.take() {
             Some(walk) => walk
                 .join()
@@ -66,7 +74,7 @@ impl Duty for ClosedPlaces {
         let (main, home, state) = (self.main.clone(), self.home.clone(), self.state.clone());
         let walk = thread::Builder::new()
             .name("co closed places".to_owned())
-            .spawn(move || ClosedPlaces::list(main, &home, state))
+            .spawn(move || ClosedPlaces::list(&main, &home, &state))
             .map_err(|e| Refusal::new(format!("the walk for the closed places: {e}")))?;
         self.walk = Some(walk);
         last.map(|()| Vec::new())

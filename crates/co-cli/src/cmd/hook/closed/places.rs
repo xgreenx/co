@@ -57,8 +57,8 @@ impl Sought {
     fn of(deep: Deep) -> Result<Sought, Refusal> {
         let last = deep.rest.rsplit('/').next().unwrap_or_default().to_owned();
         Ok(Sought {
-            last: Globs::try_from(vec![last]).map_err(|e| Refusal::new(e.to_string()))?,
-            ends: ending(&deep.rest).map_err(|e| Refusal::new(e.to_string()))?,
+            last: Globs::try_from(vec![last]).map_err(Refusal::of)?,
+            ends: ending(&deep.rest).map_err(Refusal::of)?,
             deep,
         })
     }
