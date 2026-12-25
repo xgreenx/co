@@ -389,7 +389,9 @@ impl Ran {
 }
 
 impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
-    const NAME: &'static str = "checks";
+    /// The record `checks` is that of co 0.3.0, which reads times alone in it: under a name of its own, what this duty
+    /// remembers of a bar stops no check of that version.
+    const NAME: &'static str = "company-checks";
     type Told = ChecksTold;
     type Error = Infallible;
 
