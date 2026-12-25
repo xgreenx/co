@@ -16,8 +16,8 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
-    Acts, Body, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, RoleKey, Routing, Sha, ShortSha,
-    Subject, TEAM_LEAD, TaskId, Verdict,
+    Acts, Body, Branch, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, QuestionId, Refusal, RoleKey,
+    Routing, Sha, ShortSha, Subject, Summary, System, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::needs::Question;
@@ -26,6 +26,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::record::{IdError, MergeLine};
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::question;
+use co_messages::question::Whom;
 use co_messages::queue::{
     HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
     UnholdRoute,
@@ -37,6 +38,7 @@ use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::finish::{Finish, How, Proof};
 use co_review::holds::Holds;
+use co_review::leave::Leaving;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading};
@@ -44,7 +46,7 @@ use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine};
 use co_review::verdict::{Judgment, Word};
 use co_store::called::{self, called};
-use co_store::raised::{TaskQuestions, TellsQuestions};
+use co_store::raised::{RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Carries, CarryError, Entry, Step, Task, TaskFile, Tasks};
@@ -58,7 +60,7 @@ use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
 use crate::cmd::offer::{Idle, Offered, RecentAsks as _};
-use crate::cmd::question::BlockArgs;
+use crate::cmd::question::{AskArgs, BlockArgs};
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
 use crate::{Checked, Command, Context};
@@ -128,6 +130,17 @@ pub enum ForwardArgs {
         /// Why it is given up.
         #[arg(long, requires = "dropped")]
         because: Option<String>,
+    },
+    /// Let go of a row you took, with how far you came and a question it waits for: the row's owner cell reads again
+    /// what your take replaced, and once the question is answered the row is offered, first to you. Run it in the
+    /// clone of the work, pushed: the one who goes on reads its branch.
+    Leave {
+        /// The question the row waits for, about its row: `T-0001/Menu`.
+        #[command(flatten)]
+        ask: AskArgs,
+        /// How far you came.
+        #[command(flatten)]
+        summary: SummaryArgs,
     },
     /// End one member's role on a running task (manager).
     Unassign {
@@ -221,6 +234,45 @@ impl Command for CompanyArgs {
     }
 }
 
+/// How far a member came with a row it lets go, each part for the one who goes on with it.
+#[derive(Debug, Args)]
+pub struct SummaryArgs {
+    /// What is done, and where: the branch, the request, the files.
+    #[arg(long)]
+    done: String,
+    /// What is left, the next step first.
+    #[arg(long)]
+    left: String,
+    /// What was tried and failed.
+    #[arg(long)]
+    tried: String,
+    /// What only you know of it.
+    #[arg(long)]
+    known: String,
+    /// What each answer to the question changes.
+    #[arg(long)]
+    changes: String,
+}
+
+impl From<SummaryArgs> for Summary {
+    fn from(args: SummaryArgs) -> Summary {
+        let SummaryArgs {
+            done,
+            left,
+            tried,
+            known,
+            changes,
+        } = args;
+        Summary {
+            done,
+            left,
+            tried,
+            known,
+            changes,
+        }
+    }
+}
+
 impl Command for ForwardArgs {
     fn queue(&self) -> QueueCheck {
         QueueCheck::Forward
@@ -264,6 +316,7 @@ impl Command for ForwardArgs {
                 let roster = Roster::of(&**store)?;
                 let (task, row) = co.take(&id, &row.join(" "))?;
                 let questions = Question::open(store, &[&task])?;
+                let asked = TellsQuestions::of(place, std::slice::from_ref(&task.id)).ok();
                 let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
                 out.print(BeforeCode {
                     taker,
@@ -272,6 +325,7 @@ impl Command for ForwardArgs {
                     roster: &roster,
                     routing: &co.config.routing,
                     questions: &questions,
+                    asked: asked.as_ref(),
                 })?;
                 // They come as a message.
                 if let Err(why) = ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER) {
@@ -306,6 +360,48 @@ impl Command for ForwardArgs {
                     let ended = Post { place, out }.rows_ended(&mut co, &id, &closed.planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
                 }
+            }
+            ForwardArgs::Leave { mut ask, summary } => {
+                let Some(row) = ask.about.row.clone() else {
+                    return Err(Refusal::new(format!(
+                        "name the row you let go with its task: co leave {}/<row> \"<question>\" ...",
+                        ask.about.task
+                    )));
+                };
+                let id = ask.about.task.clone();
+                let named = row.to_string();
+                let folder = std::env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
+                let leaving = Leaving::of(summary.into())?.from_clone(&folder, &System)?;
+                co.may_leave(&id, &named)?;
+                let asked = TellsQuestions::of(place, std::slice::from_ref(&id))?;
+                let mine = asked
+                    .asked(id.as_str())
+                    .find_map(|raised| match (&raised.id, &raised.stands) {
+                        (RaisedId::Question(question), Stands::Open { asker, what, .. })
+                            if *asker == co.session.id && *what == ask.what =>
+                        {
+                            Some(*question)
+                        }
+                        _ => None,
+                    });
+                let question = match mine {
+                    Some(question) => question,
+                    None => {
+                        if !ask.needs.contains(&Whom::Row(row.clone())) {
+                            ask.needs.push(Whom::Row(row));
+                        }
+                        ask.put(place.daemon()?, false)?.id
+                    }
+                };
+                let (_, row) = co.leave(&id, &named, leaving.waiting(&question))?;
+                out.print(format_args!(
+                    "{id} row {} is let go; it waits for {question}, then it is offered, first to you.\n",
+                    row.id()
+                ))?;
+                let roster = Roster::of(&**store)?;
+                let member = co.standing(&roster)?;
+                let asked = Post { place, out: &mut *out }.asked(store);
+                out.print(format_args!("{}\n", co.free_rows(member, &asked)?))?;
             }
             ForwardArgs::Unassign { id, member } => {
                 let task = store.load(id.as_str())?;
@@ -496,9 +592,44 @@ struct BeforeCode<'a> {
     taker: &'a str,
     /// The task's open questions to the owner.
     questions: &'a [Question],
+    /// The task's questions as the mailroom tells them, with their answers; none where it did not answer.
+    asked: Option<&'a TaskQuestions>,
 }
 
 impl BeforeCode<'_> {
+    /// How far `left`'s member came with the row, where the work stands and how each question it waited for ended.
+    fn left(&self, f: &mut fmt::Formatter<'_>, left: &Left) -> fmt::Result {
+        let Summary {
+            done,
+            left: rest,
+            tried,
+            known,
+            changes,
+        } = &left.summary;
+        writeln!(f, "{} let it go:", left.name)?;
+        writeln!(f, "  Done: {done}")?;
+        writeln!(f, "  Left: {rest}")?;
+        writeln!(f, "  Tried and failed: {tried}")?;
+        writeln!(f, "  Known from the work: {known}")?;
+        writeln!(f, "  What each answer changes: {changes}")?;
+        if let Some(Branch { repo, name }) = &left.branch {
+            writeln!(f, "  Branch: {name} of {repo}")?;
+        }
+        for waits in &left.waits {
+            let id = waits
+                .split_whitespace()
+                .next()
+                .and_then(|id| id.parse::<QuestionId>().ok());
+            let answer = id.and_then(|id| Some(self.asked?.answer(&id)?.to_owned()));
+            match (answer, self.asked) {
+                (Some(answer), _) => writeln!(f, "  {waits}, answered: {answer}")?,
+                (None, Some(_)) => writeln!(f, "  {waits}: not answered")?,
+                (None, None) => writeln!(f, "  {waits}: its answer was not read")?,
+            }
+        }
+        Ok(())
+    }
+
     /// `role` with the task's members holding it, else the staff's, else `nobody yet`.
     fn holders(&self, role: &str) -> String {
         let task = self.task;
@@ -544,6 +675,13 @@ impl fmt::Display for BeforeCode<'_> {
         for group in groups {
             let held: Vec<String> = group.iter().map(|role| self.holders(role)).collect();
             writeln!(f, "Reviews: {}", held.join(" and "))?;
+        }
+        if let Some(left) = task.row_lefts.get(self.row.id()) {
+            self.left(f, left)?;
+        }
+        let requests = task.pr_rows.iter().filter(|(_, row)| *row == self.row.id());
+        for (request, _) in requests.filter(|(request, _)| !task.settled.contains_key(*request)) {
+            writeln!(f, "Open request: {request}")?;
         }
         for question in self.questions {
             writeln!(f, "Open question: {}", question.what)?;

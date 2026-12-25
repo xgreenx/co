@@ -1,0 +1,195 @@
+//! `co leave`: a member lets go of a row it took, with how far it came and the question the row waits for; the row
+//! reads free again, and nobody takes it before the answer.
+
+use std::fs;
+
+use co_core::{Body, Branch, Left, QuestionId, Summary, System};
+use co_fixtures::store::git;
+use co_review::leave::Leaving;
+use co_store::raised::Stands;
+
+use crate::fixture::{Desk, Outcome, Refused, question, unanswered};
+
+/// A plan with one row free for a developer.
+const PLAN: &str = "| row | owner | state |\n|---|---|---|\n| A. the gate | free (developer) | open |\n";
+
+/// How far a member came, each part said.
+fn summary() -> Summary {
+    Summary {
+        done: "the reader, on branch reader".to_owned(),
+        left: "the writer".to_owned(),
+        tried: "one file a day".to_owned(),
+        known: "the store locks".to_owned(),
+        changes: "yes: one file; no: a file a task".to_owned(),
+    }
+}
+
+/// The plan written, dev-9 and dev-10 standing developers, and dev-9 holding row A.
+fn desk() -> Outcome<Desk> {
+    let desk = Desk::open()?;
+    fs::write(desk.path("plan.md"), PLAN)?;
+    desk.hire("dev-9", "developer", "claude")?;
+    desk.hire("dev-10", "developer", "claude")?;
+    desk.co("dev-9").take(desk.id(), "A")?;
+    Ok(desk)
+}
+
+/// The let-go of row A, waiting for Q-0012.
+fn leaving() -> Outcome<Leaving> {
+    Ok(Leaving::of(summary())?.waiting(&"Q-0012".parse()?))
+}
+
+/// A row let go reads what its take replaced, and its task keeps how far the member came. Breaks: write the take's
+/// cell back unchanged, and the row stays dev-9's; drop the append, and the task keeps no summary.
+#[test]
+fn a_row_let_go_reads_free_again_and_keeps_its_summary() -> Outcome {
+    let desk = desk()?;
+    let (task, row) = desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
+    assert_eq!(row.owner, "free (developer)");
+    assert!(
+        desk.file("plan.md")
+            .contains("| A. the gate | free (developer) | open |")
+    );
+    let left = Left {
+        member: "local_dev-9".to_owned(),
+        name: "dev-9".to_owned(),
+        row: "A".to_owned(),
+        waits: vec!["Q-0012".to_owned()],
+        branch: None,
+        summary: summary(),
+    };
+    assert_eq!(task.row_lefts.get("A"), Some(&left));
+    let last = task.events.last().map(|event| &event.body);
+    assert_eq!(last, Some(&Body::Left(left)));
+    assert!(!task.row_takes.contains_key("A"), "the take ended");
+    Ok(())
+}
+
+/// Only the member whose take a cell names lets it go. Break: skip the cell's check, and dev-10 frees dev-9's row.
+#[test]
+fn a_row_another_member_took_is_not_let_go() -> Outcome {
+    let desk = desk()?;
+    assert_eq!(
+        desk.co("dev-10").leave(desk.id(), "A", leaving()?).refused(),
+        format!(
+            "row A of {} is no row you took: its owner cell reads 'dev-9 (took; was free (developer))'.",
+            desk.task
+        )
+    );
+    assert!(!desk.co("dev-10").may_leave(desk.id(), "A").refused().is_empty());
+    assert!(desk.co("dev-9").may_leave(desk.id(), "A").is_ok());
+    Ok(())
+}
+
+/// A summary with a part left out is refused, naming each. Break: accept a blank part, and nothing is refused.
+#[test]
+fn a_summary_with_an_empty_part_is_refused() {
+    let blank = Summary {
+        tried: " ".to_owned(),
+        changes: String::new(),
+        ..summary()
+    };
+    let refused = Leaving::of(blank).map(|_| ()).map_err(|refusal| refusal.to_string());
+    assert_eq!(
+        refused,
+        Err(
+            "a row is let go with its summary, for the one who goes on with it; say --tried (what was tried and \
+             failed), --changes (what each answer changes)."
+                .to_owned()
+        )
+    );
+}
+
+/// A row let go waits for its question: no member takes it while it is open, and any takes it once answered.
+/// Break: skip the question's check in the take, and dev-10 takes the row while Q-0012 is open.
+#[test]
+fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
+    let desk = desk()?;
+    desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
+    desk.questions.0.replace(Some(vec![question("Q-0012", unanswered())?]));
+    assert_eq!(
+        desk.co("dev-10").take(desk.id(), "A").refused(),
+        format!(
+            "row A of {} waits for `Q-0012` since dev-9 let it go: it is offered once that is answered.",
+            desk.task
+        )
+    );
+    let ended = Stands::Ended(crate::fixture::LATER.parse()?);
+    desk.questions.0.replace(Some(vec![question("Q-0012", ended)?]));
+    desk.questions
+        .1
+        .replace(vec![("Q-0012".parse::<QuestionId>()?, "one file".to_owned())]);
+    let (_, row) = desk.co("dev-10").take(desk.id(), "A")?;
+    assert_eq!(row.owner, "dev-10 (took; was free (developer))");
+    Ok(())
+}
+
+/// A clone with a change or a commit no remote has is no place to let a row go from; a pushed one names its branch,
+/// and a folder in no clone none. Breaks: skip the status, or the log against the remotes, and the let-go goes on.
+#[test]
+fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let (remote, clone) = (folder.path().join("remote"), folder.path().join("clone"));
+    git(
+        folder.path(),
+        &["init", "-q", "--bare", "-b", "main", &remote.to_string_lossy()],
+    );
+    git(
+        folder.path(),
+        &["clone", "-q", &remote.to_string_lossy(), &clone.to_string_lossy()],
+    );
+    git(&clone, &["remote", "set-url", "origin", "https://github.com/o/r.git"]);
+    git(&clone, &["remote", "add", "kept", &remote.to_string_lossy()]);
+    git(&clone, &["checkout", "-q", "-b", "reader"]);
+    fs::write(clone.join("reader.rs"), "fn read() {}\n")?;
+    let changed = Leaving::of(summary())?.from_clone(&clone, &System).map(|_| ());
+    let changed = changed.map_err(|refusal| refusal.to_string());
+    assert_eq!(
+        changed,
+        Err(format!(
+            "{} holds changes nobody else can read (?? reader.rs); commit and push them, then let the row go.",
+            clone.display()
+        ))
+    );
+    git(&clone, &["add", "reader.rs"]);
+    git(
+        &clone,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "the reader",
+        ],
+    );
+    let unpushed = Leaving::of(summary())?.from_clone(&clone, &System).map(|_| ());
+    let unpushed = unpushed.map_err(|refusal| refusal.to_string());
+    let newest = git(&clone, &["log", "--format=%h", "-1"]);
+    assert_eq!(
+        unpushed,
+        Err(format!(
+            "{} holds commits no remote has, the newest {} the reader; push them, then let the row go.",
+            clone.display(),
+            newest.trim()
+        ))
+    );
+    git(&clone, &["push", "-q", "kept", "reader"]);
+    let pushed = Leaving::of(summary())?.from_clone(&clone, &System)?;
+    let desk = desk()?;
+    let (task, _) = desk.co("dev-9").leave(desk.id(), "A", pushed)?;
+    let branch = Branch {
+        repo: "o/r".parse()?,
+        name: "reader".to_owned(),
+    };
+    assert_eq!(
+        task.row_lefts.get("A").and_then(|left| left.branch.as_ref()),
+        Some(&branch)
+    );
+    let nowhere = tempfile::tempdir()?;
+    let none = Leaving::of(summary())?.from_clone(nowhere.path(), &System)?;
+    assert_eq!(none, Leaving::of(summary())?);
+    Ok(())
+}

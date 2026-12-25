@@ -18,6 +18,7 @@ mod free;
 mod handover;
 mod last_row;
 mod learned;
+mod leave;
 mod left;
 mod link;
 mod merge;

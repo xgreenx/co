@@ -139,7 +139,7 @@ impl Command for AskArgs {
 
 impl AskArgs {
     /// Asks it of `daemon`, whose task's other moves wait for the answer where it `blocks`: where it is.
-    fn put(self, daemon: &dyn Daemon, blocks: bool) -> Result<Placed, Refusal> {
+    pub(crate) fn put(self, daemon: &dyn Daemon, blocks: bool) -> Result<Placed, Refusal> {
         let owner = Draft {
             step: self.step,
             by: self.by,

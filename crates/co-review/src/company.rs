@@ -20,7 +20,7 @@ use co_store::raised::TellsQuestions;
 use co_store::roster::{Directory, DirectoryError, Member, Roster, RosterError, Session};
 use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
-use co_store::{Plan, Row};
+use co_store::{Plan, Row, Stands, Waits};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
@@ -510,8 +510,19 @@ impl Company<'_> {
         let count = |found: Vec<Row>| not_one(task_id, &words, &found);
         let limits = self.build.limits()?;
         let store = self.store;
+        // Read before the write, which holds the store while it lasts: only a task with a row let go asks.
+        let told = match store.load(task_id.as_str())?.row_lefts.is_empty() {
+            true => None,
+            false => Some(self.questions.of(std::slice::from_ref(task_id))?),
+        };
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
+            let waits = match &told {
+                Some(told) => {
+                    Some(Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), write.now())?.told(told))
+                }
+                None => None,
+            };
             let session = self.known(&task, &roster);
             let member = task.member_of(&session).unwrap_or(&session.id).to_owned();
             let name = task.names.get(&member).unwrap_or(&standing.name).clone();
@@ -531,6 +542,9 @@ impl Company<'_> {
                 if let Some(refusal) = task.take_refusal(&taker, &row) {
                     return Err(task.refused_take(refusal, &plan, &taker));
                 }
+                if let Some(refusal) = waits.as_ref().and_then(|waits| Company::unanswered(waits, &task, &row)) {
+                    return Err(refusal);
+                }
                 Ok(plan.with_owners(&HashMap::from([(row.line.clone(), row.taken_by(&name))])))
             };
             let (_, after) = write.replace(
@@ -548,6 +562,26 @@ impl Company<'_> {
                 repos: row.repos_in(&task.repos),
             };
             Ok((self.append(write, task_id.as_str(), taken.into(), None)?, row))
+        })
+    }
+
+    /// Why nobody takes `row` of `task` yet: a question it waits for since its member let it go is open.
+    fn unanswered(waits: &Waits, task: &Task, row: &Row) -> Option<Refusal> {
+        let left = task.row_lefts.get(row.id())?;
+        let needed = waits.needed(&task.id, row);
+        let open: Vec<String> = needed
+            .iter()
+            .filter(|one| one.stands == Stands::Open && left.waits.contains(&one.need.text))
+            .map(ToString::to_string)
+            .collect();
+        (!open.is_empty()).then(|| {
+            Refusal::new(format!(
+                "row {} of {} waits for {} since {} let it go: it is offered once that is answered.",
+                row.id(),
+                task.id,
+                open.join(", "),
+                left.name
+            ))
         })
     }
 

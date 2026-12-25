@@ -532,7 +532,7 @@ impl Company<'_> {
     }
 
     /// The one row of `plan` that `words` name.
-    fn one_row(task_id: &TaskId, plan: &Plan, words: &[&str]) -> Result<Row, Refusal> {
+    pub(crate) fn one_row(task_id: &TaskId, plan: &Plan, words: &[&str]) -> Result<Row, Refusal> {
         <[Row; 1]>::try_from(plan.named(words))
             .map(|[row]| row)
             .map_err(|found| not_one(task_id, words, &found))
