@@ -14,7 +14,7 @@ use crate::company::{Company, CompanyError};
 use crate::last_row::Board;
 use crate::take::{Taker, Takes as _};
 
-/// A free row of an open task.
+/// A row of an open task that a member can start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FreeRow {
     /// The id of its task.
@@ -47,7 +47,7 @@ impl FreeRow {
     }
 }
 
-/// The command that takes it, its name and its first sentence.
+/// The command that takes it where it is free, its name and its first sentence.
 impl fmt::Display for FreeRow {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (id, label) = (self.row.id(), Label::from(self.row.label.as_str()));

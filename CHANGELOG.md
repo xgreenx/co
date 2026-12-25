@@ -14,6 +14,8 @@ What `main` has and no version yet.
 
 - **Name your page if you use the owner's page:** the program holds none any more. Write `build/web.toml` with the `repository` of your page and `commit`, the full id of a commit on its `main`, and `co update` lays it beside the program. Without the file `co page` gives answers and no page.
 
+- **Change scripts that call `co run hold`:** `--until <moment>` is gone. `--front <reason>` names a reason of `lanes.toml` that goes alone, and `--for 20m` counts from the hold's turn on, so one that waited loses nothing.
+
 **What you may add**
 
 - A column `after` in a plan's tables, with the rows a row comes after, of another task's plan as well: `Mark, T-0002 Runs`. A pull request's link stands there until it is merged, the link of a release's page or `release:owner/name@tag` until GitHub shows it published, a day such as `2026-12-31` until it begins. A row in the state `waiting` can start once these have come.
@@ -23,6 +25,7 @@ What `main` has and no version yet.
 - `public` under `[company]` in `company.toml`: your repositories that strangers read. What is sent there with `gh` is searched first, as for `co`'s own repository, and their clones take the same git settings. After a change, write `build/git-hooks/public.config` anew.
 - `[[gate.merge.pins]]` in `approvals.toml`, for a file with one line that names a commit of another repository, such as `build/web.toml`: `repo`, `path`, `key`, `of` (the other repository) and `requires`, the roles of which one must approve a move of that line, in place of all other reviews. That counts only where the pull request changes that line alone and the new commit is on `main`, follows the old one and has passed `ci`. An older program leaves every merge to the owner once this row stands, so add it after the update.
 - **Files with an answer to the owner:** `co msg send owner --re <id> --file <path>`, up to 10 files of 50 MB. The page shows them beside the answer. They come from the member's own work folder. A text goes only where the page may show what it says; in pictures and other files nobody looks for a key.
+- `only_co_merges` under `[act]` in `acts/acts.toml`: repositories where a member merges with `co pr merge` alone. A merge by `gh pr merge`, `gh api` or GraphQL is refused there before it runs.
 - Leave `members` out of `shell.toml`: with `on = true` it then serves every standing member and the manager. A list still serves those it names alone, now a manager who is not on the staff too.
 
 - `asks.toml` with `holds = ["manager"]`: a manager's turn then goes on until what a reply asks of the owner stands on the owner's list, the acts as well as the questions. A judge without tools reads each reply. The same reply again ends the turn, and so does the fourth reply in a row that leaves something open. Each one is a line in `asks.jsonl` in the state folder, with its price and without its words. Write your sessions' settings anew with `bin/co hook settings`: the hook gets 30 seconds.
@@ -31,15 +34,20 @@ What `main` has and no version yet.
 - `cargo build --profile work`: an optimised build for working on `co`, which after a changed line compiles again only what it reaches.
 - **`co leave <task>/<row> "<question>"` lets a row go** that its member cannot finish: with `--why`, what is done and left, what was tried, what is known and what each answer changes, and the clone of the pushed work (`--clone`) or `--no-clone`. The row is free again and waits for the answer. `co take` shows the next member all of it with the answer's words, and the row is offered first to who let it go. A row's `Q-0012 yes` waits for that answer: another one, a question taken back, or an answer without words keeps it waiting, and its lead hears which.
 
+- **Measurements in parts:** `part = "20m"` under a reason in `lanes.toml` that goes alone. A run past it is ended with all it started, and a hold ends there. Whoever needs longer adds the next part while the one before it runs: the runs that wait go between the two. The owner of a hold hears when it begins.
+
 **Changed**
 
 - **A press on Merge waits for what can pass:** a conflict, a rule that binds the owner's account too, such as a check that runs, or a GitHub that gives no answer. The daemon merges once that has passed, and the card says what the press waits for. A conflict closes no button any more: it is a note there, with who fixes it. While GitHub gives no answer a merge can be pressed too, with the passkey, and an approval that comes first waits like the merge. What waits can be taken back with one click. It ends after seven days, when all work is stopped, when the browser that pressed is no longer signed in, a day after its last use at the latest, when the pull request has a commit that does more than merge the base and mend its conflicts, and with the daemon: then the button is there again. A stop that was lifted again counts, for a pressed list too. A commit that does no more is merged by the same press, with the owner's approval given anew where the press gives one.
 - **`co finish <task> <row>` ends a plan row.** Its owner calls it, or the task's lead or manager. It takes as the proof the merged pull requests linked for the row, or what `--result` names. The owners of the rows that waited hear what came, a free one is offered, and the task's lead hears it. `--drop --because` gives a row up: what waited for it waits on, and its lead is asked. After the update each lead gets one list of the rows whose wait is over.
+- **A page that does not answer gives way to the one before.** After `co update` laid a new page, it asks the page's server which commit it serves, at `/commit`, which answers on this machine and in the owner's network. Without the right answer within a minute the page before stands again, the managers are told, and the page stays away until `web.toml` names another commit.
 - `co plan` offers no free row that still waits for another. It is offered when that ends.
+- **`co take` with no row names up to three merged pull requests to read,** after the free rows: merged in the last seven days, with no verdict since from a member who had not seen them. Those that needed the most review groups come first, then the oldest. A member whose last row ends hears them when no row is free. A verdict at the merged head takes one off the list.
 - A merge line sent after its pull request merged or closed is answered at once, and its author hears how it ended.
 - **A press on Merge asks GitHub past a rule of the branch,** such as a missing approval, from the owner's account and for that pull request alone. The rule stands as a note beside the button. A merge that nobody pressed still stops at it. A check that a rule asks of everybody still stops the press, with GitHub's answer on the card.
 - **A linked pull request knows its row of the plan:** `co pr link` records the member's only open row, or the one that `--row` names. The other open rows then count as work to start.
 - **A member begins the row that names it:** `co take` gives a row whose owner cell holds one name, or `only` and one name, to that member. `co pr link` takes the row nobody has begun with it, and refuses one that another member took; where the take is refused, the link stands and says why. `co take` refuses a row that waits, with what it waits for.
+- **A member at rest hears of its next piece:** as a turn ends, the Stop hook names one row that nothing holds, its own first, then a free one it may take, and the turn goes on with it. `co finish` prints it too. Each row is named to a member once a day. `next_piece` in `routing.toml` says for whom: a list of names or `"all"`; without it, for nobody.
 - The page's server writes each refused press to its log, with the reason.
 - The machine of `docker.toml`: nothing renews its kernel by itself. Once Docker has named the same one for more than 45 days, `co docker` says so and the team lead hears it once.
 - **What the owner types to an item of their list closes it only where it is one of the item's answers.** Anything else, such as a question back, stands under the item, which stays open, and goes to who asked it. Where the words do decide it, `co answer <question> --word <W-…>` ends it with them, for its asker or a manager.
@@ -49,6 +57,8 @@ What `main` has and no version yet.
 - A row that turns free is offered to a member at rest too, whatever rows it has open. Before, one open row kept the offer from it, also one that waited for a review.
 - The hook for closed paths no longer takes a bare `/**`, the end of many a pattern, for a path. A search of `/**` is still refused.
 - **A push to a public repository needs its search.** git's helper gives no login where the clone runs other hooks than the company's, or none.
+- **A merge that the owner didn't press needs each check that the branch requires:** `co` reads them right before the merge, whoever does it, and starts none past one that failed, still runs or never ran. GitHub's own call merges past them from an account that the rule doesn't bind.
+- **`co pr merge … --reverts <link> --decision P-…` merges a revert past a red check,** by the owner's recorded word. git tells whether it is one: it has to leave the very files that git's own revert of the named merge does.
 
 ## 0.2.0
 

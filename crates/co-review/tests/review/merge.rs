@@ -92,6 +92,7 @@ impl Answers {
             unnamed: None,
             read: None,
             decision: None,
+            reverts: None,
         };
         let mut co = desk.co("manager");
         let mut attempts = co.merge(self.merging(), slice::from_ref(&request), |_, _| ());
@@ -256,6 +257,7 @@ impl Merge<'_> {
             unnamed: None,
             read: read.map(Reading::from),
             decision: None,
+            reverts: None,
         };
         let mut co = desk.co(key);
         let attempt = co
@@ -378,6 +380,7 @@ fn a_persons_changes_request_is_one_stop_and_names_them() -> Outcome {
         unnamed: None,
         read: Some(LATER.parse()?),
         decision: None,
+        reverts: None,
     };
     let mut co = desk.co("manager");
     for says in ["does not merge: changes requested", "bo asked for changes"] {
@@ -415,6 +418,7 @@ fn a_merge_tells_the_run_no_line_names_and_goes_on() -> Outcome {
             unnamed: unnamed.clone(),
             read: None,
             decision: None,
+            reverts: None,
         };
         let mut co = desk.co("manager");
         let attempt = co.merge(github.merging(), slice::from_ref(&request), |_, _| ()).next();
@@ -461,6 +465,7 @@ fn every_stop_of_a_merge_is_listed_with_what_lifts_it() -> Outcome {
             unnamed: None,
             read,
             decision: None,
+            reverts: None,
         };
         let mut co = desk.co("manager");
         let state = co.state(&github, &request.pr)?;
@@ -749,6 +754,7 @@ impl Desk {
             unnamed: None,
             read: Some(LATER.parse()?),
             decision: None,
+            reverts: None,
         };
         let mut co = self.co("manager");
         co.carry = Box::new(carry);
@@ -811,6 +817,7 @@ fn a_missing_review_is_told_and_the_pr_merges() -> Outcome {
         unnamed: None,
         read: None,
         decision: None,
+        reverts: None,
     };
     let mut co = desk.co("manager");
     let mut attempts = co.merge(github.merging(), slice::from_ref(&request), |_, _| ());
@@ -1001,6 +1008,7 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
             unnamed: None,
             read: Some(LATER.parse()?),
             decision: None,
+            reverts: None,
         };
         let why = co.mergeable(&github, &request, &state).err().ok_or("a refusal")?;
         assert!(why.to_string().contains(&says), "{why}");
@@ -1042,6 +1050,7 @@ fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is
             unnamed: None,
             read: Some(LATER.parse()?),
             decision: None,
+            reverts: None,
         };
         let mut co = desk.co("manager");
         let state = co.state(&github, &request.pr)?;
@@ -1162,6 +1171,7 @@ fn of_several_merges_one_refused_stops_no_other() -> Outcome {
             unnamed: None,
             read: None,
             decision: None,
+            reverts: None,
         })
     };
     let requests = [request(pr!(4))?, request(URL)?];
@@ -1240,6 +1250,7 @@ impl Unsettled {
                 unnamed: None,
                 read: None,
                 decision: None,
+                reverts: None,
             })
         };
         let requests = [request(prs[0])?, request(prs[1])?];
@@ -1356,6 +1367,7 @@ fn a_hold_set_while_one_merges_stops_the_next() -> Outcome {
         unnamed: None,
         read: Some(LATER.parse()?),
         decision: None,
+        reverts: None,
     };
     let requests = [request.clone(), request];
     let mut co = desk.co("team-lead");
@@ -1385,6 +1397,7 @@ fn a_task_that_asks_the_owner_merges_nothing_even_once_closed() -> Outcome {
         unnamed: None,
         read: Some(LATER.parse()?),
         decision: None,
+        reverts: None,
     };
     let requests = [request.clone(), request.clone()];
     let earlier = desk.open_task("Another")?;
@@ -1432,6 +1445,7 @@ fn a_hold_set_during_the_last_look_stops_the_merge() -> Outcome {
         unnamed: None,
         read: Some(LATER.parse()?),
         decision: None,
+        reverts: None,
     };
     let mut co = desk.co("team-lead");
     let attempt = co.merge(doer.merging(), slice::from_ref(&request), |_, _| ()).next();
@@ -1459,6 +1473,7 @@ fn a_hold_set_while_a_merge_is_announced_stops_it() -> Outcome {
         unnamed: None,
         read: Some(LATER.parse()?),
         decision: None,
+        reverts: None,
     };
     let hold = Told::hold()?;
     let holds = |_: &MergeRequest, _| drop(desk.holds.0.replace(Some(vec![hold.clone()])));
@@ -1497,6 +1512,7 @@ fn nothing_merges_while_the_owners_stop_of_all_work_stands() -> Outcome {
         unnamed: None,
         read: None,
         decision: None,
+        reverts: None,
     };
     let requests = [request.clone(), request];
     let mut co = desk.co("team-lead");
@@ -1551,6 +1567,7 @@ fn changes_recorded_while_one_merges_stop_the_next() -> Outcome {
             unnamed: None,
             read,
             decision: None,
+            reverts: None,
         };
         let requests = [request.clone(), request];
         let mut co = desk.co("team-lead");
@@ -1587,6 +1604,7 @@ fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
         unnamed: None,
         read: None,
         decision: None,
+        reverts: None,
     };
     let methods = |merge| MergeMethods {
         rebase: true,
@@ -1659,6 +1677,7 @@ fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
             unnamed: None,
             read: None,
             decision: None,
+            reverts: None,
         };
         let mut co = desk.co("team-lead");
         let mut attempts = co.merge(github.merging(), slice::from_ref(&request), |_, _| ());
@@ -1713,6 +1732,7 @@ fn a_part_held_while_one_merges_stops_the_joint_request() -> Outcome {
             unnamed: None,
             read: None,
             decision: None,
+            reverts: None,
         })
     };
     let requests = [request(false)?, request(true)?];
@@ -1744,6 +1764,7 @@ fn a_part_whose_task_asks_the_owner_stops_the_joint_request() -> Outcome {
             unnamed: None,
             read: None,
             decision: None,
+            reverts: None,
         })
     };
     let another = desk.open_task("Another")?;

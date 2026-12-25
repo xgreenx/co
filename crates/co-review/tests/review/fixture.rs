@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, MANAGER, MergeTable, PinnedLine, PullRequestRef,
-    QuestionId, Refusal, ReposAdded, TaskId, Verdict,
+    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, ForWhom, MANAGER, MergeTable, PinnedLine,
+    PullRequestRef, QuestionId, Refusal, ReposAdded, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
@@ -309,6 +309,12 @@ impl Desk {
     pub(crate) fn asking_no_run(mut self) -> Outcome<Desk> {
         self.config.approvals.merge = merges(BTreeMap::new(), Vec::new())?;
         Ok(self)
+    }
+
+    /// The same desk where the company names next pieces to `served`.
+    pub(crate) fn naming(mut self, served: ForWhom) -> Desk {
+        self.config.routing.next_piece = served;
+        self
     }
 
     /// The same desk where a change of a workflow needs an approve of one of `roles` too.

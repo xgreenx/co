@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
-use co_core::{Body, LastRows, StaffLimits, TaskId};
+use co_core::{Body, Event, LastRows, StaffLimits, TaskId};
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, StoreError};
@@ -90,7 +90,7 @@ impl OpenTask<'_> {
             requested || waiting.iter().any(|(waits, _)| waits == row.id())
         };
         Share {
-            ready: rows.iter().filter(|row| !held(row)).count(),
+            ready: rows.iter().filter(|row| !held(row)).copied().collect(),
             rows,
             prs: linked.len(),
             rowless: linked.iter().filter(|named| named.is_none()).count(),
@@ -105,8 +105,8 @@ struct Share<'p> {
     rows: Vec<&'p Row>,
     /// Those that wait, each with why.
     waiting: Vec<(String, Wait)>,
-    /// How many of its rows wait for nothing and have no open pull request that names them.
-    ready: usize,
+    /// Its rows that wait for nothing and have no open pull request that names them.
+    ready: Vec<&'p Row>,
     /// How many of its pull requests are open.
     prs: usize,
     /// How many of those name no row.
@@ -116,7 +116,7 @@ struct Share<'p> {
 impl Share<'_> {
     /// How many rows it can work on now: each open pull request that names no row takes one off those that are ready.
     fn to_start(&self) -> usize {
-        self.ready.saturating_sub(self.rowless)
+        self.ready.len().saturating_sub(self.rowless)
     }
 }
 
@@ -170,11 +170,33 @@ impl<'r> Board<'r> {
         self.tasks.iter().flat_map(of).collect()
     }
 
+    /// The rows of its own that `member` can work on now, none of a paused task. Where some of its open pull requests
+    /// name no row, those of a task with more ready rows than such requests are all here: nothing tells which of them
+    /// the requests are for.
+    pub(crate) fn to_start(&self, member: &Member) -> Vec<FreeRow> {
+        let of = |open: &OpenTask<'_>| {
+            let share = open.share(member, self);
+            let ready = if share.to_start() > 0 { share.ready } else { Vec::new() };
+            let rows = ready.into_iter().map(|row| FreeRow {
+                task: open.task.id.clone(),
+                row: row.clone(),
+            });
+            rows.collect::<Vec<_>>()
+        };
+        let going = self.tasks.iter().filter(|open| open.task.paused.is_none());
+        going.flat_map(of).collect()
+    }
+
+    /// What the logs of its tasks hold, each line with its task.
+    pub(crate) fn events(&self) -> impl Iterator<Item = (&str, &Event)> {
+        let tasks = self.tasks.iter().map(|open| &open.task);
+        tasks.flat_map(|task| task.events.iter().map(|event| (task.id.as_str(), event)))
+    }
+
     /// Whether the leads heard already that `member` has no row after `rows`.
     fn said(&self, member: &Member, rows: &BTreeSet<String>) -> bool {
-        let events = self.tasks.iter().flat_map(|planned| &planned.task.events);
-        events
-            .filter_map(|event| match &event.body {
+        self.events()
+            .filter_map(|(_, event)| match &event.body {
                 Body::LastRows(last) if last.member == member.session => Some(&last.rows),
                 _ => None,
             })
@@ -247,7 +269,7 @@ impl Company<'_> {
             for planned in &board.tasks {
                 let (task, share) = (&planned.task, planned.share(member, &board));
                 to_start += share.to_start();
-                had_one |= here(&planned) && share.ready + ended.len() > share.rowless;
+                had_one |= here(&planned) && share.ready.len() + ended.len() > share.rowless;
                 held.extend(share.rows.iter().map(|row| format!("{} {}", task.id, row.id())));
                 last.rows += share.rows.len();
                 last.prs += if share.rows.is_empty() { 0 } else { share.prs };
