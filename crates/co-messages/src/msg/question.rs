@@ -10,7 +10,7 @@ use co_core::company::{OWNER, OWNER_WORD};
 use co_core::details::{Choice, Draft, Say};
 use co_core::{
     At, Build, DecisionId, EveryLine as _, MANAGER, MemberName, OneLine as _, QuestionId, Refusal, Refuses, Routing,
-    TEAM_LEAD, TaskId, TooLong,
+    TEAM_LEAD, TaskId, TooLong, WordId,
 };
 use co_ledger::decisions::Settles as _;
 use co_store::Plan;
@@ -39,6 +39,7 @@ mod straight;
 
 pub(crate) use heard::Heard;
 use heard::Unheard;
+pub(crate) use owner::StaysOpen;
 use owner::ToOwner;
 pub use owner::{Decides, Deciding, OwnersAnswer};
 use straight::Answerer;
@@ -126,6 +127,17 @@ pub enum QuestionError {
         "item {0} asks {1}, which {2} would leave open: take it back with `co answer {1} --take-back`, and add it anew with `co wait add`"
     )]
     Strays(u32, QuestionId, &'static str),
+    /// The owner's words went to somebody else.
+    #[error("only the asker of {0} or a {manager} ends it with the owner's words", manager = called(MANAGER))]
+    NotToYou(QuestionId),
+    /// The word was not written to the question's item.
+    #[error("{word} is nothing that the owner wrote to {id}")]
+    OtherWord {
+        /// The word.
+        word: WordId,
+        /// The question.
+        id: QuestionId,
+    },
     /// Somebody else than a manager names the owner's decision.
     #[error("only a {} ends a question with a decision of the owner's", called(MANAGER))]
     ManagersDecide,
@@ -426,7 +438,7 @@ struct Settled<'q> {
 
 impl<'q> Settled<'q> {
     fn of(choices: &'q [Choice], words: &'q str) -> Settled<'q> {
-        let chosen = choices.iter().find(|choice| choice.say.as_str() == words);
+        let chosen = choices.iter().find(|choice| choice.say.is_given_by(words));
         Settled {
             words,
             then: chosen.map(|choice| choice.then.as_str()),
@@ -1020,6 +1032,8 @@ impl Answer<AnswerRoute> for Questioning {
         match act {
             Reply::Decision { decision } if manages => self.decision(by, &scene, &open, decision),
             Reply::Decision { .. } => Err(QuestionError::ManagersDecide.into()),
+            Reply::Word { word } if manages || scene.asked(&open, me) => self.word(&scene, &open, word),
+            Reply::Word { .. } => Err(QuestionError::NotToYou(id).into()),
             Reply::Answer { .. } | Reply::Up { .. } if open.item.is_some() => Err(QuestionError::Owners(id).into()),
             Reply::TakeBack if !scene.asked(&open, me) && !(manages && open.item.is_some()) => {
                 Err(QuestionError::NotYours(id).into())

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::{fs, slice};
 
-use co_core::{Assigned, Limit, Never, QuestionId, StaffLimits, TaskId};
+use co_core::{Assigned, Build, Config, Limit, Never, QuestionId, StaffLimits, TaskId};
 use co_fixtures::tasks::{TaskFolder, session};
 use co_messages::envelope::MessageId;
 use co_messages::members::KeptStaff;
@@ -17,14 +17,16 @@ use co_messages::question::{
     AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, RaisedRoute, Reply, Waits as _, Whom,
 };
 use co_messages::queue::{Resolve, ResolveRoute};
+use co_messages::word::Words;
 use co_store::called::called;
 use co_store::raised::{RaisedId, Stands, TaskQuestions};
 use co_store::store::CURRENT;
 use co_store::task::Tasks as _;
 use jiff::SignedDuration;
 use serde::Deserialize;
+use tempfile::TempDir;
 
-use crate::question_owner::{Book, beside, questioning};
+use crate::question_owner::{Book, Listed, beside, questioning};
 use crate::resolve::Desk;
 
 pub(crate) const DEVELOPER: &str = "local_developer";
@@ -39,6 +41,10 @@ pub(crate) struct Kitchen {
     pub(crate) desk: Desk,
     pub(crate) task: TaskId,
     pub(crate) questioning: Questioning,
+    /// The owner's words.
+    pub(crate) words: Arc<Words>,
+    /// The folder they stand in, removed with the kitchen.
+    pub(crate) said: TempDir,
     /// Removed with the kitchen.
     pub(crate) folder: TaskFolder,
 }
@@ -50,8 +56,14 @@ impl Kitchen {
         let desk = Desk::new();
         let mut sending = desk.sending.clone();
         sending.staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading())));
+        let said = tempfile::tempdir().expect("a folder");
+        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
+        let company = Arc::new(Listed(Arc::clone(&sending.room)));
+        let words = Arc::new(Words::open(said.path(), company, approvals, sending.clock.clone()));
         Kitchen {
-            questioning: questioning(sending, &folder, Arc::<Book>::default()),
+            questioning: questioning(sending, &folder, Arc::<Book>::default(), Arc::clone(&words)),
+            words,
+            said,
             task: task.parse().expect("a task"),
             desk,
             folder,

@@ -107,12 +107,12 @@ impl Said {
         page.log("T-0001", 1, "local_manager", assigned("developer", DEV, "dev-1"));
         let Config { approvals, routing, .. } = Config::load(&Build::compiled()).expect("the settings");
         let room = page.room(Vec::new());
-        let words = Words::open(
+        let words = Arc::new(Words::open(
             &page.home.path().join("words"),
             Arc::new(Everybody(Arc::clone(&room))),
             approvals.clone(),
             Arc::new(SystemClock),
-        );
+        ));
         let store = Arc::new(Store::folder(page.home.path().join("tasks")));
         let limits = Arc::new(StaffLimits::default());
         let questions = Questioning {
@@ -128,12 +128,12 @@ impl Said {
             },
             store: Arc::clone(store.reading()),
             routing: routing.clone(),
-            deciding: Arc::new(Deciding::by(Arc::new(Unwritten))),
+            deciding: Arc::new(Deciding::by(Arc::new(Unwritten), Arc::clone(&words))),
             build: Build::compiled(),
         };
         let mail = WordMail {
             store: Arc::clone(&store),
-            words: Arc::new(words),
+            words,
             room: Arc::clone(&room),
             staff: page.days.staff.clone(),
             limits,
@@ -351,30 +351,36 @@ fn asked(member: &str) -> WordReader {
 
 /// Break: leave the followers of the list untold, so an open page shows the item as open until something else happens.
 #[test]
-fn an_answer_moves_the_owners_list() {
+fn what_the_owner_says_to_an_item_moves_the_list() {
     let said = Said::open();
     said.mail
         .room
         .add(vec![Record::Awaited(question())])
         .expect("an item of the list");
-    let word = Word::Answer {
-        item: 1,
-        mark: said.mark(1),
-        text: "Blue".into(),
-    };
-    let form = Form {
-        form: format!("{:032x}", 1).parse().expect("a form's number"),
-        mark: said.mail.words.ask(word.clone(), &[]).expect("a sentence").mark,
-        files: Vec::new(),
-        word,
-    };
-    let came = Came {
-        browser: "browser",
-        way: Way::Inside,
-    };
-    let answer = said.mail.say(came, &form);
-    assert!(matches!(answer, Worded::Said { .. }), "{answer:?}");
-    assert_eq!(said.mail.room.moves(Part::Answers), 1);
+    let (item, mark, text) = (1, said.mark(1), "Blue".to_owned());
+    let words = [
+        Word::AskBack {
+            item,
+            mark: mark.clone(),
+            text: text.clone(),
+        },
+        Word::Answer { item, mark, text },
+    ];
+    for (n, word) in (1..).zip(words) {
+        let form = Form {
+            form: format!("{n:032x}").parse().expect("a form's number"),
+            mark: said.mail.words.ask(word.clone(), &[]).expect("a sentence").mark,
+            files: Vec::new(),
+            word,
+        };
+        let came = Came {
+            browser: "browser",
+            way: Way::Inside,
+        };
+        let answer = said.mail.say(came, &form);
+        assert!(matches!(answer, Worded::Said { .. }), "{answer:?}");
+        assert_eq!(said.mail.room.moves(Part::Answers), n);
+    }
 }
 
 /// Break: leave the question out of the item that the page marks, or say of none that it is one.
@@ -386,6 +392,7 @@ fn what_the_page_marks_can_be_answered_and_asked_back() {
         ("Which blue?", true, "Which blue?"),
     ];
     for (text, back, heard) in words {
+        let ends = text == "yes";
         for asked in [true, false] {
             let said = Said::open();
             match asked {
@@ -424,11 +431,11 @@ fn what_the_page_marks_can_be_answered_and_asked_back() {
                 let unread = mailroom.inbox(DEV).unread();
                 unread.map(|sent| sent.text.clone()).collect()
             });
-            // Whoever asked hears it. An item without a question gives its answer to who waits for it, and a question
-            // back to the manager alone.
+            // Whoever asked hears it. An item without a question gives its answer to who waits for it, and all else to
+            // the manager alone.
             match asked {
                 true => assert!(told.iter().any(|text| text.contains(heard)), "{heard}: {told:?}"),
-                false => assert_eq!(told.is_empty(), back, "{heard}: {told:?}"),
+                false => assert_eq!(told.is_empty(), !ends, "{heard}: {told:?}"),
             }
         }
     }

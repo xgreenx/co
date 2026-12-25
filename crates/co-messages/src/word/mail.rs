@@ -15,7 +15,7 @@ use crate::messages::WatcherNotice;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{MessageId, Record, Sent, Wake};
 use crate::messages::room::{Part, Room};
-use crate::msg::question::{Heard, Questioning};
+use crate::msg::question::{Heard, Questioning, StaysOpen};
 
 /// Carries out the owner's words and sends them to who reads them. A word that has its message is done, or was refused
 /// for good.
@@ -65,7 +65,7 @@ impl WordMail {
             Ok(said) => said,
             Err(why) => return Worded::Refused(why.to_string()),
         };
-        if let Word::Answer { .. } = form.word {
+        if let Word::Answer { .. } | Word::AskBack { .. } = form.word {
             self.room.moved(Part::Answers);
         }
         let done = self.changes().apply(&said);
@@ -82,7 +82,7 @@ impl WordMail {
             Err(why) => Worded::Refused(why.to_string()),
         };
         let finished = self.finish(&said, done);
-        self.questions.decide(&self.words);
+        self.questions.decide();
         match finished {
             Ok(None) => answer,
             Ok(Some(NotListed(n))) => Worded::Refused(format!(
@@ -123,7 +123,7 @@ impl WordMail {
             .iter()
             .map(|said| self.finish(said, self.changes().apply(said)).map(drop));
         let finished = finished.fold(Ok(()), Result::and);
-        self.questions.decide(&self.words);
+        self.questions.decide();
         finished
     }
 
@@ -144,13 +144,14 @@ impl WordMail {
     }
 
     /// An answer to a question of a task ends it. A line goes to its member, a question back to who asked the item's,
-    /// and a sentence about a task to the task's team lead, each with a copy to the managers that says who answers. An
+    /// and a sentence about a task to the task's team lead, each with a copy to the managers that says who answers.
+    /// Words that are none of an item's answers go as a question back does, with a line that the item stays open. An
     /// answer to an item that asks no question goes to the managers, who read who else got it, and to the members the
     /// item names as waiting for it. One whose reader is off or left since goes to the managers alone, as every other
     /// word does; so does an answer to an item that left the list, which is answered here once, by the call that sends
     /// it.
     fn send(&self, said: &Said, text: &str) -> Result<Option<NotListed>, Refusal> {
-        if self.questions.answered(said, |text| self.words.told(said, text))? {
+        if self.questions.answered(said)? {
             return Ok(None);
         }
         let at: At = self.clock.now().into();
@@ -158,15 +159,17 @@ impl WordMail {
         let mut managers = reach.directory.resolve(MANAGER)?;
         let reader = match &said.word {
             Some(Word::About { task, .. }) => self.words.lead(task)?,
-            Some(Word::AskBack { item, .. }) => self.questions.asker(*item)?,
+            Some(Word::AskBack { item, .. } | Word::Answer { item, .. }) => self.questions.asker(*item)?,
             _ => said.reader().map(MemberName::to_string),
         };
         let member = reader.as_deref().and_then(|name| {
             let to = reach.directory.resolve(name).ok()?;
             Some((reach.directory.label(name), reach.but_off(to, &self.limits).ok()?))
         });
+        let left = self.questions.left_open(said);
+        let open = left.as_ref().map(StaysOpen::to_string).unwrap_or_default();
         let heard = match &said.word {
-            Some(Word::Answer { item, .. }) => self.questions.heard(*item, &managers)?,
+            Some(Word::Answer { item, .. }) if left.is_none() => self.questions.heard(*item, &managers)?,
             _ => Heard::default(),
         };
         let gone = heard.gone;
@@ -178,7 +181,7 @@ impl WordMail {
                     to: managers,
                     asks: false,
                     head: format!("From co: {address} answers this, and you read along.\n"),
-                    note: String::new(),
+                    note: open.clone(),
                 };
                 vec![
                     Letter {
@@ -186,7 +189,7 @@ impl WordMail {
                         to,
                         asks: true,
                         head: String::new(),
-                        note: String::new(),
+                        note: open,
                     },
                     copy,
                 ]
@@ -197,7 +200,7 @@ impl WordMail {
                     to: managers,
                     asks: !said.word.as_ref().is_some_and(Word::by_program),
                     head: String::new(),
-                    note: heard.to_string(),
+                    note: format!("{open}{heard}"),
                 };
                 let waiting = heard.members.iter().map(|named| Letter {
                     address: &named.name,
