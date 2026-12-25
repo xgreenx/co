@@ -14,13 +14,15 @@ use clap::{CommandFactory as _, Parser};
 use co_cli::about::About;
 use co_cli::{Area, Checked, Command, Company, Context};
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Build, Env, Refusal, SystemClock, TaskId};
+use co_core::{At, Build, Env, MANAGER, Refusal, SECURITY_AUDITOR, SystemClock, TEAM_LEAD, TaskId};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL};
 use co_messages::envelope::{Envelope, Kind, Message, MessageId, ReadRoute, Received, Sender, ShowRoute};
 use co_messages::messages::held_but;
 use co_messages::messages::record::Wake;
 use co_messages::queue::{Item, OpenRoute, QueueCheck, Stop};
+use co_store::log::LogRow as _;
+use co_store::roster::{Change, FOLDER};
 use co_store::store::StoreError;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -282,7 +284,10 @@ fn a_refusal_prints_the_unread_message_and_marks_it_read() {
 }
 
 /// A forward step on the pull request [`URL`].
-struct Judging;
+struct Judging {
+    /// The roles it heeds.
+    heeds: Vec<&'static str>,
+}
 
 impl Command for Judging {
     fn queue(&self) -> QueueCheck {
@@ -290,7 +295,7 @@ impl Command for Judging {
     }
 
     fn about(&self) -> Option<About> {
-        Some(About::requests([&URL.parse().expect("a pull request")]))
+        Some(About::requests([&URL.parse().expect("a pull request")]).heeding(self.heeds.clone()))
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
@@ -300,15 +305,30 @@ impl Command for Judging {
 }
 
 /// Breaks: hold the step on each unread message; or run it over one about its own request, of which the reader hears
-/// too late; or run it without the print, and a message counts as read that nobody saw.
+/// too late; or run a step that heeds a role over its holder's message; or run it without the print, and a message counts as read that nobody saw.
 #[test]
 fn a_step_on_a_request_goes_on_over_a_message_about_another() {
     let id: MessageId = "M-0001".parse().expect("an id");
     let at: At = "2026-12-17T18:00:00+00:00".parse().expect("a moment");
     let other = "https://github.com/acme/oven/pull/977 has a finding.";
     let own = format!("{URL} has a finding.");
-    for (text, runs) in [(other, true), (own.as_str(), false)] {
+    for (text, heeds, runs) in [
+        (other, vec![], true),
+        (other, vec![MANAGER], true),
+        (other, vec![TEAM_LEAD], false),
+        (own.as_str(), vec![], false),
+    ] {
         let case = Case::new("local_developer");
+        let lead = Change::Hired {
+            at,
+            session: "local_peer".to_owned(),
+            name: "dev-2".to_owned(),
+            role: TEAM_LEAD.to_owned(),
+            harness: "claude".to_owned(),
+        };
+        let line = lead.line().expect("a line");
+        let hired = |_: &_| Ok::<_, StoreError>(vec![line]);
+        case.folder.store().log(FOLDER, "staff", hired).expect("the staff");
         let mut open = vec![Item::Unread {
             id,
             from: member_name("dev-2"),
@@ -338,7 +358,7 @@ fn a_step_on_a_request_goes_on_over_a_message_about_another() {
                 (route, _) => Answer::refused(route),
             },
         );
-        let (ran, out) = case.printed(Judging);
+        let (ran, out) = case.printed(Judging { heeds });
         assert_eq!(ran.is_ok(), runs, "{out}");
         assert!(out.contains(text), "{out}");
         assert_eq!(out.ends_with("judged\n"), runs, "{out}");
@@ -474,8 +494,11 @@ fn a_command_says_which_request_and_row_it_is_about() {
         Some(one.clone())
     );
     assert_eq!(about("verdict T-0001 route approve"), None);
-    assert_eq!(about(&format!("pr merge {URL} --at {sha}")), Some(one.clone()));
-    assert_eq!(about("pr merge --re M-0001"), Some(About::default().lines(&[line])));
+    let leads = [MANAGER, TEAM_LEAD, SECURITY_AUDITOR];
+    let merge = one.clone().heeding(leads);
+    assert_eq!(about(&format!("pr merge {URL} --at {sha}")), Some(merge));
+    let merge = About::default().lines(&[line]).heeding(leads);
+    assert_eq!(about("pr merge --re M-0001"), Some(merge));
     assert_eq!(
         about(&format!("pr link T-0001 {URL} --row Oven")),
         Some(one.rows([&oven]))

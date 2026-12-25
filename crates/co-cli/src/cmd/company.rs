@@ -17,7 +17,7 @@ use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
     Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
-    Routing, Sha, ShortSha, Subject, System, TEAM_LEAD, TakeSaid, TaskId, Verdict, WATCHER,
+    Routing, SECURITY_AUDITOR, Sha, ShortSha, Subject, System, TEAM_LEAD, TakeSaid, TaskId, Verdict, WATCHER,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, MainRow};
 use co_ledger::needs::Question;
@@ -1056,7 +1056,7 @@ pub enum PrArgs {
     /// its description links and its head joins, and for every PR while the owner's stop of all work stands. It names
     /// the reviews the change needs and lacks, and each test run build/approvals.toml asks for its files whose words no
     /// merge line given holds, and merges. An unread message holds it that names one of them or its row, or no request and
-    /// no row at all; another is shown first.
+    /// no row at all, or whose sender is a manager, a team lead or a security auditor; another is shown first.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -1174,6 +1174,8 @@ enum MergeLineError {
 }
 
 impl MergeArgs {
+    /// The roles whose word may be that nothing merges, whichever request it names.
+    const HEEDED: [&str; 3] = [MANAGER, TEAM_LEAD, SECURITY_AUDITOR];
     /// Which of a merge line and a link to leave out.
     const EITHER: &str = "a merge line names its pull request and head itself. Leave out the link and --at, or leave out \
                           --re and merge `co pr merge <PR link> --at <head>`";
@@ -1394,9 +1396,11 @@ impl Command for PrArgs {
 
     fn about(&self) -> Option<About> {
         match self {
-            PrArgs::Merge(MergeArgs { url, re, reverts, .. }) => {
-                Some(About::requests(url.iter().chain(reverts)).lines(re))
-            }
+            PrArgs::Merge(MergeArgs { url, re, reverts, .. }) => Some(
+                About::requests(url.iter().chain(reverts))
+                    .lines(re)
+                    .heeding(MergeArgs::HEEDED),
+            ),
             PrArgs::Link { url, row, .. } => Some(About::requests([url]).rows(row)),
             PrArgs::Tag { url, .. } | PrArgs::Unhold { url } => Some(About::requests([url])),
             PrArgs::Diff(_) | PrArgs::State { .. } | PrArgs::Halves | PrArgs::Hold { .. } => None,

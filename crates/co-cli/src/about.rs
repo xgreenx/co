@@ -5,6 +5,7 @@ use co_core::{PullRequestRef, Refusal, TaskId};
 use co_messages::envelope::{Message, MessageId, Sender};
 use co_messages::messages::tells_hold;
 use co_messages::queue::MergeLinesRoute;
+use co_store::roster::Directory;
 use co_store::task::Tasks as _;
 
 use crate::Company;
@@ -18,6 +19,10 @@ pub struct About {
     rows: Vec<String>,
     /// The merge lines whose requests it is about too.
     lines: Vec<MessageId>,
+    /// The roles whose holders stop it whatever their message names.
+    heeds: Vec<&'static str>,
+    /// Who holds those roles.
+    heeded: Vec<String>,
 }
 
 impl About {
@@ -37,13 +42,20 @@ impl About {
         self
     }
 
+    /// The same step, stopped by each unread message of a holder of `roles`, whatever it names.
+    pub fn heeding(mut self, roles: impl IntoIterator<Item = &'static str>) -> About {
+        self.heeds.extend(roles);
+        self
+    }
+
     /// The same step, on the requests that the merge lines `lines` ask for too.
     pub fn lines(mut self, lines: &[MessageId]) -> About {
         self.lines.extend(lines);
         self
     }
 
-    /// The same step with the requests of its merge lines, and the rows that `company`'s tasks hold for its requests.
+    /// The same step with the requests of its merge lines, the rows that `company`'s tasks hold for its requests, and
+    /// who holds the roles it heeds.
     pub(crate) fn whole(mut self, company: &Company<'_>) -> Result<About, Refusal> {
         if !self.lines.is_empty() {
             let lines = ask::<MergeLinesRoute>(company.daemon()?, &self.lines, ANSWER)?;
@@ -55,15 +67,24 @@ impl About {
                 self.rows.extend(rows.cloned());
             }
         }
+        if !self.heeds.is_empty() {
+            let staff = Directory::load(company.reader()?)?;
+            let holders = self.heeds.iter().flat_map(|role| staff.holders(role));
+            self.heeded.extend(holders.map(str::to_owned));
+        }
         Ok(self)
     }
 
     /// Whether the unread `message` stops the step: it names a request or a row of the step's; it names none at all, so
-    /// it may be about any; it is the owner's; or it tells the owner's hold.
+    /// it may be about any; it is the owner's, or of a member the step heeds; or it tells the owner's hold.
     pub fn stopped_by(&self, message: &Message) -> bool {
         let text = &message.text;
-        let owners = matches!(message.envelope.sender, Sender::Owner(_) | Sender::Panel);
-        if owners || tells_hold(text) {
+        let heeded = match &message.envelope.sender {
+            Sender::Owner(_) | Sender::Panel => true,
+            Sender::Member(session) => self.heeded.contains(&session.to_string()),
+            Sender::Watcher | Sender::Chat(_) => false,
+        };
+        if heeded || tells_hold(text) {
             return true;
         }
         let words = || text.split(|c: char| !(c.is_alphanumeric() || c == '-'));
