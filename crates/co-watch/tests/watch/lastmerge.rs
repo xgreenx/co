@@ -1,0 +1,196 @@
+//! The rows whose requests are all merged: who is asked to end one, when, and what takes the ask back.
+
+use std::fs;
+use std::sync::Arc;
+
+use co_core::{Body, PrRow, PrSettled, PrState, Taken};
+use co_fixtures::pr;
+use co_fixtures::tasks::{URL, linked, pull, session};
+use co_messages::members::KeptStaff;
+use co_messages::messages::mailroom::Mailroom;
+use co_messages::messages::record::Record;
+use co_messages::messages::taken::Taken as Answered;
+use co_store::task::Tasks as _;
+use co_watch::duty::Passed;
+use co_watch::lastmerge::LastMerge;
+
+use crate::duties::Desk;
+
+/// The staffed task (co-fixtures' `TaskFolder::staffed`).
+const TASK: &str = "T-0001";
+const PEER: &str = "local_peer";
+const NOW: &str = "2026-12-17T10:05:00Z";
+/// Another request of the task.
+const OTHER: &str = pr!(10);
+const TAKEN: &str = "| Menu: the page | dry-peer (took; was free (developer)) | | open |";
+
+/// A desk whose peer took the row `Menu`, and the duty over it.
+struct Case {
+    desk: Desk,
+    duty: LastMerge,
+}
+
+impl Case {
+    fn new() -> Case {
+        let desk = Desk::planned(&[]);
+        desk.at(NOW);
+        desk.hire(PEER, "dry-peer", "developer");
+        let duty = LastMerge {
+            staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
+            store: Arc::clone(desk.store.reading()),
+            sends: desk.duties.sends.clone(),
+        };
+        let case = Case { desk, duty };
+        case.plan(TAKEN);
+        case.takes();
+        case
+    }
+
+    /// The row with its one request merged.
+    fn merged() -> Case {
+        let case = Case::new();
+        case.links(URL);
+        case.settles(URL, PrState::Merged);
+        case
+    }
+
+    fn plan(&self, row: &str) {
+        let text = format!("| task | owner | after | state |\n|---|---|---|---|\n{row}\n");
+        fs::write(self.desk.store.root().join(TASK).join("plan.md"), text).unwrap();
+    }
+
+    fn takes(&self) {
+        self.log(Taken {
+            role: "developer".to_owned(),
+            member: PEER.to_owned(),
+            name: "dry-peer".to_owned(),
+            row: "Menu".to_owned(),
+            repos: vec!["acme/company".to_owned()],
+        });
+    }
+
+    /// The peer links `url` for its row.
+    fn links(&self, url: &str) {
+        self.log(linked(url));
+        self.log(PrRow {
+            url: pull(url),
+            row: "Menu".to_owned(),
+        });
+    }
+
+    fn settles(&self, url: &str, state: PrState) {
+        self.log(PrSettled { url: pull(url), state });
+    }
+
+    fn log(&self, body: impl Into<Body>) {
+        self.desk.tasks.append(TASK, &session(PEER), body.into(), None).unwrap();
+    }
+
+    /// One turn: whom it asked, and what.
+    fn told(&mut self) -> Vec<(String, String)> {
+        let Passed::Told(ids) = self.desk.duties.turn(&mut self.duty) else {
+            panic!("the turn did not run")
+        };
+        let sent = ids.into_iter().map(|id| self.desk.room.logged(id));
+        sent.map(|sent| (sent.to.join(" "), sent.text)).collect()
+    }
+
+    /// The peer's open asks.
+    fn open(&self) -> usize {
+        let now = NOW.parse::<jiff::Timestamp>().unwrap().into();
+        self.desk.room.read(|mailroom| mailroom.inbox(PEER).queue(now).count())
+    }
+
+    /// The peer answers its open asks with no word.
+    fn answers(&self) {
+        let at = NOW.parse::<jiff::Timestamp>().unwrap().into();
+        let records = |mailroom: &Mailroom| -> Vec<Record> {
+            let asks = mailroom.inbox(PEER).queue(at);
+            let taken = asks.map(|ask| Answered {
+                id: ask.id,
+                by: PEER.to_owned(),
+                to: ask.sender.clone(),
+                at,
+            });
+            taken.map(Record::Taken).collect()
+        };
+        self.desk
+            .room
+            .append(|mailroom| Ok::<_, std::io::Error>((records(mailroom), ())), |_, ()| ())
+            .unwrap();
+    }
+}
+
+/// Breaks: ask while another request of the row is open; ask at each pass; or leave out what merged.
+#[test]
+fn the_last_merge_of_a_row_asks_its_member_once_to_end_it() {
+    let mut case = Case::new();
+    case.links(URL);
+    case.links(OTHER);
+    case.settles(URL, PrState::Merged);
+    assert_eq!(case.told(), [], "one request is open");
+    case.settles(OTHER, PrState::Merged);
+    let text = format!(
+        "Each request linked for your row `Menu` of T-0001 is merged:\n- {URL}\n- {OTHER}\nIs the row done? `bin/co \
+         finish T-0001 Menu` ends it, and what waits for it starts. Is something left? Link its next request with \
+         `bin/co pr link`, or answer `bin/co msg taken` with this message's id: you are asked again after the next merge."
+    );
+    assert_eq!(case.told(), [(PEER.to_owned(), text)]);
+    assert_eq!(case.told(), []);
+    assert_eq!(case.open(), 1, "it holds the member's turn");
+}
+
+/// Break: ask about a row whose request closed with its work not in.
+#[test]
+fn a_row_whose_request_was_closed_unmerged_asks_nobody() {
+    let mut case = Case::new();
+    case.links(URL);
+    case.settles(URL, PrState::Closed);
+    assert_eq!(case.told(), []);
+}
+
+/// Breaks: count a merge from before the take; or ask about a row that a person holds or that nobody took.
+#[test]
+fn only_a_merge_since_the_take_of_an_open_row_asks() {
+    for row in [
+        "| Menu: the page | dry-peer (took; was free (developer)) | | held (the printer) |",
+        "| Menu: the page | free (developer) | | open |",
+    ] {
+        let mut case = Case::merged();
+        case.plan(row);
+        assert_eq!(case.told(), [], "{row}");
+    }
+    let mut case = Case::merged();
+    case.desk.tasks.clock().set("2026-12-17T11:00:00Z".parse().unwrap());
+    case.takes();
+    assert_eq!(case.told(), [], "whoever took it again goes on from there");
+}
+
+/// Break: take no ask back.
+#[test]
+fn an_ask_is_taken_back_once_the_row_ends_or_has_an_open_request() {
+    let passes: [&dyn Fn(&Case); 2] = [
+        &|case| case.plan("| Menu: the page | dry-peer (took; was free (developer)) | | done |"),
+        &|case| case.links(OTHER),
+    ];
+    for (n, pass) in passes.into_iter().enumerate() {
+        let mut case = Case::merged();
+        assert_eq!(case.told().len(), 1, "{n}");
+        pass(&case);
+        assert_eq!(case.told(), [], "{n}");
+        assert_eq!(case.open(), 0, "{n}");
+    }
+}
+
+/// Breaks: forget an ask that was answered, and the same merge asks again; or ask no more about the row at all.
+#[test]
+fn a_member_who_says_that_more_comes_is_asked_again_after_the_next_merge() {
+    let mut case = Case::merged();
+    assert_eq!(case.told().len(), 1);
+    case.answers();
+    assert_eq!((case.told(), case.open()), (vec![], 0));
+    case.links(OTHER);
+    assert_eq!(case.told(), []);
+    case.settles(OTHER, PrState::Merged);
+    assert_eq!(case.told().len(), 1);
+}

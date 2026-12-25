@@ -80,6 +80,7 @@ use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{
     GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable, WorkerReads,
 };
+use co_watch::lastmerge::LastMerge;
 use co_watch::leadlast::{LeadLast, Looked};
 use co_watch::leadless::Leadless;
 use co_watch::moves::{Moves, Sources};
@@ -957,6 +958,12 @@ impl Daemon {
             looked: Looked::default(),
         };
         running.start(&duties, leads).map_err(started)?;
+        let merges = LastMerge {
+            staff: Arc::clone(&kept),
+            store: Arc::clone(self.store.reading()),
+            sends: duties.sends.clone(),
+        };
+        running.start(&duties, merges).map_err(started)?;
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(self.store.reading()));
         running.start(&duties, Safeguards { staff }).map_err(started)?;
         let store = self.store.clone();
