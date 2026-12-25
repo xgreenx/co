@@ -365,8 +365,8 @@ fn typed(before: &[&str], after: &[&str], others: &[&str]) -> Vec<(String, Vec<U
 
 /// Breaks: let a row of a new state through, or refuse `held (<why>)`, a closed row or a state as it stood; let a take
 /// be written, changed or taken away by hand, or a taken row be left out; let an owner cell no offer reaches through;
-/// hold a finished row's take against a new row of its word, or against its leaving; compare a row with the other of
-/// its pair.
+/// hold a finished row's take against a new row of its word, or against its leaving; let a new row copy a finished
+/// one's take; compare a row with the other of its pair.
 #[test]
 fn a_hand_write_types_no_state_and_no_take_of_co_s() {
     let took = "dev-1 (took; was free (developer))";
@@ -384,6 +384,7 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
         "Stair | dev-1 | any | open".to_owned(),
         format!("Kiln | {took} | any | done"),
         format!("Vise | {took} | any | done"),
+        format!("Oven | {took} | any | done"),
         format!("Rail | {took} | any | open"),
         "Rail | dev-2 | any | open".to_owned(),
     ];
@@ -400,6 +401,8 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
         "Kiln again | free (developer) | any | open".to_owned(),
         format!("Rail | {took} | any | open"),
         "Rail | dev-2 | any | held (the paint dries)".to_owned(),
+        format!("Oven | {took} | any | done"),
+        format!("Oven anew | {took} | any | open"),
     ];
     let [before, after] = [&before[..], &after[..]].map(|rows| rows.iter().map(String::as_str).collect::<Vec<_>>());
     let line = |text: &str| Some(format!("| {text} |"));
@@ -433,6 +436,11 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
                 line(&format!("Shelf | {took} | any | open"))
             ),
             ("Porch".to_owned(), vec![Untyped::Owner], None),
+            (
+                "Oven".to_owned(),
+                vec![Untyped::Took],
+                line("Oven anew | free (developer) | any | open")
+            ),
             (
                 "Bench".to_owned(),
                 vec![Untyped::Left],

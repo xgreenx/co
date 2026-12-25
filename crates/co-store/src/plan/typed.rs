@@ -162,10 +162,11 @@ impl Plan {
             if old.is_some_and(|old| waits(before.table_of(old))) && !waits(table) {
                 unwaited.insert(table.and_then(|table| table.under.as_deref()).unwrap_or_default());
             }
-            // An ended row's take is over: its word may open a new row, free again.
+            // An ended row's take is over: its word may open a new row, free again. Where the ended row still stands,
+            // this is a new row, and the take it copies is nobody's.
             let ended = old.filter(|old| RowState::ended(old).is_some());
             let taken = match ended {
-                Some(old) => take(row).is_some() && take(row) != take(old),
+                Some(old) => take(row).is_some() && (take(row) != take(old) || lines.contains(old.line.as_str())),
                 None => take(row) != old.and_then(take),
             };
             if taken {
