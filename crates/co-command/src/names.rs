@@ -42,7 +42,7 @@ static ESCAPE: LazyLock<Regex> = pattern!(r"\\(?:[nrt]|u[0-9a-fA-F]{4})");
 /// A line that signs a text.
 static SIGNED: LazyLock<Regex> = pattern!(r"^(?i:[\w-]+-by): (?<name>[^<>]*)<(?<address>[^<>]*)>$");
 /// A test's file, or a sample of the page's answers.
-static TESTS: LazyLock<Regex> = pattern!(r"(?:^|/)(?:tests/|answers/[\w.]+\.json$)");
+static TESTS: LazyLock<Regex> = pattern!(r"(?:^|/)(?:tests/|answers/[\p{L}\p{N}_.]+\.json$)");
 /// The name `co` gives a member, `ada-1`.
 static MEMBER: LazyLock<Regex> = pattern!(r"^[a-z]+-\d+$");
 
@@ -137,6 +137,29 @@ impl fmt::Display for Found {
     }
 }
 
+/// Where strangers would read what was searched, and so what to do about a find.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Going {
+    /// Into a public repository, with a push.
+    Pushed,
+    /// Into a text, such as a pull request's.
+    Said,
+    /// Nowhere yet: a folder of the code.
+    Kept,
+}
+
+impl Going {
+    fn way(self) -> &'static str {
+        match self {
+            Going::Pushed => {
+                "nothing was sent: what is pushed there is public. Change the commit itself, a later one does not hide it"
+            }
+            Going::Said => "this text would be public. Say it without the word, the id or the credential",
+            Going::Kept => "a word or an id above belongs in the company's own settings or records",
+        }
+    }
+}
+
 /// Everything found, each place once, in the order read.
 #[derive(Debug, Default)]
 pub struct Finds {
@@ -161,7 +184,7 @@ impl Finds {
     }
 
     /// Whether somebody's own mail address is among them.
-    pub fn address(&self) -> bool {
+    fn address(&self) -> bool {
         self.all.iter().any(|found| found.what == What::Address)
     }
 
@@ -236,7 +259,7 @@ impl Names {
     pub fn of(build: &Build, home: &Home, env: Env) -> Result<Names, NamesError> {
         let text = build.text(WORDS)?;
         let words: Vec<String> = text.lines().map(|word| format!("(?:{word})")).collect();
-        let words = format!(r"\b{{start-half}}(?:{})\b{{end-half}}", words.join("|"));
+        let words = format!(r"(?:^|[^\p{{L}}\p{{N}}_])({})(?:[^\p{{L}}\p{{N}}_]|$)", words.join("|"));
         let every = |word: &str| word.trim().is_empty() || Regex::new(word).is_ok_and(|word| word.is_match(""));
         if text.is_empty() || text.lines().any(every) {
             return Err(NamesError::NoWords);
@@ -290,10 +313,18 @@ impl Names {
         Ok(skills)
     }
 
-    /// Each word among `finds` that `names.toml` has another for, and that one.
-    pub fn instead<'n>(&'n self, finds: &'n Finds) -> impl Iterator<Item = (&'n str, &'n str)> {
-        let listed = self.instead.iter().filter(|(word, _)| finds.holds(word));
-        listed.map(|(word, instead)| (word.as_str(), instead.as_str()))
+    /// What its writer reads of `finds`: what to do, where each stands, and what to write in place of a word that
+    /// `names.toml` has another for.
+    pub fn told(&self, finds: &Finds, going: Going) -> String {
+        let mut said = format!("{}\n{finds}", going.way());
+        for (word, instead) in self.instead.iter().filter(|(word, _)| finds.holds(word)) {
+            said.push_str(&format!("In place of `{word}` write {instead}.\n"));
+        }
+        if finds.address() {
+            said.push_str("A contributor's commit goes in by their own request, or is made anew here.\n");
+        }
+        said.truncate(said.trim_end().len());
+        said
     }
 
     /// What `text` holds, such as the title and body of a pull request.
@@ -471,7 +502,8 @@ fn readings(text: &str) -> impl Iterator<Item = Cow<'_, str>> {
     iter::once(text.into()).chain(read)
 }
 
-/// Each match of `pattern` in `text` that `counts` takes; the search goes on right behind the start of one it doesn't.
+/// Each match of the first group of `pattern` in `text` that `counts` takes; the search goes on right behind the start of
+/// one it doesn't. The pattern reads the signs beside the group too, and one sign may stand between two matches.
 fn taken<'t>(
     pattern: &'t Regex,
     text: &'t str,
@@ -479,7 +511,7 @@ fn taken<'t>(
 ) -> impl Iterator<Item = &'t str> + 't {
     let mut at = 0;
     iter::from_fn(move || {
-        while let Some(found) = pattern.find_at(text, at) {
+        while let Some(found) = pattern.captures_at(text, at).and_then(|read| read.get(1)) {
             if counts(found) {
                 at = found.end();
                 return Some(found.as_str());

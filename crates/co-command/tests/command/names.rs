@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use co_command::names::{Finds, Names, NamesError};
+use co_command::names::{Finds, Going, Names, NamesError};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{Build, Env, Home};
 use tempfile::TempDir;
@@ -313,6 +313,27 @@ fn what_follows_an_escape_is_found() -> Outcome {
     Ok(())
 }
 
+/// The sign between two words stands beside both. Breaks: take `\w` for a letter, a digit or `_`; go on behind the sign
+/// after a word; or give up a word whose beginning is another word.
+#[test]
+fn a_word_counts_beside_any_sign_that_is_no_letter_digit_or_underscore() -> Outcome {
+    let company = Company::new()?;
+    company.setting("company.words", "Ada\nAdas\n")?;
+    let names = company.names()?;
+    let (id, session) = (format!("P-{}", 1234), format!("local_{}", "80a5cd001"));
+    for word in ["Ada", "Adas", "tidy-prose", &id, &session] {
+        for sign in ["\u{200d}", "\u{301}", "\u{203f}", ".", " "] {
+            let said = names.text(&format!("so\n{sign}{word}{sign}")).to_string();
+            assert_eq!(said, format!("text:2: {word}\n"), "{sign:?}");
+        }
+    }
+    assert_eq!(names.text("Ada Adas").to_string(), "text:1: Ada\ntext:1: Adas\n");
+    for other in ["Adam", "xAda", "Ada_", "1Ada", "\u{e9}Ada"] {
+        assert!(names.text(other).is_empty(), "{other}");
+    }
+    Ok(())
+}
+
 /// Break: ask git for the new objects alone, keep one path for each content, or ask for no merge's files.
 #[test]
 fn a_content_the_remote_holds_is_searched_at_each_new_place() -> Outcome {
@@ -446,14 +467,10 @@ fn a_word_with_another_in_its_place_is_told() -> Outcome {
     let company = Company::new()?;
     company.setting("names.toml", &format!("[instead]\n{OWNER} = \"`the owner`\"\n"))?;
     let names = company.names()?;
-    let told = |text: &str| {
-        names
-            .instead(&names.text(text))
-            .map(|(_, instead)| instead.to_owned())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(told(&format!("What {OWNER} said.")), ["`the owner`"]);
-    assert!(told("What nobody said.").is_empty());
+    let told = |text: &str| names.told(&names.text(text), Going::Said);
+    let instead = format!("In place of `{OWNER}` write `the owner`.");
+    assert!(told(&format!("What {OWNER} said.")).ends_with(&instead));
+    assert!(!told(&format!("What {} said.", login())).contains("In place of"));
     Ok(())
 }
 
