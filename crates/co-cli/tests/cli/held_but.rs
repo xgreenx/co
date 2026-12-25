@@ -1,5 +1,5 @@
-//! `co stop`: a stop of the company's work on the owner's word, with the rows it leaves out. Which rows can be taken and
-//! which are offered while it holds, and what comes back once it is lifted.
+//! `co staff hold --except`: a hold of all work on the owner's word, with the rows it leaves out. Which rows can be taken
+//! and which are offered while it stands, and what comes back once it is lifted.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -12,7 +12,7 @@ use co_core::{At, Build, Home, Way, WordId};
 use co_fixtures::member_name;
 use co_fixtures::store::git;
 use co_fixtures::tasks::TaskFolder;
-use co_messages::envelope::StandsRoute;
+use co_messages::envelope::{HeldRoute, StandsRoute, Told};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::Room;
@@ -34,7 +34,10 @@ use crate::ran::{Ran, short_home};
 use crate::stand_in::{Answer, StandIn};
 
 /// The owner's words: a stop, and that it ends.
-const WORDS: [(&str, &str); 2] = [("W-0001", "Stop all tasks."), ("W-0002", "Go on with everything.")];
+const WORDS: [(&str, &str, &str); 2] = [
+    ("W-0001", "2026-12-17T10:31:00+00:00", "Stop all tasks."),
+    ("W-0002", "2099-01-01T00:00:00+00:00", "Go on with everything."),
+];
 
 /// A task with three free rows, its lead, the manager, two developers and the duty that offers rows.
 struct Case {
@@ -97,7 +100,10 @@ impl Case {
         stand_in.serve(|asked: Request<Box<RawValue>>| match asked.route.as_str() {
             ShowRoute::NAME => {
                 let id: WordId = serde_json::from_str(asked.ask.get()).expect("a word's number");
-                let said = WORDS.iter().map(|(id, text)| said(id, text)).find(|said| said.id == id);
+                let said = WORDS
+                    .iter()
+                    .map(|(id, at, text)| said(id, at, text))
+                    .find(|said| said.id == id);
                 said.map_or_else(
                     || Answer::refused(&NotSaid::NoWord(id).to_string()),
                     |said| Answer::of(&said),
@@ -105,6 +111,7 @@ impl Case {
             }
             DecisionsRoute::NAME | StandsRoute::NAME => Answer::of(&None::<String>),
             PieceRoute::NAME => Answer::of(&None::<GivenPiece>),
+            HeldRoute::NAME => Answer::of(&None::<Told>),
             _ => Answer::of(&Vec::<Item>::new()),
         });
     }
@@ -176,9 +183,32 @@ impl Case {
         self.co("team-lead", &args);
     }
 
-    /// The row `row` as `co stop --but` names it.
+    /// The row `row` as `--except` names it.
     fn named(&self, row: &str) -> String {
         format!("{}/{row}", self.task)
+    }
+
+    /// The manager holds all work but the rows `except`.
+    #[track_caller]
+    fn holds(&self, except: &[&str]) {
+        let except: Vec<String> = except.iter().map(|row| self.named(row)).collect();
+        let except = except.iter().flat_map(|row| ["--except", row.as_str()]);
+        let args: Vec<&str> = ["staff", "hold", "--word", "W-0001"]
+            .into_iter()
+            .chain(except)
+            .collect();
+        self.co("manager", &args);
+    }
+
+    #[track_caller]
+    fn lifts(&self) {
+        self.co("manager", &["staff", "lift", "--word", "W-0002"]);
+    }
+
+    /// What `co next` prints for `name`.
+    #[track_caller]
+    fn next(&self, name: &str) -> String {
+        self.co(name, &["next"])
     }
 
     /// The rows that the next pass of the duty offers to anybody.
@@ -199,12 +229,12 @@ fn moment() -> At {
     "2026-12-17T10:00:00+00:00".parse().expect("a moment")
 }
 
-/// The owner's word `id` to the manager.
-fn said(id: &str, text: &str) -> Said {
+/// The owner's word `id` to the manager, said at `at`.
+fn said(id: &str, at: &str, text: &str) -> Said {
     Said {
         id: id.parse().expect("a word's number"),
         form: "1".repeat(32).parse().expect("a form's number"),
-        at: moment(),
+        at: at.parse().expect("a moment"),
         browser: "this Mac, Safari".to_owned(),
         way: Way::Inside,
         sentence: "as the page showed it".to_owned(),
@@ -216,47 +246,37 @@ fn said(id: &str, text: &str) -> Said {
     }
 }
 
-/// Breaks: let any member stop or lift; take a word that the owner never said; put a second stop over the first; or leave
-/// out who ordered the stop, on which word or which rows go on.
+/// Breaks: let a developer hold or lift; leave out a row that no plan has; hold on a word that the owner never said; or
+/// keep what goes on from the members.
 #[test]
-fn a_stop_says_who_ordered_it_on_which_word_and_what_goes_on() {
+fn a_hold_that_leaves_rows_out_is_the_managers_and_every_member_reads_it() {
     let case = Case::new();
     case.plans();
     let fee = case.named("Fee");
-    assert_eq!(case.co("dev-1", &["stop"]), "no stop\n");
-    let stop = ["stop", "--on", "W-0001", "--but", fee.as_str()];
+    case.refused("dev-1", &["staff", "hold", "--word", "W-0001", "--except", &fee]);
+    case.refused("manager", &["staff", "hold", "--word", "W-0009", "--except", &fee]);
+    let nowhere = case.named("Nowhere");
+    case.refused("manager", &["staff", "hold", "--word", "W-0001", "--except", &nowhere]);
+    assert!(!case.next("dev-1").contains("held"));
 
-    case.refused("dev-1", &stop);
-    case.refused("team-lead", &["stop", "--on", "W-0009"]);
-    case.refused(
-        "team-lead",
-        &["stop", "--on", "W-0001", "--but", &case.named("Nowhere")],
-    );
-    assert_eq!(case.co("dev-1", &["stop"]), "no stop\n");
-
-    case.co("team-lead", &stop);
-    let holds = case.co("dev-1", &["stop"]);
-    for part in ["team-lead", "W-0001", fee.as_str()] {
-        assert!(holds.contains(part), "{part}: {holds}");
+    case.holds(&["Fee", "Page"]);
+    let next = case.next("dev-1");
+    for part in ["held", &fee, &case.named("Page")] {
+        assert!(next.contains(part), "{part}: {next}");
     }
-    let second = case.refused("manager", &["stop", "--on", "W-0002"]);
-    assert!(second.contains("W-0001"), "{second}");
-    assert_eq!(case.co("dev-1", &["stop"]), holds);
-
-    case.refused("dev-1", &["stop", "lift", "--on", "W-0002"]);
-    case.refused("team-lead", &["stop", "lift", "--on", "W-0009"]);
-    assert_eq!(case.co("dev-1", &["stop"]), holds);
-    case.co("manager", &["stop", "lift", "--on", "W-0002"]);
-    assert_eq!(case.co("dev-1", &["stop"]), "no stop\n");
+    case.refused("dev-1", &["staff", "lift", "--word", "W-0002"]);
+    assert_eq!(case.next("dev-1"), next);
+    case.lifts();
+    assert!(!case.next("dev-1").contains("held"));
 }
 
 /// Breaks: let a row outside be taken; hold the rows left out too; or keep a member from ending the row it has.
 #[test]
-fn while_work_is_stopped_only_a_row_left_out_is_taken() {
+fn while_work_is_held_only_a_row_left_out_is_taken() {
     let case = Case::new();
     case.plans();
     case.co("dev-1", &["take", &case.task, "Page"]);
-    case.co("team-lead", &["stop", "--on", "W-0001", "--but", &case.named("Fee")]);
+    case.holds(&["Fee"]);
 
     let report = case.home.path().join("report.md");
     fs::write(&report, "what was found\n").expect("a report");
@@ -264,26 +284,26 @@ fn while_work_is_stopped_only_a_row_left_out_is_taken() {
     case.co("dev-1", &["finish", &case.task, "Page", "--result", &report]);
     case.co("dev-2", &["take", &case.task, "Fee"]);
     let why = case.refused("dev-1", &["take", &case.task, "Docs"]);
-    assert!(why.contains("W-0001"), "{why}");
+    assert!(why.contains("held"), "{why}");
 
-    case.co("team-lead", &["stop", "lift", "--on", "W-0002"]);
+    case.lifts();
     case.co("dev-1", &["take", &case.task, "Docs"]);
 }
 
-/// Breaks: offer a row outside; hold back the rows left out; forget the stop when the daemon starts anew; count an offer
+/// Breaks: offer a row outside; hold back the rows left out; forget the hold when the daemon starts anew; count an offer
 /// held back as made; or make up for each pass that was missed.
 #[test]
-fn a_stop_holds_back_offers_and_its_end_brings_each_once() {
+fn a_hold_keeps_offers_back_and_its_end_brings_each_once() {
     let mut case = Case::new();
-    case.co("team-lead", &["stop", "--on", "W-0001", "--but", &case.named("Fee")]);
     case.plans();
+    case.holds(&["Fee"]);
     assert_eq!(case.offered(), ["Fee".to_owned()].into());
     assert_eq!(case.offered(), BTreeSet::new());
 
     case.duty = Case::duty(&case.folder, &case.home, &case.room);
     assert_eq!(case.offered(), BTreeSet::new());
 
-    case.co("team-lead", &["stop", "lift", "--on", "W-0002"]);
+    case.lifts();
     assert_eq!(case.offered(), ["Docs".to_owned(), "Page".to_owned()].into());
     assert_eq!(case.offered(), BTreeSet::new());
 }
