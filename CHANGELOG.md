@@ -19,6 +19,8 @@ What `main` has and no version yet.
 
 **Changed**
 
+- **A press on Merge asks GitHub past a rule of the branch,** such as a missing approval, from the owner's account and for that pull request alone. The rule stands as a note beside the button. A merge that nobody pressed still stops at it. A check that a rule asks of everybody still stops the press, with GitHub's answer on the card.
+- The page's server writes each refused press to its log, with the reason.
 - The machine of `docker.toml`: nothing renews its kernel by itself. Once Docker has named the same one for more than 45 days, `co docker` says so and the team lead hears it once.
 - A merge on the owner's list opens with what gets better and for whom, and says what follows the press. The sentence is the merge line's own, behind `What:`. A line without it joins no list, and its author is told what to send. What follows comes from `buttons.toml`.
 - A word of the owner's gets one answer. The managers' copy says who answers, and `co msg send owner --re` on it is refused while that member is there.

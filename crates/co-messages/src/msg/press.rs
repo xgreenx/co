@@ -444,7 +444,7 @@ impl Pressing {
             browser, moved, may, ..
         } = origin;
         let doer = self.acts.of_press(act.kind(), act.repo()).clone();
-        let before = self.acting.before(&act, &doer)?;
+        let before = self.acting.before(&act, &doer, true)?;
         let n = item.n;
         let at: At = self.clock.now().into();
         let names = self.staff.reach();

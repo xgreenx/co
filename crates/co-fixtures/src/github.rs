@@ -633,12 +633,13 @@ pub fn nothing_before(at: At) -> Before {
         approvals: Vec::new(),
         base: None,
         draft: false,
+        pressed: false,
     }
 }
 
 /// Each start of a merge is kept in [`FakeGitHub::merged`] and done; no other act is.
 impl Acting for FakeGitHub {
-    fn before(&self, _: &Act, _: &Doer) -> std::result::Result<Before, ActError> {
+    fn before(&self, _: &Act, _: &Doer, _: bool) -> std::result::Result<Before, ActError> {
         Ok(nothing_before(tasks::AT.parse().expect("the fixtures' time")))
     }
 

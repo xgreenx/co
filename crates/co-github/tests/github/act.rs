@@ -108,9 +108,10 @@ fn what_stood_before_a_start_reads_from_an_older_and_a_newer_line() {
             bare.newest,
             bare.approvals.len(),
             &bare.base,
-            bare.draft
+            bare.draft,
+            bare.pressed
         ),
-        (&None, false, None, 0, &None, false)
+        (&None, false, None, 0, &None, false, false)
     );
     let newer: Before = serde_json::from_str(&format!(r#"{{{at},"later":1}}"#)).expect("a newer line");
     assert_eq!(newer, bare);
@@ -125,6 +126,7 @@ fn what_stood_before_a_start_reads_from_an_older_and_a_newer_line() {
         }],
         base: Some("main".into()),
         draft: true,
+        pressed: true,
         ..bare
     };
     let line = serde_json::to_string(&whole).expect("a line");

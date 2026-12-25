@@ -188,7 +188,8 @@ impl Looks for World {
 }
 
 impl Acting for World {
-    fn before(&self, _: &Act, _: &Doer) -> Result<Before, ActError> {
+    fn before(&self, _: &Act, _: &Doer, pressed: bool) -> Result<Before, ActError> {
+        assert!(pressed, "the owner pressed it");
         Ok(nothing_before(Noon.now().into()))
     }
 

@@ -10,7 +10,7 @@ use std::ops::Not;
 use std::str::FromStr;
 
 use co_core::details::{Details, Say};
-use co_core::{At, Lenient, PullRequestRef, RunRef, StoreJson, WordId};
+use co_core::{At, Lenient, OneLine as _, PullRequestRef, RunRef, StoreJson, TooLong, WordId};
 use co_github::{Act, Before, Seen};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -374,7 +374,8 @@ impl What {
     pub const EXAMPLE: &str = "What: People with a long name can use the links, which refused them until now.";
 
     /// The first sentence behind [`What::OPENS`], read on to the next empty line or list mark; none where no line opens
-    /// with it, nothing follows it there, or the sentence holds a link: the owner reads that below it.
+    /// with it or nothing follows it there. None either for a sentence with a link, which the owner reads below it, and for
+    /// one that no item takes: longer than [`LONGEST_TEXT`](co_core::LONGEST_TEXT), or not on one line.
     pub fn said(text: &str) -> Option<What> {
         let mut lines = text.lines().map(|line| line.replace("**", ""));
         let first = lines.find_map(|line| {
@@ -387,7 +388,8 @@ impl What {
         let whole = whole.trim();
         let ends = [". ", "! ", "? "].iter().filter_map(|end| whole.find(end)).min();
         let sentence = ends.map_or(whole, |end| &whole[..=end]);
-        (!sentence.is_empty() && !sentence.contains("://")).then(|| What(sentence.to_owned()))
+        let taken = sentence.is_one_line() && TooLong::check(sentence).is_ok();
+        (taken && !sentence.is_empty() && !sentence.contains("://")).then(|| What(sentence.to_owned()))
     }
 }
 

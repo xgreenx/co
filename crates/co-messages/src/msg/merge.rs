@@ -3,7 +3,7 @@
 
 use co_core::company::OWNER;
 use co_core::details::{Details, His, Say};
-use co_core::{At, MANAGER, PullRequestRef, Refusal, Sha, ShortSha as _, WATCHER};
+use co_core::{At, LONGEST_TEXT, MANAGER, PullRequestRef, Refusal, Sha, ShortSha as _, WATCHER};
 
 use crate::awaited::{Item, Link};
 use crate::button::Act;
@@ -127,7 +127,7 @@ impl Sending {
         let text = format!(
             "{pr} at {} waits for {OWNER}'s yes and is not on {OWNER}'s list: {id} does not say what gets better and for \
              whom. Send the line again, the same `co msg send {} --merge {pr} --sha {sha} --body-file -`, with one plain \
-             sentence that holds no link:\n{}",
+             sentence of at most {LONGEST_TEXT} characters that holds no link:\n{}",
             sha.short_sha(),
             sent.address,
             What::EXAMPLE

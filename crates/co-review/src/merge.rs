@@ -176,8 +176,10 @@ impl fmt::Display for Reading {
 /// What lifts a [`Stop`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StopKind {
-    /// GitHub merges it only once this has changed: the PR, its base, or what a rule of the branch asks for.
+    /// GitHub merges it only once this has changed: the PR or its base.
     ForGood,
+    /// A rule of the branch, which GitHub lets some accounts pass: the owner's press asks it to.
+    Rule,
     /// Its author marks it ready.
     Draft,
     /// Who holds it, or the manager, lets it go.
@@ -288,7 +290,7 @@ impl Mergeable<'_> {
             approves: false,
         };
         let doer = by.acts.of_member(act.kind(), act.repo());
-        let before = by.acting.before(&act, doer);
+        let before = by.acting.before(&act, doer, false);
         let before = before.map_err(|why| Refusal::new(format!("{pr} is not merged: {why}.")))?;
         if before.draft {
             return Err(Refusal::new(Stop::draft(pr).why));
@@ -734,11 +736,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if let Some(blocked) = Blocked::of(Some(merge)).filter(|blocked| *blocked != Blocked::CiRed) {
             let why = format!("{pr} does not merge: {blocked}.");
             match blocked {
-                Blocked::Draft if ci.draft => {} // told above
-                Blocked::ChangesRequested if !vetoers.is_empty() => veto = StopKind::ForGood, // told below, by name
+                Blocked::Draft if ci.draft => {}                                           // told above
+                Blocked::ChangesRequested if !vetoers.is_empty() => veto = StopKind::Rule, // told below, by name
                 Blocked::NeedsApproval => stops.push(Stop::new(StopKind::Approval, why)),
                 Blocked::Draft => stops.push(Stop::new(StopKind::Draft, why)),
-                _ => stops.push(Stop::new(StopKind::ForGood, why)),
+                Blocked::Behind | Blocked::RequiredCheck | Blocked::ChangesRequested => {
+                    stops.push(Stop::new(StopKind::Rule, why));
+                }
+                Blocked::CiRed | Blocked::Conflicts | Blocked::After(_) => {
+                    stops.push(Stop::new(StopKind::ForGood, why));
+                }
             }
         }
         if !vetoers.is_empty() {

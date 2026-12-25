@@ -247,8 +247,10 @@ impl Serves for Presses {
         let grade = Presses::grade(door, way, &sent, signed.as_ref())?.ok_or(NotPressed::Unsigned);
         let took = grade.and_then(|grade| self.take((way, grade), &browser, &sent));
         let became = took.unwrap_or_else(|why| {
-            self.buttons.refused(&sent.items());
-            Became::Word(Worded::Refused(self.pressing.told(&why)))
+            let (items, why) = (sent.items(), self.pressing.told(&why));
+            tracing::warn!(?items, %why, "co_messages::msg::press::routes::Presses: a press was refused");
+            self.buttons.refused(&items);
+            Became::Word(Worded::Refused(why))
         });
         let shown = self.judges.now(&self.pressing.room).passes(became);
         shown.map(Some).ok_or(Unanswered::Unshown)

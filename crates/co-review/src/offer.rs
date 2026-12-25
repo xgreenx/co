@@ -139,7 +139,9 @@ impl Read<'_> {
         Ok(Details {
             task: Some(task),
             step: format!("Commit {}, as it was on {at}.", shown.act.head().as_str().short_sha()),
-            why: format!("Ready since {at}: its reviews approved it. Its checks: {checks}. {pr}"),
+            why: format!(
+                "The sentence is its author's. Ready since {at}: its reviews approved it. Its checks: {checks}. {pr}"
+            ),
             act: vec!["Press the button.".to_owned()],
             because: format!("On {at} each review it needs approved this commit, and nobody held it."),
             choices: vec![

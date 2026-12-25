@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use co_core::{At, Build, Config, MemberName, Orbit, Refusal, TaskId, Way, WordId};
 use co_fixtures::clock::Hands;
-use co_messages::awaited::Item;
+use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
 use co_messages::files::{FileKind, Files, MOST, Picked};
 use co_messages::word::{Came, Company, Form, FormId, NotSaid, Said, Word, Words};
@@ -194,6 +194,35 @@ fn next() -> Word {
     Word::Orbit {
         task: task("T-0001"),
         to: Orbit::Next,
+    }
+}
+
+/// Break: write the item's text alone, and no reader of the answer knows which pull request it is about.
+#[test]
+fn an_answer_names_the_pull_request_of_its_item_once() {
+    let link = "https://github.com/acme/shop/pull/7";
+    for (what, said) in [
+        (
+            "Parcels arrive on Sundays.",
+            "Item 5, “Parcels arrive on Sundays. https://github.com/acme/shop/pull/7”: yes",
+        ),
+        (
+            "Merge https://github.com/acme/shop/pull/7 now?",
+            "Item 5, “Merge https://github.com/acme/shop/pull/7 now?”: yes",
+        ),
+    ] {
+        let desk = Desk::open();
+        let item = Item {
+            link: Some(Link::PullRequest(link.parse().expect("a pull request"))),
+            ..question(what)
+        };
+        let word = Word::Answer {
+            item: 5,
+            mark: item.mark().expect("a mark"),
+            text: "yes".to_owned(),
+        };
+        *desk.studio.item.lock().expect("the item") = Some(item);
+        assert_eq!(desk.sentence(1, word), said);
     }
 }
 

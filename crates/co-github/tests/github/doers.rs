@@ -120,6 +120,7 @@ fn before(by: &str) -> Before {
         approvals: Vec::new(),
         base: Some("main".into()),
         draft: false,
+        pressed: false,
     }
 }
 
@@ -181,7 +182,7 @@ fn the_owners_account_merges_at_the_head_that_was_named() {
     let script = ScriptedGh::new(&[open(), open(), open(), Answer::ok("{}"), merged]);
     let company = Company::new(script.gh());
     let (doers, owner) = (company.doers(), doer("owner"));
-    let before = doers.before(&merge(), &owner).expect("it can start");
+    let before = doers.before(&merge(), &owner, false).expect("it can start");
     assert_eq!(
         (before.by.as_deref(), before.base.as_deref()),
         (Some(&*OWNER_LOGIN), Some("main"))
@@ -210,7 +211,7 @@ fn the_app_approves_on_its_own_sign_in() {
     .expect("a gh");
     let company = Company::new(Gh::new(gh));
     let (doers, app) = (company.doers(), doer("app"));
-    let before = doers.before(&approve(), &app).expect("it can start");
+    let before = doers.before(&approve(), &app, false).expect("it can start");
     assert_eq!(before.by.as_deref(), Some(&*APP_LOGIN));
     let seen = doers.start(&approve(), &app, &before);
     assert!(matches!(seen, Seen::Unknown { until: Some(_), .. }), "{seen:?}");
@@ -225,7 +226,7 @@ fn a_merge_that_a_rule_holds_back_doesnt_start() {
     for state in ["blocked", "behind", "dirty", "unknown", "a new word"] {
         let script = ScriptedGh::new(&[mergeable(state)]);
         let company = Company::new(script.gh());
-        let refused = company.doers().before(&merge(), &doer("owner"));
+        let refused = company.doers().before(&merge(), &doer("owner"), false);
         assert!(matches!(refused, Err(ActError::Stands(_))), "{state}: {refused:?}");
         let seen = company.doers().start(&merge(), &doer("owner"), &before(&OWNER_LOGIN));
         assert!(matches!(seen, Seen::NotDone { .. }), "{state}: {seen:?}");
@@ -233,11 +234,41 @@ fn a_merge_that_a_rule_holds_back_doesnt_start() {
     }
     let script = ScriptedGh::new(&[mergeable("blocked"), Answer::ok("[]")]);
     let company = Company::new(script.gh());
-    let approval = company.doers().before(&approve(), &doer("owner"));
+    let approval = company.doers().before(&approve(), &doer("owner"), false);
     assert!(
         approval.is_ok(),
         "an approval may be what the rule asks for: {approval:?}"
     );
+}
+
+/// GitHub judges the rule. Breaks, each in turn: stop at it, and the owner's press does nothing; let the App or a merge
+/// that nobody pressed pass it; let a conflict pass.
+#[test]
+fn the_owners_press_asks_github_past_a_rule() {
+    let (act, owner) = (merge(), doer("owner"));
+    for state in ["blocked", "behind"] {
+        let held = || mergeable(state);
+        let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
+        let script = ScriptedGh::new(&[held(), held(), held(), Answer::ok("{}"), merged]);
+        let company = Company::new(script.gh());
+        let before = company.doers().before(&act, &owner, true).expect("it can start");
+        let seen = company.doers().start(&act, &owner, &before);
+        assert!(matches!(seen, Seen::Done { .. }), "{state}: {seen:?}");
+        assert_eq!(script.writes(), 1);
+
+        let script = ScriptedGh::new(&[held()]);
+        let company = Company::new(script.gh());
+        for (doer, pressed) in [("app", true), ("owner", false)] {
+            let refused = company.doers().before(&act, &doer.parse().expect("a doer"), pressed);
+            assert!(
+                matches!(refused, Err(ActError::Stands(_))),
+                "{state}, {doer}: {refused:?}"
+            );
+        }
+    }
+    let script = ScriptedGh::new(&[mergeable("dirty")]);
+    let refused = Company::new(script.gh()).doers().before(&act, &owner, true);
+    assert!(matches!(refused, Err(ActError::Stands(_))), "{refused:?}");
 }
 
 /// Break: refuse a draft, and the owner's press on one does nothing; or merge it as it stands, which GitHub refuses.
@@ -248,7 +279,7 @@ fn a_draft_is_marked_ready_and_then_merged() {
     let script = ScriptedGh::new(&[draft(), draft(), draft(), ok(), open(), ok(), merged]);
     let company = Company::new(script.gh());
     let (doers, owner) = (company.doers(), doer("owner"));
-    let before = doers.before(&merge(), &owner).expect("it can start");
+    let before = doers.before(&merge(), &owner, false).expect("it can start");
     let seen = doers.start(&merge(), &owner, &before);
     assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
     assert_eq!(script.calls()[3][..4], ["api", "-X", "POST", "graphql"]);
@@ -282,7 +313,7 @@ fn a_pull_request_made_a_draft_since_the_look_stays_one() {
         let script = ScriptedGh::new(answers);
         let company = Company::new(script.gh());
         let (doers, owner) = (company.doers(), doer("owner"));
-        let before = doers.before(&merge(), &owner).expect("it can start");
+        let before = doers.before(&merge(), &owner, false).expect("it can start");
         let seen = doers.start(&merge(), &owner, &before);
         assert!(
             matches!(&seen, Seen::NotDone { why } if why.contains("made a draft since")),
@@ -298,7 +329,7 @@ fn a_program_is_handed_no_draft() {
     let script = ScriptedGh::new(&[draft()]);
     let company = Company::new(script.gh());
     company.program("exit 0");
-    let refused = company.doers().before(&merge(), &doer("program:deploy"));
+    let refused = company.doers().before(&merge(), &doer("program:deploy"), false);
     assert!(
         matches!(&refused, Err(ActError::Stands(why)) if why.contains("draft")),
         "{refused:?}"
@@ -310,7 +341,7 @@ fn a_program_is_handed_no_draft() {
 fn a_merge_github_works_out_is_asked_for_again() {
     let script = ScriptedGh::new(&[mergeable("unknown"), mergeable("unstable")]);
     let company = Company::new(script.gh());
-    let found = company.doers().before(&merge(), &doer("owner"));
+    let found = company.doers().before(&merge(), &doer("owner"), false);
     assert!(found.is_ok(), "{found:?}");
 }
 
@@ -320,7 +351,7 @@ fn an_app_that_cant_sign_in_is_said_before_the_start() {
     let script = ScriptedGh::new(&[open()]);
     let mut company = Company::new(script.gh());
     company.app = App(None);
-    let refused = company.doers().before(&approve(), &doer("app"));
+    let refused = company.doers().before(&approve(), &doer("app"), false);
     assert!(matches!(refused, Err(ActError::SignIn(_))), "{refused:?}");
 }
 
@@ -452,7 +483,9 @@ fn a_merge_other_than_the_one_started_is_not_done() {
 #[test]
 fn a_merge_into_another_branch_than_the_one_read_never_starts() {
     let script = ScriptedGh::new(&[pull(HEAD, "release", None)]);
-    let refused = Company::new(script.gh()).doers().before(&merge(), &doer("owner"));
+    let refused = Company::new(script.gh())
+        .doers()
+        .before(&merge(), &doer("owner"), false);
     assert!(matches!(refused, Err(ActError::Stands(_))), "{refused:?}");
     assert_eq!(script.writes(), 0);
 
@@ -530,7 +563,7 @@ fn a_page_is_free_once_its_start_ended_whoever_holds_a_copy_of_its_lock() {
 fn a_program_is_a_plain_file_of_our_own() {
     let script = ScriptedGh::new(&[open()]);
     let company = Company::new(script.gh());
-    let ready = || company.doers().before(&merge(), &doer("program:deploy"));
+    let ready = || company.doers().before(&merge(), &doer("program:deploy"), false);
     let refused = || matches!(ready(), Err(ActError::Program { .. }));
     assert!(refused(), "there is none");
     let file = company.program("exit 0");
@@ -560,6 +593,6 @@ fn an_act_of_two_steps_has_no_single_start() {
         how: MergeMethod::Squash,
         approves: true,
     };
-    let refused = company.doers().before(&act, &doer("owner"));
+    let refused = company.doers().before(&act, &doer("owner"), false);
     assert!(matches!(refused, Err(ActError::NoStart)), "{refused:?}");
 }
