@@ -553,7 +553,7 @@ fn faulty_files_merge_by_the_owners_recorded_yes_alone() -> Outcome {
     let refused = tried(None)?.unwrap_err();
     assert!(refused.starts_with("a brief names a stale command."), "{refused}");
     assert!(refused.contains("--decision P-…"), "{refused}");
-    let yes = desk.say_yes()?;
+    let yes = desk.both_name(URL, desk.say_yes()?)?;
     let told = Some("a brief names a stale command.".to_owned());
     assert_eq!(tried(Some(yes))?, Ok((told, Some(yes))));
     Ok(())
