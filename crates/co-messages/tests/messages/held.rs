@@ -606,8 +606,8 @@ fn a_hold_with_exceptions_is_told_with_its_rows() {
     assert_eq!(texts, [held_but_word(&["T-0001/Row".to_owned()].into())]);
 }
 
-/// Break: count a word as told when it went out at any time since the first hold, and a full stop said again after
-/// one with exceptions reaches nobody.
+/// Breaks: count a word as told when it went out at any time since the first hold, and a full stop said again after
+/// one with exceptions reaches nobody; or take a full stop for a changed list, and it prompts nobody.
 #[test]
 fn a_full_hold_after_one_with_exceptions_is_told() {
     let desk = Desk::new();
@@ -623,6 +623,7 @@ fn a_full_hold_after_one_with_exceptions_is_told() {
         "the second full stop reached nobody: {:?}",
         desk.notices()
     );
+    assert_eq!(desk.wakes(DEV).last(), Some(&Some(Wake::Now)), "it ends every turn");
 }
 
 /// Break: let the lift reach only those told of a full hold, and a member told of a hold with exceptions, whose
