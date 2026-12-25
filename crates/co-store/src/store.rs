@@ -23,7 +23,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::str::Utf8Error;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, ThreadId};
 use std::time::Duration;
 
@@ -348,6 +348,8 @@ pub struct ReadStore {
     writing: Mutex<HashMap<ThreadId, Option<File>>>,
     /// Every task, as the last ask for all of them found it.
     index: Mutex<Arc<Index>>,
+    /// Whether this store laid its branch's guard, once at its first write.
+    guarded: OnceLock<()>,
 }
 
 impl fmt::Debug for ReadStore {
@@ -375,6 +377,7 @@ impl ReadStore {
             clock: Arc::new(SystemClock),
             writing: Mutex::default(),
             index: Mutex::default(),
+            guarded: OnceLock::new(),
         }
     }
 

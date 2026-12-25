@@ -29,13 +29,16 @@ enum Unlaid {
 }
 
 impl ReadStore {
-    /// Lays the hook where it is missing or an older text of co's. Someone else's hook stays, with a warning, and so
+    /// Lays the hook where it is missing or an older text of co's, once for this store. Someone else's hook stays, with a warning, and so
     /// does a hook that could not be laid: the store writes on, its next commit still checked against its logs.
     pub(crate) fn guard(&self) {
-        let laid = self.hooks().and_then(|hooks| Ok(Self::lay(&hooks)?));
-        if let Err(e) = laid {
-            tracing::warn!(root = %self.root.display(), error = %e, "co-store: the branch's guard is not laid");
-        }
+        self.guarded.get_or_init(|| {
+            let laid = self.hooks().and_then(|hooks| Ok(Self::lay(&hooks)?));
+            if let Err(e) = laid {
+                tracing::warn!(root = %self.root.display(), error = %e, "co-store: the branch's guard is not laid");
+            }
+        });
+    }
     }
 
     /// Refuses a folder whose `.git` names a work tree that git keeps for another folder: a copy made with the `.git`

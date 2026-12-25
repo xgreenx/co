@@ -1098,8 +1098,9 @@ fn a_write_leaves_what_it_left_with_a_reset_before_each() {
     }
 }
 
+/// Break: lay the guard at each write, or read the branch against the mark more than once, and each write starts more.
 #[test]
-fn a_write_with_nothing_staged_starts_five_gits() {
+fn a_write_with_nothing_staged_starts_seven_gits() {
     let fixture = GitStore::opened();
     let ran = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&ran);
@@ -1107,12 +1108,28 @@ fn a_write_with_nothing_staged_starts_five_gits() {
         seen.lock().expect("the gits").push(call.sub.to_owned());
         call.run()
     }));
-    store
-        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
-        .expect("the write");
+    let write = || {
+        store
+            .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+            .expect("the write")
+    };
+    write();
+    ran.lock().expect("the gits").clear();
+    write();
     let ran = ran.lock().expect("the gits").clone();
-    assert_eq!(ran[..5], ["ls-files", "status", "add", "diff-index", "commit"]);
-    assert_eq!(ran[5..], ["log"], "what is unpublished, after the lock");
+    assert_eq!(
+        ran[..7],
+        [
+            "for-each-ref",
+            "ls-files",
+            "status",
+            "add",
+            "diff-index",
+            "commit",
+            "update-ref"
+        ]
+    );
+    assert_eq!(ran[7..], ["log"], "what is unpublished, after the lock");
 }
 
 #[test]
