@@ -209,7 +209,7 @@ fn the_approves_its_files_ask_for_come_first() {
         .append(&epic.task, &session(AUTHOR), own.into(), None)
         .expect("a verdict");
     let mut github = github();
-    github.files = [(URL.to_owned(), vec!["src/oven.rs".to_owned()])].into();
+    github.add(URL, HEAD, &["src/oven.rs"]);
     let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
     let oven = stages.rows.values().find(|row| row.requests == [pull(URL)]);
     let next = "approves by security-auditor, team-lead";
