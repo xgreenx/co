@@ -566,6 +566,13 @@ impl Company<'_> {
     pub fn take(&mut self, task_id: &TaskId, named: &str) -> Result<Took, CompanyError> {
         let roster = self.staff()?;
         let (member, limits) = (self.standing(&roster)?, self.build.limits()?);
+        if let Some(ended) = self.awaiting_fresh(&roster)?.get(&member.session) {
+            return Err(Refusal::new(format!(
+                "you ended row {} of {}: begin an empty conversation first, then take the next row.",
+                ended.row, ended.task
+            ))
+            .into());
+        }
         let store = self.store;
         let told = self.questions_of(&store.tasks()?.tasks)?;
         store.write(|write| {
@@ -627,7 +634,9 @@ impl Company<'_> {
         let rows_named = |plan: &Plan| plan.named(&words);
         let count = |found: Vec<Row>| not_one(task_id, &words, &found);
         let task = write.load(task_id.as_str())?;
-        let session = self.known(&task, &self.staff()?);
+        let roster = self.staff()?;
+        let hold = roster.hold.as_ref();
+        let session = self.known(&task, &roster);
         let id = task.member_of(&session).unwrap_or(&session.id).to_owned();
         let name = task.names.get(&id).unwrap_or(&member.name).clone();
         let plan = TaskFile::Plan;
@@ -662,6 +671,9 @@ impl Company<'_> {
                 return Err(Refusal::new(format!("row {} of {task_id} {state}.", row.id())));
             }
             if let Some(in_work) = in_work {
+                if let Some(hold) = hold.filter(|hold| hold.holds(&task.id, row.id())) {
+                    return Err(Refusal::of(hold));
+                }
                 let meant = row.cell().is_some_and(|cell| cell.begun_by(&name));
                 if !meant && !in_work.fits(&row) {
                     let points = InWork::weight(&row);
@@ -676,6 +688,7 @@ impl Company<'_> {
                     waits.state(&task.id, row).ready()
                         && plan.named(&[row.id()]).len() == 1
                         && Company::awaits_answer(waits, &task, row).is_none()
+                        && hold.is_none_or(|hold| !hold.holds(&task.id, row.id()))
                 });
                 let mut free: Vec<Row> = free.cloned().collect();
                 free.sort_by(|one, other| task.by_row_orbit(one, other));

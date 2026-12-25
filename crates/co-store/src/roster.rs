@@ -117,9 +117,34 @@ pub enum Change {
     },
     /// This machine's builds were made slow, or fast again.
     Quiet(Quieted),
+    /// A member's session runs another conversation since.
+    Began(Began),
     /// A kind this version does not know.
     #[serde(other)]
     Other,
+}
+
+/// A conversation that a member's session began to run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Began {
+    /// When.
+    pub at: At,
+    /// The member's session.
+    pub session: String,
+    /// The conversation.
+    pub conversation: String,
+    /// Whether it began with nothing said in it; else it was under way before `co` first heard of it.
+    pub empty: bool,
+}
+
+/// The conversation a member's session runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    /// The conversation.
+    pub conversation: String,
+    /// When the session last began an empty one, or when `co` first heard of one of its conversations: what the member
+    /// ended since is in its memory still.
+    pub since: At,
 }
 
 /// How this machine's builds go since a moment: slowly, one at a time, or at full speed.
@@ -316,7 +341,7 @@ impl fmt::Display for Left<'_> {
 /// Who is on the staff now: each hire, less each fire, in the order hired; the sessions that left it and were not hired
 /// again; the name each session was last hired under; the hold that stands; the prompts that lifted a hold or a stop; by
 /// session, when the owner last said that its stop is lifted; when the latest hold began, lifted or not, and what each
-/// was said with; how this machine's builds go; and each revoke the watcher read in a member's conversation.
+/// was said with; how this machine's builds go; the conversation each session runs; and each revoke the watcher read in a member's conversation.
 #[derive(Clone, Default, PartialEq)]
 pub struct Roster {
     members: Vec<Member>,
@@ -332,6 +357,8 @@ pub struct Roster {
     unlifted: Unlifted,
     /// Each word on how this machine's builds go, the last one the one that stands; empty before the first.
     pub quiet: Vec<Quieted>,
+    /// By session, the conversation it runs; none for a session whose conversations `co` never heard of.
+    pub running: BTreeMap<String, Running>,
     /// The prompts that lifted a hold or a stop.
     pub lifts: BTreeSet<String>,
     /// By session, when the owner last said that its stop is lifted.
@@ -431,6 +458,16 @@ impl Roster {
                 self.hold = Some(hold);
             }
             Change::Quiet(quieted) => self.quiet.push(quieted),
+            Change::Began(Began {
+                at,
+                session,
+                conversation,
+                empty,
+            }) => {
+                let before = self.running.get(&session).filter(|_| !empty);
+                let since = before.map_or(at, |running| running.since);
+                self.running.insert(session, Running { conversation, since });
+            }
             Change::Revoked { at, entry, words } => {
                 let revoke = Prompted {
                     uuid: entry,
