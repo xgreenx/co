@@ -2,15 +2,17 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use co_core::ShortSha as _;
 use co_github::GitObjects;
 
+use super::plans::Plans;
 use super::{BRANCH, CURRENT, HEADS, ReadStore, StoreError};
-use crate::task::{Task, TaskFile, Tasks};
+use crate::task::{TaskFile, Tasks};
 
 /// git reads the commit's own objects: a replacement anyone can set in the clone would read as another file.
-const OWN: &str = "--no-replace-objects";
+pub(crate) const OWN: &str = "--no-replace-objects";
 
 /// The tasks a decision rests on: a git-backed store's branch at its last commit, resolved once and read from the
 /// main checkout by the branch's full name, so no file in the store's own folder has a say; a plain folder, which
@@ -36,6 +38,8 @@ struct Commit {
     /// Each file's blob, by path; a link or a repository is no file.
     blobs: BTreeMap<String, String>,
     read: RefCell<BTreeMap<String, Vec<u8>>>,
+    /// The plans at this commit, once one was asked for.
+    plans: RefCell<Option<Arc<Plans>>>,
 }
 
 impl ReadStore {
@@ -79,6 +83,7 @@ impl Commit {
             sha,
             blobs,
             read: RefCell::default(),
+            plans: RefCell::default(),
         })
     }
 
@@ -143,27 +148,12 @@ impl Snapshot<'_> {
             Record::Empty => return Ok(String::new()),
             Record::Commit(commit) => commit,
         };
-        if !Task::is_id(task_id) {
-            return Ok(String::new());
-        }
-        let path = format!("{task_id}/{}", TaskFile::Plan);
-        let named = format!("--grep=(^|; ){task_id}: plan\\.md(;|$)");
-        let main = self.store.checkout();
-        let git = self.store.git_in(&main);
-        let made = git.run(
-            &[OWN, "log", "-1", "--format=%H", "-E", &named, &commit.sha, "--", &path],
-            None,
-        )?;
-        let made = made.trim();
-        if made.is_empty() {
-            return Ok(String::new());
-        }
-        let shown = git.ask(&[OWN, "show", &format!("{made}:{path}")])?;
-        Ok(if shown.succeeded() {
-            String::from_utf8_lossy(&shown.stdout).into_owned()
-        } else {
-            String::new()
-        })
+        let kept = commit.plans.borrow().clone();
+        let plans = match kept {
+            Some(plans) => plans,
+            None => commit.plans.borrow_mut().insert(self.store.plans(&commit.sha)?).clone(),
+        };
+        Ok(plans.text(task_id))
     }
 }
 
