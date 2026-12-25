@@ -4,7 +4,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -133,6 +133,9 @@ impl Place {
         ] {
             fs::create_dir_all(folder)?;
         }
+        // The git that the company runs with: the system's own may be older than co needs.
+        let git = Env::current().real_tool("git", &self.folder);
+        symlink(git, self.folder.join("bin/git"))?;
         fs::copy(&self.program, &self.claude)?;
         fs::copy(Settings::beside(&self.program), Settings::beside(&self.claude))?;
         for (name, text) in [
