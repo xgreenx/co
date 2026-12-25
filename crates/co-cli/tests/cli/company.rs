@@ -38,6 +38,7 @@ use co_messages::msg::taken::{Marked, TakenRoute};
 use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_messages::word::AnswerRoomRoute;
+use co_review::at_rest::{GivenRest, RestRoute};
 use co_review::next_piece::{GivenPiece, PieceAsk, PieceRoute};
 use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
@@ -96,6 +97,8 @@ struct Queue {
     decided: bool,
     /// Whether a member's file has room.
     roomy: bool,
+    /// What the caller left with nobody.
+    rest: Option<GivenRest>,
 }
 
 /// The line of a next piece.
@@ -125,6 +128,7 @@ enum Written {
     Tasks(Vec<TaskId>),
     Piece(PieceAsk),
     Files(Vec<Picked>),
+    Question(Box<Asking>),
 }
 
 impl Post {
@@ -272,6 +276,13 @@ impl Case {
                     Answer::of(&None::<String>)
                 }
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
+                (RestRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").rest),
+                (AskRoute::NAME, Some(Written::Question(_)), _) => Answer::of(&Placed {
+                    id: "Q-0001".parse().expect("a question"),
+                    to: "team-lead".to_owned(),
+                    members: Vec::new(),
+                    item: None,
+                }),
                 (NoteFilesRoute::NAME, Some(Written::Files(files)), _) => {
                     match files.iter().any(|file| file.name.to_string() == "hidden.txt") {
                         true => Answer::refused("the page may not show hidden.txt"),
@@ -621,6 +632,62 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     assert!(!again.out.contains("Did you learn"), "{}", again.out);
     let dropped = case.co("dev-9", &["finish", task, "B", "--drop"], "");
     assert_eq!(dropped.code, Some(2), "a row is given up for a reason: {}", dropped.err);
+}
+
+/// Break: name the next piece at a finish alone, and a member that let its row go rests with nothing.
+#[test]
+fn a_member_that_lets_a_row_go_hears_its_next_piece() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    case.plan("| task | owner | state |\n|---|---|---|\n| A. the docs | dev-9 | open |\n");
+    let task = &case.task;
+    let taken = case.co("dev-9", &["take", task, "A"], "");
+    assert_eq!(taken.code, Some(0), "{}", taken.err);
+    let row = format!("{task}/A");
+    let question = ["leave", &row, "Which docs?", "--why", "There are two.", "--no-clone"];
+    let summary = [
+        "--done",
+        "nothing",
+        "--left",
+        "all",
+        "--tried",
+        "nothing",
+        "--known",
+        "nothing",
+        "--changes",
+        "which is written",
+    ];
+    let left = case.co("dev-9", &[&question[..], &summary].concat(), "");
+    assert_eq!(left.code, Some(0), "{}", left.err);
+    let said = format!("{task} row A is let go; it waits for Q-0001, ");
+    assert!(left.out.starts_with(&said), "{}", left.out);
+    assert!(left.out.ends_with(&format!("\n{PIECE}\n")), "{}", left.out);
+}
+
+/// Breaks: let what a member left with nobody take the place of its next piece, which the turn's second end names to
+/// nobody that never had one; name another piece beside a row that the member began.
+#[test]
+fn a_turn_s_end_names_the_next_piece_behind_a_question_and_not_behind_a_row() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    let ends = |rows: BTreeSet<(String, String)>| {
+        post.1.lock().expect("the queue").rest = Some(GivenRest {
+            member: "local_dev-9".to_owned(),
+            unheld: None,
+            rows,
+            line: "What you left".to_owned(),
+        });
+        let input = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
+        let ran = case.co("dev-9", &["hook", "stop"], input);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        ran.out
+    };
+    let both = ends(BTreeSet::new());
+    assert!(both.contains(&format!("What you left\\n\\n{PIECE}")), "{both}");
+    let row = ends(BTreeSet::from([(case.task.clone(), "A".to_owned())]));
+    assert!(row.contains("What you left") && !row.contains(PIECE), "{row}");
 }
 
 /// Breaks: print nothing on a take, and the taker reads neither its row nor who agrees the route; write no name in the

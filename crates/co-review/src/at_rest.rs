@@ -1,7 +1,7 @@
 //! What a member that comes to rest left with nobody: a question that holds no reader, and a row it began that nothing
 //! moves on.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
 use co_core::daemon::Route;
@@ -9,9 +9,14 @@ use co_core::{At, TaskId};
 use co_messages::messages::record::MessageId;
 use co_store::Label;
 use co_store::roster::{Member, Roster};
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
 
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
+
+/// So long nothing already said to a member is said again: what held its row may be another thing by then.
+const SAID: SignedDuration = SignedDuration::from_hours(1);
 
 /// `turn.rest`: what the caller, whose turn ends, left with nobody; none where there is nothing to say.
 pub struct RestRoute;
@@ -19,7 +24,57 @@ pub struct RestRoute;
 impl Route for RestRoute {
     const NAME: &'static str = "turn.rest";
     type Ask = ();
-    type Answer = Option<String>;
+    type Answer = Option<GivenRest>;
+}
+
+/// What a member left with nobody, on its way to that member.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GivenRest {
+    /// The member's session.
+    pub member: String,
+    /// The message it names.
+    pub unheld: Option<MessageId>,
+    /// The rows it names, each behind the id of its task.
+    pub rows: BTreeSet<(String, String)>,
+    /// The lines the member reads.
+    pub line: String,
+}
+
+/// What each member heard of what it left, by its session.
+#[derive(Debug, Default)]
+pub struct Heard(HashMap<String, Said>);
+
+/// What one member heard: its message last named, and when each row was.
+#[derive(Debug, Default)]
+struct Said {
+    unheld: Option<MessageId>,
+    rows: HashMap<(String, String), Timestamp>,
+}
+
+impl Heard {
+    /// What of `rest` is new to `member` at `now`: no message a second time, and a row again only after [`SAID`].
+    pub fn new_to(&self, member: &Member, rest: AtRest, now: Timestamp) -> AtRest {
+        let Some(said) = self.0.get(&member.session) else {
+            return rest;
+        };
+        let AtRest { unheld, mut rows } = rest;
+        rows.retain(|one| {
+            let at = said.rows.get(&(one.task.clone(), one.row.id().to_owned()));
+            at.is_none_or(|at| now.duration_since(*at) >= SAID)
+        });
+        AtRest {
+            unheld: unheld.filter(|one| said.unheld != Some(one.id)),
+            rows,
+        }
+    }
+
+    /// Its member has `given`, since `now`.
+    pub fn reached(&mut self, given: GivenRest, now: Timestamp) {
+        let said = self.0.entry(given.member).or_default();
+        said.unheld = given.unheld.or(said.unheld);
+        said.rows.retain(|_, at| now.duration_since(*at) < SAID);
+        said.rows.extend(given.rows.into_iter().map(|row| (row, now)));
+    }
 }
 
 /// A message that asks its readers something and holds none of them to an answer.
@@ -44,6 +99,17 @@ impl AtRest {
     /// Whether it left nothing.
     pub fn is_empty(&self) -> bool {
         self.unheld.is_none() && self.rows.is_empty()
+    }
+
+    /// It for `member`; none where it left nothing.
+    pub fn given(&self, member: &Member) -> Option<GivenRest> {
+        let row = |one: &FreeRow| (one.task.clone(), one.row.id().to_owned());
+        (!self.is_empty()).then(|| GivenRest {
+            member: member.session.clone(),
+            unheld: self.unheld.as_ref().map(|one| one.id),
+            rows: self.rows.iter().map(row).collect(),
+            line: self.to_string(),
+        })
     }
 }
 
@@ -82,7 +148,7 @@ impl Company<'_> {
         moved: &BTreeSet<TaskId>,
         asked: Option<At>,
     ) -> Result<Vec<FreeRow>, CompanyError> {
-        let board = self.board(roster)?;
+        let board = self.board(roster, self.store.now())?;
         let mut rows = board.to_start(member);
         rows.retain(|begun| {
             let take = board.take(begun).filter(|take| take.name == member.name);

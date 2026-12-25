@@ -307,13 +307,16 @@ impl StopHook {
 }
 
 impl StopInput {
-    /// What a turn that ends goes on with: what the caller left with nobody, else its next piece.
-    fn goes_on(&self, daemon: &impl Daemon) -> Option<String> {
-        ask::<RestRoute>(daemon, &(), DEADLINE)
+    /// What a turn that ends goes on with: what the caller left with nobody, and its next piece, unless that names a
+    /// row, which comes first.
+    fn goes_on(&self, daemon: &impl Daemon) -> Vec<String> {
+        let rest = ask::<RestRoute>(daemon, &(), DEADLINE)
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: what the caller left with nobody was not read"))
             .ok()
-            .flatten()
-            .or_else(|| self.next_piece(daemon))
+            .flatten();
+        let begun = rest.as_ref().is_some_and(|rest| !rest.rows.is_empty());
+        let piece = if begun { None } else { self.next_piece(daemon) };
+        rest.map(|rest| rest.line).into_iter().chain(piece).collect()
     }
 
     /// The caller's next piece of work, which the turn goes on with; none for a conversation that is nearly full, which

@@ -6,7 +6,6 @@ use std::fmt;
 use co_core::daemon::Route;
 use co_core::{Body, DecisionId, PieceNamed, TaskId};
 use co_store::roster::Member;
-use co_store::task::{TaskFile, Tasks as _};
 use co_store::{Label, Row};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -151,8 +150,7 @@ impl Company<'_> {
     /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
     /// it. Only for a member the company names next pieces to, and none while the owner stops all work: its own rows
     /// that it can start, else those that `co take` gives it, the free ones before those that name another member; of
-    /// each, those citing a recent ask first and then in the order of the company's list of tasks. The turn's end waits
-    /// for it, so it reads the store's index and files and starts no git: a take checks what is committed.
+    /// each, those citing a recent ask first and then in the order of the company's list of tasks.
     pub fn next_piece(&self, looking: &Looking<'_>) -> Result<Option<NextPiece>, CompanyError> {
         let Looking {
             member,
@@ -168,10 +166,7 @@ impl Company<'_> {
         if roster.hold.is_some() {
             return Ok(None);
         }
-        let listing = self.store.tasks()?;
-        let told = self.questions_of(&listing.tasks)?;
-        let plan = |id: &str| self.store.text(id, TaskFile::Plan);
-        let board = Board::of(roster.members(), listing, plan, now, &told)?;
+        let board = self.board(&roster, now)?;
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
         let mine: Vec<&Named<'_>> = named.iter().filter(|one| one.member == member.session).collect();
         let mut own = board.to_start(member);

@@ -1,23 +1,22 @@
 //! What a member whose turn ends left with nobody, as the daemon answers it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
+use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{CompanyRoles, Home, MANAGER, Refusal, TEAM_LEAD, TaskId, Whole as _};
-use co_messages::answer::{Answer, Asking};
+use co_messages::answer::Identify;
 use co_messages::messages::room::Room;
-use co_review::at_rest::{AtRest, RestRoute, Unheld};
+use co_review::at_rest::{AtRest, GivenRest, Heard, RestRoute, Unheld};
 use co_review::free::FreeRow;
 use co_run::Runs;
 use co_store::roster::{Member, Roster};
 use co_store::store::Store;
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
+use serde_json::value::RawValue;
 
 use super::pressing::LiveLooks;
 use crate::cmd::msg::asking::asks;
-
-/// So long nothing already said to a member is said again: what held its row may be another thing by then.
-const SAID: SignedDuration = SignedDuration::from_hours(1);
 
 /// Tells a member whose turn ends what it left with nobody.
 pub struct Rests {
@@ -29,31 +28,10 @@ pub struct Rests {
     pub room: Arc<Room>,
     /// Whose folder of runs is the queue.
     pub home: Home,
-    /// What each member heard last, and when.
-    pub said: Mutex<HashMap<String, Said>>,
-}
-
-/// What a member heard: no message a second time, and a row again only after [`SAID`].
-#[derive(Default)]
-pub struct Said {
-    unheld: Option<Unheld>,
-    rows: HashMap<(String, String), Timestamp>,
-}
-
-impl Said {
-    /// What of `rest` is new to the member at `now`, which counts as said from here on.
-    fn new_in(&mut self, rest: AtRest, now: Timestamp) -> AtRest {
-        self.rows.retain(|_, at| now.duration_since(*at) < SAID);
-        let unheld = rest.unheld.filter(|one| self.unheld.as_ref() != Some(one));
-        if unheld.is_some() {
-            self.unheld.clone_from(&unheld);
-        }
-        let new = |row: &(String, String)| !self.rows.contains_key(row);
-        let key = |one: &FreeRow| (one.task.clone(), one.row.id().to_owned());
-        let rows: Vec<_> = rest.rows.into_iter().filter(|one| new(&key(one))).collect();
-        self.rows.extend(rows.iter().map(|one| (key(one), now)));
-        AtRest { unheld, rows }
-    }
+    /// Which member asks.
+    pub identify: Arc<dyn Identify>,
+    /// What each member heard.
+    pub said: Mutex<Heard>,
 }
 
 impl Rests {
@@ -110,13 +88,12 @@ impl Rests {
         let asked = self.room.read(|mailroom| mailroom.awaits(&member.session));
         Ok(self.looks.company().standing_still(member, roster, &moved, asked)?)
     }
-}
 
-impl Answer<RestRoute> for Rests {
-    fn answer(&self, asking: &Asking, (): ()) -> Result<Option<String>, Refusal> {
-        let session = asking.member.as_str();
+    /// What the member that `caller` asks for left with nobody and did not hear of yet.
+    fn rest(&self, caller: &Caller) -> Result<Option<GivenRest>, Refusal> {
+        let asking = self.identify.asking(caller)?;
         let roster = Roster::of(&**self.store.reading())?;
-        let Some(member) = roster.by_session(session) else {
+        let Some(member) = roster.by_session(asking.member.as_str()) else {
             return Ok(None);
         };
         let rows = self.rows(member, &roster).unwrap_or_else(|error| {
@@ -127,12 +104,27 @@ impl Answer<RestRoute> for Rests {
             unheld: self.unheld(member, &roster)?,
             rows,
         };
-        let mut said = self.said.lock().whole();
-        let rest = said
-            .entry(session.to_owned())
-            .or_default()
-            .new_in(rest, Timestamp::now());
-        drop(said);
-        Ok((!rest.is_empty()).then(|| rest.to_string()))
+        let new = self.said.lock().whole().new_to(member, rest, Timestamp::now());
+        Ok(new.given(member))
+    }
+}
+
+impl Handler for Rests {
+    fn routes(&self) -> &'static [&'static str] {
+        &[RestRoute::NAME]
+    }
+
+    fn handle(&self, caller: &Caller, _: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
+        RestRoute::reply(ask, |()| self.rest(caller))
+    }
+
+    fn reached(&self, _: &str, answer: &RawValue) {
+        match serde_json::from_str::<Option<GivenRest>>(answer.get()) {
+            Ok(Some(given)) => self.said.lock().whole().reached(given, Timestamp::now()),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, "co daemon: what a member left does not read, so it hears of it again")
+            }
+        }
     }
 }

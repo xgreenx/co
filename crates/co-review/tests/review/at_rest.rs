@@ -6,10 +6,11 @@ use std::time::Duration;
 use co_core::TaskId;
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
-use co_review::at_rest::{AtRest, Unheld};
+use co_review::at_rest::{AtRest, Heard, Unheld};
 use co_review::free::FreeRow;
 use co_store::roster::Roster;
 use co_store::task::Tasks as _;
+use jiff::SignedDuration;
 
 use crate::fixture::{Desk, Outcome};
 
@@ -78,5 +79,34 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
     let begun = co.open_row(&task, "A")?;
     co.row_of(&task, &pull(pr!(21)), Some(begun))?;
     assert_eq!(still(&none)?, Vec::<String>::new(), "its request is open");
+    Ok(())
+}
+
+/// Breaks: count what a member left as said once it was looked up, and an answer that came too late is lost; name a
+/// message a second time; name a row again before its hour is over, or never again.
+#[test]
+fn what_a_member_left_is_said_until_it_reached_the_member() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-row", "developer", "claude")?;
+    desk.plan(&[("A", "dev-row", "any", "open")])?;
+    desk.co("dev-row").take(&desk.task.parse()?, "A")?;
+    let roster = Roster::of(desk.store())?;
+    let member = roster.by_session("local_dev-row").ok_or("no member")?;
+    let rest = AtRest {
+        unheld: Some(Unheld {
+            id: "M-0012".parse()?,
+            to: "lead-1".to_owned(),
+        }),
+        rows: desk.standing("dev-row", &BTreeSet::new())?,
+    };
+    let (mut heard, now) = (Heard::default(), desk.store().now());
+
+    assert_eq!(heard.new_to(member, rest.clone(), now), rest);
+    let again = heard.new_to(member, rest.clone(), now);
+    assert_eq!(again, rest, "it never reached the member");
+    heard.reached(again.given(member).ok_or("nothing to give")?, now);
+    assert_eq!(heard.new_to(member, rest.clone(), now), AtRest::default());
+    let later = heard.new_to(member, rest.clone(), now + SignedDuration::from_mins(61));
+    assert_eq!((later.unheld, later.rows), (None, rest.rows));
     Ok(())
 }
