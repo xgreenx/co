@@ -909,3 +909,34 @@ fn a_staff_log_that_does_not_read_holds_every_row() {
     assert!(standing.holds("T-0315", "Stop"));
     assert!(standing.refusal("T-0315", "Stop").is_some());
 }
+
+/// Break: take any words for a hold that excepts a row, and a yes of the day before loosens a stop of today.
+#[test]
+fn a_hold_that_lets_a_row_go_on_takes_words_said_after_the_hold_it_loosens() {
+    let said = [
+        typed("u-0", "2026-12-24T09:00:00+00:00", "yes"),
+        typed("u-1", "2026-12-25T14:24:00+00:00", "Stop all tasks."),
+    ];
+    let roster = [held("2026-12-25T14:25:00+00:00", "u-1")].roster();
+    let open = ["T-0315/Stop".to_owned()].into_iter().collect();
+
+    let hold = roster.hold(&spoken("yes", &said), open, moment("2026-12-25T14:30:00Z"));
+
+    assert!(hold.is_err(), "loosened by a yes of the day before: {hold:?}");
+}
+
+/// Break: let a hold said again with exceptions replace the one before back to its start, and the row it excepted
+/// loses the two hours the full hold held it.
+#[test]
+fn the_hours_before_a_row_was_excepted_were_held() {
+    let roster = [
+        held_but("2026-12-25T10:00:00+00:00", "u-1", &[]),
+        held_but("2026-12-25T12:00:00+00:00", "u-2", &["T-0315/Stop"]),
+        lifted_at("2026-12-25T14:00:00+00:00", "u-3"),
+    ]
+    .roster();
+    let (from, to) = (moment("2026-12-25T10:00:00Z"), moment("2026-12-25T14:00:00Z"));
+
+    assert_eq!(roster.held_for("T-0315", "Stop", from, to).as_secs(), 120 * 60);
+    assert_eq!(roster.held_for("T-0315", "Gaps", from, to).as_secs(), 240 * 60);
+}
