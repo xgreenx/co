@@ -263,8 +263,8 @@ pub enum Until {
 #[derive(Debug, Error)]
 #[error(
     "{0:?} names nothing a park waits for: an ask waits for what `co` sees come, never for a time. Give a message \
-         (M-0001), a pull request's link, a row with its task (T-0001 Name), a question (Q-0001), a \
-         release (release:<owner>/<repo>@<tag>) or a run (run 128); with none of these, do it now, or hand it on with `co msg hand`"
+     (M-0001), a pull request's link, a row with its task (T-0001 Name), a question (Q-0001), a release \
+     (release:<owner>/<repo>@<tag>) or a run (run 128); with none of these, do it now, or hand it on with `co msg hand`"
 )]
 pub struct UntilError(pub(crate) String);
 

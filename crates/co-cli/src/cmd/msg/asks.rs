@@ -53,8 +53,9 @@ impl Hand {
 pub struct Park {
     /// The ask of yours, `M-…`.
     pub item: MessageId,
-    /// What returns it: a message's id whose answer it waits for, a pull request's link, a row with its task (`T-0001 Menu`), a question (`Q-0001`, or
-    /// `Q-0001 yes` for that answer), a release (`release:owner/name@tag`) or a run of the queue (`run 128`).
+    /// What returns it: a message's id whose answer it waits for, a pull request's link, a row with its task (`T-0001
+    /// Menu`), a question (`Q-0001`, or `Q-0001 yes` for that answer), a release (`release:owner/name@tag`) or a run of
+    /// the queue (`run 128`). A time is none.
     #[arg(long)]
     pub until: Until,
     /// Why it waits. The one who asked hears it.
