@@ -65,7 +65,7 @@ fn a_member_that_takes_none_of_many_free_rows_goes_on_once() -> Outcome {
     assert_eq!(
         first.to_string(),
         format!(
-            "Your next piece, which nothing holds: co take {task} R1: work\nGo on with it now. If it can't start, write \
+            "Your next piece, which nothing holds: `co take {task} R1`: Work\nGo on with it now. If it can't start, write \
              what it waits for into its `after` cell or its state, and end the turn: it is not named again today.",
             task = desk.task
         )
