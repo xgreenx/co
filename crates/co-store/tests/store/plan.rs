@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 
-use co_store::{Became, Cell, Given, Label, OwnerCell, Plan, Split, Ungiven, Untyped};
+use co_store::{Became, Cell, Given, HandState, Label, OwnerCell, Plan, Split, Ungiven, Unstated, Untyped};
 use jiff::civil::date;
 
 /// The one row of a plan whose label is `label` and state `state`.
@@ -742,7 +742,7 @@ fn a_row_given_by_hand_has_its_cells_and_a_given_row_the_plan_lacks_leaves_it_al
         task: "T-0001".to_owned(),
         row: row.to_owned(),
         after: after.map(cell),
-        state: state.map(cell),
+        state: state.map(stated),
     };
     let rows = [
         given("Mark", Some("any"), None),
@@ -768,6 +768,30 @@ fn a_row_given_by_hand_has_its_cells_and_a_given_row_the_plan_lacks_leaves_it_al
 /// `text` as a cell given by hand.
 fn cell(text: &str) -> Cell {
     Cell::try_from(text.to_owned()).expect("one line without a pipe")
+}
+
+/// `text` as a state given by hand.
+fn stated(text: &str) -> HandState {
+    HandState::try_from(text.to_owned()).expect("open or held")
+}
+
+/// A state given by hand is `open` or `held (<why>)`: one that ends the row, tells it taken or that `co` reads as
+/// another is refused, and so is one that would split its row. Break: take any state as given.
+#[test]
+fn a_given_state_is_open_or_held() {
+    for other in ["done", "taken by dev-9", "waiting", "in review", "", "held"] {
+        assert_eq!(
+            HandState::try_from(other.to_owned()),
+            Err(Unstated::Other(other.to_owned()))
+        );
+    }
+    assert_eq!(
+        HandState::try_from("open | done".to_owned()),
+        Err(Unstated::Split(Split("open | done".to_owned())))
+    );
+    for state in ["open", "held (the owner's word)"] {
+        assert_eq!(String::from(stated(state)), state);
+    }
 }
 
 /// A cell given by hand that would split its row is refused; an escaped pipe stays in its cell. Break: take a given

@@ -16,7 +16,7 @@ use indexmap::IndexMap;
 use jiff::civil::Date;
 use regex::{Captures, Regex};
 
-pub use after::{Became, Cell, Given, Ordered, Split, Ungiven};
+pub use after::{Became, Cell, Given, HandState, Ordered, Split, Ungiven, Unstated};
 pub use label::{Label, unmarked};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};

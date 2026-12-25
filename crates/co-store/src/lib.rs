@@ -28,7 +28,7 @@ pub mod task;
 mod template;
 
 pub use plan::{
-    Became, Cell, Given, Label, Need, Needed, NoOwner, Ordered, Outside, OwnerCell, Plan, Row, RowState, Split, Stands,
-    TableLine, Typed, Ungiven, Untyped, Wait, Waits, What, unmarked,
+    Became, Cell, Given, HandState, Label, Need, Needed, NoOwner, Ordered, Outside, OwnerCell, Plan, Row, RowState,
+    Split, Stands, TableLine, Typed, Ungiven, Unstated, Untyped, Wait, Waits, What, unmarked,
 };
 pub use template::{Template, TemplateError};

@@ -4,13 +4,18 @@
 use std::fs;
 
 use co_review::order::Left;
-use co_store::{Cell, Given, Ungiven, Untyped};
+use co_store::{Cell, Given, HandState, Ungiven, Untyped};
 
 use crate::fixture::{Desk, Outcome, Refused};
 
 /// `text` as a cell given by hand.
 fn cell(text: &str) -> Cell {
     Cell::try_from(text.to_owned()).expect("one line without a pipe")
+}
+
+/// `text` as a state given by hand.
+fn stated(text: &str) -> HandState {
+    HandState::try_from(text.to_owned()).expect("open or held")
 }
 
 /// A plan whose table has no `after`.
@@ -28,7 +33,7 @@ fn a_trial_writes_nothing_and_a_write_gives_each_open_plan_after() -> Outcome {
         task: desk.id().to_string(),
         row: "Mark".to_owned(),
         after: Some(cell("Core")),
-        state: Some(cell("open")),
+        state: Some(stated("open")),
     }];
     let trial = desk.co("manager").order(&given, false)?;
     assert_eq!(trial.ordered.len(), 1);
@@ -53,7 +58,7 @@ fn a_given_row_the_plan_lacks_leaves_the_plan_and_is_named() -> Outcome {
         task: task.to_owned(),
         row: row.to_owned(),
         after: None,
-        state: Some(cell("open")),
+        state: Some(stated("open")),
     };
     let rows = [
         given(desk.id().as_str(), "Gone"),

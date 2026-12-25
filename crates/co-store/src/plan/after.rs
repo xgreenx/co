@@ -36,7 +36,7 @@ pub struct Given {
     /// Its `after` cell.
     pub after: Option<Cell>,
     /// Its state.
-    pub state: Option<Cell>,
+    pub state: Option<HandState>,
 }
 
 /// A cell given by hand: one line without a pipe that markdown does not escape, so it stays one cell of its row.
@@ -57,6 +57,40 @@ impl TryFrom<String> for Cell {
             true => Err(Split(text)),
             false => Ok(Cell(text)),
         }
+    }
+}
+
+/// A state given by hand: `open` or `held (<why>)`, the states a lead writes; `co` alone ends a row or tells it taken.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct HandState(Cell);
+
+/// A text given as a state that a lead does not write.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Unstated {
+    /// It would split its row.
+    #[error(transparent)]
+    Split(#[from] Split),
+    /// A state `co` gives, or reads as another.
+    #[error("`{0}` is no state a lead gives: `open` or `held (<why>)`")]
+    Other(String),
+}
+
+impl TryFrom<String> for HandState {
+    type Error = Unstated;
+
+    fn try_from(text: String) -> Result<Self, Unstated> {
+        let cell = Cell::try_from(text)?;
+        match retyped(&cell) {
+            None => Ok(HandState(cell)),
+            Some(_) => Err(Unstated::Other(cell.into())),
+        }
+    }
+}
+
+impl From<HandState> for String {
+    fn from(state: HandState) -> String {
+        state.0.into()
     }
 }
 
