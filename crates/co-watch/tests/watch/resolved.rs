@@ -83,6 +83,17 @@ impl Desk {
         );
     }
 
+    /// The task links `url`, which then stands as `state`.
+    fn settled(&self, url: &str, state: PrState) {
+        let (linked, author) = (pull(url), String::new());
+        let link = PrLinked { url: linked, author };
+        self.tasks.append(TASK, &session(DEVELOPER), link.into(), None).unwrap();
+        let settled = PrSettled { url: pull(url), state };
+        self.tasks
+            .append(TASK, &session(MANAGER), settled.into(), None)
+            .unwrap();
+    }
+
     fn log(&self, by: &str, finished: Finished) {
         self.tasks.append(TASK, &session(by), finished.into(), None).unwrap();
     }
@@ -530,26 +541,50 @@ fn a_row_left_open_in_a_closed_task_is_asked_of_the_lead_once() {
 fn a_row_waits_for_a_request_until_it_is_merged() {
     let (one, two, three) = (pr!(31), pr!(32), pr!(33));
     let desk = Desk::waits(&[&format!("| Last | dry-peer | {one} | waiting |")]);
-    let settled = |url: &str, state| {
-        let (linked, author) = (pull(url), String::new());
-        let link = PrLinked { url: linked, author };
-        desk.tasks.append(TASK, &session(DEVELOPER), link.into(), None).unwrap();
-        let settled = PrSettled { url: pull(url), state };
-        desk.tasks
-            .append(TASK, &session(MANAGER), settled.into(), None)
-            .unwrap();
-    };
-    settled(one, PrState::Open);
+    desk.settled(one, PrState::Open);
     assert_eq!(desk.heard(), []);
-    settled(one, PrState::Merged);
+    desk.settled(one, PrState::Merged);
     let text = format!("T-0001 row `Last` waits for nothing now: go on with it.\n- `{one}` is merged.\nLast");
     assert_eq!(desk.heard(), [told(PEER, &text)]);
-    settled(two, PrState::Closed);
+    desk.settled(two, PrState::Closed);
     desk.after(&[&format!("| Last | dry-peer | {two}, {three} | waiting |")]);
     let heard: Vec<String> = desk.heard().into_iter().map(|(_, _, text)| text).collect();
     assert_eq!(heard.len(), 2, "{heard:?}");
     assert!(heard[0].starts_with(&format!("T-0001: `{two}` was closed without a merge, and `Last` waits")));
     assert!(heard[1].starts_with(&format!("T-0001: `{three}` is linked in no task, so nobody hears")));
+}
+
+/// Breaks: tell of the hold while one of the names has work left, of a request that no task links, or of a hold that
+/// names nothing; ask at each pass; or keep quiet of a request closed without a merge.
+#[test]
+fn a_hold_for_what_has_ended_is_asked_of_the_lead_once() {
+    let (one, two, three) = (pr!(31), pr!(32), pr!(33));
+    let held = format!("held ({one} waits for the owner, and it is not 2026-12-20)");
+    let desk = Desk::waits(&[
+        &format!("| Till | dry-peer | | {held} |"),
+        &format!("| Sign | dry-peer | | held (somebody reads {three}) |"),
+        "| Lamp | dry-peer | | held (the paint dries) |",
+        &format!("| Door | dry-peer | | held (until {two} is in) |"),
+    ]);
+    desk.settled(one, PrState::Merged);
+    desk.settled(two, PrState::Open);
+    assert_eq!(desk.heard(), []);
+    desk.settled(two, PrState::Closed);
+    let ask = |row: &str, state: &str, ended: &str| {
+        let text = format!(
+            "T-0001 row `{row}` is held for what has ended: {state}\n{ended}\nWrite `open` as its state, or what holds it now."
+        );
+        (LEAD.to_owned(), true, text)
+    };
+    let closed = ask(
+        "Door",
+        &format!("held (until {two} is in)"),
+        &format!("- `{two}` was closed without a merge."),
+    );
+    assert_eq!(desk.heard(), [closed]);
+    let ended = format!("- `{one}` is merged.\n- `2026-12-20` has begun.");
+    assert_eq!(desk.heard_at("2026-12-20T00:00:00Z"), [ask("Till", &held, &ended)]);
+    assert_eq!(desk.heard_at("2026-12-20T01:00:00Z"), []);
 }
 
 /// Breaks: judge only what rows wait for, and an ask parked until a row stays out for good; return what is open still.

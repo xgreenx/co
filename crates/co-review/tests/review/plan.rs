@@ -256,7 +256,7 @@ fn a_free_owner_cell_with_notes_is_refused_where_the_write_adds_or_changes_it() 
     );
     assert_eq!(desk.file("plan.md"), format!("{head}{noted}"));
     for row in [
-        "| B. two | free (developer): busy | done |\n",
+        "| B. two | free (developer): busy | dropped |\n",
         "| B. two | free (developer) | open |\n",
     ] {
         let text = format!("{head}{noted}{row}");
@@ -275,7 +275,7 @@ fn a_plan_write_says_what_becomes_of_each_day_its_new_rows_are_due() -> Outcome 
     let head = "| row | owner | state |\n|---|---|---|\n| A. one, due 2026-12-30 | dev-1 | open |\n";
     fs::write(desk.path("plan.md"), head)?;
     let text = format!(
-        "{head}| B. two, due 2026-12-25 | dev-1 | open |\n| C. three, due 2026-12-24 | dev-1 | done |\n\
+        "{head}| B. two, due 2026-12-25 | dev-1 | open |\n| C. three, due 2026-12-24 | dev-1 | open |\n\
          | D. four, due 12-26 | dev-1 | open |\n| E. five, due 2026-12-25 | dev-1 | dropped |\n"
     );
     let planned = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &text, None))?;
