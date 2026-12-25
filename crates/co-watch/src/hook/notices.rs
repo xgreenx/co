@@ -320,7 +320,7 @@ pub struct WorkerReads<G> {
     pub merges: MergeTable,
     /// The roles the company has.
     pub roles: CompanyRoles,
-    /// The build folder, whose table of the lines that need a yes is read at each push.
+    /// The build folder, whose table of what needs a yes is read at each push.
     pub build: Build,
     /// The members' sessions: a notice goes past a member it finds none for.
     pub reach: Arc<dyn Reach>,
@@ -949,15 +949,18 @@ impl<G: GitHub> Teller<G> {
         }
     }
 
-    /// Tells the member `linked` names of each line `pr` adds that needs a yes, once for the same lines.
+    /// Tells the member `linked` names of each entry `pr` adds that needs a yes, once for the same ones.
     fn unagreed(&mut self, pr: &PullRequestRef, linked: &Linked) -> Result<(), Untold> {
         let questions = match Consent::questions(&self.reads.build, &*self.github, pr, &linked.task) {
             Ok(questions) => questions,
             Err(error) => {
-                tracing::warn!(url = %pr, %error, "co watch.github: the lines that need a yes were not read");
+                tracing::warn!(url = %pr, %error, "co watch.github: what needs a yes was not read");
                 return match error {
                     ConsentError::GitHub(_) => Err(Untold),
-                    ConsentError::Table(_) | ConsentError::Quote(_) => Ok(()),
+                    ConsentError::Table(_)
+                    | ConsentError::Toml { .. }
+                    | ConsentError::NoList { .. }
+                    | ConsentError::Quote(_) => Ok(()),
                 };
             }
         };

@@ -1,10 +1,11 @@
-# The files whose new lines somebody agrees to before they merge. The author of a pull request that adds one is told at
-# its link and at each push, with the command that asks: `topic` is the one of `routing.toml` whose owner answers.
+# The lists whose new entries somebody agrees to before they merge. The author of a pull request that adds one is told at
+# its link and at the push, with the command that asks: `topic` is the one of `routing.toml` whose owner answers.
 [[file]]
 repo = "ada/shop"
 path = "licences.toml"
+list = "accepted"
 topic = "product"
 ask = "May the shop's program carry code under"
 yes = "the licence joins the list."
 no = "the code goes, or another takes its place."
-undo = "The line and the code under it go again."
+undo = "The entry and the code under it go again."

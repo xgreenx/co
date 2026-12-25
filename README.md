@@ -103,7 +103,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 | `app.toml` | the GitHub App's id, key file and installations |
 | `reviews.toml`, `limits.toml` | the roles that review, and what a member never takes |
 | `asks.toml` | whose turn is held while a reply of theirs asks the owner for something that stands on no item of the owner's list: `holds = ["manager"]`, by role. A small model call reads each such reply, about a cent or two. Without the file nobody is held |
-| `consents.toml` | the files whose new lines somebody agrees to before they merge, such as a list of accepted licences: `repo`, `path`, the `topic` of `routing.toml` whose owner answers, and the question in `ask`, `yes`, `no` and `undo`. The author of a pull request that adds a line gets the `co ask` command at its link and at the push. Without the file nobody is asked |
+| `consents.toml` | the lists whose new entries somebody agrees to before they merge, such as the accepted licences: `repo`, the TOML file in `path`, the key of its `list`, the `topic` of `routing.toml` whose owner answers, and the question in `ask`, `yes`, `no` and `undo`. The author of a pull request that adds an entry gets the `co ask` command at its link and at the push. Without the file nobody is asked |
 | `projects.toml` | the repositories of each project |
 | `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of; the main branches whose red checks are told to who broke them |
 | `deploys.toml` | the workflows whose runs deploy something: how each run ended stands in its task's log |

@@ -1592,15 +1592,15 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Prints each question of `read` about lines that need a yes before the merge. The link has landed, so lines that
-    /// were not read are only said.
+    /// Prints each question of `read` about entries that need a yes before the merge. The link has landed, so what was
+    /// not read is only said.
     fn unagreed(&mut self, read: Result<Vec<String>, ConsentError>) -> Result<(), Refusal> {
         match read {
             Ok(questions) => questions
                 .iter()
                 .try_for_each(|question| self.out.print(format_args!("{question}\n"))),
             Err(error) => self.out.print(format_args!(
-                "whether a line of it needs a yes before it merges is not known: {error}\n"
+                "whether something in it needs a yes before it merges is not known: {error}\n"
             )),
         }
     }

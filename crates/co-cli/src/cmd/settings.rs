@@ -143,7 +143,7 @@ pub enum Setting {
     Buttons,
     /// The company's own checks.
     Checks,
-    /// The files whose new lines need a yes.
+    /// The lists whose new entries need a yes.
     Consents,
     /// The workflows whose runs deploy something.
     Deploys,
@@ -346,7 +346,7 @@ impl Setting {
             Setting::Budget => drop(Budget::of(build)?),
             Setting::Buttons => drop(Buttons::of(build)?),
             Setting::Checks => drop(Check::all(build)?),
-            Setting::Consents => drop(Consent::all(build)?),
+            Setting::Consents => Consent::check(build, &Config::load(build)?.routing)?,
             Setting::Deploys => drop(DeployRow::all(build)?),
             Setting::Disk => drop(DiskRules::of(build)?),
             Setting::Docker => drop(DockerRules::of(build)?),

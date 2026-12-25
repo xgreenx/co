@@ -205,7 +205,13 @@ impl Case {
         let compared = format!(
             r#"{{"status":"ahead","files":[{{"filename":"docs/flow.md","status":"modified","patch":"@@ -1 +1 @@","changes":2}}],"merge_base_commit":{{"sha":"{merge_base}"}}}}"#
         );
-        let licences = r#"[{"filename":"licences.toml","status":"modified","patch":"@@ -1 +1,2 @@\n \"MIT\",\n+\"Zlib\",","changes":1}]"#;
+        let changed = r#"[{"filename":"licences.toml","status":"modified","changes":1}]"#;
+        let licences = |list: &str| {
+            format!(
+                r#"{{"data":{{"repository":{{"commit":{{"oid":"{head}"}},"file":{{"text":"accepted = [{list}]"}}}}}}}}"#
+            )
+        };
+        let (added, agreed) = (licences("'MIT', 'Zlib'"), licences("'MIT'"));
         let repository = r#"{"default_branch":"main"}"#;
         let script = [
             "#!/bin/sh".to_owned(),
@@ -214,7 +220,15 @@ impl Case {
             format!("\"pr view {NEW} \"*) echo '{}' ;;", viewed(NEW)),
             format!("\"pr view {LATER} \"*) echo '{}' ;;", viewed(LATER)),
             format!("\"pr view {SHOP} \"*) echo '{}' ;;", viewed(SHOP)),
-            format!("*\" repos/ada/shop/pulls/4/files\"*) printf '%s\\n' '{licences}' ;;"),
+            format!("*\" repos/ada/shop/pulls/4/files\"*) echo '{changed}' ;;"),
+            format!(
+                "*\" at=refs/pull/4/head:licences.toml \"*) echo \"{}\" ;;",
+                added.replace('"', "\\\"")
+            ),
+            format!(
+                "*\" at=HEAD:licences.toml \"*) echo \"{}\" ;;",
+                agreed.replace('"', "\\\"")
+            ),
             format!("\"api repos/ada/shop/compare/\"*) echo '{compared}' ;;"),
             format!("\"api repos/ada/shop\") echo '{repository}' ;;"),
             format!("\"api repos/{REPO}/compare/\"*) echo '{compared}' ;;"),
@@ -317,7 +331,7 @@ fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
         let ran = case.co("developer", &["pr", "link", &task, SHOP], &checkout.path());
 
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{link}: {}", ran.out);
-        let asks = format!("\n  co ask {task} \"May the shop's program carry code under \\\"Zlib\\\"\" ");
+        let asks = format!("\n  co ask {task} \"May the shop's program carry code under Zlib\" ");
         assert!(ran.out.contains(&asks), "{link}: {}", ran.out);
     }
 }
