@@ -3,6 +3,8 @@
 //! log stops every write until the manager puts the branch back. A file co writes anew follows from the logs, so a
 //! change of it loses nothing: co's own commit that never moved the mark rewrites one at each verdict.
 
+use std::path::Path;
+
 use co_core::RunError;
 
 use super::writing::Kept;
@@ -91,7 +93,7 @@ impl Store {
     }
 
     /// The first log co appends to that `head` holds less of than `mark` did: gone, or shorter or other at its start,
-    /// unless its old text begins a file added since, as a log renamed and begun anew leaves it. A file moved whole
+    /// unless its old text begins a file added since in its own folder, as a log renamed and begun anew leaves it. A file moved whole
     /// loses nothing, nor does a change of a file co writes anew from the logs.
     fn lost(&self, mark: &str, head: &str) -> Result<Option<String>, StoreError> {
         let changed = self.run(
@@ -125,8 +127,10 @@ impl Store {
             if status != "D" && self.blob(head, path)?.starts_with(&old) {
                 continue;
             }
+            // Logs roll over within their own folder: a file added elsewhere keeps nothing of this one.
+            let folder = Path::new(path).parent();
             let mut kept = false;
-            for new in &added {
+            for new in added.iter().filter(|new| Path::new(new).parent() == folder) {
                 if self.blob(head, new)?.starts_with(&old) {
                     kept = true;
                     break;

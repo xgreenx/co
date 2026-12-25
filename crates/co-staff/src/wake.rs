@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use co_core::{Build, Exited, HOST_SESSION, Home};
+use co_core::{Build, CLAUDE_CHILD, Exited, HOST_SESSION, Home};
 use co_messages::envelope::COMPACT_WINDOW;
 use co_session::summon::Summon;
 use co_store::roster::{Roster, RosterError};
@@ -41,8 +41,6 @@ from what you can read. `co staff card --hook` repeats this paragraph while the 
 
 /// The variable that marks a claude the watcher woke.
 pub const WAKE: &str = "CO_WATCHER_WAKE";
-/// The variable claude sets in every process it starts, so a claude started inside a wake carries it.
-pub const CLAUDE_CHILD: &str = "CLAUDECODE";
 
 /// The whole environment of one member's wake.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,22 +1,25 @@
 //! Members whose memory still holds a row they ended: each begins an empty conversation before it takes the next one.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
+use co_core::daemon::Route;
 use co_core::{At, Body, Event, ForWhom, MANAGER, TEAM_LEAD};
+use co_messages::messages::record::MessageId;
 use co_store::raised::TellsQuestions;
 use co_store::roster::Roster;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use crate::company::{Company, CompanyError, Named as _};
 use crate::last_row::{Board, Crew, Open};
 
 /// A row that a member finished or let go of. One that its lead gave up is not the lead's own work.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndedRow {
     /// The id of its task.
     pub task: String,
@@ -24,6 +27,12 @@ pub struct EndedRow {
     pub row: String,
     /// When.
     pub at: At,
+}
+
+impl fmt::Display for EndedRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "row `{}` of {}", self.row, self.task)
+    }
 }
 
 impl EndedRow {
@@ -46,7 +55,7 @@ impl EndedRow {
 const NOTE: &str = "next.md";
 
 /// A member's note for its next conversation, which knows nothing but that and its card.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandOver(pub PathBuf);
 
 impl HandOver {
@@ -55,27 +64,88 @@ impl HandOver {
         HandOver(work.join(member).join(NOTE))
     }
 
+    /// When it was written; none where it says nothing.
+    pub fn written(&self) -> Option<Timestamp> {
+        let note = fs::metadata(&self.0).ok().filter(|note| note.len() > 0)?;
+        Timestamp::try_from(note.modified().ok()?).ok()
+    }
+
     /// Whether it says something and was written after `at`.
     pub fn written_since(&self, at: At) -> bool {
-        let written = fs::metadata(&self.0).and_then(|note| Ok((note.len(), note.modified()?)));
-        written.is_ok_and(|(size, written)| size > 0 && written > SystemTime::from(Timestamp::from(at)))
+        self.written().is_some_and(|written| written > at.into())
     }
 }
 
 /// A member whose memory nothing needs any more.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Due {
     /// The row it ended last.
     pub ended: EndedRow,
+    /// When it last wrote to a task's log, that end included: an older note says nothing of it.
+    pub wrote: At,
     /// Its note.
     pub note: HandOver,
+    /// The messages it read since it wrote that: the note says nothing of them.
+    pub read: Vec<MessageId>,
 }
 
 impl Due {
-    /// Whether it wrote its note since that end, so that it can begin anew.
+    /// Whether its note is newer than all it wrote to a task's log, so that it can begin anew.
     pub fn noted(&self) -> bool {
-        self.note.written_since(self.ended.at)
+        self.note.written_since(self.wrote)
     }
+
+    /// What tells the member to write its note.
+    pub fn asks_note(&self) -> String {
+        let (ended, note) = (&self.ended, self.note.0.display());
+        format!(
+            "You ended {ended}, so your next work begins in an empty conversation: `co` offers you nothing before, and \
+             clears this one by itself once your note stands. Write {note} anew: the next conversation knows that file \
+             and your card, nothing else. Into it go your standing duties, what you promised and to whom, your open \
+             rows with their next step, and each open request with its link and what is left on it. Then end your turn."
+        )
+    }
+
+    /// What it says of the messages that its note does not know.
+    fn missed(&self) -> String {
+        if self.read.is_empty() {
+            return String::new();
+        }
+        let read: Vec<String> = self.read.iter().map(MessageId::to_string).collect();
+        format!(
+            " It says nothing of {}, which you read after you wrote it: `co msg show <id>` prints each.",
+            read.join(", ")
+        )
+    }
+
+    /// What the empty conversation reads first.
+    pub fn begins(&self) -> String {
+        let (ended, note) = (&self.ended, self.note.0.display());
+        format!(
+            "This conversation is new: you ended {ended} in the last one, whose memory is gone. Read {note} first, \
+             which you wrote for yourself there, and go on from it.{}",
+            self.missed()
+        )
+    }
+}
+
+/// `member.fresh`: the caller, where nothing needs the memory of its conversation any more; none for a member that
+/// begins none anew, and for a conversation that is not the one its session goes on in.
+pub struct FreshRoute;
+
+impl Route for FreshRoute {
+    const NAME: &'static str = "member.fresh";
+    type Ask = FreshAsk;
+    type Answer = Option<Due>;
+}
+
+/// The conversation that a member's program asks for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FreshAsk {
+    /// The conversation.
+    pub conversation: String,
+    /// Whether the program that asks can clear it: only then does `co` begin to follow the session's conversations.
+    pub clears: bool,
 }
 
 /// Whose sessions begin an empty conversation once a row of their own has ended.
@@ -146,15 +216,34 @@ impl FreshStart<'_> {
         let plan = |id: &str| store.text(id, TaskFile::Plan);
         let open = Open::of(store)?;
         let told = questions.named_in(store, open.tasks())?;
+        let wrote = |session: &str, ended: At| {
+            let last = open.tasks().iter().filter_map(|task| {
+                let since = task.events.iter().rev().take_while(|event| event.at > ended);
+                since
+                    .map(|event| (event.at, &event.session))
+                    .find(|(_, by)| *by == session)
+            });
+            last.map(|(at, _)| at).max().unwrap_or(ended)
+        };
+        let awaiting: Vec<_> = awaiting
+            .into_iter()
+            .map(|(session, ended)| (wrote(&session, ended.at), session, ended))
+            .collect();
         let board = Board::of(Crew::of(roster, allowance).past_hold(), open, plan, store.now(), &told)?;
-        let due = awaiting.into_iter().filter_map(|(session, ended)| {
+        let due = awaiting.into_iter().filter_map(|(wrote, session, ended)| {
             let (member, running) = (roster.by_session(&session)?, roster.running.get(&session)?);
             let writes = board.to_start(member).iter().any(|row| {
                 let take = board.take(row).filter(|take| take.name == member.name);
                 take.is_some_and(|take| take.at > running.since)
             });
             let note = HandOver::of(work, &member.name);
-            (!writes).then_some((session, Due { ended, note }))
+            let due = Due {
+                ended,
+                wrote,
+                note,
+                read: Vec::new(),
+            };
+            (!writes).then_some((session, due))
         });
         Ok(due.collect())
     }

@@ -39,6 +39,9 @@ pub use start::ProcessStart;
 
 use jiff::tz::TimeZone;
 
+/// The variable claude sets in every process it starts, so a claude started inside another one carries it.
+pub const CLAUDE_CHILD: &str = "CLAUDECODE";
+
 /// The executable of Claude Code as installed: the desktop app's, the native build, or `claude`.
 static CLAUDE_EXE: LazyLock<Regex> = pattern!(r"/\.claude/remote/ccd-cli/[^/]+$|/claude/versions/[^/]+$|/claude$");
 
@@ -157,6 +160,20 @@ impl Proc {
                     .argv
                     .get(1)
                     .is_some_and(|a| a.ends_with("@anthropic-ai/claude-code/cli.js"))
+    }
+
+    /// Whether another claude started the claude next above in `chain`, a process and its ancestors: one stands above it,
+    /// or it started with [`CLAUDE_CHILD`], which it keeps when the shell between them is gone. None where its
+    /// environment does not read, which tells neither.
+    pub fn nested(chain: &[Proc]) -> Option<bool> {
+        let mut claudes = chain.iter().filter(|proc| proc.is_claude());
+        let Some(own) = claudes.next() else {
+            return Some(false);
+        };
+        if claudes.next().is_some() {
+            return Some(true);
+        }
+        own.env.as_ref().map(|env| env.contains_key(CLAUDE_CHILD))
     }
 }
 
