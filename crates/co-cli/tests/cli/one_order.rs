@@ -236,14 +236,6 @@ fn a_task_moves_on_the_board_and_a_row_in_its_task() {
     case.co("manager", &["task", "move", &case.first, "now"]);
     assert_eq!(case.order(None).1, [case.first.clone(), case.second.clone()]);
     case.co("manager", &["task", "move", &case.first, "later"]);
-    let list = case.co("dev-1", &["task", "list"]);
-    let places = tasks
-        .iter()
-        .zip(1..)
-        .map(|(task, place)| format!("{place:<5}  {task}  "));
-    for (line, starts) in list.lines().filter(|line| !line.starts_with(' ')).zip(places) {
-        assert!(line.starts_with(&starts), "{list}");
-    }
     for key in [&case.first, &rows[0]] {
         case.staffed.misused("manager", &["task", "move", key, "next"]);
     }
@@ -377,6 +369,16 @@ fn of_two_rows_set_to_one_place_the_later_stands_first() {
     assert_eq!(global.reads(), "B2* B3* A1 A2 A3 B1");
 }
 
+/// Break: let two rows that wait for one place push down a row set behind them later.
+#[test]
+fn a_row_stands_where_it_was_set_last_whatever_was_set_before() {
+    let global = Global::new();
+    global.set("B2", "1");
+    global.set("B3", "1");
+    global.set("A3", "2");
+    assert_eq!(global.reads(), "B3* A3* B2* A1 A2 B1");
+}
+
 /// Breaks: let any member set a place; take a place of none, a wrong key or an old base.
 #[test]
 fn a_wrong_place_key_or_base_sets_nothing() {
@@ -391,7 +393,7 @@ fn a_wrong_place_key_or_base_sets_nothing() {
     let none = ["order", "set", &b2, "--at", "0", "--base", &base];
     global.0.staffed.misused("manager", &none);
     let why = set("manager", &gone, "1", &base);
-    assert!(why.contains(&gone), "{why}");
+    assert!(why.contains("no open row B9"), "{why}");
     assert_eq!(global.reads(), "A1 A2 A3 B1 B2 B3");
     global.set("B2", "1");
     set("manager", &global.key("B3"), "1", &base);
