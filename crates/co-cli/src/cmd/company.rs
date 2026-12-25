@@ -41,7 +41,7 @@ use co_review::finish::{Finish, How, Proof};
 use co_review::holds::Holds;
 use co_review::leave::{HowFar, Leaving};
 use co_review::link::{Link, LinkedFrom, Linking};
-use co_review::live::Live;
+use co_review::live::{Live, Reads};
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading, Trunk};
 use co_review::new_features::NewFeatures;
 use co_review::next_piece::{PieceAsk, PieceRoute};
@@ -848,13 +848,20 @@ impl VerdictArgs {
             });
         }
         let config = place.config()?;
-        let live = match (pr, &self.sha) {
-            (Some(pr), Some(sha)) => Live::read(github, config, pr, Some(sha)),
-            _ => None,
-        };
         let mut co = Company {
             carry: Box::new(carry),
             ..place.acting(store)?
+        };
+        let live = match (pr, &self.sha) {
+            (Some(pr), Some(sha)) => {
+                let reads = Reads {
+                    github,
+                    config,
+                    approvals: &co.stored_reviews(github),
+                };
+                Live::read(&reads, pr, Some(sha))
+            }
+            _ => None,
         };
         let judgment = Judgment {
             task_id: self.id.as_str(),

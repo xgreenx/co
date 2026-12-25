@@ -20,7 +20,7 @@ use co_store::roster::{Roster, RosterError};
 use co_store::spec::{Building, Spec};
 use co_store::store::{ReadStore, Snapshot, StoreError};
 use co_store::task::{
-    Ahead as _, Carries, Judge, KeptFiles, Listing, MergeState, Merger, Merges, Moves, Step, Task, TaskFile,
+    Ahead as _, Carries, Judge, KeptFiles, Listing, MergeState, Merger, Merges, Moves, NoReviews, Step, Task, TaskFile,
     Tasks as _, Who,
 };
 use co_store::{Plan, Row};
@@ -702,7 +702,10 @@ impl Merging {
                 continue;
             }
             let Some(said) = said else { continue };
-            match reads.files.ruling(&judge, (&pr, head.as_ref()), &said, now) {
+            match reads
+                .files
+                .ruling(&judge, (&pr, head.as_ref()), (&said, &NoReviews), now)
+            {
                 Ok(Ruling::Company) => {
                     merging.mergers.insert(pr, Merger::Manager);
                 }

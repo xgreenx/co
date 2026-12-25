@@ -9,10 +9,10 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
 use co_review::answers::{AskedAt, GivenAnswers, Weighed};
 use co_review::findings::Findings;
-use co_review::live::Live;
+use co_review::live::{Live, Reads};
 use co_review::merge::MergeRequest;
 use co_review::verdict::Judgment;
-use co_store::task::{TaskFile, Tasks};
+use co_store::task::{NoReviews, TaskFile, Tasks};
 use serde::Serialize;
 
 use crate::findings::{DROPPED, Doc, Found};
@@ -371,7 +371,12 @@ impl Case {
     /// The verdict of `review` weighed, and recorded where it judges an answer and nothing refuses it.
     fn weighed(&self, key: &str, review: &Path, checks: &[String]) -> Outcome<Weighed> {
         let typed = Findings::load(review)?;
-        let live = Live::read(&self.github, self.desk.config(), &pull(URL), Some(&self.head));
+        let reads = Reads {
+            github: &self.github,
+            config: self.desk.config(),
+            approvals: &NoReviews,
+        };
+        let live = Live::read(&reads, &pull(URL), Some(&self.head));
         let judgment = Judgment {
             task_id: &self.desk.task,
             subject: &self.nine,

@@ -376,6 +376,7 @@ impl Changes<'_> {
                 at: At::exact(write.now()),
                 entry,
                 words: said.sentence.clone(),
+                except: Default::default(),
             };
             write.add_rows(&[Change::from(hold)], "held")?;
             Ok(true)
