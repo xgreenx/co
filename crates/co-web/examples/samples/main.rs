@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
-use co_core::daemon::{Route as _, Serves};
+use co_core::daemon::{Route, Serves};
 use co_core::{
     Assigned, At, AtError, Blocker, Body, Build, Clock, Config, Created, Decision, Event, Moved, NoteId, Orbit,
     PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, Taken, TaskId, Verdict, Whole as _,
@@ -51,7 +51,7 @@ use co_page::follow::FollowRoute;
 use co_page::history::HistoryRoute;
 use co_page::look::LookRoute;
 use co_page::mail::MailRoute;
-use co_page::members::{Crew, Crews, MembersRoute};
+use co_page::members::{AtLimit, Crew, Crews, MembersRoute};
 use co_page::merges::{MergeTitlesRoute, MergesRoute};
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
 use co_page::roles::RolesRoute;
@@ -105,7 +105,7 @@ fn main() -> Outcome<ExitCode> {
     let empty = Company::of(&[])?;
     let mut stale = false;
     let answers = [
-        (MembersRoute::NAME, json(&company.crew()?)?),
+        (MembersRoute::NAME, json(&company.crew(&room)?)?),
         (TasksRoute::NAME, json(&company.standing(&room)?)?),
         (RowsRoute::NAME, json(&company.plan(&room)?)?),
         (MergesRoute::NAME, json(&merges::sample()?)?),
@@ -239,6 +239,27 @@ impl Serves for Present {
                 Present::row("rev-1", "reviewer", Presence::Headless, None)?,
             ],
         })
+    }
+}
+
+impl AtLimit for Present {
+    fn limited(&self, _: &StaffRow) -> bool {
+        false
+    }
+}
+
+/// An answer of the route `R` that stands.
+struct Told<R: Route>(R::Answer);
+
+impl<R> Serves for Told<R>
+where
+    R: Route<Answer: Clone + Send + Sync> + Send + Sync,
+{
+    type Route = R;
+    type Error = Refusal;
+
+    fn serve(&self, _: R::Ask) -> Result<R::Answer, Refusal> {
+        Ok(self.0.clone())
     }
 }
 
@@ -687,10 +708,17 @@ impl Company {
     }
 
     /// What `page.members` answers of it.
-    fn crew(&self) -> Outcome<Crew> {
+    fn crew(&self, room: &Arc<Room>) -> Outcome<Crew> {
         let route = Crews {
             staff: Present,
             screens: self.screens(),
+            limits: Arc::new(Present),
+            kept: self.staff(),
+            store: Arc::clone(self.store().reading()),
+            questions: room.clone(),
+            runs: Arc::new(Told::<RunsRoute>(runs::sample()?)),
+            messages: Arc::new(Told::<TrafficRoute>(traffic::sample()?)),
+            clock: Arc::new(Hand::at(NOW)?),
         };
         Ok(route.serve(())?)
     }
