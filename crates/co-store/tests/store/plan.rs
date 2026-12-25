@@ -827,7 +827,7 @@ fn a_new_row_says_how_much_work_it_is() {
         "Sign | dev-1 | any |  | open",
         "Roof | dev-1 | any | 4 | open",
         "Gate | dev-1 | any | 0 | open",
-        "Vane | dev-1 | any |  | done",
+        "Vane | dev-1 | any |  | dropped",
     ]);
     let scale = "0, 1, 2, 3, 5, 8, 13, 21, 34";
     let missing = || vec![format!("its cell `points` says not how much work it is: {scale}.")];
