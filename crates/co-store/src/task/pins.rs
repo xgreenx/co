@@ -1,7 +1,6 @@
 //! A change that moves a pinned line (`[[gate.merge.pins]]`) and nothing else.
 
-use co_core::config::{MergeTable, PinnedLine};
-use co_core::{Repo, Sha};
+use co_core::{MergeTable, PinnedLine, Repo, Sha};
 use co_github::FileDiff;
 
 /// A pinned line's move from one commit to another.
