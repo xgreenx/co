@@ -1,8 +1,8 @@
 //! Notes: what a member learned, with the moment another member needs it.
 //!
 //! One log outside every task, `notes/events.jsonl` on the tasks branch. A new note waits for a reader; a live one is
-//! shown at its event, and one without an event to nobody; an ended one stays in the log and is over for good. A note that replaces
-//! another ends it by going live.
+//! shown at its event, and one without an event to nobody; an ended one stays in the log and is over for good. A note
+//! that replaces another ends it by going live.
 
 mod form;
 mod near;

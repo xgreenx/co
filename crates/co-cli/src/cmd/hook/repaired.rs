@@ -1,5 +1,6 @@
 //! A Bash call whose line zsh would misread, or whose `git grep` would search no file of the folder it names, put right
-//! before it runs, and one that starts a container without a label, given the task's: for the members `build/shell.toml` serves, with each change written down.
+//! before it runs, and one that starts a container without a label, given the task's: for the members `build/shell.toml`
+//! serves, with each change written down.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -100,7 +101,8 @@ impl Repaired {
     }
 
     /// `call`'s line put right and written down, with what the member reads of it; none when zsh and `git grep` read it
-    /// as it is meant and each container it starts has a label or its caller no open row, or the settings leave the caller out.
+    /// as it is meant and each container it starts has a label or its caller no open row, or the settings leave the caller
+    /// out.
     pub(crate) fn of(company: &Company<'_>, call: &Call<'_>) -> Result<Option<(Repaired, String)>, Refusal> {
         let settings = ShellToml::of(company.build())?;
         if !settings.on {
