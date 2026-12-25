@@ -10,6 +10,7 @@ use std::process::Command;
 
 use co_core::System;
 use co_disk::{Cache, Disk, DiskRules, Kind, KindName, Look, Open, Stay, Users, UsersError};
+use co_fixtures::Program as _;
 use rustix::fs::{FlockOperation, flock};
 use tempfile::TempDir;
 
@@ -316,4 +317,21 @@ fn packages_go_only_where_a_committed_lockfile_installs_them_again() {
 
     home.write("work/ada/engine/web/package-lock.json", "{ }");
     stays("we couldn't install exactly the same again");
+}
+
+/// Break: ask the clone with a git that follows its settings.
+#[test]
+fn no_program_that_a_clone_names_starts_as_its_packages_are_looked_at() {
+    let home = Home::new();
+    home.write("work/ada/engine/.gitignore", "target\nnode_modules\n");
+    home.write("work/ada/engine/web/node_modules/left/index.js", "x");
+    home.write("work/ada/engine/web/package-lock.json", "{}");
+    home.git(&["add", "web/package-lock.json", ".gitignore"]);
+    home.commit();
+    let (program, mark) = (home.path("program"), home.path("mark"));
+    let script = format!("#!/bin/sh\ntouch '{}'\n", mark.display());
+    program.script(&script).expect("a program");
+    home.git(&["config", "core.fsmonitor", &program.to_string_lossy()]);
+    assert_eq!(home.kind(KindName::Packages).goes.len(), 1);
+    assert!(!mark.exists());
 }

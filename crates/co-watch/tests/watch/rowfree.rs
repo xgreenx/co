@@ -11,6 +11,7 @@ use co_core::{
     At, Body, Build, Config, Event, Left, Paused, PrLinked, PrRow, PrSettled, PrState, Presence, PushRef, Refusal,
     StaffRow, System, TakeSaid, Taken, TaskId, WATCHER,
 };
+use co_fixtures::Program as _;
 use co_fixtures::store::{Clones, git};
 use co_fixtures::tasks::{AT, pull, session, step};
 use co_messages::envelope::MessageId;
@@ -534,6 +535,18 @@ fn a_clone_that_does_not_read_keeps_the_row() {
     fs::write(case.clones.dir().join("work/dry-peer/menu/.git/index"), "no index").unwrap();
     assert_eq!(case.told(), []);
     assert!(case.cell().starts_with("dry-peer (took"));
+}
+
+/// Break: ask the clone with a git that follows its settings.
+#[test]
+fn no_program_that_a_clone_names_starts_as_its_work_is_looked_at() {
+    let case = Case::new();
+    let (program, mark) = (case.queue.path().join("program"), case.queue.path().join("mark"));
+    let script = format!("#!/bin/sh\ntouch '{}'\n", mark.display());
+    program.script(&script).unwrap();
+    git(&case.clone(), &["config", "core.fsmonitor", &program.to_string_lossy()]);
+    assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
+    assert!(!mark.exists());
 }
 
 /// Break: read what another was asked as asked of whoever has the row now.

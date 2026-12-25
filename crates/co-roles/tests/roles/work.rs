@@ -277,6 +277,21 @@ fn each_clone_worktree_and_submodule_with_unsaved_work_is_named_and_nothing_goes
     Ok(())
 }
 
+/// Break: ask for the changed files with a git that follows the clone's settings.
+#[test]
+fn a_filter_that_a_clone_names_does_not_start() -> Outcome {
+    let b = Bench::new()?;
+    let clone = b.cloned("filtered")?;
+    let (program, ran) = (b.tmp().join("filter"), b.tmp().join("ran"));
+    program.script(&format!("#!/bin/sh\ntouch '{}'\ncat\n", ran.display()))?;
+    clone.run(&["config", "filter.mark.clean", &program.arg()]);
+    fs::write(clone.join(".gitattributes"), "* filter=mark\n")?;
+    fs::write(clone.join("file"), "edited")?;
+    b.refused(&["  filtered: 2 changed or untracked:  M file"])?;
+    assert!(!ran.exists());
+    Ok(())
+}
+
 #[test]
 fn a_clone_nested_in_an_ignored_folder_and_a_bare_clone_are_checked() -> Outcome {
     let b = Bench::new()?;

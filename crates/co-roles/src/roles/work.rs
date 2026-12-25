@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, IfThere as _, MemberName, OneLine as _, Realpath, System, pattern};
+use co_core::{
+    Command, CommandRunner, Done, Env, IfThere as _, MemberName, OneLine as _, OthersClone, Realpath, System, pattern,
+};
 use co_store::roster::RosterError;
 use co_store::store::StoreError;
 use percent_encoding::percent_decode_str;
@@ -245,13 +247,23 @@ impl Repo {
         if !self.files {
             return Ok(Vec::new());
         }
-        let out = self.git(&[
+        let status = [
             "status",
             "--porcelain",
             "--untracked-files=normal",
             "--ignore-submodules=none",
-        ])?;
-        Ok(out.lines().map(str::to_owned).collect())
+        ];
+        let run = System::default();
+        let done = OthersClone::at(&self.path, &run, LOCAL).git(&status);
+        let done = done.and_then(Done::checked).map_err(|error| WorkError::Git {
+            cwd: self.path.clone(),
+            command: "status".to_owned(),
+            stderr: error.to_string().one_line(),
+        })?;
+        Ok(String::from_utf8_lossy(&done.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect())
     }
 
     fn stashes(&self) -> Result<u64, WorkError> {
