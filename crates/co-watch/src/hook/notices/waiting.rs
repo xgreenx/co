@@ -22,6 +22,8 @@ pub(crate) enum News {
     Moved,
     /// The PR's branch was pushed to.
     Pushed,
+    /// The PR is a draft no more.
+    Ready,
     /// The PR stays open at the same head, and may ask a review.
     Aside,
     /// A review was submitted.
@@ -30,6 +32,10 @@ pub(crate) enum News {
     Comment,
     /// CI ended on the PR's head.
     Ci,
+    /// The PR was pushed to a while ago: its head may run no check at all.
+    Unchecked,
+    /// A member's approve of the PR was recorded.
+    Approve,
 }
 
 impl News {

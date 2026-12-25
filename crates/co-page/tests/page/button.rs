@@ -55,7 +55,7 @@ impl Told {
             acting: Arc::new(Nobody),
             secrets: Arc::new(NoSecret),
             busy: Busy::default(),
-            waiting: Waiting::default(),
+            waiting: Waiting::open(none),
         }
     }
 }

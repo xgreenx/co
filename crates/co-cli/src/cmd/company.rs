@@ -52,9 +52,9 @@ use co_store::called::{self, called};
 use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Roster};
 use co_store::store::{ReadStore, Store};
-use co_store::task::{Carries, CarryError, Entry, Step, Task, Tasks};
+use co_store::task::{Carries, CarryError, Step, Task, Tasks, Who};
 use co_watch::conflicts::given::{GivenRoute, Landed};
-use co_watch::event::{GitHubEvent, GitHubRoute};
+use co_watch::event::{ApprovedRoute, GitHubEvent, GitHubRoute};
 use jiff::tz::TimeZone;
 use thiserror::Error;
 
@@ -1586,6 +1586,11 @@ impl Post<'_, '_> {
         }
     }
 
+    /// Tells the daemon that `pr` was approved.
+    fn approved(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
+        Ok(ask::<ApprovedRoute>(self.place.daemon()?, pr, ANSWER)?)
+    }
+
     /// Sends `text` to `member` as `kind` and prints who got it.
     fn tell(&mut self, member: &str, text: String, kind: Kind) -> Result<(), Refusal> {
         let sent = self.send(member, text, kind)?;
@@ -1595,11 +1600,13 @@ impl Post<'_, '_> {
         })
     }
 
-    /// Answers each open ask `asked` holds with `verdict`, in a notice to its sender, and prints which it settled: the
-    /// watcher reads none, so its ask is marked taken. An approve of what `reviewer` had asked to change also asks for a note.
+    /// Ends each open ask `asked` holds with `verdict` and prints which it settled. Its sender gets a `changes` in a
+    /// notice, and so an approve of what `reviewer` had asked to change, which asks for a note; any other approve marks
+    /// the ask taken, since the daemon tells of the last one. The watcher reads no answer, so its ask is marked too.
     fn answer(&mut self, asked: &Asked<'_>, reviewer: &str, verdict: &Verdict) -> Result<(), Refusal> {
         let mut text = format!("{}: {}", asked.task.id, Recorded(verdict));
-        if asked.task.corrected(asked.pr, reviewer, &verdict.role) {
+        let corrected = asked.task.corrected(asked.pr, reviewer, &verdict.role);
+        if corrected {
             text.push_str("Would one line have saved this round? `co memory propose`");
         }
         for item in self.place.queue()? {
@@ -1615,7 +1622,7 @@ impl Post<'_, '_> {
             if !asked.holds(&review, reviewer) {
                 continue;
             }
-            if review.sender == WATCHER {
+            if review.sender == WATCHER || (verdict.decision == Decision::Approve && !corrected) {
                 ask::<TakenRoute>(self.place.daemon()?, &id, ANSWER)?;
             } else {
                 let answer = Resolve::Re {
@@ -1926,8 +1933,9 @@ impl Written<'_> {
         Task::fold(&self.task.id, self.task.events[..index].to_vec()).map_err(Refusal::from)
     }
 
-    /// Tells whose move the PR is after the write: its developer once every seat answered, else its team lead once the
-    /// approvals are in; then prints whom the writer wakes. A verdict beside the seats moves nobody.
+    /// Tells whose move the PR is after the write: its developer once every seat answered, and the daemon of an approve,
+    /// which tells the author once every review is in and CI passed; then prints whom the writer wakes. A verdict beside
+    /// the seats moves nobody.
     fn round(&self, carry: &mut dyn Carries<Error = CarryError>, post: &mut Post<'_, '_>) -> Result<(), Refusal> {
         let last = self.task.verdicts().next_back();
         if last.is_some_and(|given| given.body.beside.is_some()) {
@@ -1946,7 +1954,15 @@ impl Written<'_> {
                     Vec::new()
                 }
             },
-            None => self.tell_leads(carry, post)?,
+            None => {
+                if last.is_some_and(|given| given.body.decision == Decision::Approve) {
+                    Post::landed(
+                        post.approved(self.pr),
+                        format!("the word to the author of {} once every review is in", self.pr),
+                    );
+                }
+                Vec::new()
+            }
         };
         self.notify(carry, &told, post.out)
     }
@@ -2034,82 +2050,6 @@ impl Written<'_> {
         }
     }
 
-    /// The approvals `lead` has not seen, those after its own last verdict in `entries`, as a sentence that names
-    /// each reviewer once and the thread; empty for none.
-    fn unseen(&self, entries: &[Entry<'_>], lead: &str) -> String {
-        let task = self.task;
-        let own = |entry: &Entry<'_>| entry.verdict().is_some() && task.member_id(&entry.event.session) == lead;
-        let Some(last) = entries.iter().rposition(own) else {
-            return String::new();
-        };
-        let mut by = Vec::new();
-        for entry in entries.iter().skip(last) {
-            let approved = entry
-                .counted()
-                .is_some_and(|verdict| verdict.decision == Decision::Approve);
-            let name = self.reviewer(task.member_id(&entry.event.session), entry.role(), entry.name());
-            if approved && !own(entry) && !by.contains(&name) {
-                by.push(name);
-            }
-        }
-        match by.is_empty() {
-            true => String::new(),
-            false => format!(
-                " Given since your own verdict, by {}: read them in {}.",
-                by.join(", "),
-                self.thread.display()
-            ),
-        }
-    }
-
-    /// When the write completed the PR's required approvals, tells its team lead, but the writer, as the watcher
-    /// does; who was told. The write has landed, so a message that fails is only said: `co needs` lists the PR once
-    /// nothing happened on it for a while.
-    fn tell_leads(
-        &self,
-        carry: &mut dyn Carries<Error = CarryError>,
-        post: &mut Post<'_, '_>,
-    ) -> Result<Vec<String>, Refusal> {
-        let (task, pr) = (self.task, self.pr);
-        let entries = task.thread(&pr.into());
-        let Some(last) = entries.last() else {
-            return Ok(Vec::new());
-        };
-        let index = task
-            .events
-            .iter()
-            .position(|event| std::ptr::eq(event, last.event))
-            .unwrap_or(task.events.len());
-        if !task.turns(carry).complete(pr)? || self.before(index)?.turns(carry).complete(pr)? {
-            return Ok(Vec::new());
-        }
-        let mut turns = task.turns(carry);
-        let sha = turns.turn(pr)?.and_then(|turn| turn.sha);
-        let short = sha.as_ref().map_or("", ShortSha::short_sha);
-        let writer = task.member_id(&last.event.session);
-        let mut told = Vec::new();
-        let leads = turns.leads(pr)?.into_iter();
-        for member in leads.filter(|member| *member != writer && !self.roster.fired.contains(*member)) {
-            let unseen = self.unseen(&entries, member);
-            let text = format!(
-                "{}: {pr} at {short}: every required approval is in.{unseen} The merge step is yours, with no word of \
-                 the {}.",
-                task.id,
-                called(MANAGER)
-            );
-            match post.tell(member, text, Kind::Notice) {
-                Ok(()) => told.push(member.to_owned()),
-                Err(e) => {
-                    let lead = called(TEAM_LEAD);
-                    let what = format!("the message to the {lead:#} that every required approval is in");
-                    Post::landed(Err(e), what);
-                    break;
-                }
-            }
-        }
-        Ok(told)
-    }
-
     /// `member`'s name on the task, else its role there, else its staff name, else its id.
     fn label<'m>(&'m self, member: &'m str) -> &'m str {
         let labels = [
@@ -2122,8 +2062,8 @@ impl Written<'_> {
     }
 
     /// Whom the writer wakes with one SendMessage, and the words; the thread is the record. A standing team
-    /// lead the turn names is on no task, so its staff name labels it. A PR merged or closed wakes no one. `told` were
-    /// messaged already.
+    /// lead the turn names is on no task, so its staff name labels it. A PR merged or closed wakes no one, nor does one
+    /// whose reviews are all in: the daemon tells its author. `told` were messaged already.
     fn notify(
         &self,
         carry: &mut dyn Carries<Error = CarryError>,
@@ -2134,6 +2074,9 @@ impl Written<'_> {
         let Some(turn) = task.turns(carry).turn(pr)? else {
             return Ok(());
         };
+        if turn.who == Who::Merge {
+            return Ok(());
+        }
         let settled = task.settled.contains_key(pr);
         let wake: Vec<&str> = match (turn.notify.is_empty(), settled) {
             (false, _) => turn.notify.iter().map(String::as_str).collect(),

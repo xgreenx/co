@@ -24,7 +24,7 @@ use serde_json::value::{RawValue, to_raw_value};
 
 use crate::Context;
 use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::closed::Closed;
+use crate::cmd::hook::closed::{Closed, Refused};
 use crate::cmd::hook::post::Event;
 use crate::cmd::hook::repaired::{self, Repaired, ShellToml};
 use co_usage::shell::Ran;
@@ -151,10 +151,17 @@ impl PreInput {
         }
         let home = ctx.company.home()?.path();
         let folder = self.call.tool_input.cwd.as_deref().unwrap_or(&self.cwd);
-        let named = Closed::of(&ctx.company.main_checkout()?, home)?.named(line, folder, home);
-        Ok(named.map(|named| match shell.instead.get(&named.rule) {
-            Some(instead) => format!("{named} {instead}"),
-            None => named.to_string(),
+        let closed = Closed::of(&ctx.company.main_checkout()?, home)?.listed_in(ctx.company.state_dir().ok());
+        let Some(refused) = closed.refused(line, folder, home) else {
+            return Ok(None);
+        };
+        let instead = match &refused {
+            Refused::Names(named) => shell.instead.get(&named.rule),
+            Refused::Crowded => None,
+        };
+        Ok(Some(match instead {
+            Some(instead) => format!("{refused} {instead}"),
+            None => refused.to_string(),
         }))
     }
 
