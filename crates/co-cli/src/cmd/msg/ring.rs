@@ -13,12 +13,13 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use clap::Args;
-use co_core::daemon::{Socket, StoreId, StoreKind};
+use co_core::daemon::{Socket, StoreId, StoreKind, ask};
 use co_core::{
     Build, Clock, CompanySession, Config, ForWhom, Home, IfThere as _, MANAGER, Pid, Presence, Refusal, SessionRecord,
-    SessionRecords, Sessions, SessionsError, StaffLimits, System, SystemClock, Wakes,
+    SessionRecords, Sessions, SessionsError, StaffLimits, System, SystemClock, TaskId, Wakes,
 };
 use co_messages::members::{KeptStaff, Members};
+use co_messages::question::RaisedRoute;
 use co_review::fresh::FreshStart;
 use co_session::conversation::Reads;
 use co_session::cuts;
@@ -26,7 +27,7 @@ use co_session::session::SessionId;
 use co_staff::doorbell::Doorbell;
 use co_staff::servers::WakeServers;
 use co_staff::wake::{Resume, WAKE_DEADLINE};
-use co_store::raised::TaskQuestions;
+use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{self, Directory, Roster};
 use co_store::store::{CURRENT, ReadStore, Store};
 use co_sys::FileLock;
@@ -35,6 +36,7 @@ use co_watch::ringing::Ringing;
 use rustix::process::{Pid as RawPid, Signal, kill_process_group};
 use serde::Deserialize;
 
+use crate::cmd::msg::ANSWER;
 use crate::cmd::update::Job;
 use crate::wake::Resumer;
 
@@ -93,6 +95,7 @@ impl Ring {
             limits,
             fresh_start,
             work: home.work(),
+            questions: Box::new(Asked(daemon.clone())),
         };
         // The owner's hold is appended to the staff log and sends the daemon nothing, so the loop hears that file
         // itself.
@@ -149,6 +152,18 @@ pub struct Company {
     pub fresh_start: ForWhom,
     /// The folder that holds the members' folders.
     pub work: PathBuf,
+    /// The questions that rows wait for.
+    pub questions: Box<dyn TellsQuestions + Send + Sync>,
+}
+
+/// The questions as the daemon at the socket tells them.
+struct Asked(Arc<Socket>);
+
+impl TellsQuestions for Asked {
+    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        let asked = ask::<RaisedRoute>(&*self.0, &tasks.to_vec(), ANSWER);
+        asked.map_err(|error| Refusal::new(format!("the open questions did not read: {error}")))
+    }
 }
 
 impl Company {
@@ -198,8 +213,10 @@ impl Read<'_> {
             return BTreeSet::new();
         };
         let served = &self.company.fresh_start;
-        let Company { store, work, .. } = self.company;
-        let due = FreshStart { served, roster }.due(store, &TaskQuestions::default(), work);
+        let Company {
+            store, work, questions, ..
+        } = self.company;
+        let due = FreshStart { served, roster }.due(store, &**questions, work);
         due.inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))
             .unwrap_or_default()
             .into_iter()

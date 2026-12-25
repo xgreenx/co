@@ -185,11 +185,12 @@ pub struct Company<'a, S = Store> {
     pub questions: Box<dyn TellsQuestions + 'a>,
 }
 
-impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// How the questions stand that the open ones of `tasks` wait for, which every wait of a row reads. Asked before a
-    /// write, which holds the store while it lasts, and only where one of them has a row that names a question.
-    pub fn questions_of(&self, tasks: &[Arc<Task>]) -> Result<TaskQuestions, CompanyError> {
-        let store = self.store.as_ref();
+/// The questions that rows wait for, of whoever tells them.
+pub trait Named: TellsQuestions {
+    /// How the questions stand that the open ones of `tasks`, all of `store`, wait for, which every wait of a row reads.
+    /// Asked before a write, which holds the store while it lasts, and only where one of them has a row that names a
+    /// question.
+    fn named_in(&self, store: &ReadStore, tasks: &[Arc<Task>]) -> Result<TaskQuestions, CompanyError> {
         let open: Vec<&Arc<Task>> = tasks.iter().filter(|task| task.open()).collect();
         let mut named = false;
         for task in &open {
@@ -205,7 +206,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         // A question's id does not say which task it was asked in.
         let open: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
-        Ok(self.questions.of(&open)?)
+        Ok(self.of(&open)?)
+    }
+}
+
+impl<T: TellsQuestions + ?Sized> Named for T {}
+
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// [`Named::named_in`], as whoever tells the company its questions knows them.
+    pub fn questions_of(&self, tasks: &[Arc<Task>]) -> Result<TaskQuestions, CompanyError> {
+        self.questions.named_in(self.store.as_ref(), tasks)
     }
 
     /// The member of `roster` this session is, refused to one that is none.
