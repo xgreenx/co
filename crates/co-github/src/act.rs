@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::PathBuf;
 
+use co_core::company::OWNER_LOGIN;
 use co_core::{At, Doer, Kind, Lenient, PullRequestRef, Repo, RunRef, Sha};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -232,9 +233,18 @@ pub struct Before {
     /// Whether the pull request was a draft. One that became a draft since is held back, and no start marks it ready.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub draft: bool,
+    /// Whether the owner pressed a button for it, rather than the company starting it by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pressed: bool,
 }
 
 impl Before {
+    /// Whether a rule of the branch is GitHub's to judge: the owner decided the merge, and it runs on their account.
+    /// Any other merge stops at the rule here, since GitHub's call lets an account pass that the rule doesn't bind.
+    fn passes_rules(&self) -> bool {
+        self.pressed && !self.program && self.by.as_deref() == Some(&*OWNER_LOGIN)
+    }
+
     /// Whether `login` is the doer's, as far as the company names it.
     fn names(&self, login: &str) -> bool {
         self.by
@@ -376,8 +386,8 @@ pub enum ActError {
 /// Starts acts and tells what became of them. The caller stores what [`Acting::before`] gives, and only then calls
 /// [`Acting::start`]; after a stop in between it calls [`Acting::seen`], never `start` again.
 pub trait Acting {
-    /// Reads what stands there, and that `doer` can start `act`. It changes nothing.
-    fn before(&self, act: &Act, doer: &Doer) -> Result<Before, ActError>;
+    /// Reads what stands there, and that `doer` can start `act`, which the owner `pressed` or not. It changes nothing.
+    fn before(&self, act: &Act, doer: &Doer, pressed: bool) -> Result<Before, ActError>;
 
     /// Has `doer` start `act` once, then reads what became of it.
     fn start(&self, act: &Act, doer: &Doer, before: &Before) -> Seen;

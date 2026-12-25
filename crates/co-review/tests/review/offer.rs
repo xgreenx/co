@@ -148,6 +148,21 @@ fn a_merge_that_github_wants_approved_is_approved_by_the_same_press() -> Outcome
     Ok(())
 }
 
+/// GitHub lets nobody approve their own. Break: give the approval first, and the owner is never asked for a merge that
+/// only their press lets past the rule.
+#[test]
+fn a_request_that_the_owner_opened_is_offered_without_an_approval() -> Outcome {
+    let desk = Desk::asking()?;
+    let own = with(|ci, merge, _| {
+        ci.opener = Login::from(&*OWNER_LOGIN);
+        merge.status = MergeStatus::Blocked;
+        merge.decision = Some(ReviewDecision::ReviewRequired);
+    })?;
+    let act = desk.offer(&titled(own, false)?)?.act;
+    assert!(matches!(act, Act::Merge { approves: false, .. }), "{act:?}");
+    Ok(())
+}
+
 /// Break: leave the merge table out, and the owner is asked for each merge of the company's.
 #[test]
 fn a_merge_of_the_companys_is_not_the_owners_to_press() -> Outcome {
@@ -176,16 +191,6 @@ fn a_merge_that_waits_for_something_else_is_not_offered() -> Outcome {
     }
     let unknown = with(|_, merge, _| merge.status = MergeStatus::Unknown)?;
     assert_eq!(desk.whose(&titled(unknown, false)?, &line()?)?, Whose::Untold);
-    let own = with(|ci, merge, _| {
-        ci.opener = Login::from(&*OWNER_LOGIN);
-        merge.status = MergeStatus::Blocked;
-        merge.decision = Some(ReviewDecision::ReviewRequired);
-    })?;
-    assert_eq!(
-        desk.whose(&titled(own, false)?, &line()?)?,
-        Whose::NotYet,
-        "nobody approves their own"
-    );
 
     let github = titled(github(), false)?;
     let lines = [
