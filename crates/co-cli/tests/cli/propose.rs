@@ -13,7 +13,7 @@ use co_cli::cmd::hook::heard::Transcripts;
 use co_cli::cmd::hook::workplace::Shown::Named;
 use co_cli::cmd::hook::workplace::Workplace;
 use co_cli::cmd::memory::propose::{
-    Answers, Around, Checks, Desk, Field, Proposal, Sources, ToldLine, ToldLines, When, Witness,
+    Answers, Around, Checks, Desk, Field, Proposal, Reads, Sources, ToldLine, ToldLines, When, Witness,
 };
 use co_core::company::BOT_LOGIN;
 use co_core::daemon::{Daemon, Unanswered};
@@ -460,6 +460,39 @@ fn a_note_is_held_against_what_members_read_already() -> Outcome {
     Ok(())
 }
 
+/// A role whose brief is a template.
+const DEVELOPER: Reads<'static> = Reads {
+    role: "developer",
+    briefed: false,
+};
+
+/// Break: read a template for the role with a brief of its own too: each look then warns that the file is missing.
+#[test]
+fn a_brief_that_a_card_holds_is_not_looked_for_among_the_templates() -> Outcome {
+    let checkout = tempfile::tempdir()?;
+    for (name, text) in [
+        (".claude/agents/smith.md", "Push nothing: hand it over."),
+        ("build/templates/brief/smith.md", "Push nothing: an old copy."),
+        ("build/templates/brief/developer.md", "Push what you tested."),
+    ] {
+        let path = checkout.path().join(name);
+        fs::create_dir_all(path.parent().unwrap_or(checkout.path()))?;
+        fs::write(path, text)?;
+    }
+    let smith = Reads {
+        role: "smith",
+        briefed: true,
+    };
+
+    let told = ToldLines::of(&Build::at(checkout.path().join("build")), [DEVELOPER, smith]);
+
+    let near = told.nearest("push", &[]);
+    let places: BTreeSet<&str> = near.lines().map(|line| line.place.as_str()).collect();
+    let read = [".claude/agents/smith.md:1", "build/templates/brief/developer.md:1"];
+    assert_eq!(places, BTreeSet::from(read));
+    Ok(())
+}
+
 /// A role's prompt, its brief, the company's rules and the lines the live triggers say are what members read; a file
 /// that is missing leaves the others.
 #[test]
@@ -483,7 +516,7 @@ fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
         &format!("{}{}", rule("on", true), rule("off", false)),
     )?;
 
-    let told = ToldLines::of(&Build::at(checkout.path().join("build")), &["developer".to_owned()]);
+    let told = ToldLines::of(&Build::at(checkout.path().join("build")), [DEVELOPER]);
     let shown = told.nearest("push", &[]).to_string();
     let mut places: Vec<&str> = shown.lines().skip(1).collect();
     places.sort_unstable();

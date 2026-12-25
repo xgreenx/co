@@ -29,7 +29,7 @@ use jiff::tz::TimeZone;
 pub use answers::{Answers, Field, When, Wrong};
 pub use log::{Call, Outcome};
 pub use sources::Sources;
-pub use told::{Already, ToldLine, ToldLines};
+pub use told::{Already, Reads, ToldLine, ToldLines};
 pub use witness::{Around, Witness};
 
 use crate::Company;
@@ -286,11 +286,7 @@ impl Proposal<'_> {
         let github = company.github()?;
         let docs = company.build().decisions_md();
         let rulings = fs::read_to_string(&docs).map_err(|e| refused("docs/decisions.md", &e))?;
-        let roles: Vec<String> = Catalog::load(company.build())
-            .map_err(|e| refused("the roles", &e))?
-            .roles
-            .into_keys()
-            .collect();
+        let catalog = Catalog::load(company.build()).map_err(|e| refused("the roles", &e))?;
         let checks = Checks {
             witness: Witness {
                 session,
@@ -302,8 +298,8 @@ impl Proposal<'_> {
                 daemon: company.daemon()?,
                 github: &github,
             },
-            told: ToldLines::of(company.build(), &roles),
-            roles,
+            told: ToldLines::of(company.build(), catalog.roles.values().map(Reads::from)),
+            roles: catalog.roles.into_keys().collect(),
             called: company.build().role_names().map_err(|e| refused("the roles", &e))?,
         };
         let folder_now = env::current_dir().map_err(|e| refused("your folder", &e))?;

@@ -38,7 +38,7 @@ use co_review::company::{Assignment, Company, Took};
 use co_review::decided::WholeTask;
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
-use co_review::finish::{Done, Finish, How, LiveLook, Proof};
+use co_review::finish::{Done, Finish, How, LiveLook, Part, Proof};
 use co_review::holds::Holds;
 use co_review::leave::{HowFar, Leaving};
 use co_review::link::{Link, LinkedFrom, Linking};
@@ -48,7 +48,7 @@ use co_review::new_features::NewFeatures;
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
-use co_review::split::SplitAnswer;
+use co_review::split::{Needs, SplitAnswer};
 use co_review::verdict::{Judgment, Word};
 use co_review::wanted::Wanted;
 use co_store::Row;
@@ -148,8 +148,13 @@ pub enum ForwardArgs {
         /// changes a program does not end without it.
         #[arg(long, value_name = "what, where, what it showed")]
         seen: Option<LiveLook>,
+        /// How the sentences of the row's text stand, by the numbers `co finish` prints without it: `1,3-5=done`, or
+        /// `2=<row>` for the open row that has it now, one of another task as `T-0001/Menu`. A row ends once each is
+        /// answered for.
+        #[arg(long = "part", value_name = "numbers=done|row")]
+        parts: Vec<Part>,
         /// Give the row up (team lead or manager): the rows that wait for it wait on.
-        #[arg(long = "drop", requires = "because", conflicts_with_all = ["results", "seen"])]
+        #[arg(long = "drop", requires = "because", conflicts_with_all = ["results", "seen", "parts"])]
         dropped: bool,
         /// Why it is given up.
         #[arg(long, requires = "dropped")]
@@ -424,6 +429,7 @@ impl Command for ForwardArgs {
                 row,
                 results,
                 seen,
+                parts,
                 dropped: _,
                 because,
             } => {
@@ -437,6 +443,7 @@ impl Command for ForwardArgs {
                 let done = Done {
                     results: &results,
                     seen: seen.as_ref(),
+                    parts: &parts,
                 };
                 let how = because.as_deref().map_or(How::Done(done), How::Dropped);
                 let github = place.pr_states()?;
@@ -2086,6 +2093,8 @@ impl Post<'_, '_> {
             let asks = co.asks_split(id, &planned.owes, (&planned.before, &planned.after));
             let told = format_args!("The rows stand, and the next write of the plan answers:\n{asks}\n");
             self.out.print(told)?;
+        } else if co.config.routing.asks_split {
+            self.out.print(Needs::of(&planned.before, &planned.after))?;
         }
         Ok(())
     }

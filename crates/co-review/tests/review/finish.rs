@@ -6,12 +6,12 @@ use std::path::Path;
 use std::slice;
 use std::sync::LazyLock;
 
-use co_core::{Body, Finished, PrLinked, PrRow, PrSettled, PrState};
+use co_core::{Body, Finished, PartEnd, PrLinked, PrRow, PrSettled, PrState};
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::company::CompanyError;
-use co_review::finish::{Closed, Done, Finish, How, LiveLook, Proof};
+use co_review::finish::{Closed, Done, Finish, How, LiveLook, Part, Proof};
 use co_store::page::Page;
 use co_store::task::{Task, Tasks as _};
 
@@ -23,12 +23,14 @@ const TWO: &str = pr!(22);
 /// What was seen of a row live.
 const LOOK: &str = "`co next` on the installed program: it names the row";
 
-/// A row done, with `results` and a look at it live.
+/// A row of one sentence done, with `results` and a look at it live.
 fn done(results: &[Proof]) -> How<'_> {
     static SEEN: LazyLock<LiveLook> = LazyLock::new(|| LOOK.parse().expect("a look"));
+    static WHOLE: LazyLock<[Part; 1]> = LazyLock::new(|| ["1=done".parse().expect("a part")]);
     How::Done(Done {
         results,
         seen: Some(&SEEN),
+        parts: &*WHOLE,
     })
 }
 
@@ -106,6 +108,10 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
         results: vec![ONE.into()],
         dropped: None,
         seen: Some(LOOK.into()),
+        parts: vec![PartEnd {
+            says: "one".into(),
+            row: None,
+        }],
     };
     let task = desk.task()?;
     let said = task
@@ -209,10 +215,9 @@ fn a_request_linked_for_a_row_holds_and_ends_that_row_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end the called row alone; end one that waits, has another request open or is another member's; let the end of
-/// one row take the request from a row that stayed; tell of no row that waited for a joined one.
+/// Breaks: end a row by the words given for another; name one that waits, has another request open or is somebody else's.
 #[test]
-fn a_merged_request_ends_each_row_of_its_owner_that_owes_nothing_else() -> Outcome {
+fn a_merged_request_names_each_row_of_its_owner_that_owes_nothing_else() -> Outcome {
     let desk = desk(&[
         "| A. one | dev-row | | open |",
         "| B. two | dev-row | | open |",
@@ -220,7 +225,6 @@ fn a_merged_request_ends_each_row_of_its_owner_that_owes_nothing_else() -> Outco
         "| D. four | dev-row | F | open |",
         "| E. five | dev-two | | open |",
         "| F. six | dev-two | | open |",
-        "| G. seven | dev-two | B | open |",
     ])?;
     desk.linked_by("dev-row", ONE)?;
     desk.linked_by("dev-row", TWO)?;
@@ -231,45 +235,14 @@ fn a_merged_request_ends_each_row_of_its_owner_that_owes_nothing_else() -> Outco
     };
     linked_for(ONE, "E", &["A", "B", "C", "D"])?;
     linked_for(TWO, "C", &[])?;
-    let merged = |url: &str| {
-        let (url, state) = (pull(url), PrState::Merged);
-        desk.write_as("manager", PrSettled { url, state })
-    };
-    merged(ONE)?;
+    let (url, state) = (pull(ONE), PrState::Merged);
+    desk.write_as("manager", PrSettled { url, state })?;
     let closed = desk.ended("dev-row", "A", done(&[]))?;
-    let joined: Vec<(&str, &[String])> = closed
-        .joined
-        .iter()
-        .map(|(row, left)| (row.id(), left.as_slice()))
-        .collect();
-    assert_eq!(joined, [("B", [ONE.to_owned()].as_slice())]);
-    assert!(closed.to_string().contains("row B is done with it."), "{closed}");
-    assert_eq!(others(&closed), [format!("{} G", desk.task)]);
-    let plan = desk.file("plan.md");
-    for (row, state) in [
-        ("A. one", "done"),
-        ("B. two", "done"),
-        ("C. three", "open"),
-        ("D. four", "open"),
-        ("E. five", "open"),
-    ] {
-        let line = plan.lines().find(|line| line.contains(row)).unwrap_or_default();
-        assert!(line.ends_with(&format!("| {state} |")), "{line}");
-    }
-    let ends = |task: &Task| {
-        let ends = task
-            .events
-            .iter()
-            .filter(|event| matches!(event.body, Body::Finished(_)));
-        ends.count()
-    };
-    assert_eq!(ends(&desk.task()?), 2);
-    merged(TWO)?;
-    let last = desk.ended("dev-row", "C", done(&[]))?;
-    assert_eq!(
-        (last.results, last.joined.len()),
-        (vec![ONE.to_owned(), TWO.to_owned()], 0)
-    );
+    assert_eq!(closed.beside.iter().map(|row| row.id()).collect::<Vec<_>>(), ["B"]);
+    let named = format!("your row B too. Is that done? co finish {} B\n", desk.task);
+    assert!(closed.to_string().contains(&named), "{closed}");
+    assert!(desk.file("plan.md").contains("| B. two | dev-row | | open |"));
+    assert_eq!(desk.ended("dev-row", "B", done(&[]))?.results, [ONE]);
     Ok(())
 }
 
@@ -376,26 +349,33 @@ fn a_row_that_changes_a_program_ends_with_what_was_seen_of_it_live() -> Outcome 
         "| C. three | dev-row | | open |",
         "| D. four | dev-row | | open |",
     ])?;
-    let unseen = |results| How::Done(Done { results, seen: None });
+    let whole = ["1=done".parse()?];
+    let unseen = |results| {
+        How::Done(Done {
+            results,
+            seen: None,
+            parts: &whole,
+        })
+    };
     let page = [Proof::Link("https://example.org/run/7".into())];
     fs::write(desk.path("found.md"), "found\n")?;
     let found = [Proof::File(desk.path("found.md"))];
     let task = &desk.task;
     for left in [&page, &found] {
         let refused = desk.ends("dev-row", "A", unseen(left)).refused();
-        let again = format!("\nco finish {task} A --result \"{}\" --seen \"<", left[0]);
+        let again = format!("\nco finish {task} A --result {} --part 1=done --seen \"<", left[0]);
         assert!(refused.contains(&again), "{refused}");
     }
     let refused = desk.ends("dev-row", "C", unseen(&page)).refused();
-    assert!(
-        refused.starts_with(&format!("row C of {task} changes a program")),
-        "{refused}"
-    );
+    assert!(refused.contains("It changes a program"), "{refused}");
     desk.ended("dev-row", "B", unseen(&page))?;
     desk.ended("dev-row", "D", unseen(&found))?;
     assert_eq!(desk.ended("dev-row", "A", done(&page))?.results, [page[0].to_string()]);
     let shown = Page::of(desk.store(), &desk.task()?, None, None)?.to_string();
-    assert!(shown.contains(&format!("seen of them live\n  A: {LOOK}\n")), "{shown}");
+    assert!(
+        shown.contains(&format!("stood\n  A: {LOOK}\n    done: one\n")),
+        "{shown}"
+    );
     Ok(())
 }
 
@@ -412,4 +392,102 @@ fn a_link_alone_says_nothing_of_what_was_seen() {
         assert!(text.parse::<LiveLook>().is_err(), "{text:?}");
     }
     assert!(LOOK.parse::<LiveLook>().is_ok());
+}
+
+/// Breaks: end a row with a sentence that nobody answered for; take a number twice or past the last; take a row that is not
+/// there, is over or is the one that ends; lose what was typed.
+#[test]
+fn a_row_ends_once_each_of_its_sentences_is_done_or_has_a_row() -> Outcome {
+    let desk = desk(&[
+        "| A. **The page opens** `[build]` (item 4. of the list). It shows `a. B` and a link. A test holds each | dev-row | | open |",
+        "| B. two | dev-two | | open |",
+        "| C. three | dev-two | | done |",
+    ])?;
+    let page = [Proof::Link("https://example.org/run/7".into())];
+    let seen = LOOK.parse()?;
+    let end = |parts: &[&str]| -> Outcome<Result<Finish, CompanyError>> {
+        let parts = parts
+            .iter()
+            .map(|part| part.parse())
+            .collect::<Result<Vec<Part>, _>>()?;
+        let how = How::Done(Done {
+            results: &page,
+            seen: Some(&seen),
+            parts: &parts,
+        });
+        Ok(desk.ends("dev-row", "A", how))
+    };
+    let task = &desk.task;
+    let refused = end(&["1=done"])?.refused();
+    let open = "for these:\n2. It shows a. B and a link.\n3. A test holds each\nWhat is not done";
+    assert!(refused.contains(open), "{refused}");
+    let again = format!(
+        "co finish {task} A --result {} --part 1=done --seen '{LOOK}' --part \"2-3=<done, or the row that has it now>\"",
+        page[0]
+    );
+    assert!(refused.ends_with(&again), "{refused}");
+    for (parts, why) in [
+        (["1-4=done", "2=B"], "has no sentence 4: there are 3."),
+        (["1-3=done", "2=B"], "answers twice for sentence 2."),
+        (["1-2=done", "3=A"], "A is no other open row"),
+        (["1-2=done", "3=C"], "C is no other open row"),
+        (["1-2=done", "3=Nobody"], "Nobody is no other open row"),
+    ] {
+        let refused = end(&parts)?.refused();
+        assert!(refused.contains(why), "{refused}");
+    }
+    let Finish::Closed(closed) = end(&["1-2=done", "3=B"])?? else {
+        return Err("it was over".into());
+    };
+    assert!(
+        closed.to_string().contains("\nRow B has now: A test holds each\n"),
+        "{closed}"
+    );
+    let shown = Page::of(desk.store(), &desk.task()?, None, None)?.to_string();
+    assert!(
+        shown.contains("    done: It shows a. B and a link.\n    in B: A test holds each\n"),
+        "{shown}"
+    );
+    Ok(())
+}
+
+/// Break: count the sentences of a row's own text alone, and one that was given to it is lost as it ends.
+#[test]
+fn a_row_answers_for_the_sentence_that_another_gave_it() -> Outcome {
+    let desk = desk(&["| A. One. Two | dev-row | | open |", "| B. three | dev-two | | open |"])?;
+    let page = [Proof::Link("https://example.org/run/7".into())];
+    let seen = LOOK.parse()?;
+    let end = |key: &str, row: &str, parts: &[Part]| {
+        let done = Done {
+            results: &page,
+            seen: Some(&seen),
+            parts,
+        };
+        desk.ends(key, row, How::Done(done))
+    };
+    end("dev-row", "A", &["1=done".parse()?, "2=B".parse()?])?;
+    let refused = end("dev-two", "B", &["1=done".parse()?]).refused();
+    assert!(refused.contains("for these:\n2. Two\n"), "{refused}");
+    end("dev-two", "B", &["1-2=done".parse()?])?;
+    Ok(())
+}
+
+/// Breaks: read a part without a number or without how it stands; count a range from its end.
+#[test]
+fn a_part_names_sentences_and_how_they_stand() {
+    for text in [
+        "done",
+        "=done",
+        "1=",
+        "0=done",
+        "3-1=done",
+        "one=done",
+        "1=two words",
+        "1,=done",
+        "2-3=<done, or the row that has it now>",
+    ] {
+        assert!(text.parse::<Part>().is_err(), "{text}");
+    }
+    let part: Part = "4,1-3,6=T-0002/Menu".parse().expect("a part");
+    assert_eq!(part.to_string(), "1-4,6=T-0002/Menu");
 }

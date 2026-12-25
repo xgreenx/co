@@ -244,6 +244,19 @@ pub struct Finished {
     /// What was run or looked at live, where, and what it showed; none of a row that changes no program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<String>,
+    /// The sentences of its text, and which of them another row has now; none of a row that was given up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PartEnd>,
+}
+
+/// How a sentence of a row's text stood when the row ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartEnd {
+    /// The sentence.
+    pub says: String,
+    /// The row that has it now, one of another task as `T-0001/Menu`; none where it is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
 }
 
 /// A member let go of a row it had taken, with how far it came, for the member who goes on with it.

@@ -483,6 +483,8 @@ impl Case {
             "https://example.org/left",
             "--seen",
             "the page there: it opens",
+            "--part",
+            "1=done",
         ];
         self.co(key, &[&["finish", &self.task, row][..], &left].concat(), "")
     }
@@ -720,7 +722,11 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     assert_eq!(bare.code, Some(1));
     assert!(bare.err.contains("nothing shows what row A of"), "{}", bare.err);
     let report = case.saved("report.md", "what was found\n");
-    let ran = case.co("dev-9", &["finish", task, "A", "--result", &report], "");
+    let ran = case.co(
+        "dev-9",
+        &["finish", task, "A", "--result", &report, "--part", "1=done"],
+        "",
+    );
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let said = format!(
         "{task}: row A is done. It leaves {report}.\nThese can start now, and whose they are hears so: {task} B.\n"
@@ -730,7 +736,11 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     assert!(plan.contains("| A. the docs | dev-9 | | 1 | done |"), "{plan}");
     assert!(ran.out.contains("Did you learn"), "{}", ran.out);
     assert!(ran.out.ends_with(&format!("{PIECE}\n")), "{}", ran.out);
-    let again = case.co("dev-9", &["finish", task, "A", "--result", &report], "");
+    let again = case.co(
+        "dev-9",
+        &["finish", task, "A", "--result", &report, "--part", "1=done"],
+        "",
+    );
     assert!(
         again.out.starts_with("row A was over already: done, since "),
         "{}",

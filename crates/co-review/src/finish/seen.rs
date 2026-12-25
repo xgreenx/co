@@ -6,6 +6,7 @@ use std::str::FromStr;
 use co_core::{Refusal, Refuses};
 use thiserror::Error;
 
+use super::whole::Whole;
 use super::{Done, Ending, Proof};
 
 /// The fewest words that tell what was looked at and what it showed, its links aside.
@@ -56,21 +57,34 @@ impl Ending<'_> {
         }
     }
 
-    /// Refuses the end that `done` tells of, by which its row leaves `results`, without a word of what was seen, with the
-    /// command that goes through: the one typed, and what it lacks.
-    pub(crate) fn seen(&self, done: Done<'_>, results: &[String]) -> Result<(), Refusal> {
-        if done.seen.is_some() || !self.changes_a_program(results) {
+    /// Refuses the end that `done` tells of, by which its row leaves `results`, while a word of what was seen or of a
+    /// sentence of `whole` is missing, with the command to send: the one typed, and what it lacks.
+    pub(crate) fn told(&self, done: Done<'_>, results: &[String], whole: &Whole) -> Result<(), Refusal> {
+        let unseen = done.seen.is_none() && self.changes_a_program(results);
+        if !unseen && whole.open.is_empty() {
             return Ok(());
         }
         let (task, id) = (&self.task.id, self.row.id());
-        let typed = done.results.iter();
-        let typed: String = typed
-            .map(|proof| format!(" --result {:?}", proof.to_string()))
-            .collect();
+        let mut why = String::new();
+        let quoted = |flag, text: String| format!(" --{flag} {}", shlex::try_quote(&text).unwrap_or_default());
+        let left = done.results.iter().map(|proof| quoted("result", proof.to_string()));
+        let parts = done.parts.iter().map(|part| format!(" --part {part}"));
+        let mut typed: String = left.chain(parts).collect();
+        typed.extend(done.seen.map(|seen| quoted("seen", seen.to_string())));
+        if unseen {
+            why += "It changes a program, so say what was seen of it live. Look at it where it runs, then say in one line \
+                    what you ran or looked at, where, and what it showed. Not live yet? Then it stays open until it is.\n";
+            typed += " --seen \"<what, where, what it showed>\"";
+        }
+        if !whole.open.is_empty() {
+            why += &format!(
+                "Each sentence of its text, and each that another row gave it, is done or has a row of its own. Nobody answered for these:{whole}\nWhat is \
+                 not done goes to an open row: `--part <number>=<row>`.\n"
+            );
+            typed += &whole.lacks();
+        }
         Err(Refusal::new(format!(
-            "row {id} of {task} changes a program, so it ends with what was seen of it live. Look at it where it runs, \
-             then say in one line what you ran or looked at, where, and what it showed:\nco finish {task} {id}{typed} \
-             --seen \"<what, where, what it showed>\"\nNot live yet? Then the row stays open until it is."
+            "row {id} of {task} does not end yet.\n{why}co finish {task} {id}{typed}"
         )))
     }
 }

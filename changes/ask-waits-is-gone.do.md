@@ -1,1 +1,1 @@
-- **Take `ask_waits` out of `routing.toml`.** `co` refuses the file while it stands there: `asks_split` asks its question too, beside its own. Put that key in once the new `co` is installed, since an older one refuses it.
+- **Take `ask_waits` out of `routing.toml`.** `co` refuses the file while it stands there: `asks_split` asks its question too, beside its own and at the save. Put that key in once the new `co` is installed, since an older one refuses it.
