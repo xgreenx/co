@@ -770,6 +770,7 @@ impl Company<'_> {
                 let filled = Filled {
                     task: task_id,
                     named: rows().collect(),
+                    gone: &gone,
                     in_work: before.with(task_id.as_str(), rows().chain(&joined)),
                     others: free,
                     whole: task.kept_whole().collect(),

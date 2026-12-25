@@ -14,6 +14,8 @@ use crate::fixture::{Desk, Outcome};
 
 /// A row of a plan: its id, its owner, its points and its state.
 type Line<'a> = (&'a str, &'a str, &'a str, &'a str);
+/// A row of a plan: its id, its owner, its files and its points.
+type Placed<'a> = (&'a str, &'a str, &'a str, &'a str);
 
 /// The owner cell of a free row.
 const FREE: &str = "free (developer)";
@@ -123,7 +125,7 @@ fn a_row_with_an_open_request_takes_nothing_off() -> Outcome {
 }
 
 /// The task's rows with the files that decide which are near.
-fn spread(rows: &[(&str, &str, &str, &str)]) -> Outcome<Desk> {
+fn spread(rows: &[Placed<'_>]) -> Outcome<Desk> {
     let desk = desk(5, &[])?;
     let mut plan = "| row | owner | files | points | state |\n|---|---|---|---|---|\n".to_owned();
     for (id, owner, files, points) in rows {
@@ -152,7 +154,7 @@ fn a_take_asks_only_where_it_misses_the_aim() -> Outcome {
     // A row that calls a further reviewer joins no other by itself, so the take names it.
     const APART: &str = ".github/workflows/ci.yml";
     let own = |points| ("A", OWN, "a.rs", points);
-    let cases: [(&str, &[(&str, &str, &str, &str)], &[&str]); 9] = [
+    let cases: [(&str, &[Placed<'_>], &[&str]); 9] = [
         (
             "five",
             &[
@@ -297,6 +299,7 @@ fn a_set_with_a_row_gone_gives_the_rest() -> Outcome {
     let desk = spread(&[
         ("A", taken, "a.rs", "2"),
         ("B", FREE, "b.rs", "2"),
+        ("D", FREE, "d.rs", "3"),
         ("C", FREE, ".github/workflows/ci.yml, c.rs", "2"),
     ])?;
     let Took { row, joined, gone, .. } = desk.co("dev-a").take(desk.id(), wanted(&["A", "B", "C"], None, None))?;
@@ -306,6 +309,14 @@ fn a_set_with_a_row_gone_gives_the_rest() -> Outcome {
         return Err("one row was gone".into());
     };
     assert!(gone.reason().starts_with("row A of"), "{gone}");
+
+    let asked = desk.co("dev-a").take(desk.id(), wanted(&["A", "D"], None, None));
+    let asked = asked.err().ok_or("D was given")?.to_string();
+    assert!(asked.contains("\nLeft out: row A of"), "{asked}");
+    assert!(
+        asked.ends_with(&format!("`co take {} D --because \"<why>\"`", desk.task)),
+        "{asked}"
+    );
 
     let again = desk.co("dev-a").take(desk.id(), wanted(&["A", "Z"], None, None));
     assert!(again.err().ok_or("no row Z")?.to_string().contains("0 rows named 'Z'"));

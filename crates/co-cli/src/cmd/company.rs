@@ -375,7 +375,7 @@ impl Command for ForwardArgs {
                 };
                 let took = co.take(&id, wanted)?;
                 for gone in &took.gone {
-                    out.print(format_args!("Not given: {}\n", gone.reason()))?;
+                    out.print(format_args!("Left out: {}\n", gone.reason()))?;
                 }
                 let Took { task, row, .. } = &took;
                 let questions = Question::open(store, &[task])?;

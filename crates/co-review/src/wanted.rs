@@ -32,6 +32,8 @@ pub(crate) struct Filled<'a> {
     pub(crate) task: &'a TaskId,
     /// The rows the member names.
     pub(crate) named: Vec<&'a Row>,
+    /// Why the take gives none of these, which the member names too.
+    pub(crate) gone: &'a [Refusal],
     /// What the member has in work with everything the take gives.
     pub(crate) in_work: InWork,
     /// The other free rows of the task that the member could take now, the nearest first.
@@ -134,6 +136,9 @@ impl TakeAsks<'_> {
 impl fmt::Display for TakeAsks<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "nothing is taken yet. With this you have {}.", self.filled.in_work)?;
+        for gone in self.filled.gone {
+            write!(f, "\nLeft out: {}", gone.reason())?;
+        }
         for ask in &self.missing {
             match ask {
                 TakeAsk::More(rows) => {
