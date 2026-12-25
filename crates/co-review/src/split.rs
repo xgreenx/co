@@ -217,10 +217,7 @@ impl<'r> Order<'r> {
                 .map(|place| self.rows[place].id().to_owned())
                 .collect()
         };
-        shared
-            .into_iter()
-            .map(|(file, places)| (file.to_owned(), ids(places)))
-            .collect()
+        shared.into_iter().map(|(file, places)| (file, ids(places))).collect()
     }
 }
 
