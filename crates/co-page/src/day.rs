@@ -349,7 +349,8 @@ impl Reader {
             | Body::Deployed(_)
             | Body::ActGranted(_)
             | Body::Finished(_)
-            | Body::LastRows(_) => return None,
+            | Body::LastRows(_)
+            | Body::PieceNamed(_) => return None,
         })
     }
 }
