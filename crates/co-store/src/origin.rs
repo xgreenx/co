@@ -11,6 +11,9 @@ use thiserror::Error;
 /// remote's addresses.
 pub const REWRITES: &str = r"^(url\..*\.(push)?insteadof|remote\..*\.(push)?url)$";
 
+/// The schemes that carry a push unencrypted, the helper's token with it.
+const PLAIN: [&str; 2] = ["http://", "git://"];
+
 /// The variable that names the company's address in a build with the `named-origin` feature.
 pub const NAMED: &str = "CO_ORIGIN";
 
@@ -35,9 +38,9 @@ pub enum OriginError {
         /// The address the settings name.
         address: String,
     },
-    /// A setting of git's sends the settings' address to another repository.
+    /// A setting of git's sends the settings' address to another repository, or over an unencrypted way.
     #[error(
-        "git's setting {key} sends {address} to {to}, another repository: nothing goes there. `git config --unset \
+        "git's setting {key} sends {address} to {to}, another repository or an unencrypted way: nothing goes there. `git config --unset \
          {key}` where `git config --show-origin --get-regexp` finds it takes it away"
     )]
     Rewritten {
@@ -81,7 +84,7 @@ impl Origin {
     }
 
     /// The address, where each place git pushes it to by `settings`, what `git config -z --get-regexp` lists for
-    /// [`REWRITES`] in every scope, names the same repository. A remote named as the address goes to its `pushurl`s,
+    /// [`REWRITES`] in every scope, names the same repository over an encrypted way. A remote named as the address goes to its `pushurl`s,
     /// else its `url`s; each takes the longest `url.<base>.pushInsteadOf` that begins it, a `pushurl` or a `url` with
     /// none the longest `url.<base>.insteadOf`, as git takes them.
     pub fn unrewritten(&self, settings: &str) -> Result<&str, OriginError> {
@@ -126,7 +129,9 @@ impl Origin {
                 Some((key, base, value)) => (format!("{base}{}", &target[value.len()..]), Some(key)),
                 None => (target.to_owned(), by),
             };
-            if let Some(key) = key.filter(|_| Origin::repository(&to) != Origin::repository(&self.address)) {
+            let plain = PLAIN.iter().any(|scheme| to.starts_with(scheme));
+            let elsewhere = Origin::repository(&to) != Origin::repository(&self.address);
+            if let Some(key) = key.filter(|_| plain || elsewhere) {
                 return Err(OriginError::Rewritten {
                     key: key.to_owned(),
                     to,

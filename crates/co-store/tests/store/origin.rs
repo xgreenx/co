@@ -58,7 +58,8 @@ fn a_rewrite_that_leads_to_the_same_repository_passes() {
 }
 
 /// A setting in any scope that leads to another repository is refused, naming it and where it leads.
-/// Break: look at the repository's own settings alone, as a user's `--global` would pass.
+/// Breaks: look at the repository's own settings alone, as a user's `--global` would pass; or compare the repository
+/// alone, and plain `http` carries the token unencrypted.
 #[test]
 fn a_rewrite_that_leads_elsewhere_is_refused_naming_where() {
     let company = Origin::at("https://github.com/owner/company.git");
@@ -67,6 +68,11 @@ fn a_rewrite_that_leads_elsewhere_is_refused_naming_where() {
             "url.https://github.com/other/.insteadof\nhttps://github.com/owner/\0",
             "url.https://github.com/other/.insteadof",
             "https://github.com/other/company.git",
+        ),
+        (
+            "url.http://github.com/.pushinsteadof\nhttps://github.com/\0",
+            "url.http://github.com/.pushinsteadof",
+            "http://github.com/owner/company.git",
         ),
         (
             "remote.https://github.com/owner/company.git.url\n/a/folder.git\0",
