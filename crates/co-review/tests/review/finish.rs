@@ -186,22 +186,27 @@ fn a_row_with_nothing_to_show_or_an_open_request_stays() -> Outcome {
 #[test]
 fn an_outside_author_s_open_request_holds_the_row_it_is_linked_for_alone() -> Outcome {
     let row = ["| A. one | dev-row | | open |"];
+    let linked_for_it = |desk: &Desk, url: &str| {
+        let (url, row, beside) = (pull(url), "A".to_owned(), Vec::new());
+        desk.write_as("dev-row", PrRow { url, row, beside })
+    };
     let reviewed = desk(&row)?;
     let (url, author) = (pull(ONE), "octocat".to_owned());
     reviewed.write_as("dev-row", PrLinked { url, author })?;
     reviewed.settled("dev-row", TWO, PrState::Merged)?;
+    linked_for_it(&reviewed, TWO)?;
     assert_eq!(reviewed.ended("dev-row", "A", done(&[]))?.results, [TWO]);
 
     let desk = desk(&row)?;
     desk.settled("dev-row", TWO, PrState::Merged)?;
+    linked_for_it(&desk, TWO)?;
     desk.linked_by("dev-row", ONE)?;
     let held = desk.ends("dev-row", "A", done(&[])).refused();
     assert!(held.contains(&format!("- {ONE}")), "{held}");
 
     let (url, author) = (pull(ONE), "octocat".to_owned());
     desk.write_as("dev-row", PrLinked { url, author })?;
-    let (url, row, beside) = (pull(ONE), "A".to_owned(), Vec::new());
-    desk.write_as("dev-row", PrRow { url, row, beside })?;
+    linked_for_it(&desk, ONE)?;
     let held = desk.ends("dev-row", "A", done(&[])).refused();
     assert!(held.contains(&format!("- {ONE}")), "{held}");
     Ok(())
