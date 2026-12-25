@@ -51,6 +51,8 @@ pub enum PrChange {
     State,
     /// Its branch was pushed to.
     Pushed,
+    /// It is a draft no more.
+    Ready,
     /// Anything else, such as a title, a label or a review asked for: it stays open at the same head.
     Aside,
 }
@@ -113,6 +115,15 @@ pub struct GitHubRoute;
 impl Route for GitHubRoute {
     const NAME: &'static str = "watch.github";
     type Ask = GitHubEvent;
+    type Answer = ();
+}
+
+/// `watch.approved`: a member's approve of a pull request was recorded, which may have been the last it waited for.
+pub struct ApprovedRoute;
+
+impl Route for ApprovedRoute {
+    const NAME: &'static str = "watch.approved";
+    type Ask = PullRequestRef;
     type Answer = ();
 }
 
