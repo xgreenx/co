@@ -276,6 +276,7 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "ls /open/* | xargs cat",
         "ls /open/* | while read a; do cat $a; done",
         "cat /**/a",
+        "grep -r key /**",
         "grep -r --include='*.md' key /open",
         "grep -r --include='.key*' key ~",
         "grep -r key /op*",
@@ -541,6 +542,8 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "cat ~/.n*/a",
         "ls ~/notes/**/a",
         "tool 'see ~/.vault/a'",
+        "for end in '' '/**' .git; do printf '%s%s\\n' ada/menu \"$end\"; done",
+        "python3 - <<'E'\ntext = text.replace('/**', '/*')\nE",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }
