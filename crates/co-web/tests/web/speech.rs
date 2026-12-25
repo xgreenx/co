@@ -147,7 +147,8 @@ fn a_recording_reaches_the_program_whole_and_leaves_no_folder() {
     let told = told(&microphone.end(recording));
     assert_eq!((told.heard, told.home.as_str()), (PIECE + 2, "none"));
     assert!(
-        told.folder.starts_with(std::env::temp_dir()),
+        told.folder
+            .starts_with(std::env::temp_dir().canonicalize().expect("the temporary folder")),
         "{}",
         told.folder.display()
     );

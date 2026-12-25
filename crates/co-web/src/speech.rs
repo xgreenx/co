@@ -182,14 +182,17 @@ impl Recording {
         // Its own, mode 700, under the server's temporary folder. The program runs from the bytes that were hashed,
         // copied there, so a write to its file meanwhile starts nothing else.
         let folder = tempfile::Builder::new().prefix("co-speech-").tempdir()?;
-        let copy = folder.path().join("speech");
+        // The sandbox matches the path the kernel resolves, and the temporary folder is behind a link (`/var` is
+        // `/private/var`): `SELF` names the copy by its resolved path, or the copy may not start.
+        let path = folder.path().canonicalize()?;
+        let copy = path.join("speech");
         fs::write(&copy, &program)?;
         fs::set_permissions(&copy, fs::Permissions::from_mode(0o500))?;
         let started = Command::new(SANDBOX)
             .arg("-p")
             .arg(&profile)
             .arg("-D")
-            .arg(format!("PROGRAM={}", folder.path().display()))
+            .arg(format!("PROGRAM={}", path.display()))
             .arg("-D")
             .arg(format!("SELF={}", copy.display()))
             .arg("-D")
@@ -197,7 +200,7 @@ impl Recording {
             .arg(&copy)
             .arg(&speech.model)
             .env_clear()
-            .env("TMPDIR", folder.path())
+            .env("TMPDIR", &path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
