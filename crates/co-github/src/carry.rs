@@ -24,7 +24,7 @@ use crate::github::{GitHub, Result};
 /// How long a PR's base branch and a head's answer are reused: a PR can be retargeted, and a read that failed is asked
 /// again.
 pub const FRESH: Duration = Duration::from_secs(60);
-/// The compares of commit pairs a `Carry` keeps: they never change, and the watcher asks for the same few each pass.
+/// The compares of commit pairs a [`Known`] keeps: they never change, and each pass asks for the same few.
 pub const KEPT_COMPARES: NonZeroUsize = NonZeroUsize::new(256).expect("not zero");
 
 /// Each merge of a base commit already judged, by repository, base branch and merge commit: the earlier head it
@@ -54,16 +54,21 @@ pub type SharedClock = Box<dyn Fn() -> Duration + Send + Sync>;
 
 /// Each commit's parents, one file each under a folder every `co` process shares. A cache: a fact it cannot read or
 /// write is asked of GitHub instead, and a wrong entry carries nothing by itself, since every comparison is still read
-/// from GitHub.
+/// from GitHub. Its clones share the compares this process read, which no file holds: the merge gate reads them.
 #[derive(Debug, Clone)]
 pub struct Known {
     root: PathBuf,
+    /// Each compare of two commits, or why GitHub's list of its files is no whole one.
+    compares: Arc<Mutex<Compares>>,
 }
 
 impl Known {
     /// The cache under `root`.
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            compares: Arc::new(Mutex::new(LruCache::new(KEPT_COMPARES))),
+        }
     }
 
     /// The cache every `co` process keeps, `<home>/.cache/co-carry`.
@@ -86,6 +91,22 @@ impl Known {
                 tracing::warn!(path = %path.display(), "the carry reads a kept parents entry that is no list of shas as none");
             })
             .ok()
+    }
+
+    /// The compare of `pair`, a base and a head: one between two commits never changes, so it is kept, and so is the
+    /// answer that its list of files is cut short.
+    fn compare(&self, github: &dyn GitHub, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Compared> {
+        let key = (repo.clone(), base.clone(), head.clone());
+        if let Some(kept) = self.compares.enter().get(&key) {
+            return Ok(kept.clone());
+        }
+        let compared = match github.compare(repo, base.as_str(), head.as_str()) {
+            Ok(compare) => Ok(Arc::new(compare)),
+            Err(cut @ GitHubError::Capped { .. }) => Err(Arc::new(cut)),
+            Err(error) => return Err(error),
+        };
+        self.compares.enter().put(key, compared.clone());
+        Ok(compared)
     }
 
     /// Keeps `parents` for `sha`, whole or not at all: a reader in another process never sees half a file.
@@ -226,8 +247,6 @@ struct Read {
     heads: Answers<(PullRequestRef, Sha), Vec<Sha>>,
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
     failed: Answers<(PullRequestRef, Sha), CarryError>,
-    /// Each compare of two commits, or why GitHub's list of its files is no whole one.
-    compares: Mutex<LruCache<(Repo, Sha, Sha), Compared>>,
     /// The merged PRs a PR stood on, by the PR, its head and its base's tip: a PR merges only as the tip moves.
     below: Mutex<LruCache<(PullRequestRef, Sha, Sha), Vec<Below>>>,
     /// Each commit found in a branch or below a head, by repository and that branch or head: it stays there.
@@ -249,6 +268,9 @@ struct Told {
 /// GitHub's answer about two commits, which stays as it is.
 type Compared = Result<Arc<Compare>, Arc<GitHubError>>;
 
+/// Each such answer by its repository, base and head, the least recently used one leaving first.
+type Compares = LruCache<(Repo, Sha, Sha), Compared>;
+
 /// A merged PR another one stood on.
 #[derive(Debug, Clone)]
 struct Below {
@@ -260,24 +282,6 @@ struct Below {
     onto: Sha,
 }
 
-impl Read {
-    /// The compare of `pair`, a base and a head: one between two commits never changes, so it is kept, and so is the
-    /// answer that its list of files is cut short.
-    fn compare(&self, github: &dyn GitHub, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Compared> {
-        let key = (repo.clone(), base.clone(), head.clone());
-        if let Some(kept) = self.compares.enter().get(&key) {
-            return Ok(kept.clone());
-        }
-        let compared = match github.compare(repo, base.as_str(), head.as_str()) {
-            Ok(compare) => Ok(Arc::new(compare)),
-            Err(cut @ GitHubError::Capped { .. }) => Err(Arc::new(cut)),
-            Err(error) => return Err(error),
-        };
-        self.compares.enter().put(key, compared.clone());
-        Ok(compared)
-    }
-}
-
 impl Default for Read {
     fn default() -> Read {
         Read {
@@ -285,7 +289,6 @@ impl Default for Read {
             bases: Mutex::default(),
             heads: Mutex::default(),
             failed: Mutex::default(),
-            compares: Mutex::new(LruCache::new(KEPT_COMPARES)),
             below: Mutex::new(LruCache::new(KEPT_COMPARES)),
             held: Mutex::new(LruCache::new(KEPT_COMPARES)),
             lacked: Mutex::new(LruCache::new(KEPT_COMPARES)),
@@ -770,13 +773,13 @@ impl<'a> Carry<'a> {
     /// Whether the two compares of `pairs`, each from a base to a head, hold the same lines. GitHub is asked for both at
     /// once.
     fn alike(&self, repo: &Repo, pairs: [(&Sha, &Sha); 2], whole: bool) -> Result<bool> {
-        let (github, read) = (self.github, &*self.read);
+        let (github, known) = (self.github, &self.known);
         let [one, other] = pairs;
         let (one, other) = thread::scope(|scope| {
             // The same pair twice is one question.
-            let ahead = (one != other).then(|| scope.spawn(|| read.compare(github, repo, other)));
-            let one = read.compare(github, repo, one);
-            let other = ahead.map_or_else(|| read.compare(github, repo, other), ScopedAnswer::joined);
+            let ahead = (one != other).then(|| scope.spawn(|| known.compare(github, repo, other)));
+            let one = known.compare(github, repo, one);
+            let other = ahead.map_or_else(|| known.compare(github, repo, other), ScopedAnswer::joined);
             (one, other)
         });
         let lines = |compared: Compared| Lines::of(&*compared.map_err(GitHubError::Kept)?, whole);
@@ -789,7 +792,7 @@ impl<'a> Carry<'a> {
     }
 
     fn compare(&mut self, repo: &Repo, base: &Sha, head: &Sha) -> Result<Arc<Compare>> {
-        self.read
+        self.known
             .compare(self.github, repo, (base, head))?
             .map_err(GitHubError::Kept)
     }

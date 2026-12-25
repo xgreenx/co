@@ -21,8 +21,9 @@ use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{
-    ActionsRun, Activity, Asked, Association, Ci, Compare, Conclusion, GitHubReview, Head, Issue, IssueText, Login,
-    Note, PostId, ReviewState, RollupState, RunEvent, RunStand, RunStatus, SearchHit, SearchKind, Settlement, Title,
+    ActionsRun, Activity, Asked, Association, Ci, Compare, Conclusion, GitHubReview, Head, Issue, IssueText, Known,
+    Login, Note, PostId, ReviewState, RollupState, RunEvent, RunStand, RunStatus, SearchHit, SearchKind, Settlement,
+    Title,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
@@ -362,6 +363,7 @@ impl Worker {
                     .merge,
                 roles: on.roles.clone(),
                 reach: Arc::clone(&on.reach),
+                known: Known::home(&on.home),
                 clock: Arc::new(on.clock.clone()),
             },
             ledgers: Ledgers {

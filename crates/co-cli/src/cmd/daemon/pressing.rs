@@ -168,7 +168,7 @@ impl Daemon {
             config: self.config.clone(),
             build: self.build.clone(),
             store: Arc::clone(&self.store),
-            known: Known::home(&self.home),
+            known: self.known.clone(),
             room: Arc::clone(room),
         }
     }

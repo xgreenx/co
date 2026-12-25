@@ -10,7 +10,7 @@ use co_core::{
 };
 use co_disk::RunLog;
 use co_docker::OwnersMachine;
-use co_github::{Carry, FetchLogin, Gh, KeptCarry, Known, Mirrors, Source};
+use co_github::{Carry, FetchLogin, Gh, KeptCarry, Mirrors, Source};
 use co_ledger::Projects;
 use co_ledger::notes::Showings;
 use co_messages::answer::{Identify, Served};
@@ -206,11 +206,7 @@ impl<'d> Routes<'d> {
             words: Arc::new(words),
             room,
             staff,
-            carry: Arc::new(KeptCarry::new(
-                github.clone(),
-                Known::home(&daemon.home),
-                Carry::monotonic(),
-            )),
+            carry: Arc::new(KeptCarry::new(github.clone(), daemon.known.clone(), Carry::monotonic())),
             github,
             clock,
             hearing: Arc::new(hearing),

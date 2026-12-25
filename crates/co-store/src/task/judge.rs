@@ -91,8 +91,9 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         Ok(self.over(pr, said, self.github.whole_files(pr)?.as_deref()))
     }
 
-    /// Whose merge a change of `files` is.
-    fn over(&self, pr: &PullRequestRef, said: &Said, files: Option<&[FileDiff]>) -> Ruling {
+    /// Whose merge a change of `files` is, when `said` holds the checks that count; the owner's where the list may be cut
+    /// short.
+    pub fn over(&self, pr: &PullRequestRef, said: &Said, files: Option<&[FileDiff]>) -> Ruling {
         files.map_or(Ruling::Owner(Critical::Unlisted), |files| {
             said.ruling(self.table, &pr.repo, files)
         })

@@ -381,6 +381,8 @@ struct Shared {
 pub struct Daemon {
     /// Where it keeps its state and reads what Claude Code records of each session.
     home: Home,
+    /// What it read of commits, for each of its parts that judges a pull request.
+    known: Known,
     /// Where it binds its socket.
     socket: PathBuf,
     /// The settings of its company.
@@ -441,6 +443,7 @@ impl Daemon {
             store
         });
         Ok(Daemon {
+            known: Known::home(&home),
             home,
             socket,
             build: build.clone(),
@@ -660,6 +663,7 @@ impl Daemon {
                 merges: self.config.approvals.merge.clone(),
                 roles: self.config.roles.clone(),
                 reach,
+                known: self.known.clone(),
                 clock,
             },
             ledgers: Ledgers {
@@ -913,7 +917,7 @@ impl Daemon {
             room: Arc::clone(room),
             config: self.config.clone(),
             github: self.github(),
-            known: Known::home(&self.home),
+            known: self.known.clone(),
         };
         running.start(&duties, approved).map_err(started)?;
         running.start(&duties, DrillWatch::of(&self.home)).map_err(started)?;
