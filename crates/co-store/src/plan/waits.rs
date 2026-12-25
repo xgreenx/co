@@ -27,7 +27,7 @@ static BETWEEN: LazyLock<Regex> = pattern!(r"\s*[,;]\s*(?:and\s+)?|\s+and\s+");
 /// The page of a release on GitHub: its repository, and its tag as a browser writes it.
 static RELEASE_PAGE: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/releases/tag/([^\s?#]+)$");
 /// What the page of a draft has in the place of a tag begins with.
-const DRAFT: &str = "untagged-";
+const DRAFT: &str = "~";
 
 /// One thing a cell of names says a row waits for.
 #[derive(Clone, Debug, PartialEq, Eq)]
