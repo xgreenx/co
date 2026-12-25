@@ -340,7 +340,8 @@ fn a_file_is_kept_by_its_whole_path() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end a built row with a link alone; ask a row that leaves something to read; lose what was typed.
+/// Breaks: end a built row with a link alone, or by a mark that its text only names; ask a row that leaves something to
+/// read; lose what was typed.
 #[test]
 fn a_row_that_changes_a_program_ends_with_what_was_seen_of_it_live() -> Outcome {
     let desk = desk(&[
@@ -348,6 +349,7 @@ fn a_row_that_changes_a_program_ends_with_what_was_seen_of_it_live() -> Outcome 
         "| B. **two** `[no build]` | dev-row | | open |",
         "| C. three | dev-row | | open |",
         "| D. four | dev-row | | open |",
+        "| E. **five** `[build]`, unlike a row marked `[no build]` | dev-row | | open |",
     ])?;
     let whole = ["1=done".parse()?];
     let unseen = |results| {
@@ -366,8 +368,10 @@ fn a_row_that_changes_a_program_ends_with_what_was_seen_of_it_live() -> Outcome 
         let again = format!("\nco finish {task} A --result {} --part 1=done --seen \"<", left[0]);
         assert!(refused.contains(&again), "{refused}");
     }
-    let refused = desk.ends("dev-row", "C", unseen(&page)).refused();
-    assert!(refused.contains("It changes a program"), "{refused}");
+    for row in ["C", "E"] {
+        let refused = desk.ends("dev-row", row, unseen(&page)).refused();
+        assert!(refused.contains("It changes a program"), "{row}: {refused}");
+    }
     desk.ended("dev-row", "B", unseen(&page))?;
     desk.ended("dev-row", "D", unseen(&found))?;
     assert_eq!(desk.ended("dev-row", "A", done(&page))?.results, [page[0].to_string()]);
