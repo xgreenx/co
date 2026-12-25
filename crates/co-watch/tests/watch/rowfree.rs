@@ -259,13 +259,6 @@ impl Case {
         self.desk.room.add(vec![Record::QuestionAsked(asked)]).unwrap();
     }
 
-    /// The pass that frees the row, a day after the one that asked its member.
-    fn freed(&self) -> Vec<(String, String)> {
-        assert_eq!(self.told(), [(PEER.to_owned(), asks(AT))]);
-        assert!(self.cell().starts_with("dry-peer (took"));
-        self.told_at(NEXT)
-    }
-
     /// Whom a pass told, and what.
     fn told(&self) -> Vec<(String, String)> {
         self.told_at(NOW)
