@@ -1053,7 +1053,7 @@ impl CardArgs {
                 text.push_str(&Card::of(member, desk.build)?.text(&pin, co, desk.in_wake));
                 if let Some(note) = desk.note(&member.name) {
                     text.push_str(&format!(
-                        "\n\nThis conversation is empty. Your last one left you a note: read `{}` first.\n",
+                        "\n\nThis conversation is empty. Your last one left you a note: read `{}` first, with the Read tool.\n",
                         note.display()
                     ));
                 }

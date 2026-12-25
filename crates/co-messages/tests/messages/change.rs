@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, RowMoved, Taken, TaskId, WordId,
+    At, Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, RowMoved, TakeSaid, Taken,
+    TaskId, WordId,
 };
 use co_fixtures::tasks::{AT, Stopped, TaskFolder, session, step};
 use co_messages::awaited::Item;
@@ -733,6 +734,7 @@ fn the_move_of_a_begun_row_is_told_to_its_member_and_the_lead_once() {
         name: "dry-developer".into(),
         row: "Menu".into(),
         repos: Vec::new(),
+        said: TakeSaid::default(),
     };
     desk.write("local_developer", taken.into());
     let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");

@@ -210,6 +210,23 @@ pub struct Taken {
     /// The repos the row names.
     #[serde(default)]
     pub repos: Vec<String>,
+    /// What the member said with the take, where it was asked.
+    #[serde(flatten)]
+    pub said: TakeSaid,
+}
+
+/// Why a member takes the rows it takes, each where a take asks for it.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TakeSaid {
+    /// Why it takes these alone, though others would fit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alone: Option<String>,
+    /// Why it takes several that go past the aim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub because: Option<String>,
+    /// Why nobody else can do a part of a big one now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whole: Option<String>,
 }
 
 /// A row of the task's plan ended.

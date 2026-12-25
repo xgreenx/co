@@ -58,9 +58,7 @@ impl Version {
                 .iter()
                 .all(|number| number.parse::<u32>().is_ok_and(|n| n.to_string() == *number))
     }
-}
 
-impl Version {
     /// The address of its program for this platform among the releases of `repo`.
     fn program(&self, repo: &Repo) -> String {
         let platform = Release::platform();

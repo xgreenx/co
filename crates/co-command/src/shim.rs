@@ -3,6 +3,7 @@
 //! alias keeps the owner's login, as its own gh calls meet the shim. The text a call writes to a PR, an issue or a
 //! release is read first, and its writer told what in it a reader cannot follow. Beside it, the timeout shim.
 
+mod body;
 mod env;
 mod folder;
 mod gh;
@@ -93,6 +94,9 @@ pub enum ShimError {
     /// A file that the call sends, and that no search of it can read.
     #[error("what this call sends is searched first, and {0:?} cannot be: name a regular file, or `-`")]
     Unsearched(String),
+    /// A body that GitHub reads as JSON and that is none.
+    #[error("GitHub reads the body of this call as JSON, and it does not read: {0}")]
+    Body(serde_json::Error),
     /// An extension, whose texts the shim cannot see, run on the repository strangers read.
     #[error("strangers read this repository, and what the gh extension {0} writes cannot be searched")]
     Extension(String),

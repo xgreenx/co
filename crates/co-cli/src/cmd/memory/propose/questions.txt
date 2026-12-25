@@ -25,8 +25,9 @@ A decision `P-…` needs no note either, unless an exact event brings it.
    None fits? First: could a program or a changed default do it, so nobody has to know? Then say so in `program`, the
    command and what it would do: `git push: refuse a branch behind its remote`. Give a topic too, since the note counts
    until that is live.
-   topic    the last way, for what no program could see. Give `topic:` and `question:` in place of `has`, `lacks` and
-            `seen`. What would a member ask who has never heard of this? The question must not hold the answer.
+   topic    the last way, for what no program could see. Give `topic:`, `question:` and `unseen:` in place of `has`,
+            `lacks` and `seen`. What would a member ask who has never heard of this? The question must not hold the
+            answer. `unseen` says why no command, file or message shows the moment.
    `has` is plain words, one line each, and all must be there; `or` gives another form of the line above it; `lacks` is
    what must not be. Name what somebody does, not a subject: a subject fires everywhere. `seen` is the line from your own
    session, copied.

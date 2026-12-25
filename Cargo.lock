@@ -489,6 +489,7 @@ dependencies = [
  "indexmap",
  "jiff",
  "nix",
+ "percent-encoding",
  "regex",
  "serde",
  "serde_json",

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, MemberName, NoteId, Refusal};
-use co_ledger::notes::{AnyOf, Line as NoteLine, Needed, Notes, On, Showing, Showings, Standing, Topic};
+use co_ledger::notes::{AnyOf, Line as NoteLine, Notes, On, Showing, Showings, Standing, Topic};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
 use co_store::log::LogRow as _;
@@ -166,14 +166,14 @@ impl Reader {
                 .collect::<Option<Vec<_>>>()
         };
         let words = |words: &[AnyOf]| words.iter().map(|word| lines(word.forms())).collect::<Option<Vec<_>>>();
-        let event = match standing.needed() {
-            Needed::Event(event) => Some(Trigger {
+        let event = match standing.event() {
+            Some(event) => Some(Trigger {
                 on: event.on,
                 words: words(&event.has)?,
                 lacks: lines(&event.lacks)?,
                 command: words(&event.command)?,
             }),
-            Needed::Topic(_) => None,
+            None => None,
         };
         let question = match standing.topic() {
             Some(Topic { topic, question }) => Some(Question {
