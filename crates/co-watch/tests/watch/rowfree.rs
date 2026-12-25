@@ -125,6 +125,23 @@ impl Case {
         Case::taken(row, &["acme/company"])
     }
 
+    /// The row, whose one request merged since it was taken.
+    fn merged() -> Case {
+        let (case, url) = (Case::new(), pull("https://github.com/acme/company/pull/12"));
+        case.log(PrLinked {
+            url: url.clone(),
+            author: String::new(),
+        });
+        case.log(PrRow {
+            url: url.clone(),
+            row: "Menu".to_owned(),
+            beside: Vec::new(),
+        });
+        let state = PrState::Merged;
+        case.log(PrSettled { url, state });
+        case
+    }
+
     /// The row, taken with work in `repos`.
     fn taken(row: &str, repos: &[&str]) -> Case {
         let desk = Desk::planned(&[]);
@@ -449,25 +466,12 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         author: String::new(),
     });
     requested.log(PrRow {
-        url: request.clone(),
+        url: request,
         row: "Menu".to_owned(),
         beside: Vec::new(),
     });
 
-    let merged = Case::new();
-    merged.log(PrLinked {
-        url: request.clone(),
-        author: String::new(),
-    });
-    merged.log(PrRow {
-        url: request.clone(),
-        row: "Menu".to_owned(),
-        beside: Vec::new(),
-    });
-    merged.log(PrSettled {
-        url: request,
-        state: PrState::Merged,
-    });
+    let merged = Case::merged();
 
     let waits = Case::with(
         "| Mark | dry-team-lead | | open |\n| Menu: the page | dry-peer (took; was free (developer)) | Mark | open |",
@@ -497,6 +501,15 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         assert_eq!(case.told(), [], "{what}");
         assert!(case.cell().starts_with("dry-peer (took"), "{what}");
     }
+}
+
+/// Break: count a merge from before the take.
+#[test]
+fn a_row_taken_again_after_its_merge_is_asked_about() {
+    let case = Case::merged();
+    case.desk.tasks.clock().set("2026-12-17T11:00:00Z".parse().unwrap());
+    case.takes(PEER, "dry-peer", &["acme/company"]);
+    assert_eq!(case.told_at(NEXT), [(PEER.to_owned(), asks("2026-12-17T11:00:00Z"))]);
 }
 
 /// Breaks, each in turn: leave the files beside the clones out of `over`; or count them for each row.

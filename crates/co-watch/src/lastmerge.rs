@@ -139,18 +139,17 @@ impl Merged {
         asks.collect()
     }
 
-    /// The ask about `row`; none while nobody has it, a person holds it, or none of `merged` came since it was taken.
+    /// The ask about `row`; none while nobody took it or a person holds it.
     fn ask(&self, row: &Row, merged: &[(PullRequestRef, At)], moment: Moment<'_>) -> Option<Ask> {
         let member = row.taker().filter(|_| row.on_hold().is_none())?;
-        let taken = row.taken_in(&self.takes)?.at;
-        let merged = merged.iter().filter(|(_, at)| *at >= taken);
-        let last = merged.clone().map(|(_, at)| *at).max()?;
+        row.taken_in(&self.takes)?;
+        let last = merged.iter().map(|(_, at)| *at).max()?;
         let of_co = |(pr, _): &(PullRequestRef, At)| pr.repo.as_str() == PROGRAM_REPOSITORY;
-        let with = match merged.clone().any(of_co) {
+        let with = match merged.iter().any(of_co) {
             true => With::Version(moment.version.to_owned()),
             false => With::Day(moment.now.duration_since(last.into()).as_hours() / EACH.as_hours()),
         };
-        let merged: BTreeSet<PullRequestRef> = merged.map(|(pr, _)| pr.clone()).collect();
+        let merged: BTreeSet<PullRequestRef> = merged.iter().map(|(pr, _)| pr.clone()).collect();
         let (task, id) = (&self.task, row.id());
         let links: String = merged.iter().map(|pr| format!("- {pr}\n")).collect();
         Some(Ask {

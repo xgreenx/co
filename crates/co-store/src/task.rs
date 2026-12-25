@@ -717,8 +717,8 @@ impl Task {
         self.events.iter().rev().find(linked).map(|event| event.at)
     }
 
-    /// The rows whose linked requests are all settled and one at least merged, each with its merged ones and when the
-    /// merge was recorded; `coming` is a merge that no line records yet.
+    /// The rows whose linked requests are all settled and one at least merged since the row was last taken, each with
+    /// those and when the merge was recorded; `coming` is a merge that no line records yet.
     pub fn merged_rows(&self, coming: Option<(&PullRequestRef, At)>) -> BTreeMap<&str, Vec<(&PullRequestRef, At)>> {
         let mut merged: BTreeMap<&str, Vec<(&PullRequestRef, At)>> = BTreeMap::new();
         let mut open = BTreeSet::new();
@@ -731,7 +731,9 @@ impl Task {
                 .filter(|(coming, _)| *coming == pr)
                 .map(|(_, at)| (PrState::Merged, at));
             match coming.or_else(|| self.settled.get(pr).map(|settled| (settled.body.state, settled.at))) {
-                Some((PrState::Merged, at)) => merged.entry(row).or_default().push((pr, at)),
+                Some((PrState::Merged, at)) if self.row_takes.get(row).is_some_and(|take| at >= take.at) => {
+                    merged.entry(row).or_default().push((pr, at));
+                }
                 Some(_) => {}
                 None => {
                     open.insert(row);
