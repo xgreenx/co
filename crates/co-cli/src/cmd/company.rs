@@ -1680,7 +1680,11 @@ impl Post<'_, '_> {
             let left = member.session == co.session.id || gone == Some(member.session.as_str());
             !left && idle.hears(member)
         };
-        let waits = Waits::of(&co.store.tasks()?.tasks, |id| co.store.text(id, TaskFile::Plan))?;
+        let waits = Waits::of(
+            &co.store.tasks()?.tasks,
+            |id| co.store.text(id, TaskFile::Plan),
+            co.store.now(),
+        )?;
         for one in &freed {
             let (row, free_for) = (one.row.id(), called(&one.free_for));
             if let Some(wait) = waits.wait(id, &one.row) {
