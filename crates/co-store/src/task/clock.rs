@@ -9,16 +9,18 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::Task;
 
-/// What a stretch of a row's time went to. The later one stands where two fall together: a row that waits for one
-/// request and for another's queue waits for its reviews.
+/// What a stretch of a row's time went to. The later one stands where two fall together: a row of which one request waits
+/// for its merge and another for its reviews is in review.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Goes {
-    /// A run that waits for its turn, or a request with every approve that waits for its merge.
-    Queue,
-    /// A request whose commit has an approve, until it has every one it needs or somebody asks for changes.
-    Reviews,
-    /// Let go, and not taken again yet.
-    Parked,
+    /// A run waits for its turn.
+    InQueue,
+    /// A request with every approve waits for its merge.
+    ReadyToMerge,
+    /// The reviewers were called to a commit, and not every approve is in, nor did anybody ask for changes.
+    InReview,
+    /// Nobody can work on it: it was let go, and not taken again yet.
+    Waiting,
 }
 
 /// A stretch and what it went to.
@@ -29,7 +31,7 @@ type Stretch = (Range<Timestamp>, Goes);
 pub struct Clock {
     /// Its member's own part: no wait that the records know.
     pub work: SignedDuration,
-    /// The wait for the reviews.
+    /// The wait for the reviews, from the call to them on.
     pub reviews: SignedDuration,
     /// The wait for a run's turn and for the merge.
     pub queue: SignedDuration,
@@ -46,9 +48,9 @@ impl Clock {
     fn part(&mut self, goes: Option<Goes>) -> &mut SignedDuration {
         match goes {
             None => &mut self.work,
-            Some(Goes::Queue) => &mut self.queue,
-            Some(Goes::Reviews) => &mut self.reviews,
-            Some(Goes::Parked) => &mut self.parked,
+            Some(Goes::InQueue | Goes::ReadyToMerge) => &mut self.queue,
+            Some(Goes::InReview) => &mut self.reviews,
+            Some(Goes::Waiting) => &mut self.parked,
         }
     }
 }
@@ -71,6 +73,9 @@ struct Round<'t> {
     approved: BTreeSet<&'t str>,
     /// Who asked for changes and did not approve it after: its author mends it, whoever else approves.
     against: BTreeSet<&'t str>,
+    /// Whether its author called the reviewers, which is the author's own approve; at a commit without one its first
+    /// approve is all that the log tells.
+    called: bool,
     /// What the request waits for, and since when; none while its author works on it.
     waits: Option<(Goes, Timestamp)>,
 }
@@ -113,14 +118,14 @@ impl Task {
     pub fn clock(&self, row: &str, until: Timestamp, turns: &[Range<Timestamp>]) -> Option<Clock> {
         let mut took = None;
         let mut let_go = None;
-        let mut stretches: Vec<Stretch> = turns.iter().map(|turn| (turn.clone(), Goes::Queue)).collect();
+        let mut stretches: Vec<Stretch> = turns.iter().map(|turn| (turn.clone(), Goes::InQueue)).collect();
         for event in &self.events {
             match &event.body {
                 Body::Taken(taken) if taken.row == row => {
                     let at = Timestamp::from(event.at);
                     took.get_or_insert(at);
                     if let Some(since) = let_go.take() {
-                        stretches.push((since..at, Goes::Parked));
+                        stretches.push((since..at, Goes::Waiting));
                     }
                 }
                 Body::Left(left) if left.row == row => let_go = Some(Timestamp::from(event.at)),
@@ -128,7 +133,7 @@ impl Task {
             }
         }
         let took = took.filter(|took| *took < until)?;
-        stretches.extend(let_go.map(|since| (since..until, Goes::Parked)));
+        stretches.extend(let_go.map(|since| (since..until, Goes::Waiting)));
         for (pr, _) in self
             .prs
             .iter()
@@ -156,9 +161,17 @@ impl Task {
             .get(pr)
             .map_or(until, |settled| until.min(settled.at.into()));
         let author = self.self_reviewer(pr);
+        let own = |event: &Event| author == Some(self.member_id(&event.session));
+        let thread = self.thread(&pr.into());
+        let own_approves = thread.iter().filter(|entry| own(entry.event));
+        let own_approves = own_approves.filter_map(|entry| entry.verdict());
+        let own_approves: BTreeSet<Option<&Sha>> = own_approves
+            .filter(|verdict| verdict.decision == Decision::Approve)
+            .map(|verdict| verdict.sha.as_ref())
+            .collect();
         let mut over = Vec::new();
         let mut round = Round::default();
-        for entry in self.thread(&pr.into()) {
+        for entry in &thread {
             let event: &Event = entry.event;
             let (at, Some(verdict)) = (Timestamp::from(event.at), entry.verdict()) else {
                 continue;
@@ -170,6 +183,7 @@ impl Task {
                 round.sha = verdict.sha.as_ref();
                 round.approved.clear();
                 round.against.clear();
+                round.called = !own_approves.contains(&round.sha);
                 round.turns(at, None, &mut over);
             }
             if verdict.decision != Decision::Approve {
@@ -178,14 +192,15 @@ impl Task {
                 continue;
             }
             round.against.remove(event.session.as_str());
-            if author != Some(self.member_id(&event.session)) {
-                round.approved.insert(verdict.role.as_str());
+            match own(event) {
+                true => round.called = true,
+                false => drop(round.approved.insert(verdict.role.as_str())),
             }
             let every = |group: &Vec<String>| group.iter().any(|role| round.approved.contains(role.as_str()));
             let next = match verdict.required.iter().all(every) {
                 _ if !round.against.is_empty() => None,
-                true => Some(Goes::Queue),
-                false => Some(Goes::Reviews),
+                true => Some(Goes::ReadyToMerge),
+                false => round.called.then_some(Goes::InReview),
             };
             round.turns(at, next, &mut over);
         }

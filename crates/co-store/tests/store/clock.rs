@@ -105,6 +105,27 @@ fn a_rows_time_is_told_apart_by_what_it_waited_for() -> Outcome {
     Ok(())
 }
 
+/// Breaks: let a wait begin at the approve of a reviewer who came before the author called; or count no wait at a commit that
+/// its author never approved.
+#[test]
+fn a_review_begins_when_its_author_calls_for_it() -> Outcome {
+    let mut lines = vec![takes("10:00")];
+    lines.extend(links("10:05"));
+    lines.extend([
+        judges("10:10", "cid", "architect", "approve", "a"),
+        judges("10:20", "ada", "developer", "approve", "a"),
+        judges("10:30", "bob", "developer", "changes", "a"),
+        judges("10:40", "bob", "developer", "approve", "b"),
+        judges("10:50", "cid", "architect", "approve", "b"),
+        merges("10:55"),
+    ]);
+
+    let clock = task(lines)?.clock("Oven", at("10:55")?, &[]).ok_or("no clock")?;
+
+    assert_eq!(minutes(&clock), [30, 20, 5, 0]);
+    Ok(())
+}
+
 /// Breaks: add up two runs that waited side by side; count a run's wait that falls into a review twice; or count what lies
 /// before the take.
 #[test]
