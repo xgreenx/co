@@ -30,7 +30,7 @@ use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
 use co_sys::{Bytes, FileLock, FreeSpace as _};
-use co_web::PageSocket;
+use co_web::{PageSocket, Served};
 use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -120,7 +120,6 @@ impl CliCommand for UpdateArgs {
         let tell = CompanyDaemon {
             tasks: Store::company_folder(&main),
         };
-        let page = PageSocket(tell.page()?);
         let github = ctx.company.github()?;
         let builds = ctx.company.home()?.work().join(BUILDS);
         let update = Update {
@@ -129,7 +128,7 @@ impl CliCommand for UpdateArgs {
             github: &github,
             env: ctx.company.env(),
             tell: &tell,
-            page: &page,
+            page: &tell,
             min_free: MIN_FREE,
         };
         Ok(match update.run(ctx.out, &mut io::stderr()) {
@@ -464,17 +463,18 @@ pub trait Tell {
     fn tell(&self, failed: &Failed) -> Result<Told, Refusal>;
 }
 
-/// The daemon of the main checkout's store, which tells them through [`FailedRoute`].
+/// The daemon of the main checkout's store, which tells them through [`FailedRoute`], and the page's server beside it.
 struct CompanyDaemon {
     /// The store's folder.
     tasks: PathBuf,
 }
 
-impl CompanyDaemon {
-    /// The socket of the page's server beside it.
-    fn page(&self) -> Result<PathBuf, Refusal> {
+/// The page's server beside it.
+impl Page for CompanyDaemon {
+    fn serves(&self, commit: &Sha, within: Duration) -> Result<Served, Refusal> {
         let home = StoreKind::Company.home().map_err(NoSocket::NoHome)?;
-        Ok(home.page_socket(&StoreId::of(&self.tasks)?))
+        let socket = PageSocket(home.page_socket(&StoreId::of(&self.tasks)?));
+        socket.serves(commit, within).map_err(|e| Refusal::new(e.to_string()))
     }
 }
 

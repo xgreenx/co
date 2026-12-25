@@ -224,7 +224,7 @@ struct Checkout {
 
 /// The page's server says what the test has it say, and else the commit it is asked for.
 impl Page for Checkout {
-    fn serves(&self, commit: &Sha, _: Duration) -> io::Result<Served> {
+    fn serves(&self, commit: &Sha, _: Duration) -> Result<Served, Refusal> {
         let says = self.says.lock().whole().clone();
         Ok(says.unwrap_or_else(|| Served::Commit(commit.clone())))
     }
@@ -2432,6 +2432,7 @@ fn a_page_that_does_not_answer_gives_way_to_the_one_before() {
     paged.name(&good);
     assert_eq!(paged.update(&[], &[&good]).stopped(), None);
 
+    paged.name(&bad);
     for (served, why) in [
         (Served::Nobody, "nobody answers".to_owned()),
         (
@@ -2443,7 +2444,6 @@ fn a_page_that_does_not_answer_gives_way_to_the_one_before() {
             .if_there()
             .expect("none or gone");
         let before = checkout.kicks().len();
-        paged.name(&bad);
         says(Some(served));
         let ran = paged.update(&loaded, &[&bad]);
         assert_eq!(ran.told(), [one.failed(Step::PutBack)], "{why}: {}", ran.err);

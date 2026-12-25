@@ -8,8 +8,8 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner as _, Done, IfThere as _, Replace as _, Repo, Sha, System};
-use co_web::{PageSocket, Served, WebPage};
+use co_core::{Command, CommandRunner as _, Done, IfThere as _, Refusal, Replace as _, Repo, Sha, System};
+use co_web::{Served, WebPage};
 use serde::Deserialize;
 
 use super::beside::{Folder, Listed};
@@ -41,14 +41,8 @@ struct Web {
 
 /// Where an update asks the page's server which commit it serves.
 pub trait Page {
-    /// What the server that starts again says, for `within` at most: [`PageSocket::serves`].
-    fn serves(&self, commit: &Sha, within: Duration) -> io::Result<Served>;
-}
-
-impl Page for PageSocket {
-    fn serves(&self, commit: &Sha, within: Duration) -> io::Result<Served> {
-        PageSocket::serves(self, commit, within)
-    }
+    /// What the server that starts again says, for `within` at most: `PageSocket::serves`.
+    fn serves(&self, commit: &Sha, within: Duration) -> Result<Served, Refusal>;
 }
 
 /// A page that an update laid beside its program, whose server has yet to answer with it.
