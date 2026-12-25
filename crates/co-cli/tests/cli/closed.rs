@@ -16,6 +16,8 @@ use co_core::Home;
 use co_core::daemon::StoreId;
 use co_watch::duty::Duty as _;
 use jiff::{SignedDuration, Timestamp};
+#[cfg(target_os = "macos")]
+use rustix::fs::{CWD, CloneFlags, fclonefileat};
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -1718,6 +1720,27 @@ fn a_walk_finds_what_came_below_a_folder_that_did_not_change() -> Outcome {
 
     fs::remove_dir(depth("new").join(".box"))?;
     assert_eq!(found(calm(50))?, (all.get(..2).ok_or("fewer")?.to_vec(), 1));
+    Ok(())
+}
+
+/// A folder cloned in whole leaves the time of the one it comes into as it was. Break: go by the time alone.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_walk_finds_what_lies_in_a_folder_that_was_cloned_in() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
+    let (work, from) = (desk.home.path().join("work"), desk.home.path().join("from"));
+    fs::create_dir_all(work.join("a"))?;
+    fs::create_dir_all(from.join(".box"))?;
+    let calm = |seconds| Timestamp::now() + SignedDuration::from_secs(seconds);
+    let state = desk.listed(calm(10))?;
+    let changed = |folder: PathBuf| fs::metadata(folder).map(|stands| (stands.ctime(), stands.ctime_nsec()));
+    let before = changed(work.join("a"))?;
+    fclonefileat(File::open(from)?, CWD, work.join("a/in"), CloneFlags::empty())?;
+    assert_eq!(changed(work.join("a"))?, before);
+
+    desk.listed(calm(20))?;
+    let places = Places::read(&state, calm(20)).ok_or("no list")?;
+    assert_eq!(places.below(&work, ".box"), Some(vec![work.join("a/in/.box")]));
     Ok(())
 }
 

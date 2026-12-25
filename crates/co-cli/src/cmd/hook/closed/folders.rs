@@ -31,16 +31,17 @@ pub(crate) struct Course {
     pub(crate) passed: Vec<String>,
 }
 
-/// Which folder one is, by its disk and its number, and when a name in it, its rights or its place last changed. No
-/// program sets that time.
+/// Which folder one is, by its disk and its number, how many links it has, and when a name in it, its rights or its place
+/// last changed. No program sets that time, but macOS leaves it as it was where a whole folder is cloned in: that one
+/// adds a link.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-struct Stand(u64, u64, Timestamp);
+struct Stand(u64, u64, u64, Timestamp);
 
 impl Stand {
     /// How `stands` says; none for a time that is none.
     fn of(stands: &Metadata) -> Option<Stand> {
         let changed = Timestamp::new(stands.ctime(), i32::try_from(stands.ctime_nsec()).ok()?).ok()?;
-        Some(Stand(stands.dev(), stands.ino(), changed))
+        Some(Stand(stands.dev(), stands.ino(), stands.nlink(), changed))
     }
 }
 
@@ -88,7 +89,7 @@ impl Folders {
         let from = self.len();
         self.folders.extend(names.into_iter().map(|name| Folder::named(&name)));
         let to = self.len();
-        let calm = |stand: &Stand| self.began.duration_since(stand.2) > CALM;
+        let calm = |stand: &Stand| self.began.duration_since(stand.3) > CALM;
         let stand = stands.and_then(Stand::of).filter(calm);
         if let Some(folder) = self.at_mut(at) {
             (folder.1, folder.2, folder.3) = (stand, from, to);
