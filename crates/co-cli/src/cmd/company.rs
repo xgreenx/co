@@ -35,6 +35,7 @@ use co_messages::queue::{
 use co_review::answers::{AskedAt, GivenAnswers, Ring};
 use co_review::change::Checkout;
 use co_review::company::{Assignment, Company, Took};
+use co_review::decided::WholeTask;
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::finish::{Finish, How, Proof};
@@ -52,8 +53,9 @@ use co_store::Row;
 use co_store::called::{self, called};
 use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Roster};
+use co_store::spec::Spec;
 use co_store::store::{ReadStore, Store};
-use co_store::task::{Carries, CarryError, Step, Task, Tasks, Who};
+use co_store::task::{Carries, CarryError, Step, Task, TaskFile, Tasks, Who};
 use co_watch::calls::CallsRoute;
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{ApprovedRoute, GitHubEvent, GitHubRoute};
@@ -362,6 +364,7 @@ impl Command for ForwardArgs {
                     routing: &co.config.routing,
                     questions: &questions,
                     asked: asked.as_ref(),
+                    decided: &co.decided_for_all(task),
                 })?;
                 if let Some(with) = took.with() {
                     out.print(format_args!(
@@ -510,6 +513,16 @@ impl Command for ForwardArgs {
             }
             ForwardArgs::Step { id, step, note } => {
                 co.step(id.as_str(), step, &note)?;
+                if step == Step::Done {
+                    let unbuilt = Company::unbuilt(&**store, &id)?;
+                    if !unbuilt.is_empty() {
+                        out.print(format_args!(
+                            "{id} is closed with features that no row built: {}. Each still wanted goes to an open \
+                             task, by `co plan <task> spec.md --features <file>`.\n",
+                            unbuilt.join(", ")
+                        ))?;
+                    }
+                }
             }
         }
         Ok(ExitCode::SUCCESS)
@@ -614,6 +627,8 @@ struct BeforeCode<'a> {
     questions: &'a [Question],
     /// The task's questions as the mailroom tells them, with their answers; none where it did not answer.
     asked: Option<&'a TaskQuestions>,
+    /// What the owner decided for the whole task.
+    decided: &'a WholeTask,
 }
 
 impl BeforeCode<'_> {
@@ -718,6 +733,7 @@ impl fmt::Display for BeforeCode<'_> {
         for question in self.questions {
             writeln!(f, "Open question: {}", question.what)?;
         }
+        write!(f, "{}", self.decided)?;
         writeln!(
             f,
             "Ask whoever the row needs before code; {OWNER}'s questions go through the {}.",
@@ -2008,6 +2024,15 @@ impl Post<'_, '_> {
             return Ok(());
         }
         let task = co.store.load(id.as_str())?;
+        let featureless = planned.featureless();
+        let spec: Spec = co.store.text(id.as_str(), TaskFile::Spec)?.parse().unwrap_or_default();
+        if !featureless.is_empty() && !spec.features().is_empty() {
+            self.out.print(format_args!(
+                "{id}: rows {} say nothing of a feature: name in the column `feature` the one each builds, or `–` \
+                 for none.\n",
+                featureless.join(", ")
+            ))?;
+        }
         let undone = planned.undone(&task, &Roster::of(co.store)?);
         self.out
             .print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;

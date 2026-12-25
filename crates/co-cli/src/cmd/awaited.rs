@@ -6,16 +6,19 @@ use std::fmt;
 use std::io::Write;
 use std::os::unix::process::CommandExt as _;
 use std::process::{self, ExitCode};
+use std::str::FromStr;
 
 use clap::{Args, Subcommand};
 use co_command::ghapp::AppConfig;
 use co_core::daemon::{Daemon, Unanswered, ask};
 use co_core::details::{Belongs, Choice, Details, Draft, His, Hold, Say};
 use co_core::{Build, MANAGER, PullRequestRef, Refusal, Repo, RunRef};
+use co_ledger::decisions::RowName;
 use co_messages::awaited::{
     Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Join, JoinRoute,
     Line, Link, ListRoute, NotListed, OwnersBlocker,
 };
+use co_messages::question::{About, AboutError};
 use co_messages::queue::QueueCheck;
 
 use self::button::{Acts, ButtonArgs, Now};
@@ -52,9 +55,9 @@ pub struct WaitAdd {
     /// it and says `done`.
     #[arg(long, required_unless_present = "act")]
     pub recommend: Option<Say>,
-    /// The task it belongs to, or `none`.
-    #[arg(long)]
-    pub task: Option<Belongs>,
+    /// The subtask it belongs to, `T-0001/Menu`, or `none`. A task alone is taken while it has no open subtask.
+    #[arg(long, value_name = "TASK/ROW")]
+    pub task: Option<Under>,
     /// What the owner needs to decide on it: each option of it but `--holds`.
     #[command(flatten)]
     pub details: DetailsArgs,
@@ -104,7 +107,7 @@ pub struct WaitEdit {
     /// The answer you recommend, one of the choices.
     #[arg(long)]
     pub recommend: Option<Say>,
-    /// The task it belongs to, or `none`.
+    /// The task it belongs to as a whole, or `none`; a subtask is named where the item is added.
     #[arg(long)]
     pub task: Option<Belongs>,
     /// What the owner needs to decide on it.
@@ -159,6 +162,36 @@ pub struct DetailsArgs {
     /// needed. The answer goes to that member and to who owns that row too.
     #[arg(long)]
     pub holds: Vec<Hold>,
+}
+
+/// What an item belongs to: a task or a row of it, or `none`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Under {
+    /// To this one.
+    Task(About),
+    /// To none.
+    None,
+}
+
+impl FromStr for Under {
+    type Err = AboutError;
+
+    fn from_str(text: &str) -> Result<Under, AboutError> {
+        match text {
+            "none" => Ok(Under::None),
+            about => about.parse().map(Under::Task),
+        }
+    }
+}
+
+impl Under {
+    /// The task, and the row where it names one.
+    fn parts(self) -> (Belongs, Option<RowName>) {
+        match self {
+            Under::Task(About { task, row }) => (Belongs::Task(task), row),
+            Under::None => (Belongs::None, None),
+        }
+    }
 }
 
 impl DetailsArgs {
@@ -265,7 +298,8 @@ impl WaitAdd {
         }
         let link = self.pr.map(Link::PullRequest).or(self.run.map(Link::Run));
         let wanted = self.button.wanted(link.as_ref())?;
-        let mut details = self.details.draft(self.task);
+        let (task, row) = self.task.map(Under::parts).unzip();
+        let mut details = self.details.draft(task);
         let recommend = match self.recommend {
             Some(recommend) => recommend,
             None if details.choices.is_none() => {
@@ -279,6 +313,7 @@ impl WaitAdd {
             recommend,
             link,
             details,
+            row: row.flatten(),
             button: wanted.map(|wanted| acts.act(&wanted)).transpose()?,
             unlike: self.alike.unlike,
         };

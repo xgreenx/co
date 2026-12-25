@@ -699,6 +699,7 @@ impl Daemon {
         let ports = GitHubPorts {
             reads: WorkerReads {
                 staff,
+                plans: Arc::clone(self.store.reading()),
                 limits: self.limits()?,
                 checks,
                 config: self.config.clone(),

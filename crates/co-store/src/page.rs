@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::{Plan, Row};
+use crate::{Plan, Row, RowState};
 use co_core::EveryLine as _;
 use co_github::github::GitHub;
 
@@ -11,12 +11,62 @@ use crate::board::Links;
 use crate::called::{self, called};
 use crate::raised::TaskQuestions;
 use crate::roster::{Directory, DirectoryError};
+use crate::spec::{Building, Spec};
 use crate::store::{ReadStore, StoreError};
-use crate::task::Task;
+use crate::task::{Task, TaskFile, Tasks as _};
 
 /// A task's step and title, its members by role, how many of its PRs are open and whose move each of those waits on, its
-/// open blockers, and the open rows of the plan `co plan` last wrote, each with its owner and its points.
+/// open blockers, how much work its subtasks are, and the open ones, the rows of the plan `co plan` last wrote, each with
+/// its owner and its points, and the features of its `spec.md` that no row builds.
 pub struct Page(String);
+
+/// How much work a task's subtasks are: its open rows and the done ones, each with the sum of their points. A dropped
+/// row counts in neither.
+struct Work {
+    open: usize,
+    /// Of the open ones, those that say no points.
+    unpointed: usize,
+    left: u32,
+    done: usize,
+    made: u32,
+}
+
+impl Work {
+    fn of(plan: &Plan) -> Work {
+        let sum = |rows: &[Row]| {
+            rows.iter()
+                .filter_map(|row| row.points)
+                .map(|one| u32::from(u8::from(one)))
+                .sum()
+        };
+        let (open, mut done) = (plan.open_rows(), plan.rows());
+        done.retain(|row| RowState::ended(row) == Some(RowState::Done));
+        Work {
+            open: open.len(),
+            unpointed: open.iter().filter(|row| row.points.is_none()).count(),
+            left: sum(&open),
+            done: done.len(),
+            made: sum(&done),
+        }
+    }
+}
+
+impl fmt::Display for Work {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Work {
+            open,
+            unpointed,
+            left,
+            done,
+            made,
+        } = self;
+        write!(f, "subtasks, {open} open with {left} points")?;
+        if *unpointed > 0 {
+            write!(f, ", {unpointed} of them without points")?;
+        }
+        write!(f, ", {done} done with {made} points")
+    }
+}
 
 /// Why a task has no page.
 #[derive(Debug, thiserror::Error)]
@@ -74,14 +124,33 @@ impl Page {
                 blocker.what().unwrap_or_default().every_line().join(" ")
             );
         }
-        let rows = plan.open_rows();
-        page += &format!("open rows, {}\n", rows.len());
-        for row in rows {
+        page += &format!("{}\n", Work::of(&plan));
+        for row in plan.open_rows() {
             let points = row
                 .points
                 .map(|points| format!("  points {points}"))
                 .unwrap_or_default();
             page += &format!("  {}  {}{points}\n", Row::cut(&row.label), called::row(&row.owner));
+        }
+        let own = task.id.as_str();
+        let snapshot = store.snapshot()?;
+        let spec: Result<Spec, _> = snapshot.text(own, TaskFile::Spec)?.parse();
+        let unread = spec.is_err();
+        let spec = spec.unwrap_or_default();
+        let features = spec.features().len();
+        if features > 0 {
+            let text = |id: &str| snapshot.text(id, TaskFile::Plan);
+            let building = Building::of(&BTreeSet::from([own]), &snapshot.tasks()?.tasks, text)?;
+            let missing: Vec<&str> = building
+                .missing(own, &spec)
+                .map(|feature| feature.name.as_str())
+                .collect();
+            page += &format!("features that no row builds, {} of {features}\n", missing.len());
+            if !missing.is_empty() {
+                page += &format!("  {}\n", missing.join(", "));
+            }
+        } else if unread {
+            page += "features that no row builds are not known: spec.md does not read\n";
         }
         Ok(Page(page))
     }

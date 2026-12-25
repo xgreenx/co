@@ -60,6 +60,9 @@ impl fmt::Display for Yes {
 pub trait Holdings {
     /// How many decisions of its own hold in each open task that has one.
     fn holding_counts(&self, projects: &Projects) -> Result<BTreeMap<String, usize>, CompanyError>;
+
+    /// What holds for the whole of `task`.
+    fn whole_task(&self, task: &Task, projects: &Projects) -> Result<WholeTask, CompanyError>;
 }
 
 impl Holdings for ReadStore {
@@ -75,6 +78,12 @@ impl Holdings for ReadStore {
             }
         }
         Ok(counts)
+    }
+
+    fn whole_task(&self, task: &Task, projects: &Projects) -> Result<WholeTask, CompanyError> {
+        let ledger = Ledger::of(self)?;
+        let moment = Moment::at(self, day(self.now()));
+        Ok(WholeTask::of(task, &ledger.holding(task, projects, &moment)))
     }
 }
 
@@ -123,6 +132,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             &Moment::at(self.store.as_ref(), day(self.store.as_ref().now())),
         );
         Ok(Wider(&holding).to_string())
+    }
+
+    /// What the owner decided for the whole of `task`, as a member that begins one of its subtasks reads it; none, with a
+    /// warning, where that does not read: the work goes on.
+    pub fn decided_for_all(&self, task: &Task) -> WholeTask {
+        let whole = Projects::of(self.build)
+            .map_err(CompanyError::from)
+            .and_then(|projects| self.store.as_ref().whole_task(task, &projects));
+        whole.unwrap_or_else(|error| {
+            tracing::warn!(task = task.id, %error, "co-review: what the owner decided for the task was not read");
+            WholeTask::default()
+        })
     }
 
     /// The owner's yes to the merge of `pr` that `id` records. Refused unless it is recorded and holds for `pr`: for a
@@ -189,6 +210,55 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ledger::of(self.store.as_ref())
             .inspect_err(|error| tracing::warn!(%error, "co-review: the decision log does not read"))
             .ok()
+    }
+}
+
+/// What the owner decided for the whole of a task: it holds for each of its subtasks, so whoever takes one reads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WholeTask {
+    task: String,
+    /// Each decision's id with what it settles, the oldest first.
+    decided: Vec<(DecisionId, String)>,
+}
+
+impl WholeTask {
+    /// How many decisions a text that gives somebody work lists; more are counted, with the command that prints them.
+    const LISTED: usize = 8;
+
+    fn of(task: &Task, holding: &Holding<'_>) -> WholeTask {
+        let whole = holding.for_rows(&[]).map(|held| held.decision);
+        WholeTask {
+            task: task.id.clone(),
+            decided: whole.map(|decision| (decision.id, decision.settles.clone())).collect(),
+        }
+    }
+
+    /// Every one of them, for the task's page; empty where there is none.
+    pub fn page(&self) -> String {
+        match self.decided.is_empty() {
+            true => String::new(),
+            false => format!("decisions for all of it\n{}", self.lines()),
+        }
+    }
+
+    fn lines(&self) -> String {
+        let lines = self.decided.iter().map(|(id, settles)| format!("  {id}: {settles}\n"));
+        lines.collect()
+    }
+}
+
+/// What a member that begins one of the subtasks reads; empty where there is none.
+impl fmt::Display for WholeTask {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let WholeTask { task, decided } = self;
+        match decided.len() {
+            0 => Ok(()),
+            1..=WholeTask::LISTED => write!(f, "{OWNER} decided for all of {task}:\n{}", self.lines()),
+            many => writeln!(
+                f,
+                "{OWNER} decided {many} things for all of {task}: `co decision list {task}` prints them."
+            ),
+        }
     }
 }
 

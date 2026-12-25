@@ -82,6 +82,9 @@ pub struct ResolvedTold {
     /// The holds whose lead heard that all they name has ended.
     #[serde(default)]
     lapsed: BTreeSet<Lapsed>,
+    /// The tasks without an open row whose lead heard so.
+    #[serde(default)]
+    bare: BTreeSet<String>,
     /// How many ends of its rows each task's lead heard of.
     #[serde(default)]
     ended: BTreeMap<String, usize>,
@@ -314,6 +317,36 @@ impl Look {
             }
         }
         found
+    }
+
+    /// The open tasks that have no open row, so that nobody can begin work on them. Those the owner paused, and every one
+    /// under the owner's hold, are none until they go on, but for those `told` before.
+    fn bare(&self, told: &BTreeSet<String>) -> BTreeSet<String> {
+        let held = |task: &Task| self.roster.hold.is_some() || task.paused.is_some();
+        self.open()
+            .filter(|task| !self.waits.rows(&task.id).iter().any(Row::open))
+            .filter(|task| !held(task) || told.contains(&task.id))
+            .map(|task| task.id.clone())
+            .collect()
+    }
+
+    /// Tells the lead of each task of `bare` that was not `told` that nobody can begin work on it.
+    fn unfilled(&self, bare: &BTreeSet<String>, told: &BTreeSet<String>) -> Vec<Tell> {
+        let mut lists: BTreeMap<&str, String> = BTreeMap::new();
+        for task in self
+            .open()
+            .filter(|task| bare.contains(&task.id) && !told.contains(&task.id))
+        {
+            *lists.entry(self.lead(task)).or_default() += &format!("\n- {} {}", task.id, task.title);
+        }
+        let tell = |(lead, tasks)| {
+            let text = format!(
+                "These open tasks have no open subtask, so nobody can begin work on them. Give each its subtasks with \
+                 `co plan`, or close it.{tasks}"
+            );
+            Tell::notice(lead, text, Wake::Now)
+        };
+        lists.into_iter().map(tell).collect()
     }
 
     /// Asks the lead of each of `lapsed` to let the row go on, or to say what holds it now.
@@ -651,6 +684,8 @@ impl<O: Offering> Duty for Resolved<O> {
             }
         };
         tells.extend(look.let_go(lapsed.difference(&told.lapsed)));
+        let bare = look.bare(&told.bare);
+        tells.extend(look.unfilled(&bare, &told.bare));
         let ends = look.open().map(|task| (task.id.clone(), Look::ends(task).count()));
         let paused = look.open().filter(|task| task.paused.is_some());
         *told = ResolvedTold {
@@ -658,6 +693,7 @@ impl<O: Offering> Duty for Resolved<O> {
             waiting: None,
             never,
             lapsed,
+            bare,
             ended: ends.collect(),
             paused: paused.map(|task| task.id.clone()).collect(),
         };

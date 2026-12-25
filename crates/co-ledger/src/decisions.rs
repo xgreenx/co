@@ -549,6 +549,32 @@ impl Ledger {
         })
     }
 
+    /// The line that says `wanted`, what the words of decision `id` ask to be built, signed `signature`. Refused when the
+    /// ledger records no decision `id`, or when it reads so already.
+    pub fn want(&self, id: DecisionId, wanted: Wanted, signature: Signature<'_>) -> Result<Line, Refusal> {
+        if self.known(id)?.wanted.as_ref() == Some(&wanted) {
+            return Err(Refusal::new(format!("{id} says so already")));
+        }
+        Ok(Line {
+            v: Version,
+            row: Row::Wanted {
+                id,
+                wanted,
+                by: signature.by.to_owned(),
+                at: signature.at,
+            },
+        })
+    }
+
+    /// The decisions `task` recorded of which nobody has said yet what they ask to be built; none that is over.
+    pub fn unsaid<'l>(&'l self, task: &'l str) -> impl Iterator<Item = &'l Decision> {
+        self.current.values().filter(move |decision| {
+            decision.task.as_deref() == Some(task)
+                && decision.wanted == Some(Wanted::Unsaid)
+                && !self.ended.contains_key(&decision.id)
+        })
+    }
+
     /// The line that ends decision `id` because of `why`, signed `signature`. Refused when the ledger records no
     /// decision `id`, when it is replaced or ended already, or when `why` is empty or holds a credential.
     pub fn end(

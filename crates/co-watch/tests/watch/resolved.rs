@@ -216,7 +216,7 @@ fn a_row_that_was_given_up_and_a_name_of_no_row_are_asked_of_the_lead_once() {
 /// Break: say of a draft's page that it is a row of no plan, and the lead looks for a row.
 #[test]
 fn a_drafts_page_is_asked_of_the_lead_with_what_to_write() {
-    let desk = Desk::waits(&[]);
+    let desk = Desk::waits(&["| Core | dry-developer | | open |"]);
     assert_eq!(desk.heard(), []);
     desk.after(&["| Last | dry-peer | https://github.com/ada/engine/releases/tag/untagged-0a1b2c | open |"]);
     let heard = desk.heard();
@@ -287,7 +287,7 @@ fn a_row_is_offered_once_whenever_somebody_can_take_it_who_could_not_before() {
 /// wrote them.
 #[test]
 fn free_rows_without_points_are_asked_for_once_and_offered_once_they_have_them() {
-    let desk = Desk::waits(&[]);
+    let desk = Desk::waits(&["| Later | free (developer) | | held (next week) |"]);
     assert_eq!(desk.heard(), []);
     let [first, second] = ["First", "Second"].map(|id| format!("| {id} | free (developer) | | open |"));
     desk.after(&[&format!("{first} |"), &format!("{second} |")]);
@@ -369,6 +369,29 @@ fn the_rows_that_come_free_at_once_are_offered_by_the_board_and_the_order_in_the
         format!("{TASK} First is free"),
     ];
     assert_eq!(texts, order);
+}
+
+/// Breaks: tell it at each pass; tell it of a task that has an open row; or never again once it was told.
+#[test]
+fn a_task_without_an_open_row_is_told_to_its_lead_once() {
+    let desk = Desk::waits(&["| Old | dry-developer | | open |"]);
+    let told = || {
+        let told = desk.heard().into_iter();
+        let told = told.filter(|(_, _, text)| text.starts_with("These open tasks have no open subtask"));
+        told.map(|(to, _, text)| {
+            assert!(text.ends_with("\n- T-0001 Gate dry run"), "{text}");
+            to
+        })
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(told(), [""; 0]);
+    for name in ["Old", "New"] {
+        desk.after(&[&format!("| {name} | dry-developer | | open |")]);
+        assert_eq!(told(), [""; 0], "{name} is open");
+        desk.after(&[&format!("| {name} | dry-developer | | done |")]);
+        assert_eq!(told(), [LEAD], "{name} is done");
+        assert_eq!(told(), [""; 0], "a later pass");
+    }
 }
 
 /// Break: tell nobody, and a member whose own row was let go by the one who took it never hears that it is theirs.
@@ -568,7 +591,8 @@ fn a_pass_that_fails_tells_its_news_at_the_next_with_what_came_in_between() {
 /// Break: tell the lead of a row that was given up as of one that is done.
 #[test]
 fn a_row_that_somebody_gave_up_reaches_the_lead_with_the_reason() {
-    let desk = Desk::waits(&["| Mark | dry-developer | | open |"]);
+    let other = "| Last | dry-peer | | open |";
+    let desk = Desk::waits(&["| Mark | dry-developer | | open |", other]);
     assert_eq!(desk.heard(), []);
     desk.log(
         DEVELOPER,
@@ -578,7 +602,7 @@ fn a_row_that_somebody_gave_up_reaches_the_lead_with_the_reason() {
             dropped: Some("no use".to_owned()),
         },
     );
-    desk.after(&["| Mark | dry-developer | | dropped |"]);
+    desk.after(&["| Mark | dry-developer | | dropped |", other]);
     let text = "T-0001 row `Mark` was given up by dry-developer: no use";
     assert_eq!(desk.heard(), [told(LEAD, text)]);
 }

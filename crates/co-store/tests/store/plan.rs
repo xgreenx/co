@@ -362,8 +362,8 @@ fn an_owner_cell_says_whose_the_row_is() {
 
 /// A plan of the rows `rows`, each `label | owner | after | state`.
 fn planned(rows: &[&str]) -> Plan {
-    let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
-    Plan::from(format!("| task | owner | after | state |\n|---|---|---|---|\n{rows}").as_str())
+    let rows: String = rows.iter().map(|row| format!("| {row} | 3 |\n")).collect();
+    Plan::from(format!("| task | owner | after | state | points |\n|---|---|---|---|---|\n{rows}").as_str())
 }
 
 /// What `after`, written over `before` as the plan of T-0001, says that only `co` may, by row id, with the line as it
@@ -406,7 +406,7 @@ fn a_hand_write_ends_no_row_as_done() {
             task: "T-0001".to_owned(),
             row: row.to_owned(),
         };
-        (row.to_owned(), vec![why], Some(format!("| {line} |")))
+        (row.to_owned(), vec![why], Some(format!("| {line} | 3 |")))
     };
     assert_eq!(
         typed(&before, &after, &[]),
@@ -464,7 +464,7 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
         "Mill anew | dev-2 (took; was free (developer)) | any | open".to_owned(),
     ];
     let [before, after] = [&before[..], &after[..]].map(|rows| rows.iter().map(String::as_str).collect::<Vec<_>>());
-    let line = |text: &str| Some(format!("| {text} |"));
+    let line = |text: &str| Some(format!("| {text} | 3 |"));
 
     assert_eq!(
         typed(&before, &after, &[]),
@@ -528,7 +528,7 @@ fn an_after_cell_names_only_what_co_can_watch() {
         "Lamp | dev-1 | T-0002 Quill | open",
         "Rack | dev-1 | Core, the rain stops | waiting",
     ];
-    let cell = |text: &str| Some(format!("| {text} |"));
+    let cell = |text: &str| Some(format!("| {text} | 3 |"));
 
     assert_eq!(
         typed(&before, &after, &["Ink | dev-1 | any | open"]),
@@ -620,7 +620,7 @@ fn a_table_without_after_keeps_its_states_and_keeps_after_once_it_has_it() {
         Plan::from(
             format!(
                 "## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | open |\n\n\
-                 | task | owner | after | state |\n|---|---|---|---|\n| Bolt | dev-1 | any | {state} |\n"
+                 | task | owner | after | points | state |\n|---|---|---|---|---|\n| Bolt | dev-1 | any | 3 | {state} |\n"
             )
             .as_str(),
         )
@@ -647,10 +647,10 @@ fn a_plan_that_does_not_read_ends_the_check_with_its_fault() {
     let fault = "the plan of T-0002 does not read";
     assert_eq!(after.typed(&planned(&[]), "T-0001", |_| Err(fault)), Err(fault));
 }
-/// A row a hand write adds says how much work it is, in a number of the scale; one from before the column was there
-/// stays without it, and none gives its number up, nor a table its column. Breaks: ask an old row for its points, or let
-/// a new one go without; take a number off the scale; let a table lose `points`; read a finished row's points for those
-/// of a new row of its word.
+/// A row a hand write adds or changes says how much work it is, in a number of the scale; one from before the column was
+/// there stays without it until it changes, and none gives its number up, nor a table its column. Breaks: ask an
+/// untouched row for its points, or let a new or a changed one go without; take a number off the scale; let a table lose
+/// `points`; read a finished row's points for those of a new row of its word.
 #[test]
 fn a_new_row_says_how_much_work_it_is() {
     let table = |rows: &[&str]| {
@@ -666,12 +666,14 @@ fn a_new_row_says_how_much_work_it_is() {
     };
     let before = table(&[
         "Core | dev-1 | any |  | open",
+        "Dome | dev-1 | any |  | open",
         "Mark | dev-1 | any | 3 | open",
         "Lamp | dev-1 | any | 3 | open",
         "Kiln | dev-1 | any |  | done",
     ]);
     let after = table(&[
         "Core | dev-1 | Mark |  | open",
+        "Dome | dev-1 | any |  | open",
         "Mark | dev-1 | any |  | open",
         "Lamp | dev-1 | any | 34 | open",
         "Kiln | dev-1 | any |  | open",
@@ -685,6 +687,7 @@ fn a_new_row_says_how_much_work_it_is() {
     assert_eq!(
         told(&after, &before),
         [
+            ("Core".to_owned(), missing()),
             ("Mark".to_owned(), missing()),
             ("Kiln".to_owned(), missing()),
             ("Sign".to_owned(), missing()),
@@ -695,11 +698,11 @@ fn a_new_row_says_how_much_work_it_is() {
         ]
     );
     let points: Vec<Option<u8>> = after.rows().iter().map(|row| row.points.map(u8::from)).collect();
-    assert_eq!(points, [None, None, Some(34), None, None, None, Some(0), None]);
+    assert_eq!(points, [None, None, None, Some(34), None, None, None, Some(0), None]);
 
     let without =
         Plan::from("## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Core | dev-1 | any | open |\n");
     let lost = "the table loses its column `points`.".to_owned();
     assert_eq!(told(&without, &before), [("Rows".to_owned(), vec![lost])]);
-    assert_eq!(told(&without, &Plan::from("")), []);
+    assert_eq!(told(&without, &Plan::from("")), [("Core".to_owned(), missing())]);
 }

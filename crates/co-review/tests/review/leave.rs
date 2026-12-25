@@ -13,6 +13,7 @@ use co_review::company::Took;
 use co_review::leave::{HowFar, Leaving};
 use co_review::pr_row::RowOfPr;
 use co_store::raised::{Answer, Stands};
+use co_store::roster::Change;
 use co_store::roster::Roster;
 use co_store::task::{Task, Tasks as _};
 
@@ -316,6 +317,43 @@ fn a_row_let_go_leaves_the_open_request_that_is_for_others_too() -> Outcome {
         ["A"],
         "it stays the row's request for the next taker"
     );
+    Ok(())
+}
+
+/// Without the held row the request would merge with that row's work in it. Breaks: let it go; or refuse a row that the
+/// stop leaves out.
+#[test]
+fn a_row_the_stop_holds_stays_in_the_request_it_shares() -> Outcome {
+    for (except, goes) in [("A", true), ("B", false)] {
+        let desk = desk()?;
+        let url = pull(pr!(31));
+        let link = PrLinked {
+            url: url.clone(),
+            author: String::new(),
+        };
+        desk.write_to(&desk.task, "dev-9", link)?;
+        let named = PrRow {
+            url: url.clone(),
+            row: "B".into(),
+            beside: vec!["A".into()],
+        };
+        desk.write_to(&desk.task, "dev-9", named)?;
+        desk.staff(Change::Held {
+            at: "2026-12-17T10:00:00+00:00".parse()?,
+            entry: "P-1".to_owned(),
+            words: "stop all but one".to_owned(),
+            except: [format!("{}/{except}", desk.task)].into(),
+        })?;
+        let before = desk.file("plan.md");
+        let left = desk.co("dev-9").leave(desk.id(), "A", Leaving::of(summary())?);
+        assert_eq!(left.is_ok(), goes, "but for {except}");
+        assert_eq!(desk.file("plan.md") != before, goes);
+        if let Err(why) = left {
+            let why = why.to_string();
+            let says = format!("{url} stays for row A of {}, since all work is held by", desk.task);
+            assert!(why.starts_with(&says), "{why}");
+        }
+    }
     Ok(())
 }
 
