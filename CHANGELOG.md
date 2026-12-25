@@ -50,6 +50,8 @@ What `main` has and no version yet.
 - **A push to a public repository needs its search.** git's helper gives no login where the clone runs other hooks than the company's, or none.
 - **A merge that the owner didn't press needs each check that the branch requires:** `co` reads them right before the merge, whoever does it, and starts none past one that failed, still runs or never ran. GitHub's own call merges past them from an account that the rule doesn't bind.
 - **`co pr merge … --reverts <link> --decision P-…` merges a revert past a red check,** by the owner's recorded word. git tells whether it is one: it has to leave the very files that git's own revert of the named merge does.
+- **A lead is asked for the verdict that a pull request lacks alone.** Once its author approved it and nobody else is due, the watcher sends the lead, or the manager in their place, one open ask with the commit, who approved and since when. A draft counts too. Their verdict ends the ask. It ends by itself once the request waits for somebody else, merges or closes.
+- `co msg send --notice` tells its writer when the text asks something: a notice holds nobody to an answer. "Until your word", "waits for your yes" and "for you to decide" count as asking.
 
 ## 0.2.0
 
