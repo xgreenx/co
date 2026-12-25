@@ -10,6 +10,7 @@ use co_fixtures::tasks::{HEAD, URL, commit_id, pull, verdict_of};
 use co_github::{Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState, RollupState};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Buttons, Shown};
+use co_store::roster::Change;
 
 use crate::fixture::{Desk, Outcome, Told, approve};
 use crate::merge::{MainMerge, OLD, github, joining, review, with};
@@ -458,6 +459,24 @@ fn a_merge_that_joins_a_held_request_is_on_hold() -> Outcome {
 
     desk.holds.0.replace(Some(Vec::new()));
     desk.ready(&joint, &act)?;
+    Ok(())
+}
+
+/// Break: leave the stopped parts out of the notes, and the owner merges work he stopped without a word of it.
+#[test]
+fn a_press_says_that_a_merge_brings_in_work_the_owner_stopped() -> Outcome {
+    let desk = Desk::open()?;
+    let (act, part) = (merge(MergeMethod::Squash, false)?, pr!(10));
+    let joint = joining(&[part])?;
+    let note = format!("It also brings in {part}, which belongs to work you stopped.");
+    assert!(!desk.ready(&joint, &act)?.notes.contains(&note));
+    desk.staff(Change::Held {
+        at: "2026-12-17T10:00:00+00:00".parse()?,
+        entry: "p1".to_owned(),
+        words: "stop".to_owned(),
+        except: [].into(),
+    })?;
+    assert!(desk.ready(&joint, &act)?.notes.contains(&note));
     Ok(())
 }
 

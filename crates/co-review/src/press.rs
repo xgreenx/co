@@ -14,6 +14,17 @@ use crate::merge::{MergeRequest, PartStop, Stop, StopKind};
 use crate::plain::Plain as _;
 use crate::state::State;
 
+/// What stands on the requests that a joint one brings in.
+#[derive(Default)]
+struct Parts {
+    /// The members' holds on them.
+    held: Vec<HeldPr>,
+    /// Each whose task asks the owner, with that task.
+    asking: Vec<String>,
+    /// Each whose row the owner's stop holds, as a note.
+    stopped: Vec<String>,
+}
+
 impl State {
     /// Why its repo takes no merge by `how`; none where it does.
     fn refuses(&self, pr: &PullRequestRef, how: MergeMethod) -> Option<String> {
@@ -66,25 +77,34 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         })
     }
 
-    /// The holds on the requests that `request` joins, then each of these whose task asks the owner, with that task.
-    /// Nothing tells a press that it is of a joint request but the parts its head holds.
-    fn parts(&self, github: &impl GitHub, request: MergeRequest) -> Result<(Vec<HeldPr>, Vec<String>), CompanyError> {
-        let (mut held, mut asking) = (Vec::new(), Vec::new());
-        // Its description is read from GitHub only where a hold may stand or a task asks at all.
-        if !self.holds.may_be() && self.store.as_ref().tasks()?.iter().all(Task::merges_without_owner) {
-            return Ok((held, asking));
+    /// What the owner reads of the requests that `request` joins. Nothing tells a press that it is of a joint request but
+    /// the parts its head holds.
+    fn parts(&self, github: &impl GitHub, request: MergeRequest) -> Result<Parts, CompanyError> {
+        let mut parts = Parts::default();
+        // Its description is read from GitHub only where a hold may stand, a stop does or a task asks at all.
+        if !self.holds.may_be()
+            && self.staff()?.hold.is_none()
+            && self.store.as_ref().tasks()?.iter().all(Task::merges_without_owner)
+        {
+            return Ok(parts);
         }
         for stop in self.stopped_parts(github, &MergeRequest { joint: true, ..request })? {
             match stop {
-                PartStop::Held(hold) => held.push(hold),
+                PartStop::Held(hold) => parts.held.push(hold),
                 // The stop is the owner's own, and the press is too.
-                PartStop::Stopped { .. } => {}
+                PartStop::Stopped { part, .. } => {
+                    parts
+                        .stopped
+                        .push(format!("It also brings in {part}, which belongs to work you stopped."));
+                }
                 PartStop::AsksOwner { part, task } => {
-                    asking.push(format!("{part}, which it joins: {}", Critical::Task(task).plain()));
+                    parts
+                        .asking
+                        .push(format!("{part}, which it joins: {}", Critical::Task(task).plain()));
                 }
             }
         }
-        Ok((held, asking))
+        Ok(parts)
     }
 
     /// Any act as the owner reads it before a press, from what `github` tells now. `carry` says which approves count
@@ -227,7 +247,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         if approves && state.standing.ci.opener.is_owner() {
             why.push(format!("You opened {pr}, and GitHub lets nobody approve their own."));
         }
-        let (held, asking) = self.parts(github, request)?;
+        let Parts { held, asking, stopped } = self.parts(github, request)?;
         if merges.is_some() && !held.is_empty() {
             return Ok(Some(Look::Held { by: held, why }));
         }
@@ -235,6 +255,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             return Ok(Some(Look::Stopped(why)));
         }
         notes.extend(HeldPr::closes(&held));
+        notes.extend(stopped);
 
         let paths: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
         let says = buttons.meaning(Doing::Merge {
