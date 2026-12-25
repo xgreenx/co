@@ -123,6 +123,7 @@ impl Case {
             "#!/bin/sh".to_owned(),
             "case \"$*\" in".to_owned(),
             format!("*\"actions/runs?head_sha={commit}\"*) echo '{runs}' ;;"),
+            r#"*"actions/runs?head_sha="*) echo '{"workflow_runs":[]}' ;;"#.to_owned(),
             format!("*\"actions/runs/7/jobs\"*) echo '{jobs}' ;;"),
             "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
             "esac\n".to_owned(),
