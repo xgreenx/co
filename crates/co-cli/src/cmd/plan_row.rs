@@ -9,7 +9,7 @@ use co_review::split::SplitAnswer;
 use co_review::steps::Stepped;
 use co_store::NewCell;
 use co_store::order::Subtask;
-use co_store::steps::StepList;
+use co_store::steps::GivenSteps;
 
 use crate::cmd::msg::BodyFile;
 
@@ -30,7 +30,9 @@ pub struct PlanStepsArgs {
     pub row: Subtask,
     /// its steps, a line each, in the order they are done: 3 to 7, or 1 for a row of 0 or 1 point; the last says how
     /// one sees that it works; `co` marks by itself a step that begins with `request:`, `merged:` or `live:`, and your
-    /// own before it; a step whose text stays keeps its mark; - reads standard input
+    /// own before it; a step whose text stays keeps its mark; for a row
+    /// that had another name or task, `from T-0001/Page` alone, which takes over the steps and marks it had there; -
+    /// reads standard input
     #[arg(long, value_name = "path")]
     pub body_file: Option<BodyFile>,
     /// the step that is done, by its number in the list
@@ -43,7 +45,7 @@ impl PlanStepsArgs {
     pub fn told(self, co: &mut Company<'_>) -> Result<String, Refusal> {
         let row = self.row;
         let stepped = match (self.body_file, self.done) {
-            (Some(body), _) => co.write_steps(&row, body.parsed()?)?,
+            (Some(body), _) => co.write_steps(&row, &body.parsed()?)?,
             (None, Some(number)) => co.step_done(&row, number)?,
             (None, None) => Stepped {
                 steps: co.steps_of(&row)?,
@@ -91,7 +93,11 @@ impl PlanRowArgs {
     pub fn write(self, co: &mut Company<'_>) -> Result<(TaskId, Planned), Refusal> {
         let split = self.split_file.as_ref().map(BodyFile::read).transpose()?;
         let split = split.as_deref().map_or(SplitAnswer::Missing, SplitAnswer::Given);
-        let steps = self.steps_file.as_ref().map(BodyFile::parsed::<StepList>).transpose()?;
+        let steps = self
+            .steps_file
+            .as_ref()
+            .map(BodyFile::parsed::<GivenSteps>)
+            .transpose()?;
         let Subtask { task, row } = self.row;
         let write = RowWrite {
             row: &row,

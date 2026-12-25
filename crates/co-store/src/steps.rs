@@ -1,8 +1,10 @@
 //! `steps.jsonl` in a task's folder: in which steps each row of its plan is built, and which of them are done.
 
-use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::RangeInclusive;
+use std::slice;
 use std::str::FromStr;
 
 use co_core::{At, Body, Event, PrSettled, PrState, PullRequestRef, checked_text};
@@ -10,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::log::TaskRow;
+use crate::order::Subtask;
 use crate::store::StoreError;
 use crate::task::{LoadError, Recorded, Task, TaskFile, Tasks};
 use crate::{Points, Row};
@@ -56,29 +59,42 @@ impl Sight {
         }
     }
 
-    /// Each time it was seen of `row` in `task`, the first one first, with who did it.
-    fn seen(self, task: &Task, row: &str) -> Vec<Mark> {
+    /// Each time it was seen of a row under any of its `names`, the first one first, with who did it; a request once.
+    fn seen(self, names: &[(&Task, &str)]) -> Vec<Mark> {
+        let mut seen: Vec<_> = names.iter().flat_map(|(task, row)| self.seen_as(task, row)).collect();
+        seen.sort_by_key(|(_, mark)| mark.at);
+        let mut told = BTreeSet::new();
+        seen.retain(|(pr, _)| pr.is_none_or(|pr| told.insert(pr)));
+        seen.into_iter().map(|(_, mark)| mark).collect()
+    }
+
+    /// Each time it was seen of `row` in `task`, with the request it was seen of.
+    fn seen_as<'t>(self, task: &'t Task, row: &str) -> Vec<(Option<&'t PullRequestRef>, Mark)> {
         let own = |pr: &&PullRequestRef| task.rows_of(pr).iter().any(|of| of == row);
-        let mut seen: Vec<Mark> = match self {
+        match self {
             Sight::Request => {
                 let stands = |pr: &&PullRequestRef| {
                     let settled = task.settled.get(*pr);
                     settled.is_none_or(|settled| settled.body.state != PrState::Closed)
                 };
                 let links = task.prs.iter().filter(|(pr, _)| own(pr) && stands(pr));
-                let mark = |(pr, by): (&PullRequestRef, &String)| {
-                    Some(Mark {
+                let mark = |(pr, by): (&'t PullRequestRef, &String)| {
+                    let mark = Mark {
                         at: task.linked_at(pr)?,
                         session: by.clone(),
-                    })
+                    };
+                    Some((Some(pr), mark))
                 };
                 links.filter_map(mark).collect()
             }
             Sight::Merged => {
                 let merges = task.settled.iter().filter(|(pr, _)| own(pr) && task.merged(pr));
-                let mark = |(_, settled): (_, &Recorded<PrSettled>)| Mark {
-                    at: settled.at,
-                    session: settled.session.clone(),
+                let mark = |(pr, settled): (&'t PullRequestRef, &Recorded<PrSettled>)| {
+                    let mark = Mark {
+                        at: settled.at,
+                        session: settled.session.clone(),
+                    };
+                    (Some(pr), mark)
                 };
                 merges.map(mark).collect()
             }
@@ -87,15 +103,16 @@ impl Sight {
                     Body::Finished(finished) => Row::id_of(&finished.row) == row && finished.seen.is_some(),
                     _ => false,
                 });
-                let mark = |event: &Event| Mark {
-                    at: event.at,
-                    session: event.session.clone(),
+                let mark = |event: &Event| {
+                    let mark = Mark {
+                        at: event.at,
+                        session: event.session.clone(),
+                    };
+                    (None, mark)
                 };
                 ends.map(mark).collect()
             }
-        };
-        seen.sort_by_key(|mark| mark.at);
-        seen
+        }
     }
 }
 
@@ -109,9 +126,8 @@ impl StepText {
     }
 }
 
-/// The steps of one row as their writer gives them, a line each, in the order they are done.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "Vec<StepText>")]
+/// The steps of one row as their writer gives them, in the order they are done.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StepList(Vec<StepText>);
 
 /// A text that is no list of steps.
@@ -149,11 +165,35 @@ impl TryFrom<Vec<StepText>> for StepList {
     }
 }
 
-impl FromStr for StepList {
+/// The steps that a writer gives a row: a list of its own, or `from T-0001/Page`, those of the row it was before.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "Vec<StepText>")]
+pub enum GivenSteps {
+    /// A list.
+    List(StepList),
+    /// The steps of this row with their marks.
+    From(Subtask),
+}
+
+impl TryFrom<Vec<StepText>> for GivenSteps {
+    type Error = NoSteps;
+
+    fn try_from(steps: Vec<StepText>) -> Result<GivenSteps, NoSteps> {
+        if let [one] = steps.as_slice()
+            && let Some(from) = one.0.strip_prefix("from ")
+            && let Ok(from) = from.trim().parse()
+        {
+            return Ok(GivenSteps::From(from));
+        }
+        steps.try_into().map(GivenSteps::List)
+    }
+}
+
+impl FromStr for GivenSteps {
     type Err = NoSteps;
 
     /// A step for each line that is not empty, a list's `- ` before it left out.
-    fn from_str(text: &str) -> Result<StepList, NoSteps> {
+    fn from_str(text: &str) -> Result<GivenSteps, NoSteps> {
         let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
         let steps = lines.map(|line| line.strip_prefix("- ").unwrap_or(line).trim_start().parse::<StepText>());
         steps.collect::<Result<Vec<_>, _>>()?.try_into()
@@ -166,7 +206,7 @@ pub struct RowList {
     /// The row, by its short name.
     pub row: String,
     /// Its steps.
-    pub steps: StepList,
+    pub steps: GivenSteps,
 }
 
 /// The steps given for several rows of a plan: each row's name on a line, and below it its steps, each behind `- `.
@@ -239,7 +279,12 @@ impl TaskRow for StepRow {
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum StepBody {
     /// The row's steps, in place of those before.
-    Written { steps: Vec<StepText> },
+    Written {
+        steps: Vec<StepText>,
+        /// The rows it was before, whose requests are its own too.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        was: Vec<Subtask>,
+    },
     /// One of them is done.
     Done { step: StepText },
     /// A kind of a later version.
@@ -254,8 +299,30 @@ impl StepRow {
             at,
             session: session.to_owned(),
             row: row.to_owned(),
-            body: StepBody::Written { steps: steps.0 },
+            body: StepBody::Written {
+                steps: steps.0,
+                was: Vec::new(),
+            },
         }
+    }
+
+    /// `steps`, those of `from`, for the row named `row`, which it is now, written by `session`; each mark of a member
+    /// goes along as it was set.
+    pub fn moved(at: At, session: &str, row: &str, from: &Subtask, steps: &Steps) -> Vec<StepRow> {
+        let written = StepRow {
+            at,
+            session: session.to_owned(),
+            row: row.to_owned(),
+            body: StepBody::Written {
+                steps: steps.iter().map(|step| step.text.clone()).collect(),
+                was: [slice::from_ref(from), &steps.was].concat(),
+            },
+        };
+        let marks = steps.iter().filter_map(|step| {
+            let mark = step.mark.as_ref()?;
+            Some(StepRow::done(mark.at, &mark.session, row, &step.text))
+        });
+        [written].into_iter().chain(marks).collect()
     }
 
     /// The mark of `session` on `step` of the row named `row`.
@@ -289,62 +356,75 @@ pub struct RowStep {
 
 /// The steps of one row, in their order. Printed as `3 of 5`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Steps(Vec<RowStep>);
+pub struct Steps {
+    list: Vec<RowStep>,
+    /// The rows it was before, the last one first.
+    was: Vec<Subtask>,
+}
 
 impl Steps {
     /// Each step.
     pub fn iter(&self) -> impl Iterator<Item = &RowStep> {
-        self.0.iter()
+        self.list.iter()
+    }
+
+    /// Whether they came from the row `from`.
+    pub fn came_from(&self, from: &Subtask) -> bool {
+        self.was.contains(from)
     }
 
     /// The step that a reader counts as `number`, from 1.
     pub fn numbered(&self, number: usize) -> Option<&RowStep> {
-        self.0.get(number.checked_sub(1)?)
+        self.list.get(number.checked_sub(1)?)
     }
 
     /// How many are done.
     pub fn done(&self) -> usize {
-        self.0.iter().filter(|step| step.mark.is_some()).count()
+        self.list.iter().filter(|step| step.mark.is_some()).count()
     }
 
     /// How many there are.
     pub fn all(&self) -> usize {
-        self.0.len()
+        self.list.len()
     }
 
-    /// The steps that are done and that `list` does not have, so that their marks go with them.
-    pub fn undone_by(&self, list: &StepList) -> impl Iterator<Item = &RowStep> {
-        let done = self.0.iter().filter(|step| step.mark.is_some());
-        done.filter(|step| !list.0.contains(&step.text))
+    /// The steps that are done and that `now` does not have, so that their marks go with them.
+    pub fn undone_by(&self, now: &Steps) -> impl Iterator<Item = &RowStep> {
+        let done = self.list.iter().filter(|step| step.mark.is_some());
+        done.filter(|step| now.iter().all(|kept| kept.text != step.text))
     }
 
-    /// The steps `texts`, each with the mark that the same text has here.
-    fn rewritten(&self, texts: Vec<StepText>) -> Steps {
+    /// The steps `texts`, each with the mark that the same text has here; a row that was others `was` before, or that
+    /// was some already, stays theirs.
+    fn rewritten(&self, texts: Vec<StepText>, was: Vec<Subtask>) -> Steps {
         let step = |text: StepText| RowStep {
             mark: self
-                .0
+                .list
                 .iter()
                 .find(|step| step.text == text)
                 .and_then(|step| step.mark.clone()),
             text,
         };
-        Steps(texts.into_iter().map(step).collect())
+        Steps {
+            list: texts.into_iter().map(step).collect(),
+            was: if was.is_empty() { self.was.clone() } else { was },
+        }
     }
 
-    /// Marks what `co` sees of `row` in `task`: the first step that waits for a merge with the row's first merge, the
+    /// Marks what `co` sees of the row under each of its `names`, a task and a row of it: the first step that waits for a merge with the row's first merge, the
     /// second with its second, and likewise the others. The steps stand in the order they are done, so a member's own
     /// before such a step is done as well, and with the row's live end each one is.
-    fn see(&mut self, task: &Task, row: &str) {
+    fn see(&mut self, names: &[(&Task, &str)]) {
         for sight in Sight::ALL {
-            let waiting: Vec<usize> = (0..self.0.len())
-                .filter(|at| self.0[*at].text.sight() == Some(sight))
+            let waiting: Vec<usize> = (0..self.list.len())
+                .filter(|at| self.list[*at].text.sight() == Some(sight))
                 .collect();
             if waiting.is_empty() {
                 continue;
             }
-            for (at, mark) in waiting.into_iter().zip(sight.seen(task, row)) {
-                self.0[at].mark = Some(mark.clone());
-                let before = self.0[..at].iter_mut();
+            for (at, mark) in waiting.into_iter().zip(sight.seen(names)) {
+                self.list[at].mark = Some(mark.clone());
+                let before = self.list[..at].iter_mut();
                 for step in before.filter(|step| sight == Sight::Live || step.text.sight().is_none()) {
                     step.mark.get_or_insert_with(|| mark.clone());
                 }
@@ -354,7 +434,7 @@ impl Steps {
 
     fn marked(&mut self, text: &StepText, mark: Mark) {
         // The first mark tells when it was done.
-        if let Some(step) = self.0.iter_mut().find(|step| step.text == *text) {
+        if let Some(step) = self.list.iter_mut().find(|step| step.text == *text) {
             step.mark.get_or_insert(mark);
         }
     }
@@ -395,9 +475,20 @@ impl RowSteps {
     /// Those of the task `task_id`, with the marks of their members and those that `co` sees by itself.
     pub fn of(tasks: &(impl Tasks + ?Sized), task_id: &str) -> Result<RowSteps, StepsError> {
         let mut rows = RowSteps::written(tasks, task_id)?;
-        if !rows.0.is_empty() {
-            let task = tasks.load(task_id)?;
-            rows.0.iter_mut().for_each(|(row, steps)| steps.see(&task, row));
+        if rows.0.is_empty() {
+            return Ok(rows);
+        }
+        let mut held = BTreeMap::from([(task_id.to_owned(), tasks.load(task_id)?)]);
+        for was in rows.0.values().flat_map(|steps| &steps.was) {
+            if let Entry::Vacant(place) = held.entry(was.task.to_string()) {
+                place.insert(tasks.load(was.task.as_str())?);
+            }
+        }
+        for (row, steps) in &mut rows.0 {
+            let was = steps.was.clone();
+            let before = was.iter().map(|was| (&held[was.task.as_str()], was.row.as_str()));
+            let names: Vec<(&Task, &str)> = [(&held[task_id], row.as_str())].into_iter().chain(before).collect();
+            steps.see(&names);
         }
         Ok(rows)
     }
@@ -421,7 +512,7 @@ impl RowSteps {
     fn add(&mut self, row: StepRow) {
         let steps = self.0.entry(row.row).or_default();
         match row.body {
-            StepBody::Written { steps: texts } => *steps = steps.rewritten(texts),
+            StepBody::Written { steps: texts, was } => *steps = steps.rewritten(texts, was),
             StepBody::Done { step } => {
                 let mark = Mark {
                     at: row.at,
