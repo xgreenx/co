@@ -26,6 +26,7 @@ mod new;
 mod offer;
 mod orbit;
 mod outside;
+mod pins;
 mod plan;
 mod press;
 mod program;

@@ -34,7 +34,7 @@ impl StartedMerge {
         match self.ended.as_ref().map(|ended| &ended.seen) {
             Some(Seen::Done { .. }) => true,
             Some(Seen::NotDone { .. }) => false,
-            Some(Seen::Unknown { .. } | Seen::Runs { .. }) | None => self.commit.is_some(),
+            Some(Seen::Unknown { .. } | Seen::Runs { .. } | Seen::Waits { .. }) | None => self.commit.is_some(),
         }
     }
 
@@ -67,7 +67,9 @@ impl fmt::Display for StartedMerge {
             }
             Some(Seen::NotDone { why }) => write!(f, "not merged ({})", why.trim_end())?,
             Some(Seen::Unknown { why, .. }) => write!(f, "nobody can tell ({})", why.trim_end())?,
-            Some(Seen::Done { .. } | Seen::Runs { .. }) | None => f.write_str("started, its end is not known yet")?,
+            Some(Seen::Done { .. } | Seen::Runs { .. } | Seen::Waits { .. }) | None => {
+                f.write_str("started, its end is not known yet")?;
+            }
         }
         let approved: Vec<String> = start.approved.iter().map(|name| called(name).to_string()).collect();
         write!(f, "; approved by {}", approved.join(", "))

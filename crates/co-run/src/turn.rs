@@ -188,6 +188,8 @@ impl Turn {
         self.entry.what.lane = Lane::of(&self.entry.what.command);
         self.entry.started = None;
         self.entry.place = None;
+        // The next turn takes it anew, and would wait for itself.
+        self.build = None;
         self.lock = self.runs.moved(&self.entry)?;
         Ok(self)
     }

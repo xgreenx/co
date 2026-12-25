@@ -1,5 +1,6 @@
 //! The owner's words as messages: whom each reaches, and the answer that alone goes back to the owner.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
@@ -9,7 +10,7 @@ use co_core::{Build, Config, Limit, MemberName, Never, Refusal, StaffLimits, Tas
 use co_fixtures::tasks::TaskFolder;
 use co_messages::awaited::Item;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute};
-use co_messages::files::{Files, Picked};
+use co_messages::files::{Attached, Files, Picked, Sum};
 use co_messages::messages::record::Sent;
 use co_messages::queue::{Resolve, Resolved};
 use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Words};
@@ -19,6 +20,7 @@ use tempfile::TempDir;
 
 use crate::question_owner::{Book, questioning};
 use crate::resolve::{BOSS, Desk, ME, start};
+use crate::traffic::HIDDEN;
 use crate::word::{Press as _, sent};
 
 const SAFARI: &str = "this Mac, Safari";
@@ -53,6 +55,10 @@ impl Company for Everybody {
     /// The first task has a team lead.
     fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
         Ok((task.to_string() == "T-0001").then(|| ME.to_owned()))
+    }
+
+    fn files(&self) -> BTreeSet<Sum> {
+        BTreeSet::new()
     }
 }
 
@@ -161,6 +167,7 @@ impl Post {
             text: text.to_owned(),
             notice: false,
             ask,
+            files: Vec::new(),
         };
         self.desk.resolve(who, answer)
     }
@@ -369,6 +376,66 @@ fn an_answer_goes_to_its_word_and_rings_nobody() {
     assert!(due.iter().all(|(member, _)| !member.starts_with("W-")), "{due:?}");
 }
 
+/// Breaks: judge the names alone, and a text takes a hidden task to the page; leave out what is stored, and the answer
+/// names a file nobody has; or look at the text alone for a repeat, and the same words with a file stay behind.
+#[test]
+fn an_answer_takes_the_files_that_the_page_may_show() {
+    let post = Post::new();
+    let item = post.say(1, line("me", "is the oven off?"))[0].id;
+    let files = post.desk.files();
+    let store = |name: &str, bytes: &[u8]| {
+        let mut incoming = files.receive().expect("a new file");
+        incoming.write_all(bytes).expect("its bytes");
+        incoming.keep().expect("it is kept").named(name.to_owned())
+    };
+    let sends = |to: &str, files: &[&Attached]| {
+        let answer = Resolve::Re {
+            item,
+            to: to.to_owned(),
+            text: "It is.".to_owned(),
+            notice: false,
+            ask: false,
+            files: files.iter().map(|&file| file.clone().into()).collect(),
+        };
+        post.desk.resolve(ME, answer)
+    };
+    let picture = store("oven.png", b"\x89PNG\r\n\x1a\n");
+    let hidden = store("tasks.md", format!("see {HIDDEN}").as_bytes());
+    let named = store(&format!("{HIDDEN}.png"), b"\x89PNG\r\n\x1a\n");
+    let long = store("long.txt", "a".repeat(1024 * 1024 + 1).as_bytes());
+    let gone = Attached {
+        sum: "a".repeat(64).parse().expect("a sum"),
+        ..picture.clone()
+    };
+    for (to, files, why) in [
+        ("owner", vec![&picture, &hidden], "names what the page never shows"),
+        ("owner", vec![&named], "names what the page never shows"),
+        ("owner", vec![&long], "too long to be judged"),
+        ("owner", vec![&gone], "not stored any more"),
+        ("owner", vec![&picture; 11], "at most 10 files"),
+        ("lead-1", vec![&picture], "only an answer to the owner"),
+    ] {
+        let refused = sends(to, &files).expect_err(why);
+        assert!(refused.contains(why), "{refused}");
+    }
+
+    let log = |sent: Result<Resolved, String>| {
+        let Ok(Resolved::Sent(sent)) = sent else {
+            panic!("the answer did not go: {sent:?}")
+        };
+        post.desk.room.logged(sent.id)
+    };
+    let alone = log(sends("owner", &[]));
+    assert_eq!(alone.files, []);
+    let note = store("note.md", b"# It is off");
+    let with = log(sends("owner", &[&picture, &note]));
+    assert_eq!(with.files, [picture.clone(), note.clone()]);
+    assert_eq!(log(sends("owner", &[&picture, &note])).id, with.id, "a repeat");
+
+    let kept = post.desk.room.read(|mailroom| mailroom.files().clone());
+    assert_eq!(kept, [picture.sum, note.sum].into());
+}
+
 /// Breaks: let the managers answer on their copy, and the owner reads two answers; or keep the one it asks from
 /// answering.
 #[test]
@@ -428,6 +495,7 @@ fn nobody_writes_to_the_owner_but_as_an_answer() {
         text: "Morning.".to_owned(),
         notice: false,
         ask: false,
+        files: Vec::new(),
     };
     assert_eq!(
         post.desk.resolve(BOSS, elsewhere),

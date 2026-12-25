@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::act::form::WorkflowRef;
 use crate::github::gh::Sign;
-use crate::{AskAgain, Gh, GitHubError, Login, MergeMethod};
+use crate::{AskAgain, Gh, GitHubError, Login, MergeMethod, RequiredChecks, ReviewDecision};
 
 pub(crate) mod doers;
 pub(crate) mod form;
@@ -167,6 +167,20 @@ impl Act {
         }
     }
 
+    /// The same act at `head`.
+    pub fn at(&self, head: &Sha) -> Act {
+        let mut act = self.clone();
+        match &mut act {
+            Act::Merge { head: at, .. }
+            | Act::Approve { head: at, .. }
+            | Act::StartWorkflow { head: at, .. }
+            | Act::Rerun { head: at, .. }
+            | Act::ApproveRun { head: at, .. }
+            | Act::PublishRelease { head: at, .. } => head.clone_into(at),
+        }
+        act
+    }
+
     /// The page on GitHub to look at where nothing gave a link to what became of it: the pull request, the run, the
     /// workflow's runs, the repository's releases.
     pub fn page(&self) -> String {
@@ -282,6 +296,13 @@ pub enum Seen {
         /// Whether the run waits for somebody's approval.
         waits: bool,
     },
+    /// The owner pressed it, and it is started once what stands in its way is gone.
+    Waits {
+        /// What it waits for.
+        on: WaitsOn,
+        /// The same as GitHub tells it.
+        why: String,
+    },
     /// It is not done.
     NotDone {
         /// What stands there instead.
@@ -294,6 +315,55 @@ pub enum Seen {
         /// How long it is worth another read; none where none will tell.
         until: Option<At>,
     },
+}
+
+/// What a merge that the owner pressed waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitsOn {
+    /// Its conflict with the base is mended.
+    Conflict,
+    /// A rule that GitHub lets the owner's account pass neither is met, such as a check that runs.
+    Rule,
+    /// GitHub answers.
+    Github,
+}
+
+/// What holds back a merge that the owner pressed, as read at one time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldBack {
+    /// What the merge waits for.
+    pub on: WaitsOn,
+    /// The same as GitHub tells it.
+    pub why: String,
+    /// How the rules of the branch stood, where one holds it back and they were read.
+    pub rules: Option<Rules>,
+}
+
+/// How a pull request stands before the rules of its branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rules {
+    /// The checks they ask for.
+    pub checks: RequiredChecks,
+    /// The approvals.
+    pub decision: Option<ReviewDecision>,
+}
+
+impl HeldBack {
+    /// Whether the merge may go through all the same: its account may pass what is left of the rules, since no check they
+    /// ask for is open, and something changed since the start that met `tried`.
+    pub fn may_pass(&self, tried: Option<&HeldBack>) -> bool {
+        let passed = |rules: &Rules| rules.checks == RequiredChecks::Passed;
+        self.rules.as_ref().is_some_and(passed) && tried != Some(self)
+    }
+
+    /// It as the end of a start.
+    pub fn seen(&self) -> Seen {
+        Seen::Waits {
+            on: self.on,
+            why: self.why.clone(),
+        }
+    }
 }
 
 /// An act as GitHub takes it and shows it.
@@ -310,6 +380,21 @@ pub(crate) trait OnGitHub {
 
     /// What GitHub shows of the act since `before`. `link` is the run that its start gave.
     fn stood(&self, github: &Gh, before: &Before, link: Option<&str>) -> Result<Stood, GitHubError>;
+
+    /// Whether it waits, after the look `before` its start, for what can pass.
+    fn may_wait(&self, _: &Before) -> bool {
+        false
+    }
+
+    /// What holds it back for a time only, where the owner pressed it, and how GitHub tells it.
+    fn waits(&self, _: &Gh, _: &Before) -> Option<HeldBack> {
+        None
+    }
+
+    /// The pull request whose rules hold it back; none for an act on none.
+    fn ruled(&self) -> Option<&PullRequestRef> {
+        None
+    }
 
     /// Asks GitHub to do it, on the account of `sign`, and gives the run it started, where it starts one.
     /// A run it has just made is asked for `again`.
@@ -354,6 +439,10 @@ pub(crate) enum Ended {
     },
     /// Nothing was started, or GitHub said no, and why.
     Refused(String),
+    /// GitHub didn't take it as it stands now, and why: that can pass.
+    HeldBack(String),
+    /// Nothing was started, as GitHub takes no call for a while, and how it says so.
+    Limited(String),
     /// Nobody can tell from its end alone, and why.
     Open(String),
 }
@@ -394,4 +483,8 @@ pub trait Acting {
 
     /// Reads what became of `act`. `link` is the run its start gave, where that was stored.
     fn seen(&self, act: &Act, before: &Before, link: Option<&str>) -> Seen;
+
+    /// What holds back `act`, which the owner pressed, for a time only; none where nothing does, and where it can't be
+    /// done any more.
+    fn waits(&self, act: &Act, before: &Before) -> Option<HeldBack>;
 }

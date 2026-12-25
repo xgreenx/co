@@ -114,6 +114,11 @@ impl<'t> Entry<'t> {
             Said::Verdict(verdict) => Some(verdict),
         }
     }
+
+    /// The verdict it is, where that counts: one given beside the seats fills no place and holds no merge.
+    pub fn counted(&self) -> Option<&'t Verdict> {
+        self.verdict().filter(|verdict| verdict.beside.is_none())
+    }
 }
 
 /// Verdicts read together: the review groups they leave unapproved.
@@ -442,7 +447,7 @@ impl Task {
         let sha = entry.sha().map_or("", ShortSha::short_sha);
         let verdict = entry
             .verdict()
-            .map(|v| format!(" · {}", v.decision))
+            .map(|v| format!(" · {}{}", v.decision, v.place()))
             .unwrap_or_default();
         format!("## {} · {} ({who}) at {sha}{verdict}", entry.event.at, entry.role())
     }
@@ -467,7 +472,7 @@ impl Task {
         let authored = self.self_reviewer(pr).is_some();
         let mut heads: IndexMap<Option<&Sha>, Round> = IndexMap::new();
         for entry in self.thread(&pr.into()) {
-            let Some(verdict) = entry.verdict() else {
+            let Some(verdict) = entry.counted() else {
                 continue;
             };
             if verdict.decision != Decision::Changes || (authored && entry.own) {
@@ -665,7 +670,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 }
                 None => {}
             }
-            if task.replaced(entry) {
+            if entry.counted().is_none() || task.replaced(entry) {
                 continue;
             }
             let late = verdict.decision == Decision::Changes && linked.is_some() && !held.is_disjoint(&at);
@@ -712,7 +717,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let task = self.task;
         let mut last: IndexMap<(&str, &str), &'t Verdict> = IndexMap::new();
         for entry in task.thread(&pr.into()) {
-            if let Some(verdict) = entry.verdict() {
+            if let Some(verdict) = entry.counted() {
                 last.insert((task.member_id(&entry.event.session), verdict.role.as_str()), verdict);
             }
         }
@@ -781,7 +786,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             // A review from another thread decided none of these.
             return Ok(objectors.clone());
         };
-        let approved = |entry: &&Entry<'t>| entry.verdict().is_some_and(|v| v.decision == Decision::Approve);
+        let approved = |entry: &&Entry<'t>| entry.counted().is_some_and(|v| v.decision == Decision::Approve);
         let dropped: BTreeSet<(&str, &str)> = thread[at..]
             .iter()
             .filter(approved)
@@ -790,7 +795,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         // A seat handed back to re-review this commit (`overruled`) brings the lead a new call with its answer here.
         let recast: BTreeSet<(&str, &str)> = thread[at + 1..]
             .iter()
-            .filter(|entry| entry.verdict().is_some_and(|v| v.sha.as_ref() == sha))
+            .filter(|entry| entry.counted().is_some_and(|v| v.sha.as_ref() == sha))
             .filter_map(|entry| task.seat(entry))
             .collect();
         let older: BTreeSet<(&str, &str)> = self

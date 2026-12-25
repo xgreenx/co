@@ -5,14 +5,14 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
-use co_core::{Acts, Blocker, Config, Doer, Refusal};
-use co_github::{ActError, Acting, Before, MergeMethod, Seen};
+use co_core::{Acts, Blocker, Config, Doer, Refusal, Sha};
+use co_github::{ActError, Acting, Before, HeldBack, MergeMethod, Seen};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
 use co_messages::messages::record::{Awaited, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
-use co_messages::msg::press::{Busy, Looks, Pressing};
+use co_messages::msg::press::{Busy, Looks, Pressing, Waiting};
 use co_messages::send::Secrets;
 use co_messages::word::Words;
 use co_page::waits::{OnOwner, OwnerWaits};
@@ -39,8 +39,8 @@ impl Looks for Ready {
         Ok(Look::Ready(Box::new(shown)))
     }
 
-    fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
-        self.look(act)
+    fn mended(&self, _: &Act) -> Result<Option<Sha>, Refusal> {
+        Ok(None)
     }
 }
 
@@ -55,6 +55,10 @@ impl Acting for Ready {
 
     fn seen(&self, _: &Act, _: &Before, _: Option<&str>) -> Seen {
         unreachable!("nobody presses")
+    }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<HeldBack> {
+        None
     }
 }
 
@@ -77,6 +81,7 @@ impl Company {
             acting: Arc::new(Ready),
             secrets: Arc::new(Ready),
             busy: Busy::default(),
+            waiting: Waiting::default(),
         });
         buttons.read_due();
         Ok(Arc::new(buttons))

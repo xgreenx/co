@@ -22,8 +22,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use co_core::company::OWNER;
 use co_core::{
-    Account, Acts, ActsError, Build, Clock, Command, CommandRunner, ConfigError, Env, IfThere as _, Repo, RunError,
-    System, SystemClock,
+    Account, Acts, ActsError, Build, Clock, Command, CommandRunner, ConfigError, Env, IfThere as _, Refuses, Repo,
+    RunError, System, SystemClock,
 };
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
@@ -205,6 +205,8 @@ pub enum AppError {
     #[error(transparent)]
     Io(#[from] io::Error),
 }
+
+impl Refuses for AppError {}
 
 /// A token's permissions, each name with its access, in the order written; two are equal whatever their order.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -635,10 +637,10 @@ impl TokenCache {
 }
 
 /// The `key=value` lines of git's credential protocol, the last of a key winning.
-struct Fields(BTreeMap<String, String>);
+pub(crate) struct Fields(BTreeMap<String, String>);
 
 impl Fields {
-    fn of(text: &str) -> Fields {
+    pub(crate) fn of(text: &str) -> Fields {
         Fields(
             text.lines()
                 .filter_map(|line| line.split_once('='))
@@ -657,7 +659,7 @@ impl Fields {
     }
 
     /// The repository a credential request names on github.com over HTTPS; none for any other host or protocol.
-    fn github_repo(&self) -> Result<Option<String>, AppError> {
+    pub(crate) fn github_repo(&self) -> Result<Option<String>, AppError> {
         if self.field("protocol") != Some("https") || self.field("host") != Some("github.com") {
             return Ok(None);
         }

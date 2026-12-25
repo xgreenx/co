@@ -171,6 +171,7 @@ impl Desk {
             no_deadline: false,
             moved_from: None,
             asks_back: false,
+            files: Vec::new(),
             follows: None,
             offer: false,
             wake: None,
@@ -241,6 +242,7 @@ impl Desk {
             browser: "the laptop".to_owned(),
             button: item.button.clone(),
             step: 0,
+            head: None,
             before: nothing_before(at),
         }));
     }

@@ -6,6 +6,7 @@ mod judge;
 mod judged;
 mod missing;
 mod owners;
+mod pins;
 mod read;
 mod status;
 mod turn;
@@ -19,7 +20,7 @@ use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
     At, Blocker, Body, Chatted, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
-    Refusal, Refuses, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Verdict, WordId,
+    Refusal, Refuses, ReleaseRef, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Verdict, WordId,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -286,6 +287,8 @@ pub struct Task {
     pub pr_rows: IndexMap<PullRequestRef, String>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
+    /// Each release its plan names that GitHub showed as published.
+    pub published: BTreeSet<ReleaseRef>,
     /// Each linked PR's importances its team lead tagged it with, in order: their review groups join its paths'.
     pub tags: IndexMap<PullRequestRef, Vec<String>>,
     /// Each tagged PR's review groups by importance, as routing.toml gave them at the tag: the turn adds those of the
@@ -459,6 +462,9 @@ impl Task {
             }
             Body::PrSettled(settled) => {
                 self.settled.insert(settled.url.clone(), Recorded::of(&event, settled));
+            }
+            Body::Published(published) => {
+                self.published.insert(published.release.clone());
             }
             Body::PrTagged(tagged) => {
                 let tags = self.tags.entry(tagged.url.clone()).or_default();

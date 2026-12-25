@@ -69,8 +69,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(Whose::NotYet);
         }
         let approves = !stops.is_empty();
-        // GitHub merges it by itself then, and a merge's button would come second.
-        let act = match approves && standing.merge.by_itself {
+        // GitHub merges it by itself then, and a merge's button would come second. The owner can't approve their own.
+        let approval_merges = approves && standing.merge.by_itself && !standing.ci.opener.is_owner();
+        let act = match approval_merges {
             true => self.approval_of(github, pr)?,
             false => self.merge_of(github, pr, approves)?,
         };

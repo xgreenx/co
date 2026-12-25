@@ -386,6 +386,43 @@ mod times {
     }
 }
 
+/// `Gh::published` answers no only for a repository GitHub showed: a row that waits for one it hides would wait unheard.
+mod published {
+    use super::*;
+
+    fn read(answer: &str) -> (ScriptedGh, Result<bool, GitHubError>) {
+        let script = ScriptedGh::new(&[Answer::ok(answer)]);
+        let release = "release:o/r@v1.2".parse().expect("a release");
+        let found = script.gh().published(&release);
+        (script, found)
+    }
+
+    /// Break: take a draft for a release that is out, or the missing one.
+    #[test]
+    fn a_release_is_out_once_it_is_no_draft() {
+        let answers = [
+            (r#"{"isDraft": false}"#, true),
+            (r#"{"isDraft": true}"#, false),
+            ("null", false),
+        ];
+        for (release, out) in answers {
+            let (script, found) = read(&format!(r#"{{"data": {{"repository": {{"release": {release}}}}}}}"#));
+            assert_eq!(found.expect("an answer"), out, "{release}");
+            let call = &script.calls()[0];
+            for field in ["owner=o", "name=r", "tag=v1.2"] {
+                assert!(call.contains(&field.to_owned()), "{call:?}");
+            }
+        }
+    }
+
+    /// Break: read a repository GitHub does not show as one without the release.
+    #[test]
+    fn a_repository_github_does_not_show_raises() {
+        let (_script, found) = read(r#"{"data": {"repository": null}}"#);
+        assert!(matches!(found, Err(GitHubError::Unreadable { .. })), "{found:?}");
+    }
+}
+
 /// `Gh::file_text` answers no file only for a commit it read: a note whose source it calls gone is judged again.
 mod file_text {
     use super::*;

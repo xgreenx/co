@@ -135,7 +135,7 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
         let end = match &seen {
             Seen::Done { .. } => MergeEnd::Merged,
             Seen::Unknown { until: None, .. } => MergeEnd::Otherwise,
-            Seen::Unknown { until: Some(_), .. } | Seen::Runs { .. } => return Ok(()),
+            Seen::Unknown { until: Some(_), .. } | Seen::Runs { .. } | Seen::Waits { .. } => return Ok(()),
             // GitHub's refusal and a merge by somebody else read alike there.
             Seen::NotDone { .. } => match self.github.pr_states(std::slice::from_ref(pr)) {
                 Ok(states) if states.get(pr).is_some_and(|state| *state != PrState::Merged) => MergeEnd::Refused,
