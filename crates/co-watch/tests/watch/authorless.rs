@@ -165,6 +165,7 @@ fn a_request_that_another_member_took_over_is_told_anew_once_that_one_is_off() {
     let mut orphans = Orphans::new();
     orphans.off("dry-developer");
     assert_eq!(orphans.told().len(), 1);
+    orphans.desk.hire("local_peer", "dry-peer", "developer");
     orphans.write("local_peer", linked(URL));
     assert_eq!(orphans.told(), []);
     orphans.off("dry-peer");
