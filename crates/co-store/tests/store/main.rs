@@ -7,6 +7,7 @@ mod beside;
 mod board;
 mod copy;
 mod directory;
+mod guard;
 mod index;
 mod journal;
 mod log;

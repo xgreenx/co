@@ -227,6 +227,7 @@ impl Store {
         self.start()?;
         writing.hold(self.lock()?);
         if self.git {
+            self.guard();
             self.settle()?;
         }
         let mut write = Write::new(self);

@@ -5,6 +5,7 @@
 mod copy;
 mod files;
 mod git;
+mod guard;
 mod journal;
 mod live;
 mod logs;
