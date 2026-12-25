@@ -1,7 +1,7 @@
 //! The settings a long-running job read, written down as it reads them, so an update starts anew only the jobs whose
 //! files changed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -14,7 +14,7 @@ use sha2::{Digest as _, Sha256};
 static NOTES: Mutex<Option<Noted>> = Mutex::new(None);
 
 /// What a job found where it looked for a setting.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Found {
     /// No file stood there.
@@ -57,10 +57,10 @@ pub struct Noted {
     /// The note's own file; it is not written into the note.
     #[serde(skip)]
     file: PathBuf,
-    /// Files read from the disk.
-    pub disk: BTreeMap<PathBuf, Found>,
+    /// Files read from the disk, each with every find since the start: a job may hold what it read first.
+    pub disk: BTreeMap<PathBuf, BTreeSet<Found>>,
     /// Files read as origin's main holds them, each by the path it has in the checkout.
-    pub main: BTreeMap<PathBuf, Found>,
+    pub main: BTreeMap<PathBuf, BTreeSet<Found>>,
 }
 
 /// Where a setting was read from.
@@ -117,16 +117,16 @@ impl Noted {
         }
     }
 
-    /// Notes that `found` stood at `path` in `source`, and writes the notes again where that is new.
+    /// Notes that `found` stood at `path` in `source`, beside what was found there before, and writes the notes again
+    /// where that is new.
     pub fn note(&mut self, source: Source, path: &Path, found: Found) -> io::Result<()> {
         let read = match source {
             Source::Disk => &mut self.disk,
             Source::Main => &mut self.main,
         };
-        if read.get(path) == Some(&found) {
+        if !read.entry(path.to_owned()).or_default().insert(found) {
             return Ok(());
         }
-        read.insert(path.to_owned(), found);
         self.write()
     }
 

@@ -1,7 +1,7 @@
 //! How the new binary takes over: the link turns to it, the launchd jobs restart onto it, and what no link
 //! needs any more is removed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -114,16 +114,18 @@ impl Job {
         }
     }
 
-    /// Whether a setting that this job noted in `bin` now reads otherwise, or it has no notes that read, so it must
+    /// Whether a find of a setting that this job noted in `bin` now reads otherwise, or it has no notes that read, so it must
     /// start anew to read what stands. `now` says what a read of a path from a source finds now, in the kind of the
     /// note; none where it cannot tell.
     pub(crate) fn unsettled(self, bin: &Path, now: impl Fn(Source, &Path, &Found) -> Option<Found>) -> bool {
         let Some(noted) = Noted::of(&bin.join(self.notes())) else {
             return true;
         };
-        let changed = |source, read: &BTreeMap<PathBuf, Found>| {
-            read.iter()
-                .any(|(path, found)| now(source, path, found).as_ref() != Some(found))
+        let changed = |source, read: &BTreeMap<PathBuf, BTreeSet<Found>>| {
+            let mut finds = read
+                .iter()
+                .flat_map(|(path, finds)| finds.iter().map(move |found| (path, found)));
+            finds.any(|(path, found)| now(source, path, found).as_ref() != Some(found))
         };
         changed(Source::Disk, &noted.disk) || changed(Source::Main, &noted.main)
     }

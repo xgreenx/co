@@ -1806,6 +1806,28 @@ fn a_setting_read_from_origin_s_main_is_compared_with_origin_s_main() {
     assert_eq!(checkout.kicks(), [Job::Page.kickstart()]);
 }
 
+/// A job may hold the text it read first of a file it read again since: each find counts.
+/// Break: note a later find in the place of the earlier, and the page keeps its first `page.toml` once it read the new one.
+#[test]
+fn a_job_that_read_a_file_twice_restarts_when_either_text_is_gone() {
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    let page = checkout.root.join("build").join("page.toml");
+    fs::write(&page, "two").expect("the page's settings");
+    checkout.root.commit_paths(&["build"], "two");
+    checkout.merged();
+    let mut noted = Noted::new(checkout.bin.join(Job::Page.notes()));
+    for text in ["one", "two"] {
+        noted
+            .note(Source::Disk, &page, Found::text(text))
+            .expect("the page's notes");
+    }
+
+    checkout.update(&[("LOADED", "1")]);
+
+    assert_eq!(checkout.kicks(), [Job::Page.kickstart()]);
+}
+
 /// Break: ask the index for the settings, and the services restart for a change nobody committed.
 #[test]
 fn staged_settings_restart_nothing_until_they_are_committed() {
