@@ -64,6 +64,7 @@ fn verdict(url: &str, role: &str, decision: Decision) -> Verdict {
         since: None,
         since_bytes: 0,
         unled: false,
+        beside: None,
     }
 }
 

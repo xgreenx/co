@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use clap::Parser;
 use co_cli::cmd::company::{CompanyArgs, VerdictReads};
 use co_cli::{Command as _, Context};
+use co_core::Home;
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{
@@ -32,6 +33,7 @@ use co_messages::messages::record::Wake;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
+use co_messages::word::AnswerRoomRoute;
 use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
@@ -85,6 +87,8 @@ struct Queue {
     resolved: Vec<Resolve>,
     /// Whether the caller asked for the owner's decisions new to it.
     decided: bool,
+    /// Whether a member's file has room.
+    roomy: bool,
 }
 
 /// What a route is asked: a message, a resolution of an ask, the id of a message to show, or a task.
@@ -243,6 +247,7 @@ impl Case {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
                 }
+                (AnswerRoomRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").roomy),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
                 (ReadRoute::NAME, Some(Written::Read(ids)), _) => {
                     let read = |item: &Item| matches!(item, Item::Unread { id, .. } if ids.contains(id));
@@ -403,6 +408,47 @@ impl Case {
         fs::write(&path, text).expect("a saved file");
         path.display().to_string()
     }
+}
+
+/// Breaks: store a note's file without asking for room, and refused notes fill the disk; or take it from anywhere, and a
+/// credential goes out; or read no text, and one inside a file does.
+#[test]
+fn a_note_s_file_comes_from_the_member_s_folder_and_needs_room() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    case.plan("| task | owner | state |\n|---|---|---|\n| A. the oven | dev-9 | open |\n");
+    let own = Home::at(case.home.path()).work().join("dev-9");
+    fs::create_dir_all(&own).expect("its folder");
+    let picture = own.join("oven.png");
+    fs::write(&picture, "\u{89}PNG").expect("a picture");
+    let picture = picture.display().to_string();
+    let elsewhere = case.saved("oven.png", "a picture");
+    let tell = |file: &str| {
+        case.co(
+            "dev-9",
+            &["tell", &case.task, "--body-file", "-", "--file", file],
+            "It bakes.",
+        )
+    };
+    let full = tell(&picture);
+    assert!(full.err.contains("no room for a file"), "{}", full.err);
+    post.1.lock().expect("the queue").roomy = true;
+    let outside = tell(&elsewhere);
+    assert!(outside.err.contains("a file goes out from there"), "{}", outside.err);
+    let notes = || case.folder.store().load(&case.task).expect("the task").notes().count();
+    let keys = own.join("keys.txt");
+    fs::write(&keys, format!("AKIA{}\n", "B".repeat(16))).expect("a text");
+    let secret = tell(&keys.display().to_string());
+    assert!(
+        secret.err.contains("keys.txt holds what looks like a credential"),
+        "{}",
+        secret.err
+    );
+    assert_eq!(notes(), 0);
+    let told = tell(&picture);
+    assert_eq!(told.code, Some(0), "{}", told.err);
+    assert_eq!(notes(), 1);
 }
 
 /// Breaks: ask for a row as before, and the command is refused; list by the task alone, and the architect reads the
@@ -1645,6 +1691,25 @@ fn the_approval_that_completes_those_required_messages_the_team_lead_once() {
     assert_eq!(desk.sent.waiting(), 0, "nobody else hears");
 }
 
+/// Break: name each approve since the lead's own verdict, whether or not it counts.
+#[test]
+fn the_team_lead_hears_of_no_approval_that_fills_no_seat() {
+    let desk = Desk::new();
+    let limits = desk.build.join("limits.toml");
+    fs::remove_file(&limits).expect("the shipped limits");
+    let limited = "[[limit]]\nmember = \"extra\"\nnever = \"reviews\"\nreason = \"a word\"\n";
+    fs::write(limits, limited).expect("one limit");
+    desk.case.hire("extra", "developer");
+    desk.approve(&["developer", "security-auditor", "team-lead", "architect"]);
+    let out = desk.approve(&["extra"]);
+    assert!(out.contains("beside the seats"), "{out}");
+    desk.approve(&["peer"]);
+    assert_eq!(
+        desk.inbox("team-lead"),
+        [desk.complete("architect (dry-architect), developer (dry-peer)")]
+    );
+}
+
 /// test_the_team_leads_own_approval_messages_nobody. Break: tell every lead, and the lead hears of its own approve.
 #[test]
 fn the_team_leads_own_approval_messages_nobody() {
@@ -1949,6 +2014,7 @@ fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
             text: format!("{}: recorded: developer {decision} on {URL} at {HEAD}", desk.case.task),
             notice: true,
             ask: false,
+            files: Vec::new(),
         };
         assert_eq!(desk.sent.1.lock().expect("the queue").resolved, [answer], "{decision}");
         assert_eq!(settled(&printed), [SETTLED], "{decision}");

@@ -278,6 +278,7 @@ impl Reader {
                     since: _,
                     since_bytes: _,
                     unled: _,
+                    beside: _,
                 } = verdict;
                 let did = Did::Judged {
                     pr: subject.pull_request().cloned(),

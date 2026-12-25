@@ -11,7 +11,7 @@ use co_core::{At, Build, Config, MemberName, Orbit, Refusal, TaskId, Way, WordId
 use co_fixtures::clock::Hands;
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
-use co_messages::files::{FileKind, Files, MOST, Picked, Sum};
+use co_messages::files::{FileKind, Files, LARGEST, MOST, Picked, Sum};
 use co_messages::word::{Came, Company, Form, FormId, NotSaid, Said, Word, Words};
 use co_store::called::called;
 use jiff::{SignedDuration, Timestamp};
@@ -23,8 +23,8 @@ const NOW: &str = "2026-12-23T18:00:00+00:00";
 /// A company of one member, one kind of worker, one open task and one item on its owner's list.
 struct Studio {
     item: Mutex<Option<Item>>,
-    /// The files its members' notes carry; none where the notes do not read.
-    carried: Mutex<Option<BTreeSet<Sum>>>,
+    /// The files of its members' answers and notes; none where the notes do not read.
+    files: Mutex<Option<BTreeSet<Sum>>>,
 }
 
 impl Company for Studio {
@@ -53,9 +53,9 @@ impl Company for Studio {
         Ok(None)
     }
 
-    fn carried(&self) -> Result<BTreeSet<Sum>, Refusal> {
-        let carried = self.carried.lock().expect("the notes").clone();
-        carried.ok_or_else(|| Refusal::new("a log does not load"))
+    fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        let files = self.files.lock().expect("the files").clone();
+        files.ok_or_else(|| Refusal::new("a log does not load"))
     }
 }
 
@@ -72,7 +72,7 @@ impl Desk {
         let folder = tempfile::tempdir().expect("a folder");
         let studio = Arc::new(Studio {
             item: Mutex::new(Some(question("Which colour?"))),
-            carried: Mutex::new(Some(BTreeSet::new())),
+            files: Mutex::new(Some(BTreeSet::new())),
         });
         let clock = Arc::new(Hands::at(at(NOW).into()));
         let words = Desk::words(folder.path(), &studio, &clock);
@@ -732,12 +732,29 @@ fn a_file_of_a_later_co_s_kind_keeps_its_word_and_stays() {
     assert_eq!(desk.files().path(&sent.sum).expect("the folder reads"), Some(named));
 }
 
-/// Breaks: delete by age alone, and a file the owner sent or a note carries is gone a day later; or take notes that do
+/// Break: count the disk alone, and refused answers fill it.
+#[test]
+fn a_file_has_room_while_fewer_than_ten_of_the_largest_wait() {
+    let desk = Desk::open();
+    let room = || desk.words.room().expect("the files read");
+    let folder = desk.folder.path().join("files");
+    assert!(room());
+    for n in 0..10 {
+        assert!(room(), "{n} wait");
+        let file = File::create(folder.join(format!("{n:064}.bin"))).expect("a file");
+        file.set_len(LARGEST).expect("its length");
+        file.set_modified(Timestamp::from(at(NOW)).into()).expect("its time");
+    }
+    assert!(!room(), "ten wait");
+}
+
+/// Breaks: delete by age alone, or by the words alone, and a file of the talk is gone a day later; or take notes that do
 /// not read for none.
 #[test]
-fn a_file_no_word_names_goes_after_a_day() {
+fn a_file_no_word_or_answer_names_goes_after_a_day() {
     let desk = Desk::open();
     let (sent, left) = (desk.picked("sent.txt", b"sent"), desk.picked("left.txt", b"left"));
+    let answered = desk.picked("answered.txt", b"answered");
     desk.send(1, line("Look."), vec![sent.clone()]).expect("written");
     let half = desk.folder.path().join("files/00.part");
     fs::write(&half, "half").expect("a file cut short");
@@ -759,14 +776,11 @@ fn a_file_no_word_names_goes_after_a_day() {
     desk.words.room().expect("the files read");
     assert!(held(&left) && !half.exists());
     age(25);
-    let notes = |carried| *desk.studio.carried.lock().expect("the notes") = carried;
-    notes(None);
+    let files = |files| *desk.studio.files.lock().expect("the files") = files;
+    files(None);
     desk.words.room().expect("the files read");
-    assert!(held(&left), "it may be a note's");
-    notes(Some(BTreeSet::from([left.sum.clone()])));
+    assert!(held(&answered) && held(&left), "a note may carry them");
+    files(Some(BTreeSet::from([answered.sum.clone()])));
     desk.words.room().expect("the files read");
-    assert!(held(&left), "a note carries it");
-    notes(Some(BTreeSet::new()));
-    desk.words.room().expect("the files read");
-    assert!(held(&sent) && !held(&left));
+    assert!(held(&sent) && held(&answered) && !held(&left));
 }

@@ -88,6 +88,7 @@ impl On<'_> {
             since: None,
             since_bytes: 0,
             unled: false,
+            beside: None,
         }
     }
 }
@@ -250,6 +251,7 @@ impl Case {
             since: None,
             since_bytes: since.map_or(0, |(_, bytes)| bytes),
             unled: false,
+            beside: None,
         }
     }
 
@@ -681,6 +683,67 @@ fn a_peer_bound_to_a_member_that_links_prs_reviews_its_prs() {
         [("local_peer", "local_developer"), ("local_x", "local_architect")]
     );
     assert_eq!(task.reviewers(&pull(URL), &groups(&[&["developer"]])), ["local_peer"]);
+}
+
+/// Breaks: count a verdict beside the seats as any other; or take it for its member's last, and the approve given before
+/// the limit came is gone at the next head.
+#[test]
+fn a_verdict_beside_the_seats_fills_no_place_and_holds_no_merge() {
+    let mut case = Case::new();
+    let beside = |who: &str, decision| Verdict {
+        beside: Some("takes no reviews (a word)".to_owned()),
+        ..On::pr(HEAD, &[]).ballot(who, decision)
+    };
+    case.by("peer", beside("developer", Decision::Approve));
+    case.by("architect", beside("architect", Decision::Changes));
+    let task = case.task();
+    let mut carry = NoCarry;
+    let mut turns = task.turns(&mut carry);
+    let Ok(reviews) = turns.reviews(&pull(URL), Some(&commit_id(HEAD)));
+    assert!(reviews.is_empty(), "{reviews:?}");
+    let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(HEAD)), None);
+    assert!(objectors.is_empty(), "{objectors:?}");
+    assert!(task.rounds(&pull(URL)).is_empty());
+    let thread = task.thread(&subject(URL));
+    let shown = thread.last().map(|entry| task.heading(entry)).expect("an entry");
+    assert!(shown.ends_with("changes, beside the seats"), "{shown}");
+
+    let mut case = Case::new();
+    case.verdict("peer", Decision::Approve, On::pr(HEAD, &[]));
+    case.by("peer", beside("developer", Decision::Changes));
+    let task = case.task();
+    let Ok(reviews) = task.turns(&mut NoCarry).reviews(&pull(URL), Some(&commit_id(HEAD)));
+    let stands = reviews.get("developer").map(|verdict| verdict.decision);
+    assert_eq!(stands, Some(Decision::Approve), "the place filled before");
+}
+
+/// The team lead approved over a member's `changes`; what the member says beside the seats takes nothing from that.
+/// Breaks: let `approved` of `Turns::fresh` read any verdict, and the first case turns; let `recast`, and the second.
+#[test]
+fn a_verdict_beside_the_seats_leaves_the_leads_decision_as_it_is() {
+    let mut fresh = Vec::new();
+    for (at, later) in [(HEAD, Decision::Approve), (OLD, Decision::Changes)] {
+        let mut case = Case::new();
+        // The changes at the older commit count at this one, which the thread already held.
+        case.review("peer", HEAD, Decision::Approve);
+        case.review("peer", at, Decision::Changes);
+        case.review("team-lead", HEAD, Decision::Approve);
+        let beside = Verdict {
+            beside: Some("takes no reviews (a word)".to_owned()),
+            ..On::pr(HEAD, &[]).ballot("developer", later)
+        };
+        case.by("peer", beside);
+        let task = case.task();
+        let mut carry = NoCarry;
+        let mut turns = task.turns(&mut carry);
+        let (pr, head) = (pull(URL), commit_id(HEAD));
+        let Ok(objectors) = turns.objectors(&pr, Some(&head), None);
+        assert_eq!(objectors.len(), 1, "the changes that counted, at {at}");
+        let Ok(reviews) = turns.reviews(&pr, Some(&head));
+        let Ok(seats) = turns.fresh(&pr, Some(&head), reviews["team-lead"], &objectors);
+        fresh.push(seats.len());
+    }
+    assert_eq!(fresh, [0, 0]);
 }
 
 /// Each verdict a minute apart, so the round's time names one verdict. Break: take the first request's time, and the

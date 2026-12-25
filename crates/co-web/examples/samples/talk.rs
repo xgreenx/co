@@ -59,7 +59,7 @@ impl WordCompany for Led {
         Ok(Some(LEAD.into()))
     }
 
-    fn carried(&self) -> Result<BTreeSet<Sum>, Refusal> {
+    fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
         Ok(BTreeSet::new())
     }
 }

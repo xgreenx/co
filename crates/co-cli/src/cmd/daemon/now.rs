@@ -63,13 +63,16 @@ impl Company for Now {
         })
     }
 
-    fn carried(&self) -> Result<BTreeSet<Sum>, Refusal> {
-        self.staff.read(|index, _| {
+    fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        let notes = self.staff.read(|index, _| {
             if let Some((task, why)) = index.broken().iter().next() {
                 return Err(Refusal::new(format!("the log of {task} does not load: {why}")));
             }
             let files = index.tasks().flat_map(Task::notes).flat_map(|note| &note.told.files);
-            Ok(files.map(|file| file.sum.clone()).collect())
-        })?
+            Ok(files.map(|file| file.sum.clone()).collect::<BTreeSet<_>>())
+        })??;
+        Ok(self
+            .room
+            .read(|mailroom| mailroom.files().union(&notes).cloned().collect()))
     }
 }

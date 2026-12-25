@@ -96,8 +96,8 @@ impl Company for Listed {
         Ok(None)
     }
 
-    fn carried(&self) -> Result<BTreeSet<Sum>, Refusal> {
-        Ok(BTreeSet::new())
+    fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
+        Ok(self.0.read(|mailroom| mailroom.files().clone()))
     }
 }
 

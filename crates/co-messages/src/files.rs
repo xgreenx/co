@@ -1,4 +1,5 @@
-//! The files the owner sends with a word, as this machine keeps them: each once, under the sum of its bytes.
+//! The files that go with the owner's words and with the answers to them, as this machine keeps them: each once, under
+//! the sum of its bytes.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -17,7 +18,7 @@ use crate::door::Random as _;
 
 /// The most bytes one file has.
 pub const LARGEST: u64 = 50 * 1024 * 1024;
-/// The most files one word carries.
+/// The most files that go with one word or one answer.
 pub const MOST: usize = 10;
 /// How long a file waits for a word that names it.
 const WAITS: SignedDuration = SignedDuration::from_hours(24);
@@ -111,6 +112,12 @@ pub struct Picked {
     pub name: FileName,
 }
 
+impl From<Attached> for Picked {
+    fn from(Attached { sum, name, .. }: Attached) -> Picked {
+        Picked { sum, name }
+    }
+}
+
 impl Picked {
     /// Whether `file` is what this names.
     pub fn names(&self, file: &Attached) -> bool {
@@ -139,7 +146,16 @@ pub struct Stored {
     pub size: u64,
 }
 
-/// The folder of the owner's files.
+impl Stored {
+    /// The file as it goes with a word or an answer, under `name`.
+    pub fn named(self, name: impl Into<FileName>) -> Attached {
+        let Stored { sum, kind, size } = self;
+        let name = name.into();
+        Attached { sum, name, kind, size }
+    }
+}
+
+/// The folder of the files.
 #[derive(Clone, Debug)]
 pub struct Files {
     folder: PathBuf,
@@ -181,6 +197,18 @@ impl Files {
         }))
     }
 
+    /// `picked` as this machine holds it; none where it doesn't.
+    pub(crate) fn attached(&self, picked: &Picked) -> io::Result<Option<Attached>> {
+        let stored = self.get(&picked.sum)?;
+        Ok(stored.map(|stored| stored.named(picked.name.clone())))
+    }
+
+    /// Whether the disk has room for one more file.
+    fn fits(&self) -> io::Result<bool> {
+        self.make()?;
+        Ok(self.folder.free_space()? >= LARGEST + SPARE)
+    }
+
     /// Makes the folder where there is none: nobody else reads in it.
     fn make(&self) -> io::Result<()> {
         self.folder.make_own()
@@ -207,7 +235,7 @@ impl Files {
         })
     }
 
-    /// Deletes each file that that `named` does not say yes to for a day, and each that stopped arriving an hour ago. Whether
+    /// Deletes each file that `named` denies and that waited a day, and each that stopped arriving an hour ago. Whether
     /// there is room for one more that waits, on the disk too.
     pub(crate) fn tidy(&self, named: impl Fn(&Sum) -> bool, now: Timestamp) -> io::Result<bool> {
         self.make()?;
@@ -232,7 +260,7 @@ impl Files {
             }
             fs::remove_file(entry.path())?;
         }
-        Ok(waiting + LARGEST <= WAITING && self.folder.free_space()? >= LARGEST + SPARE)
+        Ok(waiting + LARGEST <= WAITING && self.fits()?)
     }
 }
 

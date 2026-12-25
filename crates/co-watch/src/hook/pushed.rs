@@ -28,7 +28,8 @@ impl<'p> Pushed<'p> {
         Pushed::reviewers_of(self.task, self.url, Some(self.head), gone)
     }
 
-    /// The same for the PR `url` of `task` at `head`; with none, whoever gave it a verdict at any head.
+    /// The same for the PR `url` of `task` at `head`; with none, whoever gave it a verdict at any head. One beside the
+    /// seats asks for no other.
     pub(crate) fn reviewers_of(
         task: &'p Task,
         url: &PullRequestRef,
@@ -38,7 +39,7 @@ impl<'p> Pushed<'p> {
         let mut given = BTreeMap::new();
         for event in &task.events {
             match &event.body {
-                Body::Verdict(verdict) if verdict.subject.pull_request() == Some(url) => {
+                Body::Verdict(verdict) if verdict.beside.is_none() && verdict.subject.pull_request() == Some(url) => {
                     let here = head.is_some() && verdict.sha.as_ref() == head;
                     *given.entry(task.member_id(&event.session)).or_insert(false) |= here;
                 }

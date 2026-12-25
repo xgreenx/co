@@ -33,7 +33,7 @@ pub(crate) enum Piece<'p> {
         recorded: Vec<Recorded<'p>>,
     },
     /// An answer to a word.
-    Answer { to: &'p Said, message: Sent },
+    Answer { to: &'p Said, message: Box<Sent> },
     /// A note of a member that works on the task.
     Note { by: String, told: Told },
     /// A question of the task that waits on the owner, as the item of their list.

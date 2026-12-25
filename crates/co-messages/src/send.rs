@@ -1,6 +1,7 @@
 //! `msg.send`: a message from the asking member to a member's name, a session, `manager`, or one free member of a
 //! role, logged in the mailroom, which wakes every wait for it.
 
+use std::mem;
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
@@ -14,6 +15,7 @@ use co_store::roster::Directory;
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MergeAsk, Outgoing, Recipient, SendRoute, SentTo};
+use crate::files::Attached;
 use crate::members::{Reach, Staff};
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Wake, What};
@@ -48,6 +50,10 @@ pub trait Secrets: Send + Sync {
     fn without_secrets(&self, seen: Seen) -> Seen {
         match seen {
             Seen::NotDone { why } => Seen::NotDone { why: self.clean(why) },
+            Seen::Waits { on, why } => Seen::Waits {
+                on,
+                why: self.clean(why),
+            },
             Seen::Unknown { why, until } => Seen::Unknown {
                 why: self.clean(why),
                 until,
@@ -120,6 +126,8 @@ pub(crate) struct Resolves {
     /// Whether it is the recipient's own message to the sender: an answer to it asks nothing back even where it is no
     /// open ask.
     pub(crate) own: bool,
+    /// The files that go with the answer.
+    pub(crate) files: Vec<Attached>,
 }
 
 /// A message as it was logged.
@@ -148,7 +156,12 @@ impl Sending {
     /// Logs `ask` from the asking member, resolving `resolves` for it. That ask is read under the mailroom's lock, so
     /// two resolutions of one ask never both land. An answer that resolves none is the same answer sent again, or goes
     /// out as a message of its own.
-    pub(crate) fn send(&self, asking: &Asking, ask: Outgoing, resolves: Option<Resolves>) -> Result<Logged, Refusal> {
+    pub(crate) fn send(
+        &self,
+        asking: &Asking,
+        ask: Outgoing,
+        mut resolves: Option<Resolves>,
+    ) -> Result<Logged, Refusal> {
         self.check(&ask.text)?;
         if ask.merge.is_some() && !matches!(ask.kind, Kind::Ask) {
             return Err(Refusal::new("a merge line is an ask: send it without --notice."));
@@ -184,6 +197,10 @@ impl Sending {
             Kind::Ask | Kind::Answer | Kind::Notice | Kind::Offer => None,
         };
         let merge = ask.merge;
+        let files = resolves
+            .as_mut()
+            .map(|resolves| mem::take(&mut resolves.files))
+            .unwrap_or_default();
         let asks_back = answer && matches!(ask.kind, Kind::Ask);
         let follows = resolves
             .as_ref()
@@ -206,6 +223,7 @@ impl Sending {
                     to: Vec::new(),
                     address,
                     text: ask.text,
+                    files,
                     meeting: None,
                     notice: matches!(ask.kind, Kind::Notice | Kind::Prompt),
                     no_deadline: ask.no_deadline,

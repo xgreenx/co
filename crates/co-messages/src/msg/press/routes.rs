@@ -146,7 +146,10 @@ impl Presses {
             door.tend();
         }
         self.words.tend();
-        self.pressing.read_again();
+        self.pressing.read_again(|browser| match &self.door {
+            Some(door) => door.holds(browser).map_err(Refusal::from),
+            None => Ok(false),
+        });
         for kept in self.pressing.open_lists() {
             self.run(None, Some(kept.list.list));
         }
@@ -204,10 +207,13 @@ impl Presses {
                 return Ok(Became::SelfMerge { self_merge: *switch });
             }
             Sent::Press(press) => {
-                let begun = self.pressing.press(press, &browser.name.to_string(), grade)?;
+                let begun = self.pressing.press(press, browser, grade)?;
                 let stand = begun.stand();
                 self.run(Some(begun), None);
                 return Ok(Became::One(stand));
+            }
+            Sent::TakeBack { item } => {
+                return Ok(Became::One(self.pressing.take_back(*item)?));
             }
             Sent::GoOn { list, press } => (Some(self.pressing.go_on(*list, press, browser, grade)?), *list),
             Sent::PressList(press) => (None, self.pressing.press_list(press, browser, grade)?),

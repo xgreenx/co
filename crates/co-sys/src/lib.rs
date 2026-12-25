@@ -22,7 +22,7 @@ mod session;
 mod space;
 mod thread;
 
-pub use file::PlainFile;
+pub use file::{OpenedFile, PlainFile};
 pub use folder::OwnFolder;
 pub use lock::FileLock;
 #[cfg(target_os = "macos")]
