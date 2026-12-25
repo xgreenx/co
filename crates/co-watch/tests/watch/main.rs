@@ -10,6 +10,7 @@ mod authorless;
 mod calls;
 mod checks;
 mod conflicts;
+mod daemoncost;
 mod deadline;
 mod deploys;
 mod diskspace;
