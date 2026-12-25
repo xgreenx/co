@@ -65,6 +65,7 @@ use co_watch::leftapprovals::LeftApprovals;
 use jiff::tz::TimeZone;
 use thiserror::Error;
 
+use crate::about::About;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
 use crate::cmd::question::{AskArgs, BlockArgs};
@@ -256,6 +257,15 @@ impl Command for CompanyArgs {
         }
     }
 
+    fn about(&self) -> Option<About> {
+        match self {
+            CompanyArgs::Forward(args) => args.about(),
+            CompanyArgs::Verdict(args) => args.about(),
+            CompanyArgs::Pr(args) => args.about(),
+            CompanyArgs::Block(_) | CompanyArgs::Resolve(_) => None,
+        }
+    }
+
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         match self {
             CompanyArgs::Forward(args) => checked.hand(ctx, args),
@@ -335,6 +345,17 @@ impl From<SummaryArgs> for HowFar {
 impl Command for ForwardArgs {
     fn queue(&self) -> QueueCheck {
         QueueCheck::Forward
+    }
+
+    /// The rows it takes or ends; a step on a whole task waits on each unread message.
+    fn about(&self) -> Option<About> {
+        match self {
+            ForwardArgs::Take { row, with, .. } if !row.is_empty() => {
+                Some(About::default().rows(row.first().into_iter().chain(with)))
+            }
+            ForwardArgs::Finish { row, .. } => Some(About::default().rows(row.first())),
+            _ => None,
+        }
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
@@ -601,6 +622,14 @@ impl Command for VerdictArgs {
         match self.decision.or_else(typed) {
             Some(Decision::Changes) => QueueCheck::Stop(Stop::Changes),
             Some(Decision::Approve) | None => QueueCheck::Forward,
+        }
+    }
+
+    /// Its pull request; a verdict on a release, a push or a route waits on each unread message.
+    fn about(&self) -> Option<About> {
+        match &self.subject {
+            Subject::PullRequest(pr) => Some(About::requests([pr])),
+            Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
         }
     }
 
@@ -1026,7 +1055,8 @@ pub enum PrArgs {
     /// leaves to the owner unless --decision names the owner's recorded yes, while a member holds it or a request that
     /// its description links and its head joins, and for every PR while the owner's stop of all work stands. It names
     /// the reviews the change needs and lacks, and each test run build/approvals.toml asks for its files whose words no
-    /// merge line given holds, and merges. An unread message holds it, unless it is a notice.
+    /// merge line given holds, and merges. An unread message holds it that names one of them or its row, or no request and
+    /// no row at all; another is shown first.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -1360,6 +1390,17 @@ impl Command for PrArgs {
     /// A merge waits only on a message its merger has not read, which may say that the PR must not merge.
     fn passes(&self, item: &Item) -> bool {
         matches!(self, PrArgs::Merge(_)) && !matches!(item, Item::Unread { .. })
+    }
+
+    fn about(&self) -> Option<About> {
+        match self {
+            PrArgs::Merge(MergeArgs { url, re, reverts, .. }) => {
+                Some(About::requests(url.iter().chain(reverts)).lines(re))
+            }
+            PrArgs::Link { url, row, .. } => Some(About::requests([url]).rows(row)),
+            PrArgs::Tag { url, .. } | PrArgs::Unhold { url } => Some(About::requests([url])),
+            PrArgs::Diff(_) | PrArgs::State { .. } | PrArgs::Halves | PrArgs::Hold { .. } => None,
+        }
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
