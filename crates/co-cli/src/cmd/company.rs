@@ -65,7 +65,6 @@ use thiserror::Error;
 
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
-use crate::cmd::offer::RecentAsks as _;
 use crate::cmd::question::{AskArgs, BlockArgs};
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
@@ -339,8 +338,7 @@ impl Command for ForwardArgs {
             ForwardArgs::Take { id: None, .. } => {
                 let roster = Roster::of(&**store)?;
                 let member = co.standing(&roster)?;
-                let asked = Post { place, out: &mut *out }.asked(store);
-                out.print(format_args!("{}\n", co.free_rows(member, &asked)?))?;
+                out.print(format_args!("{}\n", co.free_rows(member)?))?;
                 let unread = co.unread_merges(member)?;
                 if !unread.0.is_empty() {
                     out.print(format_args!("{unread}\n"))?;
@@ -452,8 +450,7 @@ impl Command for ForwardArgs {
                 ))?;
                 let roster = Roster::of(&**store)?;
                 let member = co.standing(&roster)?;
-                let asked = Post { place, out: &mut *out }.asked(store);
-                out.print(format_args!("{}\n", co.free_rows(member, &asked)?))?;
+                out.print(format_args!("{}\n", co.free_rows(member)?))?;
                 Post { place, out }.next_piece()?;
             }
             ForwardArgs::Unassign { id, member } => {
@@ -1886,7 +1883,7 @@ impl Post<'_, '_> {
         let Some(standing) = roster.by_session(member) else {
             return Ok(());
         };
-        let free = co.free_rows(standing, &self.asked(co.store))?;
+        let free = co.free_rows(standing)?;
         let mut text = format!("{first} {free}");
         if free.0.is_empty() {
             let unread = co.unread_merges(standing)?;
@@ -2085,19 +2082,6 @@ impl Post<'_, '_> {
             self.last_row(co, id, &ended.member, &ended.rows);
         }
         Ok(())
-    }
-
-    /// The ids of the decisions the owner took lately, with those they replaced. A ledger that does not read marks no
-    /// offer and is said, since the offers matter more than their order.
-    fn asked(&self, store: &ReadStore) -> BTreeSet<DecisionId> {
-        store.recent_asks(self.place.now()).unwrap_or_else(|e| {
-            writeln!(
-                io::stderr(),
-                "co: the offers carry no mark of {OWNER}'s asks, as the decision ledger does not read: {e}"
-            )
-            .ok();
-            BTreeSet::new()
-        })
     }
 }
 
