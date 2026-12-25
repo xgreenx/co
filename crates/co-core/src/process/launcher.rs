@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io::ErrorKind;
+use std::iter::Sum;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fmt, io};
@@ -43,6 +44,41 @@ pub struct LauncherRecord {
     pub limits: Vec<PlanLimit>,
     /// When the CLI reported `limits`.
     pub limits_at: Option<Timestamp>,
+    /// What the whole conversation had used after its last turn, for a CLI that counts no turn alone; none where that
+    /// is not known.
+    pub counted: Option<CliTokens>,
+}
+
+/// Tokens as a vendor's CLI counts them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CliTokens {
+    /// Input that came from no cache.
+    pub input: u64,
+    /// Input read from the vendor's cache.
+    pub cache_read: u64,
+    /// Output, the model's thinking included.
+    pub output: u64,
+}
+
+impl CliTokens {
+    /// What was added since `earlier`; none where a count fell, so `earlier` is no earlier count of the same thing.
+    pub fn since(self, earlier: CliTokens) -> Option<CliTokens> {
+        Some(CliTokens {
+            input: self.input.checked_sub(earlier.input)?,
+            cache_read: self.cache_read.checked_sub(earlier.cache_read)?,
+            output: self.output.checked_sub(earlier.output)?,
+        })
+    }
+}
+
+impl Sum for CliTokens {
+    fn sum<I: Iterator<Item = CliTokens>>(counts: I) -> CliTokens {
+        counts.fold(CliTokens::default(), |all, one| CliTokens {
+            input: all.input.saturating_add(one.input),
+            cache_read: all.cache_read.saturating_add(one.cache_read),
+            output: all.output.saturating_add(one.output),
+        })
+    }
 }
 
 /// The vendor CLI as the record's file holds it, pid 0 for none.

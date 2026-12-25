@@ -23,7 +23,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use co_core::{Env, MemberName, RunError};
+use co_core::{CliTokens, Env, MemberName, RunError};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -231,6 +231,15 @@ impl Heard {
     }
 }
 
+/// Tokens one line of the CLI's output counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counted {
+    /// One model call's.
+    Call(CliTokens),
+    /// The whole conversation's so far, earlier turns included.
+    Conversation(CliTokens),
+}
+
 /// Why an adapter cannot do what the launcher asks.
 #[derive(Debug, Error)]
 pub enum AdapterError {
@@ -318,6 +327,13 @@ pub trait Adapter: Send {
 
     /// What one line the CLI printed on `from` means; none for a line that means nothing to the launcher.
     fn heard(&mut self, from: Output, line: &str) -> Option<Heard>;
+
+    /// The model each turn runs on.
+    fn model(&self) -> &str;
+
+    /// The tokens a line of the CLI's standard output counts; none for a CLI whose own session files say what each
+    /// call used, since the tally reads those.
+    fn counted(&self, line: &str) -> Option<Counted>;
 
     /// How the CLI reports its plan's usage, which the launcher reads after each turn.
     fn usage(&self) -> Box<dyn ReadUsage>;
