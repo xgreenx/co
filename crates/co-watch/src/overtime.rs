@@ -153,7 +153,7 @@ impl Duty for Overtime {
         let open: Vec<&Arc<Task>> = all.iter().filter(|task| task.open()).collect();
         let ids: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
         let questions = self.room.of(&ids)?;
-        let waits = Waits::of(&all, |id| self.store.text(id, TaskFile::Plan), now, &questions)?;
+        let waits = Waits::of(&all, |id| self.store.text(id, TaskFile::Plan), &questions)?;
         let look = Look {
             roster: Roster::of(&*self.store)?,
             waits,
