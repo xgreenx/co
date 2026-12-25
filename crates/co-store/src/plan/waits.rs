@@ -217,7 +217,7 @@ impl Waits {
         let over = tasks
             .iter()
             .filter(|task| !task.open() && named.contains(task.id.as_str()));
-        let closed = over.map(read).collect::<Result<_, StoreError>>()?;
+        let closed = over.map(read).collect::<Result<BTreeMap<_, _>, StoreError>>()?;
         let known = tasks.iter().filter(|task| task.open() || closed.contains_key(&task.id));
         let ended = known.map(|task| (task.id.clone(), Waits::ends(task))).collect();
         Ok(Waits { open, closed, ended })

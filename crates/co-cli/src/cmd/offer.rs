@@ -28,9 +28,16 @@ use super::msg::ring::Machine;
 /// How long a decision the owner took marks the offers of the rows citing it as a recent ask.
 const ASKED: SignedDuration = SignedDuration::from_hours(24);
 
-/// The decisions the owner took in the last [`ASKED`] before `now`, with those they replaced.
-pub fn asked(store: &ReadStore, now: Timestamp) -> Result<BTreeSet<DecisionId>, LogError> {
-    Ok(Ledger::of(store)?.said_between(now.checked_sub(ASKED).unwrap_or(Timestamp::MIN), now))
+/// The owner's recent asks, by the store that records them.
+pub trait RecentAsks {
+    /// The decisions the owner took in the last [`ASKED`] before `now`, with those they replaced.
+    fn recent_asks(&self, now: Timestamp) -> Result<BTreeSet<DecisionId>, LogError>;
+}
+
+impl RecentAsks for ReadStore {
+    fn recent_asks(&self, now: Timestamp) -> Result<BTreeSet<DecisionId>, LogError> {
+        Ok(Ledger::of(self)?.said_between(now.checked_sub(ASKED).unwrap_or(Timestamp::MIN), now))
+    }
 }
 
 /// The offer of a freed row: the owner's recent asks it cites, then the row, its role and its take line, then the row
@@ -107,7 +114,7 @@ impl Offering for LiveOffers {
     fn offers(&self, task: &Task, row: &Row) -> Result<Vec<Tell>, Refusal> {
         let store = self.store.reading();
         let roster = Roster::of(&**store)?;
-        let asked = asked(store, Timestamp::now()).unwrap_or_else(|error| {
+        let asked = store.recent_asks(Timestamp::now()).unwrap_or_else(|error| {
             tracing::warn!(%error, "co daemon: an offer carries no mark of the owner's asks");
             BTreeSet::new()
         });

@@ -56,7 +56,7 @@ use thiserror::Error;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
-use crate::cmd::offer::{self, Idle, Offered};
+use crate::cmd::offer::{Idle, Offered, RecentAsks as _};
 use crate::cmd::question::BlockArgs;
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
@@ -1695,7 +1695,7 @@ impl Post<'_, '_> {
     /// The ids of the decisions the owner took lately, with those they replaced. A ledger that does not read marks no
     /// offer and is said, since the offers matter more than their order.
     fn asked(&self, store: &ReadStore) -> BTreeSet<DecisionId> {
-        offer::asked(store, self.place.now()).unwrap_or_else(|e| {
+        store.recent_asks(self.place.now()).unwrap_or_else(|e| {
             writeln!(
                 io::stderr(),
                 "co: the offers carry no mark of {OWNER}'s asks, as the decision ledger does not read: {e}"
