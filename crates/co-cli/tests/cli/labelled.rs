@@ -54,6 +54,7 @@ fn a_labelled_container_and_any_other_command_stay() {
         "docker volume create shop",
         "docker compose run shop",
         "echo docker run redis",
+        "npm run build && docker ps",
         "git commit -m 'docker run redis'",
         "docker run 'redis",
     ] {
