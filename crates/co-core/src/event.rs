@@ -271,6 +271,13 @@ pub struct PieceNamed {
     pub row: String,
 }
 
+/// A member heard of the task's news up to this line's time, which it is to tell the owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewsNamed {
+    /// The member's session.
+    pub member: String,
+}
+
 /// The task was placed on an orbit, last of those there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moved {
@@ -1043,6 +1050,7 @@ bodies! {
     Left => "left",
     LastRows => "last-rows",
     PieceNamed => "piece-named",
+    NewsNamed => "news-named",
     Moved => "moved",
     Paused => "paused",
     Resumed => "resumed",

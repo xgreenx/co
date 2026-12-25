@@ -25,6 +25,7 @@ mod link;
 mod merge;
 mod merges;
 mod new;
+mod news;
 mod next_piece;
 mod note;
 mod offer;

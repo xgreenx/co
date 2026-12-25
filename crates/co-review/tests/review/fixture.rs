@@ -329,6 +329,12 @@ impl Desk {
         self
     }
 
+    /// The same desk where the company names the news of their tasks to `served`.
+    pub(crate) fn telling(mut self, served: ForWhom) -> Desk {
+        self.config.routing.news = served;
+        self
+    }
+
     /// The same desk where a row that names a member who has not begun it is open to the others of its role.
     pub(crate) fn sharing(mut self) -> Desk {
         self.config.routing.named_rows_free = Some(Timestamp::UNIX_EPOCH.into());

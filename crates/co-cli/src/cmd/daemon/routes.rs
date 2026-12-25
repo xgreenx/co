@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
+use super::news::News;
 use super::own_runs::OwnRuns;
 use super::pieces::Pieces;
 use super::rests::Rests;
@@ -564,6 +565,16 @@ impl<'d> Routes<'d> {
             runs: Arc::clone(&runs),
             identify: identify.clone(),
         };
+        let news = News {
+            looks: self.daemon.looks(&self.room, &self.github),
+            store: Arc::clone(&self.daemon.store),
+            identify: identify.clone(),
+            room: self.room.clone(),
+            words: self.words.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+        };
         let rests = Rests {
             looks: self.daemon.looks(&self.room, &self.github),
             store: Arc::clone(&self.daemon.store),
@@ -651,6 +662,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
             Arc::new(rests),
             Arc::new(pieces),
+            Arc::new(news),
         ];
         if let Some(docker) = &self.followed.docker {
             handlers.extend::<Handlers>(vec![
