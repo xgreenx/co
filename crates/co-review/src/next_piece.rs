@@ -124,8 +124,9 @@ impl Board<'_> {
 
 impl Company<'_> {
     /// The next piece of the member that `looking` names, which the log of its task records first. Only for a member the
-    /// company names next pieces to: its own rows that it can start, else the free ones that `co take` gives it, those
-    /// citing a recent ask first and then in the order of the company's list of tasks.
+    /// company names next pieces to: its own rows that it can start, else those that `co take` gives it, the
+    /// free ones before those that name another member; of each, those citing a recent ask first and then in the order of
+    /// the company's list of tasks.
     pub fn next_piece(&mut self, looking: &Looking<'_>) -> Result<Option<NextPiece>, CompanyError> {
         let Looking {
             member,
@@ -144,7 +145,7 @@ impl Company<'_> {
         let mine: Vec<&Named<'_>> = named.iter().filter(|one| one.member == member.session).collect();
         let mut own = board.to_start(member);
         own.retain(|piece| !queued.iter().any(|task| task.as_str() == piece.task));
-        let mut free = board.free(member, &limits);
+        let mut free = board.free(member, &limits, self.sharing(&roster, now));
         let recent = |piece: &FreeRow| !asked.iter().any(|id| piece.row.cites(*id));
         own.sort_by_key(recent);
         free.sort_by_key(recent);
@@ -158,7 +159,7 @@ impl Company<'_> {
         let lately = now.checked_sub(OFFERED).unwrap_or(Timestamp::MIN);
         let offered = |piece: &FreeRow| named.iter().any(|one| one.at >= lately && one.is(piece));
         let mut free: Vec<FreeRow> = free.into_iter().filter(new).collect();
-        free.sort_by_key(offered);
+        free.sort_by_key(|piece| (piece.meant_for().is_some(), offered(piece)));
         let Some(FreeRow { task, row }) = own.into_iter().find(new).or_else(|| free.into_iter().next()) else {
             return Ok(None);
         };

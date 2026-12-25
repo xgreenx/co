@@ -293,6 +293,7 @@ fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -
         member,
         session: &session,
         limits: &limits,
+        staff: None,
     };
     let refused = task.take_refusal(&taker, &one.row).ok_or("a refusal")?;
     assert!(refused.to_string().contains(&words), "{refused}");
@@ -339,6 +340,7 @@ fn a_freed_row_never_reaches_a_member_that_is_off() -> Outcome {
                 member,
                 session: &session,
                 limits: &limits,
+                staff: None,
             },
             &one.row,
         )

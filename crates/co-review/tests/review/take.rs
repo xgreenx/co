@@ -372,6 +372,35 @@ fn a_row_that_names_one_member_is_taken_by_that_member_alone() -> Outcome {
     Ok(())
 }
 
+/// Breaks: give a named row to a member of another role, or one that `only` holds or its member took; or take a name that
+/// nobody has for one of the taker's role.
+#[test]
+fn a_named_row_nobody_began_is_taken_by_another_of_its_role_where_the_settings_open_it() -> Outcome {
+    let desk = Desk::open()?;
+    for (name, role) in [("dev-8", "developer"), ("dev-9", "developer"), ("arch-9", "architect")] {
+        desk.hire(name, role, "claude")?;
+    }
+    let table = "| row | owner | state |\n|---|---|---|\n| A. one | dev-9 | open |\n| B. two | only dev-9 | open |\n\
+                 | C. three | dev-9 (took; was dev-9) | open |\n| D. four | dev-7 | open |\n\
+                 | E. five | arch-9 | open |\n";
+    fs::write(desk.path("plan.md"), table)?;
+    let closed = desk.co("dev-8").take(desk.id(), "A").refused();
+    assert!(closed.contains("its owner cell reads 'dev-9'."), "{closed}");
+    let desk = desk.sharing();
+    for (row, why) in [
+        ("B", "its owner cell reads 'only dev-9'."),
+        ("C", "its owner cell reads 'dev-9 (took; was dev-9)'."),
+        ("D", "reads 'dev-7'. No member has that name, so a team lead writes a role there."),
+        ("E", "its owner cell reads 'arch-9'."),
+    ] {
+        let refused = desk.co("dev-8").take(desk.id(), row).refused();
+        assert!(refused.contains(why), "{refused}");
+    }
+    let (_, row) = desk.co("dev-8").take(desk.id(), "A")?;
+    assert_eq!((row.taker(), row.taken_from()), (Some("dev-8"), Some("dev-9")));
+    Ok(())
+}
+
 /// A take names a row
 /// by its plain id, whatever marks the label or the argument carries.
 #[test]

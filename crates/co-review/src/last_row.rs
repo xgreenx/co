@@ -153,10 +153,10 @@ impl<'r> Board<'r> {
         })
     }
 
-    /// The free rows that `co take` gives `member` and that wait for nothing.
-    pub(crate) fn free(&self, member: &Member, limits: &StaffLimits) -> Vec<FreeRow> {
+    /// The rows of [`FreeRow::among`] that wait for nothing.
+    pub(crate) fn free(&self, member: &Member, limits: &StaffLimits, staff: Option<&Roster>) -> Vec<FreeRow> {
         let of = |open: &OpenTask<'_>| {
-            let rows = FreeRow::among(member, &open.rows, &open.task, limits);
+            let rows = FreeRow::among(member, &open.rows, &open.task, limits, staff);
             let free = rows
                 .filter(|row| self.waits.wait(&open.task.id, row).is_none())
                 .map(|row| FreeRow {
@@ -260,7 +260,7 @@ impl Company<'_> {
                 rows: 0,
                 prs: 0,
                 waiting: Vec::new(),
-                free: board.free(member, &limits),
+                free: board.free(member, &limits, self.sharing(&roster, write.now())),
             };
             let (mut to_start, mut had_one) = (0, ended.is_empty());
             for planned in &board.tasks {

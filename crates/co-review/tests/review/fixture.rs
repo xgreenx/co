@@ -301,6 +301,12 @@ impl Desk {
         self
     }
 
+    /// The same desk where a row that names a member who has not begun it is open to the others of its role.
+    pub(crate) fn sharing(mut self) -> Desk {
+        self.config.routing.named_rows_free = Some(Timestamp::UNIX_EPOCH.into());
+        self
+    }
+
     /// The same desk where a change of a workflow needs an approve of one of `roles` too.
     pub(crate) fn with_workflows_of(mut self, roles: &[&str]) -> Desk {
         let security = self.config.routing.importance.entry("security".to_owned()).or_default();

@@ -103,6 +103,24 @@ fn a_piece_taken_up_makes_place_for_the_next_one() -> Outcome {
     Ok(())
 }
 
+/// Break: sort a row that names another member beside the free ones, and it is taken from that member too early.
+#[test]
+fn a_row_that_names_another_comes_after_the_free_ones() -> Outcome {
+    let desk = desk()?;
+    let rows = [
+        ("B", "dev-two", "any", "open"),
+        ("F", "free (developer)", "any", "open"),
+    ];
+    desk.plan(&rows)?;
+    let named = |desk: &Desk| -> Outcome<Vec<Option<String>>> { (0..3).map(|_| desk.piece("dev-row", Ended)).collect() };
+    let [f, b] = ["F", "B"].map(|id| Some(id.to_owned()));
+    assert_eq!(named(&desk)?, [f.clone(), None, None]);
+    let desk = self::desk()?.sharing();
+    desk.plan(&rows)?;
+    assert_eq!(named(&desk)?, [f, b, None]);
+    Ok(())
+}
+
 /// Breaks: read the record without its member or its time, or leave it unwritten.
 #[test]
 fn a_piece_is_named_once_a_day_to_each_member() -> Outcome {

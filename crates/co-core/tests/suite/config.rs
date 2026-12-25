@@ -96,6 +96,21 @@ fn a_next_piece_is_named_to_nobody_until_the_routing_table_says_to_whom() {
     assert!(serves("dev-2"));
 }
 
+/// Breaks: open the rows where the table names no moment, or a second before the one it names.
+#[test]
+fn a_named_row_is_open_to_its_role_from_the_moment_the_routing_table_says() {
+    let company = Rewritten::new();
+    let frees = |now: &str| {
+        let config = Config::load(&company.build()).expect("the tables load");
+        let now: At = now.parse().expect("a moment");
+        config.routing.frees_named_rows(now.into())
+    };
+    assert!(!frees("2026-12-26T06:00:00+00:00"));
+    let from = "named_rows_free = \"2026-12-26T06:00:00+00:00\"\n";
+    company.rewrite("routing.toml", "", from);
+    assert!(!frees("2026-12-26T05:59:59+00:00") && frees("2026-12-26T06:00:00+00:00"));
+}
+
 /// Break: read past a key nobody knows, and `reviews.toml` lists no role without a word.
 #[test]
 fn a_list_of_roles_under_another_key_is_refused() {

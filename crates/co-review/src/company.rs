@@ -512,6 +512,7 @@ impl Company<'_> {
             let taking = Taking {
                 member,
                 limits: &limits,
+                staff: self.sharing(&roster, write.now()),
                 named,
                 waits: Some(&waits),
             };
@@ -529,6 +530,7 @@ impl Company<'_> {
         let Taking {
             member,
             limits,
+            staff,
             named,
             waits,
         } = *taking;
@@ -551,6 +553,7 @@ impl Company<'_> {
                 member,
                 session: &session,
                 limits,
+                staff,
             };
             if let Some(refusal) = task.take_refusal(&taker, &row) {
                 return Err(task.refused_take(refusal, &plan, &taker));
