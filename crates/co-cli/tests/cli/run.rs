@@ -773,3 +773,36 @@ fn a_clone_that_went_while_its_run_waited_costs_no_copy() {
     assert!(listed.contains("1 passed") && !listed.contains("2 passed"), "{listed}");
     assert_eq!(fs::metadata(&laid).expect("the copy stands").ino(), before);
 }
+
+/// Break: let git look for the copy's repository, and it takes the one around it and writes over its files.
+#[test]
+fn a_copy_without_its_git_leaves_the_repository_around_it_alone() {
+    let (_company, case) = Case::copied(
+        "if mkdir \"$HOME/first\" 2>/dev/null; then\nrm .git/HEAD\necho up > \"$HOME/up\"\nread line < \"$HOME/go\"\nfi",
+    );
+    let [up, go] = ["up", "go"].map(|name| case.path(name));
+    for pipe in [&up, &go] {
+        mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+    }
+    let around = case.home.path().to_owned();
+    around.init("main");
+    around.run(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
+    fs::write(around.join(".gitignore"), "*\n!Cargo.toml\n").expect("the ignored names");
+    fs::write(around.join("Cargo.toml"), "[workspace]\n").expect("the manifest");
+    let test = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    for _ in 0..2 {
+        assert!(case.run_in(&around, "ada", &test).status.success());
+    }
+    fs::read(&up).expect("the first goes");
+    fs::write(around.join("Cargo.toml"), "edited since\n").expect("an edit");
+
+    fs::write(&go, "go\n").expect("the first ends");
+    case.ended(2);
+
+    assert_eq!(
+        fs::read_to_string(around.join("Cargo.toml")).expect("the file"),
+        "edited since\n"
+    );
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert!(listed.contains("2 passed"), "{listed}");
+}

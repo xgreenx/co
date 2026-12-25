@@ -176,16 +176,24 @@ impl Copy {
         borrowed
             .replace_with(objects.as_bytes())
             .map_err(CopyError::io(&borrowed))?;
-        let commit = Copy::git(&self.files, &["commit-tree", "-m", "the files of a run", tree.as_str()])?;
+        let commit = self.own_git(&["commit-tree", "-m", "the files of a run", tree.as_str()])?;
         let commit = commit.trim();
-        Copy::git(&self.files, &["clean", "-ffdxq"])?;
+        self.own_git(&["clean", "-ffdxq"])?;
         // It writes a file again that a command changed, also where both trees hold the same one.
-        Copy::git(&self.files, &["read-tree", "--reset", "-u", commit])?;
-        Copy::git(&self.files, &["update-ref", "--no-deref", "HEAD", commit])?;
+        self.own_git(&["read-tree", "--reset", "-u", commit])?;
+        self.own_git(&["update-ref", "--no-deref", "HEAD", commit])?;
         Ok(())
     }
 
-    /// What `git <args>` prints in `folder`. No hook and no setting that a command left there runs a program.
+    /// What git prints of the copy. Its own repository is named: where a command spoilt that, git would take the one
+    /// around the copy and write over its files.
+    fn own_git(&self, args: &[&str]) -> Result<String, CopyError> {
+        let git = format!("--git-dir={}", self.files.join(".git").display());
+        let files = format!("--work-tree={}", self.files.display());
+        Copy::git(&self.files, &[&[git.as_str(), files.as_str()], args].concat())
+    }
+
+    /// What `git <args>` prints in `folder`. No hook that a command left there runs.
     fn git(folder: &Path, args: &[&str]) -> Result<String, CopyError> {
         let own = [
             "git",
