@@ -63,19 +63,32 @@ impl Store {
     }
 
     /// The first file only co writes that `head` holds less of than `mark` did: gone, shorter or other at its start
-    /// where co only appends, any change where co writes it anew.
+    /// where co only appends, any change where co writes it anew. A file moved whole loses nothing.
     fn lost(&self, mark: &str, head: &str) -> Result<Option<String>, StoreError> {
         let changed = self.run(
-            &["diff-tree", "-r", "-z", "--no-renames", "--name-status", mark, head],
+            &[
+                "diff-tree",
+                "-r",
+                "-z",
+                "--find-renames=100%",
+                "--name-status",
+                mark,
+                head,
+            ],
             None,
         )?;
         let mut fields = changed.split('\0').filter(|field| !field.is_empty());
         while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+            let moved = status.starts_with('R');
+            if moved {
+                fields.next();
+            }
             let Some(kept) = Store::kept(path) else {
                 continue;
             };
             let lost = match (status, kept) {
                 ("A", _) => false,
+                _ if moved => false,
                 ("M" | "T", Kept::Appended) => !self.blob(head, path)?.starts_with(&self.blob(mark, path)?),
                 _ => true,
             };

@@ -19,7 +19,7 @@ use co_fixtures::logs::Warnings;
 use co_fixtures::store::{Clones, GitStore, command, git};
 use co_store::log::LogRow;
 use co_store::roster::Roster;
-use co_store::store::{CURRENT, HELD, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
+use co_store::store::{CURRENT, HELD, MARK, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
 use co_store::task::{TaskFile, Tasks};
 use serde::ser::Error as _;
 use serde::{Serialize, Serializer};
@@ -305,6 +305,7 @@ impl Task for GitStore {
     fn each_cut(&self, work: &str, check: impl Fn(usize, bool)) {
         for at in 0..200 {
             self.git(&["reset", "-q", "--hard", &self.base]);
+            self.git(&["update-ref", MARK, "HEAD"]);
             self.git(&["clean", "-ffdxq"]);
             let exit = self.cut_writer(at, work).status().expect("the writer runs").code();
             if exit == Some(0) {
@@ -1087,6 +1088,7 @@ fn a_write_leaves_what_it_left_with_a_reset_before_each() {
     fixture.next_write();
     let expected: Vec<_> = states.iter().map(|(folder, ..)| left(folder)).collect();
     fixture.git(&["reset", "-q", "--hard", &held]);
+    fixture.git(&["update-ref", MARK, "HEAD"]);
     for ((folder, head, index, tree), expected) in states.iter().zip(expected) {
         leave(folder, *index, *tree);
         fixture.next_write();
