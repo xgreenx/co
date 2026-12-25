@@ -1922,6 +1922,11 @@ impl Lab {
         serde_json::from_str(&ran.out).unwrap_or_else(|e| panic!("{e}: {}", ran.out))
     }
 
+    /// Writes `change` to the staff log.
+    fn staff(&self, change: Change) -> Result<(), Box<dyn Error>> {
+        Ok(self.store.store().write(|write| write.add_rows(&[change], "staff"))?)
+    }
+
     /// dev-2 ends the row `Cart` of a task of its own; the task.
     fn ends_a_row(&self) -> Result<String, Box<dyn Error>> {
         let (store, build) = (self.store.store(), Build::compiled());
@@ -1948,10 +1953,32 @@ impl Lab {
     }
 }
 
+/// Break: write it down at a turn's end too, whose program clears nothing; the member would be held from new rows for good.
+#[test]
+fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation() -> Result<(), Box<dyn Error>> {
+    let lab = Lab::open();
+    let serving = lab.serving_by_home();
+    let running = || -> Result<Option<String>, Box<dyn Error>> {
+        let roster = Roster::of(&*lab.store.store())?;
+        Ok(roster.running.get("local_peer").map(|one| one.conversation.clone()))
+    };
+    let stop = format!(r#"{{"session_id": "{LAST}", "hook_event_name": "Stop", "stop_hook_active": false}}"#);
+    let ran = lab.run_fed(&stop, &["hook", "stop"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(running()?, None);
+    for conversation in [LAST, NEXT] {
+        assert_eq!(lab.prompted(conversation).clear, None);
+        assert_eq!(running()?.as_deref(), Some(LAST), "{conversation}");
+    }
+    serving.crash();
+    Ok(())
+}
+
 /// A member ends a row: its turn's end asks once for its note, and once that stands the mod clears the conversation. A
-/// message sent in that moment is no turn's of the old conversation: the empty one gets it. The mod's first ask writes down
-/// which conversation the session runs, and one whose start nobody wrote down is never cleared.
-/// Break: hand the message to the old conversation, clear before the note stands, or clear a conversation unknown to `co`.
+/// message sent in that moment is no turn's of the old conversation: the empty one gets it. Under a stop nothing is cleared,
+/// and neither is a conversation whose start nobody wrote down.
+/// Break: hand the message to the old conversation; or clear before the note stands, under a stop, or a conversation
+/// unknown to `co`.
 #[test]
 fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message() -> Result<(), Box<dyn Error>> {
     let lab = Lab::open();
@@ -1968,16 +1995,12 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
     let note = HandOver::of(&Home::at(lab.home.path()).work(), "dev-2");
     let named = note.0.display().to_string();
 
-    assert_eq!(lab.prompted(LAST).clear, None);
-    let roster = Roster::of(&*lab.store.store())?;
-    let running = roster.running.get("local_peer").ok_or("the first ask writes it down")?;
-    assert_eq!(running.conversation, LAST);
-    // As if it ran since the day before: a row's end is told to the second.
-    let log = lab.store.root().join("staff").join("events.jsonl");
-    let ran = fs::read_to_string(&log)?.replace(&running.since.to_string(), "2026-12-18T09:00:00+00:00");
-    fs::write(&log, ran)?;
-    lab.store.git(&["commit", "-q", "-a", "-m", "a day before"]);
-
+    lab.staff(Change::Began(Began {
+        at: "2026-12-18T09:00:00+00:00".parse()?,
+        session: "local_peer".to_owned(),
+        conversation: LAST.to_owned(),
+        empty: false,
+    }))?;
     assert_eq!(stop(false), "", "no row of its own has ended");
     let task = lab.ends_a_row()?;
     let block: Block = serde_json::from_str(&stop(false))?;
@@ -1994,6 +2017,22 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
     fs::write(&note.0, "Go on with the row Till.\n")?;
     lab.send("Review PR 9?");
     assert_eq!(stop(false), "", "the message is no turn's of the old conversation");
+    lab.staff(Change::Held {
+        at: "2026-12-18T10:00:00+00:00".parse()?,
+        entry: "W-0001".to_owned(),
+        words: "stop all work".to_owned(),
+        except: BTreeSet::new(),
+    })?;
+    assert_eq!(
+        lab.prompted(LAST).clear,
+        None,
+        "a stop leaves the conversation as it is"
+    );
+    lab.staff(Change::Lifted {
+        at: "2026-12-18T10:01:00+00:00".parse()?,
+        entry: "W-0002".to_owned(),
+        words: "go on".to_owned(),
+    })?;
     let clears = lab.prompted(LAST);
     assert_eq!((clears.ids.as_slice(), clears.wait_s), (&[][..], 0));
     assert!(clears.clear.is_some_and(|first| first.contains(&named)));
