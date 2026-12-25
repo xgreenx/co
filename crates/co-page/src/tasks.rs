@@ -195,13 +195,17 @@ impl From<RowState<'_>> for Stand {
     }
 }
 
-/// How much work a plan is: the sums of its rows' points. A row without points adds nothing.
+/// How much work a plan is: the sums of its rows' points, and how many rows say none and so are in no sum.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Work {
-    /// The open rows'.
+    /// The open rows' points.
     pub open: u32,
     /// The done ones'.
     pub done: u32,
+    /// How many open rows say no points.
+    pub open_without: usize,
+    /// How many done ones say none.
+    pub done_without: usize,
 }
 
 /// How many of a plan's rows are done.
@@ -444,13 +448,16 @@ impl Reader {
                 continue;
             }
             let points = row.points.map_or(0, |points| u32::from(u8::from(points)));
+            let without = usize::from(row.points.is_none());
             match RowState::ended(row) {
                 Some(RowState::Done) => {
                     filled.done += 1;
                     work.done += points;
+                    work.done_without += without;
                 }
                 None if row.open() => {
                     work.open += points;
+                    work.open_without += without;
                     open.push(self.row(
                         &Numbered {
                             row,

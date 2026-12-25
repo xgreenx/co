@@ -112,6 +112,7 @@ fn a_task_says_how_much_work_it_is_and_where_each_piece_stands() {
     page.hire("local_dev", "dev-1");
     let rows = [
         "Cart | dev-1 | any | 3 | done",
+        "Bell | dev-1 | any | | done",
         "Till | dev-1 (took; was free (developer)) | any | 5 | open",
         "Sign | dev-1 | Till | 8 | open",
         "Shelf | free (developer) | any | | open",
@@ -125,7 +126,15 @@ fn a_task_says_how_much_work_it_is_and_where_each_piece_stands() {
 
     let task = page.standing().remove(0);
 
-    assert_eq!(task.points, Work { open: 15, done: 3 });
+    assert_eq!(
+        task.points,
+        Work {
+            open: 15,
+            done: 3,
+            open_without: 1,
+            done_without: 1
+        }
+    );
     let rows: Vec<_> = task
         .rows
         .iter()

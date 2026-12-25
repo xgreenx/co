@@ -23,48 +23,55 @@ pub struct Page(String);
 /// How much work a task's subtasks are: its open rows and the done ones, each with the sum of their points. A dropped
 /// row counts in neither.
 struct Work {
-    open: usize,
-    /// Of the open ones, those that say no points.
+    open: Sum,
+    done: Sum,
+}
+
+/// Rows, with the sum of their points.
+struct Sum {
+    rows: usize,
+    points: u32,
+    /// How many of the rows say no points.
     unpointed: usize,
-    left: u32,
-    done: usize,
-    made: u32,
 }
 
 impl Work {
     fn of(plan: &Plan) -> Work {
-        let sum = |rows: &[Row]| {
-            rows.iter()
-                .filter_map(|row| row.points)
-                .map(|one| u32::from(u8::from(one)))
-                .sum()
-        };
-        let (open, mut done) = (plan.open_rows(), plan.rows());
+        let mut done = plan.rows();
         done.retain(|row| RowState::ended(row) == Some(RowState::Done));
         Work {
-            open: open.len(),
-            unpointed: open.iter().filter(|row| row.points.is_none()).count(),
-            left: sum(&open),
-            done: done.len(),
-            made: sum(&done),
+            open: Sum::from(&plan.open_rows()[..]),
+            done: Sum::from(&done[..]),
+        }
+    }
+}
+
+impl From<&[Row]> for Sum {
+    fn from(rows: &[Row]) -> Sum {
+        let points = rows.iter().filter_map(|row| row.points);
+        Sum {
+            rows: rows.len(),
+            points: points.map(|one| u32::from(u8::from(one))).sum(),
+            unpointed: rows.iter().filter(|row| row.points.is_none()).count(),
         }
     }
 }
 
 impl fmt::Display for Work {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Work {
-            open,
-            unpointed,
-            left,
-            done,
-            made,
-        } = self;
-        write!(f, "subtasks, {open} open with {left} points")?;
-        if *unpointed > 0 {
-            write!(f, ", {unpointed} of them without points")?;
+        f.write_str("subtasks")?;
+        for (sum, state) in [(&self.open, "open"), (&self.done, "done")] {
+            let Sum {
+                rows,
+                points,
+                unpointed,
+            } = sum;
+            write!(f, ", {rows} {state} with {points} points")?;
+            if *unpointed > 0 {
+                write!(f, ", {unpointed} of them without points")?;
+            }
         }
-        write!(f, ", {done} done with {made} points")
+        Ok(())
     }
 }
 
