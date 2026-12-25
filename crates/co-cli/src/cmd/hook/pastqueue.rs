@@ -1,6 +1,6 @@
 //! A build or a test that a line starts past the queue, though the queue starts it, itself or through a script.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fmt::{self, Display, Formatter};
 use std::fs;
 use std::iter;
@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 use co_core::pattern;
 use co_run::Lanes;
-use co_usage::shell::Ran;
+use co_usage::shell::{Heredoc, Ran, Script};
 use regex::Regex;
 
 use crate::cmd::hook::closed::Text;
@@ -86,6 +86,8 @@ enum Started<'w> {
     Line(&'w str),
     /// A shell's script, by its path.
     Script(&'w str),
+    /// The commands that a shell reads from its input.
+    Fed,
     Command(&'w [String]),
 }
 
@@ -95,6 +97,8 @@ struct Look<'l> {
     home: &'l Path,
     /// How many more scripts are read.
     left: Cell<usize>,
+    /// The files that the line itself writes from a heredoc, by name, each with its text.
+    written: RefCell<Vec<(String, String)>>,
 }
 
 impl Starter {
@@ -129,25 +133,26 @@ impl<'w> Started<'w> {
     /// What `words` start; none where a shell only checks how a script reads, or nothing is named.
     fn of(words: &'w [String]) -> Option<Started<'w>> {
         let (program, args) = words.split_first()?;
-        let name = program.rsplit('/').next().unwrap_or(program);
+        let name = PastQueue::name(program);
         if SHELLS.contains(&name) {
-            let (mut first, mut inline) = (0, false);
+            let (mut first, mut inline, mut fed) = (0, false, false);
             while let Some(option) = args.get(first).filter(|arg| arg.starts_with(['-', '+'])) {
                 let long = option.starts_with("--");
                 if !long && option.starts_with('-') && option.contains('n') {
                     return None;
                 }
                 inline |= !long && option.contains('c');
+                fed |= !long && option.contains('s');
                 first += 1 + match long {
                     true => usize::from(SHELL_VALUED.contains(&option.as_str())),
                     false => option.matches(['o', 'O']).count(),
                 };
             }
-            let given = args.get(first)?;
-            return Some(match inline {
-                true => Started::Line(given),
-                false => Started::Script(given),
-            });
+            return match args.get(first) {
+                given if inline => given.map(|line| Started::Line(line)),
+                Some(script) if !fed => Some(Started::Script(script)),
+                _ => Some(Started::Fed),
+            };
         }
         if ["source", "."].contains(&name) {
             return args.first().map(|script| Started::Script(script));
@@ -165,17 +170,36 @@ impl<'w> Started<'w> {
 impl Look<'_> {
     /// The first build in `line`, run in `folder`: its own, one of a script it starts, or one in a `$(…)`.
     fn line(&self, line: &str, folder: &Path) -> Option<PastQueue> {
+        let fed = Script::from(line)
+            .heredocs
+            .into_iter()
+            .find_map(|heredoc| self.heredoc(&heredoc, folder));
         // Read again, a heredoc's operator would open one that takes in the commands behind it.
         let line = Ran::unfed(line);
         let line = LOOKED_UP.replace_all(&line, "$1");
         // A variable's value may be text with a build's words in it, so only a script's path is read with it.
         let named = Ran::with_variables(&line, &self.home.to_string_lossy());
-        self.own(&line, folder)
+        fed.or_else(|| self.own(&line, folder))
             .or_else(|| self.scripts(&named, folder))
             .or_else(|| {
                 let inner = Text::Line.inner(&line);
                 inner.into_iter().find_map(|inner| self.line(inner.line, folder))
             })
+    }
+
+    /// The first build in a heredoc that a shell reads. The text of one that goes to a file is kept for the script that
+    /// the file may be.
+    fn heredoc(&self, heredoc: &Heredoc, folder: &Path) -> Option<PastQueue> {
+        for ran in heredoc.readers() {
+            let written = ran.written().into_iter();
+            let written = written.map(|path| (PastQueue::name(path).to_owned(), heredoc.body.clone()));
+            self.written.borrow_mut().extend(written);
+            let words: Vec<String> = iter::once(ran.spelled).chain(ran.args).collect();
+            if let Some(Started::Fed) = Started::of(&words) {
+                return self.line(&heredoc.body, folder);
+            }
+        }
+        None
     }
 
     /// The first build that `line` itself starts.
@@ -191,7 +215,7 @@ impl Look<'_> {
                     script: None,
                 })
             }
-            Started::Script(_) => None,
+            Started::Script(_) | Started::Fed => None,
         })
     }
 
@@ -199,7 +223,7 @@ impl Look<'_> {
     fn scripts(&self, line: &str, folder: &Path) -> Option<PastQueue> {
         self.each(line, folder, |started, folder| match started {
             Started::Script(script) => self.script(script, folder),
-            Started::Line(_) | Started::Command(_) => None,
+            Started::Line(_) | Started::Fed | Started::Command(_) => None,
         })
     }
 
@@ -226,7 +250,9 @@ impl Look<'_> {
                     if !arg.starts_with(['>', '<']) {
                         return Some(arg);
                     }
-                    args.next();
+                    if arg.chars().all(|sign| ['>', '<'].contains(&sign)) {
+                        args.next();
+                    }
                 }
             });
             let words: Vec<String> = iter::once(ran.spelled).chain(args).collect();
@@ -241,24 +267,29 @@ impl Look<'_> {
     /// The first build of the script at `path`; none in one that the settings leave to be started by hand, or that
     /// does not read.
     fn script(&self, path: &str, folder: &Path) -> Option<PastQueue> {
-        let name = path.rsplit('/').next().unwrap_or(path);
+        let name = PastQueue::name(path);
         self.left.set(self.left.get().checked_sub(1)?);
         if self.lanes.free(&[name.to_owned()]) {
             return None;
         }
-        let file = at(self.home, folder, path);
-        // A pipe would keep the call waiting.
-        fs::metadata(&file)
-            .ok()
-            .filter(|found| found.is_file() && found.len() <= LONGEST)?;
-        let text = fs::read_to_string(&file).ok()?;
-        // An apostrophe in a comment would open a quote.
-        let commands = text.lines().filter(|line| !line.trim_start().starts_with('#'));
-        let past = self.line(&commands.collect::<Vec<_>>().join("\n"), folder)?;
+        let written = self.written.borrow().iter().rfind(|(file, _)| file == name).cloned();
+        let text = match written {
+            Some((_, text)) => text,
+            None => Look::text(&at(self.home, folder, path))?,
+        };
+        let past = self.line(&text, folder)?;
         Some(PastQueue {
             script: Some(path.to_owned()),
             ..past
         })
+    }
+
+    /// What the script `file` holds; none where it is no plain file of a script's length.
+    fn text(file: &Path) -> Option<String> {
+        // A pipe would keep the call waiting.
+        let found = fs::metadata(file).ok()?;
+        let reads = found.is_file() && found.len() <= LONGEST;
+        reads.then(|| fs::read_to_string(file).ok())?
     }
 }
 
@@ -266,8 +297,18 @@ impl PastQueue {
     /// What `line`, run in `folder`, starts past the queue whose settings are `lanes`: a shell's own line in it, what
     /// stands in a `$(…)` and a script's commands included.
     pub fn of(lanes: &Lanes, line: &str, home: &Path, folder: &Path) -> Option<PastQueue> {
-        let left = Cell::new(MOST_SCRIPTS);
-        Look { lanes, home, left }.line(line, folder)
+        let look = Look {
+            lanes,
+            home,
+            left: Cell::new(MOST_SCRIPTS),
+            written: RefCell::default(),
+        };
+        look.line(line, folder)
+    }
+
+    /// The name of the file at `path`.
+    fn name(path: &str) -> &str {
+        path.rsplit('/').next().unwrap_or(path)
     }
 
     /// `words` as the queue's settings spell them: a program without its folder, and cargo's command right behind it.

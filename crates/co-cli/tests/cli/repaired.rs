@@ -332,6 +332,9 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         ("echo \"$(cat <<'END'\nnotes\nEND\ncargo test)\"", "cargo test"),
         ("echo \"$(cd engine; cargo test)\"", "cargo test"),
         ("cargo test engine > log 2>&1", "cargo test engine"),
+        ("cargo test >log engine", "cargo test engine"),
+        ("bash <<'END'\ncd engine\ncargo test\nEND", "cargo test"),
+        ("cat <<'END' | sh -s engine\ncargo test\nEND", "cargo test"),
         ("/bin/bash -c 'cargo test'", "cargo test"),
         (
             "cargo run -q -p engine --example turns -- 3",
@@ -383,7 +386,7 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
     Ok(())
 }
 
-/// Breaks: leave out the folder a `cd` goes to, the script in a script, the free scripts or the filter of comments.
+/// Breaks: leave out the folder a `cd` goes to, the script in a script, the free scripts or what a line writes.
 #[test]
 fn a_script_that_builds_is_refused_with_the_build_it_starts() -> Outcome {
     let desk = Desk::open("")?;
@@ -413,6 +416,10 @@ fn a_script_that_builds_is_refused_with_the_build_it_starts() -> Outcome {
         ("out=\"$(sh ~/engine/check.sh)\"", "~/engine/check.sh"),
         ("bash -c 'cd ~/engine; sh check.sh'", "check.sh"),
         ("sh ~/engine/outer.sh", "~/engine/outer.sh"),
+        (
+            "cat > ~/engine/new.sh <<'END'\n# don't lint\ncargo test $@\nEND\nsh ~/engine/new.sh",
+            "~/engine/new.sh",
+        ),
     ] {
         let decision = desk.answer(line)?.ok_or_else(|| format!("{line}: a refusal"))?;
         assert_eq!(decision.permission_decision.as_deref(), Some("deny"), "{line}");
@@ -427,6 +434,8 @@ fn a_script_that_builds_is_refused_with_the_build_it_starts() -> Outcome {
         "sh ~/engine/look.sh",
         "sh ~/engine/self.sh",
         "sh ~/engine/none.sh",
+        "cat > ~/engine/check.sh <<'END'\necho done\nEND\nsh ~/engine/check.sh",
+        "cat > ~/engine/new.sh <<'END'\ncargo test\nEND\nchmod +x ~/engine/new.sh",
         "sh ~/engine",
         "bash -n ~/engine/check.sh",
         "cat ~/engine/check.sh",
