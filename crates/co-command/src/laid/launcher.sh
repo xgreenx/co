@@ -14,7 +14,8 @@ without_shims() {
   IFS=:
   kept=
   for folder in $PATH; do
-    [ "${folder##*/}" = shims ] || kept=$kept${kept:+:}$folder
+    named=${folder%"${folder##*[!/]}"}
+    [ "${named##*/}" = shims ] || kept=$kept${kept:+:}$folder
   done
   unset IFS
   set +f

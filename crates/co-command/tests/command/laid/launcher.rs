@@ -204,8 +204,9 @@ fn neither_a_main_checkout_nor_its_worktree_starts_git() {
 }
 
 /// co's git shim runs the launcher, so a git that the launcher starts is the real one: for a checkout whose files don't
-/// name the main one, and for the first build. Break: start git with the shims on PATH, and the two call each other
-/// without end.
+/// name the main one, and for the first build, with the shims' folder written on PATH with a slash at its end. Breaks:
+/// start git with the shims on PATH, and the two call each other without end; or compare the folder's name with its
+/// slash.
 #[test]
 fn a_git_of_the_launcher_is_no_shim() {
     let checkouts = Checkouts::open();
@@ -217,7 +218,7 @@ fn a_git_of_the_launcher_is_no_shim() {
             .expect("a git");
     }
     let path = env::join_paths([
-        tools.path().join("shims"),
+        tools.path().join("shims/"),
         tools.path().to_path_buf(),
         "/usr/bin".into(),
         "/bin".into(),
