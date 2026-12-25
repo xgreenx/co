@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{DecisionId, Moved, Orbit, PrLinked, PrRow, PrSettled, PrState};
+use co_core::{DecisionId, Moved, Orbit, PrLinked, PrRow};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_store::roster::Roster;
 
-use crate::fixture::{Desk, Outcome, Refused as _};
+use crate::fixture::{Desk, Outcome};
 
 /// The head of a plan's table.
 const HEAD: &str = "| row | owner | files | runs in parallel with | state |\n|---|---|---|---|---|\n";
@@ -107,10 +107,10 @@ fn the_rows_the_owner_asked_for_lately_come_first_then_the_company_s_order() -> 
     Ok(())
 }
 
-/// A free row that a request is open for is in review: nobody is offered it or takes it until the request is closed.
-/// Breaks: offer or take a free row by its wait alone, and the row is begun a second time beside its request.
+/// A free row that a request is open for, which nobody holds, is ready: it is offered and taken, and its taker goes on
+/// in the request. Break: count the requests of a row nobody holds, and the row is in review with nobody on it.
 #[test]
-fn a_free_row_with_an_open_request_is_neither_offered_nor_taken() -> Outcome {
+fn a_free_row_with_an_open_request_is_offered_and_taken() -> Outcome {
     let desk = desk()?;
     let task = &desk.task;
     desk.frees(task, &[("Oven. bake it", "developer", "any", "open")])?;
@@ -123,16 +123,13 @@ fn a_free_row_with_an_open_request_is_neither_offered_nor_taken() -> Outcome {
     desk.write_as(
         "arch-a",
         PrRow {
-            url: url.clone(),
+            url,
             row: "Oven".into(),
         },
     )?;
-    assert_eq!(desk.free_to("dev-a", &[])?, "No row is free for you now.");
-    let refused = desk.co("dev-a").take(desk.id(), "Oven").refused();
-    assert_eq!(refused, format!("row Oven of {task} is in review in {url}."));
-    let state = PrState::Closed;
-    desk.write_as("manager", PrSettled { url, state })?;
     let free = format!("Free for you, the one to take first at the top:\n- `co take {task} Oven`: Bake it");
     assert_eq!(desk.free_to("dev-a", &[])?, free);
+    let (_, row) = desk.co("dev-a").take(desk.id(), "Oven")?;
+    assert_eq!(row.owner, "dev-a (took; was free (developer))");
     Ok(())
 }

@@ -184,6 +184,10 @@ fn a_row_let_go_with_an_open_request_is_taken_once_answered() -> Outcome {
         .replace(Some(vec![question("Q-0012", Stands::Ended(LATER.parse()?))?]));
     let words = Answer::Words("the new one".to_owned());
     desk.questions.1.replace(vec![("Q-0012".parse::<QuestionId>()?, words)]);
+    let roster = Roster::of(desk.store())?;
+    let co = desk.co("dev-10");
+    let free = co.free_rows(co.standing(&roster)?, &BTreeSet::new())?.to_string();
+    assert!(free.contains(&format!("`co take {} A`", desk.task)), "{free}");
     let (_, row) = desk.co("dev-10").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-10 (took; was free (developer))");
     Ok(())

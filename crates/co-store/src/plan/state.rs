@@ -22,16 +22,17 @@ pub enum RowState<'r> {
         /// The member who took it, who lets it go.
         by: Option<&'r str>,
     },
-    /// Requests linked to it are open, and it was taken since it was last let go, if ever.
+    /// The member who took it has requests linked to it open.
     InReview {
-        /// The member who took it, who answers their reviewers.
-        by: Option<&'r str>,
+        /// The member, who answers their reviewers.
+        by: &'r str,
         /// The open requests.
         prs: Vec<&'r PullRequestRef>,
     },
     /// This member took it.
     Taken(&'r str),
-    /// Whoever its owner cell names may begin it; none where the cell names nobody in any form.
+    /// Whoever its owner cell names may begin it, and goes on in any request of it still open; none where the cell
+    /// names nobody in any form.
     Ready(Option<OwnerCell<'r>>),
 }
 
@@ -52,9 +53,9 @@ impl<'r> RowState<'r> {
             return RowState::Waits { wait, by };
         }
         match (by, prs.is_empty()) {
-            (by, false) => RowState::InReview { by, prs },
+            (Some(by), false) => RowState::InReview { by, prs },
             (Some(by), true) => RowState::Taken(by),
-            (None, true) => RowState::Ready(row.cell()),
+            (None, _) => RowState::Ready(row.cell()),
         }
     }
 

@@ -89,6 +89,8 @@ impl OpenTask<'_> {
             .collect();
         let ready = rows.iter().zip(&states);
         let ready = ready.filter(|(_, state)| matches!(state, RowState::Taken(_) | RowState::Ready(_)));
+        // A row the plan gives it and nobody took reads ready beside its own request.
+        let ready = ready.filter(|(row, _)| !linked.iter().flatten().any(|named| *named == row.id()));
         Share {
             ready: ready.map(|(row, _)| *row).collect(),
             rows,
