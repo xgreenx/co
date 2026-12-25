@@ -35,7 +35,7 @@ pub use unseen::{OwnRows, Since};
 pub use wanted::Wanted;
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::mem;
 use std::str::FromStr;
 
@@ -44,7 +44,6 @@ use co_core::{Approvals, At, ClosedTasks, DecisionId, OneLine as _, Refusal, Ref
 use co_store::log::LogRow;
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -439,15 +438,6 @@ impl Ledger {
             }
         }
         held
-    }
-
-    /// The ids of the current decisions the owner said between `start` and `end`, each with the ids it replaced: a row
-    /// citing a decision taken again in that time cites its ask too.
-    pub fn said_between(&self, start: Timestamp, end: Timestamp) -> BTreeSet<DecisionId> {
-        self.current()
-            .filter(|d| d.said.between(start, end))
-            .flat_map(|d| [d.id].into_iter().chain(self.replaced(d.id).iter().map(|o| o.id)))
-            .collect()
     }
 
     /// The current decisions, the one the owner said last first.

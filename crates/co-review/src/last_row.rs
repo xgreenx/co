@@ -199,8 +199,6 @@ pub(crate) struct Board<'r> {
     pub(crate) waits: Waits,
     /// The place of each row in the one order they are offered in.
     pub(crate) places: Places,
-    /// Whether that order was ever written.
-    pub(crate) ordered: bool,
     allowance: u8,
     hold: Option<&'r Hold>,
 }
@@ -238,7 +236,6 @@ impl<'r> Board<'r> {
         Ok(Board {
             tasks,
             waits,
-            ordered: orders.stand(),
             places,
             allowance,
             hold,

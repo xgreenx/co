@@ -496,12 +496,6 @@ impl Orders {
         Change::log_text(tasks)?.parse()
     }
 
-    /// Whether the manager ever said which work of all tasks comes first: by an order of the tasks, or by a row's own place.
-    /// An order of one task's rows says it of that task alone.
-    pub fn stand(&self) -> bool {
-        self.tasks.stands() || self.set.base != Base::default()
-    }
-
     /// The open rows of `tasks`, each task with its plan's rows, in the one order they are offered in: the tasks in
     /// theirs, in each its rows in theirs, and each set row at its own place.
     pub fn placed_all<'t>(&self, tasks: impl IntoIterator<Item = (&'t Task, Vec<Row>)>) -> Vec<Placed<Subtask>> {

@@ -12,7 +12,7 @@ use std::fmt;
 use std::iter;
 use std::sync::LazyLock;
 
-use co_core::{Beginning as _, Cell as _, DecisionId, pattern};
+use co_core::{Beginning as _, Cell as _, pattern};
 use indexmap::IndexMap;
 use jiff::civil::Date;
 use regex::Regex;
@@ -200,13 +200,6 @@ impl Row {
             true => repos.to_vec(),
             false => repos.iter().filter(|repo| self.names_repo(repo)).cloned().collect(),
         }
-    }
-
-    /// Whether it cites the decision `id`: the id with no digit after it.
-    pub fn cites(&self, id: DecisionId) -> bool {
-        let id = id.to_string();
-        let mut found = self.line.match_indices(&id);
-        found.any(|(at, _)| !self.line[at + id.len()..].starts_with(|c: char| c.is_ascii_digit()))
     }
 
     /// Whether its files cell names none of `repos`.

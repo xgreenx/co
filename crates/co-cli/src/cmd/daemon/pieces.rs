@@ -13,7 +13,6 @@ use serde_json::value::RawValue;
 
 use super::own_runs::OwnRuns;
 use super::pressing::LiveLooks;
-use crate::cmd::offer::RecentAsks as _;
 
 /// Names members their next pieces, each written into the log of its task once the member has it.
 pub struct Pieces {
@@ -37,13 +36,9 @@ impl Pieces {
         let Some(member) = roster.by_session(asking.member.as_str()) else {
             return Ok(None);
         };
-        let asked = store
-            .recent_asks(now)
-            .map_err(|error| Refusal::new(format!("the owner's asks do not read: {error}")))?;
         let looking = Looking {
             member,
             ask,
-            asked: &asked,
             queued: &self.runs.queued(member)?.into_iter().flatten().collect(),
             now,
         };

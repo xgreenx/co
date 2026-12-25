@@ -3,11 +3,10 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{DecisionId, Every, ForWhom, Moved, Orbit, Paused, RowMoved, TaskId};
+use co_core::{Every, ForWhom, Moved, Orbit, Paused, RowMoved, TaskId};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::next_piece::{Looking, NextPiece, PieceAsk};
-use co_store::order::{End, Subtask};
 use co_store::roster::{Change, Roster};
 use jiff::SignedDuration;
 
@@ -27,7 +26,6 @@ fn desk() -> Outcome<Desk> {
 /// What beside the plan tells a member's next piece.
 #[derive(Default)]
 struct Beside {
-    asked: BTreeSet<DecisionId>,
     queued: BTreeSet<TaskId>,
     /// The member never gets the answer.
     unheard: bool,
@@ -41,7 +39,6 @@ impl Desk {
         let looking = Looking {
             member,
             ask,
-            asked: &beside.asked,
             queued: &beside.queued,
             now: self.store().now(),
         };
@@ -177,25 +174,20 @@ fn two_members_that_rest_at_once_hear_of_two_rows() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave the owner's asks out of the order, put a free row before the member's own, or pass over no queued run.
+/// Breaks: put a free row before the member's own, or pass over no queued run.
 #[test]
-fn an_own_row_comes_first_and_a_recent_ask_before_the_others() -> Outcome {
+fn an_own_row_comes_before_a_free_one() -> Outcome {
     let desk = desk()?;
     let rows = [
         ("F", "free (developer)", "any", "open"),
         ("A", "dev-row", "any", "open"),
-        ("B by P-0009", "dev-row", "any", "open"),
+        ("B", "dev-row", "any", "open"),
     ];
     let named = |beside: &Beside| -> Outcome<Option<String>> {
         let piece = desk.piece_beside("dev-row", Ended, beside)?;
         Ok(piece.map(|piece| piece.row.id().to_owned()))
     };
     desk.plan(&rows)?;
-    let asked = Beside {
-        asked: BTreeSet::from(["P-0009".parse()?]),
-        ..Beside::default()
-    };
-    assert_eq!(named(&asked)?.as_deref(), Some("B"));
     let running = Beside {
         queued: BTreeSet::from([desk.task.parse()?]),
         ..Beside::default()
@@ -205,13 +197,12 @@ fn an_own_row_comes_first_and_a_recent_ask_before_the_others() -> Outcome {
     Ok(())
 }
 
-/// Before the first order. Breaks: name a member's own rows in the plan's order; or put the orbit before the owner's recent
-/// ask.
+/// Break: name a member's own rows in the plan's order before the first order was written.
 #[test]
-fn the_own_row_on_the_soonest_orbit_comes_first_after_a_recent_ask() -> Outcome {
+fn before_the_first_order_the_own_row_on_the_soonest_orbit_comes_first() -> Outcome {
     let desk = desk()?;
     desk.plan(&[
-        ("A by P-0009", "dev-row", "any", "open"),
+        ("A", "dev-row", "any", "open"),
         ("B", "dev-row", "any", "open"),
         ("C", "dev-row", "any", "open"),
     ])?;
@@ -223,52 +214,25 @@ fn the_own_row_on_the_soonest_orbit_comes_first_after_a_recent_ask() -> Outcome 
         };
         desk.write_as("manager", moved)?;
     }
-    let asked = Beside {
-        asked: BTreeSet::from(["P-0009".parse()?]),
-        ..Beside::default()
-    };
-    let piece = desk.piece_beside("dev-row", Ended, &asked)?;
-    assert_eq!(piece.map(|piece| piece.row.id().to_owned()).as_deref(), Some("A"));
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("C"));
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("B"));
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("A"));
     Ok(())
 }
 
-/// Break: take an order of one task's rows for one of all work, and no recent ask of the owner's goes first any more.
-#[test]
-fn an_order_inside_one_task_leaves_the_recent_asks_first() -> Outcome {
-    let desk = desk()?;
-    desk.plan(&[
-        ("A by P-0009", "dev-row", "any", "open"),
-        ("B", "dev-row", "any", "open"),
-    ])?;
-    let second = Subtask {
-        task: desk.id().clone(),
-        row: "B".to_owned(),
-    };
-    desk.co("manager").place_row(&second, End::First)?;
-    let asked = Beside {
-        asked: BTreeSet::from(["P-0009".parse()?]),
-        ..Beside::default()
-    };
-    let piece = desk.piece_beside("dev-row", Ended, &asked)?;
-    assert_eq!(piece.map(|piece| piece.row.id().to_owned()).as_deref(), Some("A"));
-    Ok(())
-}
-
-/// Breaks: name a task's rows in the plan's order; go by the tasks' numbers; read an old place; put the owner's recent ask
-/// before an order that stands; or let a set row wait for its task.
+/// Breaks: name a task's rows in the plan's order; go by the tasks' numbers; read an old place;
+/// or let a set row wait for its task.
 #[test]
 fn the_next_piece_goes_by_the_board_and_then_by_the_order_in_the_task() -> Outcome {
     let desk = desk()?;
     let second = desk.staffed_beside()?;
     desk.plan(&[
-        ("A by P-0009", "dev-row", "any", "open"),
+        ("A", "dev-row", "any", "open"),
         ("B", "dev-row", "any", "open"),
         ("C", "dev-row", "any", "open"),
     ])?;
     let plan = fs::read_to_string(desk.path("plan.md"))?;
-    let till = plan.replace("| A by P-0009. work", "| Till. work");
+    let till = plan.replace("| A. work", "| Till. work");
     let kept = till
         .lines()
         .filter(|line| !line.starts_with("| B") && !line.starts_with("| C"));
@@ -286,14 +250,9 @@ fn the_next_piece_goes_by_the_board_and_then_by_the_order_in_the_task() -> Outco
             word: None,
         },
     )?;
-    let asked = Beside {
-        asked: BTreeSet::from(["P-0009".parse()?]),
-        ..Beside::default()
-    };
     desk.sets_first(&format!("{}/B", desk.task))?;
     for row in ["B", "Till", "C", "A"] {
-        let piece = desk.piece_beside("dev-row", Ended, &asked)?;
-        assert_eq!(piece.map(|piece| piece.row.id().to_owned()).as_deref(), Some(row));
+        assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some(row));
     }
     Ok(())
 }
