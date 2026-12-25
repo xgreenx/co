@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{At, PrState, PullRequestRef, Refusal};
+use co_core::{At, PullRequestRef, Refusal};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
