@@ -1,6 +1,5 @@
 //! What kinds of files a closed folder holds, by the endings of their names, and which kinds alone a search reads.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
@@ -19,8 +18,6 @@ use super::braced;
 
 /// More names than this in one variable are left to the shell.
 const MOST_LISTED: usize = 64;
-/// Text in single quotes, whose double quotes open nothing.
-static SINGLE: LazyLock<Regex> = pattern!(r"'[^']*'");
 /// Quoted text in which the shell runs nothing and sets nothing.
 static QUOTED: LazyLock<Regex> = pattern!(r#"(?s)'[^']*'|"(?:[^"\\`$]|\\.|\$\\.|\$\{\w+\}|\$[^(\{\["\\`$])*\$?""#);
 /// What may run, set or hide something in a line without its [`QUOTED`] text.
@@ -56,12 +53,10 @@ const OWN: &str = "\
     unlimit unset unsetopt vared zcompile zformat zle zmodload zparseopts zregexparse zstyle";
 
 /// `line` with the names in place that `ls -d` prints into a variable, as `names` finds those of a full path on the disk.
-/// All of them stand there, also where the line takes the first ones alone. Left as it is: a variable that the line sets
-/// or names another way too, one of several names that stands in quotes, and any name with a sign that the shell reads,
-/// such as the blank before what would be an option.
+/// All of them stand there, also where the line takes the first ones alone. Left as it is where a name has a sign that
+/// the shell reads, such as the blank before what would be an option.
 pub(crate) fn with_listed(line: &str, home: &str, names: impl Fn(&str) -> Option<Rc<[PathBuf]>>) -> String {
     let put = |found: &Captures<'_>| {
-        let (all, name) = (&found[0], &found["name"]);
         let printed = || {
             let mut printed = Vec::new();
             for path in found["paths"].split_whitespace() {
@@ -72,20 +67,9 @@ pub(crate) fn with_listed(line: &str, home: &str, names: impl Fn(&str) -> Option
             }
             (printed.len() <= MOST_LISTED).then_some(printed)
         };
-        let uses = [format!("${name}"), format!("${{{name}}}")].map(|used| line.matches(&used).count());
-        let named = line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
-        let once = named.filter(|word| *word == name).count() == 1 + uses.iter().sum::<usize>();
-        let quoted = [Cow::Borrowed(line), SINGLE.replace_all(line, "")].iter().any(|line| {
-            let uses = line.match_indices('$').filter(|(at, _)| {
-                let used = line[at + 1..].trim_start_matches('{');
-                used.starts_with(name)
-            });
-            uses.map(|(at, _)| line[..at].matches('"').count())
-                .any(|before| before % 2 == 1)
-        });
-        match printed().filter(|printed| once && (printed.len() < 2 || !quoted)) {
-            Some(printed) => format!("{name}='{}'", printed.join(" ")),
-            None => all.to_owned(),
+        match printed() {
+            Some(printed) => format!("{}='{}'", &found["name"], printed.join(" ")),
+            None => found[0].to_owned(),
         }
     };
     LISTED.replace_all(line, put).into_owned()

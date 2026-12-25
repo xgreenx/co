@@ -1720,9 +1720,8 @@ fn a_search_from_above_a_folder_closed_by_name_is_stopped_whatever_files_it_name
 }
 
 /// What `ls -d` prints of a full path into a variable gives a search no option, as long as no name on the disk could.
-/// Breaks: judge the variable as unknown, and the first lines are refused; look at no name on the disk, and one with a
-/// blank hands the search an option; take the first name alone, or a variable that is set again; or let programs of the
-/// line's own folder be the searcher.
+/// Breaks: judge the variable as unknown, and the first lines are refused; put a name with a blank in place, and what
+/// stands behind the blank is an option; or pass over a folder of the line's own that holds a searcher.
 fn listed_names_are_no_options(desk: &Desk, place: &Path) -> Outcome {
     let work = desk.home.path().join("work");
     for folder in ["zone-a", "zone-b", "tools"] {
@@ -1746,7 +1745,7 @@ fn listed_names_are_no_options(desk: &Desk, place: &Path) -> Outcome {
         format!("{first}; D=$(b); {search}"),
         format!("{first}; read D; {search}"),
         format!("for D in $(b); do {first}; done; {search}"),
-        format!("{first}; grep -r --include='*.rs' key \"$A $D $A\" ~/work"),
+        format!("D=$(b); c && {first}; {search}"),
         format!("D=$(ls -d ~/work/zone-a {}); {search}", place.display())
             .replace("--include='*.rs'", "--include='*.js'"),
     ] {
@@ -1754,10 +1753,12 @@ fn listed_names_are_no_options(desk: &Desk, place: &Path) -> Outcome {
     }
     fs::write(work.join("tools/grep"), "")?;
     assert!(desk.refuses(&runs[2])?, "its own grep");
-    fs::create_dir(work.join("zone --include=*.js"))?;
-    assert!(desk.refuses(&runs[1])?, "a name that holds an option");
-    assert!(!desk.refuses(&runs[0])?);
-    fs::remove_dir(work.join("zone --include=*.js"))?;
+    for option in ["zone --include=*.js", "zone -n"] {
+        fs::create_dir(work.join(option))?;
+        assert!(desk.refuses(&runs[1])?, "a name that holds an option: {option}");
+        assert!(!desk.refuses(&runs[0])?);
+        fs::remove_dir(work.join(option))?;
+    }
     Ok(())
 }
 
