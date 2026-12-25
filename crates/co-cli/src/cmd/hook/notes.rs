@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use co_core::{At, Clock as _, CompanyRoles, GitDir, Home, HookRoom, Repo, SystemClock, ToolUseId};
-use co_ledger::notes::{Line, Needed, Note, Notes, Showing, Showings, Standing};
+use co_ledger::notes::{Line, Note, Notes, Showing, Showings, Standing};
 use co_store::log::LogRow as _;
 
 use crate::Company;
@@ -60,7 +60,7 @@ impl<'c> Brought<'c> {
 
     /// Whether the event of the note `standing` is this step, in a repository it names or in any when it names none.
     fn needs(&self, standing: &Standing, home: &Home) -> bool {
-        let Needed::Event(event) = standing.needed() else {
+        let Some(event) = standing.event() else {
             return false;
         };
         let here = &standing.note.form.repositories;
