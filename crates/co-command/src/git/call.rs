@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 /// git's own options that take the next word as their value.
-const VALUED: [&str; 7] = [
+const VALUED: [&str; 8] = [
     "-C",
     "-c",
     "--git-dir",
@@ -12,6 +12,7 @@ const VALUED: [&str; 7] = [
     "--namespace",
     "--config-env",
     "--attr-source",
+    "--shallow-file",
 ];
 
 /// git's own options that say which repository it runs in.

@@ -322,6 +322,7 @@ fn a_push_that_skips_the_search_is_refused() -> Outcome {
     for words in [
         &["push", "--no-verify"][..],
         &["push", "--force", "--no-verif"],
+        &["--shallow-file", "log", "push", "--no-verify"],
         &["-c", "alias.up=push -q", "up"],
         &["-c", "alias.up=push -q", "up", "--no-verify"],
         &["-c", "alias.past=push --no-'verify'", "past"],
@@ -346,7 +347,8 @@ fn a_push_that_skips_the_search_is_refused() -> Outcome {
 
 /// A clone that strangers read keeps the hook that searches its pushes, whatever the call or its variables say of hooks.
 /// The clone's own file names the hook, or the file that the settings of a session include. Breaks, each in turn: ask with
-/// the call's own options; ask with its variables; ask without a session's settings; or leave the hook's folder out.
+/// the call's own options; ask with its variables; ask without a session's settings; keep
+/// `GIT_CONFIG` for the question; or leave the hook's folder out.
 #[test]
 fn no_call_takes_the_search_from_a_push() -> Outcome {
     let office = Office::open()?;
@@ -384,6 +386,7 @@ fn no_call_takes_the_search_from_a_push() -> Outcome {
                         ("GIT_CONFIG_COUNT", "1"),
                         ("GIT_CONFIG_KEY_0", "core.hooksPath"),
                         ("GIT_CONFIG_VALUE_0", &none),
+                        ("GIT_CONFIG", "/dev/null"),
                     ]);
                 }
                 let out = git.output()?;
@@ -394,9 +397,18 @@ fn no_call_takes_the_search_from_a_push() -> Outcome {
                 );
             }
         }
-        let skipping = [&["-c", &hooks], &to[..], &["--no-verify"]].concat();
-        let said = office.refused("clone", &skipping)?.unwrap_or_default();
-        assert!(said.contains("co: strangers read this repository"), "{said}");
+        for skipping in [
+            [&["-c", &hooks], &to[..], &["--no-verify"]].concat(),
+            [&["-c", "alias.up=push -q", "up"], &to[2..]].concat(),
+        ] {
+            let mut git = office.command(office.path("main/bin/shims/git"), "clone", &skipping);
+            let out = git.env("GIT_CONFIG", "/dev/null").output()?;
+            let said = String::from_utf8(out.stderr)?;
+            assert!(
+                said.contains("co: strangers read this repository"),
+                "{skipping:?}: {said}"
+            );
+        }
         fs::write(&file, before)?;
     }
     assert_eq!(office.arrived()?, "");

@@ -5,7 +5,7 @@
 //! - The company's checkout, its worktrees and the task store share one address and one file of settings: a push from
 //!   there reaches the company's repository alone, and no command changes either.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::process::CommandExt as _;
@@ -27,6 +27,8 @@ const TRANSPORTS: (&str, &str) = ("GIT_ALLOW_PROTOCOL", "https:file");
 const SHOWS: &str = "GIT_TRACE_REDACT";
 /// How each variable that gives git a setting, or another file of them, begins.
 const SETTINGS: &[u8] = b"GIT_CONFIG_";
+/// The variable that names a file which `git config` alone reads, in place of those the call's command reads.
+const CONFIG_FILE: &str = "GIT_CONFIG";
 /// How long git has to tell a setting.
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// What the App's login ends with, which a name set by hand may lack.
@@ -218,7 +220,7 @@ impl GitShim<'_> {
         env
     }
 
-    /// What git ends with for `question`, with the options of `call`.
+    /// What git ends with for `question`, with the options of `call`, on the settings that `call` runs with.
     fn ask(&self, call: &GitCall, question: &[&str]) -> Result<Done, GitShimError> {
         let mut words = Vec::new();
         for word in iter::once(self.real.as_os_str()).chain(call.own().iter().map(OsString::as_os_str)) {
@@ -228,6 +230,8 @@ impl GitShim<'_> {
             words.push(text.to_owned());
         }
         words.extend(question.iter().map(|word| (*word).to_owned()));
-        Ok(System::default().run(&Command::new(words, TIMEOUT).env(self.env()))?)
+        let mut env = self.env();
+        env.0.remove(OsStr::new(CONFIG_FILE));
+        Ok(System::default().run(&Command::new(words, TIMEOUT).env(env))?)
     }
 }
