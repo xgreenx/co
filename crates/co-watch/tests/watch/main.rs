@@ -20,6 +20,7 @@ mod headchecks;
 mod hook;
 mod judge;
 mod kernel;
+mod lastmerge;
 mod leadlast;
 mod leadless;
 mod leftapprovals;
