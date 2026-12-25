@@ -383,7 +383,10 @@ impl Words {
                 self.task(task)?;
             }
             Word::Staff { role, .. } if !self.company.role(role)? => return Err(NotSaid::NoRole(role.clone())),
-            Word::Free { task, .. } | Word::Orbit { task, .. } | Word::Pause { task, .. } => self.task(task)?,
+            Word::Free { task, .. }
+            | Word::Orbit { task, .. }
+            | Word::RowOrbit { task, .. }
+            | Word::Pause { task, .. } => self.task(task)?,
             Word::Undo { word } => {
                 let said = log.get(*word)?;
                 return match said.word.as_ref().is_some_and(Word::undoable) {

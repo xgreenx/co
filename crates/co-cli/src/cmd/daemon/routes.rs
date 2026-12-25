@@ -53,7 +53,7 @@ use co_messages::queue::{
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::underway::Underway;
-use co_messages::word::{self, PauseNotices, WordMail, Words};
+use co_messages::word::{self, WordMail, Words, WorkNotices};
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
 use co_page::deploys::TaskDeploys;
@@ -342,7 +342,7 @@ impl<'d> Routes<'d> {
             room: Arc::clone(&self.room),
             staff: self.staff.clone(),
             limits: Arc::clone(&self.limits),
-            pause: PauseNotices {
+            notices: WorkNotices {
                 room: Arc::clone(&self.room),
                 staff: self.staff.clone(),
                 clock: self.clock.clone(),
