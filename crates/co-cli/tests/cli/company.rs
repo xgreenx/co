@@ -17,8 +17,8 @@ use co_core::Home;
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{
-    At, Blocker, Body, Build, Env, Pid, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock, TaskId,
-    WATCHER,
+    At, Blocker, Body, Build, Env, Pid, PieceNamed, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock,
+    TaskId, WATCHER,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
@@ -38,7 +38,7 @@ use co_messages::msg::taken::{Marked, TakenRoute};
 use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_messages::word::AnswerRoomRoute;
-use co_review::next_piece::{PieceAsk, PieceRoute};
+use co_review::next_piece::{GivenPiece, PieceAsk, PieceRoute};
 use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
@@ -100,6 +100,18 @@ struct Queue {
 
 /// The line of a next piece.
 const PIECE: &str = "Your next piece";
+
+/// The daemon's answer that names it.
+fn piece() -> GivenPiece {
+    GivenPiece {
+        task: "T-0001".to_owned(),
+        named: PieceNamed {
+            member: "local_developer".to_owned(),
+            row: "A".to_owned(),
+        },
+        line: PIECE.to_owned(),
+    }
+}
 
 /// What a route is asked: a message, a resolution of an ask, the id of a message to show, a task, or when a next piece is asked for.
 #[derive(Deserialize)]
@@ -259,7 +271,7 @@ impl Case {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
                 }
-                (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(PIECE)),
+                (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (NoteFilesRoute::NAME, Some(Written::Files(files)), _) => {
                     match files.iter().any(|file| file.name.to_string() == "hidden.txt") {
                         true => Answer::refused("the page may not show hidden.txt"),
