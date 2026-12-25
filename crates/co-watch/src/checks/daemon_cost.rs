@@ -3,9 +3,9 @@
 use std::fmt;
 use std::io;
 use std::process;
-use std::thread;
 use std::time::Duration;
 
+use co_core::{Clock as _, SystemClock};
 use co_sys::Process;
 use jiff::Timestamp;
 use rustix::time::{ClockId, clock_gettime};
@@ -110,7 +110,7 @@ impl Costs for OwnCosts {
     }
 
     fn wait(&self, time: Duration) {
-        thread::sleep(time);
+        SystemClock.sleep(time);
     }
 }
 
