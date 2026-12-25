@@ -348,6 +348,7 @@ fn a_lift_clears_the_hold() {
             question: None,
             line: None,
         },
+        later: None,
     };
     case.daemon(Some(told));
     case.conversation(&[(

@@ -36,7 +36,7 @@ pub use hire::Hire;
 pub use proof::Proof;
 pub use seating::{Seating, Sitter};
 pub use session::{Session, SessionError};
-pub use stop::{EndedHold, Standing};
+pub use stop::{EndedHold, Except, Standing};
 
 /// The roster's folder outside every task.
 pub const FOLDER: &str = "staff";
@@ -90,9 +90,10 @@ pub enum Change {
         entry: String,
         /// Its words.
         words: String,
-        /// The rows that go on, each `T-0001/Row`; none stops every turn. An older co reads such a hold as a full one.
-        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        except: BTreeSet<String>,
+        /// The rows and tasks that go on; none stops every turn. An older co reads such a hold as a full one, and one
+        /// that knows rows alone holds the rows of a task named whole.
+        #[serde(default, skip_serializing_if = "Except::is_empty")]
+        except: Except,
     },
     /// A revoke of the owner's the watcher read in a member's conversation.
     Revoked {
@@ -266,8 +267,8 @@ pub struct Hold {
     pub entry: String,
     /// Its words.
     pub words: String,
-    /// The rows that go on, each `T-0001/Row`; none stops every turn.
-    pub except: BTreeSet<String>,
+    /// The rows and tasks that go on; none stops every turn.
+    pub except: Except,
 }
 
 impl From<Hold> for Change {
@@ -289,11 +290,11 @@ impl fmt::Display for Hold {
         match self.except.is_empty() {
             true => f.write_str(": wait"),
             false => {
-                let rows: Vec<&str> = self.except.iter().map(String::as_str).collect();
+                let named: Vec<&str> = self.except.names().collect();
                 write!(
                     f,
                     " but for {}: no other row is offered, taken, freed or merged",
-                    rows.join(", ")
+                    named.join(", ")
                 )
             }
         }
@@ -604,9 +605,9 @@ impl Roster {
 
     /// The owner's hold of all work at `now`, on `proof`, also while one stands, so that nothing the owner said before
     /// lifts it. A hold that stands refuses, with its own line, words that said a hold already.
-    pub fn hold(&self, proof: &Proof<'_>, except: BTreeSet<String>, now: Timestamp) -> Result<Hold, Refusal> {
+    pub fn hold(&self, proof: &Proof<'_>, except: Except, now: Timestamp) -> Result<Hold, Refusal> {
         // Words that let a row go on which the standing hold stops lift a part of it: they come after it, as a lift's do.
-        let loosens = self.hold.as_ref().filter(|stands| !except.is_subset(&stands.except));
+        let loosens = self.hold.as_ref().filter(|stands| !except.within(&stands.except));
         let Proven { entry, words, .. } = match loosens {
             Some(stands) => proof.after_hold(stands, self.unlifted, &self.lifts)?,
             None => proof.any()?,

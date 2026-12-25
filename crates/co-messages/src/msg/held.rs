@@ -8,9 +8,11 @@ use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
 use co_core::{At, Clock, MANAGER, Refusal, TEAM_LEAD, Whole as _};
+use co_store::Plan;
 use co_store::called::called;
-use co_store::roster::Roster;
+use co_store::roster::{Directory, EndedHold, Except, Hold, Roster};
 use co_store::store::ReadStore;
+use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;
 
 use crate::answer::{Answer, Asking};
@@ -66,9 +68,10 @@ impl Answer<HeldRoute> for HoldNotices {
 }
 
 impl HoldNotices {
-    /// Under a hold, tells it, with the rows it lets go on, to every live member and each member a wake runs for; after
-    /// the lift, tells it to every live member and each one told of a hold; never the member with session `knows`. None
-    /// when this word is the last the watcher gave of the hold, or reaches no one.
+    /// Under a hold, tells it, with what it lets go on, to every live member and each member a wake runs for; after the
+    /// lift, tells it to every live member and each one told of a hold; never the member with session `knows`. A hold
+    /// said again with another list prompts only the members with a row that it starts or stops; the others hear it with
+    /// their next work. None when this word is the last the watcher gave of the hold, or reaches no one.
     pub fn tell(&self, knows: Option<&str>) -> Result<Option<Told>, Refusal> {
         let now: At = self.clock.now().into();
         let reach = self.staff.reach()?;
@@ -79,11 +82,10 @@ impl HoldNotices {
             .ok_or_else(|| Refusal::new(format!("{OWNER} has held no work to tell of")))?;
         // A notice is logged to the second and a hold to the microsecond: one told in the hold's own second counts.
         let since = At::from(Timestamp::from(held_at));
-        let text = match &roster.hold {
-            None => LIFTED.clone(),
-            Some(hold) if hold.of_every_turn() => HELD.clone(),
-            Some(hold) => held_but(&hold.except),
-        };
+        let text = roster
+            .hold
+            .as_ref()
+            .map_or_else(|| LIFTED.clone(), |hold| word(&hold.except));
         let held = roster.hold.is_some();
         let unread = |e: &dyn fmt::Display| Refusal::new(format!("the daemon cannot read its log: {e}"));
         let turn = self.turn.lock().whole();
@@ -111,23 +113,86 @@ impl HoldNotices {
             .filter(|member| (live.contains(*member) || more.contains(*member)) && Some(member.as_str()) != knows)
             .cloned()
             .collect();
-        let address = match hear.as_slice() {
-            [] => return Ok(None),
-            [one] => one.clone(),
-            _ => EVERY_LIVE.to_owned(),
+        // What the members heard last, where that hold still stands with another list.
+        let before = last.and_then(|last| {
+            roster
+                .ended_holds
+                .iter()
+                .rev()
+                .find(|ended| word(&ended.except) == last)
+        });
+        let post = |to: Vec<String>, many: &str, wake: Wake| -> Result<Option<Told>, Refusal> {
+            let address = match to.as_slice() {
+                [] => return Ok(None),
+                [one] => one.clone(),
+                _ => many.to_owned(),
+            };
+            let notice = WatcherNotice {
+                address: address.clone(),
+                to,
+                text: text.clone(),
+                at: now,
+                wake,
+            };
+            let sent = notice.post(&self.room, &reach.directory)?;
+            Ok(Some(Told {
+                address,
+                sent,
+                later: None,
+            }))
         };
-        let notice = WatcherNotice {
-            address: address.clone(),
-            to: hear,
-            text,
-            at: now,
-            wake: Wake::Now,
+        let told = match (&roster.hold, before) {
+            (Some(hold), Some(before)) if !hold.of_every_turn() => {
+                let changed = self.changed(&reach.directory, &hear, before, hold)?;
+                let (changed, others) = hear.into_iter().partition(|member| changed.contains(member));
+                // Those whose work it changes first: a daemon that ends between the two leaves out no one who must act.
+                let changed = post(changed, CHANGED, Wake::Now)?;
+                let others = post(others, EVERY_LIVE, Wake::Ride)?;
+                match changed {
+                    Some(changed) => Some(Told {
+                        later: others.map(|others| others.sent),
+                        ..changed
+                    }),
+                    None => others,
+                }
+            }
+            _ => post(hear, EVERY_LIVE, Wake::Now)?,
         };
-        let sent = notice.post(&self.room, &reach.directory)?;
         drop(turn);
-        Ok(Some(Told { address, sent }))
+        Ok(told)
+    }
+
+    /// Those of `members` that own an open row which `before` held and `hold` lets go on, or the other way round.
+    fn changed(
+        &self,
+        directory: &Directory,
+        members: &[String],
+        before: &EndedHold,
+        hold: &Hold,
+    ) -> Result<BTreeSet<String>, Refusal> {
+        let mut changed = BTreeSet::new();
+        for task in self.store.tasks()?.tasks.into_iter().filter(|task| task.open()) {
+            let plan = self.store.text(&task.id, TaskFile::Plan)?;
+            for row in Plan::from(plan.as_str()).open_rows() {
+                if before.holds(&task.id, row.id()) != hold.holds(&task.id, row.id()) {
+                    let owners = members.iter().filter(|member| row.owned_by(directory.label(member)));
+                    changed.extend(owners.cloned());
+                }
+            }
+        }
+        Ok(changed)
+    }
+}
+
+/// The watcher's word of a hold that lets `except` go on.
+fn word(except: &Except) -> String {
+    match except.is_empty() {
+        true => HELD.clone(),
+        false => held_but(except),
     }
 }
 
 /// The address of a notice to more than one member.
 const EVERY_LIVE: &str = "every live member";
+/// The address of a changed hold's notice to more than one member that it gives or takes a row.
+const CHANGED: &str = "each member whose rows it changes";
