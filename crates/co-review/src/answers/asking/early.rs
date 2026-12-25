@@ -1,6 +1,7 @@
 //! What an author answers before a pull request is open to its reviewers.
 
 use std::fmt;
+use std::sync::Arc;
 
 use co_github::GitHub;
 use co_github::github::pull_request::PullRequest;
@@ -39,7 +40,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let listing = self.store.as_ref().tasks()?;
         let works = |repos: &[String]| repo.is_none_or(|repo| repos.iter().any(|one| one.eq_ignore_ascii_case(repo)));
-        let open = listing.tasks.iter().filter(|task| task.open());
+        let open = listing.tasks.iter().map(Arc::as_ref).filter(|task| task.open());
         let fits: Vec<&Task> = open
             .filter(|task| task.member_of(&self.session).is_some() && works(&task.repos))
             .collect();
