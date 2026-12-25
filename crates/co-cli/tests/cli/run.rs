@@ -3,6 +3,7 @@
 
 use std::fs::{self, File};
 use std::io::{BufRead as _, BufReader};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -106,7 +107,15 @@ impl Case {
     /// Waits until the process of run `id` is gone.
     fn ended(&self, id: u64) {
         let lock = Home::at(self.home.path()).work().join(format!("runs/{id}.lock"));
-        File::open(lock).expect("a lock").lock_shared().expect("it ends");
+        // A run that waits anew has a new lock in the old one's place.
+        loop {
+            let held = File::open(&lock).expect("a lock");
+            held.lock_shared().expect("it ends");
+            let stands = fs::metadata(&lock).expect("the lock").ino();
+            if held.metadata().expect("the lock").ino() == stands {
+                return;
+            }
+        }
     }
 
     /// Commits the clone's files as ada/engine's, and has GitHub's check of that commit end with `conclusion`.
