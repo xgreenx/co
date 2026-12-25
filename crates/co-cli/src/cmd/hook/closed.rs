@@ -711,13 +711,16 @@ enum Stars {
     Rule,
 }
 
+/// Paths that were read once for a line.
+type Paths = Rc<[PathBuf]>;
+
 /// What stands on the disk, each path asked for once.
 #[derive(Default)]
 struct Disk {
     lacks: RefCell<HashMap<PathBuf, bool>>,
-    filled: RefCell<HashMap<(String, Stars), Option<Rc<[PathBuf]>>>>,
+    filled: RefCell<HashMap<(String, Stars), Option<Paths>>>,
     /// All that lies below a folder.
-    below: RefCell<HashMap<PathBuf, Option<Rc<[PathBuf]>>>>,
+    below: RefCell<HashMap<PathBuf, Option<Paths>>>,
     /// How many names were read for `below`.
     walked: Cell<usize>,
     /// The files that were seen: nothing lies below them.
@@ -762,7 +765,7 @@ impl Disk {
 
     /// The paths that a shell fills `path` in with, and `path` itself where it has no wildcard. None where that takes
     /// more than one line may ask for.
-    fn filled(&self, path: &str) -> Option<Rc<[PathBuf]>> {
+    fn filled(&self, path: &str) -> Option<Paths> {
         match path.contains(WILDCARDS) {
             true => self.fill(path, Stars::Shell),
             false => Some(Rc::from([PathBuf::from(path)])),
@@ -770,11 +773,11 @@ impl Disk {
     }
 
     /// The paths that stand where a rule closes `path`. None where that takes more than one line may ask for.
-    fn closed(&self, path: &Path) -> Option<Rc<[PathBuf]>> {
+    fn closed(&self, path: &Path) -> Option<Paths> {
         self.fill(&path.to_string_lossy(), Stars::Rule)
     }
 
-    fn fill(&self, path: &str, stars: Stars) -> Option<Rc<[PathBuf]>> {
+    fn fill(&self, path: &str, stars: Stars) -> Option<Paths> {
         let asked = (path.to_owned(), stars);
         if let Some(paths) = self.filled.borrow().get(&asked) {
             return paths.clone();
@@ -859,7 +862,7 @@ impl Disk {
     }
 
     /// All that lies below `folder`; what a link leads to is no part of it.
-    fn below(&self, folder: &Path) -> Option<Rc<[PathBuf]>> {
+    fn below(&self, folder: &Path) -> Option<Paths> {
         if let Some(below) = self.below.borrow().get(folder) {
             return below.clone();
         }
