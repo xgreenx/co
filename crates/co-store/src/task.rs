@@ -716,6 +716,31 @@ impl Task {
         self.events.iter().rev().find(linked).map(|event| event.at)
     }
 
+    /// The rows whose linked requests are all settled and one at least merged, each with its merged ones and when the
+    /// merge was recorded; `coming` is a merge that no line records yet.
+    pub fn merged_rows(&self, coming: Option<(&PullRequestRef, At)>) -> BTreeMap<&str, Vec<(&PullRequestRef, At)>> {
+        let mut merged: BTreeMap<&str, Vec<(&PullRequestRef, At)>> = BTreeMap::new();
+        let mut open = BTreeSet::new();
+        for (pr, row) in self
+            .pr_rows
+            .iter()
+            .flat_map(|(pr, rows)| rows.iter().map(move |row| (pr, row.as_str())))
+        {
+            let coming = coming
+                .filter(|(coming, _)| *coming == pr)
+                .map(|(_, at)| (PrState::Merged, at));
+            match coming.or_else(|| self.settled.get(pr).map(|settled| (settled.body.state, settled.at))) {
+                Some((PrState::Merged, at)) => merged.entry(row).or_default().push((pr, at)),
+                Some(_) => {}
+                None => {
+                    open.insert(row);
+                }
+            }
+        }
+        merged.retain(|row, _| !open.contains(row));
+        merged
+    }
+
     /// Each PR of it that neither merged nor closed, and the member who linked it.
     pub fn unsettled_links(&self) -> impl Iterator<Item = (&PullRequestRef, &str)> {
         let links = self.prs.iter().filter(|(pr, _)| !self.settled.contains_key(*pr));

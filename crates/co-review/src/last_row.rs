@@ -113,6 +113,15 @@ impl OpenTask<'_> {
             .collect();
         let ready = rows.iter().zip(&states);
         let ready = ready.filter(|(_, state)| matches!(state, RowState::Taken(_) | RowState::Ready(_)));
+        // One whose requests are all merged waits until its change is live: nothing is left to do on it before.
+        let merged = self.task.merged_rows(None);
+        let in_main = |row: &Row| {
+            let taken = self.task.take_of(row).map(|take| take.at);
+            merged
+                .get(row.id())
+                .is_some_and(|merged| merged.iter().any(|(_, at)| taken.is_some_and(|taken| *at >= taken)))
+        };
+        let ready = ready.filter(|(row, _)| !in_main(row));
         // A row the plan gives it and nobody took reads ready beside its own request.
         let ready = ready.filter(|(row, _)| !linked.iter().copied().flatten().any(|named| named == row.id()));
         Share {
@@ -131,7 +140,7 @@ struct Share<'p> {
     rows: Vec<&'p Row>,
     /// Those that wait, each with why.
     waiting: Vec<(String, Wait)>,
-    /// Its rows that wait for nothing and have no open pull request that names them.
+    /// Its rows that wait for nothing and have no pull request that names them, open or merged since their take.
     ready: Vec<&'p Row>,
     /// How many of its pull requests are open.
     prs: usize,

@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{DecisionId, Every, ForWhom, Moved, Orbit, Paused, RowMoved, TaskId};
+use co_core::{
+    DecisionId, Every, ForWhom, Moved, Orbit, Paused, PrLinked, PrRow, PrSettled, PrState, RowMoved, TaskId,
+};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::next_piece::{Looking, NextPiece, OnTheWay, PieceAsk};
@@ -435,5 +437,32 @@ fn a_member_with_all_its_points_in_work_hears_of_no_free_row() -> Outcome {
     assert_eq!(named()?, [a, b, c, d, e, None]);
     own("held (until 2099-01-01)")?;
     assert_eq!(desk.piece("dev-row", Ended)?, f);
+    Ok(())
+}
+
+/// Breaks: count a row whose requests are all merged as work, so its owner hears of no free one; send the owner back to
+/// it.
+#[test]
+fn a_row_that_is_merged_and_not_yet_live_is_no_work_and_no_next_piece() -> Outcome {
+    const FIRST: &str = pr!(21);
+    let desk = desk()?;
+    desk.plan(&[
+        ("A", "free (developer)", "any", "open"),
+        ("B", "dev-row", "any", "open"),
+        ("C", "dev-row", "any", "open"),
+        ("D", "dev-row", "any", "open"),
+        ("E", "dev-row", "any", "open"),
+        ("F", "free (developer)", "any", "open"),
+    ])?;
+    desk.co("dev-row").take(desk.id(), "A")?;
+    let (url, author) = (pull(FIRST), String::new());
+    desk.write_as("dev-row", PrLinked { url, author })?;
+    let (url, row, beside) = (pull(FIRST), "A".to_owned(), Vec::new());
+    desk.write_as("dev-row", PrRow { url, row, beside })?;
+    let (url, state) = (pull(FIRST), PrState::Merged);
+    desk.write_as("manager", PrSettled { url, state })?;
+    let named: Vec<Option<String>> = (0..6).map(|_| desk.piece("dev-row", Ended)).collect::<Outcome<_>>()?;
+    let [b, c, d, e, f] = ["B", "C", "D", "E", "F"].map(|id| Some(id.to_owned()));
+    assert_eq!(named, [b, c, d, e, f, None]);
     Ok(())
 }
