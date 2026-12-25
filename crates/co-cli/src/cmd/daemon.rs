@@ -5,6 +5,7 @@ pub mod hearing;
 pub mod managers;
 pub mod now;
 pub mod parts;
+pub mod pieces;
 pub mod present;
 pub mod pressing;
 pub mod routes;

@@ -6,6 +6,7 @@ use std::fmt;
 use co_core::daemon::Route;
 use co_core::{Body, DecisionId, PieceNamed, TaskId};
 use co_store::roster::Member;
+use co_store::task::Tasks as _;
 use co_store::{Label, Row};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -107,11 +108,11 @@ impl Board<'_> {
         let mut named: Vec<Named<'_>> = self
             .events()
             .filter_map(|(task, event)| match &event.body {
-                Body::PieceNamed(piece) if event.at.timestamp() >= from => Some(Named {
+                Body::PieceNamed(piece) if Timestamp::from(event.at) >= from => Some(Named {
                     member: &piece.member,
                     task,
                     row: &piece.row,
-                    at: event.at.timestamp(),
+                    at: Timestamp::from(event.at),
                 }),
                 _ => None,
             })
@@ -138,7 +139,7 @@ impl Company<'_> {
         }
         let (roster, limits) = (self.staff()?, self.build.limits()?);
         let snapshot = self.store.as_ref().snapshot()?;
-        let board = Board::of(roster.members(), snapshot.tasks()?, |id| snapshot.planned(id))?;
+        let board = Board::of(roster.members(), snapshot.tasks()?, |id| snapshot.planned(id), now)?;
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
         let mine: Vec<&Named<'_>> = named.iter().filter(|one| one.member == member.session).collect();
         let mut own = board.to_start(member);

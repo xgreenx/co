@@ -31,6 +31,8 @@ pub(crate) struct Line {
     is_api_error_message: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     refusing_model: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_sidechain: Option<bool>,
 }
 
 #[derive(Serialize, Default)]
@@ -43,9 +45,36 @@ struct Message {
     stop_reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     content: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: Option<Usage>,
+}
+
+/// The tokens of a call, as the model's answer has them.
+#[derive(Serialize)]
+struct Usage {
+    input_tokens: u64,
+    cache_creation_input_tokens: u64,
+    cache_read_input_tokens: u64,
 }
 
 impl Line {
+    /// The model's answer to a call that read `new`, `written` and `kept` tokens: new ones, those it wrote into the cache
+    /// and those it had there. Of a subagent where `aside`.
+    pub(crate) fn read(uuid: &str, [new, written, kept]: [u64; 3], aside: bool) -> Self {
+        Self {
+            message: Some(Message {
+                usage: Some(Usage {
+                    input_tokens: new,
+                    cache_creation_input_tokens: written,
+                    cache_read_input_tokens: kept,
+                }),
+                ..Message::default()
+            }),
+            is_sidechain: Some(aside),
+            ..Self::entry("assistant", uuid)
+        }
+    }
+
     /// The time every fixture line carries.
     const AT: &'static str = "2026-11-02T00:45:29.519Z";
 
@@ -89,6 +118,7 @@ impl Line {
             model: Some(model),
             stop_reason: Some(stop),
             content: None,
+            usage: None,
         };
         Self {
             message: Some(message),
@@ -104,6 +134,7 @@ impl Line {
             model: Some("<synthetic>"),
             stop_reason: Some("refusal"),
             content: Some("API Error".to_owned()),
+            usage: None,
         };
         Self {
             message: Some(message),

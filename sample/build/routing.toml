@@ -1,5 +1,7 @@
 # What is asked of a new task, the review every pull request needs, and who is asked next.
 ask_waits = false
+# The members that hear of their next piece of work as a turn ends: a list of names, or "all".
+next_piece = []
 
 [[triage.question]]
 key = "unknown"

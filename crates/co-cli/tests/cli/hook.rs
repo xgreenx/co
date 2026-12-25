@@ -73,6 +73,7 @@ fn input(session: Option<&str>) -> StopInput {
     StopInput {
         session_id: session.map(str::to_owned),
         stop_hook_active: false,
+        transcript_path: None,
         last_assistant_message: None,
     }
 }
