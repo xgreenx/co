@@ -434,7 +434,7 @@ fn a_look_that_writes_into_its_act_changes_no_press() {
         panic!("a button to press");
     };
     assert_eq!(ready.shown.act, merge(3));
-    let begun = page.pressing.press(&page.alone(3), "the laptop", Grade::Full);
+    let begun = page.pressing.press(&page.alone(3), &laptop(), Grade::Full);
     begun.expect("a press").finish();
     assert_eq!(page.started(), pages(&[1, 2, 3]));
 }
@@ -464,7 +464,7 @@ fn a_second_list_runs_beside_the_first_with_items_of_its_own() {
     assert!(matches!(again, Err(NotPressed::InList(2))), "{again:?}");
     assert!(matches!(list.stand(2), Stand::Listed { list: 1 }));
     assert!(matches!(
-        list.pressing.press(&one, "the laptop", Grade::Full),
+        list.pressing.press(&one, &laptop(), Grade::Full),
         Err(NotPressed::InList(2))
     ));
     list.pressed(&[3, 4]);
@@ -672,7 +672,7 @@ fn an_ended_list_goes_once_one_of_its_items_is_pressed_alone() {
     let list = Page::new();
     list.pressed(&[1]);
     list.pressing
-        .press(&list.alone(2), "the laptop", Grade::Full)
+        .press(&list.alone(2), &laptop(), Grade::Full)
         .expect("a press")
         .finish();
     assert!(
@@ -683,7 +683,7 @@ fn an_ended_list_goes_once_one_of_its_items_is_pressed_alone() {
     list.pressed(&[3]);
     list.pressing.end_list(2).expect("it stopped");
     list.pressing
-        .press(&list.alone(3), "the laptop", Grade::Full)
+        .press(&list.alone(3), &laptop(), Grade::Full)
         .expect("a press")
         .finish();
     assert_eq!(list.pressing.room.read(|mailroom| mailroom.lists().count()), 0);
