@@ -21,13 +21,15 @@ use co_staff::doorbell::Doorbell;
 use co_staff::harness::launcher::{Exit, Launch, Mail, Timing, Unread};
 use co_staff::wake::{BESIDE, WAKE};
 use co_staff::wakes::Wakes;
+use co_store::Plan;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Change, Directory, Hire, Proof, Quieted, Roster, Session};
 use co_store::store::{ReadStore, Store};
+use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
@@ -215,7 +217,7 @@ impl CliCommand for StaffArgs {
             StaffArgs::Staff(StaffCommand::Quiet(quiet)) => quiet.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Hold(hold)) => {
                 let words = Words::of(ctx, &checked, &hold.words, "a hold belongs", Said::quote)?;
-                let except = hold.except.iter().cloned().collect();
+                let except = words.excepted(&hold.except)?;
                 let held = words.change(HOLD, |roster, proof, now| roster.hold(proof, except, now));
                 let held = held.map(|hold| hold.to_string());
                 let told = words.tell(ctx);
@@ -454,6 +456,30 @@ struct Words<'w> {
 }
 
 impl<'w> Words<'w> {
+    /// The rows `named`, each `T-0001/Row` as its task's plan has it; refused for any other, so a misspelt row is never
+    /// said to go on while it is held.
+    fn excepted(&self, named: &[String]) -> Result<BTreeSet<String>, Refusal> {
+        let reading = self.store.reading();
+        named
+            .iter()
+            .map(|name| {
+                let Some((task, row)) = name.split_once('/') else {
+                    return Err(Refusal::new(format!("--except {name}: a row is named as T-0001/Row")));
+                };
+                let text = reading
+                    .text(task, TaskFile::Plan)
+                    .map_err(|error| Refusal::new(format!("--except {name}: {error}")))?;
+                let rows = Plan::from(text.as_str()).rows();
+                match rows.iter().any(|planned| planned.id() == row) {
+                    true => Ok(name.clone()),
+                    false => Err(Refusal::new(format!(
+                        "--except {name}: the plan of {task} has no row {row}"
+                    ))),
+                }
+            })
+            .collect()
+    }
+
     /// The words `args` name, read by `quote` where they are a word from the page; refused when they hold a credential,
     /// since the staff log is pushed, or when the caller manages nothing: `what` belongs to the manager. They change the
     /// store `checked` opened.

@@ -22,7 +22,7 @@ pub struct EndedHold {
 }
 
 impl EndedHold {
-    /// Whether it held `row` of `task`: every row but an excepted one.
+    /// Whether it held `row` of `task` while it stood.
     pub fn holds(&self, task: &str, row: &str) -> bool {
         !self.except.contains(&format!("{task}/{row}"))
     }
@@ -95,7 +95,7 @@ impl Roster {
             .hold
             .iter()
             .filter(|hold| hold.holds(task, row))
-            .filter_map(|_| self.last_held.map(|began| (Timestamp::from(began), to)));
+            .filter_map(|_| self.stretch.map(|began| (Timestamp::from(began), to)));
         let ended = self
             .ended_holds
             .iter()
