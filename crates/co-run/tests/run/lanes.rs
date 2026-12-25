@@ -188,7 +188,17 @@ fn a_run_leaves_where_its_repository_has_a_script_for_it() {
         ..machine.what(&["cargo", "test"])
     };
     assert!(lanes.leaves(&engine));
+    let program = What {
+        command: words("cargo build -p engine"),
+        ..engine.clone()
+    };
+    let foreign = What {
+        server: Some("a stranger's code".to_owned()),
+        ..program.clone()
+    };
+    assert!(lanes.leaves(&foreign));
     for bound in [
+        program,
         What {
             repo: Some("ada/other".parse().expect("a repository")),
             ..engine.clone()
@@ -274,7 +284,35 @@ fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
         ("cargo test --help", false),
         ("cargo test --list", false),
         ("git status", false),
+        ("cargo run -p engine", false),
     ] {
         assert_eq!(some.queued_only(&words(line)), queued, "{line}");
+    }
+    let builds = "by_hand = [\"cargo fmt\"]\nprograms = [\"cargo build\", \"cargo fmt\"]\n";
+    for (line, queued) in [
+        ("cargo run", true),
+        ("cargo run -p engine -- serve --help", true),
+        ("cargo run --help", false),
+        ("cargo run -p engine --example turns -- 3", true),
+    ] {
+        assert_eq!(read(builds).queued_only(&words(line)), queued, "{line}");
+    }
+    for (line, build, start) in [
+        (
+            "cargo run --release --bin engine serve --port 1",
+            "cargo build --release --bin engine",
+            "<path> serve --port 1",
+        ),
+        (
+            "cargo run --example turns -p engine -- a* 3",
+            "cargo build --example turns -p engine",
+            "<path> 'a*' 3",
+        ),
+    ] {
+        let why = read(builds).admits(&words(line)).expect_err("a refusal").to_string();
+        assert!(
+            why.contains(&format!("-- {build}`")) && why.contains(&format!("`{start}`")),
+            "{why}"
+        );
     }
 }

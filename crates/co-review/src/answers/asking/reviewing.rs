@@ -1,10 +1,11 @@
-//! The questions of a reviewer's role: put to it by `co verdict` without a decision, answered with its verdict. A verdict
+//! The questions of a reviewer's role: put to it by `co pr diff` and by `co verdict` without a decision, answered with
+//! its verdict. A verdict
 //! that leaves one open is refused, and the answers it gave are kept for the next.
 
 use std::fmt;
 
-use co_core::{Refusal, RoleKey};
-use co_github::GitHub;
+use co_core::{PrState, Refusal, RoleKey};
+use co_github::{GitHub, PullRequest};
 use co_store::called::called;
 use co_store::store::Store;
 use co_store::task::Task;
@@ -67,10 +68,8 @@ impl Company<'_, Store> {
         };
         let mut asked = self.put(at, &questions, &asker)?;
         let role = &asker.role;
-        let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let answered = log.own(&self.session.id);
         let fitting = !asked.is_empty();
-        asked.retain(|asked| !answered.contains_key(asked.question.name));
+        self.keep_open(at, &mut asked)?;
         if fitting && asked.is_empty() {
             return Ok(Some(format!(
                 "you answered each question of the {} about {} at {}; no verdict is recorded.\n",
@@ -92,6 +91,49 @@ impl Company<'_, Store> {
             questions.reviewer(),
             Listed(&asked)
         )))
+    }
+
+    /// The questions of its role that this session has yet to answer about `pr` at its head, for who reads the change,
+    /// recorded as asked: its verdict then answers them at the first try. None once each is answered, for its author, for
+    /// who has no role in its task, and once the request is merged or closed.
+    pub fn ask_reader(
+        &self,
+        github: &impl GitHub,
+        pr: &PullRequest,
+        on_behalf: Option<&str>,
+    ) -> Result<Option<String>, CompanyError> {
+        let (questions, _) = Questions::of_approve(self.build)?;
+        let Some(questions) = questions.filter(Questions::asks_reviewers) else {
+            return Ok(None);
+        };
+        if pr.state != PrState::Open {
+            return Ok(None);
+        }
+        let task = match self.reviewer(&pr.reference, on_behalf) {
+            Ok(reviewer) => reviewer.task,
+            Err(CompanyError::Refused(_)) => return Ok(None),
+            Err(other) => return Err(other),
+        };
+        let at = AskedAt {
+            task_id: &task.id,
+            pr: &pr.reference,
+            sha: &pr.head_sha,
+        };
+        let Some(asker) = self.asker(&mut HeadTexts::new(github, at), &questions, on_behalf)? else {
+            return Ok(None);
+        };
+        let mut asked = self.put(at, &questions, &asker)?;
+        self.keep_open(at, &mut asked)?;
+        let listed = || format!("{}\n{}{HOW}\n", questions.reviewer(), Listed(&asked));
+        Ok((!asked.is_empty()).then(listed))
+    }
+
+    /// Leaves of `asked` what this session has not answered at `at`.
+    fn keep_open(&self, at: AskedAt<'_>, asked: &mut Vec<Picked<'_>>) -> Result<(), CompanyError> {
+        let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
+        let answered = log.own(&self.session.id);
+        asked.retain(|asked| !answered.contains_key(asked.question.name));
+        Ok(())
     }
 
     /// The answers of the verdict `asked` to the questions of its reviewer's role: what the reviewer reads of them, the
