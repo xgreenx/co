@@ -13,6 +13,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::Record;
 use co_messages::messages::taken::Taken as Answered;
+use co_store::steps::{StepRow, StepText};
 use co_watch::duty::Passed;
 use co_watch::lastmerge::LastMerge;
 
@@ -274,9 +275,10 @@ fn a_row_of_co_is_asked_once_when_the_program_that_serves_holds_its_merges() {
     case.serves("bb", url, Some("cc"), true);
     let text = format!(
         "Each request linked for your row `Menu` of T-0001 is merged, and the co that serves holds them:\n- {url}\nLook \
-         at it live: The page. Done: the page shows three dishes. Seen it work? `bin/co finish T-0001 Menu --seen \
-         \"<what, where, what it showed>\"` ends the row, and what waits for it starts. Is something left? Link its \
-         next request with `bin/co pr link`."
+         at it live, once, 15 minutes: The page. Done: the page shows three dishes. Seen it work? `bin/co finish T-0001 \
+         Menu --seen \"<what, where, what it showed>\"` ends the row, what waits for it starts, and you are free. Does it \
+         have to show itself over days? It ends now all the same: `bin/co remind add <day> \"<what to see, and the number \
+         to compare>\" --row T-0001/Menu` asks you then. Is something left? Link its next request with `bin/co pr link`."
     );
     assert_eq!(case.told(), [(PEER.to_owned(), text)]);
     assert_eq!(case.told(), []);
@@ -316,4 +318,69 @@ fn a_merge_whose_commit_github_does_not_tell_yet_is_looked_up_again() {
     assert_eq!(case.told(), [], "no commit yet");
     case.serves("bb", url, Some("cc"), true);
     assert_eq!(case.told().len(), 1);
+}
+
+impl Case {
+    /// The row with a request of co's own code, merged and held by the program that serves.
+    fn live(row: &str) -> Case {
+        let url = &program();
+        let mut case = Case::new();
+        case.plan(row);
+        case.links(url);
+        case.settles(url, PrState::Merged);
+        case.serves("bb", url, Some("cc"), true);
+        case
+    }
+
+    /// The row's steps are `list`, the first `done` of them marked.
+    fn steps(&self, list: &[&str], done: usize) {
+        let at = NOW.parse().unwrap();
+        let steps: Vec<StepText> = list.iter().map(|step| step.parse().unwrap()).collect();
+        let marks = steps
+            .iter()
+            .take(done)
+            .map(|step| StepRow::done(at, PEER, "Menu", step));
+        let marks: Vec<StepRow> = marks.collect();
+        let lines = [StepRow::written(at, PEER, "Menu", steps.try_into().unwrap())];
+        let lines = lines.into_iter().chain(marks);
+        let lines: String = lines.map(|line| serde_json::to_string(&line).unwrap() + "\n").collect();
+        fs::write(self.desk.store.root().join(TASK).join("steps.jsonl"), lines).unwrap();
+    }
+}
+
+/// Breaks: ask for the look once and no more; ask at each pass; or ask again while another step of the row is open.
+#[test]
+fn the_look_at_a_live_row_is_asked_for_each_hour_until_the_row_ends() {
+    let mut case = Case::live(TAKEN);
+    assert_eq!(case.told().len(), 1);
+    case.answers();
+    case.desk.at("2026-12-17T11:00:00Z");
+    assert_eq!(case.told(), [], "before the hour is over");
+    case.desk.at("2026-12-17T11:05:00Z");
+    assert_eq!(case.told().len(), 1);
+    assert_eq!(case.told(), []);
+    assert_eq!(case.open(), 1);
+
+    case.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
+    case.desk.at("2026-12-17T13:00:00Z");
+    assert_eq!(case.told(), [], "a step is open");
+    case.steps(&["Write the page", "Print it", "live: the page is seen"], 2);
+    assert_eq!(case.told().len(), 1);
+    case.plan("| Menu: the page | dry-peer (took; was free (developer)) | | done |");
+    case.desk.at("2026-12-17T15:00:00Z");
+    assert_eq!((case.told(), case.open()), (vec![], 0));
+}
+
+/// Break: ask for a look at a row that changes no program.
+#[test]
+fn a_row_that_changes_no_program_is_ended_without_a_look() {
+    let row = "| **Menu: the list of prices** `[no build]` | dry-peer (took; was free (developer)) | | open |";
+    let told = Case::live(row).told();
+    assert!(
+        told[0].1.ends_with(
+            "It changes no program, so there is nothing to look at: `bin/co finish T-0001 Menu` ends it, and you are free. Is \
+             something left? Link its next request with `bin/co pr link`."
+        ),
+        "{told:?}"
+    );
 }
