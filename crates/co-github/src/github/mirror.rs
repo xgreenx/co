@@ -224,42 +224,82 @@ impl Ancestry for Mirror<'_> {
 }
 
 impl Mirror<'_> {
-    /// Fetches `bases` and the newest head of each of `requests`, and lets every other one go.
-    pub fn fetch(&self, bases: &BTreeSet<String>, requests: &BTreeSet<u64>) -> Result<()> {
+    /// Fetches `bases` and the newest head of each of `requests`, and lets every other one go. Answers those of `bases`
+    /// that the repository has no longer, of which nothing stays either.
+    pub fn fetch(&self, bases: &BTreeSet<String>, requests: &BTreeSet<u64>) -> Result<BTreeSet<String>> {
         self.open()?;
-        let bases = bases
+        let branches = bases
             .iter()
             .map(|base| (format!("{BASES}{base}"), format!("{BASES}{base}")));
         let heads = requests
             .iter()
             .map(|n| (format!("refs/pull/{n}/head"), format!("{HEADS}{n}")));
-        let wanted: BTreeMap<String, String> = bases.chain(heads).map(|(from, to)| (to, from)).collect();
+        let mut wanted: BTreeMap<String, String> = branches.chain(heads).map(|(from, to)| (to, from)).collect();
+        self.keep(&wanted)?;
+        let mut gone = BTreeSet::new();
+        if let Err(error) = self.bring(&wanted) {
+            // git brings nothing where one branch is not there, such as the base that a merge deleted.
+            gone = self.gone(bases).unwrap_or_default();
+            if gone.is_empty() {
+                return Err(error);
+            }
+            wanted.retain(|to, _| !to.strip_prefix(BASES).is_some_and(|base| gone.contains(base)));
+            self.keep(&wanted)?;
+            self.bring(&wanted)?;
+        }
+        let first = self.path.join(FIRST);
+        if !wanted.is_empty() && !first.exists() {
+            fs::write(&first, self.size()?.to_string()).map_err(|error| self.unmade(&error))?;
+        }
+        Ok(gone)
+    }
+
+    /// Lets go what it holds beside `wanted`.
+    fn keep(&self, wanted: &BTreeMap<String, String>) -> Result<()> {
         let held = self.git(&["for-each-ref", "--format=%(refname)"])?;
         for gone in held.lines().filter(|held| !wanted.contains_key(*held)) {
             self.git(&["update-ref", "-d", gone])?;
         }
+        Ok(())
+    }
+
+    /// Fetches each of `wanted`, by the name it gets here.
+    fn bring(&self, wanted: &BTreeMap<String, String>) -> Result<()> {
         if wanted.is_empty() {
             return Ok(());
         }
-        let settings = self.source.settings();
-        let mut args: Vec<&str> = settings.iter().flat_map(|one| ["-c", one.as_str()]).collect();
-        args.extend([
+        let fetch = [
             "fetch",
             "--quiet",
             "--no-tags",
             "--no-recurse-submodules",
             "--no-write-fetch-head",
-        ]);
+        ];
+        let refs: Vec<String> = wanted.iter().map(|(to, from)| format!("+{from}:{to}")).collect();
+        self.asks(&fetch, &refs).map(drop)
+    }
+
+    /// Those of `bases` that the repository has not.
+    fn gone(&self, bases: &BTreeSet<String>) -> Result<BTreeSet<String>> {
+        let refs: Vec<String> = bases.iter().map(|base| format!("{BASES}{base}")).collect();
+        let stand = self.asks(&["ls-remote", "--quiet"], &refs)?;
+        let stand: BTreeSet<&str> = stand
+            .lines()
+            .filter_map(|line| line.split_once('\t')?.1.strip_prefix(BASES))
+            .collect();
+        let gone = bases.iter().filter(|base| !stand.contains(base.as_str()));
+        Ok(gone.cloned().collect())
+    }
+
+    /// Runs git's `call` against the repository for `refs`.
+    fn asks(&self, call: &[&str], refs: &[String]) -> Result<String> {
+        let settings = self.source.settings();
+        let mut args: Vec<&str> = settings.iter().flat_map(|one| ["-c", one.as_str()]).collect();
+        args.extend(call);
         let address = format!("{}{}.git", self.source.address, self.repo);
         args.push(&address);
-        let refs: Vec<String> = wanted.iter().map(|(to, from)| format!("+{from}:{to}")).collect();
         args.extend(refs.iter().map(String::as_str));
-        self.git(&args)?;
-        let first = self.path.join(FIRST);
-        if !first.exists() {
-            fs::write(&first, self.size()?.to_string()).map_err(|error| self.unmade(&error))?;
-        }
-        Ok(())
+        self.git(&args)
     }
 
     /// The git folder that holds it.
