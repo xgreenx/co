@@ -21,11 +21,14 @@ use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::post::{Conversation, GAP};
 use crate::cmd::hook::refused::Refusals;
 use crate::cmd::hook::triggers::{Said, Table};
+use crate::cmd::hook::unlisted::HeldOn;
 
 /// The file that holds the role of the conversation's member: no rule's name, which holds no dot.
 const ROLE: &str = "member.role";
 /// The line a reply owes the conversation.
 const OWED: &str = "owed.line";
+/// What a conversation's turn was last held on: sentences of its own replies.
+const HELD_ON: &str = "held.on";
 /// How far the hooks read the conversation's transcript.
 const READ: &str = "transcript.read";
 
@@ -95,10 +98,11 @@ impl Lines {
 
     /// Starts the conversation `claude` over, as when it opens or was compacted: every line can come again. `role` is
     /// its member's, none for a session off the staff. One told of the battery stays told, since the hold it was given
-    /// outlives a compaction: it still hears that power is back.
+    /// outlives a compaction: it still hears that power is back. What its turn was held on stays too.
     pub fn renew(&self, claude: &str, role: Option<&str>) -> Result<(), LinesError> {
         let conversation: Conversation = claude.parse().map_err(|_| LinesError::Named(claude.to_owned()))?;
         let on_battery = self.clear(&conversation, BATTERY)?;
+        let held = self.held_on(&conversation)?;
         let folder = self.folder(&conversation);
         fs::remove_dir_all(&folder)
             .if_there()
@@ -108,6 +112,9 @@ impl Lines {
         }
         if on_battery {
             self.mark(&conversation, BATTERY)?;
+        }
+        if held != HeldOn::default() {
+            self.hold_on(&conversation, &held)?;
         }
         Ok(())
     }
@@ -297,7 +304,7 @@ impl Lines {
     }
 
     /// The role of `conversation`'s member; none for a session off the staff.
-    fn role(&self, conversation: &Conversation) -> Result<Option<String>, LinesError> {
+    pub(crate) fn role(&self, conversation: &Conversation) -> Result<Option<String>, LinesError> {
         let path = self.folder(conversation).join(ROLE);
         fs::read_to_string(&path).if_there().map_err(LinesError::at(&path))
     }
@@ -322,6 +329,24 @@ impl Lines {
             fs::remove_file(&owed).map_err(LinesError::at(&owed))?;
         }
         Ok(line)
+    }
+
+    /// What `conversation`'s turn was last held on; nothing where it was never judged.
+    pub(crate) fn held_on(&self, conversation: &Conversation) -> Result<HeldOn, LinesError> {
+        let path = self.folder(conversation).join(HELD_ON);
+        let text = fs::read_to_string(&path).if_there().map_err(LinesError::at(&path))?;
+        // A file cut off half-way holds nothing: the next reply is judged anew.
+        Ok(text
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default())
+    }
+
+    /// Keeps `held` in place of what `conversation`'s turn was held on before.
+    pub(crate) fn hold_on(&self, conversation: &Conversation, held: &HeldOn) -> Result<(), LinesError> {
+        let path = self.folder(conversation).join(HELD_ON);
+        let text = serde_json::to_string(held).map_err(|e| LinesError::at(&path)(e.into()))?;
+        self.clear(conversation, HELD_ON)?;
+        self.write(conversation, HELD_ON, &text).map(drop)
     }
 
     /// Marks that `conversation` was told `what`: false when it was told before.

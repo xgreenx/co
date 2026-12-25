@@ -28,6 +28,7 @@ pub mod cmd {
     pub mod memory;
     pub mod msg;
     pub mod note;
+    pub mod offer;
     pub mod page;
     pub mod prs;
     pub mod question;

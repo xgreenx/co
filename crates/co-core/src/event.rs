@@ -210,6 +210,20 @@ pub struct Taken {
     pub repos: Vec<String>,
 }
 
+/// A row of the task's plan ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finished {
+    /// The row's id.
+    pub row: String,
+    /// What it leaves, as written: the link of a pull request or another page, a file, a message, a decision. None of a
+    /// row that was given up.
+    #[serde(default)]
+    pub results: Vec<String>,
+    /// Why it was given up; none for a row that is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<String>,
+}
+
 /// The task's leads heard that a member has no row to start after these.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastRows {
@@ -391,6 +405,15 @@ pub struct PrLinked {
     /// Its GitHub login when someone outside the company opened it, else empty.
     #[serde(default)]
     pub author: String,
+}
+
+/// The plan row a linked PR is for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrRow {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The row's id.
+    pub row: String,
 }
 
 /// The GitHub login of someone outside the company who opened a linked PR, read from GitHub for a link that recorded
@@ -828,7 +851,7 @@ impl Named {
             text.as_ref().is_some_and(|text| !text.is_empty()) && names_no::<Sha>(text)
         }
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
-            "pr" | "outside" | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
+            "pr" | "pr-row" | "outside" | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
             "held" => names_no::<PullRequestRef>(&named.url) || names_no::<PullRequestRef>(&named.until),
             "act-granted" => names_no::<PullRequestRef>(&named.subject),
             "merged" => names_no::<PullRequestRef>(&named.subject) || names_no::<Sha>(&named.sha),
@@ -913,6 +936,7 @@ bodies! {
     LearnedOwed => "learned-owed",
     Learned => "learned",
     PrLinked => "pr",
+    PrRow => "pr-row",
     PrOutside => "outside",
     PrSettled => "settled",
     PrHeld => "held",
@@ -936,6 +960,7 @@ bodies! {
     Deployed => "deployed",
     ActGranted => "act-granted",
     Taken => "taken",
+    Finished => "finished",
     LastRows => "last-rows",
     Moved => "moved",
     Paused => "paused",

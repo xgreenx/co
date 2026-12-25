@@ -16,6 +16,7 @@ pub mod agent;
 pub mod card;
 pub mod doorbell;
 pub mod harness;
+pub mod judge;
 pub mod profile;
 pub mod servers;
 pub mod staff;

@@ -29,6 +29,8 @@ pub enum Model {
     Sonnet,
     /// Haiku, for a plain search.
     Haiku,
+    /// Opus, for the judge of a reply; no caller of `co agent` picks it.
+    Opus,
 }
 
 impl Model {
@@ -37,6 +39,30 @@ impl Model {
         match self {
             Model::Sonnet => "claude-sonnet-5-5",
             Model::Haiku => "claude-haiku-5-5",
+            Model::Opus => "claude-opus-5-6",
+        }
+    }
+
+    /// The answer claude prints when `runner` runs `command`, which starts it on this model.
+    pub(crate) fn answer(self, runner: &dyn CommandRunner, command: &Command<'_>) -> Result<Answer, AgentError> {
+        let done = runner.run(command)?;
+        let Ok(ending) = serde_json::from_slice::<HeadlessEnd<IgnoredAny>>(&done.stdout) else {
+            return Err(AgentError::Unanswered {
+                code: done.code,
+                said: done.said(),
+            });
+        };
+        let spent = Spent {
+            model: self,
+            tokens: ending.spent(),
+            searches: ending.searches(),
+        };
+        match (ending.is_error, ending.result) {
+            (false, Some(text)) => Ok(Answer { text, spent }),
+            (_, result) => Err(AgentError::Failed {
+                said: result.unwrap_or_else(|| "an error with no result".to_owned()),
+                spent,
+            }),
         }
     }
 }
@@ -46,6 +72,7 @@ impl fmt::Display for Model {
         f.write_str(match self {
             Model::Sonnet => "sonnet",
             Model::Haiku => "haiku",
+            Model::Opus => "opus",
         })
     }
 }
@@ -235,25 +262,7 @@ answer the job, say what is missing.";
     /// The answer the agent printed, run by `runner` for the caller whose home is `home` and whose environment is
     /// `parent`.
     pub fn answer(&self, runner: &dyn CommandRunner, home: &Home, parent: &Env) -> Result<Answer, AgentError> {
-        let done = runner.run(&self.command(home, parent))?;
-        let Ok(ending) = serde_json::from_slice::<HeadlessEnd<IgnoredAny>>(&done.stdout) else {
-            return Err(AgentError::Unanswered {
-                code: done.code,
-                said: done.said(),
-            });
-        };
-        let spent = Spent {
-            model: self.model,
-            tokens: ending.spent(),
-            searches: ending.searches(),
-        };
-        match (ending.is_error, ending.result) {
-            (false, Some(text)) => Ok(Answer { text, spent }),
-            (_, result) => Err(AgentError::Failed {
-                said: result.unwrap_or_else(|| "an error with no result".to_owned()),
-                spent,
-            }),
-        }
+        self.model.answer(runner, &self.command(home, parent))
     }
 
     fn command(&self, home: &Home, parent: &Env) -> Command<'static> {

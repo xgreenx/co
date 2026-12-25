@@ -3,9 +3,9 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 
-use co_core::{TaskId, WordId};
+use co_core::{At, PullRequestRef, TaskId, WordId};
 use co_ledger::decisions::{Decision, Said as Moment, Saying};
-use co_messages::messages::record::Sent;
+use co_messages::messages::record::{Awaited, Sent};
 use co_messages::word::Said;
 
 use crate::place::{Number, Place};
@@ -32,6 +32,10 @@ pub(crate) enum Piece<'p> {
     },
     /// An answer to a word.
     Answer { to: &'p Said, message: Box<Sent> },
+    /// A question of the task that waits on the owner, as the item of their list.
+    Question(Box<Awaited>),
+    /// The pull requests of the task that merged on one day, those the page may name.
+    Merged(Vec<PullRequestRef>),
 }
 
 impl<'p> Piece<'p> {
@@ -39,7 +43,11 @@ impl<'p> Piece<'p> {
     pub(crate) fn word(&self) -> Option<&'p Said> {
         match self {
             Piece::Word { said, .. } => Some(said),
-            Piece::Saying { .. } | Piece::Decided { .. } | Piece::Answer { .. } => None,
+            Piece::Saying { .. }
+            | Piece::Decided { .. }
+            | Piece::Answer { .. }
+            | Piece::Question(_)
+            | Piece::Merged(_) => None,
         }
     }
 
@@ -48,8 +56,32 @@ impl<'p> Piece<'p> {
             Piece::Word { recorded, .. } | Piece::Saying { recorded, .. } | Piece::Decided { recorded, .. } => {
                 Some(recorded)
             }
-            Piece::Answer { .. } => None,
+            Piece::Answer { .. } | Piece::Question(_) | Piece::Merged(_) => None,
         }
+    }
+
+    /// `merges` by the day, each day at its first merge.
+    pub(crate) fn by_day(merges: Vec<(PullRequestRef, At)>) -> Vec<(Place, Piece<'p>)> {
+        let placed = merges.into_iter().map(|(pr, at)| {
+            let place = Place::logged(at, Number::PullRequest(pr.clone()));
+            (place, pr)
+        });
+        let mut days: Vec<(Place, Vec<PullRequestRef>)> = Vec::new();
+        for (place, pr) in placed.collect::<BTreeMap<_, _>>() {
+            match days.last_mut() {
+                Some((first, prs)) if first.day() == place.day() => prs.push(pr),
+                _ => days.push((place, vec![pr])),
+            }
+        }
+        let days = days.into_iter().map(|(first, prs)| (first, Piece::Merged(prs)));
+        days.collect()
+    }
+
+    /// The word `said`, without the decisions that rest on it.
+    pub(crate) fn said(said: &'p Said) -> (Place, Piece<'p>) {
+        let recorded = Vec::new();
+        let place = Place::logged(said.at, Number::Word(said.id));
+        (place, Piece::Word { said, recorded })
     }
 }
 
@@ -70,15 +102,10 @@ impl<'p> Pieces<'p> {
     /// else, in the task it was recorded in, to the saying that holds its words, else to a piece of its own with every
     /// other of the same words and moment.
     pub(crate) fn placed(self) -> BTreeMap<Place, Piece<'p>> {
-        let of_word = |said: &Said| Place::logged(said.at, Number::Word(said.id));
         let of_saying = |saying: &Saying| Place::new(saying.said.civil(), Number::Line(saying.number));
-        let words: HashMap<WordId, Place> = self.words.iter().map(|said| (said.id, of_word(said))).collect();
+        let words: HashMap<WordId, Place> = self.words.iter().map(|said| (said.id, Piece::said(said).0)).collect();
         let mut own: HashMap<(Moment, &str), Place> = HashMap::new();
-        let mut pieces = BTreeMap::new();
-        for said in self.words {
-            let recorded = Vec::new();
-            pieces.insert(of_word(said), Piece::Word { said, recorded });
-        }
+        let mut pieces: BTreeMap<Place, Piece<'p>> = self.words.into_iter().map(Piece::said).collect();
         for saying in self.sayings {
             let recorded = Vec::new();
             pieces.insert(of_saying(saying), Piece::Saying { saying, recorded });

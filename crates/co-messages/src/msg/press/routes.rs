@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Refusal, Way};
+use co_core::{At, Refusal, TaskId, Way};
 use co_docker::{OwnersMachine, Wish};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -57,6 +57,11 @@ pub enum Became {
         /// How it stands.
         self_merge: SelfMergeSwitch,
     },
+    /// The talk of a task is marked as read, or was read as far already.
+    Seen {
+        /// The task.
+        seen: TaskId,
+    },
 }
 
 /// The owner presses a button or several, says how a list goes on, or says a word; none for a pass that no browser holds.
@@ -86,6 +91,20 @@ pub trait FreesDisk: Send + Sync {
     fn free(&self, marks: &[Mark]) -> Result<At, Refusal>;
 }
 
+/// What keeps how far the owner read.
+pub trait KeepsSeen: Send + Sync {
+    /// Marks the talk of `task` as read up to the entry at `place`.
+    fn seen(&self, task: &TaskId, place: &str) -> Result<(), Refusal>;
+
+    /// What marking it became, for the page.
+    fn became(&self, task: &TaskId, place: &str) -> Became {
+        match self.seen(task, place) {
+            Ok(()) => Became::Seen { seen: task.clone() },
+            Err(why) => Became::Word(Worded::Refused(why.to_string())),
+        }
+    }
+}
+
 /// The presses of the browsers that signed in.
 #[derive(Clone)]
 pub struct Presses {
@@ -97,6 +116,8 @@ pub struct Presses {
     pub buttons: Arc<KeptButtons>,
     /// Where the owner's words go.
     pub words: Arc<WordMail>,
+    /// How far the owner read.
+    pub seen: Arc<dyn KeepsSeen>,
     /// What deletes from the disk.
     pub disk: Arc<dyn FreesDisk>,
     /// The machine that Docker runs in; none where no settings describe one.
@@ -166,6 +187,9 @@ impl Presses {
                     Ok(freeing) => Became::Freeing { freeing },
                     Err(why) => Became::Word(Worded::Refused(why.to_string())),
                 });
+            }
+            Sent::Seen { task, place } => {
+                return Ok(self.seen.became(task, place));
             }
             Sent::Docker { wish } => {
                 let none = || Refusal::new("no settings describe a machine for Docker");

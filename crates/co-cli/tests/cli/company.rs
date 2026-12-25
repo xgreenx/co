@@ -4,9 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
+use std::io::Read as _;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
@@ -15,7 +16,7 @@ use co_cli::{Command as _, Context};
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{
-    At, Blocker, Body, Build, Env, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock, TaskId,
+    At, Blocker, Body, Build, Env, Pid, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock, TaskId,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
@@ -190,6 +191,16 @@ struct Case {
     task: String,
 }
 
+/// A member's session this test started, ended when dropped.
+struct Session(Child);
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 impl Case {
     fn new() -> Case {
         let folder = TaskFolder::open();
@@ -299,6 +310,32 @@ impl Case {
         fs::write(projects.join(format!("{claude}.jsonl")), format!("{mark}\n")).expect("a transcript");
     }
 
+    /// A running process with Claude Code's record that it is `key`'s session, which stands as `status`.
+    fn session(&self, key: &str, status: &str) -> Session {
+        let mut child = Command::new("sh")
+            .args(["-c", "echo runs; read _"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the session starts");
+        // On Linux a child just started may still name the program that started it: its first byte says it runs its own.
+        let output = child.stdout.as_mut().expect("its output");
+        output.read_exact(&mut [0]).expect("its first byte");
+        let pid = i32::try_from(child.id()).expect("a pid");
+        let record = SessionRecord {
+            pid: Some(pid),
+            proc_start: Some(Pid(pid).read().expect("its process").start().started),
+            host_session_id: Some(format!("local_{key}")),
+            status: Some(status.to_owned()),
+            ..SessionRecord::default()
+        };
+        let record = serde_json::to_string(&record).expect("a record");
+        let sessions = self.home.path().join(".claude/sessions");
+        fs::create_dir_all(&sessions).expect("the records' folder");
+        fs::write(sessions.join(format!("{pid}.json")), record).expect("a record");
+        Session(child)
+    }
+
     /// `text` written as the task's plan by `key`, built from the plan it holds: what `co plan` printed.
     fn plan_as(&self, key: &str, text: &str) -> Ran {
         let held = self
@@ -379,7 +416,7 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take() {
     fs::write(case.path("plan.md"), PLAN).expect("a plan");
     let ran = case.co("dev-9", &["take"], "");
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-    let line = format!("\n- `co take {} A`: the docs\n", case.task);
+    let line = format!("\n- `co take {} A`: The docs\n", case.task);
     assert!(
         ran.out.starts_with("Free for you") && ran.out.contains(&line),
         "{}",
@@ -407,7 +444,7 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
     case.plan(&plan("open", "open"));
     post.mail("dev-ring");
     let list = format!(
-        "Free for you, the one to take first at the top:\n- `co take {} C`: ring",
+        "Free for you, the one to take first at the top:\n- `co take {} C`: Ring",
         case.task
     );
     let heard = |a: &str, b: &str| {
@@ -420,6 +457,43 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
     };
     assert_eq!(heard("done", "open"), [(Kind::Notice, false)], "B is left");
     assert_eq!(heard("done", "done: merged"), [(Kind::Offer, true)], "none is left");
+}
+
+/// Breaks: leave the learned question to a plan that somebody writes, and a member that ends its row is asked nothing; run
+/// a second end as the first; take a message that no log holds as a proof.
+#[test]
+fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    case.plan(
+        "| task | owner | after | state |\n|---|---|---|---|\n| A. the docs | dev-9 | | open |\n| B. the page | \
+         dry-peer | A | waiting |\n",
+    );
+    post.mail("dev-9");
+    let task = &case.task;
+    let bare = case.co("dev-9", &["finish", task, "A"], "");
+    assert_eq!(bare.code, Some(1));
+    assert!(bare.err.contains("nothing shows what row A of"), "{}", bare.err);
+    let report = case.saved("report.md", "what was found\n");
+    let ran = case.co("dev-9", &["finish", task, "A", "--result", &report], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let said = format!(
+        "{task}: row A is done. It leaves {report}.\nThese can start now, and whose they are hears so: {task} B.\n"
+    );
+    assert!(ran.out.starts_with(&said), "{}", ran.out);
+    let plan = case.file("plan.md");
+    assert!(plan.contains("| A. the docs | dev-9 | | done |"), "{plan}");
+    assert!(ran.out.contains("Did you learn"), "{}", ran.out);
+    let again = case.co("dev-9", &["finish", task, "A", "--result", &report], "");
+    assert!(
+        again.out.starts_with("row A was over already: done, since "),
+        "{}",
+        again.out
+    );
+    assert!(!again.out.contains("Did you learn"), "{}", again.out);
+    let dropped = case.co("dev-9", &["finish", task, "B", "--drop"], "");
+    assert_eq!(dropped.code, Some(2), "a row is given up for a reason: {}", dropped.err);
 }
 
 /// Breaks: print nothing on a take, and the taker reads neither its row nor who agrees the route; write no name in the
@@ -843,15 +917,18 @@ fn an_offer_skips_a_member_a_person_stopped() {
     assert_eq!(post.inbox("dev-c"), [case.offer("", "C", row)]);
 }
 
-/// A freed row reaches every developer but the one with a row to work on; one whose request waits for its reviews hears
-/// it. Breaks: offer every developer, and dev-row hears row D; count an open request as work, and dev-pr hears nothing.
+/// A freed row reaches every developer but the one at work with a row to work on; one whose request waits for its
+/// reviews hears it, and so does one at rest, whatever it has open. Breaks: offer every developer, and dev-row hears row
+/// D; count an open request as work, and dev-pr hears nothing; ask nobody who is at rest, and dev-rest hears nothing;
+/// count a session that is down as one at rest, and dev-down hears row D.
 #[test]
 fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     let case = Case::new();
     let post = case.daemon();
-    for key in ["dev-pr", "dev-row", "dev-idle"] {
+    for key in ["dev-pr", "dev-row", "dev-idle", "dev-rest", "dev-down"] {
         case.hire(key, "developer");
     }
+    let _running = [case.session("dev-row", "busy"), case.session("dev-rest", "idle")];
     let linked = PrLinked {
         url: pull(URL),
         author: String::new(),
@@ -859,13 +936,22 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     case.folder
         .append(&case.task, &session("local_dev-pr"), Body::PrLinked(linked), None)
         .expect("dev-pr's open PR");
-    let free = ["C. ring", "E. bell"].map(|label| format!("| {label} | free (developer) | `build/co/cli.py` |\n"));
+    let free = ["C. ring", "E. bell", "F. gate", "G. door"]
+        .map(|label| format!("| {label} | free (developer) | `build/co/cli.py` |\n"));
     case.plan(&format!("{OWNED}{}", free.concat()));
-    for (key, row) in [("dev-row", "C"), ("dev-pr", "E")] {
+    for (key, row) in [("dev-row", "C"), ("dev-pr", "E"), ("dev-rest", "F"), ("dev-down", "G")] {
         let ran = case.co(key, &["take", &case.task, row], "");
         assert_eq!(ran.code, Some(0), "{}", ran.err);
     }
-    for key in ["dev-pr", "dev-row", "dev-idle", "developer", "team-lead"] {
+    for key in [
+        "dev-pr",
+        "dev-row",
+        "dev-idle",
+        "dev-rest",
+        "dev-down",
+        "developer",
+        "team-lead",
+    ] {
         post.mail(key);
     }
     let held = case.file("plan.md");
@@ -877,7 +963,9 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
         [case.offer("", "D", row)],
         "its request is in review"
     );
+    assert_eq!(post.inbox("dev-rest"), [case.offer("", "D", row)], "it is at rest");
     assert_eq!(post.inbox("dev-row"), Vec::<String>::new(), "its taken row C is open");
+    assert_eq!(post.inbox("dev-down"), Vec::<String>::new(), "no session of it runs");
 }
 
 /// test_an_unassign_offers_the_row_it_gives_back_to_all_but_the_member_it_removed. Break: drop `gone` from the
