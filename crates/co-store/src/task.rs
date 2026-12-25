@@ -705,6 +705,12 @@ impl Task {
         self.pr_rows.get(pr).map_or(&[], Vec::as_slice)
     }
 
+    /// When `pr` was last linked to it.
+    pub fn linked_at(&self, pr: &PullRequestRef) -> Option<At> {
+        let linked = |event: &&Event| matches!(&event.body, Body::PrLinked(linked) if linked.url == *pr);
+        self.events.iter().rev().find(linked).map(|event| event.at)
+    }
+
     /// Each PR of it that neither merged nor closed, and the member who linked it.
     pub fn unsettled_links(&self) -> impl Iterator<Item = (&PullRequestRef, &str)> {
         let links = self.prs.iter().filter(|(pr, _)| !self.settled.contains_key(*pr));

@@ -7,6 +7,7 @@
 mod alerts;
 mod approved;
 mod authorless;
+mod calls;
 mod checks;
 mod conflicts;
 mod deadline;

@@ -363,7 +363,10 @@ impl Worker {
                 staff,
                 limits: on.limits.clone(),
                 checks: Arc::new(HeadChecks::of(Arc::clone(&on.github), Arc::new(Room::opening()))),
-                config: Config::load(&Build::compiled()).expect("the build's tables"),
+                config: Config {
+                    routing: routing.clone(),
+                    ..Config::load(&Build::compiled()).expect("the build's tables")
+                },
                 roles: on.roles.clone(),
                 build: on.build.clone(),
                 reach: Arc::clone(&on.reach),
@@ -1523,6 +1526,29 @@ fn passed_ci_tells_each_reviewer_the_head_left_behind_how_to_read_what_changed()
     for (reviewer, wake) in [("local_architect", Wake::Now), ("local_peer", Wake::Ride)] {
         let waited = format!("{passed}, past your verdict{since}");
         assert_eq!(watched.next(), (reviewer.to_owned(), waited, wake));
+    }
+}
+
+/// Break: tell a reviewer beside the call that asks for the same read, after CI passed or on a head without any.
+#[test]
+fn a_reviewer_the_head_left_behind_hears_nothing_beside_its_call() {
+    for github in [passed_ci(false), open_at(HEAD)] {
+        let watched = Watched::with(github, false, |folder, task| {
+            folder.approve(&task.id, "local_architect", BEFORE);
+        });
+        watched.event(Kind::PullRequest, Some(9));
+        let mut routing = watched.folder.routing().clone();
+        routing.reviewers_called = Some("2026-12-01T00:00:00+00:00".parse().expect("a moment"));
+        let calling = Worker::start(&watched.ground, &routing, false, Arc::new(NoParks));
+        calling.event(Kind::CheckSuite, Some(9));
+        calling.event(Kind::PullRequestReview, Some(9));
+        loop {
+            let heard = calling.next();
+            assert_ne!(heard.0, "local_architect", "{heard:?}");
+            if heard == watched.reviewed() {
+                break;
+            }
+        }
     }
 }
 
