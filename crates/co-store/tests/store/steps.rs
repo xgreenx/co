@@ -1,13 +1,15 @@
 //! The steps of a plan's rows, as `steps.jsonl` holds them.
 
-use std::fs;
+use std::{fs, slice};
 
 use co_core::{Body, Finished, PrRow, PrSettled, PrState};
 use co_fixtures::pr;
 use co_fixtures::tasks::{TaskFolder, linked, pull, session};
 use co_store::steps::{GivenSteps, RowSteps, StepRow, StepsError};
+use jiff::SignedDuration;
 
-const AT: &str = "2026-12-25T20:00:00+00:00";
+/// Before each event of the folder, unless a test moves its clock.
+const AT: &str = "2026-12-17T09:00:00+00:00";
 
 fn line(row: &str, body: &str) -> String {
     format!(r#"{{"at":"{AT}","session":"local_a","row":"{row}",{body}}}"#)
@@ -73,10 +75,16 @@ impl Seen {
     fn new() -> Seen {
         let folder = TaskFolder::open();
         let task = folder.create("Menu", &session("local_manager")).id;
+        let seen = Seen { folder, task };
         let steps = r#""kind":"written","steps":["draw it","Request: the page","merged: the page","request: the reader","merged: the reader","look again","live: a guest reads it"]"#;
-        let file = folder.root().join(&task).join("steps.jsonl");
-        fs::write(file, format!("{}\n", line("Menu", steps))).expect("the steps");
-        Seen { folder, task }
+        seen.write(&[line("Menu", steps)]);
+        seen
+    }
+
+    /// Writes `lines` as the whole file of the steps.
+    fn write(&self, lines: &[String]) {
+        let file = self.folder.root().join(&self.task).join("steps.jsonl");
+        fs::write(file, format!("{}\n", lines.join("\n"))).expect("the steps");
     }
 
     /// The steps once `body` is written: `x` for a done one, `.` for an open one.
@@ -84,6 +92,11 @@ impl Seen {
     fn after(&self, body: impl Into<Body>) -> String {
         let written = self.folder.append(&self.task, &session("local_a"), body.into(), None);
         written.expect("an event");
+        self.stand()
+    }
+
+    #[track_caller]
+    fn stand(&self) -> String {
         let rows = RowSteps::of(self.folder.store().reading().as_ref(), &self.task).expect("they read");
         let menu = rows.of_row("Menu").expect("its steps");
         let mark = |done| if done { 'x' } else { '.' };
@@ -134,6 +147,50 @@ fn co_marks_the_steps_it_sees_and_a_member_s_before_them() {
     assert_eq!(seen.settles(pr!(11), PrState::Merged), "xxxxx..");
     assert_eq!(seen.ends(None), "xxxxx..");
     assert_eq!(seen.ends(Some("the page: it opens")), "xxxxxxx");
+}
+
+/// Breaks: count a request that was over before the first list, or from when the last one was written; pass over one that
+/// was open then; give a request's merge to a step that a member marked, or the next one no merge.
+#[test]
+fn a_request_that_was_over_before_the_first_list_marks_no_step() {
+    let seen = Seen::new();
+    for (url, state) in [(pr!(7), PrState::Merged), (pr!(8), PrState::Merged)] {
+        seen.links(url, "Menu");
+        seen.settles(url, state);
+    }
+    seen.links(pr!(9), "Menu");
+    let list = |at: &str, steps: &str| {
+        format!(r#"{{"at":"{at}","session":"local_a","row":"Menu","kind":"written","steps":[{steps}]}}"#)
+    };
+    let steps = r#""merged: the page","merged: the reader","merged: the bill","live: a guest pays""#;
+    let first = list("2026-12-17T11:00:00+00:00", steps);
+    seen.write(slice::from_ref(&first));
+    assert_eq!(seen.stand(), "....");
+    let by_hand = line("Menu", r#""kind":"done","step":"merged: the page""#);
+    let again = list("2026-12-17T14:00:00+00:00", steps);
+    seen.write(&[first, by_hand, again]);
+    assert_eq!(seen.stand(), "x...");
+    seen.folder.clock().pass(SignedDuration::from_hours(3));
+    assert_eq!(seen.settles(pr!(9), PrState::Merged), "xx..");
+}
+
+/// Breaks: mark a step that names a request with another one, or with one that is over since before the list alone; or
+/// give the named one to another step too.
+#[test]
+fn a_step_that_names_its_request_waits_for_that_one() {
+    let seen = Seen::new();
+    let steps = format!(
+        r#""kind":"written","steps":["merged: the page {}","merged: the reader","merged: the bill"]"#,
+        pr!(10)
+    );
+    seen.write(&[line("Menu", &steps)]);
+    for url in [pr!(9), pr!(10), pr!(11)] {
+        seen.links(url, "Menu");
+    }
+    assert_eq!(seen.settles(pr!(9), PrState::Merged), ".x.");
+    assert_eq!(seen.settles(pr!(10), PrState::Merged), "xx.");
+    seen.write(&[line("Menu", &steps).replace(AT, "2026-12-17T11:00:00+00:00")]);
+    assert_eq!(seen.stand(), "x..");
 }
 
 /// Breaks: lose a mark with the move, or who set it; forget the requests of the row's old name; count one that both
