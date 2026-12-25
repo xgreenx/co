@@ -171,7 +171,7 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
         Ok(desk
             .co("manager")
             .busy(&Roster::of(desk.store())?)?
-            .contains("local_dev-9"))
+            .contains_key("local_dev-9"))
     };
     assert!(!busy()?, "dev-9 holds no row");
     let (_, row) = desk.co("dev-9").take(desk.id(), "A")?;

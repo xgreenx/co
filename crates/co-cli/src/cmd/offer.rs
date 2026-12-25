@@ -1,6 +1,6 @@
 //! Which members the daemon's offer of a free plan row reaches.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,6 +11,7 @@ use co_ledger::decisions::Ledger;
 use co_messages::messages::record::Wake;
 use co_review::company::Company;
 use co_review::free::FreeRow;
+use co_review::last_row::ENOUGH;
 use co_review::plan::Freed;
 use co_staff::card::RECENT_ASK;
 use co_store::Row;
@@ -90,9 +91,10 @@ impl fmt::Display for Offered<'_> {
 }
 
 /// The members that no person stopped and that have no row to work on now, or rest between two turns: what such a member
-/// has open waits for somebody else. One whose session is down with a row to work on hears nothing.
+/// has open waits for somebody else. One with [`ENOUGH`] rows to work on hears
+/// nothing, nor does one whose session is down with a row to work on.
 pub struct Idle<'m> {
-    busy: BTreeSet<String>,
+    busy: BTreeMap<String, usize>,
     cuts: Box<dyn Cuts + 'm>,
 }
 
@@ -107,9 +109,9 @@ impl<'m> Idle<'m> {
         let mut busy = co.busy(roster)?;
         if !busy.is_empty() {
             match machine.records() {
-                Ok(sessions) => busy.retain(|member| {
+                Ok(sessions) => busy.retain(|member, rows| {
                     let state = machine.presence(member, &sessions);
-                    !matches!(state, Presence::Idle | Presence::Headless)
+                    *rows >= ENOUGH || !matches!(state, Presence::Idle | Presence::Headless)
                 }),
                 Err(error) => tracing::warn!(%error, "the offers count each member with an open row as at work"),
             }
@@ -123,7 +125,7 @@ impl<'m> Idle<'m> {
     /// Whether an offer reaches `member`.
     pub fn hears(&self, member: &Member) -> bool {
         let running = |session: CompanySession| !self.cuts.cut(&session);
-        !self.busy.contains(&member.session) && member.session.parse().is_ok_and(running)
+        !self.busy.contains_key(&member.session) && member.session.parse().is_ok_and(running)
     }
 }
 

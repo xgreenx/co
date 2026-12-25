@@ -1,6 +1,5 @@
 //! A member is busy, and hears no row offer, while it has a row it can work on now.
 
-use std::collections::BTreeSet;
 use std::fs;
 
 use co_core::{PrLinked, PrRow};
@@ -32,10 +31,7 @@ fn busy(rows: &str, linked: bool) -> Outcome<bool> {
         desk.write_as("dev-row", link)?;
     }
     let busy = desk.co("manager").busy(&Roster::of(desk.store())?)?;
-    assert!(
-        busy.is_subset(&BTreeSet::from(["local_dev-row".to_owned()])),
-        "{busy:?}"
-    );
+    assert!(busy.keys().all(|member| member == "local_dev-row"), "{busy:?}");
     Ok(!busy.is_empty())
 }
 
