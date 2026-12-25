@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -1250,6 +1251,34 @@ mod compares {
             assert!(look(one).expect("GitHub answers"));
         }
         assert_eq!(github.reads(), reads);
+    }
+
+    /// A carry finds the compares that one before it read, and reads the base again. Break: give each carry compares of
+    /// its own, or let the bases be shared too.
+    #[test]
+    fn carries_of_one_cache_share_the_compares_alone() {
+        let github = based(github(), &[URL]);
+        let cache = TempDir::new().expect("a folder");
+        let known = Known::new(cache.path());
+        let given = verdict(&"b".repeat(40), Some(&"a".repeat(40)));
+        let compares = || {
+            let asked = github.asked.lock().expect("no panic");
+            asked.iter().filter(|one| matches!(one, Asked::Compare(..))).count()
+        };
+        let bases = || github.pull_reads.load(Ordering::Relaxed);
+        let look = || {
+            let mut carry = Carry::new(&github, known.clone(), Carry::monotonic());
+            assert!(
+                carry
+                    .kept(&pull(URL), &commit_id(&"d".repeat(40)), &given)
+                    .expect("GitHub answers")
+            );
+        };
+        look();
+        let first = (compares(), bases());
+        assert!(first.0 > 0, "the first look compares");
+        look();
+        assert_eq!((compares(), bases()), (first.0, 2 * first.1));
     }
 
     /// A read ahead that took most of the minute runs again a minute after it began, and not before. Break: run each

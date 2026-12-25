@@ -1,5 +1,5 @@
 //! `hook write`: Claude Code's PreToolUse hook. It puts a Bash or Monitor line right that zsh would misread, for the members
-//! `build/shell.toml` names, and judges the line that runs. While `build/memory.toml` has `only_way = true`, a
+//! `build/shell.toml` serves, and judges the line that runs. While `build/memory.toml` has `only_way = true`, a
 //! call that writes into the memory folder of a Claude project, `~/.claude/projects/<project>/memory`, is refused with
 //! the command that takes a note. Reading there stays free. It holds the sessions whose settings run it: the ones started in the
 //! company's checkout and its worktrees.

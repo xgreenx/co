@@ -192,6 +192,8 @@ pub struct FakeGitHub {
     pub asked: Mutex<Vec<Asked>>,
     /// How many PR reads were answered or refused.
     pub pull_reads: AtomicUsize,
+    /// How many lists of a PR's files were asked for.
+    pub file_reads: AtomicUsize,
     /// The PRs each batched read last asked about, lowercase.
     pub batched: Mutex<BTreeMap<Batch, Vec<String>>>,
     /// Reads that answer only once asked together.
@@ -777,6 +779,7 @@ impl GitHub for FakeGitHub {
     }
 
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>> {
+        self.file_reads.fetch_add(1, Ordering::Relaxed);
         let url = pr.to_string();
         let files = self
             .files

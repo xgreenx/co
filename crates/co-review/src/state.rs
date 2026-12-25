@@ -2,6 +2,7 @@
 //! it, its checks, each reviewer's last verdict with the head it judged, and what people wrote since the last push.
 
 use co_store::store::ReadStore;
+use std::sync::OnceLock;
 use std::time::Instant;
 use std::{fmt, slice, thread};
 
@@ -9,7 +10,9 @@ use co_core::{
     At, Beginning as _, Decision, Group, MANAGER, PrState, PullRequestRef, Refusal, RoleKey, ScopedAnswer as _, Sha,
     ShortSha, Verdict,
 };
-use co_github::{Activity, Ci, GitHub, Look, MergeState, MergeStatus, Note, RequiredChecks, RollupState, Tips};
+use co_github::{
+    Activity, Ci, FileDiff, GitHub, GitHubError, Look, MergeState, MergeStatus, Note, RequiredChecks, RollupState, Tips,
+};
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
 use co_store::called::called;
@@ -69,6 +72,22 @@ pub struct State {
     pub approved: Approved,
     /// The members' holds on it, or why nobody tells them.
     pub holds: Result<Vec<HeldPr>, Refusal>,
+    /// The files it changes, once somebody asked for them.
+    files: OnceLock<Option<Vec<FileDiff>>>,
+}
+
+impl State {
+    /// The files the PR changes, read from `github` once for this state; none where GitHub may have cut the list short.
+    pub(crate) fn files(&self, github: &impl GitHub) -> Result<Option<&[FileDiff]>, GitHubError> {
+        let files = match self.files.get() {
+            Some(files) => files,
+            None => {
+                let read = github.whole_files(&self.standing.pr)?;
+                self.files.get_or_init(|| read)
+            }
+        };
+        Ok(files.as_deref())
+    }
 }
 
 /// What the approves that count at a PR's head come to.
@@ -268,6 +287,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             reviews: self.reviews(pr)?,
             holds: self.holds.on(pr),
             standing,
+            files: OnceLock::new(),
         })
     }
 

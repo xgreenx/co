@@ -1,5 +1,6 @@
-# `co hook write` puts a Bash command right that zsh would misread, for the members named here by their names. One word,
-# `on = false`, ends it for all of them from the next command on.
+# `co hook write` puts a Bash command right that zsh would misread, for the members named here by their names; without
+# the list, for every standing member and the manager. One word, `on = false`, ends it for all of them from the next
+# command on.
 on = false
 members = []
 # `closed = true` refuses a line that names a path `.claude/settings.json` closes.

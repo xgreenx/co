@@ -767,7 +767,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if let (Some(_), Some(lacks)) = (&state.reviews, state.approved.lacks()) {
             stops.push(Stop::new(StopKind::Review, format!("{pr} has {lacks}.")));
         }
-        let runs = self.unnamed(github, request)?.into_iter();
+        let runs = self.unnamed(github, request, state)?.into_iter();
         stops.extend(runs.map(|why| Stop::new(StopKind::Run, why)));
         stops.extend(
             state
@@ -786,13 +786,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// A line for each test run the merge table asks for the files `request`'s PR changes that no merge line names. The
     /// files are read only for a request whose line does not tell, in a repo the table asks one of. A list GitHub cuts
     /// asks none: its merge is the owner's, whatever it changes.
-    fn unnamed(&self, github: &impl GitHub, request: &MergeRequest) -> Result<Vec<String>, CompanyError> {
+    fn unnamed(
+        &self,
+        github: &impl GitHub,
+        request: &MergeRequest,
+        state: &State,
+    ) -> Result<Vec<String>, CompanyError> {
         let MergeRequest { pr, unnamed, .. } = request;
         let table = &self.config.approvals.merge;
         let runs = match unnamed {
             Some(runs) => runs.clone(),
             None if !table.asks_runs(&pr.repo) => Vec::new(),
-            None => match github.whole_files(pr)? {
+            None => match state.files(github)? {
                 None => Vec::new(),
                 Some(files) => {
                     let paths: Vec<&str> = files.iter().flat_map(FileDiff::paths).collect();
@@ -873,7 +878,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             table: &self.config.approvals.merge,
             github,
         };
-        Ok(judge.ruling(pr, &state.approved.said)?)
+        Ok(judge.over(pr, &state.approved.said, state.files(github)?))
     }
 
     /// Refused while the owner's stop of all work stands, and unless this session holds a position in the PR's task that

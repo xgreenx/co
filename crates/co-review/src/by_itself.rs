@@ -454,7 +454,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if ci.cross {
             leaves.push(Leaves::Fork);
         }
-        let files = github.whole_files(pr)?.unwrap_or_default();
+        let files = state.files(github)?.unwrap_or_default();
         let files: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
         let table = &self.config.approvals.merge;
         let spared = |job: &str| table.spares(&pr.repo, job, &files);
