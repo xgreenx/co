@@ -2,17 +2,20 @@
 //! account moves one, the review group only its author holds, a hold's order, and a tag's groups.
 
 use std::collections::BTreeSet;
+use std::fs;
 
 use co_core::company::{APP_LOGIN, OWNER, OWNER_LOGIN};
 use co_core::{
     Assigned, Build, Config, Decision, GateName, PrLinked, PrSettled, PrState, PullRequestRef, ReposAdded, Scope,
-    Verdict,
+    TaskId, Verdict,
 };
 use co_fixtures::github::opened;
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, step, subject, verdict_of};
 use co_github::Login;
+use co_review::company::CompanyError;
 use co_review::link::{Link, LinkedFrom, Linking};
+use co_review::pr_row::RowOfPr;
 use co_store::task::{NoCarry, Step, Task, Tasks};
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
@@ -596,4 +599,59 @@ impl Desk {
         self.write_to(&later, "manager", assigned)?;
         Ok(later)
     }
+}
+
+/// Breaks: take the first of several rows, write a row twice, take a row the plan has not, or keep the row of a link that
+/// moved to another member.
+#[test]
+fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome {
+    let desk = Desk::open()?;
+    let task: TaskId = desk.task.parse()?;
+    let name = desk.store().load(&desk.task)?.names["local_developer"].clone();
+    let plan = |rows: &[(&str, &str)]| -> Outcome {
+        let head = "| row | owner | files | state |\n|---|---|---|---|\n".to_owned();
+        let rows = rows
+            .iter()
+            .map(|(id, state)| format!("| {id}. work | {name} | a.rs | {state} |\n"));
+        Ok(fs::write(desk.path("plan.md"), head + &rows.collect::<String>())?)
+    };
+    let link = PrLinked {
+        url: pull(OTHER),
+        author: String::new(),
+    };
+    desk.write_as("developer", link)?;
+    let row = |named: Option<&str>| -> Result<RowOfPr, CompanyError> {
+        let mut co = desk.co("developer");
+        let named = named.map(|named| co.open_row(&task, named)).transpose()?;
+        co.row_of(&task, &pull(OTHER), named)
+    };
+    plan(&[("A", "done")])?;
+    assert_eq!(row(None)?, RowOfPr::NoRow);
+    plan(&[("A", "open"), ("B", "open")])?;
+    assert_eq!(row(None)?, RowOfPr::OneOf(vec!["A".into(), "B".into()]));
+    assert_eq!(
+        row(Some("C")).refused(),
+        format!("{task} has no open row C; its open rows: A, B.")
+    );
+    plan(&[("A", "open"), ("B", "done")])?;
+    assert_eq!(row(None)?, RowOfPr::Named("A".into()));
+    let events = desk.store().load(&desk.task)?.events.len();
+    assert_eq!(row(None)?, RowOfPr::Named("A".into()));
+    assert_eq!(desk.store().load(&desk.task)?.events.len(), events, "said once");
+    plan(&[("A", "open"), ("B", "open")])?;
+    assert_eq!(row(Some("B"))?, RowOfPr::Named("B".into()));
+    assert_eq!(desk.store().load(&desk.task)?.pr_rows[&pull(OTHER)], "B");
+    let other = desk.co("security-auditor").row_of(&task, &pull(OTHER), None);
+    assert_eq!(other.refused(), format!("{task} links no {} of yours.", pull(OTHER)));
+    let moved = PrLinked {
+        url: pull(OTHER),
+        author: String::new(),
+    };
+    desk.write_as("security-auditor", moved)?;
+    assert_eq!(
+        desk.store().load(&desk.task)?.pr_rows.get(&pull(OTHER)),
+        None,
+        "its new author's row is another"
+    );
+    Ok(())
 }

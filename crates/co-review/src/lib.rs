@@ -30,6 +30,7 @@ pub mod merge;
 pub mod offer;
 pub mod outside;
 pub mod plan;
+pub mod pr_row;
 pub mod press;
 pub mod program;
 pub mod scope;
