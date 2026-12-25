@@ -28,7 +28,7 @@ pub mod task;
 mod template;
 
 pub use plan::{
-    Label, Need, Needed, NoOwner, Outside, OwnerCell, Plan, Row, RowState, Stands, TableLine, Typed, Untyped, Wait,
-    Waits, What, unmarked,
+    Became, Label, Need, Needed, NoOwner, Ordered, Outside, OwnerCell, Plan, Row, RowState, Stands, TableLine, Typed,
+    Untyped, Wait, Waits, What, unmarked,
 };
 pub use template::{Template, TemplateError};
