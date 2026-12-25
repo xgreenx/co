@@ -64,7 +64,7 @@ pub struct OnOwner {
 /// An item of the owner's list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitingItem {
-        /// Its number.
+    /// Its number.
     pub n: u32,
     /// The member that added it, or whose question it asks.
     pub by: Option<MemberName>,
@@ -168,7 +168,7 @@ pub struct WaitingDetails {
     pub by: Option<Line>,
     /// How it is taken back, or that it can't be.
     pub undo: Line,
-/// What stands still until the owner answers.
+    /// What stands still until the owner answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holds: Vec<WaitingHold>,
     /// What makes it the owner's to decide; none where a manager put it to the owner.
@@ -186,7 +186,7 @@ pub enum Owned {
     Act(Line),
     /// A decision that the page may show.
     Decision {
-            /// Its number.
+        /// Its number.
         id: DecisionId,
         /// What it keeps for the owner.
         keeps: Line,
@@ -213,7 +213,7 @@ pub struct WaitingChoice {
 pub enum Ended {
     /// One that the page may show.
     Decision {
-            /// Its number.
+        /// Its number.
         id: DecisionId,
         /// What it says.
         settles: Line,
