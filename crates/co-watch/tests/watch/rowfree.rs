@@ -219,6 +219,7 @@ impl Case {
             front: None,
             alone: false,
             mac: None,
+            server: None,
             part: None,
         };
         let place = Runs::at(self.queue.path())
