@@ -639,14 +639,23 @@ impl BeforeCode<'_> {
             tried,
             known,
             changes,
+            because,
             ..
         } = left;
-        writeln!(f, "{} let it go:", left.name)?;
-        writeln!(f, "  Done: {done}")?;
-        writeln!(f, "  Left: {rest}")?;
-        writeln!(f, "  Tried and failed: {tried}")?;
-        writeln!(f, "  Known from the work: {known}")?;
-        writeln!(f, "  What each answer changes: {changes}")?;
+        match because {
+            Some(why) => writeln!(f, "{} had it and {why}. What `co` knows of the work:", left.name)?,
+            None => writeln!(f, "{} let it go:", left.name)?,
+        }
+        let parts = [
+            ("Done", done),
+            ("Left", rest),
+            ("Tried and failed", tried),
+            ("Known from the work", known),
+            ("What each answer changes", changes),
+        ];
+        for (what, said) in parts.iter().filter(|(_, said)| !said.is_empty()) {
+            writeln!(f, "  {what}: {said}")?;
+        }
         if let Some(PushRef { repo, branch }) = &left.branch {
             writeln!(f, "  Branch: {branch} of {repo}")?;
         }

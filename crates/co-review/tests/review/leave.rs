@@ -13,6 +13,7 @@ use co_review::leave::{HowFar, Leaving};
 use co_review::pr_row::RowOfPr;
 use co_store::raised::{Answer, Stands};
 use co_store::roster::Roster;
+use co_store::task::Tasks as _;
 
 use crate::fixture::{Desk, LATER, Outcome, Refused, question, unanswered};
 
@@ -67,11 +68,41 @@ fn a_row_let_go_reads_free_again_and_keeps_its_summary() -> Outcome {
         tried: "one file a day".to_owned(),
         known: "the store locks".to_owned(),
         changes: "yes: one file; no: a file a task".to_owned(),
+        because: None,
     };
     assert_eq!(task.row_lefts.get("A"), Some(&left));
     let last = task.events.last().map(|event| &event.body);
     assert_eq!(last, Some(&Body::Left(left)));
     assert!(!task.row_takes.contains_key("A"), "the take ended");
+    Ok(())
+}
+
+/// The daemon gives a row back by the take it read. Break: leave the take's moment unasked, and it frees a row whose
+/// member took it anew meanwhile.
+#[test]
+fn a_row_is_given_back_only_from_the_take_that_was_read() -> Outcome {
+    let desk = desk()?;
+    let taken = desk.store().load(desk.id())?.row_takes.get("A").map(|take| take.at);
+    let left = Left {
+        name: "dev-9".to_owned(),
+        row: "A".to_owned(),
+        waits: Vec::new(),
+        branch: None,
+        done: "run 7 of `cargo test`: passed".to_owned(),
+        left: String::new(),
+        tried: String::new(),
+        known: String::new(),
+        changes: String::new(),
+        because: Some("is off".to_owned()),
+    };
+    let refused = desk.co("watcher").take_back(desk.id(), None, left.clone()).refused();
+    assert_eq!(
+        refused,
+        format!("row A of {} was taken again or let go since it was read.", desk.id())
+    );
+    let (task, row) = desk.co("watcher").take_back(desk.id(), taken, left.clone())?;
+    assert_eq!(row.owner, "free (developer)");
+    assert_eq!(task.row_lefts.get("A"), Some(&left));
     Ok(())
 }
 

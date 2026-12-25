@@ -21,6 +21,7 @@ use thiserror::Error;
 
 use crate::day::NextDay as _;
 use crate::duty::{Duty, News, Tell};
+use crate::rowfree::GivenBack as _;
 
 /// How long the duty sleeps where nothing it hears of brings a pass.
 const PACE: Duration = Duration::from_secs(60 * 60);
@@ -70,6 +71,9 @@ pub struct ResolvedTold {
     /// How many ends of its rows each task's lead heard of.
     #[serde(default)]
     ended: BTreeMap<String, usize>,
+    /// How many rows that `co` gave back each open task's log had, whose offers went out or are owed.
+    #[serde(default)]
+    given_back: BTreeMap<String, usize>,
 }
 
 /// A row waits for a name that never comes.
@@ -390,9 +394,12 @@ impl<O: Offering> Duty for Resolved<O> {
                         continue;
                     };
                     let unheard = told.owed.get(&task.id);
+                    let heard = told.given_back.get(&task.id).copied().unwrap_or_default();
+                    let back: BTreeSet<&str> = task.given_back().skip(heard).map(|left| left.row.as_str()).collect();
                     for row in look.rows(task).filter(|row| !now.contains(row.id())) {
                         let id = row.id();
-                        let unheard = row.free_for().is_some() && unheard.is_some_and(|rows| rows.contains(id));
+                        let free = back.contains(id) || unheard.is_some_and(|rows| rows.contains(id));
+                        let unheard = free && row.free_for().is_some();
                         if before.contains(id) || unheard {
                             match look.opened(task, row, &self.offers)? {
                                 Some(heard) => tells.extend(heard),
@@ -408,12 +415,14 @@ impl<O: Offering> Duty for Resolved<O> {
             }
         }
         let ends = look.open().map(|task| (task.id.clone(), Look::ends(task).count()));
+        let back = look.open().map(|task| (task.id.clone(), task.given_back().count()));
         self.owes.store(!owed.is_empty(), Ordering::SeqCst);
         *told = ResolvedTold {
             waiting: Some(waiting),
             owed,
             never,
             ended: ends.collect(),
+            given_back: back.collect(),
         };
         Ok(tells)
     }

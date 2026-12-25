@@ -6,7 +6,9 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
 use std::{io, slice, thread};
 
-use co_core::{Acts, ActsError, Build, Config, Env, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
+use co_core::{
+    Acts, ActsError, At, Build, Config, Env, Left, PullRequestRef, Refusal, Sha, SystemClock, TaskId, WATCHER,
+};
 use co_github::{Act, AskAgain, Carry, Gh, Known, Mirrors};
 use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
@@ -29,6 +31,7 @@ use co_store::store::Store;
 use co_watch::event::GitHubEvent;
 use co_watch::offers::{Judges, OfferNews};
 use co_watch::prs::Hears;
+use co_watch::rowfree::TakesBack;
 use co_watch::selfmerge::{Judged, Judges as LineJudges, SelfMerging};
 
 use super::Daemon;
@@ -92,6 +95,13 @@ impl LiveLooks {
             tracing::error!(%error, "co daemon: the page's buttons say nothing of what they do");
             Buttons::default()
         })
+    }
+}
+
+impl TakesBack for LiveLooks {
+    fn take_back(&self, task: &TaskId, taken: Option<At>, left: Left) -> Result<(), Refusal> {
+        self.company().take_back(task, taken, left)?;
+        Ok(())
     }
 }
 
