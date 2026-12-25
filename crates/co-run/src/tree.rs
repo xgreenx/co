@@ -64,9 +64,10 @@ impl What {
 
 impl Files {
     /// The lane of `command` over them. The build of one package that is of no repository and takes no code but the
-    /// registry's is short.
+    /// registry's is short; a program that it starts may take any time.
     pub fn lane(&self, command: &[String]) -> Lane {
-        let cargo = command.first().is_some_and(|program| program == "cargo");
+        let elsewhere = command.iter().any(|word| word.starts_with("--manifest-path"));
+        let cargo = matches!(command, [program, verb, ..] if program == "cargo" && verb != "run") && !elsewhere;
         let top = self.folder.as_os_str().is_empty();
         let small = cargo && top && self.repo.is_none() && Manifest::of(&self.clone).is_some_and(|its| its.alone());
         if small { Lane::Short } else { Lane::of(command) }

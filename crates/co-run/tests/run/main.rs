@@ -1196,6 +1196,15 @@ fn the_build_of_one_package_with_no_code_but_the_registry_s_is_short() {
 
     fs::write(clone.join("Cargo.toml"), package).expect("a manifest");
     let files = Files::of(&clone).expect("its files");
+    let main = [
+        "cargo build --manifest-path=../engine/Cargo.toml",
+        "cargo run --example turns",
+        "forge build",
+    ];
+    for line in main {
+        let command: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        assert_eq!(files.lane(&command), Lane::Main, "{line}");
+    }
     let ours = Files {
         repo: "ada/engine".parse().ok(),
         ..files
