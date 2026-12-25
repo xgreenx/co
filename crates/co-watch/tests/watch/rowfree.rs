@@ -35,6 +35,8 @@ use crate::duties::Desk;
 const TASK: &str = "T-0001";
 const LEAD: &str = "local_team-lead";
 const PEER: &str = "local_peer";
+/// Whoever works while a test looks at the peer's row.
+const COOK: &str = "local_cook";
 /// A day after [`AT`], to the minute.
 const NOW: &str = "2026-12-18T10:00:00Z";
 /// A day after [`NOW`].
@@ -272,7 +274,7 @@ impl Case {
         self.desk.room.add(vec![Record::QuestionAsked(asked)]).unwrap();
     }
 
-    /// The lead takes a step each hour up to `now`.
+    /// The cook takes a step each hour up to `now`.
     fn works(&self, now: &str) {
         let now: Timestamp = now.parse().unwrap();
         let mut log = fs::File::options()
@@ -283,7 +285,7 @@ impl Case {
             self.worked.set(self.worked.get() + SignedDuration::from_hours(1));
             let event = Event {
                 at: self.worked.get().into(),
-                session: LEAD.to_owned(),
+                session: COOK.to_owned(),
                 body: step(Step::Execution, "on it"),
             };
             writeln!(log, "{}", event.to_json().unwrap()).unwrap();
@@ -570,7 +572,7 @@ enum Stop {
 impl Case {
     /// The peer can't work since `at`.
     fn stops(&self, stop: Stop, at: &str) {
-        let at: At = at.parse().unwrap();
+        let at = At::from(at.parse::<Timestamp>().unwrap());
         self.rows.0.lock().unwrap()[0].since = Some(at);
         match stop {
             Stop::State(state) => self.peer(Some(state)),
@@ -587,7 +589,7 @@ impl Case {
         self.peer(Some(Presence::Idle));
         self.rows.1.store(false, Ordering::Relaxed);
         let lifted = Change::Lifted {
-            at: at.parse().unwrap(),
+            at: At::from(at.parse::<Timestamp>().unwrap()),
             entry: "entry-2".to_owned(),
             words: "Go on.".to_owned(),
             stops: None,
