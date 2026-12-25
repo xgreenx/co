@@ -1,6 +1,7 @@
 //! co's last commit, kept as a ref of its own. Before a write, a branch head that differs from it is compared with it:
-//! one that only added to the files co writes moves the mark and the write goes on; one that took lines from a file
-//! co only appends to, or changed a file co writes anew, stops every write until the manager puts the branch back.
+//! one that only added to the logs co appends to moves the mark and the write goes on; one that took lines from such a
+//! log stops every write until the manager puts the branch back. A file co writes anew follows from the logs, so a
+//! change of it loses nothing: co's own commit that never moved the mark rewrites one at each verdict.
 
 use co_core::RunError;
 
@@ -89,8 +90,9 @@ impl Store {
         }
     }
 
-    /// The first file only co writes that `head` holds less of than `mark` did: gone, shorter or other at its start
-    /// where co only appends, any change where co writes it anew. A file moved whole loses nothing.
+    /// The first log co appends to that `head` holds less of than `mark` did: gone, or shorter or other at its start,
+    /// unless its old text begins a file added since, as a log renamed and begun anew leaves it. A file moved whole
+    /// loses nothing, nor does a change of a file co writes anew from the logs.
     fn lost(&self, mark: &str, head: &str) -> Result<Option<String>, StoreError> {
         let changed = self.run(
             &[
@@ -105,21 +107,32 @@ impl Store {
             None,
         )?;
         let mut fields = changed.split('\0').filter(|field| !field.is_empty());
+        let mut taken = Vec::new();
+        let mut added = Vec::new();
         while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
-            let moved = status.starts_with('R');
-            if moved {
+            if status.starts_with('R') {
                 fields.next();
-            }
-            let Some(kept) = Store::kept(path) else {
                 continue;
-            };
-            let lost = match (status, kept) {
-                ("A", _) => false,
-                _ if moved => false,
-                ("M" | "T", Kept::Appended) => !self.blob(head, path)?.starts_with(&self.blob(mark, path)?),
-                _ => true,
-            };
-            if lost {
+            }
+            match (status, Store::kept(path)) {
+                ("A", _) => added.push(path),
+                (_, Some(Kept::Appended)) => taken.push((status, path)),
+                (_, Some(Kept::Rewritten) | None) => {}
+            }
+        }
+        for (status, path) in taken {
+            let old = self.blob(mark, path)?;
+            if status != "D" && self.blob(head, path)?.starts_with(&old) {
+                continue;
+            }
+            let mut kept = false;
+            for new in &added {
+                if self.blob(head, new)?.starts_with(&old) {
+                    kept = true;
+                    break;
+                }
+            }
+            if !kept {
                 return Ok(Some(path.to_owned()));
             }
         }

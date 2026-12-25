@@ -116,3 +116,77 @@ fn the_manager_keeps_a_head_by_moving_the_mark() {
 
     written(&store, "{\"n\": 3}").expect("the write once the manager kept the head");
 }
+
+/// A task's event committed by co without the mark: co ended between its commit and the mark, or a process of the older
+/// co still wrote during an update. Its `status.md`, written anew from the log, loses nothing. Break: count any change
+/// of a file co writes anew as a loss, and every write of the store stops.
+#[test]
+fn a_verdict_committed_without_the_mark_lets_the_next_write_go_on() {
+    let fixture = GitStore::open();
+    let store = fixture.store();
+    let folder = fixture.root().join("T-0001");
+    fs::create_dir_all(&folder).expect("the task's folder");
+    fs::write(folder.join("events.jsonl"), "{\"n\": 1}\n").expect("the log");
+    fs::write(folder.join("status.md"), "open\n").expect("the status");
+    beside(&fixture, &["add", "-A"]);
+    beside(&fixture, &["commit", "-q", "-m", "a task"]);
+    written(&store, "{\"n\": 1}").expect("the first write");
+
+    fs::write(folder.join("events.jsonl"), "{\"n\": 1}\n{\"n\": 2}\n").expect("a line more");
+    fs::write(folder.join("status.md"), "approved\n").expect("the status anew");
+    beside(&fixture, &["commit", "-q", "-am", "a verdict"]);
+
+    written(&store, "{\"n\": 2}").expect("the write after");
+}
+
+/// The message log renamed with the lines it took since the mark, and a new one begun in its place, lost nothing.
+/// Break: take a log shorter at its path for a loss whatever a file added since holds.
+#[test]
+fn a_message_log_renamed_and_begun_anew_lets_the_next_write_go_on() {
+    let fixture = GitStore::open();
+    let store = fixture.store();
+    let messages = fixture.root().join("messages");
+    fs::create_dir_all(&messages).expect("the messages' folder");
+    fs::write(messages.join("current.jsonl"), "{\"m\": 1}\n").expect("the message log");
+    beside(&fixture, &["add", "-A"]);
+    beside(&fixture, &["commit", "-q", "-m", "a message"]);
+    written(&store, "{\"n\": 1}").expect("the first write");
+
+    fs::write(messages.join("0001.jsonl"), "{\"m\": 1}\n{\"m\": 2}\n").expect("the log as it was renamed");
+    fs::write(messages.join("current.jsonl"), "{\"m\": 3}\n").expect("the log begun anew");
+    beside(&fixture, &["add", "-A"]);
+    beside(&fixture, &["commit", "-q", "-m", "the log rolled over"]);
+
+    written(&store, "{\"n\": 2}").expect("the write after");
+}
+
+/// An older tree of a task committed on top stops at its log, though its `status.md` differs too. Break: let any file
+/// co writes anew decide, and the refusal names the status in place of the log that lost its lines.
+#[test]
+fn an_older_task_committed_on_top_stops_at_its_log() {
+    let fixture = GitStore::open();
+    let store = fixture.store();
+    let folder = fixture.root().join("T-0001");
+    fs::create_dir_all(&folder).expect("the task's folder");
+    fs::write(folder.join("events.jsonl"), "{\"n\": 1}\n").expect("the log");
+    fs::write(folder.join("status.md"), "open\n").expect("the status");
+    beside(&fixture, &["add", "-A"]);
+    beside(&fixture, &["commit", "-q", "-m", "a task"]);
+    let older = fixture.head();
+    written(&store, "{\"n\": 1}").expect("the first write");
+    fs::write(folder.join("events.jsonl"), "{\"n\": 1}\n{\"n\": 2}\n").expect("a line more");
+    fs::write(folder.join("status.md"), "approved\n").expect("the status anew");
+    beside(&fixture, &["commit", "-q", "-am", "a verdict"]);
+    written(&store, "{\"n\": 2}").expect("the second write");
+    let last = fixture.head();
+    let tree = fixture.git(&["rev-parse", &format!("{older}^{{tree}}")]);
+    let copy = beside(&fixture, &["commit-tree", tree.trim(), "-p", &last, "-m", "copy"]);
+    beside(&fixture, &["update-ref", "refs/heads/tasks", copy.trim()]);
+
+    let refused = written(&store, "{\"n\": 3}");
+
+    let Err(StoreError::Foreign { path, .. }) = &refused else {
+        panic!("{refused:?}")
+    };
+    assert_eq!(path, "T-0001/events.jsonl");
+}
