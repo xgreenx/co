@@ -12,30 +12,28 @@ use crate::messages::mailroom::Mailroom;
 use crate::messages::record::Awaited;
 
 /// What an item asks about.
-struct Subject<'a> {
-    task: Option<&'a TaskId>,
+struct Subject {
     /// What ends it, and each pull request its line links.
     links: Vec<Link>,
     words: Terms,
 }
 
-impl<'a> Subject<'a> {
-    fn of(item: &'a Awaited) -> Subject<'a> {
+impl Subject {
+    fn of(item: &Awaited) -> Subject {
         let linked = PullRequestRef::linked(&item.what).map(Link::PullRequest);
         Subject {
-            task: item.details.as_ref().and_then(|details| details.task.as_ref()),
             links: linked.chain(item.ends()).collect(),
             words: Terms::of(&item.what),
         }
     }
 
-    /// Whether both may ask the same: about one pull request or run where both name any, else for one task or in mostly
-    /// the same words.
-    fn is_like(&self, other: &Subject<'_>) -> bool {
+    /// Whether both may ask the same: about one pull request or run where both name any, else in mostly the same words.
+    /// One task says nothing of it: an epic has many questions open at a time.
+    fn is_like(&self, other: &Subject) -> bool {
         if !self.links.is_empty() && !other.links.is_empty() {
             return self.links.iter().any(|link| other.links.contains(link));
         }
-        (self.task.is_some() && self.task == other.task) || self.words.mostly(&other.words)
+        self.words.mostly(&other.words)
     }
 }
 
