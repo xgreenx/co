@@ -151,10 +151,21 @@ impl Duty for Leadless {
 /// What a pass reads, as far as a change of it may change what the tasks lack.
 #[derive(PartialEq)]
 struct Seen {
-    /// Each open task's step, whether it is paused, its plan file, and the sessions it names with their roles.
-    tasks: BTreeMap<String, (Step, bool, Option<FileStamp>, Vec<(String, String)>)>,
+    /// Each open task, as far as a lack goes.
+    tasks: BTreeMap<String, Stands>,
     /// The sessions on the staff.
     staff: BTreeSet<String>,
+}
+
+/// An open task, as far as what it lacks goes.
+#[derive(PartialEq)]
+struct Stands {
+    step: Step,
+    paused: bool,
+    /// Its plan file.
+    plan: Option<FileStamp>,
+    /// The sessions it names, with their roles.
+    members: Vec<(String, String)>,
 }
 
 /// What wakes the duty: a change of the store or of the staff that may change what a task lacks. A session that only
@@ -177,7 +188,12 @@ impl Changes {
                 .members
                 .iter()
                 .map(|(session, role)| (session.clone(), role.clone()));
-            let stands = (task.step(), task.paused.is_some(), stamp, members.collect());
+            let stands = Stands {
+                step: task.step(),
+                paused: task.paused.is_some(),
+                plan: stamp,
+                members: members.collect(),
+            };
             Ok((task.id.clone(), stands))
         };
         let tasks = self.store.tasks()?.tasks;
