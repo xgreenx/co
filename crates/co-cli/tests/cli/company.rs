@@ -1303,6 +1303,37 @@ fn an_offer_ends_with_the_small_rows_for_the_same_pull_request() {
     assert_eq!(offers.next(), [("dev-ring".to_owned(), beside)]);
 }
 
+/// Breaks: leave a row that anybody heard of lately out of the next offer, and dev-two hears row A alone; leave it out of
+/// a take, and dev-two gets row A alone.
+#[test]
+fn small_rows_offered_together_pass_on_together_and_one_take_gives_both() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-ring", "developer");
+    case.hire("dev-two", "developer");
+    let head = "| row | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
+    case.plan(head);
+    case.commit_plan();
+    let mut offers = case.offers();
+    let row = "| A | free (developer) | a.rs | | 2 | open |";
+    case.plan(&format!("{head}{row}\n| B | free (developer) | a.rs | | 1 | open |\n"));
+    case.commit_plan();
+    let both = format!(
+        "{}\nThe take gives you these small ones for the same pull request too, 3 points in all: `B`.",
+        case.offer("", "A", row)
+    );
+    assert_eq!(offers.next(), [("dev-ring".to_owned(), both.clone())]);
+    assert_eq!(offers.over("dev-ring"), [("dev-two".to_owned(), both)]);
+    let ran = case.co("dev-two", &["take", &case.task, "A"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let plan = case.file("plan.md");
+    assert_eq!(
+        plan.matches("| dev-two (took; was free (developer)) |").count(),
+        2,
+        "{plan}"
+    );
+}
+
 /// A freed row goes from one developer to the next, but for the one at work with a row to work on; one whose request
 /// waits for its reviews hears it, and so does one at rest, whose points leave room for the row. Breaks: offer every developer, and dev-row hears row
 /// D; count an open request as work, and dev-pr hears nothing; ask nobody who is at rest, and dev-rest hears nothing;
