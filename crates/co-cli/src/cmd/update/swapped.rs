@@ -150,15 +150,13 @@ impl Update<'_> {
     /// kills a signed executable rewritten in place), after writing every job's restart marker.
     pub(crate) fn swap(bin: &Path, tree: &Tree) -> Result<(), Stop> {
         let link = bin.join(format!(".{CURRENT}"));
-        let unwritten = |path: &Path| {
-            let path = path.display().to_string();
-            move |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{path}: {e}"))
-        };
-        fs::remove_file(&link).if_there().map_err(unwritten(&link))?;
-        symlink(tree.binary(), &link).map_err(unwritten(&link))?;
+        fs::remove_file(&link)
+            .if_there()
+            .map_err(Stop::file(Some(tree), &link))?;
+        symlink(tree.binary(), &link).map_err(Stop::file(Some(tree), &link))?;
         Update::mark(bin, tree, &Job::ALL)?;
         let current = bin.join(CURRENT);
-        fs::rename(&link, &current).map_err(unwritten(&current))
+        fs::rename(&link, &current).map_err(Stop::file(Some(tree), &current))
     }
 
     /// Writes the restart marker of each of `jobs`; one that stands keeps the plist it names.
@@ -169,7 +167,7 @@ impl Update<'_> {
                 .create(true)
                 .append(true)
                 .open(&marker)
-                .map_err(|e| Stop::new(Some(tree), Step::Other, format!("{}: {e}", marker.display())))?;
+                .map_err(Stop::file(Some(tree), &marker))?;
         }
         Ok(())
     }

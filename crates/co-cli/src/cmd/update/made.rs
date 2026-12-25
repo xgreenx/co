@@ -99,7 +99,7 @@ impl Update<'_> {
         let committed = self.printed(&["cat-file", "blob", &sources.settings])?;
         fs::create_dir_all(&target)
             .and_then(|()| fs::write(&settings, committed))
-            .map_err(|e| Stop::new(Some(tree), Step::Other, format!("{}: {e}", settings.display())))?;
+            .map_err(Stop::file(Some(tree), &settings))?;
         let mut env = self.env.clone();
         for (name, value) in [
             ("CO_SETTINGS", settings.into_os_string()),

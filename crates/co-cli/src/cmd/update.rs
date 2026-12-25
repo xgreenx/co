@@ -279,7 +279,7 @@ impl Update<'_> {
     fn locked(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Stop> {
         let bin = self.checkout.join("bin");
         let path = bin.join(LOCK);
-        let unlocked = |e: io::Error| Stop::new(None, Step::Other, format!("{}: {e}", path.display()));
+        let unlocked = Stop::file(None, &path);
         let lock = match FileLock::try_open(&path).map_err(unlocked)? {
             Some(lock) => lock,
             None => {
@@ -309,7 +309,7 @@ impl Update<'_> {
                 continue;
             }
             let staged = bin.join(tree.staged());
-            let unwritten = |e: io::Error| Stop::new(Some(&tree), Step::Other, format!("{}: {e}", binary.display()));
+            let unwritten = Stop::file(Some(&tree), &binary);
             made.write(&staged).map_err(unwritten)?;
             fs::rename(&staged, &binary).map_err(unwritten)?;
         }
@@ -333,8 +333,7 @@ impl Update<'_> {
             writeln!(out, "co update: the settings changed").ok();
         }
         if let Some(settings) = settings {
-            fs::write(&settled, settings)
-                .map_err(|e| Stop::new(Some(&tree), Step::Other, format!("{}: {e}", settled.display())))?;
+            fs::write(&settled, settings).map_err(Stop::file(Some(&tree), &settled))?;
         }
         let restarted = self.restart(&bin, &tree, out, err);
         let answered = match &laid {
@@ -478,7 +477,7 @@ impl Update<'_> {
             return Ok(());
         }
         file.replace_with(&committed)
-            .map_err(|e| Stop::new(Some(&sources.tree), Step::Other, format!("{}: {e}", file.display())))
+            .map_err(Stop::file(Some(&sources.tree), &file))
     }
 
     /// Puts the acts of `sources` beside its `binary`, once `binary` read them from a staging folder; those that do not
@@ -487,7 +486,7 @@ impl Update<'_> {
         let tree = &sources.tree;
         let folder = Acts::beside(binary);
         let staged = Acts::beside(&binary.with_file_name(tree.staged()));
-        let unwritten = |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{}: {e}", folder.display()));
+        let unwritten = Stop::file(Some(tree), &folder);
         let files = sources.acts.0.iter().map(|(name, held)| {
             let content = self.printed(&["cat-file", "blob", &held.id])?;
             Ok((name.clone(), (held.clone(), content)))

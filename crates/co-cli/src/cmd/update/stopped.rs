@@ -1,8 +1,8 @@
 //! The way back: the step that stopped an update, what the managers are told of it, and their daemon's answer.
 
 use std::fmt;
-use std::io::Write;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::daemon::{NoSocket, Route, Socket, StoreId, StoreKind, ask};
@@ -172,6 +172,11 @@ impl Stop {
             },
             reason: reason.into(),
         }
+    }
+
+    /// The update of `tree` stopped where the file at `path` was not read or written.
+    pub(crate) fn file<'a>(tree: Option<&'a Tree>, path: &'a Path) -> impl Fn(io::Error) -> Stop + Copy + 'a {
+        move |e| Stop::new(tree, Step::Other, format!("{}: {e}", path.display()))
     }
 }
 
