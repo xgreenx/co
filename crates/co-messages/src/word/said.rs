@@ -378,7 +378,7 @@ impl Words {
             }
             Word::Line { to, .. } => self.member(to)?,
             Word::About { task, .. } if !self.company.known(task)? => return Err(NotSaid::NoTask(task.clone())),
-            Word::Assign { member, task } => {
+            Word::Assign { member, task, .. } => {
                 self.member(member)?;
                 self.task(task)?;
             }

@@ -1,0 +1,1 @@
+- The page can put a member on one row of a task's plan (`assign` with a `row`). The program writes the member into the row's owner cell, whoever the row was for or had it, and tells the member, the one who had the row and the task's team leads.

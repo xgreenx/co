@@ -1,5 +1,5 @@
 //! The notices to those at work of what a word of the owner's changed for them, each told once: a pause of a task and
-//! its end, and the move of a row that somebody has begun.
+//! its end, the move of a row that somebody has begun, and the member put on a row.
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
@@ -47,6 +47,7 @@ impl WorkNotices {
         let news = match applied {
             Applied::Task(task) => News::paused(said.id, task, directory),
             Applied::Row { task, row: Some(row) } => News::moved(said.id, task, row, directory),
+            Applied::Put(task) => News::put(said.id, task),
             _ => None,
         };
         let Some(News { address, to, text }) = news else {
@@ -103,6 +104,45 @@ impl News {
             address: format!("the members of {id}"),
             to: managers.chain(task.members.keys()).cloned().collect(),
             text,
+        })
+    }
+
+    /// Whom `word` put on a row of `task`, for that member, the one who had the row and the team leads of the task.
+    fn put(word: WordId, task: &Task) -> Option<News> {
+        let (before, taken) = task
+            .events
+            .iter()
+            .enumerate()
+            .find_map(|(i, event)| match &event.body {
+                Body::Taken(taken) if taken.word == Some(word) => Some((&task.events[..i], taken)),
+                _ => None,
+            })?;
+        let (id, name, row) = (&task.id, &taken.name, &taken.row);
+        let holder = before.iter().fold(None, |holder, event| match &event.body {
+            Body::Taken(earlier) if earlier.row == *row => Some(earlier),
+            Body::Left(left) if left.row == *row => None,
+            Body::Unassigned(ended) => holder.filter(|holder| holder.member != ended.member),
+            _ => holder,
+        });
+        let holder = holder.filter(|holder| holder.member != taken.member);
+        let over = holder.map(|holder| {
+            format!(
+                " {} had it: it lets the row go, and tells {name} how far it came.",
+                holder.name
+            )
+        });
+        let leads = task.members.iter().filter(|(_, role)| *role == TEAM_LEAD);
+        let to = leads
+            .map(|(member, _)| member)
+            .chain([&taken.member])
+            .chain(holder.map(|holder| &holder.member));
+        Some(News {
+            address: format!("those at work on {row} of {id}"),
+            to: to.cloned().collect(),
+            text: format!(
+                "{OWNER} put {name} on row {row} of {id} ({word}). The plan says so, and {name} goes on with it now.{}",
+                over.unwrap_or_default()
+            ),
         })
     }
 

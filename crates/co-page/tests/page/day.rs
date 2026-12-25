@@ -167,6 +167,7 @@ pub(crate) fn taken(row: &str) -> Body {
         name: "dev-1".into(),
         row: row.into(),
         repos: Vec::new(),
+        word: None,
     }
     .into()
 }

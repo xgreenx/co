@@ -210,6 +210,9 @@ pub struct Taken {
     /// The repos the row names.
     #[serde(default)]
     pub repos: Vec<String>,
+    /// The owner's word that put the member there; none for a take of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<WordId>,
 }
 
 /// A row of the task's plan ended.

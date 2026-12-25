@@ -7,8 +7,10 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, RowMoved, Taken, TaskId, WordId,
+    At, Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, RowMoved, System, Taken,
+    TaskId, WordId,
 };
+use co_fixtures::store::git;
 use co_fixtures::tasks::{AT, Stopped, TaskFolder, session, step};
 use co_messages::awaited::Item;
 use co_messages::envelope::SentTo;
@@ -18,8 +20,8 @@ use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record};
 use co_messages::messages::room::Room;
 use co_messages::word::{Applied, Changes, Company, NotChanged, NotSaid, Said, Word, Words, WorkNotices};
 use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER, Roster};
-use co_store::store::StoreError;
+use co_store::roster::{CLAUDE, Change, FOLDER, Roster};
+use co_store::store::{Store, StoreError, Writers};
 use co_store::task::{Step, Task, Tasks as _};
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -35,7 +37,7 @@ impl Company for Open {
     }
 
     fn member(&self, _: &MemberName) -> Result<bool, Refusal> {
-        Ok(false)
+        Ok(true)
     }
 
     fn role(&self, _: &MemberName) -> Result<bool, Refusal> {
@@ -138,8 +140,12 @@ impl Desk {
     }
 
     fn applied(&self, said: &Said) -> Result<Applied, NotChanged> {
+        self.applied_in(self.tasks.store(), said)
+    }
+
+    fn applied_in(&self, store: &Store, said: &Said) -> Result<Applied, NotChanged> {
         let changes = Changes {
-            store: self.tasks.store(),
+            store,
             routing: self.tasks.routing(),
             room: &self.room,
             words: &self.words,
@@ -190,6 +196,41 @@ impl Desk {
         Word::RowOrbit { task, row, to }
     }
 
+    fn assign(&self, member: &str, row: &str) -> Word {
+        Word::Assign {
+            member: member.parse().expect("a member's name"),
+            task: self.task.clone(),
+            row: Some(row.parse().expect("a row's name")),
+        }
+    }
+
+    /// Hires `dry-<key>` as `role`.
+    fn hire(&self, key: &str, role: &str) {
+        let hired = Change::Hired {
+            at: AT.parse().expect("a moment"),
+            session: format!("local_{key}"),
+            name: format!("dry-{key}"),
+            role: role.to_owned(),
+            harness: CLAUDE.to_owned(),
+        };
+        let written = self.tasks.store().write(|write| write.add_rows(&[hired], "hired"));
+        written.expect("a line of the staff log");
+    }
+
+    /// Does what `said`, a word that puts a member on a row, says.
+    fn put(&self, said: &Said) -> Result<Task, NotChanged> {
+        match self.applied(said)? {
+            Applied::Put(task) => Ok(*task),
+            other => panic!("a word about a row's member: {other:?}"),
+        }
+    }
+
+    /// The plan as its file reads.
+    fn plan(&self) -> String {
+        let path = self.tasks.root().join(self.task.to_string()).join("plan.md");
+        fs::read_to_string(path).expect("a plan")
+    }
+
     /// Writes the plan's rows, each a label, an owner and a state.
     fn plans(&self, rows: &[&str]) {
         let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
@@ -207,6 +248,19 @@ impl Desk {
         let task = self.task.clone();
         Word::Free { task, on }
     }
+}
+
+/// The take of `row` by the developer `dry-<key>` itself.
+fn takes(key: &str, row: &str) -> Body {
+    Taken {
+        role: "developer".into(),
+        member: format!("local_{key}"),
+        name: format!("dry-{key}"),
+        row: row.into(),
+        repos: Vec::new(),
+        word: None,
+    }
+    .into()
 }
 
 fn undo(word: &str) -> Word {
@@ -656,20 +710,142 @@ fn a_row_that_is_not_open_is_not_moved() {
     assert!(desk.stands().row_places.is_empty());
 }
 
+/// Breaks: refuse a row that is another's, or one whose cell names nobody; keep one take inside the next; write under
+/// the member's own name; or write again with the word's second try.
+#[test]
+fn a_member_is_put_on_a_row_whatever_its_owner_cell_says() {
+    for (cell, was) in [
+        ("free (tester)", "free (tester)"),
+        ("only dry-peer", "only dry-peer"),
+        (
+            "whoever has a phone, first the later one",
+            "whoever has a phone, first the later one",
+        ),
+        ("dry-peer (took; was free (developer))", "free (developer)"),
+    ] {
+        let desk = Desk::open();
+        desk.hire("developer", "developer");
+        desk.plans(&[&format!("Oven: heat, bake, and serve | {cell} | held (a part is late)")]);
+        let said = desk
+            .words
+            .press("this Mac, Safari", 1, desk.assign("dry-developer", "Oven"));
+        let said = said.expect("a word");
+
+        let task = desk.put(&said).expect("the member on the row");
+
+        let owner = format!("| dry-developer (took; was {was}) | held (a part is late) |");
+        assert!(desk.plan().contains(&owner), "{}", desk.plan());
+        let (session, body) = last(&task);
+        let Body::Taken(taken) = body else { panic!("{body:?}") };
+        assert_eq!((session, taken.word), ("owner", Some(said.id)));
+        assert_eq!((&*taken.member, &*taken.row), ("local_developer", "Oven"));
+        let again = desk.put(&said).expect("the same word again");
+        assert_eq!(again.events.len(), task.events.len());
+    }
+}
+
+/// Breaks: take the role a member holds in the task from it; or put one on a row that is closed.
+#[test]
+fn a_member_put_on_a_row_keeps_its_role_in_the_task() {
+    let desk = Desk::open();
+    desk.hire("team-lead", "developer");
+    desk.plans(&["Oven. heat | free (developer) | open", "Menu. draw | dev-1 | done"]);
+    let press = |form, row| {
+        let word = desk.assign("dry-team-lead", row);
+        desk.put(&desk.words.press("this Mac, Safari", form, word).expect("a word"))
+    };
+
+    let task = press(1, "Oven").expect("the lead on the row");
+
+    let role = task.members.get("local_team-lead").map(String::as_str);
+    assert_eq!(role, Some("team-lead"));
+    let refused = press(2, "Menu").expect_err("a refusal");
+    assert_eq!(refused.to_string(), format!("{} has no open row Menu", desk.task));
+}
+
+/// Breaks: put the member there over a take that came after the word; or without a place on the staff.
+#[test]
+fn a_member_is_not_put_on_a_row_over_a_later_take() {
+    let desk = Desk::open();
+    desk.hire("developer", "developer");
+    desk.plans(&["Menu. draw | dry-peer (took; was free (developer)) | open"]);
+    let say = |form, member| {
+        let said = desk.words.press("this Mac, Safari", form, desk.assign(member, "Menu"));
+        said.expect("a word")
+    };
+    let mut late = say(1, "dry-developer");
+    late.at = "2026-12-17T09:00:00+00:00".parse().expect("a moment before the take");
+    desk.write("local_peer", takes("peer", "Menu"));
+
+    let refused = desk.put(&late).expect_err("a refusal").to_string();
+    assert!(refused.starts_with("dry-peer changed it after W-0001"), "{refused}");
+    let refused = desk.put(&say(2, "dry-gone")).expect_err("a refusal");
+    assert_eq!(refused.to_string(), "dry-gone is not on the staff");
+    assert!(desk.plan().contains("| dry-peer (took;"), "{}", desk.plan());
+}
+
+/// Break: write over a plan that was edited by hand, and the edit counts as planned.
+#[test]
+fn a_plan_edited_by_hand_takes_the_member_once_the_edit_is_gone() {
+    let desk = Desk::open();
+    desk.hire("developer", "developer");
+    desk.plans(&["Menu. draw | free (developer) | open"]);
+    let root = desk.tasks.root();
+    for args in [
+        &["init", "-q", "-b", "tasks"][..],
+        &["add", "."],
+        &["commit", "-q", "-m", "T-0001: plan.md"],
+        &["update-ref", "refs/remotes/origin/tasks", "HEAD"],
+    ] {
+        git(root, args);
+    }
+    // The store reads its branch from the checkout it lies in, which shares its git folder.
+    let shared = format!("gitdir: {}\n", root.join(".git").display());
+    fs::write(root.with_file_name(".git"), shared).expect("the checkout");
+    let store = Store::branch(root, Writers::Any, System::default());
+    let word = desk.assign("dry-developer", "Menu");
+    let said = desk.words.press("this Mac, Safari", 1, word).expect("a word");
+    let planned = desk.plan();
+    desk.plans(&["Menu. draw | free (tester) | open"]);
+
+    let refused = desk.applied_in(&store, &said).expect_err("a refusal");
+
+    assert_eq!(refused.to_string(), "the plan of T-0001 is being edited");
+    assert!(desk.plan().contains("free (tester)"), "{}", desk.plan());
+    fs::write(root.join("T-0001/plan.md"), planned).expect("the plan as it was");
+    desk.applied_in(&store, &said).expect("the member on the row");
+    assert!(desk.plan().contains("| dry-developer (took; was free (developer)) |"));
+}
+
+/// Breaks: leave out who had the row; or tell again with the word's second try.
+#[test]
+fn who_is_put_on_a_row_and_who_had_it_hear_of_it_once() {
+    let desk = Desk::open();
+    desk.hire("developer", "developer");
+    desk.plans(&["Menu. draw | dry-peer (took; was free (developer)) | open"]);
+    desk.write("local_peer", takes("peer", "Menu"));
+    let word = desk.assign("dry-developer", "Menu");
+    let said = desk.words.press("this Mac, Safari", 1, word).expect("a word");
+    desk.put(&said).expect("the member on the row");
+
+    let (text, to) = desk.tell(&said).expect("a notice");
+
+    assert!(
+        text.contains("put dry-developer on row Menu of T-0001 (W-0001)"),
+        "{text}"
+    );
+    assert!(text.contains("dry-peer had it"), "{text}");
+    assert_eq!(to, ["local_developer", "local_peer", "local_team-lead"]);
+    assert_eq!(desk.tell(&said), None);
+}
+
 /// Breaks: tell of a row that nobody has begun; tell the holder alone; or tell again with the word's second try.
 #[test]
 fn the_move_of_a_begun_row_is_told_to_its_member_and_the_lead_once() {
     let desk = Desk::open();
     let took = "Menu. draw | dry-developer (took; was free (developer)) | open";
     desk.plans(&[took, "Till. count | free (developer) | open"]);
-    let taken = Taken {
-        role: "developer".into(),
-        member: "local_developer".into(),
-        name: "dry-developer".into(),
-        row: "Menu".into(),
-        repos: Vec::new(),
-    };
-    desk.write("local_developer", taken.into());
+    desk.write("local_developer", takes("developer", "Menu"));
     let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
 
     let free = say(1, desk.row_orbit("Till", Orbit::Later));

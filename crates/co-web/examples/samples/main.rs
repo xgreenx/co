@@ -495,6 +495,7 @@ impl Company {
                 name: "dev-1".into(),
                 row: row.split(' ').next().unwrap_or_default().into(),
                 repos: Vec::new(),
+                word: None,
             };
             self.log(task.id, "2026-05-04T09:35:00+00:00", "local_dev", taken.into())?;
         }

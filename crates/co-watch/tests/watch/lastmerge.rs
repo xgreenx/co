@@ -65,6 +65,7 @@ impl Case {
             name: "dry-peer".to_owned(),
             row: "Menu".to_owned(),
             repos: vec!["acme/company".to_owned()],
+            word: None,
         });
     }
 

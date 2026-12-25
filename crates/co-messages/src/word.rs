@@ -74,12 +74,15 @@ pub enum Word {
         /// Whether one more is asked for, not one less.
         more: bool,
     },
-    /// Puts a member on a task.
+    /// Puts a member on a task, or on one row of its plan.
     Assign {
         /// The member.
         member: MemberName,
         /// The task.
         task: TaskId,
+        /// The row; none for the task as a whole.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<RowName>,
     },
     /// Says which requests of a task the owner reads first.
     Free {
@@ -216,7 +219,11 @@ impl Word {
 
     /// Whether the program does what it says, so that nobody has to answer it.
     pub fn by_program(&self) -> bool {
-        self.undoable() || matches!(self, Word::Stop | Word::GoOn | Word::Undo { .. })
+        self.undoable()
+            || matches!(
+                self,
+                Word::Stop | Word::GoOn | Word::Undo { .. } | Word::Assign { row: Some(_), .. }
+            )
     }
 
     /// The sentence it makes. `about` is what it answers or takes back, in words: the item's question, or the sentence of
@@ -231,7 +238,13 @@ impl Word {
             Word::About { task, text } => format!("About {task}: {}", written(text)),
             Word::Staff { role, more: true } => format!("One more {:#}.", called(role.as_str())),
             Word::Staff { role, more: false } => format!("Remove one {:#}.", called(role.as_str())),
-            Word::Assign { member, task } => format!("Move {} to {task}.", called(member.as_str())),
+            Word::Assign { member, task, row } => {
+                let member = called(member.as_str());
+                match row {
+                    Some(row) => format!("Move {member} to row {row} of {task}."),
+                    None => format!("Move {member} to {task}."),
+                }
+            }
             Word::Free { task, on: true } => format!("In {task}, ask me only about critical pull requests."),
             Word::Free { task, on: false } => format!("In {task}, ask me before every merge."),
             Word::Orbit { task, to } => format!("Move {task} to {}.", Place(*to)),
