@@ -2,8 +2,9 @@
 //! the daemon starts. Without its file a part stays off.
 
 use co_command::ghapp::AppConfig;
-use co_core::{Build, ConfigError, MainRow};
+use co_core::{Build, ConfigError};
 use co_docker::DockerRules;
+use co_github::MainRow;
 use co_reader::ReaderToml;
 use co_watch::alertwatch::AlertSource;
 use co_watch::checks::Check;

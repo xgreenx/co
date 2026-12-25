@@ -187,11 +187,11 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
                 lead,
                 ..
             } = orphan;
-            let row = task
-                .pr_rows
-                .get(&pr)
-                .map(|row| format!(" row `{row}`"))
-                .unwrap_or_default();
+            let row = match task.rows_of(&pr) {
+                [] => String::new(),
+                [row] => format!(" row `{row}`"),
+                rows => format!(" rows `{}`", rows.join("`, `")),
+            };
             let line = format!("- {}{row}, {pr}: {}.", task.id, asks.join(", "));
             lines.entry((lead, gone)).or_default().push(line);
             told.0.insert(pr.to_string(), author);

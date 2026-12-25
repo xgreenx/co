@@ -97,7 +97,8 @@
           "number": 12,
           "registered_by": "dev-1",
           "move": "merge",
-          "since": "2026-05-04T09:40:00+00:00"
+          "since": "2026-05-04T09:40:00+00:00",
+          "rows": []
         }
       ],
       "decisions": [
@@ -249,7 +250,8 @@
           "number": 7,
           "registered_by": "dev-1",
           "move": "reviewers",
-          "since": "2026-05-04T09:30:00+00:00"
+          "since": "2026-05-04T09:30:00+00:00",
+          "rows": []
         }
       ],
       "decisions": [],

@@ -19,7 +19,7 @@ use co_core::{
     Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
     Routing, Sha, ShortSha, Subject, System, TEAM_LEAD, TaskId, Verdict, WATCHER,
 };
-use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
+use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, MainRow};
 use co_ledger::needs::Question;
 use co_ledger::{Consent, ConsentError};
 use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
@@ -42,7 +42,7 @@ use co_review::holds::Holds;
 use co_review::leave::{HowFar, Leaving};
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
-use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading};
+use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading, Trunk};
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
@@ -761,8 +761,8 @@ impl fmt::Display for BeforeCode<'_> {
         if let Some(left) = task.row_lefts.get(self.row.id()) {
             self.left(f, left)?;
         }
-        let requests = task.pr_rows.iter().filter(|(_, row)| *row == self.row.id());
-        for (request, _) in requests.filter(|(request, _)| !task.settled.contains_key(*request)) {
+        let requests = task.unsettled_links().map(|(request, _)| request);
+        for request in requests.filter(|request| task.rows_of(request).iter().any(|row| row == self.row.id())) {
             writeln!(f, "Open request: {request}")?;
         }
         for question in self.questions {
@@ -1020,9 +1020,10 @@ pub enum PrArgs {
         /// The checkout's branch, empty when detached; goes with --head.
         #[arg(long, requires = "head")]
         branch: Option<String>,
-        /// The row of the task's plan it is for; your only open row there without it. The link takes it for you.
+        /// The row of the task's plan it is for, once for each of several, in place of those named before; your only open
+        /// row there without it. The link takes it for you.
         #[arg(long)]
-        row: Option<String>,
+        row: Vec<String>,
         /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
         #[arg(long)]
         answers: Option<BodyFile>,
@@ -1103,6 +1104,10 @@ pub struct MergeArgs {
     /// runs doesn't stop it then, where git's own revert of that merge gives the same files.
     #[arg(long, value_name = "URL", requires = "decision")]
     reverts: Option<PullRequestRef>,
+    /// What this PR mends on the red main branch it goes into, for one PR a call. Without it nothing merges there while
+    /// the newest run that tells is red, where the branch's row in build/runs.toml says `stops_merges`.
+    #[arg(long, value_name = "WHAT IS RED")]
+    mends: Option<String>,
 }
 
 /// A word that names no merge line.
@@ -1140,6 +1145,7 @@ impl MergeArgs {
             read,
             decision,
             reverts,
+            mends: _,
         } = self;
         if !re.is_empty() && (url.is_some() || at.is_some()) {
             return (Vec::new(), vec![Refusal::new(format!("{}.", MergeArgs::EITHER))]);
@@ -1207,6 +1213,9 @@ impl MergeArgs {
                 "--decision is the owner's yes to one PR: name its merge line alone.",
             ));
         }
+        if self.mends.is_some() && self.re.len() > 1 {
+            return Err(Refusal::new("--mends is what one PR mends: name its merge line alone."));
+        }
         let lines = match self.re.is_empty() {
             true => Vec::new(),
             false => ask::<MergeLinesRoute>(post.place.daemon()?, &self.re, ANSWER)?,
@@ -1215,11 +1224,19 @@ impl MergeArgs {
         let Post { place, out } = post;
         let approvals = &co.config.approvals;
         let doers = CompanyDoers::installed(github, co.build, approvals, &place.records_home()?, &place.state_dir()?)?;
+        let mains = place.mains().or_else(|why| {
+            out.print(format_args!("whether a main branch is red is not known: {why}\n"))?;
+            Ok::<_, Refusal>(Vec::new())
+        })?;
         let by = Merging {
             github: &**github,
             acting: &doers,
             acts: Acts::installed(co.build)?,
             again: AskAgain::default(),
+            trunk: Trunk {
+                mains: &mains,
+                mends: self.mends.as_deref(),
+            },
         };
         // Ahead of every look: a merge may not go by an approval that an earlier run left.
         let left = LeftApprovals {
@@ -1272,8 +1289,9 @@ impl MergeArgs {
                     unnamed,
                     yes,
                     approved,
+                    trunk,
                 }) => {
-                    for line in unnamed {
+                    for line in unnamed.into_iter().chain(trunk) {
                         out.print(format_args!("{line}\n"))?;
                     }
                     let login = by.map(|login| format!(", as {login}")).unwrap_or_default();
@@ -1388,12 +1406,13 @@ impl PrArgs {
                     .transpose()
                     .map_err(|e| Refusal::new(format!("--answers {e}")))?;
                 let co = &mut acting()?;
-                let row = row.map(|row| co.open_row(&id, &row)).transpose()?;
+                let open = row.iter().map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
+                let rows = open.collect::<Result<Vec<OpenRow>, Refusal>>()?;
                 let linking = co.may_link(id.as_str(), &url)?;
                 if linking == Linking::Again {
                     post.out
                         .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
-                    post.row_of(co, &id, &url, row)?;
+                    post.rows_of(co, &id, &url, rows)?;
                     if answers.is_some() || co.asks_authors()? {
                         let sha = github.pull_request(Some(&url.to_string()), None, cwd)?.head_sha;
                         let at = AskedAt {
@@ -1440,7 +1459,7 @@ impl PrArgs {
                     let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
                     post.routed(task, &url, linker)?;
                 }
-                post.row_of(co, &id, &url, row)?;
+                post.rows_of(co, &id, &url, rows)?;
                 let author = co.session.id.clone();
                 post.last_row(co, &id, &author, &[]);
                 if let Linking::Corrects(before) = linking {
@@ -1587,6 +1606,13 @@ impl crate::Company<'_> {
     /// This call's config with the merge gate as origin/main holds it: what decides a merge.
     pub(crate) fn gated(&self) -> Result<Config, Refusal> {
         MainHead::of(self.env(), &self.main_checkout()?).gated(self.config()?)
+    }
+
+    /// The main branches whose checks are watched, as origin/main holds them.
+    fn mains(&self) -> Result<Vec<MainRow>, Refusal> {
+        let checkout = self.main_checkout()?;
+        let main = MainHead::of(self.env(), &checkout);
+        main.mains(&main.pin()?)
     }
 
     /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed.
@@ -1872,6 +1898,22 @@ impl Post<'_, '_> {
             (false, true) => self.tell(member, text, Kind::Notice),
             (false, false) => self.tell(member, text, Kind::Offer),
         }
+    }
+
+    /// Records which rows of `task`'s plan `pr` is for, each of `named` or the linker's only open one, and says them.
+    fn rows_of(
+        &mut self,
+        co: &mut Company<'_>,
+        task: &TaskId,
+        pr: &PullRequestRef,
+        named: Vec<OpenRow>,
+    ) -> Result<(), Refusal> {
+        if named.is_empty() {
+            return self.row_of(co, task, pr, None);
+        }
+        named
+            .into_iter()
+            .try_for_each(|row| self.row_of(co, task, pr, Some(row)))
     }
 
     /// Records which row of `task`'s plan `pr` is for, `named` or the linker's only open one, and says it, or asks for it.

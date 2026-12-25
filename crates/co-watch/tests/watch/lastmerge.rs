@@ -74,6 +74,7 @@ impl Case {
         self.log(PrRow {
             url: pull(url),
             row: "Menu".to_owned(),
+            beside: Vec::new(),
         });
     }
 

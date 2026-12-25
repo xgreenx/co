@@ -513,7 +513,7 @@ impl Waits {
     fn linked(task: &Task) -> BTreeMap<String, Vec<PullRequestRef>> {
         let mut linked: BTreeMap<String, Vec<PullRequestRef>> = BTreeMap::new();
         for (pr, _) in task.unsettled_links() {
-            if let Some(row) = task.pr_rows.get(pr) {
+            for row in task.rows_of(pr) {
                 linked.entry(row.clone()).or_default().push(pr.clone());
             }
         }

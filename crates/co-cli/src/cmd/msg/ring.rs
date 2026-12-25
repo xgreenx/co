@@ -32,6 +32,7 @@ use co_watch::ringing::Ringing;
 use rustix::process::{Pid as RawPid, Signal, kill_process_group};
 use serde::Deserialize;
 
+use crate::cmd::update::Job;
 use crate::wake::Resumer;
 
 /// The file whose lock one ringer holds while it runs: a second ringer would take the first one's wakes for an
@@ -53,6 +54,9 @@ impl Ring {
     /// Runs the ringer until the process is stopped; it returns only when it cannot start.
     pub fn run(self, build: &Build) -> Result<ExitCode, Refusal> {
         let refused = |e: &dyn Display| Refusal::new(format!("co msg ring: {e}"));
+        if self.tasks.is_none() {
+            Job::Ring.begin(build);
+        }
         let home = Home::of_env().map_err(|e| refused(&e))?;
         let store = Arc::new(self.store(build)?);
         let id = StoreId::of(store.root()).map_err(|e| refused(&e))?;

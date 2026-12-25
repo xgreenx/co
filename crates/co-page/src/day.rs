@@ -360,6 +360,7 @@ impl Reader {
             | Body::Learned(_)
             | Body::PrOutside(_)
             | Body::PrRow(_)
+            | Body::PrRowLeft(_)
             | Body::Published(_)
             | Body::PrHeld(_)
             | Body::PrTagged(_)

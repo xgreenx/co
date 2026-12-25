@@ -188,7 +188,7 @@ impl LiveOffers {
             .collect();
         let hearing = if first.is_empty() { resting } else { first };
         let Some(taker) = hearing.first() else {
-            return Offer::AtWork;
+            return Offer::Told(Vec::new());
         };
         let first = FreeRow {
             task: one.task.id.clone(),
