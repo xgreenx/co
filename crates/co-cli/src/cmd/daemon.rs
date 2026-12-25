@@ -941,7 +941,7 @@ impl Daemon {
                 .map_err(started)?;
         }
         let mut starts = self.parts.starts.clone();
-        let weekly = WeeklyRuns::of(&build, Arc::clone(&kept)).map(Some);
+        let weekly = WeeklyRuns::of(&build, Arc::clone(&kept), Arc::clone(self.store.reading())).map(Some);
         if let Some(weekly) = starts.part("the weekly runs are not told", weekly) {
             running.start(&duties, weekly).map_err(started)?;
         }

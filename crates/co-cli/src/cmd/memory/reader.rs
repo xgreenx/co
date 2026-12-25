@@ -8,7 +8,7 @@ use std::io::{self, Write};
 use co_core::{At, NoteId, Refusal, System};
 use co_github::Gh;
 use co_ledger::Signature;
-use co_ledger::notes::{Ending, Move, Moving, Needed, Note, Notes, State, Text, TextError};
+use co_ledger::notes::{Ending, Move, Moving, Note, Notes, State, Text, TextError};
 use co_reader::{Asked, Judged, Opened, Reader, ReaderToml, Server, Turned, Verdict, World};
 use co_store::store::Store;
 use co_usage::JobSpend;
@@ -103,7 +103,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
         let asked = Asked {
             note: &standing.note,
             text: &text,
-            event: matches!(standing.needed(), Needed::Event(_)),
+            event: standing.event().is_some(),
             have: shown.have,
             replaces,
             opened: shown.opened,

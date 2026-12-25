@@ -9,6 +9,7 @@ use co_store::task::Task;
 use co_store::{OwnerCell, Plan, Row, Waits};
 
 use crate::last_row::Board;
+use crate::wanted::Wanted;
 
 /// A standing member taking a row.
 #[derive(Clone, Copy)]
@@ -33,8 +34,8 @@ pub(crate) struct Taking<'a> {
     pub(crate) limits: &'a StaffLimits,
     /// As [`Taker::staff`].
     pub(crate) staff: Option<&'a Roster>,
-    /// The row, by its id or more of its label's first words.
-    pub(crate) named: &'a str,
+    /// The rows, and what the member says with them.
+    pub(crate) wanted: &'a Wanted,
     /// What the open rows wait for, which keeps a member from one.
     pub(crate) waits: &'a Waits,
     /// The open tasks; none where it takes work that has begun, which only a person's hold and the question of a let-go

@@ -8,7 +8,7 @@ use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_core::{
     At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Moved, Orbit, PrSettled, PrState, Refusal,
-    ReposAdded, Resolved, RowMoved, Tags, Taken, TaskId, Trigger, Verdict,
+    ReposAdded, Resolved, RowMoved, Tags, TakeSaid, Taken, TaskId, Trigger, Verdict,
 };
 use co_fixtures::tasks::{assigned, linked, pull, step, subject};
 use co_messages::members::KeptStaff;
@@ -167,6 +167,7 @@ pub(crate) fn taken(row: &str) -> Body {
         name: "dev-1".into(),
         row: row.into(),
         repos: Vec::new(),
+        said: TakeSaid::default(),
     }
     .into()
 }

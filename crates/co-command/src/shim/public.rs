@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::{Build, Command, CommandRunner, Repo, RepoError, System};
 
+use super::body::Said;
 use super::upload::{Content, Upload};
 use super::{GhCall, Shim, ShimError, Source, TIMEOUT};
 use crate::args::{API_VALUED, Flag};
@@ -37,6 +38,8 @@ struct Sent {
     words: Vec<String>,
     /// What the call reads.
     files: Vec<Source>,
+    /// What it reads as the whole body of a `gh api` call.
+    bodies: Vec<Source>,
 }
 
 impl Sent {
@@ -72,7 +75,7 @@ impl Sent {
         }
         let value = flag.value.or_else(|| rest.next().cloned()).unwrap_or_default();
         match (flag.name.as_str(), value.split_once("=@")) {
-            ("--input", _) => self.files.push(Source::named(value)),
+            ("--input", _) => self.bodies.push(Source::named(value)),
             ("-F" | "--field", Some((key, file))) if !key.contains('=') => {
                 self.words.push(key.to_owned());
                 self.files.push(Source::named(file.to_owned()));
@@ -176,7 +179,7 @@ impl Shim<'_> {
         Err(ShimError::Public { said: done.said() })
     }
 
-    /// What `call` sends, its words and files, and the standard input that gh then reads: `input`, already read, or
+    /// What `call` sends, its words and files, each text of a JSON body once more as GitHub reads it, and the standard input that gh then reads: `input`, already read, or
     /// what `stdin` holds where the call takes it.
     pub(crate) fn sent(
         &self,
@@ -184,7 +187,11 @@ impl Shim<'_> {
         mut input: Option<File>,
         stdin: &mut impl Read,
     ) -> Result<(Vec<u8>, Option<File>), ShimError> {
-        let Sent { mut words, files } = Sent::of(call);
+        let Sent {
+            mut words,
+            files,
+            bodies,
+        } = Sent::of(call);
         for upload in Upload::all(call, Path::new(self.cwd)) {
             let (name, text) = match upload.content(self) {
                 Content::NoFile => (upload.word(), None),
@@ -197,26 +204,40 @@ impl Shim<'_> {
         let mut sent = words.join("\n").into_bytes();
         for file in files {
             sent.push(b'\n');
-            match file {
-                Source::Argument(said) => sent.extend(said.into_bytes()),
-                Source::File(name) => {
-                    sent.extend(
-                        self.body_file(&name)
-                            .ok_or_else(|| ShimError::Unsearched(name.clone()))?,
-                    );
-                }
-                Source::Input => {
-                    if let Some(kept) = &mut input {
-                        kept.read_to_end(&mut sent)?;
-                        kept.rewind()?;
-                    } else {
-                        let (kept, bytes) = Shim::keep(tempfile::tempfile()?, stdin)?;
-                        sent.extend(bytes);
-                        input = Some(kept);
-                    }
-                }
+            sent.extend(self.read(file, &mut input, stdin)?);
+        }
+        for body in bodies {
+            let body = self.read(body, &mut input, stdin)?;
+            match Said::of(&body) {
+                Ok(Said(texts)) => sent.extend(texts.into_iter().flat_map(|text| [text.as_bytes(), b"\n"].concat())),
+                // Some routes take a plain text or a file's bytes.
+                Err(_) if !call.graphql() && !Said::opens(&body) => {}
+                Err(error) => return Err(ShimError::Body(error)),
             }
+            sent.push(b'\n');
+            sent.extend(body);
         }
         Ok((sent, input))
+    }
+
+    /// The bytes of `source`; the standard input stays in `input` for gh.
+    fn read(&self, source: Source, input: &mut Option<File>, stdin: &mut impl Read) -> Result<Vec<u8>, ShimError> {
+        match source {
+            Source::Argument(said) => Ok(said.into_bytes()),
+            Source::File(name) => self.body_file(&name).ok_or(ShimError::Unsearched(name)),
+            Source::Input => match input {
+                Some(kept) => {
+                    let mut bytes = Vec::new();
+                    kept.read_to_end(&mut bytes)?;
+                    kept.rewind()?;
+                    Ok(bytes)
+                }
+                None => {
+                    let (kept, bytes) = Shim::keep(tempfile::tempfile()?, stdin)?;
+                    *input = Some(kept);
+                    Ok(bytes)
+                }
+            },
+        }
     }
 }
