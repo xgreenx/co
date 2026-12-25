@@ -3,7 +3,7 @@
 //! It judges a line as it is written. A path that no program may reach is closed in the system.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -430,6 +430,7 @@ impl Rule {
         };
         folders
             .iter()
+            .filter(|folder| !disk.files.borrow().contains(*folder))
             .filter_map(|folder| self.starred_end(folder, disk))
             .collect()
     }
@@ -596,6 +597,8 @@ const MOST_ASKED: usize = 4_000;
 struct Disk {
     lacks: RefCell<HashMap<PathBuf, bool>>,
     filled: RefCell<HashMap<String, Option<Rc<[PathBuf]>>>>,
+    /// The files that filled in a wildcard: nothing lies below them.
+    files: RefCell<HashSet<PathBuf>>,
     /// How often it was asked.
     asked: Cell<usize>,
     /// The folders closed with all that is in them, in small letters: no name in them is read.
@@ -643,7 +646,8 @@ impl Disk {
 
     fn fill(&self, path: &str) -> Option<Vec<PathBuf>> {
         let mut paths = vec![PathBuf::from("/")];
-        for part in path.split('/').filter(|part| !part.is_empty()) {
+        let mut parts = path.split('/').filter(|part| !part.is_empty()).peekable();
+        while let Some(part) = parts.next() {
             if !part.contains(WILDCARDS) {
                 paths.iter_mut().for_each(|path| path.push(part));
                 continue;
@@ -667,15 +671,28 @@ impl Disk {
                     if read > MOST_NAMES {
                         return None;
                     }
-                    if file.file_name().to_str().is_some_and(fits) {
-                        found.push(file.path());
+                    if !file.file_name().to_str().is_some_and(fits) {
+                        continue;
                     }
+                    let is_file = file.file_type().is_ok_and(|kind| kind.is_file());
+                    match parts.peek() {
+                        Some(_) if is_file => continue,
+                        None if is_file => _ = self.files.borrow_mut().insert(file.path()),
+                        _ => {}
+                    }
+                    found.push(file.path());
                 }
             }
             paths = found;
         }
         // The names after the last wildcard may stand nowhere: a shell fills in what is there alone.
-        paths.retain(|path| !self.lacks(path.clone()));
+        if !path
+            .rsplit('/')
+            .find(|part| !part.is_empty())
+            .is_some_and(|last| last.contains(WILDCARDS))
+        {
+            paths.retain(|path| !self.lacks(path.clone()));
+        }
         Some(paths)
     }
 }

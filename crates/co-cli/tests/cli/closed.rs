@@ -1064,6 +1064,22 @@ fn a_wildcard_over_more_folders_than_a_line_may_ask_for_is_judged_by_its_letters
     Ok(())
 }
 
+/// Break: look below each file that a wildcard stands for, as below a folder.
+#[test]
+fn a_wildcard_over_many_files_asks_for_nothing_below_them() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.seal)"]}}"#)?;
+    let work = desk.home.path().join("work");
+    fs::create_dir_all(work.join("a"))?;
+    for file in 0..4_100 {
+        fs::write(work.join(format!("a/{file}.md")), "")?;
+    }
+    assert!(!desk.refuses("grep -r word ~/work/*/*.md")?);
+    fs::create_dir_all(work.join("a/b.md"))?;
+    fs::write(work.join("a/b.md/.seal"), "")?;
+    assert!(desk.refuses("grep -r word ~/work/*/*.md")?, "a folder of such a name");
+    Ok(())
+}
+
 /// Break: judge a line while the switch is off.
 #[test]
 fn nothing_is_refused_while_the_switch_is_off() -> Outcome {
