@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use co_core::{At, Command, CommandRunner, Env, Left, PushRef, QuestionId, Refusal, Repo, TaskId};
+use co_core::{At, Command, CommandRunner, Env, Left, PrRowLeft, PushRef, QuestionId, Refusal, Repo, TaskId};
 use co_store::store::Write;
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row};
@@ -174,7 +174,8 @@ impl Company<'_> {
 
     /// Lets go of the open row of the task's plan that `named` gives by the first words of its label, which this
     /// session's take wrote: its owner cell reads again what the take replaced, and the task records the let-go with
-    /// its summary and what the row waits for, in one write.
+    /// its summary and what the row waits for, in one write. An open request that is for other rows too goes on without
+    /// this one; one for this row alone stays its request, for whoever takes it next.
     pub fn leave(&mut self, task_id: &TaskId, named: &str, leaving: Leaving) -> Result<(Task, Row), CompanyError> {
         let store = self.store;
         store.write(|write| {
@@ -193,7 +194,17 @@ impl Company<'_> {
                 changes: summary.changes,
                 because: None,
             };
-            self.let_go(write, task_id, left)
+            let (mut after, row) = self.let_go(write, task_id, left)?;
+            let shared = task.unsettled_links().map(|(pr, _)| (pr, task.rows_of(pr)));
+            let shared = shared.filter(|(_, rows)| rows.len() > 1 && rows.iter().any(|one| one == row.id()));
+            for (pr, _) in shared {
+                let left = PrRowLeft {
+                    url: pr.clone(),
+                    row: row.id().to_owned(),
+                };
+                after = self.append(write, task_id.as_str(), left.into(), None)?;
+            }
+            Ok((after, row))
         })
     }
 

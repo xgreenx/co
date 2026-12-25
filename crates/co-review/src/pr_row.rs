@@ -10,11 +10,11 @@ use co_store::{OwnerCell, Plan, Row, Waits};
 use crate::company::{Company, CompanyError};
 use crate::take::Taking;
 
-/// The row a pull request is for, as far as the plan tells it.
+/// The rows a pull request is for, as far as the plan tells it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowOfPr {
-    /// This row, which the task's log holds.
-    Named(String),
+    /// These rows, which the task's log holds.
+    Named(Vec<String>),
     /// This row, which the link took for the member who linked it, and the task after it.
     Taken(Box<(Task, Row)>),
     /// This row, which the log holds and the link could not take for the member, and why.
@@ -53,10 +53,10 @@ impl Begun {
         }
     }
 
-    /// What the link says of the row `id`.
-    fn row(self, id: String) -> RowOfPr {
+    /// What the link says of the row `id`, one of `rows`, all that the request is for.
+    fn row(self, id: String, rows: Vec<String>) -> RowOfPr {
         match self {
-            Begun::Before => RowOfPr::Named(id),
+            Begun::Before => RowOfPr::Named(rows),
             Begun::Now(taken) => RowOfPr::Taken(taken),
             Begun::Refused(why) => RowOfPr::Untaken(id, why),
         }
@@ -78,8 +78,24 @@ impl fmt::Display for RowLine<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let RowLine { task, pr, row } = self;
         match row {
-            RowOfPr::Named(row) => writeln!(f, "{pr} is for row {row}."),
-            RowOfPr::Taken(taken) => writeln!(f, "{pr} is for row {}, which is yours now.", taken.1.id()),
+            RowOfPr::Named(rows) => match rows.as_slice() {
+                [row] => writeln!(f, "{pr} is for row {row}."),
+                rows => writeln!(f, "{pr} is for rows {}.", rows.join(", ")),
+            },
+            RowOfPr::Taken(taken) => {
+                let (after, row) = (&taken.0, taken.1.id());
+                writeln!(f, "{pr} is for row {row}, which is yours now.")?;
+                let mut before = after
+                    .rows_of(pr)
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|one| *one != row)
+                    .peekable();
+                match before.peek() {
+                    Some(_) => writeln!(f, "It is for {} too.", before.collect::<Vec<_>>().join(", ")),
+                    None => Ok(()),
+                }
+            }
             RowOfPr::Untaken(row, why) => writeln!(f, "{pr} is for row {row}, which you have not taken: {why}"),
             RowOfPr::OneOf(rows) => writeln!(
                 f,
@@ -145,13 +161,13 @@ impl Company<'_> {
             if task.prs.get(pr).is_none_or(|by| by != member) {
                 return Err(Refusal::new(format!("{task_id} links no {pr} of yours.")).into());
             }
-            let held = task.pr_rows.get(pr);
+            let held = task.rows_of(pr);
             let plan = write.text(task_id.as_str(), TaskFile::Plan)?;
             let row = match named {
                 Some(OpenRow(id)) => self.linkable_row((&task, &roster), &plan, &id)?,
                 None => {
-                    if let Some(held) = held {
-                        return Ok(RowOfPr::Named(held.clone()));
+                    if !held.is_empty() {
+                        return Ok(RowOfPr::Named(held.to_vec()));
                     }
                     let name = task.names.get(member).map_or("", String::as_str);
                     let mut own = Plan::from(plan.as_str()).unfinished();
@@ -189,14 +205,16 @@ impl Company<'_> {
                 }
                 None => Begun::Before,
             };
-            if held != Some(&row) {
+            let mut rows = held.to_vec();
+            if !rows.contains(&row) {
+                rows.push(row.clone());
                 let named = PrRow {
                     url: pr.clone(),
                     row: row.clone(),
                 };
                 self.append(write, task_id.as_str(), named.into(), None)?;
             }
-            Ok(begun.row(row))
+            Ok(begun.row(row, rows))
         })
     }
 }

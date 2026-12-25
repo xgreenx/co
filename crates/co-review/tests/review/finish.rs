@@ -197,6 +197,71 @@ fn a_request_linked_for_a_row_holds_and_ends_that_row_alone() -> Outcome {
     Ok(())
 }
 
+/// Breaks: end the called row alone; end one that waits, has another request open or is another member's; let the end of
+/// one row take the request from a row that stayed; tell of no row that waited for a joined one.
+#[test]
+fn a_merged_request_ends_each_row_of_its_owner_that_owes_nothing_else() -> Outcome {
+    let desk = desk(&[
+        "| A. one | dev-row | | open |",
+        "| B. two | dev-row | | open |",
+        "| C. three | dev-row | | open |",
+        "| D. four | dev-row | F | open |",
+        "| E. five | dev-two | | open |",
+        "| F. six | dev-two | | open |",
+        "| G. seven | dev-two | B | open |",
+    ])?;
+    desk.linked_by("dev-row", ONE)?;
+    desk.linked_by("dev-row", TWO)?;
+    let linked_for = |url: &str, row: &str| {
+        let (url, row) = (pull(url), row.to_owned());
+        desk.write_as("dev-row", PrRow { url, row })
+    };
+    for row in ["A", "B", "C", "D", "E"] {
+        linked_for(ONE, row)?;
+    }
+    linked_for(TWO, "C")?;
+    let merged = |url: &str| {
+        let (url, state) = (pull(url), PrState::Merged);
+        desk.write_as("manager", PrSettled { url, state })
+    };
+    merged(ONE)?;
+    let closed = desk.ended("dev-row", "A", How::Done(&[]))?;
+    let joined: Vec<(&str, &[String])> = closed
+        .joined
+        .iter()
+        .map(|(row, left)| (row.id(), left.as_slice()))
+        .collect();
+    assert_eq!(joined, [("B", [ONE.to_owned()].as_slice())]);
+    assert!(closed.to_string().contains("row B is done with it."), "{closed}");
+    assert_eq!(others(&closed), [format!("{} G", desk.task)]);
+    let plan = desk.file("plan.md");
+    for (row, state) in [
+        ("A. one", "done"),
+        ("B. two", "done"),
+        ("C. three", "open"),
+        ("D. four", "open"),
+        ("E. five", "open"),
+    ] {
+        let line = plan.lines().find(|line| line.contains(row)).unwrap_or_default();
+        assert!(line.ends_with(&format!("| {state} |")), "{line}");
+    }
+    let ends = |task: &Task| {
+        let ends = task
+            .events
+            .iter()
+            .filter(|event| matches!(event.body, Body::Finished(_)));
+        ends.count()
+    };
+    assert_eq!(ends(&desk.task()?), 2);
+    merged(TWO)?;
+    let last = desk.ended("dev-row", "C", How::Done(&[]))?;
+    assert_eq!(
+        (last.results, last.joined.len()),
+        (vec![ONE.to_owned(), TWO.to_owned()], 0)
+    );
+    Ok(())
+}
+
 /// Break: let any member of the task end a row, or its owner give it up.
 #[test]
 fn an_owner_or_a_lead_ends_a_row_and_a_lead_alone_gives_one_up() -> Outcome {

@@ -287,8 +287,8 @@ pub struct Task {
     pub prs: IndexMap<PullRequestRef, String>,
     /// Each linked PR someone outside the company opened, with its GitHub login: no member self-reviews it.
     pub outside: IndexMap<PullRequestRef, String>,
-    /// The plan row each linked PR is for, by its id, where its link names one.
-    pub pr_rows: IndexMap<PullRequestRef, String>,
+    /// The plan rows each linked PR is for, by their ids in the order named, where its link names one.
+    pub pr_rows: IndexMap<PullRequestRef, Vec<String>>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
     /// Each release its plan names that GitHub showed as published.
@@ -487,7 +487,15 @@ impl Task {
                 self.outside.insert(outside.url.clone(), outside.author.clone());
             }
             Body::PrRow(named) => {
-                self.pr_rows.insert(named.url.clone(), named.row.clone());
+                let rows = self.pr_rows.entry(named.url.clone()).or_default();
+                if !rows.contains(&named.row) {
+                    rows.push(named.row.clone());
+                }
+            }
+            Body::PrRowLeft(left) => {
+                if let Some(rows) = self.pr_rows.get_mut(&left.url) {
+                    rows.retain(|row| *row != left.row);
+                }
             }
             Body::PrSettled(settled) if settled.state == PrState::Open => {
                 self.settled.shift_remove(&settled.url);
@@ -661,6 +669,11 @@ impl Task {
     /// Each PR of it that neither merged nor closed.
     pub fn unsettled(&self) -> impl Iterator<Item = &PullRequestRef> {
         self.unsettled_links().map(|(pr, _)| pr)
+    }
+
+    /// The ids of the plan rows that the linked `pr` is for; none where its link names no row.
+    pub fn rows_of(&self, pr: &PullRequestRef) -> &[String] {
+        self.pr_rows.get(pr).map_or(&[], Vec::as_slice)
     }
 
     /// Each PR of it that neither merged nor closed, and the member who linked it.

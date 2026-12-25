@@ -455,9 +455,18 @@ pub struct PrLinked {
     pub author: String,
 }
 
-/// The plan row a linked PR is for.
+/// A plan row a linked PR is for, beside those named before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrRow {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The row's id.
+    pub row: String,
+}
+
+/// A plan row that leaves a linked PR, which goes on for its other rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrRowLeft {
     /// The PR's link.
     pub url: PullRequestRef,
     /// The row's id.
@@ -928,7 +937,9 @@ impl Named {
             text.as_ref().is_some_and(|text| !text.is_empty()) && names_no::<Sha>(text)
         }
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
-            "pr" | "pr-row" | "outside" | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
+            "pr" | "pr-row" | "pr-row-left" | "outside" | "settled" | "tagged" | "untagged" => {
+                names_no::<PullRequestRef>(&named.url)
+            }
             "held" => names_no::<PullRequestRef>(&named.url) || names_no::<PullRequestRef>(&named.until),
             "published" => names_no::<ReleaseRef>(&named.release),
             "act-granted" => names_no::<PullRequestRef>(&named.subject),
@@ -1015,6 +1026,7 @@ bodies! {
     Learned => "learned",
     PrLinked => "pr",
     PrRow => "pr-row",
+    PrRowLeft => "pr-row-left",
     PrOutside => "outside",
     PrSettled => "settled",
     Published => "published",

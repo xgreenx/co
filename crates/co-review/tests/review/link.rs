@@ -15,7 +15,7 @@ use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, step, subject, verdic
 use co_github::Login;
 use co_review::company::CompanyError;
 use co_review::link::{Link, LinkedFrom, Linking};
-use co_review::pr_row::RowOfPr;
+use co_review::pr_row::{RowLine, RowOfPr};
 use co_store::task::{NoCarry, Step, Task, Tasks};
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
@@ -635,13 +635,21 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         format!("{task} has no open row C; its open rows: A, B.")
     );
     plan(&[("A", "open"), ("B", "done")])?;
-    assert_eq!(row(None)?, RowOfPr::Named("A".into()));
+    assert_eq!(row(None)?, RowOfPr::Named(vec!["A".into()]));
     let events = desk.store().load(&desk.task)?.events.len();
-    assert_eq!(row(None)?, RowOfPr::Named("A".into()));
+    assert_eq!(row(None)?, RowOfPr::Named(vec!["A".into()]));
     assert_eq!(desk.store().load(&desk.task)?.events.len(), events, "said once");
     plan(&[("A", "open"), ("B", "open")])?;
-    assert_eq!(row(Some("B"))?, RowOfPr::Named("B".into()));
-    assert_eq!(desk.store().load(&desk.task)?.pr_rows[&pull(OTHER)], "B");
+    let both = RowOfPr::Named(vec!["A".into(), "B".into()]);
+    assert_eq!(row(Some("B"))?, both);
+    assert_eq!(row(None)?, both);
+    let pr = pull(OTHER);
+    let line = RowLine {
+        task: &task,
+        pr: &pr,
+        row: &both,
+    };
+    assert_eq!(line.to_string(), format!("{pr} is for rows A, B.\n"));
     desk.hire("developer", "developer", "claude")?;
     plan(&[("A", "open"), ("B", "open")])?;
     let before = desk.file("plan.md");
@@ -660,9 +668,18 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         panic!("{begun:?}");
     };
     assert_eq!(taken.1.id(), "A");
+    let line = RowLine {
+        task: &task,
+        pr: &pr,
+        row: &begun,
+    };
+    assert_eq!(
+        line.to_string(),
+        format!("{pr} is for row A, which is yours now.\nIt is for B too.\n")
+    );
     let took = |id: &str| format!("| {id}. work | {name} (took; was {name}) | a.rs | open |");
     assert!(desk.file("plan.md").contains(&took("A")), "{}", desk.file("plan.md"));
-    assert_eq!(row(Some("A"))?, RowOfPr::Named("A".into()), "taken once");
+    assert_eq!(row(Some("A"))?, both, "taken once");
     let later = PrLinked {
         url: pull(URL),
         author: String::new(),
@@ -710,7 +727,7 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         matches!(&paused, RowOfPr::Untaken(row, why) if row == "B" && why.reason().contains("paused")),
         "{paused:?}"
     );
-    assert_eq!(desk.store().load(&desk.task)?.pr_rows[&pull(OTHER)], "B");
+    assert_eq!(desk.store().load(&desk.task)?.rows_of(&pull(OTHER)), ["A", "B"]);
     let plan_now = desk.file("plan.md");
     assert!(!plan_now.contains("(took"), "{plan_now}");
     let other = desk.co("security-auditor").row_of(&task, &pull(OTHER), None);

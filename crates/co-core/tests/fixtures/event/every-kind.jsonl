@@ -8,6 +8,7 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"step","session":"local_s","step":"execution","note":"auto: x"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr","session":"local_s","url":"https://github.com/o/r/pull/1","author":""}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-row","session":"local_s","url":"https://github.com/o/r/pull/1","row":"A1"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-row-left","session":"local_s","url":"https://github.com/o/r/pull/1","row":"A1"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"outside","session":"local_s","url":"https://github.com/o/r/pull/1","author":"someone"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"settled","session":"local_s","url":"https://github.com/o/r/pull/1","state":"merged"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"told","session":"local_s","text":"The oven is in.","files":[{"sum":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"oven.png","kind":"png","size":8}]}

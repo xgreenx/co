@@ -4,7 +4,7 @@ use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
 
 use co_core::daemon::Serves as _;
-use co_core::{Blocker, Body, Build, Config, Decision, PrState, TaskId, Verdict};
+use co_core::{Blocker, Body, Build, Config, Decision, PrRow, PrState, TaskId, Verdict};
 use co_fixtures::tasks::{assigned, commit_id, linked};
 use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line, Reach};
 use co_page::tasks::{Next, OpenTask, Standing};
@@ -80,7 +80,8 @@ impl Page {
     }
 }
 
-/// Whose move a pull request is follows its verdicts, and a merged one is gone. Break: list the settled one, or answer
+/// Whose move a pull request is follows its verdicts, and a merged one is gone. It names every row it is for. Break: list the settled one, name the last
+/// row alone, or answer
 /// `author` always.
 #[test]
 fn an_open_pull_request_says_whose_move_it_is() {
@@ -98,6 +99,14 @@ fn an_open_pull_request_says_whose_move_it_is() {
     assert_eq!((pr.owner.as_str(), pr.repo.as_str(), pr.number), ("acme", "shop", 9));
     assert_eq!(pr.registered_by.as_ref().map(|name| name.as_str()), Some("dev-1"));
     assert_eq!((pr.next, pr.since), (Next::Author, at(1)));
+    assert_eq!(pr.rows, Vec::<String>::new());
+
+    let named = ["Shelf", "Cart"].map(|row| {
+        let (url, row) = (OPEN.parse().expect("a link"), row.to_owned());
+        PrRow { url, row }.into()
+    });
+    let [pr] = prs(named.into()).try_into().expect("one pull request");
+    assert_eq!(pr.rows, ["Shelf", "Cart"]);
 
     let [pr] = prs(vec![approve("developer")]).try_into().expect("one pull request");
     assert_eq!((pr.next, pr.since), (Next::Reviewers, at(2)));

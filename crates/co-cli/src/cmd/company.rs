@@ -712,8 +712,8 @@ impl fmt::Display for BeforeCode<'_> {
         if let Some(left) = task.row_lefts.get(self.row.id()) {
             self.left(f, left)?;
         }
-        let requests = task.pr_rows.iter().filter(|(_, row)| *row == self.row.id());
-        for (request, _) in requests.filter(|(request, _)| !task.settled.contains_key(*request)) {
+        let requests = task.unsettled_links().map(|(request, _)| request);
+        for request in requests.filter(|request| task.rows_of(request).iter().any(|row| row == self.row.id())) {
             writeln!(f, "Open request: {request}")?;
         }
         for question in self.questions {
