@@ -135,6 +135,7 @@ impl Log {
                 answer: rng.random_bool(0.1),
                 reply: (last > 1 && rng.random_bool(0.15)).then(|| id(rng.random_range(1..=last + 1))),
                 asks_back: false,
+                files: Vec::new(),
                 moved_from: None,
                 follows: None,
                 offer: rng.random_bool(0.1),

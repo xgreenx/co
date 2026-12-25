@@ -12,7 +12,7 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -224,11 +224,14 @@ struct Checkout {
     env: Env,
     /// What the page's server says; none has it serve what it is asked for.
     says: Mutex<Option<Served>>,
+    /// Whether the update ends where it asks the page's server.
+    ends: AtomicBool,
 }
 
 /// The page's server says what the test has it say, and else the commit it is asked for.
 impl Page for Checkout {
     fn serves(&self, commit: &Sha, _: Duration) -> Result<Served, Refusal> {
+        assert!(!self.ends.load(Ordering::SeqCst), "the update ends here");
         let says = self.says.lock().whole().clone();
         Ok(says.unwrap_or_else(|| Served::Commit(commit.clone())))
     }
@@ -283,6 +286,7 @@ impl Checkout {
             launches,
             env,
             says: Mutex::new(None),
+            ends: AtomicBool::new(false),
         }
     }
 
@@ -2488,6 +2492,66 @@ fn a_page_that_does_not_answer_gives_way_to_the_one_before() {
     assert_eq!(ran.stopped(), None, "{}", ran.err);
     assert!(ran.err.contains("names no commit"), "{}", ran.err);
     assert_eq!(paged.serves(&two), laid(&next, "next"));
+}
+
+/// An update that ends before the page's server answered is followed by one that restarts it, asks and puts back the
+/// page before. Break: ask only for a page that this update laid.
+#[test]
+fn the_update_after_one_that_ended_early_asks_for_the_page() {
+    let paged = Paged::open();
+    let checkout = &paged.checkout;
+    let (good, bad) = (paged.draw("good"), paged.draw("bad"));
+    let loaded = [("LOADED", "1")];
+    let one = checkout.tree();
+    paged.name(&good);
+    assert_eq!(paged.update(&loaded, &[&good]).stopped(), None);
+    paged.name(&bad);
+    checkout.ends.store(true, Ordering::SeqCst);
+    let ended = thread::scope(|scope| scope.spawn(|| paged.update(&loaded, &[&bad])).join().is_err());
+    assert!(ended);
+    checkout.ends.store(false, Ordering::SeqCst);
+    assert_eq!(paged.serves(&one), Some((format!("web-{bad}"), "bad".to_owned())));
+
+    *checkout.says.lock().whole() = Some(Served::Nobody);
+    let ran = paged.update(&loaded, &[&bad]);
+
+    assert_eq!(ran.told(), [one.failed(Step::PutBack)], "{}", ran.err);
+    assert_eq!(paged.serves(&one), Some((format!("web-{good}"), "good".to_owned())));
+    let kicks = checkout.kicks();
+    let ran = paged.update(&loaded, &[&bad]);
+    assert_eq!((ran.stopped(), checkout.kicks()), (None, kicks), "{}", ran.err);
+}
+
+/// A page before that the program no longer reads is not put back: the managers hear that the owner may have none, and
+/// the next update asks again. Break: put it back unread.
+#[test]
+fn a_page_before_that_the_program_does_not_read_is_not_put_back() {
+    let paged = Paged::open();
+    let checkout = &paged.checkout;
+    let (old, new) = (paged.draw("old"), paged.draw("new"));
+    let loaded = [("LOADED", "1")];
+    let one = checkout.tree();
+    let stands = Some((format!("web-{new}"), "new".to_owned()));
+    paged.name(&old);
+    assert_eq!(paged.update(&loaded, &[&old]).stopped(), None);
+    let list = checkout.bin.join(format!("web-{old}")).join("page.json");
+    fs::write(list, "unread").expect("a list from before");
+    paged.name(&new);
+
+    *checkout.says.lock().whole() = Some(Served::Nobody);
+    let ran = paged.update(&loaded, &[&new]);
+    assert_eq!(ran.told(), [one.failed(Step::Unanswered)], "{}", ran.err);
+    assert_eq!(paged.serves(&one), stands);
+    *checkout.says.lock().whole() = None;
+    let kicks = checkout.kicks().len();
+    let ran = paged.update(&loaded, &[&new]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(
+        checkout.kicks()[kicks..],
+        [Job::Page.kickstart()],
+        "it is asked once more"
+    );
+    assert_eq!(paged.serves(&one), stands);
 }
 
 /// A pin that goes back brings a program that knows no page. Break: lay it all the same, unread.

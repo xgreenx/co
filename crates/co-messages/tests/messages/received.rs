@@ -170,6 +170,7 @@ fn a_recipient_by_no_session_is_told_once_for_each_message() {
         answer: false,
         reply: None,
         asks_back: false,
+        files: Vec::new(),
         moved_from: None,
         follows: None,
         offer: false,

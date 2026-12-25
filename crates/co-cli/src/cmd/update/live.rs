@@ -13,13 +13,12 @@ use co_core::{
     Command, CommandRunner as _, Done, Env, GitDir, ORIGIN_MAIN, PrState, PullRequestRef, Refusal, Repo, Sha,
     ShortSha as _, System,
 };
-use co_github::{GitHub, Landed};
+use co_github::{Commit, CommitError, GitHub, Landed};
 use co_store::store::Store;
 use co_web::Served;
 
 use super::beside::ACTS;
-use super::pin::{PinError, Source};
-use super::web::{Page, WEB};
+use super::web::{Page, WEB, Web};
 use super::{CompanyDaemon, FOLDER};
 use crate::Context;
 use crate::cmd::msg::Print as _;
@@ -161,7 +160,7 @@ impl Live<'_> {
     }
 
     /// The commit of origin's main after a fetch now, and the page that it names.
-    fn fetched(&self) -> Result<(Sha, Source), Refusal> {
+    fn fetched(&self) -> Result<(Sha, Commit), Refusal> {
         self.git(&["fetch", "--quiet", "origin", "refs/heads/main"])?;
         let head = self.commit(ORIGIN_MAIN)?;
         let page = self.page_at(&head)?;
@@ -169,14 +168,17 @@ impl Live<'_> {
     }
 
     /// The page that `commit` of the main checkout names.
-    fn page_at(&self, commit: &Sha) -> Result<Source, Refusal> {
+    fn page_at(&self, commit: &Sha) -> Result<Commit, Refusal> {
         let web = self.git(&["show", &format!("{commit}:{WEB}")])?;
-        Source::named(&web).map_err(|e| Refusal::new(format!("{WEB} at {commit} does not read: {e}")))
+        let web: Web = web
+            .parse()
+            .map_err(|e| Refusal::new(format!("{WEB} at {commit} does not read: {e}")))?;
+        Ok(web.into())
     }
 
     /// The newest commit after `named` whose checks passed; none where `named` is it. Each newer one whose checks have
     /// not is said on `out`.
-    fn next(&self, named: &Source, out: &mut dyn Write) -> Result<Option<Next>, Refusal> {
+    fn next(&self, named: &Commit, out: &mut dyn Write) -> Result<Option<Next>, Refusal> {
         let unread = |e| Refusal::new(format!("cannot read what {} merged: {e}", named.repo));
         let tip = self.tip(&named.url(), "main")?;
         let tip = tip.ok_or_else(|| Refusal::new(format!("{} has no main", named.repo)))?;
@@ -190,7 +192,7 @@ impl Live<'_> {
             .merged(&named.repo, &tip, Some(&named.rev))
             .map_err(unread)?;
         while let Some(first) = brings.first() {
-            let newest = Source {
+            let newest = Commit {
                 repo: named.repo.clone(),
                 rev: first.commit.clone(),
             };
@@ -199,7 +201,7 @@ impl Live<'_> {
                     let named = named.clone();
                     return Ok(Some(Next { named, newest, brings }));
                 }
-                Err(e @ PinError::Unread { .. }) => return Err(e.into()),
+                Err(e @ CommitError::Unread { .. }) => return Err(e.into()),
                 Err(e) => out.print(format_args!("passed over: {e}\n"))?,
             }
             brings.remove(0);
@@ -241,7 +243,7 @@ impl Live<'_> {
 
     /// Brings `head`, which names `page`, into the main checkout, whose hook starts the update, and waits until the
     /// page's server serves it. Refused where the pull brings more than the page: that restarts every service.
-    fn pull(&self, head: &Sha, page: &Source, out: &mut dyn Write) -> Result<(), Refusal> {
+    fn pull(&self, head: &Sha, page: &Commit, out: &mut dyn Write) -> Result<(), Refusal> {
         let here = self.commit("HEAD")?;
         if self.page_at(&here)?.rev != page.rev {
             let branch = self.git(&["branch", "--show-current"])?;
@@ -323,8 +325,8 @@ fn more_than_page(file: &str) -> bool {
 
 /// The page's next step: from the commit that main names to the newest one whose checks passed.
 struct Next {
-    named: Source,
-    newest: Source,
+    named: Commit,
+    newest: Commit,
     /// What merged between the two, newest first.
     brings: Vec<Landed>,
 }

@@ -251,6 +251,41 @@ impl Bench {
     }
 }
 
+/// Breaks: record the verdict without its writer's limit, and it stands for the developer the merge needs; or read the
+/// limits on the author's own pull request too, and nothing there is self-reviewed.
+#[test]
+fn a_member_that_takes_no_reviews_fills_no_review_seat() -> Outcome {
+    let bench = Bench::seated(&[])?;
+    let limited =
+        |member: &str| format!("[[limit]]\nmember = \"{member}\"\nnever = \"reviews\"\nreason = \"a word\"\n");
+    let limits = limited("dev-7") + &limited("dev-9");
+    fs::write(bench.build.path().join("limits.toml"), limits)?;
+    bench.hire("local_developer", "dev-7", "developer", CLAUDE)?;
+    bench.hire("local_dev-8", "dev-8", "developer", CLAUDE)?;
+    bench.hire("local_dev-9", "dev-9", "developer", CLAUDE)?;
+    let limit = Some("takes no reviews (a word)".to_owned());
+    for (who, decision, beside, stands) in [
+        ("dev-9", Decision::Approve, &limit, None),
+        ("dev-9", Decision::Changes, &limit, None),
+        ("dev-8", Decision::Approve, &None, Some(Decision::Approve)),
+        ("developer", Decision::Approve, &None, Some(Decision::Approve)),
+    ] {
+        let asked = Judgment {
+            decision: Some(decision),
+            ..bench.approve()
+        };
+        let task = bench.verdict(who, asked)?;
+        let given = task.on_pr().pop().ok_or("no verdict")?;
+        assert_eq!((given.decision, &given.beside), (decision, beside), "{who}");
+        assert_eq!(
+            bench.ballot(HEAD, &format!("local_{who}"), "developer")?,
+            stands,
+            "{who}"
+        );
+    }
+    Ok(())
+}
+
 /// PR 9's verdicts as a task holds them.
 trait OnPr9 {
     /// The verdicts on PR 9, oldest first.

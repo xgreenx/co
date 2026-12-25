@@ -865,6 +865,7 @@ dependencies = [
  "indexmap",
  "jiff",
  "libc",
+ "percent-encoding",
  "regex",
  "serde",
  "serde_json",

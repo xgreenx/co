@@ -7,7 +7,7 @@ use std::path::Path;
 
 use co_core::{
     At, CompanyRoles, CompanySession, DEVELOPER, Decision, MANAGER, PullRequestRef, PushRef, Refusal, Refuses, RoleKey,
-    SECURITY_AUDITOR, Scope, Sha, Subject, System, TEAM_LEAD, Tags, TaskId, Verdict,
+    SECURITY_AUDITOR, Scope, Sha, Subject, System, TEAM_LEAD, Tags, TaskId, Verdict, Work,
 };
 use co_store::Plan;
 use co_store::called::{Called, called};
@@ -461,6 +461,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Some(on_pr) => self.seated(&task, on_pr.url, role.as_str())?,
             None => false,
         };
+        let beside = match pr {
+            Some(on_pr) => self.beside(&task, on_pr.url)?,
+            None => None,
+        };
         // A seat's `changes` the team lead decided over: its plain approve agrees with that decision.
         if seated
             && asked.typed.is_none()
@@ -565,6 +569,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             since: None,
             since_bytes,
             unled: !self.config.roles.has(TEAM_LEAD),
+            beside,
         };
         let text = text.unwrap_or_else(|| asked.note.to_owned());
         self.append(write, task_id, body.into(), Some(&text))
@@ -598,6 +603,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(false);
         }
         Ok(staff.is_claude(&self.session.id))
+    }
+
+    /// The limit that keeps this session from a review seat on a PR, in words; none for a member without one and for the
+    /// author, whose self-review takes no seat.
+    fn beside(&self, task: &Task, pr: &PullRequestRef) -> Result<Option<String>, CompanyError> {
+        let staff = Roster::of(self.store.as_ref())?;
+        let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
+        if task.self_reviewer(pr) == Some(writer) {
+            return Ok(None);
+        }
+        let Some(member) = staff.by_session(writer) else {
+            return Ok(None);
+        };
+        let over = self.build.limits()?.over(&member.name, Work::Seat(pr));
+        Ok(over.map(|over| over.limit))
     }
 
     /// Whether this session may record a push's self-review: a member of the task that reviews no author, as its

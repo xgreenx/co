@@ -4,18 +4,20 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner as _, Done, IfThere as _, Refusal, Replace as _, Repo, Sha, System};
+use co_github::Commit;
 use co_web::{Served, WebPage};
 use serde::Deserialize;
 use toml::de::Error as TomlError;
 
 use super::beside::{Folder, Listed};
-use super::pin::Source;
-use super::{CURRENT, Job, Sources, Step, Stop, Tree, Update};
+use super::{CURRENT, Job, Sources, Step, Stop, Tree, Unfit, Update};
 
 /// The settings that name the page.
 pub(crate) const WEB: &str = "build/web.toml";
@@ -23,6 +25,10 @@ pub(crate) const WEB: &str = "build/web.toml";
 const PAGE: &str = "page/";
 /// The file of `bin` that holds the commit whose page did not answer: no update lays that page again.
 const PUT_BACK: &str = ".co-page-put-back";
+/// The file of `bin` that stands while nobody has yet heard whether the page laid last answers. It holds the folder of
+/// the page before, or nothing where none stood, so an update after one that ended early asks and puts back as that one
+/// would have.
+const UNASKED: &str = ".co-page-unasked";
 /// How long the page's server has to answer with its commit once it started again.
 const ANSWERS: Duration = Duration::from_secs(60);
 /// The repository that a page is fetched into, in the folder of builds.
@@ -35,19 +41,25 @@ const FETCH: Duration = Duration::from_secs(10 * 60);
 /// [`WEB`].
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Web {
+pub(crate) struct Web {
     repository: Repo,
     commit: Sha,
 }
 
-impl Source {
-    /// The page that `web`, the text of [`WEB`], names.
-    pub(crate) fn named(web: &str) -> Result<Source, TomlError> {
-        let Web { repository, commit } = toml::from_str(web)?;
-        Ok(Source {
+impl FromStr for Web {
+    type Err = TomlError;
+
+    fn from_str(text: &str) -> Result<Web, TomlError> {
+        toml::from_str(text)
+    }
+}
+
+impl From<Web> for Commit {
+    fn from(Web { repository, commit }: Web) -> Commit {
+        Commit {
             repo: repository,
             rev: commit,
-        })
+        }
     }
 }
 
@@ -68,19 +80,19 @@ pub(crate) struct Laid {
 
 impl Update<'_> {
     /// The page that the settings of `commit` name; none without [`WEB`].
-    pub(crate) fn page(&self, commit: &Sha) -> Result<Option<Source>, Stop> {
+    pub(crate) fn page(&self, commit: &Sha) -> Result<Option<Commit>, Stop> {
         if self.printed(&["ls-tree", commit.as_str(), "--", WEB])?.is_empty() {
             return Ok(None);
         }
         let named = self.printed(&["show", &format!("{commit}:{WEB}")])?;
-        let page = Source::named(&String::from_utf8_lossy(&named)).map_err(|e| {
+        let page: Web = String::from_utf8_lossy(&named).parse().map_err(|e| {
             Stop::new(
                 None,
                 Step::Page,
                 format!("{WEB} does not read: {e}; {CURRENT} still serves"),
             )
         })?;
-        Ok(Some(page))
+        Ok(Some(page.into()))
     }
 
     /// Lays the page of `sources` beside its `binary` once `binary` read it, or takes away the one that no settings
@@ -101,12 +113,15 @@ impl Update<'_> {
                     Update::mark(&bin, tree, &[Job::Page])?;
                     fs::remove_file(&link).map_err(unwritten)?;
                 }
+                Update::settle_page(&bin, tree)?;
                 return Ok(None);
             }
         };
-        let before = match &stands {
-            Some(_) => stands.clone(),
-            None => {
+        let unasked = Update::unasked(&bin).map_err(unwritten)?;
+        let before = match (&unasked, &stands) {
+            (Some(before), _) => before.clone(),
+            (None, Some(_)) => stands.clone(),
+            (None, None) => {
                 let current = fs::canonicalize(bin.join(CURRENT)).if_there().map_err(unwritten)?;
                 let laid = current.map(|current| fs::read_link(WebPage::beside(&current)).if_there());
                 laid.transpose().map_err(unwritten)?.flatten()
@@ -119,14 +134,21 @@ impl Update<'_> {
             None if away => return Ok(None),
             _ => WebPage::folder(&page.rev).into(),
         };
+        let laid = Laid {
+            commit: page.rev.clone(),
+            link: link.clone(),
+            before: before.clone(),
+        };
         if stands.as_ref() == Some(&name) {
-            return Ok(None);
+            if away || unasked.is_none() {
+                return Ok(None);
+            }
+            Update::mark(&bin, tree, &[Job::Page])?;
+            return Ok(Some(laid));
         }
         let folder = bin.join(&name);
         let read = |folder: &Path| {
-            let argv = CHECK.map(str::to_owned).into_iter();
-            self.asked(binary, argv.chain([folder.display().to_string()]).collect())
-                .map(drop)
+            self.reads_page(binary, folder)
                 .map_err(|e| unfit(format!("{} {e} with the page {page}", tree.binary())))
         };
         // A folder of this name is whole: another program's update proved, fetched and renamed it.
@@ -142,12 +164,33 @@ impl Update<'_> {
             }
             fs::rename(&staged, &folder).map_err(unwritten)?;
         }
+        if !away {
+            let before = before.unwrap_or_default();
+            let file = bin.join(UNASKED);
+            file.replace_with(before.as_os_str().as_bytes()).map_err(unwritten)?;
+        }
         self.turn(tree, &link, &name)?;
-        Ok((!away).then(|| Laid {
-            commit: page.rev.clone(),
-            link,
-            before,
-        }))
+        Ok((!away).then_some(laid))
+    }
+
+    /// The folder of the page before the one that nobody has yet asked for, as [`UNASKED`] holds it; none without it.
+    fn unasked(bin: &Path) -> io::Result<Option<Option<PathBuf>>> {
+        let before = fs::read_to_string(bin.join(UNASKED)).if_there()?;
+        Ok(before.map(|before| (!before.is_empty()).then(|| before.into())))
+    }
+
+    /// Writes down that no page waits to be asked for.
+    pub(crate) fn settle_page(bin: &Path, tree: &Tree) -> Result<(), Stop> {
+        let file = bin.join(UNASKED);
+        let gone = fs::remove_file(&file).if_there().map(drop);
+        gone.map_err(|e| Stop::new(Some(tree), Step::Other, format!("{}: {e}", file.display())))
+    }
+
+    /// Whether `binary` reads the page in `folder`.
+    fn reads_page(&self, binary: &Path, folder: &Path) -> Result<(), Unfit> {
+        let argv = CHECK.map(str::to_owned).into_iter();
+        self.asked(binary, argv.chain([folder.display().to_string()]).collect())
+            .map(drop)
     }
 
     /// Turns `link` to the page's folder `name` in one step, and marks the page's server for a restart.
@@ -162,44 +205,53 @@ impl Update<'_> {
     }
 
     /// Asks the page's server, which started again, for the commit of `laid`. Where it answers with another or not at
-    /// all, the page before stands again, and the server is marked for another restart.
-    pub(crate) fn answered(&self, tree: &Tree, laid: &Laid, err: &mut dyn Write) -> Result<(), Stop> {
+    /// all, the page before stands again if `binary` reads it, and the server is marked for another restart. If it does
+    /// not, the page that did not answer stays, and the next update asks again.
+    pub(crate) fn answered(&self, tree: &Tree, binary: &Path, laid: &Laid, err: &mut dyn Write) -> Result<(), Stop> {
         let Laid { commit, link, before } = laid;
+        let bin = self.checkout.join("bin");
         let said = match self.page.serves(commit, ANSWERS) {
-            Ok(Served::Commit(serves)) if serves == *commit => return Ok(()),
+            Ok(Served::Commit(serves)) if serves == *commit => return Update::settle_page(&bin, tree),
             Ok(Served::Unnamed) => {
                 writeln!(
                     err,
                     "co update: the page's server names no commit, so nobody knows that it serves {commit}"
                 )
                 .ok();
-                return Ok(());
+                return Update::settle_page(&bin, tree);
             }
             Ok(Served::Commit(serves)) => format!("it serves {serves}"),
             Ok(Served::Nobody) => "nobody answers".to_owned(),
             Err(e) => e.to_string(),
         };
         let unwritten = |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{}: {e}", link.display()));
-        let file = self.checkout.join("bin").join(PUT_BACK);
-        file.replace_with(commit.as_str().as_bytes()).map_err(unwritten)?;
+        let said = format!("the page's server did not answer with {commit}: {said}");
         let stands = match before {
             Some(before) => {
+                if let Err(e) = self.reads_page(binary, &bin.join(before)) {
+                    let why = format!("{said}; {} {e} with {}", tree.binary(), before.display());
+                    return Err(Stop::new(Some(tree), Step::Unanswered, why));
+                }
                 self.turn(tree, link, before)?;
                 format!("{} stands again", before.display())
             }
             None => {
-                Update::mark(&self.checkout.join("bin"), tree, &[Job::Page])?;
+                Update::mark(&bin, tree, &[Job::Page])?;
                 fs::remove_file(link).map_err(unwritten)?;
                 "none stood before it".to_owned()
             }
         };
-        let why = format!("the page's server did not answer with {commit}: {said}; {stands}");
+        // After the turn: an update that ends in between finds the page before, and lays and asks anew.
+        let file = bin.join(PUT_BACK);
+        file.replace_with(commit.as_str().as_bytes()).map_err(unwritten)?;
+        Update::settle_page(&bin, tree)?;
+        let why = format!("{said}; {stands}");
         Err(Stop::new(Some(tree), Step::PutBack, why))
     }
 
     /// The files of `page`, out of its repository. They come from the commit's own objects and never from a checkout,
     /// so no filter and no hook of that repository runs.
-    fn fetch_page(&self, page: &Source, tree: &Tree) -> Result<Folder, Stop> {
+    fn fetch_page(&self, page: &Commit, tree: &Tree) -> Result<Folder, Stop> {
         let stopped = |why: String| {
             let why = format!("the page {page} was not fetched: {why}; {CURRENT} still serves");
             Stop::new(Some(tree), Step::Page, why)
@@ -231,11 +283,12 @@ impl Update<'_> {
         Ok(files)
     }
 
-    /// Removes each folder of a page in `bin` that no program's link leads to, and each that an ended update left
-    /// half written.
+    /// Removes each folder of a page in `bin` that no program's link leads to and that no update may go back to, and
+    /// each that an ended update left half written.
     pub(crate) fn prune_pages(bin: &Path) -> io::Result<()> {
         let mut folders = Vec::new();
-        let mut linked = HashSet::new();
+        let before = Update::unasked(bin)?.flatten();
+        let mut linked: HashSet<_> = before.map(PathBuf::into_os_string).into_iter().collect();
         for entry in fs::read_dir(bin)? {
             let entry = entry?;
             let name = entry.file_name();

@@ -10,6 +10,7 @@ use co_store::roster::Roster;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::awaited::Item;
+use crate::button::Stand;
 use crate::door::Browser;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::presses::PressedAct;
@@ -140,6 +141,25 @@ impl Pressing {
             }
             Err(why) => self.tell(n, not_done(&why.to_string())),
         }
+    }
+
+    /// Ends the press on item `n` that waits, as the owner took it back, and gives where its button stands then. A look that
+    /// goes on is waited for, and so is the start that comes of it: nothing stops that any more.
+    pub fn take_back(&self, n: u32) -> Result<Stand, NotPressed> {
+        let waiting = |mailroom: &Mailroom| {
+            let press = mailroom.press(n).filter(|press| press.waits());
+            press.map(PressedAct::taken_back).ok_or(NotPressed::WaitsNot(n))
+        };
+        self.room.read(waiting)?;
+        let held = self.busy.wait(n);
+        let why = self.room.read(waiting)?;
+        self.waiting.take(n);
+        self.tell(n, Seen::NotDone { why: why.to_owned() });
+        let stand = self
+            .room
+            .read(|mailroom| mailroom.press(n).map(|press| press.stand(None)));
+        drop(held);
+        stand.ok_or(NotPressed::WaitsNot(n))
     }
 
     /// Writes down that the step of `waiting` starts anew, with what stands on GitHub now.

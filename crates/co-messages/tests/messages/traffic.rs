@@ -180,6 +180,7 @@ impl Desk {
             answer: false,
             reply: None,
             asks_back: false,
+            files: Vec::new(),
             moved_from: None,
             follows: None,
             offer: false,

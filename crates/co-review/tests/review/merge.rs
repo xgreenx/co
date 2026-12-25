@@ -673,6 +673,34 @@ fn red_checks_github_names_none_of_stop_the_merge_until_read() -> Outcome {
     Ok(())
 }
 
+/// Break: let `State::counted` give every last verdict, and both cases turn.
+#[test]
+fn a_verdict_beside_the_seats_neither_stops_a_merge_nor_answers_a_persons_point() -> Outcome {
+    let mut merges = Vec::new();
+    for (decision, notes) in [
+        (Decision::Changes, Vec::new()),
+        (Decision::Approve, vec![comment(BETWEEN)?]),
+    ] {
+        let desk = Desk::open()?.approved(URL)?.later();
+        let beside = Verdict {
+            sha: Some(commit_id(HEAD)),
+            beside: Some("takes no reviews (a word)".to_owned()),
+            ..verdict_of("developer", decision)
+        };
+        desk.write_as("developer", beside)?;
+        let github = with(|_, _, activity| activity.notes = notes)?;
+        let merge = Merge {
+            desk: &desk,
+            github: &github,
+            read: None,
+        };
+        let merged = merge.by("team-lead")?;
+        merges.push(merged.map_err(|why| why.contains("> Please rename it")));
+    }
+    assert_eq!(merges, [Ok(MergeMethod::Squash), Err(true)]);
+    Ok(())
+}
+
 /// Break: pass a reviewer's changes recorded after the look.
 #[test]
 fn the_managers_changes_at_the_head_hold_the_merge_and_any_others_stop_it_until_read() -> Outcome {
@@ -904,6 +932,19 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
     };
     desk.write_as("team-lead", tagged)?;
     assert_eq!(desk.stops(None, &docs)?, lacks("team-lead"));
+    Ok(())
+}
+
+/// Break: leave the pinned lines out of `OwnChecks::whatever_it_changes`.
+#[test]
+fn the_authors_approve_never_stands_for_the_review_of_a_pinned_line() -> Outcome {
+    let task = Desk::open()?.task;
+    let desk = Desk::open()?
+        .on_own_checks(vec![&task])?
+        .with_a_line_pinned("docs/site.toml", "team-lead")?;
+    desk.write_as("developer", approve(URL, "developer", &["team-lead"]))?;
+    assert_eq!(desk.stops(None, &["docs/site.toml"])?, lacks("team-lead"));
+    assert_eq!(desk.stops(None, &["docs/flow.md"])?, [""; 0]);
     Ok(())
 }
 
@@ -1487,18 +1528,21 @@ fn nothing_merges_while_the_owners_stop_of_all_work_stands() -> Outcome {
 }
 
 /// Break: check the store only as the PRs are read, and changes recorded while the first of several merges is missed;
-/// pass a reviewer's changes for a merger that read any.
+/// pass a reviewer's changes for a merger that read any; or stop at changes given beside the seats.
 #[test]
 fn changes_recorded_while_one_merges_stop_the_next() -> Outcome {
     let looked = Some(LATER.parse()?);
-    for (role, read) in [
-        ("developer", None),
-        ("developer", looked),
-        ("developer", Some(FAR_AHEAD.parse()?)),
-        ("manager", looked),
-        ("team-lead", looked),
+    let limit = Some("takes no reviews (a word)".to_owned());
+    for (role, read, beside) in [
+        ("developer", None, None),
+        ("developer", looked, None),
+        ("developer", Some(FAR_AHEAD.parse()?), None),
+        ("manager", looked, None),
+        ("team-lead", looked, None),
+        ("developer", None, limit),
     ] {
         let desk = Desk::open()?.approved(URL)?.later();
+        let stops = beside.is_none();
         let github = github();
         let request = MergeRequest {
             pr: URL.parse()?,
@@ -1514,13 +1558,19 @@ fn changes_recorded_while_one_merges_stop_the_next() -> Outcome {
         assert!(attempts.next().ok_or("the first")?.merged.is_ok());
         let changes = Verdict {
             sha: Some(commit_id(HEAD)),
+            beside,
             ..verdict_of(role, Decision::Changes)
         };
         desk.write_as(role, changes)?;
         let second = attempts.next().ok_or("the second")?.merged;
         let refused = second.err().map(|why| why.to_string());
         let says = |why: &String| why.contains("while the merges ran");
-        assert!(refused.as_ref().is_some_and(says), "{role} {read:?}: {refused:?}");
+        assert_eq!(
+            refused.as_ref().is_some_and(says),
+            stops,
+            "{role} {read:?}: {refused:?}"
+        );
+        assert_eq!(refused.is_some(), stops, "{role} {read:?}: {refused:?}");
     }
     Ok(())
 }

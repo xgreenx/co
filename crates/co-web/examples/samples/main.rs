@@ -513,6 +513,7 @@ impl Company {
             since: None,
             since_bytes: 0,
             unled: false,
+            beside: None,
         };
         self.log(task, "2026-05-04T09:30:00+00:00", author, verdict("developer").into())?;
         if approved {
@@ -754,6 +755,7 @@ impl Mail<'_> {
             reply: None,
             moved_from: None,
             asks_back: false,
+            files: Vec::new(),
             follows: None,
             offer: false,
             wake: None,

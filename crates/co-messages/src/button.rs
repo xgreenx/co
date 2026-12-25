@@ -322,6 +322,11 @@ pub enum Sent {
         /// The item it stopped at.
         item: u32,
     },
+    /// Take back a press that waits: its act is not started any more.
+    TakeBack {
+        /// The item it stands at.
+        item: u32,
+    },
     /// Delete what the owner read of the kinds chosen, as far as it may still go.
     FreeDisk {
         /// The mark of each kind, as it was read.
@@ -365,6 +370,7 @@ impl Sent {
             Sent::Ask { .. }
             | Sent::Word(_)
             | Sent::Skip { .. }
+            | Sent::TakeBack { .. }
             | Sent::FreeDisk { .. }
             | Sent::Docker { .. }
             | Sent::SelfMerge {
@@ -380,7 +386,7 @@ impl Sent {
         match self {
             Sent::Press(press) | Sent::GoOn { press, .. } => vec![press.item],
             Sent::PressList(press) => press.items.iter().map(|pick| pick.item).collect(),
-            Sent::Skip { item, .. } => vec![*item],
+            Sent::Skip { item, .. } | Sent::TakeBack { item } => vec![*item],
             Sent::Ask { .. }
             | Sent::Word(_)
             | Sent::FreeDisk { .. }

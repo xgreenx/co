@@ -31,7 +31,7 @@ pub(crate) enum Piece<'p> {
         recorded: Vec<Recorded<'p>>,
     },
     /// An answer to a word.
-    Answer { to: &'p Said, message: Sent },
+    Answer { to: &'p Said, message: Box<Sent> },
     /// A question of the task that waits on the owner, as the item of their list.
     Question(Box<Awaited>),
     /// The pull requests of the task that merged on one day, those the page may name.
