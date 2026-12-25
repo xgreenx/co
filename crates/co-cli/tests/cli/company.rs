@@ -1347,6 +1347,7 @@ fn a_free_row_nobody_takes_in_three_minutes_goes_to_its_lead_with_what_each_said
     assert_eq!((offers.next(), offers.left(due)), (vec![], vec![]), "it is taken");
     let ran = case.co("manager", &["unassign", &case.task, "dev-b"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
+    case.commit_plan();
     let again: Vec<String> = offers.next().into_iter().map(|(key, _)| key).collect();
     assert_eq!(again, ["dev-a", "dev-c"], "each but the one it was taken from");
     assert_eq!(offers.left(before), []);
