@@ -123,7 +123,7 @@ fn a_run_counts_the_times_of_the_rows_that_ended_in_its_week() {
     desk.runs("tuesday 06:45", DUE);
     let folder = desk.tasks.root().join(TASK);
     let plan = "| row | owner | files | points | state |\n|---|---|---|---|---|\n\
-                | Oven. bake | dev | a.rs | 5 | done |\n| Door. open | dev | b.rs | 5 | done |\n| Old. gone | dev | c.rs | 5 | done |\n";
+                | Oven. bake | dev | a.rs | 5 | done |\n| Door. open | dev | b.rs | 5 | done |\n| Old. gone | dev | c.rs | 5 | done |\n| Shed. roof | dev | d.rs | 5 | done |\n";
     fs::write(folder.join("plan.md"), plan).unwrap();
     let mut log = OpenOptions::new()
         .append(true)
@@ -133,6 +133,7 @@ fn a_run_counts_the_times_of_the_rows_that_ended_in_its_week() {
         ("Old", 1, "01T10:00", "01T10:10", "01T10:20"),
         ("Oven", 2, "09T10:00", "09T10:50", "09T11:00"),
         ("Door", 3, "09T10:00", "09T12:00", "09T12:30"),
+        ("Shed", 4, "10T10:00", "10T13:00", "10T14:00"),
     ] {
         let url = format!("https://github.com/acme/shop/pull/{number}");
         for (at, kind, rest) in [
@@ -163,7 +164,7 @@ fn a_run_counts_the_times_of_the_rows_that_ended_in_its_week() {
         .expect("the times");
     assert_eq!(
         times,
-        ", by points. Each time is the middle one of its rows:\n- 5 points, given 1 h: 1 of 2 in time; used 2 h, of it 2 h \
+        ", by points. Each time is the middle one of its rows:\n- 5 points, given 1 h: 1 of 3 in time; used 2 h, of it 2 h \
          of work, 0 min for reviews, 0 min in a queue; 30 min from the merge to the end"
     );
 }
