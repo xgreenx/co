@@ -71,17 +71,17 @@ impl Rewritten {
 
 /// Break: default to on, or need the line.
 #[test]
-fn a_plan_s_write_asks_about_its_split_only_where_the_routing_table_says_so() {
+fn a_plan_s_write_asks_for_its_split_and_its_steps_only_where_the_routing_table_says_so() {
     let company = Rewritten::new();
     let asks = || {
-        Config::load(&company.build())
-            .expect("the tables load")
-            .routing
-            .asks_split
+        let routing = Config::load(&company.build()).expect("the tables load").routing;
+        (routing.asks_split, routing.asks_steps)
     };
-    assert!(!asks());
+    assert_eq!(asks(), (false, false));
     company.rewrite("routing.toml", "", "asks_split = true\n");
-    assert!(asks());
+    assert_eq!(asks(), (true, false));
+    company.rewrite("routing.toml", "", "asks_steps = true\n");
+    assert_eq!(asks(), (true, true));
 }
 
 /// Break: take a missing line for every member, or read `all` as the name of one.

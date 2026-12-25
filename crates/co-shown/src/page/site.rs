@@ -48,6 +48,26 @@ impl Site {
     }
 }
 
+/// The headers that the proxy before the page writes, by the proxy's own documents. They stand apart from [`Site`], which
+/// says what the page reads: a name spelt wrongly there shows once the page is asked with these.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProxyHeaders {
+    /// The one with the host the browser asked for.
+    pub asked: HeaderName,
+    /// The one with the sender's login.
+    pub login: HeaderName,
+    /// The one that only a request from the open internet carries.
+    pub outside: HeaderName,
+}
+
+impl ProxyHeaders {
+    /// Those `page.toml` names; none where it names none.
+    pub fn of(build: &Build) -> Result<Option<ProxyHeaders>, ConfigError> {
+        Ok(PageFile::of(build)?.proxy)
+    }
+}
+
 /// A host or a login: visible ASCII with no `/`, never empty.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
