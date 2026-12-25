@@ -194,7 +194,7 @@ impl Look<'_> {
             let written = ran.written().into_iter();
             let written = written.map(|path| (PastQueue::name(path).to_owned(), heredoc.body.clone()));
             self.written.borrow_mut().extend(written);
-            let words: Vec<String> = iter::once(ran.spelled).chain(ran.args).collect();
+            let words = Look::words(ran);
             if let Some(Started::Fed) = Started::of(&words) {
                 return self.line(&heredoc.body, folder);
             }
@@ -242,26 +242,31 @@ impl Look<'_> {
                 }
                 continue;
             }
-            // Where its output goes is no word of the command's.
-            let mut args = ran.args.into_iter();
-            let args = iter::from_fn(|| {
-                loop {
-                    let arg = args.next()?;
-                    if !arg.starts_with(['>', '<']) {
-                        return Some(arg);
-                    }
-                    if arg.chars().all(|sign| ['>', '<'].contains(&sign)) {
-                        args.next();
-                    }
-                }
-            });
-            let words: Vec<String> = iter::once(ran.spelled).chain(args).collect();
+            let set = ran.set.clone();
+            let words = Look::words(ran);
             if let Some(past) = Started::of(&words).and_then(|started| find(started, &folder)) {
-                let set = ran.set.into_iter().chain(past.set).collect();
+                let set = set.into_iter().chain(past.set).collect();
                 return Some(PastQueue { set, ..past });
             }
         }
         None
+    }
+
+    /// The program and its arguments, without the files it reads from and writes to.
+    fn words(ran: Ran) -> Vec<String> {
+        let mut args = ran.args.into_iter();
+        let args = iter::from_fn(|| {
+            loop {
+                let arg = args.next()?;
+                if !arg.starts_with(['>', '<']) {
+                    return Some(arg);
+                }
+                if arg.chars().all(|sign| ['>', '<'].contains(&sign)) {
+                    args.next();
+                }
+            }
+        });
+        iter::once(ran.spelled).chain(args).collect()
     }
 
     /// The first build of the script at `path`; none in one that the settings leave to be started by hand, or that
