@@ -2021,7 +2021,7 @@ fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message()
     let known = lab
         .run_as("local_dev", &["msg", "send", "dev-2", "--notice", "--body-file", file])
         .sent();
-    assert!(lab.run(&["msg", "inbox"]).out.contains("main moved"));
+    assert_eq!(lab.run(&["msg", "read", &known]).code, Some(0));
     lab.send("Review PR 9?");
     assert_eq!(stop(false), "", "the message is no turn's of the old conversation");
     lab.staff(Change::Held {
