@@ -52,6 +52,7 @@ use tempfile::TempDir;
 mod sample;
 #[cfg(target_os = "macos")]
 mod speech;
+mod stumble;
 mod web_page;
 
 use web_page::Laid;

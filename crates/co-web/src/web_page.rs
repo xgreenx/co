@@ -305,6 +305,12 @@ impl WebPage {
         self.open.get(path).and_then(|path| self.files.get(path)).cloned()
     }
 
+    /// The page's own name of the script at `path`; none where it has none.
+    pub(crate) fn script(&self, path: &str) -> Option<&str> {
+        let (name, file) = self.files.get_key_value(path)?;
+        (file.kind == Kind::Js).then_some(name)
+    }
+
     /// What a signed-in browser gets at `address`, compared as sent.
     pub(crate) fn at(&self, address: &str) -> Option<Arc<File>> {
         match address.strip_prefix('/')? {
