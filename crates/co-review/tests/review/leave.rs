@@ -148,6 +148,23 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     Ok(())
 }
 
+/// A let-go's question taken back ends the wait: nobody else can take its name out of the log. Break: keep a let-go's
+/// need that was taken back as it stands, and dev-10's take is refused for ever.
+#[test]
+fn a_question_taken_back_frees_the_row() -> Outcome {
+    let desk = desk()?;
+    desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
+    desk.questions
+        .0
+        .replace(Some(vec![question("Q-0012", Stands::Ended(LATER.parse()?))?]));
+    desk.questions
+        .1
+        .replace(vec![("Q-0012".parse::<QuestionId>()?, Answer::TakenBack)]);
+    let (_, row) = desk.co("dev-10").take(desk.id(), "A")?;
+    assert_eq!(row.owner, "dev-10 (took; was free (developer))");
+    Ok(())
+}
+
 /// A link that names the row takes it as a take does, so it too waits for the question the row was let go with.
 /// Break: run the let-go's check only for a take, and dev-10's link takes row A while Q-0012 is open.
 #[test]

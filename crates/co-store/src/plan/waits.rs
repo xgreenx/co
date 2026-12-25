@@ -510,7 +510,11 @@ impl Waits {
         let left = self.left.get(task).and_then(|rows| rows.get(row.id()));
         for need in left.into_iter().flatten() {
             if needed.iter().all(|one| one.need.text != need.text) {
-                let stands = need.stands(self.rows(task), &others, &self.outside);
+                // A let-go's need stands in its log alone, where no lead takes the name out: a take-back ends it.
+                let stands = match need.stands(self.rows(task), &others, &self.outside) {
+                    Stands::TakenBack => Stands::Done,
+                    stands => stands,
+                };
                 needed.push(Needed {
                     need: need.clone(),
                     stands,
