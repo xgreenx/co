@@ -177,5 +177,8 @@ fn packing_the_refs_passes() {
     assert!(packed.status.success(), "{}", String::from_utf8_lossy(&packed.stderr));
     assert!(cleaned.status.success(), "{}", String::from_utf8_lossy(&cleaned.stderr));
     let refused = member_git(fixture.root(), &["commit", "-q", "--allow-empty", "-m", "trial"], None);
-    assert!(!refused.status.success(), "a commit beside co stays refused once the branch is packed");
+    assert!(
+        !refused.status.success(),
+        "a commit beside co stays refused once the branch is packed"
+    );
 }
