@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use co_core::{Config, Globs, PullRequestRef, RoleKey};
+use co_core::{Config, Globs, PathRule, PullRequestRef, RoleKey};
 use co_store::task::Task;
 use indexmap::IndexSet;
 use serde::Deserialize;
@@ -89,10 +89,29 @@ impl Approver<'_> {
             let place = Place(&found.place);
             self.files.iter().filter(move |file| place.names(file).is_some())
         });
-        let routing = &self.config.routing;
-        let routed = routing.globs_for(role, self.pr.repo.as_str(), self.files);
-        let globs: IndexSet<&str> = named.chain(found.map(String::as_str)).chain(routed).collect();
+        let globs: IndexSet<&str> = named.chain(found.map(String::as_str)).chain(self.routed()).collect();
         Offer(globs.into_iter().map(str::to_owned).collect())
+    }
+
+    /// The globs of the path rules that ask for its role, each that matches a file of the change.
+    fn routed(&self) -> impl Iterator<Item = &str> {
+        let routing = &self.config.routing;
+        let asks = |rule: &&PathRule| {
+            let groups = routing.importance.get(&rule.importance).into_iter().flatten();
+            groups.flatten().any(|reviewer| reviewer == self.role.as_str())
+        };
+        let globs = routing.paths.iter().filter(asks).flat_map(|rule| {
+            let globs = rule.globs.globs.iter().map(String::as_str);
+            globs.map(move |glob| (rule, glob))
+        });
+        let matches = |rule: &PathRule, glob: &str| {
+            let one = Globs::new(vec![glob.to_owned()]);
+            let mut files = self.files.iter();
+            files.any(|file| rule.matches(self.pr.repo.as_str(), file) && one.as_ref().is_ok_and(|one| one.holds(file)))
+        };
+        globs
+            .filter(move |(rule, glob)| matches(rule, glob))
+            .map(|(_, glob)| glob)
     }
 }
 
