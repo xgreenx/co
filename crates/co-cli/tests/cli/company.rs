@@ -1305,8 +1305,8 @@ fn one_pass_offers_a_member_five_rows() {
 }
 
 /// Breaks: tell the lead before the row's time, again at each pass, or without what a member said; offer the row again to
-/// one who heard, or not at all to one who came to rest since; tell of a row that somebody took; or count an offer from
-/// before the last take, and the lead hears at once of a row that just came free.
+/// one who heard, or not at all to one who came to rest since; tell of a row that somebody took; or count what was
+/// heard and said before the last take.
 #[test]
 fn a_free_row_nobody_takes_in_three_minutes_goes_to_its_lead_with_what_each_said() {
     let case = Case::new();
@@ -1350,9 +1350,11 @@ fn a_free_row_nobody_takes_in_three_minutes_goes_to_its_lead_with_what_each_said
     let again: Vec<String> = offers.next().into_iter().map(|(key, _)| key).collect();
     assert_eq!(again, ["dev-a", "dev-c"], "each but the one it was taken from");
     assert_eq!(offers.left(before), []);
+    let due = offers.left_free.next.expect("the row comes up again");
+    let told: Vec<String> = offers.left(due).into_iter().map(|(_, text)| text).collect();
     assert!(
-        offers.left_free.next.is_some_and(|next| next > due),
-        "its time begins again"
+        told.len() == 1 && told[0].ends_with("`C`: no reason from dev-a, dev-c"),
+        "{told:?}"
     );
 }
 
