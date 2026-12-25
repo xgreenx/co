@@ -879,7 +879,7 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
     let taken = concat!(
         "| A. the docs | dev-9 (took; was free (developer)) | ",
         name!(),
-        ": docs/flow.md | open |"
+        ": docs/flow.md | 2 | open |"
     );
     let opening = format!(
         "{}: you took row A, working in {REPO}.\n{taken}\nAgrees the route: security-auditor (dry-security-auditor)\n",
