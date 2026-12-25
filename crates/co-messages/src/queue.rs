@@ -14,6 +14,7 @@ use jiff::{Timestamp, ToSpan as _};
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::{MessageId, SentTo};
+use crate::files::Picked;
 use crate::messages::record::{MergeLine, PrHold, Until, Wake};
 use crate::messages::self_merges::StartedMerge;
 
@@ -115,6 +116,9 @@ pub enum Resolve {
         /// The answer asks one back, so it waits in the asker's queue; any other closes as it is read.
         #[serde(default)]
         ask: bool,
+        /// The files that go with it, stored before; only an answer to the owner carries any.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<Picked>,
     },
     /// Hand the ask on to another member of the staff, as a new ask in that member's queue.
     Hand {

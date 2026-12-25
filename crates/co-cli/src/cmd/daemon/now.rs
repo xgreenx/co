@@ -1,9 +1,11 @@
 //! What a word of the owner's may name, as the company stands now.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use co_core::{Build, MANAGER, MemberName, Refusal, StaffLimits, TEAM_LEAD, TaskId};
 use co_messages::awaited::Item;
+use co_messages::files::Sum;
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::Room;
 use co_messages::word::Company;
@@ -58,5 +60,9 @@ impl Company for Now {
             // Without a team lead, the manager runs the task.
             (found.members.get(lead)? == TEAM_LEAD).then(|| lead.to_owned())
         })
+    }
+
+    fn files(&self) -> BTreeSet<Sum> {
+        self.room.read(|mailroom| mailroom.files().clone())
     }
 }

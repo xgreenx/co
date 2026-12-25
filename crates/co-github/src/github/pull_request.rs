@@ -281,6 +281,18 @@ impl FileDiff {
             .collect();
         (lines.len() as u64 == self.changes).then_some(lines)
     }
+
+    /// The one line it takes out and the one it puts in; none where it changes anything else.
+    pub fn swapped(&self) -> Option<[&str; 2]> {
+        if self.status != "modified" || self.changes != 2 {
+            return None;
+        }
+        let patch = self.patch.as_deref()?;
+        let mut signed = patch.split('\n').filter(|line| line.starts_with(['+', '-']));
+        let out = signed.next()?.strip_prefix('-')?;
+        let put = signed.next()?.strip_prefix('+')?;
+        signed.next().is_none().then_some([out, put])
+    }
 }
 
 impl<'f> From<&'f FileDiff> for Changed<'f> {

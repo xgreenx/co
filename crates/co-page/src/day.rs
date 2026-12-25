@@ -278,6 +278,7 @@ impl Reader {
                     since: _,
                     since_bytes: _,
                     unled: _,
+                    beside: _,
                 } = verdict;
                 let did = Did::Judged {
                     pr: subject.pull_request().cloned(),
@@ -331,6 +332,7 @@ impl Reader {
             | Body::Learned(_)
             | Body::PrOutside(_)
             | Body::PrRow(_)
+            | Body::Published(_)
             | Body::PrHeld(_)
             | Body::PrTagged(_)
             | Body::PrUntagged(_)

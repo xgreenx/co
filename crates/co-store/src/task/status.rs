@@ -172,10 +172,11 @@ impl Page<'_> {
                 let verdict = recorded.body;
                 let sha = verdict.sha.as_ref().map_or("", ShortSha::short_sha);
                 self.lines.push(format!(
-                    "| {} | {sha} | {} | {} | {} | {} |",
+                    "| {} | {sha} | {} | {}{} | {} | {} |",
                     recorded.at,
                     verdict.role,
                     verdict.decision,
+                    verdict.place(),
                     Cell(&verdict.checks.join(", ")),
                     Cell(&verdict.note)
                 ));

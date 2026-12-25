@@ -15,8 +15,13 @@ const DEADLINE: Duration = Duration::from_secs(600);
 pub enum Merging {
     /// The tree of the merge.
     Clean(String),
-    /// The files both sides changed otherwise, as git names them.
-    Conflicts(Vec<String>),
+    /// Both sides changed the same files otherwise.
+    Conflicts {
+        /// The tree git leaves, with both sides' lines in those files.
+        tree: String,
+        /// The files, as git names them.
+        files: Vec<String>,
+    },
 }
 
 impl Merging {
@@ -43,7 +48,10 @@ impl Merging {
         let tree = parts.next().map(str::to_owned);
         match (done.code, tree) {
             (Some(0), Some(tree)) => Ok(Merging::Clean(tree)),
-            (Some(1), Some(_)) => Ok(Merging::Conflicts(parts.map(str::to_owned).collect())),
+            (Some(1), Some(tree)) => Ok(Merging::Conflicts {
+                tree,
+                files: parts.map(str::to_owned).collect(),
+            }),
             _ => Err(done.failed(command.line())),
         }
     }

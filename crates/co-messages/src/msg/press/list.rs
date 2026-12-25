@@ -6,13 +6,13 @@ use std::iter;
 
 use co_core::At;
 use co_github::{Act, Before, Seen};
-use co_store::called::called;
 use co_store::roster::Roster;
 
 use super::{Begun, Held, NotPressed, Origin, Pressing};
 use crate::awaited::Item;
+use crate::button::fixed::Look;
 use crate::button::list::{ListPress, NotNow, Pick, PressedList};
-use crate::button::{Grade, Mark, Press, Ready, Stand};
+use crate::button::{Grade, Mark, Press, Ready, Shown, Stand};
 use crate::door::Browser;
 use crate::messages::lists::{KeptList, ListLine};
 use crate::messages::mailroom::Mailroom;
@@ -128,7 +128,7 @@ impl Pressing {
         to.list.go_on(press, now, at)?;
         let ready = ready.ok_or(NotNow::Changed(n))?;
         let origin = Origin {
-            browser: &browser.name.to_string(),
+            browser,
             grade,
             moved: Some(Moved { from, to }),
             may: None,
@@ -246,7 +246,7 @@ impl Pressing {
                 let mut to = from.clone();
                 to.list.start(n, Stand::Ready(ready.clone()), self.now())?;
                 let origin = Origin {
-                    browser: &from.browser.name.to_string(),
+                    browser: &from.browser,
                     grade: from.grade,
                     moved: Some(Moved { from: from.clone(), to }),
                     may: Some(&|| match may() {
@@ -260,7 +260,7 @@ impl Pressing {
                     Err(why) => Self::stopped(&why),
                 }
             }
-            (_, now @ (Stand::Stopped { .. } | Stand::Held { .. } | Stand::Conflict { .. } | Stand::Failed { .. })) => {
+            (_, now @ (Stand::Stopped { .. } | Stand::Held { .. } | Stand::Failed { .. })) => {
                 self.done_by_another(&from, n).unwrap_or(now)
             }
             (_, now) => now,
@@ -286,9 +286,9 @@ impl Pressing {
     /// Refuses the next item of `kept` where the owner stopped all work after he last let the list run, and where that
     /// can't be read. A list that he lets run while the stop stands goes on: his later word counts.
     fn may_start(&self, kept: &KeptList) -> Result<(), NotPressed> {
-        match Roster::of(&*self.store)?.hold {
-            Some(hold) if hold.at >= kept.said_at() => Err(NotPressed::AllStopped),
-            Some(_) | None => Ok(()),
+        match Roster::of(&*self.store)?.was_held_since(kept.said_at()) {
+            true => Err(NotPressed::AllStopped),
+            false => Ok(()),
         }
     }
 
@@ -329,23 +329,24 @@ impl Pressing {
                 at: self.now(),
                 link: link.unwrap_or_else(|| act.page()),
             }),
-            Seen::Runs { .. } | Seen::NotDone { .. } | Seen::Unknown { .. } => None,
+            Seen::Runs { .. } | Seen::Waits { .. } | Seen::NotDone { .. } | Seen::Unknown { .. } => None,
         }
     }
 
-    /// What a press on `item` does now, where GitHub lets it. The write of the press looks for holds and lists.
+    /// What a press on `item` does now, where GitHub lets it. The write of the press looks for holds and lists. A merge that
+    /// GitHub says nothing of is taken as the page shows it then: its start waits for the answer.
     pub(crate) fn ready(&self, item: &Item) -> Result<Ready, NotPressed> {
         let n = item.n;
-        match self
-            .ready_or_not(item, |act| self.look(act))?
-            .ok_or(NotPressed::NoButton(n))?
-        {
+        let look = |act: &Act| match self.look(act) {
+            Err(NotPressed::Unread(error)) if matches!(act, Act::Merge { .. }) => {
+                tracing::warn!(item = n, %error, "a merge is pressed before anybody can tell how it stands");
+                Ok(Look::Ready(Box::new(Shown::unread(act.clone()))))
+            }
+            look => look,
+        };
+        match self.ready_or_not(item, look)?.ok_or(NotPressed::NoButton(n))? {
             Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. } => Ok(ready),
             Stand::Stopped { why } => Err(NotPressed::Stopped(n, why.join(" "))),
-            Stand::Conflict { by, .. } => Err(NotPressed::Stopped(
-                n,
-                format!("It conflicts, and {} is fixing it.", called(&by)),
-            )),
             Stand::Held { by, .. } => Err(NotPressed::OnHold(n, HeldPr::closes(&by))),
             Stand::Failed { why, next: None, .. } => Err(NotPressed::Stopped(n, why)),
             Stand::Listed { .. } => Err(NotPressed::InList(n)),

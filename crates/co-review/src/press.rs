@@ -8,7 +8,7 @@ use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
 use co_messages::queue::HeldPr;
 use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks as _};
+use co_store::task::{Judge, Task, Tasks as _};
 
 use crate::company::{Company, CompanyError};
 use crate::merge::{MergeRequest, PartStop, Stop, StopKind};
@@ -25,7 +25,10 @@ impl State {
         };
         match how {
             _ if !allowed => Some(format!("{} allows no {how}.", pr.repo)),
-            MergeMethod::Rebase if !merge.rebaseable => Some(format!("GitHub can't rebase {pr} onto its base.")),
+            // One in conflict can't be rebased either, and that is told as the conflict.
+            MergeMethod::Rebase if !merge.rebaseable && merge.status != MergeStatus::Dirty => {
+                Some(format!("GitHub can't rebase {pr} onto its base."))
+            }
             _ => None,
         }
     }
@@ -110,11 +113,11 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
     }
 
     /// `act` as its owner reads it before a press, from what `github` tells now; none for an act that is no pull
-    /// request's. A merge has a button unless GitHub merges it for nobody: a draft is marked ready by the press, and a
-    /// rule of the branch and every stop of the company's own is a note there. An approval has one while the
-    /// pull request is open at the act's head, and what keeps that from merging is read with it. A member's hold
-    /// on the merged request itself is not told here, only one on a request it joins: whoever takes the press looks for
-    /// the first.
+    /// request's. A merge has a button unless GitHub merges it for nobody: a draft is marked ready by the press, one in
+    /// conflict merges once that is solved, and a rule of the branch and every stop of the company's own is a note there.
+    /// An approval has one while the pull request is open at the act's head, and what keeps that from merging is read
+    /// with it. A member's hold on the merged request itself is not told here, only one on a request it joins: whoever
+    /// takes the press looks for the first.
     pub fn before_press(
         &mut self,
         github: &impl GitHub,
@@ -160,6 +163,10 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         for Stop { kind, why } in stops {
             match kind {
                 StopKind::ForGood => blocks.push(why),
+                StopKind::Conflict if merges.is_some() => {
+                    notes.push(format!("{why} Your press merges it as soon as that is solved."));
+                }
+                StopKind::Conflict => blocks.push(why),
                 StopKind::Approval if approves => {} // the press gives it
                 StopKind::Approval | StopKind::Rule if merges.is_some() => {
                     notes.push(format!("{why} Your press asks GitHub to merge it all the same."));
@@ -242,7 +249,8 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             more.push(ShownPart::new("Approved by", approvers.join(", ")));
         }
         let table = &self.config.approvals.merge;
-        let mut needs = match state.approved.said.ruling(table, &pr.repo, files) {
+        let judge = Judge { table, github };
+        let mut needs = match judge.over(pr, &state.approved.said, Some(files))? {
             Ruling::Owner(why) => vec![Self::plain(why)],
             Ruling::Company => Vec::new(),
         };

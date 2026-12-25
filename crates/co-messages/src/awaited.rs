@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use co_core::daemon::Route;
 use co_core::details::{Details, Draft, Say};
-use co_core::{At, PullRequestRef, QuestionId, Refusal, Refuses, RunRef, TaskId};
+use co_core::{At, PullRequestRef, QuestionId, Refusal, Refuses, RunRef, Sha, TaskId};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -127,6 +127,12 @@ impl Link {
 }
 
 impl Item {
+    /// The commit of `act`, a step of its button's, where that isn't the button's own.
+    pub(crate) fn moved_to(&self, act: &Act) -> Option<Sha> {
+        let named = self.button.as_ref().map(Act::head);
+        Some(act.head()).filter(|head| named != Some(*head)).cloned()
+    }
+
     /// Its mark: another one as soon as any part of it is written anew. One that comes back unchanged has the mark it had.
     pub fn mark(&self) -> Result<Mark, serde_json::Error> {
         Mark::of(&Item {

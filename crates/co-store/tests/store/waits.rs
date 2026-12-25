@@ -1,6 +1,6 @@
 //! What a plan's rows wait for, as their `after` column and their state say it.
 
-use co_store::{Plan, Row};
+use co_store::{Need, Outside, Plan, Row, What};
 
 /// The rows of a plan whose lines give the label, the owner, the `after` cell and the state.
 fn rows(lines: &[&str]) -> Vec<Row> {
@@ -11,7 +11,11 @@ fn rows(lines: &[&str]) -> Vec<Row> {
 /// Why nobody can start the row `id` of `own`, where T-0002's plan has the rows `other`; empty for a row to start.
 fn wait(own: &[Row], other: &[Row], id: &str) -> String {
     let row = own.iter().find(|row| row.id() == id).expect("the row");
-    let wait = row.wait(own, |task| (task.as_str() == "T-0002").then_some(other));
+    let wait = row.wait(
+        own,
+        |task| (task.as_str() == "T-0002").then_some(other),
+        &Outside::default(),
+    );
     wait.map(|wait| wait.to_string()).unwrap_or_default()
 }
 
@@ -46,6 +50,39 @@ fn a_name_that_never_comes_holds_the_row() {
         wait(&own, &[], "Typo"),
         "waits for `Mrak` (no such row), `T-0009 Runs` (no such row)"
     );
+}
+
+/// Break: take a day or a release's page for a row's name, or open the row while the day is still ahead.
+#[test]
+fn a_day_a_release_and_an_unknown_request_hold_the_row() {
+    let (request, release) = (
+        "https://github.com/o/r/pull/7",
+        "https://github.com/o/r/releases/tag/v1.2",
+    );
+    let own = rows(&[&format!(
+        "| Last | dev-1 | 2026-12-31, {release} and <{request}> | waiting |"
+    )]);
+    let said = format!("waits for `2026-12-31`, `{release}`, `{request}` (linked in no task)");
+    assert_eq!(wait(&own, &[], "Last"), said);
+}
+
+/// Break: take a draft's page for a release's, and the row waits for good for an address that goes.
+#[test]
+fn a_drafts_page_never_comes() {
+    let draft = "https://github.com/o/r/releases/tag/untagged-0a1b2c";
+    let own = rows(&[&format!("| Last | dev-1 | {draft} | waiting |")]);
+    assert_eq!(wait(&own, &[], "Last"), format!("waits for `{draft}` (a draft's page)"));
+}
+
+/// Breaks, each in turn: keep the signs as a browser writes them, and GitHub is asked for a tag that no release has; or
+/// take a space into the tag, and the name does not read back from a log.
+#[test]
+fn a_releases_page_names_its_tag_as_git_has_it() {
+    let page = Need::of("https://github.com/acme/site/releases/tag/%40acme%2Fsite%401.2.0");
+    assert_eq!(page.what, Need::of("release:acme/site@@acme/site@1.2.0").what);
+    assert!(matches!(page.what, What::Release(_)), "{page:?}");
+    let spaced = Need::of("https://github.com/acme/site/releases/tag/v1%20beta");
+    assert!(matches!(spaced.what, What::Row { .. }), "{spaced:?}");
 }
 
 /// Break: open a parked row with what it names, or a waiting one whose table has no `after` column to read.

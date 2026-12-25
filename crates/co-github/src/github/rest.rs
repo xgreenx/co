@@ -93,7 +93,7 @@ pub(crate) struct Pulled {
     pub(crate) draft: bool,
     /// Its id for GraphQL.
     pub(crate) node_id: String,
-    pub(crate) head: CommitName,
+    pub(crate) head: PulledHead,
     pub(crate) base: BaseName,
 }
 
@@ -118,6 +118,21 @@ pub(crate) enum MergeableState {
     /// Any other, as GitHub wrote it.
     #[serde(untagged)]
     Other(String),
+}
+
+/// The commit a PR ends at, and where its branch lies.
+#[derive(Debug, Deserialize)]
+pub(crate) struct PulledHead {
+    pub(crate) sha: Sha,
+    /// The repository of the branch; none once a fork is deleted.
+    #[serde(default)]
+    pub(crate) repo: Option<HeadRepo>,
+}
+
+/// The repository a PR's branch lies in.
+#[derive(Debug, Deserialize)]
+pub(crate) struct HeadRepo {
+    pub(crate) full_name: Repo,
 }
 
 /// The branch a PR goes into.

@@ -876,7 +876,11 @@ fn a_step_at_the_door_comes_from_a_page_of_this_site_alone() {
 #[test]
 fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
     let at = "2026-05-04T12:00:00+00:00".parse().expect("a moment");
-    let stand = Stand::Pressed { at, link: None };
+    let stand = Stand::Pressed {
+        at,
+        link: None,
+        waits: None,
+    };
     let took = Reply::Answer(Some(Became::One(stand.clone())));
     let company = Company::default().replies::<PressRoute>(&took);
     let page = Page::of(company.clone());

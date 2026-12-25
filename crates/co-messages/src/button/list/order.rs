@@ -50,6 +50,7 @@ impl News {
             News::Runs { link } | News::Waits { link } => Stand::Pressed {
                 at: pressed,
                 link: Some(link),
+                waits: None,
             },
             News::Done { link } => Stand::Done { at, link },
             News::Failed { why, link, next } => Stand::Failed { at, why, link, next },
@@ -157,7 +158,11 @@ impl PressedList {
         let listed = listed.ok_or(NotNow::NotItsTurn(item))?;
         match now {
             Stand::Ready(ready) if ready.mark == listed.mark => {
-                listed.stand = Stand::Pressed { at, link: None };
+                listed.stand = Stand::Pressed {
+                    at,
+                    link: None,
+                    waits: None,
+                };
                 Ok(Some(ready.shown.act))
             }
             done @ Stand::Done { .. } => {
@@ -209,7 +214,11 @@ impl PressedList {
         };
         listed.mark = ready.mark;
         listed.words = ready.shown.words;
-        listed.stand = Stand::Pressed { at, link: None };
+        listed.stand = Stand::Pressed {
+            at,
+            link: None,
+            waits: None,
+        };
         self.stand = ListStand::Runs { item };
         Ok(ready.shown.act)
     }

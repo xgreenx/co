@@ -83,9 +83,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// first, then in the order of the company's list of tasks, each plan's as it has them.
     pub fn free_rows(&self, member: &Member, asked: &BTreeSet<DecisionId>) -> Result<FreeRows, CompanyError> {
         let limits = self.build.limits()?;
-        let snapshot = self.store.as_ref().snapshot()?;
+        let store = self.store.as_ref();
+        let snapshot = store.snapshot()?;
         // Whose the rows are says nothing of the free ones.
-        let board = Board::of(&[], snapshot.tasks()?, |id| snapshot.planned(id))?;
+        let board = Board::of(&[], snapshot.tasks()?, |id| snapshot.planned(id), store.now())?;
         let mut rows = board.free(member, &limits);
         rows.sort_by_key(|free| !asked.iter().any(|id| free.row.cites(*id)));
         Ok(FreeRows(rows))

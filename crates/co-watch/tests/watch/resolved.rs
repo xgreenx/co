@@ -3,14 +3,17 @@
 use std::fs;
 use std::slice;
 use std::sync::Arc;
+use std::time::Duration;
 
-use co_core::{Finished, Paused, Refusal, Resumed};
-use co_fixtures::tasks::{session, step};
+use co_core::{Finished, Paused, PrLinked, PrSettled, PrState, Refusal, Resumed};
+use co_fixtures::pr;
+use co_fixtures::tasks::{pull, session, step};
 use co_messages::messages::record::Wake;
+use co_messages::messages::room::Part;
 use co_store::Row;
 use co_store::task::{Step, Task};
-use co_watch::duty::{Passed, Tell};
-use co_watch::resolved::{Offering, Resolved};
+use co_watch::duty::{Duty as _, Passed, Tell};
+use co_watch::resolved::{Offer, Offering, Resolved};
 
 use crate::duties::Desk;
 
@@ -22,13 +25,24 @@ const PEER: &str = "local_peer";
 const MANAGER: &str = "local_manager";
 const NOW: &str = "2026-12-18T10:00:00Z";
 
-/// Offers each free row to these members.
+/// Offers each free row to these members; to nobody where there are none.
 struct To(&'static [&'static str]);
+/// Every member who can take a free row is at work.
+struct AtWork;
 
 impl Offering for To {
-    fn offers(&self, task: &Task, row: &Row) -> Result<Vec<Tell>, Refusal> {
+    fn offer(&self, task: &Task, row: &Row) -> Result<Offer, Refusal> {
         let offer = |member: &&str| Tell::notice(*member, format!("{} {} is free", task.id, row.id()), Wake::Now);
-        Ok(self.0.iter().map(offer).collect())
+        Ok(match self.0 {
+            [] => Offer::Nobody,
+            members => Offer::Told(members.iter().map(offer).collect()),
+        })
+    }
+}
+
+impl Offering for AtWork {
+    fn offer(&self, _: &Task, _: &Row) -> Result<Offer, Refusal> {
+        Ok(Offer::AtWork)
     }
 }
 
@@ -68,17 +82,30 @@ impl Desk {
     }
 
     fn pass(&self, to: &'static [&'static str]) -> Passed {
-        self.at(NOW);
-        self.duties.turn(&mut Resolved {
+        self.pass_at(NOW, to)
+    }
+
+    fn pass_at(&self, now: &str, to: &'static [&'static str]) -> Passed {
+        self.at(now);
+        self.duties.turn(&mut self.duty(To(to)))
+    }
+
+    fn duty<O: Offering>(&self, offers: O) -> Resolved<O> {
+        Resolved {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(&self.room),
-            offers: To(to),
-        })
+            offers,
+            owes: Arc::default(),
+        }
     }
 
     /// Whom a pass told, whether it asks, and what.
     fn heard(&self) -> Vec<(String, bool, String)> {
-        let Passed::Told(ids) = self.pass(&[PEER]) else {
+        self.heard_at(NOW)
+    }
+
+    fn heard_at(&self, now: &str) -> Vec<(String, bool, String)> {
+        let Passed::Told(ids) = self.pass_at(now, &[PEER]) else {
             panic!("the pass did not run")
         };
         let sent = ids.into_iter().map(|id| self.room.logged(id));
@@ -169,6 +196,21 @@ fn a_row_that_was_given_up_and_a_name_of_no_row_are_asked_of_the_lead_once() {
     );
 }
 
+/// Break: say of a draft's page that it is a row of no plan, and the lead looks for a row.
+#[test]
+fn a_drafts_page_is_asked_of_the_lead_with_what_to_write() {
+    let desk = Desk::waits(&[]);
+    assert_eq!(desk.heard(), []);
+    desk.after(&["| Last | dry-peer | https://github.com/ada/engine/releases/tag/untagged-0a1b2c | open |"]);
+    let heard = desk.heard();
+    let [(lead, true, text)] = &heard[..] else {
+        panic!("one question: {heard:?}");
+    };
+    assert_eq!(lead, LEAD);
+    assert!(text.contains("`release:ada/engine@<tag>`"), "{text}");
+    assert_eq!(desk.heard(), []);
+}
+
 /// Break: offer a free row while it waits, offer it at each pass, or say nothing where nobody can take it.
 #[test]
 fn a_free_row_is_offered_once_when_its_wait_ends() {
@@ -191,6 +233,24 @@ fn a_free_row_is_offered_once_when_its_wait_ends() {
     let sent: Vec<_> = ids.into_iter().map(|id| desk.room.logged(id)).collect();
     assert_eq!((sent.len(), sent[0].to.join(" ")), (1, LEAD.to_owned()));
     assert!(sent[0].text.contains("no member can take it"), "{}", sent[0].text);
+}
+
+/// Breaks: tell the lead that no member can take the row, or forget it once nobody at rest heard of it; follow the
+/// store alone, and the last wait never ends.
+#[test]
+fn a_free_row_is_offered_once_a_member_comes_to_rest() {
+    let free = "| Last | free (developer) | Mark | waiting |";
+    let desk = Desk::waits(&["| Mark | dry-developer | | open |", free]);
+    assert_eq!(desk.heard(), []);
+    desk.after(&["| Mark | dry-developer | | done |", free]);
+    let mut busy = desk.duty(AtWork);
+    let mut news = busy.news().unwrap().unwrap();
+    news.wait().unwrap();
+    assert_eq!(desk.duties.turn(&mut busy), Passed::Told(Vec::new()));
+    desk.room.moved(Part::Staff);
+    news.wait().unwrap();
+    assert_eq!(desk.heard(), [told(PEER, "T-0001 Last is free")]);
+    assert_eq!(desk.heard(), []);
 }
 
 /// Break: tell the owner of a row that a person holds, or of an edit that took the name out as of an end.
@@ -337,4 +397,43 @@ fn a_row_left_open_in_a_closed_task_is_asked_of_the_lead_once() {
                 its place, take the name out, or give the row up as well.";
     assert_eq!(desk.heard(), [(LEAD.to_owned(), true, text.to_owned())]);
     assert_eq!(desk.heard(), []);
+}
+
+/// Break: tell of a request once it is closed, whether it was merged or not; or pass over one that no task links.
+#[test]
+fn a_row_waits_for_a_request_until_it_is_merged() {
+    let (one, two, three) = (pr!(31), pr!(32), pr!(33));
+    let desk = Desk::waits(&[&format!("| Last | dry-peer | {one} | waiting |")]);
+    let settled = |url: &str, state| {
+        let (linked, author) = (pull(url), String::new());
+        let link = PrLinked { url: linked, author };
+        desk.tasks.append(TASK, &session(DEVELOPER), link.into(), None).unwrap();
+        let settled = PrSettled { url: pull(url), state };
+        desk.tasks
+            .append(TASK, &session(MANAGER), settled.into(), None)
+            .unwrap();
+    };
+    settled(one, PrState::Open);
+    assert_eq!(desk.heard(), []);
+    settled(one, PrState::Merged);
+    let text = format!("T-0001 row `Last` waits for nothing now: go on with it.\n- `{one}` is merged.\nLast");
+    assert_eq!(desk.heard(), [told(PEER, &text)]);
+    settled(two, PrState::Closed);
+    desk.after(&[&format!("| Last | dry-peer | {two}, {three} | waiting |")]);
+    let heard: Vec<String> = desk.heard().into_iter().map(|(_, _, text)| text).collect();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert!(heard[0].starts_with(&format!("T-0001: `{two}` was closed without a merge, and `Last` waits")));
+    assert!(heard[1].starts_with(&format!("T-0001: `{three}` is linked in no task, so nobody hears")));
+}
+
+/// Break: read the day once at the start, or sleep over its first hour.
+#[test]
+fn a_row_waits_for_a_day_until_it_begins() {
+    let desk = Desk::waits(&["| Last | dry-peer | 2026-12-19 | waiting |"]);
+    assert_eq!(desk.heard(), []);
+    let resolved = desk.duty(To(&[]));
+    let late = "2026-12-18T23:59:00Z".parse().unwrap();
+    assert_eq!(resolved.every(late), Duration::from_secs(60));
+    let text = "T-0001 row `Last` waits for nothing now: go on with it.\n- `2026-12-19` has begun.\nLast";
+    assert_eq!(desk.heard_at("2026-12-19T00:00:00Z"), [told(PEER, text)]);
 }

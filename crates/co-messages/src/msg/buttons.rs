@@ -231,11 +231,7 @@ impl KeptButtons {
         match read {
             Ok(Some(stand)) => {
                 let known = one.told.as_ref().is_some_and(|(told, _)| *told == stand);
-                if matches!(
-                    stand,
-                    Stand::Stopped { .. } | Stand::Held { .. } | Stand::Conflict { .. }
-                ) && !known
-                {
+                if matches!(stand, Stand::Stopped { .. } | Stand::Held { .. }) && !known {
                     wait = KeptButtons::AGAIN;
                 }
                 one.told = Some((stand, now));

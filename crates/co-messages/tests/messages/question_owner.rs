@@ -1,6 +1,7 @@
 //! A question that a manager puts to the owner, through its served routes and the owner's words: it goes on the owner's
 //! list, the owner's answer or decision ends it and wakes who needs it, and the answer goes on record once.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -11,7 +12,7 @@ use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, step};
 use co_ledger::decisions::{self, Ends, Ledger, Level, Reach, RowName};
 use co_messages::awaited::{Add, AddRoute, DoneRoute, Edit, EditRoute, Item, Link};
 use co_messages::button::Act;
-use co_messages::files::Files;
+use co_messages::files::{Files, Sum};
 use co_messages::messages::questions::{Asked, Question};
 use co_messages::messages::record::{Awaited, Record, Sent, Wake};
 use co_messages::messages::room::Room;
@@ -93,6 +94,10 @@ impl Company for Listed {
 
     fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
         Ok(None)
+    }
+
+    fn files(&self) -> BTreeSet<Sum> {
+        self.0.read(|mailroom| mailroom.files().clone())
     }
 }
 

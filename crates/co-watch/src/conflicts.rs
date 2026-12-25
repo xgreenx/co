@@ -531,7 +531,7 @@ impl Request {
                 self.conflict = None;
                 return Ok(false);
             }
-            Merging::Conflicts(files) => files,
+            Merging::Conflicts { files, .. } => files,
         };
         let (files, more) = Conflict::files(&files);
         if let Some(conflict) = &mut self.conflict {
@@ -559,7 +559,8 @@ impl Request {
     /// first commit on the base's own line since then that does. One never seen without a conflict is followed from
     /// where its head left the base.
     fn cause(&self, mirror: &Mirror<'_>, base: &Sha) -> Result<Option<Cause>, GitHubError> {
-        let conflicts = |at: &Sha| Ok::<_, GitHubError>(matches!(mirror.merge(at, &self.head)?, Merging::Conflicts(_)));
+        let conflicts =
+            |at: &Sha| Ok::<_, GitHubError>(matches!(mirror.merge(at, &self.head)?, Merging::Conflicts { .. }));
         let since = match &self.clean {
             Some(clean) if conflicts(clean)? => return Ok(Some(Cause::Push)),
             Some(clean) => clean.clone(),
