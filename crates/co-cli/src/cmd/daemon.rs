@@ -385,6 +385,7 @@ impl Started {
                 reads.display()
             );
         }
+        // The duties are told to stop before what tells them of news ends, which is a fault while they run.
         drop(duties);
         drop(docker);
         drop(moves);
