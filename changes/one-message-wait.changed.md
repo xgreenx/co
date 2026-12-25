@@ -1,0 +1,1 @@
+- **A member's card starts no second message wait:** it says to run `co msg wait` only if none runs yet. One that began before the conversation was cleared goes on after it.
