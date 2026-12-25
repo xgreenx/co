@@ -747,16 +747,19 @@ mod landed {
         assert!(!pair.kept());
     }
 
-    /// The PR's patch then holds the other's lines too. Break: `Carry::landed` true whatever the PR's lines.
+    /// The PR's patch then holds the other's lines too, which only a verdict given on the base read. Break:
+    /// `Carry::landed` true whatever the PR's lines.
     #[test]
-    fn a_head_without_what_landed_keeps_nothing() {
-        let mut pair = pair("a_head_without_what_landed_keeps_nothing");
+    fn a_head_without_what_landed_keeps_the_verdict_that_read_the_other_s_lines_alone() {
+        let mut pair = pair("a_head_without_what_landed_keeps_the_verdict_that_read_the_other_s_lines_alone");
         pair.case.main_moves("main moved");
         assert!(pair.case.merges(TRUNK));
         let b = pair.case.path().head();
         pair.lands(|_| {});
         pair.head(&b);
-        assert!(!pair.case.kept(&b, &verdict(&pair.a, Some(&pair.read_on))));
+        let below = pair.case.git(&["rev-parse", "below"]);
+        assert!(!pair.case.kept(&b, &verdict(&pair.a, Some(&below))));
+        assert!(pair.case.kept(&b, &verdict(&pair.a, Some(&pair.read_on))));
     }
 
     /// Break: take the first PR that fits.
