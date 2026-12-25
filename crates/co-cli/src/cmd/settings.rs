@@ -17,12 +17,14 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
+use co_command::laid::{Installed, Laid, Places, Unlike};
 use co_command::names::NamesFile;
 use co_core::company::claude_env;
 use co_core::{Acts, Approvals, Build, Config, Refusal, SettingsReader};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
 use co_github::{MainRow, Runnable as _};
+use co_ledger::times::Times;
 use co_ledger::{Consent, Guide, Projects};
 use co_memory::config::MemoryToml;
 use co_messages::button::Buttons;
@@ -32,11 +34,11 @@ use co_review::fresh_reviews::FreshReviews;
 use co_review::outside::OutsideCalls;
 use co_review::scope::Scopes;
 use co_review::sets::Questions;
-use co_review::time_given::Times;
 use co_run::Lanes;
 use co_shown::{PageList, PageLook};
 use co_slack::SlackSettings;
 use co_staff::servers::WakeServers;
+use co_store::hooks::{HookFolder, Laying};
 use co_watch::alertwatch::AlertSource;
 use co_watch::checks::Check;
 use co_watch::deploys::DeployRow;
@@ -78,6 +80,16 @@ enum Alone {
         /// The checkout; without it the main one.
         folder: Option<PathBuf>,
     },
+    /// Lay the launcher, the git shim, git's hooks and their settings, and the sandbox of Slack in a checkout where
+    /// another text stands or none, each by a rename over the old file; print each it laid.
+    Lay {
+        /// The checkout; without it the main one.
+        folder: Option<PathBuf>,
+        /// Lay the hooks that git runs in the checkout's repository instead, as `co update` does once the program
+        /// serves; somebody's own hook stays, and is told.
+        #[arg(long)]
+        hooks: bool,
+    },
     /// Read the owner's page from a folder, whole, as `co page` does at its start, and compare the answers it was built
     /// for with this program's.
     Web {
@@ -108,6 +120,41 @@ impl Command for SettingsArgs {
                 false => ExitCode::from(NO),
             });
         }
+        if let Some(Alone::Lay { folder, hooks }) = self.alone {
+            let root = folder.map_or_else(|| ctx.company.main_checkout(), Ok)?;
+            let refused = |e: &dyn Error| Refusal::new(format!("co settings lay: {e}"));
+            let places = Places::at(&root).map_err(|e| refused(&e))?;
+            if !hooks {
+                for laid in Laid::ALL {
+                    match laid.lay(&root, &places).map_err(|e| refused(&e))? {
+                        Laying::Stood => {}
+                        Laying::Laid => ctx.out.print(format_args!("{laid}\n"))?,
+                        Laying::Someone(_) => {
+                            writeln!(io::stderr(), "co settings lay: {laid}: {}", Unlike::Program).ok();
+                        }
+                    }
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            let folder = HookFolder::at(&root, ctx.company.env()).map_err(|e| refused(&e))?;
+            for hook in Installed::of(&root).map_err(|e| refused(&e))? {
+                match hook.lay(&folder, &places).map_err(|e| refused(&e))? {
+                    Laying::Stood => {}
+                    Laying::Laid => ctx
+                        .out
+                        .print(format_args!("{}\n", folder.path(hook.name()).display()))?,
+                    Laying::Someone(path) => {
+                        writeln!(
+                            io::stderr(),
+                            "co settings lay: {} is somebody's own hook, so co lays none there",
+                            path.display()
+                        )
+                        .ok();
+                    }
+                }
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         let main = ctx.company.main_checkout()?;
         let build = Build::at(main.join("build"));
         match self.alone {
@@ -132,7 +179,7 @@ impl Command for SettingsArgs {
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            Some(Alone::Check { .. }) | None => {}
+            Some(Alone::Check { .. } | Alone::Lay { .. }) | None => {}
         }
         for setting in Setting::ALL {
             setting

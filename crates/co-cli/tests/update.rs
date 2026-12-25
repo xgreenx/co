@@ -79,7 +79,7 @@ echo "$PWD $*" > "$SETTINGS.argv"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
 mkdir -p "$out"
-printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; [ -n "$OLD$UNCHECKED" ] || printf "settings acts\\nsettings web\\n"; exit ;; settings) [ "$2" != acts ] || { ! grep -qs unread "$3/acts.toml"; exit; }; [ "$2" != web ] || { ! grep -qs unread "$3/page.json"; exit; }; [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "acts/acts.toml\\nlimits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
+printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; [ -n "$OLD$UNCHECKED" ] || printf "settings acts\\nsettings lay\\nsettings web\\n"; exit ;; settings) [ "$2" != lay ] || { [ "$3" = --help ] || echo "$0 $*" >> "$LAID"; exit; }; [ "$2" != acts ] || { ! grep -qs unread "$3/acts.toml"; exit; }; [ "$2" != web ] || { ! grep -qs unread "$3/page.json"; exit; }; [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "acts/acts.toml\\nlimits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
   "$CO_TREE" > "$out/co"
 [ -z "$EDIT" ] || echo edited > ../company.toml
 cp "$CO_SETTINGS" "$SETTINGS"
@@ -293,6 +293,7 @@ impl Checkout {
             ("BUILDS", builds.clone().into_os_string()),
             ("LAUNCHES", launches.clone().into_os_string()),
             ("SETTINGS", folder.path().join("settings").into_os_string()),
+            ("LAID", folder.path().join("laid").into_os_string()),
         ] {
             env.0.insert(OsString::from(name), value);
         }
@@ -514,6 +515,12 @@ impl Checkout {
     /// The settings the last build was given.
     fn settings(&self) -> String {
         fs::read_to_string(self._folder.path().join("settings")).expect("a build")
+    }
+
+    /// Each call that had a program lay git's hooks: the program and its arguments.
+    fn laid(&self) -> Vec<String> {
+        let laid = fs::read_to_string(self._folder.path().join("laid")).unwrap_or_default();
+        laid.lines().map(str::to_owned).collect()
     }
 
     /// The folder of tables the last build was given.
@@ -839,6 +846,35 @@ fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
     assert_eq!(checkout.update_from(&silent).result, Ok(()));
     assert_eq!(checkout.serves(), format!("built {pinned}"));
     assert_eq!(checkout.builds(), 2);
+}
+
+/// The program that serves lays git's hooks at each update, one that builds nothing too, so a hook that went missing
+/// comes back. Break: lay them only where the link turns, or with the program that ran the update.
+#[test]
+fn each_update_has_the_serving_program_lay_gits_hooks() {
+    let checkout = Checkout::open();
+    checkout.depend(r#"{ path = "../rust/crates/co-cli" }"#);
+    assert_eq!(checkout.update(&[]).result, Ok(()));
+    assert_eq!(checkout.update(&[]).result, Ok(()));
+
+    assert_eq!(checkout.builds(), 1);
+    let program = checkout.bin.join(checkout.current());
+    let line = format!("{} settings lay --hooks {}", program.display(), checkout.root.display());
+    assert_eq!(checkout.laid(), [line.clone(), line]);
+}
+
+/// A company set up by hand keeps its program as a plain file at `bin/co-current`: the first update puts its link
+/// there. Break: refuse a `bin/co-current` that is no link.
+#[test]
+fn the_first_update_puts_its_link_over_a_program_copied_by_hand() {
+    let checkout = Checkout::open();
+    checkout.depend(r#"{ path = "../rust/crates/co-cli" }"#);
+    fs::write(checkout.bin.join("co-current"), "copied by hand").expect("the program");
+    let own = checkout.tree();
+
+    assert_eq!(checkout.update(&[]).result, Ok(()));
+    assert_eq!(checkout.serves(), format!("built {own}"));
+    assert!(checkout.bin.join("co-current").is_symlink());
 }
 
 /// Break: build into a target folder that is not emptied, and the first pin's program is served.
@@ -3675,6 +3711,7 @@ impl Versions {
             requests: self,
             trial: self,
             work,
+            up_within: Duration::from_secs(3),
         };
         let mut out = Vec::new();
         let args = VersionArgs {
@@ -3867,6 +3904,53 @@ fn a_version_that_fails_its_trial_gets_no_request() {
     );
     assert_eq!(versions.branches(), "");
     assert!(versions.requests.lock().whole().is_empty());
+}
+
+/// A script may say why it fails on its standard output. Breaks: tell a failed command's standard error alone; tell all
+/// that it said.
+#[test]
+fn a_trial_s_command_that_fails_tells_its_last_lines() {
+    let versions = Versions::open("trial = [[\"/bin/sh\", \"-c\", \"seq 100; echo FAILED: no base; exit 3\"]]\n");
+
+    let stopped = versions.go("0.3.0").expect_err("the trial").to_string();
+
+    assert!(stopped.contains("exit 3` exited 3: 82\n"), "{stopped}");
+    assert!(stopped.contains("\n100\nFAILED: no base"), "{stopped}");
+}
+
+/// The services start anew with the program. Breaks: stop at the first try; go on although none passes; leave out which
+/// command failed.
+#[test]
+fn a_look_waits_for_the_services_that_start_anew() {
+    for (look, passes) in [
+        ("test -e up || { touch up; exit 1; }", true),
+        ("echo no page; exit 7", false),
+    ] {
+        let mut versions = Versions::open(&format!("look = [[\"/bin/sh\", \"-c\", \"{look}\"]]\n"));
+        versions.approved = true;
+        versions.go("0.3.0").expect("a request");
+
+        let looked = versions.go("0.3.0").map_err(|e| e.to_string());
+
+        match looked {
+            Ok(said) => assert!(passes && said.contains("live: "), "{said}"),
+            Err(why) => assert!(
+                !passes && why.contains(&format!("the step `look`: `/bin/sh -c {look}` exited 7: no page")),
+                "{why}"
+            ),
+        }
+    }
+}
+
+/// Break: leave the copy's origin/main as the clone made it.
+#[test]
+fn a_trial_finds_origin_s_newest_main_where_the_main_checkout_is_behind() {
+    let versions = Versions::open(
+        "trial = [[\"/bin/sh\", \"-c\", \"test $(git rev-parse origin/main) = $(git rev-parse HEAD^)\"]]\n",
+    );
+    versions.committed("later", "a merge that the main checkout has not");
+
+    versions.go("0.3.0").expect("a request");
 }
 
 /// Break: merge the request at whatever head it has.

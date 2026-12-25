@@ -80,9 +80,8 @@ impl Small {
         let root = small.root();
         let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample");
         Small::copy(&sample, &root)?;
-        fs::create_dir(root.join("bin"))?;
-        fs::hard_link(env!("CARGO_BIN_EXE_co"), root.join("bin/co"))?;
-        symlink("../build/company.toml", root.join("bin/co.toml"))?;
+        fs::hard_link(env!("CARGO_BIN_EXE_co"), root.join("bin/co-current"))?;
+        symlink("../build/company.toml", root.join("bin/co-current.toml"))?;
         root.init("main");
         root.run(&["remote", "add", "origin", &format!("https://github.com/{REPO}.git")]);
         let here = format!(
@@ -227,7 +226,7 @@ impl Small {
         Ok(written)
     }
 
-    /// What `bin/co <args>` prints for the manager; a refusal fails the test with its words.
+    /// What `bin/co-current <args>` prints for the manager; a refusal fails the test with its words.
     fn co(&self, args: &[&str]) -> Outcome<String> {
         let ran = self.run(args)?;
         match ran.status.success() {
@@ -236,7 +235,7 @@ impl Small {
         }
     }
 
-    /// `bin/co <args>` run by the manager.
+    /// `bin/co-current <args>` run by the manager.
     fn run(&self, args: &[&str]) -> Outcome<Output> {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let env: BTreeMap<&str, OsString> = BTreeMap::from([
@@ -247,7 +246,7 @@ impl Small {
             ("CLAUDE_CODE_HOST_SESSION_ID", "local_manager".into()),
             ("CLAUDE_CODE_SESSION_ID", "claude-manager".into()),
         ]);
-        let mut co = Command::new(self.root().join("bin/co"));
+        let mut co = Command::new(self.root().join("bin/co-current"));
         Ok(co.args(args).current_dir(self.root()).env_clear().envs(env).output()?)
     }
 }
