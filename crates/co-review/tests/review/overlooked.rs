@@ -45,14 +45,16 @@ fn overlooked() -> Outcome<Desk> {
     Ok(desk)
 }
 
-/// Breaks: let the next verdict through without a word; ask again after the answer; refuse the same command sent twice;
+/// Breaks: let the next verdict through without a word; ask again after the answer, or twice at once; refuse the same command sent twice;
 /// forget to store what was said.
 #[test]
 fn a_member_says_what_keeps_its_next_review_from_what_the_last_one_missed() -> Outcome {
     let desk = overlooked()?;
+    desk.write_as("ada", no("ada", "developer", Trigger::Realistic))?;
     let what = format!("you said yes to {ONE}, and ada found there: The door stays open.");
     let told = desk.co("peer").overlooked()?.to_string();
     assert!(told.contains(&format!("\n1. {what}\n")), "{told}");
+    assert!(!told.contains("\n2. "), "the same finding twice is one: {told}");
     assert!(
         told.ends_with("co verdict … --met \"1=<N-…, fault what, or once why>\"\n"),
         "{told}"

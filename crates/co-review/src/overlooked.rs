@@ -92,7 +92,7 @@ fn missed(task: &Task, own: &str, since: Timestamp, until: Timestamp) -> Vec<(Ti
 }
 
 impl Company<'_> {
-    /// What the reviews of `own` in `tasks` missed by `until`, the newest first. Nothing it answered for, and nothing of
+    /// What the reviews of `own` in `tasks` missed by `until`, the newest first. Each once: nothing it answered for, and nothing of
     /// a closed task, whose words stay with its members.
     fn owed(&self, tasks: &[Arc<Task>], own: &str, until: Timestamp) -> Result<Vec<Met>, CompanyError> {
         let closed = self.build.closed_tasks()?;
@@ -103,17 +103,14 @@ impl Company<'_> {
                 if let Body::ReviewsJudged(judged) = &event.body
                     && task.member_id(&event.session) == own
                 {
-                    said.extend(judged.met.iter().map(|end| end.what.as_str()));
+                    said.extend(judged.met.iter().map(|end| end.what.clone()));
                 }
             }
             found.extend(missed(task, own, until - RECENT, until));
         }
         found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         let open = found.into_iter().map(|(_, met)| met);
-        Ok(open
-            .filter(|met| !said.contains(met.to_string().as_str()))
-            .take(MOST)
-            .collect())
+        Ok(open.filter(|met| said.insert(met.to_string())).take(MOST).collect())
     }
 
     /// What this session's member has to say of its reviews with its next verdict.
