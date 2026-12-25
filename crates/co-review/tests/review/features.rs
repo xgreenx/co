@@ -1,6 +1,7 @@
 //! `co plan <task> spec.md`: the features of a task, and the names its rows give them.
 
 use std::collections::BTreeSet;
+use std::fs;
 
 use co_core::Body;
 use co_review::new_features::NewFeatures;
@@ -283,11 +284,15 @@ fn rows_that_a_decision_opened_are_answered_for_at_the_plan_s_next_write() -> Ou
 #[test]
 fn the_question_on_a_split_stands_where_nobody_tells_the_questions_that_rows_wait_for() -> Outcome {
     let desk = Desk::open()?.asking_split();
-    desk.questions.0.replace(None);
     desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
     let waits = plan("Files").replace("| any |", "| Q-0001 |");
+    fs::write(desk.path("plan.md"), &waits)?;
+    desk.questions.0.replace(None);
+    let more = waits.replace("| 1 |", "| 2 |");
 
-    let refused = desk.co("team-lead").plan(&desk.rewrite(HandFile::Plan, &waits, None));
+    let refused = desk
+        .co("team-lead")
+        .plan(&desk.rewrite(HandFile::Plan, &more, Some(&waits)));
 
     let refused = refused.refused();
     assert!(
