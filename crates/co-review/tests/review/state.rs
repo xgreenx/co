@@ -93,7 +93,7 @@ fn a_passing_pr_prints_one_short_block() -> Outcome {
         printed,
         format!(
             "{URL}: open\nhead: {HEAD} into main\nmergeable: yes (CLEAN)\nchecks: 1 passed\nverdicts in {task}: \
-             none\nmissing: no approve that counts at its head\npeople since the last push: nothing\n"
+             none\nmissing: no approval of its newest version\npeople since the last push: nothing\n"
         )
     );
     Ok(())
@@ -114,7 +114,7 @@ fn each_reviewers_last_verdict_names_the_head_it_judged() -> Outcome {
     let task = &desk.task;
     let verdicts = format!(
         "\nverdicts in {task}:\n- security-auditor dry-security-auditor: approve at bbbbbbb, not this head\n\
-         - developer dry-peer: approve at this head\nmissing: no approve that counts at its head\npeople"
+         - developer dry-peer: approve at this head\nmissing: no approval of its newest version\npeople"
     );
     assert!(printed.contains(&verdicts), "{printed}");
     Ok(())
