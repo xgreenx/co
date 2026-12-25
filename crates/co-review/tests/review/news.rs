@@ -95,6 +95,7 @@ fn finished(row: &str, dropped: Option<&str>) -> Finished {
         dropped: dropped.map(str::to_owned),
         seen: None,
         parts: Vec::new(),
+        met: Vec::new(),
     }
 }
 

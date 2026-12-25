@@ -38,7 +38,7 @@ use co_review::company::{Assignment, Company, Took};
 use co_review::decided::WholeTask;
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
-use co_review::finish::{Done, Finish, How, LiveLook, Part, Proof};
+use co_review::finish::{Done, Finish, How, LiveLook, MetAnswer, Part, Proof};
 use co_review::holds::Holds;
 use co_review::leave::{HowFar, Leaving};
 use co_review::link::{Link, LinkedFrom, Linking};
@@ -72,6 +72,7 @@ use crate::cmd::plan_row::{PlanPart, PlanRowArgs, PlanStepsArgs};
 use crate::cmd::question::{AskArgs, BlockArgs};
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
+use crate::red_runs::QueueRuns;
 use crate::{Checked, Command, Context};
 
 /// `assign`, `take`, `finish`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`:
@@ -155,8 +156,12 @@ pub enum ForwardArgs {
         /// answered for.
         #[arg(long = "part", value_name = "numbers=done|row")]
         parts: Vec<Part>,
+        /// What you say of each thing that went wrong, by the numbers `co finish` prints without it: `1=N-0001` for a
+        /// note you wrote on it, or `2=once <why it was a single case>`.
+        #[arg(long = "met", value_name = "number=note|once why")]
+        met: Vec<MetAnswer>,
         /// Give the row up (team lead or manager): the rows that wait for it wait on.
-        #[arg(long = "drop", requires = "because", conflicts_with_all = ["results", "seen", "parts"])]
+        #[arg(long = "drop", requires = "because", conflicts_with_all = ["results", "seen", "parts", "met"])]
         dropped: bool,
         /// Why it is given up.
         #[arg(long, requires = "dropped")]
@@ -463,6 +468,7 @@ impl Command for ForwardArgs {
                 results,
                 seen,
                 parts,
+                met,
                 dropped: _,
                 because,
             } => {
@@ -473,10 +479,13 @@ impl Command for ForwardArgs {
                         ask::<ShowRoute>(place.daemon()?, message, ANSWER)?;
                     }
                 }
+                let runs = QueueRuns::of(place.home()?.clone());
                 let done = Done {
                     results: &results,
                     seen: seen.as_ref(),
                     parts: &parts,
+                    met: &met,
+                    runs: Some(&runs),
                 };
                 let how = because.as_deref().map_or(How::Done(done), How::Dropped);
                 let github = place.pr_states()?;

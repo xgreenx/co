@@ -128,6 +128,7 @@ fn the_page_moves_a_decision_to_over_as_its_row_and_its_task_close() -> Outcome 
             results: &left,
             seen: Some(&seen),
             parts: &parts,
+            ..Done::default()
         }),
         None::<&FakeGitHub>,
     )?;

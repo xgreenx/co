@@ -47,6 +47,7 @@ impl Desk {
             dropped: dropped.map(str::to_owned),
             seen: None,
             parts: Vec::new(),
+            met: Vec::new(),
         };
         self.write_as(key, finished)?;
         Ok(())

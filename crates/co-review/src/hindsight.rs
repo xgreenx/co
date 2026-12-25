@@ -38,12 +38,9 @@ pub struct RunsOf<'a> {
 }
 
 /// The machine's record of runs, as far as the end of a row reads it.
-pub trait RedRuns {
-    /// Why it does not read.
-    type Error;
-
-    /// The whole runs that failed, in the order they were added.
-    fn red(&self, of: RunsOf<'_>) -> Result<Vec<RedRun>, Self::Error>;
+pub trait RedRuns: fmt::Debug {
+    /// The whole runs that failed. A record that does not read holds up no end, so it is as one without a run.
+    fn red(&self, of: RunsOf<'_>) -> Vec<RedRun>;
 }
 
 /// One thing that went wrong, with the time it took.
@@ -110,8 +107,9 @@ struct Open {
     after_yes: bool,
 }
 
-/// What of `red` and of the reviews of `prs` in a task's `events` is worth a question once `row`'s owner, the session `owner`, ends
-/// it at `now`: the dearest first, [`MOST`] at most.
+/// What of `red` and of the reviews of `prs` in a task's `events` is worth a question once the row's owner, the session `owner`,
+/// ends it. A no that no yes followed lasted until its pull request was settled, or until `now`. The dearest first,
+/// [`MOST`] at most.
 pub fn met(events: &[Event], owner: &str, prs: &[PullRequestRef], red: &[RedRun], now: Timestamp) -> Vec<Met> {
     let mut met = reviews(events, owner, prs, now);
     met.extend(runs(red));
@@ -125,7 +123,12 @@ fn reviews(events: &[Event], owner: &str, prs: &[PullRequestRef], now: Timestamp
     // Each reviewer's last word on each pull request: none after a yes.
     let mut said: BTreeMap<(&PullRequestRef, &str), Option<Open>> = BTreeMap::new();
     let mut names: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut settled: BTreeMap<&PullRequestRef, Timestamp> = BTreeMap::new();
     for event in events {
+        let at = Timestamp::from(event.at);
+        if let Body::PrSettled(end) = &event.body {
+            settled.insert(&end.url, at);
+        }
         let Body::Verdict(verdict) = &event.body else { continue };
         let Subject::PullRequest(pr) = &verdict.subject else {
             continue;
@@ -133,7 +136,6 @@ fn reviews(events: &[Event], owner: &str, prs: &[PullRequestRef], now: Timestamp
         if event.session == owner || !prs.contains(pr) || verdict.beside.is_some() {
             continue;
         }
-        let at = Timestamp::from(event.at);
         if !verdict.name.is_empty() {
             names.insert(&event.session, &verdict.name);
         }
@@ -157,7 +159,8 @@ fn reviews(events: &[Event], owner: &str, prs: &[PullRequestRef], now: Timestamp
     }
     for (place, open) in said {
         if let Some(open) = open {
-            met.extend(open.ended(place, &names, now));
+            let until = settled.get(place.0).copied().unwrap_or(now);
+            met.extend(open.ended(place, &names, until));
         }
     }
     met

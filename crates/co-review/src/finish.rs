@@ -7,20 +7,28 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 
-use co_core::{At, Body, DecisionId, Finished, MANAGER, PartEnd, PrState, PullRequestRef, Refusal, TEAM_LEAD, TaskId};
+use co_core::{
+    At, Body, DecisionId, Finished, MANAGER, MetSaid, PartEnd, PrState, PullRequestRef, Refusal, TEAM_LEAD, TaskId,
+};
 use co_github::GitHub;
 use co_ledger::decisions::Ledger;
+use co_ledger::notes::Notes;
 use co_messages::envelope::MessageId;
 use co_store::called::called;
 use co_store::roster::Roster;
 use co_store::task::{Task, TaskFile, Tasks};
 use co_store::{Plan, Row, Wait, Waits};
+use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError, not_one};
+use crate::hindsight::{self, Met, RedRun, RedRuns, RunsOf};
 use crate::plan::{HandFile, LastPlanned, Planned};
 
+mod met;
 mod seen;
 mod whole;
+use met::Asked;
+pub use met::{MetAnswer, MetAnswerError};
 pub use seen::{LiveLook, LiveLookError};
 pub use whole::{Part, PartError};
 
@@ -88,6 +96,10 @@ pub struct Done<'a> {
     pub seen: Option<&'a LiveLook>,
     /// How the sentences of its text stand.
     pub parts: &'a [Part],
+    /// What it says of what went wrong.
+    pub met: &'a [MetAnswer],
+    /// The machine's runs; none where nobody keeps them.
+    pub runs: Option<&'a dyn RedRuns>,
 }
 
 /// How a row ends.
@@ -495,6 +507,11 @@ impl Company<'_> {
             How::Done(_) | How::Dropped(_) => States { settled: Vec::new() },
         };
         let told = self.questions_of(&store.tasks()?.tasks)?;
+        // The queue's files are read before the store is locked.
+        let red = match how {
+            How::Done(done) if !row.closed() => self.red_runs(&task, &row, done)?,
+            How::Done(_) | How::Dropped(_) => Vec::new(),
+        };
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let staff = self.staff()?;
@@ -525,7 +542,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let (state, results, dropped, parts, beside) = match how {
+            let (state, results, dropped, parts, beside, met) = match how {
                 How::Done(done) => {
                     for proof in done.results {
                         self.holds(proof, &states)?;
@@ -540,8 +557,14 @@ impl Company<'_> {
                     };
                     let results = ending.results(done.results)?;
                     let whole = ending.whole(done)?;
-                    ending.told(done, &results, &whole)?;
-                    ("done", results, None, whole.parts, ending.beside())
+                    let asked = Asked::of(self.met(&ending, &results, &red, write.now()), done.met)?;
+                    ending.told(done, &results, &whole, &asked)?;
+                    for answer in done.met {
+                        if let MetSaid::Note(note) = answer.said {
+                            self.wrote(&Notes::of(write)?, note)?;
+                        }
+                    }
+                    ("done", results, None, whole.parts, ending.beside(), asked.ends())
                 }
                 How::Dropped(because) => {
                     if because.trim().is_empty() {
@@ -553,6 +576,7 @@ impl Company<'_> {
                         Some(because.trim().to_owned()),
                         Vec::new(),
                         Vec::new(),
+                        Vec::new(),
                     )
                 }
             };
@@ -560,7 +584,11 @@ impl Company<'_> {
                 How::Done(done) => done.seen.map(ToString::to_string),
                 How::Dropped(_) => None,
             };
-            for text in results.iter().chain(&dropped).chain(&seen) {
+            let whys = met.iter().filter_map(|end| match &end.said {
+                MetSaid::Once(why) => Some(why),
+                MetSaid::Note(_) => None,
+            });
+            for text in results.iter().chain(&dropped).chain(&seen).chain(whys) {
                 self.clean(text)?;
             }
             let last = LastPlanned::of(store, task_id.as_str())?;
@@ -583,6 +611,7 @@ impl Company<'_> {
                 dropped,
                 seen,
                 parts: parts.clone(),
+                met,
             };
             let task = self.append(write, task_id.as_str(), finished.into(), None)?;
             self.print_decisions(write, task_id.as_str())?;
@@ -625,6 +654,32 @@ impl Company<'_> {
                 named,
             })))
         })
+    }
+
+    /// The red runs of this session's member for `row` of `task` since it took it; none where it took it not.
+    fn red_runs(&self, task: &Task, row: &Row, done: Done<'_>) -> Result<Vec<RedRun>, CompanyError> {
+        let (Some(runs), Some(take)) = (done.runs, task.take_of(row)) else {
+            return Ok(Vec::new());
+        };
+        let staff = self.staff()?;
+        let own = self.member_of(task, &staff).unwrap_or(&self.session.id);
+        Ok(runs.red(RunsOf {
+            owner: task.name_of(own, &staff),
+            task: &task.id,
+            row: row.id(),
+            since: take.at.into(),
+        }))
+    }
+
+    /// What went wrong on the way to `results`, by the reviews and the `red` runs. Nothing where another than the row's
+    /// owner ends it, who can't say why.
+    fn met(&self, ending: &Ending<'_>, results: &[String], red: &[RedRun], now: Timestamp) -> Vec<Met> {
+        let own = ending.task.member_of(&self.session).unwrap_or(&self.session.id);
+        if ending.owner.is_none_or(|owner| owner.id != own) {
+            return Vec::new();
+        }
+        let prs: Vec<PullRequestRef> = results.iter().filter_map(|result| result.parse().ok()).collect();
+        hindsight::met(&ending.task.events, own, &prs, red, now)
     }
 
     /// The one row of `plan` that `words` name.

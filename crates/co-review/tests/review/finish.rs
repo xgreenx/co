@@ -6,16 +6,18 @@ use std::path::Path;
 use std::slice;
 use std::sync::LazyLock;
 
-use co_core::{Body, Finished, PartEnd, PrLinked, PrRow, PrSettled, PrState};
+use co_core::{Body, Decision, Finished, MetSaid, PartEnd, PrLinked, PrRow, PrSettled, PrState, Verdict};
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::company::CompanyError;
-use co_review::finish::{Closed, Done, Finish, How, LiveLook, Part, Proof};
+use co_review::finish::{Closed, Done, Finish, How, LiveLook, MetAnswer, Part, Proof};
+use co_review::hindsight::{RedRun, RedRuns, RunsOf};
 use co_store::page::Page;
 use co_store::task::{Task, Tasks as _};
+use jiff::SignedDuration;
 
-use crate::fixture::{Desk, Outcome, Refused};
+use crate::fixture::{Desk, Outcome, Refused, approve};
 
 /// The pull request that a row of these tests leaves.
 const ONE: &str = pr!(21);
@@ -31,6 +33,7 @@ fn done(results: &[Proof]) -> How<'_> {
         results,
         seen: Some(&SEEN),
         parts: &*WHOLE,
+        ..Done::default()
     })
 }
 
@@ -112,6 +115,7 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
             says: "one".into(),
             row: None,
         }],
+        met: Vec::new(),
     };
     let task = desk.task()?;
     let said = task
@@ -357,6 +361,7 @@ fn a_row_that_changes_a_program_ends_with_what_was_seen_of_it_live() -> Outcome 
             results,
             seen: None,
             parts: &whole,
+            ..Done::default()
         })
     };
     let page = [Proof::Link("https://example.org/run/7".into())];
@@ -418,6 +423,7 @@ fn a_row_ends_once_each_of_its_sentences_is_done_or_has_a_row() -> Outcome {
             results: &page,
             seen: Some(&seen),
             parts: &parts,
+            ..Done::default()
         });
         Ok(desk.ends("dev-row", "A", how))
     };
@@ -466,6 +472,7 @@ fn a_row_answers_for_the_sentence_that_another_gave_it() -> Outcome {
             results: &page,
             seen: Some(&seen),
             parts,
+            ..Done::default()
         };
         desk.ends(key, row, How::Done(done))
     };
@@ -494,4 +501,145 @@ fn a_part_names_sentences_and_how_they_stand() {
     }
     let part: Part = "4,1-3,6=T-0002/Menu".parse().expect("a part");
     assert_eq!(part.to_string(), "1-4,6=T-0002/Menu");
+}
+
+/// A queue in which the same command of `dev-row` for row A ended red so often.
+#[derive(Debug)]
+struct Red(usize);
+
+impl RedRuns for Red {
+    fn red(&self, of: RunsOf<'_>) -> Vec<RedRun> {
+        let times = if (of.owner, of.row) == ("dev-row", "A") {
+            self.0
+        } else {
+            0
+        };
+        let run = RedRun {
+            command: "cargo test".into(),
+            took: SignedDuration::from_mins(2),
+        };
+        vec![run; times]
+    }
+}
+
+/// Row A of `dev-row`, on whose request a reviewer took a yes back, and whose tests ended red five times.
+fn hard() -> Outcome<Desk> {
+    let desk = desk(&[
+        "| A. one | free (developer) | | open |",
+        "| B. two | dev-row | | open |",
+    ])?;
+    desk.co("dev-row").take(desk.id(), "A")?;
+    desk.linked_by("dev-row", ONE)?;
+    desk.write_as(
+        "dev-row",
+        PrRow {
+            url: pull(ONE),
+            row: "A".into(),
+            beside: Vec::new(),
+        },
+    )?;
+    let yes = Verdict {
+        decision: Decision::Approve,
+        name: "ada".into(),
+        ..approve(ONE, "reviewer", &[])
+    };
+    desk.write_as("peer", yes.clone())?;
+    desk.write_as(
+        "peer",
+        Verdict {
+            decision: Decision::Changes,
+            ..yes
+        },
+    )?;
+    let (url, state) = (pull(ONE), PrState::Merged);
+    desk.write_as("manager", PrSettled { url, state })?;
+    Ok(desk)
+}
+
+/// Breaks: end the row though something is unanswered; print the list without the command that answers; lose what was
+/// answered.
+#[test]
+fn a_row_that_went_wrong_ends_once_its_owner_said_what_of_each() -> Outcome {
+    let desk = hard()?;
+    let runs = Red(5);
+    let seen: LiveLook = LOOK.parse()?;
+    let parts = ["1=done".parse()?];
+    let end = |met: &[MetAnswer]| {
+        let done = Done {
+            results: &[],
+            seen: Some(&seen),
+            parts: &parts,
+            met,
+            runs: Some(&runs),
+        };
+        desk.ends("dev-row", "A", How::Done(done))
+    };
+    let refused = end(&[]).refused();
+    assert!(
+        refused.contains("\n1. `cargo test` ended red 5 times: 10 min\n"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains(&format!("\n2. ada took a yes on {ONE} back: 0 min\n")),
+        "{refused}"
+    );
+    assert!(
+        refused.ends_with(" --met \"1=<N-… or once why>\" --met \"2=<N-… or once why>\""),
+        "{refused}"
+    );
+    let one = "1=once the runner had no disk left".parse()?;
+    let refused = end(slice::from_ref(&one)).refused();
+    assert!(!refused.contains("\n1. "), "{refused}");
+    assert!(
+        refused.contains(" --met '1=once the runner had no disk left' ")
+            && refused.ends_with(" --met \"2=<N-… or once why>\""),
+        "{refused}"
+    );
+    assert!(desk.file("plan.md").contains("| open |"));
+    let Finish::Closed(closed) = end(&[one, "2=once ada read an old commit".parse()?])? else {
+        return Err("the row was over".into());
+    };
+    let said = closed.task.events.iter().rev().find_map(|event| match &event.body {
+        Body::Finished(finished) => Some(&finished.met),
+        _ => None,
+    });
+    let said = said.ok_or("no end")?;
+    assert_eq!(said[0].what, "`cargo test` ended red 5 times: 10 min");
+    assert_eq!(said[0].said, MetSaid::Once("the runner had no disk left".into()));
+    assert_eq!(said.len(), 2);
+    Ok(())
+}
+
+/// Break: ask whoever ends the row, and a lead has to say why another's tests were red.
+#[test]
+fn only_the_owner_of_a_row_is_asked_what_went_wrong() -> Outcome {
+    let desk = hard()?;
+    let runs = Red(5);
+    let done = How::Done(Done {
+        runs: Some(&runs),
+        seen: Some(&LOOK.parse()?),
+        parts: &["1=done".parse()?],
+        ..Done::default()
+    });
+    desk.ended("team-lead", "A", done)?;
+    Ok(())
+}
+
+/// Break: take any text for an answer, and `nothing` ends every row again.
+#[test]
+fn an_answer_is_a_note_or_a_reason_of_a_few_words() {
+    for text in ["1=N-0012", "2=once the runner had no disk"] {
+        let answer: MetAnswer = text.parse().expect("an answer");
+        assert_eq!(answer.to_string(), text);
+    }
+    for text in [
+        "1=nothing",
+        "1=once",
+        "1=once bad luck",
+        "1=oncethe runner had none",
+        "N-0012",
+        "x=N-0012",
+    ] {
+        assert!(text.parse::<MetAnswer>().is_err(), "{text}");
+    }
 }

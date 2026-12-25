@@ -443,6 +443,20 @@ impl Runs {
         self.only(|_| true)
     }
 
+    /// The runs added at `since` or later, the newest first, by their files alone. One that does not read is left out with
+    /// a warning.
+    pub fn added_since(&self, since: At) -> Result<Vec<Entry>, RunsError> {
+        let mut found = Vec::new();
+        for id in self.ids()?.into_iter().rev() {
+            match Runs::read::<Entry>(&self.file(id, "json")) {
+                Ok(Some(entry)) if entry.added < since => break,
+                Ok(entry) => found.extend(entry),
+                Err(error) => tracing::warn!(id, %error, "co_run::runs::Runs::added_since: a run is left out"),
+            }
+        }
+        Ok(found)
+    }
+
     /// The tasks for which a run of the member named `owner` waits or goes on; none among them for a run that names no
     /// task. `over` is what the caller found over before.
     pub fn queued(&self, owner: &str, over: &mut Over) -> Result<BTreeSet<Option<TaskId>>, RunsError> {

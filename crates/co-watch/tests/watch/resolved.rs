@@ -82,6 +82,7 @@ impl Desk {
                 dropped: None,
                 seen: None,
                 parts: Vec::new(),
+                met: Vec::new(),
             },
         );
     }
@@ -608,6 +609,7 @@ fn a_row_that_somebody_gave_up_reaches_the_lead_with_the_reason() {
             dropped: Some("no use".to_owned()),
             seen: None,
             parts: Vec::new(),
+            met: Vec::new(),
         },
     );
     desk.after(&["| Mark | dry-developer | | dropped |", other]);

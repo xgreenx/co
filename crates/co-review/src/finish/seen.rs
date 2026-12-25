@@ -6,6 +6,7 @@ use std::str::FromStr;
 use co_core::{Refusal, Refuses};
 use thiserror::Error;
 
+use super::met::Asked;
 use super::whole::Whole;
 use super::{Done, Ending, Proof};
 
@@ -62,11 +63,11 @@ impl Ending<'_> {
         )
     }
 
-    /// Refuses the end that `done` tells of, by which its row leaves `results`, while a word of what was seen or of a
-    /// sentence of `whole` is missing, with the command to send: the one typed, and what it lacks.
-    pub(crate) fn told(&self, done: Done<'_>, results: &[String], whole: &Whole) -> Result<(), Refusal> {
+    /// Refuses the end that `done` tells of, by which its row leaves `results`, while a word of what was seen, of a
+    /// sentence of `whole` or of what `asked` tells is missing, with the command to send: the one typed, and what it lacks.
+    pub(crate) fn told(&self, done: Done<'_>, results: &[String], whole: &Whole, asked: &Asked) -> Result<(), Refusal> {
         let unseen = done.seen.is_none() && self.changes_a_program(results);
-        if !unseen && whole.open.is_empty() {
+        if !unseen && whole.open.is_empty() && asked.answered() {
             return Ok(());
         }
         let (task, id) = (&self.task.id, self.row.id());
@@ -74,7 +75,8 @@ impl Ending<'_> {
         let quoted = |flag, text: String| format!(" --{flag} {}", shlex::try_quote(&text).unwrap_or_default());
         let left = done.results.iter().map(|proof| quoted("result", proof.to_string()));
         let parts = done.parts.iter().map(|part| format!(" --part {part}"));
-        let mut typed: String = left.chain(parts).collect();
+        let met = done.met.iter().map(|answer| quoted("met", answer.to_string()));
+        let mut typed: String = left.chain(parts).chain(met).collect();
         typed.extend(done.seen.map(|seen| quoted("seen", seen.to_string())));
         if unseen {
             why += "It changes a program, so say what was seen of it live. Look at it where it runs, then say in one line \
@@ -87,6 +89,13 @@ impl Ending<'_> {
                  not done goes to an open row: `--part <number>=<row>`.\n"
             );
             typed += &whole.lacks();
+        }
+        if !asked.answered() {
+            why += &format!(
+                "This went wrong on the way, by the records, the dearest first:{asked}\nFor each, what keeps it from the \
+                 next member? A note you wrote (`co memory propose`), or why it was a single case.\n"
+            );
+            typed += &asked.lacks();
         }
         Err(Refusal::new(format!(
             "row {id} of {task} does not end yet.\n{why}co finish {task} {id}{typed}"
