@@ -1,8 +1,9 @@
-//! The rows their member works on no more. One whose member left the staff is free again at once. Where nothing shows
-//! work on a row for a day, its member is asked, and the row is free again once the question stood open for a day. A day
-//! is 24 hours in which the member could work: none counts in which nobody did, the owner held all work, or the member
-//! was off, at its plan's limit or stuck at a question in its window. The log says what `co` knows of the work, the
-//! member and the task's lead hear it, and the duty over the rows that wait no more offers it.
+//! The rows their member works on no more. One whose member left the staff or is set to off is free again at once. Where
+//! nothing shows work on a row for a day, its member is asked, and the row is free again once the question stood open for
+//! a day. A day is 24 hours in which the member could work: none counts in which nobody did, the owner held all work, or
+//! the member was at its plan's limit or stuck at a question in its window. One that stood at a question there for a day
+//! by the clock keeps its rows, and the leads of their tasks hear it. The log says what `co` knows of the work, the member
+//! and the task's lead hear it, and the duty over the rows that wait no more offers it.
 
 mod clones;
 mod still;
@@ -87,6 +88,20 @@ pub struct RowfreeTold {
     /// When each member with a taken row could not work, by its name, as the passes found it.
     #[serde(default)]
     still: BTreeMap<String, Still>,
+    /// Each member with a taken row that stands at a question in its window, by its name.
+    #[serde(default)]
+    stuck: BTreeMap<String, AtQuestion>,
+}
+
+/// A question in a member's window that holds its turn up.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct AtQuestion {
+    /// Since when, as the session's record says.
+    since: Option<At>,
+    /// When a pass first found it, for a record that says no moment.
+    seen: Timestamp,
+    /// Whether the leads heard of it.
+    told: bool,
 }
 
 /// A member asked whether it still works on its row.
@@ -330,9 +345,10 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         members.retain(|name, _| takers.contains(name.as_str()));
         for member in staff.iter().filter(|member| takers.contains(member.name.as_str())) {
             let stops = match member.state {
-                Presence::Off | Presence::Stuck => true,
+                Presence::Stuck => true,
                 Presence::Idle => self.attendance.limited(member),
-                Presence::Working | Presence::Headless | Presence::Down => false,
+                // The rows of one that is off are free.
+                Presence::Off | Presence::Working | Presence::Headless | Presence::Down => false,
             };
             if !stops {
                 continue;
@@ -353,14 +369,16 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         let clones = Clones::of(&self.work, taken.by, &*self.runner);
         let take = taken.task.row_takes.get(taken.row.id());
         let repos = take.map_or(&[][..], |take| &take.repos);
-        let Some(taker) = taken.taker() else {
+        let over = |because: &str| {
             let worked = clones.worked(repos).unwrap_or_default();
-            return Ok(Found::Over(taken.left(
-                "is no longer on the staff".to_owned(),
-                &clones,
-                &worked,
-            )));
+            Ok(Found::Over(taken.left(because.to_owned(), &clones, &worked)))
         };
+        let Some(taker) = taken.taker() else {
+            return over("is no longer on the staff");
+        };
+        if taker.state == Presence::Off {
+            return over("is set to off");
+        }
         let ended = |asked: &&mut Asked| asked.answered.is_none() && !self.stands(taker, asked, now);
         if let Some(asked) = asked.as_mut().filter(ended) {
             asked.answered = Some(now);
@@ -407,6 +425,52 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
                 Ok(Found::Quiet(asked, Some(tell)))
             }
         }
+    }
+
+    /// Notes in `told` who of the takers stands at a question, and tells each lead of their rows of one that stood a day.
+    fn stuck(&self, look: &Look, open: &[Arc<Task>], roster: &Roster, told: &mut RowfreeTold) -> Vec<Tell> {
+        let mut before = mem::take(&mut told.stuck);
+        let mut tells = Vec::new();
+        for member in look.staff.iter().filter(|member| member.state == Presence::Stuck) {
+            let mut rows: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+            for task in open {
+                let taken = look.waits.rows(&task.id).iter().filter(|row| row.unfinished());
+                let taken = taken.filter_map(|row| Taken::of(look, task, row));
+                for taken in taken.filter(|taken| taken.by == member.name) {
+                    let lead = task.standing_lead(roster).unwrap_or(MANAGER);
+                    let row = format!("{} `{}`", task.id, taken.row.id());
+                    rows.entry(lead).or_default().push(row);
+                }
+            }
+            if rows.is_empty() {
+                continue;
+            }
+            let same = before.remove(&member.name).filter(|was| was.since == member.since);
+            let mut question = same.unwrap_or(AtQuestion {
+                since: member.since,
+                seen: look.now,
+                told: false,
+            });
+            let from = question.since.map_or(question.seen, Timestamp::from);
+            if !question.told && look.now.duration_since(from) >= QUIET {
+                question.told = true;
+                // A lead that stands there itself can't decide.
+                tells.extend(rows.into_iter().map(|(lead, rows)| {
+                    let to = if lead == member.session { MANAGER } else { lead };
+                    let text = format!(
+                        "**{} has stood at a question in its own window since {}** and can't go on until a person answers \
+                         it there. It keeps what it took: {}. Leave it there, or give it to another with `{} plan`.",
+                        member.name,
+                        At::from(from),
+                        rows.join(", "),
+                        self.co.display()
+                    );
+                    Tell::ask(to, text, Wake::Now)
+                }));
+            }
+            told.stuck.insert(member.name.clone(), question);
+        }
+        tells
     }
 
     /// Whether `asked` stands open in the queue of `taker`.
@@ -515,6 +579,7 @@ impl<A: Limits, B: TakesBack> Duty for Rowfree<A, B> {
                 tells.extend(self.tells(task, left, &roster, &look.staff));
             }
         }
+        tells.extend(self.stuck(&look, &open, &roster, told));
         told.heard = Some(counts(&after));
         told.looked = Some(now);
         told.still = look.members;
