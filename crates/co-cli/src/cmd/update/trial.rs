@@ -456,9 +456,8 @@ impl<'a> Running<'a> {
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        if !self.ended {
-            kill_process(Pid::from_child(&self.child), Signal::TERM).ok();
-        }
+        // One that ended already takes no signal; one that closed its log alone ends by it.
+        kill_process(Pid::from_child(&self.child), Signal::TERM).ok();
         let began = Instant::now();
         while !self.ended {
             match self.heard.recv_timeout(END.saturating_sub(began.elapsed())) {
