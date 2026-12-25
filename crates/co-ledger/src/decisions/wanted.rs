@@ -11,6 +11,8 @@ pub enum Wanted {
     Nothing,
     /// These features, each with its task.
     Features(Vec<FeatureName>),
+    /// Nobody has said yet: the words came from the owner's page, which asks him nothing of features.
+    Unsaid,
 }
 
 impl From<Vec<FeatureName>> for Wanted {

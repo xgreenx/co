@@ -181,6 +181,13 @@ enum Row {
         by: String,
         at: At,
     },
+    /// What the words of decision `id` ask to be built, said after it was recorded. The last one counts.
+    Wanted {
+        id: DecisionId,
+        wanted: Wanted,
+        by: String,
+        at: At,
+    },
     /// Decision `id` over, because its event happened or it fell away.
     Ended {
         id: DecisionId,
@@ -188,6 +195,9 @@ enum Row {
         by: String,
         at: At,
     },
+    /// A kind this version does not know.
+    #[serde(other)]
+    Other,
 }
 
 /// Why a draft or a decision's source does not check against the store.
@@ -316,8 +326,19 @@ impl FromStr for Ledger {
                         ended.remove(&id);
                     }
                 }
+                Row::Wanted { id, wanted, .. } => {
+                    if let Some(decision) = every.get_mut(&id) {
+                        decision.wanted = Some(wanted);
+                    }
+                }
                 Row::Ended { id, why, .. } => {
                     ended.insert(id, why);
+                }
+                Row::Other => {
+                    tracing::warn!(
+                        row = lines,
+                        "co_ledger::decisions: a row of a kind this version does not know"
+                    );
                 }
             }
         }
