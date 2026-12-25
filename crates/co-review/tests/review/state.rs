@@ -345,6 +345,20 @@ fn a_prs_checks_and_the_rest_of_it_are_asked_together() -> Outcome {
     Ok(())
 }
 
+/// Breaks: ask for the files once the head is known, and whoever reads the state waits one answer longer; or ask for them
+/// again where the first list is there.
+#[test]
+fn the_files_of_a_state_to_read_are_asked_for_once_and_beside_its_checks() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let mut github = Answers::passing().github(URL)?;
+    github.files.insert(URL.to_owned(), vec!["shop.rs".to_owned()]);
+    let beside = [Read::Files, Read::Batch(Batch::Checks), Read::Batch(Batch::MergeStates)];
+    github.together = vec![Together::new(beside.to_vec(), 3)];
+    desk.co("developer").stands(&github, &URL.parse()?)?;
+    assert_eq!(github.file_reads.into_inner(), 1);
+    Ok(())
+}
+
 /// A push between the two answers has both asked again, once. Break: take the first two as they are, and the older head's
 /// answer stands beside the newer one's checks; ask until they agree, and the second case prints.
 #[test]
