@@ -87,6 +87,14 @@ impl Command for SettingsArgs {
     /// first that does not read is the refusal. A switch that a file leaves out is told on standard error: `co update`
     /// reads the names.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        if let Some(Alone::Check { folder }) = self.alone {
+            let found = Found::at(&folder.map_or_else(|| ctx.company.main_checkout(), Ok)?)?;
+            ctx.out.print(&found)?;
+            return Ok(match found.is_empty() {
+                true => ExitCode::SUCCESS,
+                false => ExitCode::FAILURE,
+            });
+        }
         let main = ctx.company.main_checkout()?;
         let build = Build::at(main.join("build"));
         match self.alone {
@@ -111,15 +119,7 @@ impl Command for SettingsArgs {
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            Some(Alone::Check { folder }) => {
-                let found = Found::at(&folder.unwrap_or(main))?;
-                ctx.out.print(&found)?;
-                return Ok(match found.is_empty() {
-                    true => ExitCode::SUCCESS,
-                    false => ExitCode::FAILURE,
-                });
-            }
-            None => {}
+            Some(Alone::Check { .. }) | None => {}
         }
         for setting in Setting::ALL {
             setting
