@@ -41,7 +41,12 @@ pub enum Untyped {
     /// A state that is neither `open` nor `held (<why>)`, nor the one it had.
     State(String),
     /// That it is done, which `co finish` alone writes.
-    Done { task: String, row: String },
+    Done {
+        /// The plan's task.
+        task: String,
+        /// The row's id.
+        row: String,
+    },
     /// A take added, changed or taken away.
     Took,
     /// A name in its `after` cell that is no row of any plan, nor a request, release, day or question.
