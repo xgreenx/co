@@ -92,13 +92,13 @@ fn missed(task: &Task, own: &str, since: Timestamp, until: Timestamp) -> Vec<(Ti
 }
 
 impl Company<'_> {
-    /// What the reviews of `own` in `tasks` missed by `until`, the newest first. Each once: nothing it answered for, and nothing of
-    /// a closed task, whose words stay with its members.
+    /// What the reviews of `own` in `tasks` missed by `until`, the newest first. Each once: nothing it answered for, on
+    /// whichever task, and nothing of a closed one, whose words stay with its members.
     fn owed(&self, tasks: &[Arc<Task>], own: &str, until: Timestamp) -> Result<Vec<Met>, CompanyError> {
         let closed = self.build.closed_tasks()?;
         let mut said = BTreeSet::new();
         let mut found = Vec::new();
-        for task in tasks.iter().filter(|task| closed.named(&task.id).is_none()) {
+        for task in tasks {
             for event in &task.events {
                 if let Body::ReviewsJudged(judged) = &event.body
                     && task.member_id(&event.session) == own
@@ -106,7 +106,9 @@ impl Company<'_> {
                     said.extend(judged.met.iter().map(|end| end.what.clone()));
                 }
             }
-            found.extend(missed(task, own, until - RECENT, until));
+            if closed.named(&task.id).is_none() {
+                found.extend(missed(task, own, until - RECENT, until));
+            }
         }
         found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         let open = found.into_iter().map(|(_, met)| met);

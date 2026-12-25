@@ -82,6 +82,23 @@ fn a_member_says_what_keeps_its_next_review_from_what_the_last_one_missed() -> O
     Ok(())
 }
 
+/// Break: read the answers of no closed task, and one given with a verdict there is asked for again.
+#[test]
+fn an_answer_with_a_verdict_on_a_closed_task_counts() -> Outcome {
+    let desk = overlooked()?;
+    let desk = desk.later();
+    desk.write_as("peer", approve(pr!(22), "developer", &[]))?;
+    let mut closed = desk.open_task("Another")?;
+    while closed != "T-0008" {
+        closed = desk.open_task("Another")?;
+    }
+    desk.co("peer")
+        .judge_reviews(&closed.parse()?, &["1=once the door was new".parse()?])?;
+    assert_eq!(desk.co("peer").overlooked()?.to_string(), "");
+    desk.co("peer").judge_reviews(desk.id(), &[])?;
+    Ok(())
+}
+
 /// Break: refuse a verdict for what showed after the member's last one, which it has not read yet.
 #[test]
 fn a_verdict_is_not_held_for_what_its_member_has_not_read() -> Outcome {
