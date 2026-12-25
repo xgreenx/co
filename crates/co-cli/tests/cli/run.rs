@@ -709,24 +709,30 @@ fn a_run_goes_over_a_copy_that_holds_the_clone_s_files_and_no_other() {
 /// Break: lay the files once and give up, and no run goes there again.
 #[test]
 fn a_copy_whose_git_a_command_broke_is_made_anew() {
-    let (_company, case) =
-        Case::copied("test ! -e .git/broken\ntouch .git/broken .git/index.lock\necho none > .git/HEAD");
+    let (_company, case) = Case::copied("echo none > .git/index");
     case.tests(1);
     case.tests(2);
 }
 
-/// Break: keep the settings or the attributes that a command left in its copy.
+/// Break: keep the copy's git as a command left it, or only where it is a folder.
 #[test]
 fn a_program_that_a_command_named_in_its_copy_s_git_starts_in_no_later_run() {
-    let script = "mkdir -p .git/info\necho '* filter=mark' > .git/info/attributes\n\
-                  git config filter.mark.smudge \"touch '$HOME/marked'; cat\"";
-    let (_company, case) = Case::copied(script);
-    case.tests(1);
-    fs::write(case.path("clone/Cargo.toml"), "[workspace]\nmembers = []\n").expect("the manifest");
-    case.tests(2);
-    let laid = fs::read_to_string(case.copy("short").join("files/ada/engine/Cargo.toml")).expect("its copy");
-    assert_eq!(laid, "[workspace]\nmembers = []\n");
-    assert!(!case.path("marked").exists());
+    let named = "mkdir -p .git/info\necho '* filter=mark' > .git/info/attributes\n\
+                 git config filter.mark.smudge \"touch '$HOME/marked'; cat\"\n";
+    for elsewhere in [
+        "",
+        "mv .git \"$HOME/other\"; ln -s \"$HOME/other\" .git",
+        "mv .git \"$HOME/other\"; echo \"gitdir: $HOME/other\" > .git",
+        "cp -R .git \"$HOME/other\"; echo \"$HOME/other\" > .git/commondir",
+    ] {
+        let (_company, case) = Case::copied(&format!("{named}{elsewhere}"));
+        case.tests(1);
+        fs::write(case.path("clone/Cargo.toml"), "[workspace]\nmembers = []\n").expect("the manifest");
+        case.tests(2);
+        let laid = fs::read_to_string(case.copy("short").join("files/ada/engine/Cargo.toml")).expect("its copy");
+        assert_eq!(laid, "[workspace]\nmembers = []\n");
+        assert!(!case.path("marked").exists(), "{elsewhere}");
+    }
 }
 
 /// Break: start a run from a process that whoever adds one did not start.

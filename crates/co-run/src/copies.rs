@@ -181,18 +181,20 @@ impl Copy {
     fn fill(&self, objects: &str, tree: &Sha) -> Result<(), CopyError> {
         fs::create_dir_all(&self.files).map_err(CopyError::io(&self.files))?;
         let own = self.files.join(".git");
-        // A command writes there too. Git's settings and attributes can name a program, so they are git's own at each
-        // run; without a `HEAD` it lays them as for a new repository. The index stays, by which the same files stay.
-        if fs::symlink_metadata(&own)
-            .if_there()
-            .map_err(CopyError::io(&own))?
-            .is_some_and(|at| at.is_dir())
-        {
-            for laid in ["config", "config.worktree", "info/attributes", "HEAD"].map(|name| own.join(name)) {
-                fs::remove_file(&laid).if_there().map_err(CopyError::io(&laid))?;
-            }
+        // A command writes there too, and git's settings, its attributes or a link to another repository can name a
+        // program. The index names none: it alone stays, by which the same files stay.
+        let index = fs::read(own.join("index")).ok();
+        match fs::symlink_metadata(&own).if_there().map_err(CopyError::io(&own))? {
+            Some(at) if at.is_dir() => fs::remove_dir_all(&own),
+            Some(_) => fs::remove_file(&own),
+            None => Ok(()),
         }
+        .map_err(CopyError::io(&own))?;
         Copy::git(&self.files, &["init", "-q", "-b", "main", "--template="])?;
+        if let Some(index) = index {
+            let kept = own.join("index");
+            fs::write(&kept, index).map_err(CopyError::io(&kept))?;
+        }
         // The objects stay the clone's: the copy reads them there, and none piles up here.
         let info = own.join("objects/info");
         fs::create_dir_all(&info).map_err(CopyError::io(&info))?;
