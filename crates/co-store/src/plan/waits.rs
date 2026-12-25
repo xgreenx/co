@@ -427,7 +427,8 @@ impl Row {
         self.standing() == WAITING
     }
 
-    /// What the words of its hold name that ends without a word of anybody: requests, releases, days and questions.
+    /// What the words of its hold name that ends without a word of anybody: requests, releases, runs, days and
+    /// questions.
     pub fn held_for(&self) -> Vec<Need> {
         let words = self.on_hold().unwrap_or_default().split_whitespace();
         let names = words.map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()));

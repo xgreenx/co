@@ -27,7 +27,7 @@ struct Desk {
 }
 
 impl Desk {
-    /// One row for each run of `named`.
+    /// One row for each run of `named`, and one that has ended, which waited for run 901.
     fn open(named: &[u64]) -> Desk {
         let (tasks, company) = (TaskFolder::open(), duties::Desk::new());
         tasks.create("a tool", &session("local_lead"));
@@ -35,7 +35,9 @@ impl Desk {
             .iter()
             .map(|run| format!("| Row{run} | dry-peer | run {run} | waiting |\n"))
             .collect();
-        let text = format!("| task | owner | after | state |\n|---|---|---|---|\n{rows}");
+        let text = format!(
+            "| task | owner | after | state |\n|---|---|---|---|\n{rows}| Past | dry-peer | run 901 | done |\n"
+        );
         let plan = tasks.root().join(TASK).join(TaskFile::Plan.to_string());
         std::fs::write(plan, text).expect("a plan");
         let queue = tempfile::tempdir().expect("a folder");
@@ -89,7 +91,8 @@ impl Desk {
     }
 }
 
-/// Breaks: record a run that still waits; record one again whose log has it; leave out one that the queue does not hold.
+/// Breaks: record a run that still waits; record one again whose log has it; leave out one that the queue does not hold;
+/// or look for one that an ended row waited for.
 #[test]
 fn a_run_that_a_row_waits_for_is_recorded_once_it_is_over() {
     let mut desk = Desk::open(&[1, 2, 900]);
