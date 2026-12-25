@@ -81,7 +81,7 @@ use cmd::{
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
 use co_core::{
-    Build, Clock, Config, EachWay, Env, Home, Pid, Refusal, RoleSettings, SessionRecords, System, SystemClock,
+    Build, Clock, Config, EachWay, Env, Home, Pid, Proc, Refusal, RoleSettings, SessionRecords, System, SystemClock,
 };
 use co_messages::files::Files;
 use co_messages::members::KeptStaff;
@@ -549,6 +549,12 @@ impl<'a> Company<'a> {
             return Ok(self.session()?.claude.clone());
         }
         Ok(Company::user_records()?.conversation(&Pid::own().ancestors()))
+    }
+
+    /// Whether the claude that runs the command was started inside another one; beside a `CO_STORE` folder, which the
+    /// environment names the session of, never.
+    pub(crate) fn nested(&self) -> Result<bool, Refusal> {
+        Ok(self.copy()?.is_none() && Proc::nested(&Pid::own().ancestors()))
     }
 
     /// Claude Code's records of its running sessions, under [`Company::user_home`].

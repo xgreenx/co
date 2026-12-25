@@ -158,6 +158,11 @@ impl Proc {
                     .get(1)
                     .is_some_and(|a| a.ends_with("@anthropic-ai/claude-code/cli.js"))
     }
+
+    /// Whether the claude next above in `chain`, a process and its ancestors, runs inside another one.
+    pub fn nested(chain: &[Proc]) -> bool {
+        chain.iter().filter(|proc| proc.is_claude()).nth(1).is_some()
+    }
 }
 
 /// Claude Code's record of a running claude, `~/.claude/sessions/<pid>.json`.

@@ -363,6 +363,20 @@ fn claude(argv: &[&str], recorded: &str) -> (tempfile::TempDir, SessionRecords, 
     (dir, records, vec![proc])
 }
 
+/// Break: count every process of the chain, and a claude's own shell makes it a nested one.
+#[test]
+fn a_claude_inside_another_one_is_nested() {
+    let (_dir, _records, own) = claude(&["claude"], "X");
+    let shell = Proc {
+        exe: "/bin/zsh".to_owned(),
+        ..own[0].clone()
+    };
+    let chain = |inner: &[&Proc]| inner.iter().map(|proc| (*proc).clone()).collect::<Vec<_>>();
+    assert!(!Proc::nested(&chain(&[&shell, &own[0]])));
+    assert!(Proc::nested(&chain(&[&shell, &own[0], &shell, &own[0]])));
+    assert!(!Proc::nested(&[]));
+}
+
 /// A session the desktop app resumed runs with `--resume` alone: its conversation is the one that flag names, which the
 /// app's own id says nothing of.
 #[test]
