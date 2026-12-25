@@ -313,5 +313,6 @@ pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
         since_bytes: 0,
         unled: false,
         beside: None,
+        back: Vec::new(),
     }
 }

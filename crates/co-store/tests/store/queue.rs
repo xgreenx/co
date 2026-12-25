@@ -187,6 +187,7 @@ impl Case {
             since_bytes: 0,
             unled: false,
             beside: None,
+            back: Vec::new(),
         };
         self.by(who, verdict)
     }

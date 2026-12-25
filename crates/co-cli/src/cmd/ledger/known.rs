@@ -1,4 +1,4 @@
-//! The notes part of `co recall`: the live notes nearest to a question, by their words and by their meaning, and the
+//! The notes part of `co recall`: the shown notes nearest to a question, by their words and by their meaning, and the
 //! topics of those for the roles of the member who asks.
 
 use std::fmt;
@@ -62,7 +62,7 @@ impl<'k> Known<'k> {
 
     /// The `limit` notes nearest to `question` of those that may answer it, whoever asks, each with its roles, its
     /// places and its source; with `repo`, those of that repository alone. By words and by meaning; by words where the
-    /// model is missing or does not run. One line where none answers, and nothing while no note is live.
+    /// model is missing or does not run. One line where none answers, and nothing while no note is shown.
     pub(crate) fn answer(&self, question: &str, limit: usize, repo: Option<&Repo>) -> Answered {
         let about =
             |standing: &&Standing| repo.is_none_or(|repo| standing.note.places().any(|place| place == repo.as_str()));
@@ -90,7 +90,7 @@ impl<'k> Known<'k> {
                 }
                 answered.rest.push_str(&format!("\n{WRONG}\n"));
             }
-            None if self.notes.live().next().is_some() => {
+            None if self.notes.shown().next().is_some() => {
                 let on = repo.map_or_else(String::new, |repo| format!(" about {repo}"));
                 answered.rest = match Notes::asks_ids(question) {
                     true => format!("\nNo note{on} names it.\n"),

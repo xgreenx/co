@@ -3,7 +3,8 @@
 //! `changes`, its judgement of each finding there. co checks the fields, renders the thread text and keeps the tags
 //! on the verdict. `read` is the reviewer's own word on what it read: the whole change, or only the change since its
 //! own last verdict. `answers` judges the author's answers to the questions its change was asked, and `own` answers those
-//! of the reviewer's role ([`crate::answers`]).
+//! of the reviewer's role ([`crate::answers`]). An approve names in `back` the files whose change after it brings the
+//! request back to its reviewer.
 //!
 //! The file is one JSON object:
 //!
@@ -29,6 +30,7 @@ use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 
 use crate::answers::{Entry, Given, Own};
+use crate::back::Back;
 use crate::fence::VerdictText;
 use crate::verdict::Said;
 
@@ -167,7 +169,7 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Word<T> {
 }
 
 /// A finding's `where`: the files of the diff it names at their lines, `a.py:12, b.py:30 (its caller)`.
-struct Place<'a>(&'a str);
+pub(crate) struct Place<'a>(pub(crate) &'a str);
 
 impl Place<'_> {
     /// Whether `c` stands between two paths.
@@ -178,7 +180,7 @@ impl Place<'_> {
     /// Where it first names `path` whole: at the start or after a separator, and before a `:`, a separator, the
     /// sentence's dots or the end, trying every place `path` starts, overlapping ones too. A path with parentheses,
     /// spaces or commas is matched as it stands; an empty path names nothing.
-    fn names(&self, path: &str) -> Option<usize> {
+    pub(crate) fn names(&self, path: &str) -> Option<usize> {
         if path.is_empty() {
             return None;
         }
@@ -275,6 +277,8 @@ pub struct Findings {
     answers: Vec<Given>,
     #[serde(default)]
     own: Vec<Own>,
+    #[serde(default)]
+    back: Option<Back>,
 }
 
 impl Findings {
@@ -322,6 +326,11 @@ impl Findings {
     /// Its answers to the questions of the reviewer's role.
     pub(crate) fn own(&self) -> &[Own] {
         &self.own
+    }
+
+    /// The globs of the files whose change after it brings the request back to its reviewer; none where it names none.
+    pub(crate) fn back(&self) -> Option<&[String]> {
+        self.back.as_ref().map(Back::globs)
     }
 
     /// Each finding as the verdict's event keeps it, in the order the thread numbers them.
@@ -482,6 +491,12 @@ impl Findings {
                 (false, None, None) => format!("- {}: not fixed", p.finding),
             });
             parts.push(format!("Prior findings:\n{}", judged.collect::<Vec<_>>().join("\n")));
+        }
+        if let Some(back) = &self.back {
+            parts.push(format!(
+                "Back to me when one of these changes: `{}`",
+                back.globs().join("`, `")
+            ));
         }
         parts.join("\n\n")
     }

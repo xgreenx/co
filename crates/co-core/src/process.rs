@@ -283,14 +283,6 @@ impl SessionRecords {
         Some((headless.clone(), Some(headless)))
     }
 
-    /// These records with the harness members' launchers, which name the callers no Claude Code process runs above.
-    pub fn with_launchers(self, launchers: LauncherRoots) -> Callers {
-        Callers {
-            records: self,
-            launchers,
-        }
-    }
-
     /// The conversation of the outermost claude in `chain`: its flag's, else its record's. A `/clear` changes only the
     /// record, a file the user can write: it then counts where `began`, the staff log's last, names the same one.
     pub fn conversation(&self, chain: &[Proc], began: Option<&str>) -> Option<String> {
@@ -306,26 +298,6 @@ impl SessionRecords {
             (Some(a), _) => Some(a.to_owned()),
             (None, r) => r,
         }
-    }
-}
-
-/// Who runs a process: the Claude Code session above it, else the harness member whose launcher it descends from.
-#[derive(Clone)]
-pub struct Callers {
-    /// The records Claude Code keeps of its running claudes.
-    pub records: SessionRecords,
-    /// The harness members' launchers.
-    pub launchers: LauncherRoots,
-}
-
-impl Callers {
-    /// The session id and Claude session id of `chain`'s caller: the outermost Claude Code process's
-    /// ([`SessionRecords::claude_session`]), else the session of the harness member whose launcher is an ancestor
-    /// ([`LauncherRoots::session`]), which runs no Claude conversation.
-    pub fn session(&self, chain: &[Proc]) -> Option<(String, Option<String>)> {
-        self.records
-            .claude_session(chain)
-            .or_else(|| self.launchers.session(chain).map(|id| (id, None)))
     }
 }
 

@@ -60,7 +60,7 @@ enum Action {
         /// Its text; - reads standard input.
         #[arg(long)]
         body_file: BodyFile,
-        /// Keep the note without another look at where its event would have come.
+        /// Keep the note; where its event would have come is shown all the same.
         #[arg(long)]
         save: bool,
     },
