@@ -1,7 +1,6 @@
 //! `co take`: a standing member takes an open plan row marked free for its role, and holds that role on the
 //! task in the repos the row works in.
 
-use std::collections::BTreeSet;
 use std::fs;
 
 use co_core::{Assigned, Body, Paused, Refusal, Resumed, StaffLimits, StepTaken, TakeSaid, Taken};
@@ -625,9 +624,7 @@ fn a_paused_task_gives_and_offers_no_row() -> Outcome {
     let task = desk.store().load(&desk.task)?;
     let (roster, limits) = (Roster::of(desk.store())?, StaffLimits::default());
     let rows = Plan::from(PLAN).open_rows().into_iter();
-    let freed: Vec<Freed> = rows
-        .filter_map(|row| Freed::of(row, &task, &roster, &BTreeSet::new(), &limits))
-        .collect();
+    let freed: Vec<Freed> = rows.filter_map(|row| Freed::of(row, &task, &roster, &limits)).collect();
     assert!(!freed.is_empty());
     for row in &freed {
         let why = row.takers.as_ref().map_err(Refusal::reason);

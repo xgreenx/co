@@ -81,7 +81,7 @@ impl Offers {
 fn while_work_is_held_only_a_row_left_out_is_taken() {
     let case = Case::new();
     case.plans();
-    case.co("dev-1", &["take", &case.task, "Page"]);
+    case.co("dev-1", &["take", &case.task, "Page", "--alone", "the page first"]);
     case.holds(&["Fee"]);
 
     let report = case.home.path().join("report.md");
