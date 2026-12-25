@@ -2335,15 +2335,15 @@ impl List<'_> {
 }
 
 /// A line that a text runs inside its words.
-struct Inner<'t> {
-    line: &'t str,
+pub(crate) struct Inner<'t> {
+    pub(crate) line: &'t str,
     /// Whether what it prints is read as a file, as in `sort <(ls)` and zsh's `sort =(ls)`: names only for a command that takes names.
     as_file: bool,
 }
 
 /// A text whose `$(…)`, `<(…)`, `=(…)` and backticks the shell runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Text {
+pub(crate) enum Text {
     /// A command line: in single quotes nothing runs.
     Line,
     /// A heredoc's text, where quotes are characters.
@@ -2367,7 +2367,7 @@ enum Within {
 
 impl Text {
     /// The commands `text` runs inside its words, each with those inside it. One that stays open runs to the end.
-    fn inner(self, text: &str) -> Vec<Inner<'_>> {
+    pub(crate) fn inner(self, text: &str) -> Vec<Inner<'_>> {
         let mut found = Vec::new();
         let mut within: Vec<Within> = Vec::new();
         let runs = |w: &Within| matches!(w, Within::Dollar(_) | Within::Ticks(_) | Within::File(_));
