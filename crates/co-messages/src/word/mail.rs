@@ -40,12 +40,13 @@ pub struct WordMail {
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
-/// A message of a word: whom it is addressed to, whom that names, whether it asks for an answer, and what co adds below
-/// the word.
+/// A message of a word: whom it is addressed to, whom that names, whether it asks for an answer, and what co adds above
+/// and below the word.
 struct Letter<'a> {
     address: &'a str,
     to: Vec<String>,
     asks: bool,
+    head: String,
     note: String,
 }
 
@@ -142,11 +143,12 @@ impl WordMail {
         }
     }
 
-    /// An answer to a question of a task ends it. A line goes to its member, a question back to who asked the item's, and
-    /// a sentence about a task to the task's team lead, each with a copy to the managers. An answer to an item that asks no
-    /// question goes to the managers, who read who else got it, and to the members the item names as waiting for it.
-    /// One whose reader is off or left since goes to the managers alone, as every other word does; so does an answer to
-    /// an item that left the list, which is answered here once, by the call that sends it.
+    /// An answer to a question of a task ends it. A line goes to its member, a question back to who asked the item's,
+    /// and a sentence about a task to the task's team lead, each with a copy to the managers that says who answers. An
+    /// answer to an item that asks no question goes to the managers, who read who else got it, and to the members the
+    /// item names as waiting for it. One whose reader is off or left since goes to the managers alone, as every other
+    /// word does; so does an answer to an item that left the list, which is answered here once, by the call that sends
+    /// it.
     fn send(&self, said: &Said, text: &str) -> Result<Option<NotListed>, Refusal> {
         if self.questions.answered(said, |text| self.words.told(said, text))? {
             return Ok(None);
@@ -175,6 +177,7 @@ impl WordMail {
                     address: MANAGER,
                     to: managers,
                     asks: false,
+                    head: format!("From co: {address} answers this, and you read along.\n"),
                     note: String::new(),
                 };
                 vec![
@@ -182,6 +185,7 @@ impl WordMail {
                         address,
                         to,
                         asks: true,
+                        head: String::new(),
                         note: String::new(),
                     },
                     copy,
@@ -192,12 +196,14 @@ impl WordMail {
                     address: MANAGER,
                     to: managers,
                     asks: !said.word.as_ref().is_some_and(Word::by_program),
+                    head: String::new(),
                     note: heard.to_string(),
                 };
                 let waiting = heard.members.iter().map(|named| Letter {
                     address: &named.name,
                     to: vec![named.member.clone()],
                     asks: false,
+                    head: String::new(),
                     note: "\nFrom co: the item names you as waiting for this answer.".to_owned(),
                 });
                 iter::once(own).chain(waiting).collect()
@@ -231,7 +237,7 @@ impl Letter<'_> {
             ..WatcherNotice {
                 address: self.address.to_owned(),
                 to: self.to,
-                text: format!("{text}{}", self.note),
+                text: format!("{}{text}{}", self.head, self.note),
                 at,
                 wake: Wake::Now,
             }

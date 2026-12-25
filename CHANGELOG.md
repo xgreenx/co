@@ -20,6 +20,7 @@ What `main` has and no version yet.
 **Changed**
 
 - The machine of `docker.toml`: nothing renews its kernel by itself. Once Docker has named the same one for more than 45 days, `co docker` says so and the team lead hears it once.
+- A word of the owner's gets one answer. The managers' copy says who answers, and `co msg send owner --re` on it is refused while that member is there.
 
 ## 0.2.0
 
