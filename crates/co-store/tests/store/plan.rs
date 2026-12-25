@@ -652,8 +652,8 @@ fn a_circle_of_waits_and_a_second_row_of_one_word_are_refused() {
                 ])],
                 None
             ),
-            ("Lamp".to_owned(), vec![Untyped::Twice], None),
-            ("Lamp".to_owned(), vec![Untyped::Twice], None),
+            ("Lamp".to_owned(), vec![Untyped::Twice("Lamp".to_owned())], None),
+            ("Lamp".to_owned(), vec![Untyped::Twice("Lamp".to_owned())], None),
         ]
     );
 }
@@ -697,6 +697,63 @@ fn a_table_without_after_keeps_its_states_and_keeps_after_once_it_has_it() {
     );
     let Ok(typed) = moved.typed(&was, "T-0001", none);
     assert_eq!(typed, []);
+}
+
+/// Breaks: compare a row with the first of its word; let a taken row leave while another of its word stays.
+#[test]
+fn taken_rows_of_one_word_are_compared_by_their_whole_first_cell() {
+    let table = |header: &str, rows: &[&str]| {
+        let rule = "---|".repeat(header.split('|').count());
+        Plan::from(format!("| {header} |\n|{rule}\n{}", rows.join("\n")).as_str())
+    };
+    let was = table(
+        "task | owner | after | points",
+        &[
+            "| Done on Monday: the shelf | dev-1 (took; was free (developer)) | any | 3 |",
+            "| Done on Friday: the lamp | dev-2 (took; was free (developer)) | any | 3 |",
+        ],
+    );
+    let with_state = |rows: &[&str]| table("task | owner | after | points | state", rows);
+    let shelf = "| Done on Monday: the shelf | dev-1 (took; was free (developer)) | any | 3 | open |";
+    let lamp = "| Done on Friday: the lamp | dev-2 (took; was free (developer)) | any | 3 | open |";
+    let none = |_: &str| Ok::<_, Infallible>(Plan::from(""));
+
+    let Ok(typed) = with_state(&[shelf, lamp]).typed(&was, "T-0001", none);
+    assert_eq!(typed, []);
+
+    let Ok(typed) = with_state(&[shelf]).typed(&was, "T-0001", none);
+    let told: Vec<(String, Vec<Untyped>)> = typed.into_iter().map(|one| (one.id, one.why)).collect();
+    assert_eq!(told, [("Done".to_owned(), vec![Untyped::Left])]);
+}
+
+/// Breaks: let a new or a changed open row stand in a table without `state`; refuse a write that touches no row of one.
+#[test]
+fn a_table_of_open_rows_has_a_column_for_their_state() {
+    let plan = |shelf: &str, more: &str| {
+        Plan::from(
+            format!("## Rows\n\n| task | owner |\n|---|---|\n| Shelf {shelf} | dev-1 |\n{more}\n\n## Notes\n\nNone.\n")
+                .as_str(),
+        )
+    };
+    let none = |_: &str| Ok::<_, Infallible>(Plan::from(""));
+    let told = |after: Plan, before: &Plan| {
+        let Ok(typed) = after.typed(before, "T-0001", none);
+        typed.into_iter().map(|one| (one.id, one.why)).collect::<Vec<_>>()
+    };
+    let before = plan("of oak", "");
+    let stateless = [("Rows".to_owned(), vec![Untyped::Stateless])];
+
+    assert_eq!(
+        told(plan("of oak", "| Lamp | dev-1 |\n| Vase | dev-1 |"), &before),
+        stateless
+    );
+    assert_eq!(told(plan("of pine", ""), &before), stateless);
+    let noted = Plan::from("## Rows\n\n| task | owner |\n|---|---|\n| Shelf of oak | dev-1 |\n\n## Notes\n\nOne.\n");
+    assert_eq!(told(noted, &before), []);
+
+    let bare = Plan::from("| Task | Owner |\n|---|---|\n| Shelf | dev-1 |\n");
+    let unheaded = [("`| task | owner |`".to_owned(), vec![Untyped::Stateless])];
+    assert_eq!(told(bare, &Plan::from("")), unheaded);
 }
 
 /// Break: read a plan that does not read as one with no rows.

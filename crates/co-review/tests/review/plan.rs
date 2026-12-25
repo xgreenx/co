@@ -335,12 +335,14 @@ fn a_write_names_the_rows_that_say_nothing_of_a_feature() -> Outcome {
 #[test]
 fn a_write_names_the_untouched_rows_whose_free_cell_carries_notes() -> Outcome {
     let desk = Desk::open()?;
-    let plan = "| task | owner | files it owns |\n|---|---|---|\n| A. x | dry-developer | `a` |\n";
-    let noted = "| C. notes | free (developer): after A | `b` |\n";
+    let plan = "| task | owner | files it owns | state |\n|---|---|---|---|\n| A. x | dry-developer | `a` | open |\n";
+    let noted = "| C. notes | free (developer): after A | `b` | open |\n";
     fs::write(desk.path("plan.md"), format!("{plan}{noted}"))?;
-    let planned =
-        desk.co("manager")
-            .plan(&desk.rewrite(HandFile::Plan, &format!("{plan}{noted}| B | x | y |\n"), None))?;
+    let planned = desk.co("manager").plan(&desk.rewrite(
+        HandFile::Plan,
+        &format!("{plan}{noted}| B | x | y | open |\n"),
+        None,
+    ))?;
     assert_eq!(planned.noted_free(), ["C"]);
     let bare = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, plan, None))?;
     assert_eq!(bare.noted_free(), Vec::<String>::new());

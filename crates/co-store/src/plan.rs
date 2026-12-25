@@ -401,6 +401,16 @@ struct Table {
     body: Vec<(usize, String)>,
 }
 
+/// The heading it stands under, or its own header where none stands above it.
+impl fmt::Display for Table {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.under {
+            Some(under) => f.write_str(under.trim_start_matches('#').trim()),
+            None => write!(f, "`| {} |`", self.header.join(" | ")),
+        }
+    }
+}
+
 /// A line of a table, its cells by the heading of their column.
 #[derive(Clone, Debug)]
 pub struct TableLine<'p> {
