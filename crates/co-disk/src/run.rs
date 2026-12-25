@@ -6,12 +6,11 @@ use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
-use co_core::{Clock, IfThere as _};
+use co_core::{Clock, IfThere as _, Size};
 use co_sys::FreeSpace as _;
 
 use crate::log::{Record, RunLog, Take};
 use crate::look::{Disk, Examined, Goods, Kind, KindName, Stay};
-use crate::size::Size;
 use crate::users::{Users, UsersError};
 use co_docker::{Docker, UNHURRIED};
 

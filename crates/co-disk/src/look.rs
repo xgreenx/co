@@ -5,7 +5,7 @@ use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
-use co_core::{At, CommandRunner, IfThere as _, RunError};
+use co_core::{At, CommandRunner, IfThere as _, RunError, Size};
 use co_sys::FreeSpace as _;
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +14,6 @@ use crate::clone::Clone;
 use crate::images::Images;
 use crate::rules::{Cache, DiskRules};
 use crate::run::ASIDE;
-use crate::size::Size;
 use crate::users::{Users, UsersError};
 
 /// The build folder of a clone, at its top.

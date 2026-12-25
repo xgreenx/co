@@ -28,7 +28,7 @@ const STAY: SignedDuration = SignedDuration::from_hours(24);
 const FRESH: SignedDuration = SignedDuration::from_hours(2);
 
 /// The bytes of a GB, as `df -g` counts it.
-const GB: u64 = 1 << 30;
+pub(crate) const GB: u64 = 1 << 30;
 
 impl Runs {
     /// The programs that run `id` built and that are still there.

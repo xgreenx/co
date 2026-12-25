@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Write as _};
 use std::mem;
+use std::num::NonZeroUsize;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -20,6 +21,7 @@ use crate::copies::Copies;
 use crate::entry::{End, Entry, Out};
 use crate::lanes::{Lane, Places};
 use crate::programs::NAMED;
+use crate::quiet::Quiet;
 use crate::runs::{GRACE, Over, Runs, RunsError, Standing};
 use crate::tree::Files;
 
@@ -131,6 +133,7 @@ pub struct Turn {
     /// Held from its turn on, then by what it starts. Never unlocked: that would free the place under what the command
     /// left behind.
     build: Option<File>,
+    quiet: Quiet,
 }
 
 impl Turn {
@@ -146,9 +149,15 @@ impl Turn {
             entry: Entry { process, ..entry },
             lock,
             build: None,
+            quiet: Quiet::default(),
         };
         turn.runs.write(&turn.entry)?;
         Ok(turn)
+    }
+
+    /// The same, going quietly where `quiet` holds when its turn comes.
+    pub fn heeding(self, quiet: Quiet) -> Turn {
+        Turn { quiet, ..self }
     }
 
     /// The lane it takes its turn in.
@@ -178,7 +187,7 @@ impl Turn {
             if self.runs.taken_out(self.entry.id)?.is_some() {
                 return Ok(false);
             }
-            if let Standing::Behind(ahead) = self.runs.standing(&self.entry, places, &mut over)? {
+            if let Standing::Behind(ahead) = self.standing(places, &mut over)? {
                 ends.next(&ahead)?;
                 continue;
             }
@@ -187,7 +196,7 @@ impl Turn {
                 continue;
             }
             let order = self.runs.order()?;
-            if let Standing::First(place) = self.runs.standing(&self.entry, places, &mut over)?
+            if let Standing::First(place) = self.standing(places, &mut over)?
                 && !stop.holds()
                 && self.runs.taken_out(self.entry.id)?.is_none()
             {
@@ -203,6 +212,12 @@ impl Turn {
             }
             drop(order);
         }
+    }
+
+    /// Where the run stands now. What holds at its turn decides whether it goes quietly, not what held when it was added.
+    fn standing(&mut self, places: NonZeroUsize, over: &mut Over) -> Result<Standing, RunsError> {
+        self.entry.quiet = self.lane() != Lane::Away && self.quiet.holds();
+        self.runs.standing(&self.entry, places, over)
     }
 
     /// Runs the command, where `starts` says, and records how it ended. Gives
@@ -328,6 +343,12 @@ impl Turn {
         if builds {
             words.insert(2, NAMED.to_owned());
         }
+        // A repository's script sees to it itself.
+        let quiet = self.entry.quiet && !scripted;
+        if quiet {
+            words = self.quiet.words(words);
+        }
+        let mut output = None;
         let mut command = match (starts, &what.tree) {
             (Starts::Script(script), Some(tree)) => {
                 let mut command = Command::new(script);
@@ -345,7 +366,10 @@ impl Turn {
             (Starts::Copy(copies), Some(tree)) => {
                 let copy = copies.at(what.lane, self.entry.place.unwrap_or(1));
                 match copy.command(what, tree, &words) {
-                    Ok(command) => command,
+                    Ok(command) => {
+                        output = Some(copy.into_output());
+                        command
+                    }
                     Err(error) => return End::Unstarted(error.to_string()),
                 }
             }
@@ -360,6 +384,9 @@ impl Turn {
                 command
             }
         };
+        if quiet {
+            command.envs(self.quiet.env());
+        }
         // What the command starts holds this lock too, so the queue waits for it should this process be killed. As the
         // standard input it goes with a server the command leaves behind, which closes its own.
         let build = self.build.take().map_or_else(Stdio::null, Stdio::from);
@@ -394,6 +421,9 @@ impl Turn {
             let read = said.join().is_ok();
             let passed = read && ended.as_ref().is_ok_and(|status| status.success());
             self.name_programs(passed);
+        }
+        if let Some(output) = output {
+            output.give_back();
         }
         match ended {
             Ok(status) if status.success() => End::Passed,
