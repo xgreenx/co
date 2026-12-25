@@ -15,6 +15,7 @@ use std::process::ExitCode;
 use clap::Args;
 use co_core::{Build, ConfigError, Refusal, Refuses};
 use co_usage::shell::{Ran, Then};
+use jiff::SignedDuration;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -109,6 +110,19 @@ pub struct Table {
     tried: Vec<Checked>,
     /// Each rule, in the table's order.
     rule: Vec<Rule>,
+    /// The question after a long run; none is asked where it is missing.
+    #[serde(default)]
+    long_run: Option<LongRun>,
+}
+
+/// The question to a member whose own command ran long in the background.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LongRun {
+    /// The shortest run that is asked about.
+    pub(crate) after: SignedDuration,
+    /// What the question asks, behind the command, its start and its length.
+    pub(crate) say: String,
 }
 
 impl Table {
@@ -155,6 +169,11 @@ impl Table {
     /// Its rules, in the table's order.
     pub fn rules(&self) -> &[Rule] {
         &self.rule
+    }
+
+    /// Its question after a long run.
+    pub(crate) fn long_run(self) -> Option<LongRun> {
+        self.long_run
     }
 
     /// The rules a member of `role` reads: those for every role and those that name it. An unknown role reads the

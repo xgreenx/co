@@ -42,6 +42,8 @@ fn a_wake_keeps_where_it_runs_and_none_of_the_watchers_secrets() {
     let expected: BTreeMap<String, String> = [
         ("HOME", "/Users/someone"),
         ("PATH", "/usr/bin:/bin"),
+        ("HTTPS_PROXY", "http://127.0.0.1:8080"),
+        ("NODE_EXTRA_CA_CERTS", "/Users/someone/.proxy/ca.pem"),
         ("CLAUDE_CODE_HOST_SESSION_ID", "local_dev2"),
         ("CO_WATCHER_WAKE", "1"),
         ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", compact.as_str()),

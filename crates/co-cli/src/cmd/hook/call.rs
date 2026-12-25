@@ -102,6 +102,9 @@ pub struct ToolResponse {
     /// The file that holds the output, when it is too long for the conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persisted_output_path: Option<String>,
+    /// The id of the command where it went to the background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_task_id: Option<String>,
 }
 
 /// The message whose header `line` is, as `co msg` prints one: `<id> from <sender> to <members> at <time>`.

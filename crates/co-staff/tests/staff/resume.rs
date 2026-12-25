@@ -215,10 +215,12 @@ fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its
         "CLAUDE_CODE_HOST_SESSION_ID=local_peer".to_owned(),
         "CO_WATCHER_WAKE=1".to_owned(),
         "HOME=/Users/someone".to_owned(),
+        "HTTPS_PROXY=http://127.0.0.1:8080".to_owned(),
+        "NODE_EXTRA_CA_CERTS=/Users/someone/.proxy/ca.pem".to_owned(),
         path,
     ];
     expected.sort();
-    assert_eq!(env, expected, "no token, key or proxy of the watcher's");
+    assert_eq!(env, expected, "no token, key or proxy of the watcher's own");
     let mode = fs::metadata(fake.path("wakes"))
         .expect("the wakes folder")
         .permissions()

@@ -354,13 +354,17 @@ impl Command for ForwardArgs {
         QueueCheck::Forward
     }
 
-    /// The rows it takes or ends; a step on a whole task waits on each unread message.
+    /// The rows it takes, writes or ends; a step on a whole task waits on each unread message.
     fn about(&self) -> Option<About> {
         match self {
             ForwardArgs::Take { row, with, .. } if !row.is_empty() => {
                 Some(About::default().rows(row.first().into_iter().chain(with)))
             }
             ForwardArgs::Finish { row, .. } => Some(About::default().rows(row.first())),
+            ForwardArgs::Plan {
+                part: Some(PlanPart::Row(args)),
+                ..
+            } => Some(About::default().rows([&args.row.row])),
             _ => None,
         }
     }

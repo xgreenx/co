@@ -41,7 +41,7 @@ const SECRETS: [(&str, &str); 4] = [
     ("GH_TOKEN", "gh-secret"),
     ("ANTHROPIC_API_KEY", "sk-secret"),
     ("CLAUDE_CODE_OAUTH_TOKEN", "real-token"),
-    ("HTTPS_PROXY", "http://other:1"),
+    ("ALL_PROXY", "http://other:1"),
 ];
 
 impl CommandRunner for Claude {
