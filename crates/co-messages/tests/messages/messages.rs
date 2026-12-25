@@ -320,4 +320,8 @@ fn a_quiet_window_still_running_is_a_prompt_of_its_whole_seconds_left() {
         r#"{"ids": [], "wait_s": 0, "reminder": "from Gr\u00fcn"}"#,
         "escaped as json.dumps does"
     );
+    assert_eq!(
+        Prompt::clearing("Read next.md".into()).line().unwrap(),
+        r#"{"ids": [], "wait_s": 0, "reminder": "", "clear": "Read next.md"}"#
+    );
 }
