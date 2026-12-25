@@ -673,7 +673,7 @@ pub struct UnwokenAsk {
 }
 
 /// `msg.unwoken`: tells the team leads that a member's wake failed, in a notice from `co-watch`. Served to any peer, as
-/// `msg.due` is; the ringer asks once for one reason until a wake that failed for it runs.
+/// `msg.due` is; the ringer asks once for one reason while wakes go on failing for it.
 pub struct UnwokenRoute;
 
 impl Route for UnwokenRoute {

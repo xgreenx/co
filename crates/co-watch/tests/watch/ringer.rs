@@ -343,6 +343,8 @@ struct Notices {
     handovers: Mutex<Vec<HandoverAsk>>,
     sized: Mutex<Vec<SizedAsk>>,
     unwoken: Mutex<Vec<UnwokenAsk>>,
+    /// Told of the first ask on a failed wake, which waits for the other's word.
+    slow: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
     limited: Mutex<Vec<LimitedAsk>>,
     unheard: Mutex<Vec<UnheardAsk>>,
     refuses: AtomicBool,
@@ -384,6 +386,10 @@ impl Daemon for Notices {
                 .lock()
                 .unwrap()
                 .push(serde_json::from_str(ask.get()).unwrap());
+            if let Some((asked, answers)) = self.slow.lock().unwrap().take() {
+                asked.send(()).unwrap();
+                answers.recv().unwrap();
+            }
             to_raw_value(&Reply::Answer(notice))
         } else if route == LimitedRoute::NAME {
             self.limited

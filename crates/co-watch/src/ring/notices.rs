@@ -118,36 +118,24 @@ impl Ringer {
         }
     }
 
-    /// Tells the team leads that `member`'s last wake failed, unless they know of one that failed for the same reason. A
-    /// notice the daemon did not answer is asked again after the member's next wake.
-    pub(crate) fn unwoken(&self, member: &CompanySession) {
-        let known = {
-            let kept = self.kept();
-            let Some(failed) = kept.failed.get(member) else {
-                return;
-            };
-            kept.failed.values().any(|other| other.told && other.why == failed.why)
-        };
-        if known {
-            return;
-        }
+    /// Tells the team leads that `member`'s wake failed because of `why`. A notice the daemon did not answer is asked
+    /// again at the next wake that fails for it.
+    pub(crate) fn unwoken(&self, member: &CompanySession, why: &str) {
         let ask = UnwokenAsk { member: member.clone() };
         match daemon::ask::<UnwokenRoute>(&*self.daemon, &ask, NOTICE) {
-            Ok(sent) => {
-                tracing::info!(
-                    member = member.as_str(),
-                    notice = %sent.id,
-                    "co_watch::ring: told the team leads of the failed wake"
-                );
-                if let Some(failed) = self.kept().failed.get_mut(member) {
-                    failed.told = true;
-                }
-            }
-            Err(error) => tracing::warn!(
+            Ok(sent) => tracing::info!(
                 member = member.as_str(),
-                %error,
-                "co_watch::ring: the team leads were not told of the failed wake; its member's next wake asks again"
+                notice = %sent.id,
+                "co_watch::ring: told the team leads of the failed wake"
             ),
+            Err(error) => {
+                tracing::warn!(
+                    member = member.as_str(),
+                    %error,
+                    "co_watch::ring: the team leads were not told of the failed wake; the next one is told"
+                );
+                self.kept().told.remove(why);
+            }
         }
     }
 

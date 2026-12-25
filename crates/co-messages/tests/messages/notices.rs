@@ -466,7 +466,7 @@ fn unwoken_tells_the_leads_of_a_failed_wake() {
     assert_eq!(
         notice.text,
         "The wake of me (local_me) failed, so its messages wait. The ringer's log holds the reason, at `the wake \
-         failed`. It is woken again every ten minutes; no further failure for the same reason is told until a wake runs."
+         failed`. It is woken again every ten minutes. While wakes go on failing for that reason, no other is told."
     );
     assert_eq!((notice.sender.as_str(), notice.notice), (WATCHER, true));
     let stranger = desk.notices.unwoken(UnwokenAsk {

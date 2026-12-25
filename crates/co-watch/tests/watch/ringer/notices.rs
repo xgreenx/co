@@ -2,10 +2,12 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::Ordering;
+use std::sync::mpsc;
+use std::thread;
 
 use co_core::At;
 use co_messages::envelope::{COMPACT_WINDOW, HandoverAsk, MessageId, SizedAsk, UnwokenAsk, WOKEN_LIMIT};
-use co_watch::ring::{RETRY, Ran, RingState, Ringer, WakeEnd};
+use co_watch::ring::{OVER, RETRY, Ran, RingState, Ringer, WakeEnd};
 
 use super::{
     Bench, CONVERSATION, Doorbell, Machine, PEER, Roster, conversation, id, launched_earlier, member, resumed,
@@ -217,9 +219,9 @@ impl Bench {
     /// `local_peer`'s next wakes, each after the retry wait of the one before, which end as `ends` says: after each, the
     /// members of whose failed wake the leads were told.
     fn unwoken_after(&self, ringer: &Ringer, ends: &[Result<(), &str>]) -> Vec<usize> {
-        self.mail.owes("peer", &[("M-200001", false)]);
         let mut told = Vec::new();
-        for (n, end) in (1..).zip(ends) {
+        for end in ends {
+            let n = *self.hands.0.lock().unwrap() / RETRY.as_secs() + 1;
             let end = end.map(|()| None).map_err(|why| WakeEnd::Failed(why.to_owned()));
             self.launch.ends.lock().unwrap().push_back(end);
             self.mail.owes("peer", &[(&format!("M-{:06}", 200_000 + n), false)]);
@@ -231,22 +233,27 @@ impl Bench {
     }
 }
 
-/// Breaks: tell of each failure; keep the failure after a wake that ran; tell of a new reason as of the old one.
+/// Breaks: tell of each failure; tell of a new reason as of the old one; keep a reason for good.
 #[test]
-fn the_leads_hear_once_of_a_failed_wake_and_again_for_a_new_reason_or_after_one_that_ran() {
+fn the_leads_hear_once_of_a_reason_while_wakes_fail_for_it() {
     let bench = Bench::peer();
+    let ringer = bench.ringer();
     let (gone, signed_out) = (Err("no claude"), Err("signed out"));
-    let told = bench.unwoken_after(&bench.ringer(), &[Ok(()), gone, gone, signed_out, Ok(()), signed_out]);
-    assert_eq!(told, [0, 1, 1, 2, 2, 3]);
+    let told = bench.unwoken_after(&ringer, &[Ok(()), gone, gone, signed_out, Ok(()), gone]);
+    assert_eq!(told, [0, 1, 1, 2, 2, 2]);
     assert_eq!(
         bench.notices.unwoken.lock().unwrap()[0],
         UnwokenAsk { member: member(PEER) }
     );
+    *bench.hands.0.lock().unwrap() += OVER.as_secs();
+    assert_eq!(bench.unwoken_after(&ringer, &[gone]), [3], "it came back");
 }
 
-/// One fault that fails each wake is one notice. Break: look at the member's own failure alone.
+/// One fault that fails the wakes of two members together is one notice, though the daemon answers the first late; for a
+/// member whose wake fails for it after it was over, there is another. Breaks: mark a reason as told once the daemon
+/// answered; keep it while its first member is not woken again.
 #[test]
-fn a_second_member_whose_wake_fails_for_the_same_reason_is_not_told_of() {
+fn wakes_that_fail_together_are_one_notice() {
     let staff = Roster {
         sessions: BTreeMap::from([("peer".into(), PEER.into()), ("other".into(), OTHER.into())]),
         ..Roster::default()
@@ -254,15 +261,36 @@ fn a_second_member_whose_wake_fails_for_the_same_reason_is_not_told_of() {
     let bench = Bench::new(staff, Machine::default(), Doorbell::default());
     bench.starts_from(&resumed(&[PEER, OTHER]));
     let ringer = bench.ringer();
-    for name in ["peer", "other"] {
+    let fails = || {
         let failed = WakeEnd::Failed("no claude".into());
-        bench.launch.ends.lock().unwrap().push_back(Err(failed.clone()));
-        bench.mail.owes(name, &[("M-200001", false)]);
-        assert_eq!(bench.tick(&ringer)[0].1, Ran::Ended(failed), "{name}");
-    }
+        bench.launch.ends.lock().unwrap().push_back(Err(failed));
+    };
+    fails();
+    fails();
+    bench.mail.owes("peer", &[("M-200001", false)]);
+    bench.mail.owes("other", &[("M-200002", false)]);
+    let (asked, first_asks) = mpsc::channel();
+    let (answers, answered) = mpsc::channel();
+    *bench.notices.slow.lock().unwrap() = Some((asked, answered));
+    let wakes = ringer.tick(bench.mail.due().as_deref()).unwrap().wakes;
+    let [first, second] = &wakes[..] else {
+        panic!("two wakes: {wakes:?}")
+    };
+    thread::scope(|scope| {
+        scope.spawn(|| ringer.run(first, &|| ()).unwrap());
+        first_asks.recv().unwrap();
+        ringer.run(second, &|| ()).unwrap();
+        answers.send(()).unwrap();
+    });
+    assert_eq!(bench.notices.unwoken.lock().unwrap().len(), 1);
+
+    *bench.hands.0.lock().unwrap() += OVER.as_secs();
+    fails();
+    bench.mail.owes("peer", &[]);
+    assert_eq!(bench.tick(&ringer).len(), 1);
     assert_eq!(
-        *bench.notices.unwoken.lock().unwrap(),
-        [UnwokenAsk { member: member(PEER) }]
+        bench.notices.unwoken.lock().unwrap()[1..],
+        [UnwokenAsk { member: member(OTHER) }]
     );
 }
 

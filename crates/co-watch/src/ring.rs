@@ -31,6 +31,10 @@ pub const HOLD_GRACE: SignedDuration = SignedDuration::from_secs(5);
 /// How long a wake's claude may run; one an earlier ringer left that runs longer is killed.
 pub const WAKE_LIMIT: SignedDuration = SignedDuration::from_secs(4 * 3600);
 
+/// How long after its last failure a reason why wakes fail is over: a member that still fails for it does so again
+/// within a wake's whole time and the wait before it.
+pub const OVER: SignedDuration = SignedDuration::from_secs(WAKE_LIMIT.as_secs() + 2 * RETRY.as_secs());
+
 /// How many wakes run at once; the next tick takes the rest, the one whose oldest message waits longest first.
 pub const WAKES_AT_ONCE: usize = 4;
 
@@ -128,8 +132,10 @@ pub struct Ringer {
 struct Kept {
     file: StateFile<RingState>,
     state: RingState,
-    /// By member's session, its last wake, where that failed.
-    failed: BTreeMap<CompanySession, FailedWake>,
+    /// When each member's last wake failed.
+    failed: BTreeMap<CompanySession, Timestamp>,
+    /// Why wakes failed whose leads were told of it, each with its last failure.
+    told: BTreeMap<String, Timestamp>,
     /// The members named stranded and not found wakeable since.
     stranded: BTreeSet<MemberName>,
     /// The members whose wake an earlier ringer left in `ring.json`, claimed or running, until it ends.
@@ -141,14 +147,6 @@ struct Kept {
     resumed: BTreeMap<CompanySession, Timestamp>,
     /// When the last tick began; none before the first. It did what every timed rule due by then asks.
     ticked: Option<Timestamp>,
-}
-
-/// How a member's last wake failed.
-struct FailedWake {
-    at: Timestamp,
-    why: String,
-    /// Whether the team leads were told of it.
-    told: bool,
 }
 
 /// A down member's session to run headless, in its folder, for its unread messages.
@@ -487,6 +485,7 @@ impl Ringer {
                 file,
                 state,
                 failed: BTreeMap::new(),
+                told: BTreeMap::new(),
                 stranded: BTreeSet::new(),
                 inherited,
                 serves: false,
@@ -591,7 +590,7 @@ impl Ringer {
             let failed = kept.failed.get(&member);
             if fresh.is_empty()
                 || cuts.get_or_init(|| self.processes.cuts()).cut(&member)
-                || failed.is_some_and(|failed| self.clock.now().duration_since(failed.at) < RETRY)
+                || failed.is_some_and(|at| self.clock.now().duration_since(*at) < RETRY)
             {
                 continue;
             }
@@ -773,13 +772,20 @@ impl Ringer {
         self.hand_over(wake, since);
         let continued = matches!(ended, Ok(Some(_)));
         let mut kept = self.kept();
-        let ran = kept.end(wake, ended, self.clock.now());
+        let (held, now) = (kept.held(&wake.member), self.clock.now());
+        let ran = kept.end(wake, ended, now);
+        let news = match &ran {
+            Ran::Ended(WakeEnd::Failed(why)) if !held && kept.tells(why, now) => Some(why.clone()),
+            _ => None,
+        };
         let saved = kept.save();
         drop(kept);
         if continued {
             self.sized(&wake.member);
         }
-        self.unwoken(&wake.member);
+        if let Some(why) = news {
+            self.unwoken(&wake.member, &why);
+        }
         saved.map(|_| ran)
     }
 
@@ -789,10 +795,7 @@ impl Ringer {
     pub fn next(&self) -> Option<Timestamp> {
         let (ticked, timed): (Option<Timestamp>, Vec<Timestamp>) = {
             let kept = self.kept();
-            let retries = kept
-                .failed
-                .values()
-                .filter_map(|failed| failed.at.checked_add(RETRY).ok());
+            let retries = kept.failed.values().filter_map(|at| at.checked_add(RETRY).ok());
             let limits = kept
                 .state
                 .wakes
@@ -1051,10 +1054,22 @@ impl Kept {
         }
     }
 
+    /// Whether the owner's hold asked the member's wake to end.
+    fn held(&self, member: &CompanySession) -> bool {
+        self.state.wakes.get(member).is_some_and(|waking| waking.held)
+    }
+
+    /// Whether a wake that failed at `now` because of `why` is news to the leads: the first one, or the first after
+    /// [`OVER`] without one. It counts as told from here on, so of wakes that fail together one is told.
+    fn tells(&mut self, why: &str, now: Timestamp) -> bool {
+        self.told.retain(|_, last| now.duration_since(*last) < OVER);
+        self.told.insert(why.to_owned(), now).is_none()
+    }
+
     /// Records how `wake` ended and drops its claim. One that answered counts its messages woken; one that ended
     /// otherwise forgets them, and its member waits [`RETRY`] after a failure the owner's hold did not cause.
     fn end(&mut self, wake: &Wake, ended: Result<Option<SessionId>, WakeEnd>, now: Timestamp) -> Ran {
-        let held = self.state.wakes.get(&wake.member).is_some_and(|w| w.held);
+        let held = self.held(&wake.member);
         let ran = match ended {
             Ok(continued) => {
                 self.failed.remove(&wake.member);
@@ -1079,16 +1094,7 @@ impl Kept {
                         why,
                         "co_watch::ring: the wake failed; the member's messages wake it again after a wait"
                     );
-                    let told = self
-                        .failed
-                        .get(&wake.member)
-                        .is_some_and(|last| last.told && last.why == *why);
-                    let failed = FailedWake {
-                        at: now,
-                        why: why.clone(),
-                        told,
-                    };
-                    self.failed.insert(wake.member.clone(), failed);
+                    self.failed.insert(wake.member.clone(), now);
                 }
                 Ran::Ended(end)
             }

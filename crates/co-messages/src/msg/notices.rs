@@ -499,7 +499,7 @@ impl fmt::Display for Unwoken<'_> {
         write!(
             f,
             "The wake of {} ({}) failed, so its messages wait. The ringer's log holds the reason, at `the wake failed`. \
-             It is woken again every ten minutes; no further failure for the same reason is told until a wake runs.",
+             It is woken again every ten minutes. While wakes go on failing for that reason, no other is told.",
             self.name, self.member,
         )
     }
