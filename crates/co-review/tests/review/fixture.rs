@@ -21,7 +21,7 @@ use co_review::company::{Company, CompanyError};
 use co_review::holds::Holds;
 use co_review::plan::{HandFile, Rewrite};
 use co_store::log::LogRow as _;
-use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
+use co_store::raised::{Answer, Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::{Store, StoreError, Writer, Writers};
 use co_store::task::{LoadError, NoCarry, Tasks};
@@ -99,10 +99,10 @@ impl Holds for &Told {
     }
 }
 
-/// The questions a test sets, none and nobody tells them, and the words that answered the ended ones.
+/// The questions a test sets, none and nobody tells them, and how the ended ones were answered.
 pub(crate) struct AskedOf(
     pub(crate) RefCell<Option<Vec<Raised>>>,
-    pub(crate) RefCell<Vec<(QuestionId, String)>>,
+    pub(crate) RefCell<Vec<(QuestionId, Answer)>>,
 );
 
 /// The question `id` to the manager, which blocks nothing and `stands` so.

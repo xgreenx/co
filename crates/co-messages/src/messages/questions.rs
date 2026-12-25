@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use co_core::company::OWNER_WORD;
 use co_core::details::{Choice, Say};
 use co_core::{At, DecisionId, Lenient, QuestionId, TaskId, WordId};
-use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
+use co_store::raised::{Answer, Raised, RaisedId, Stands, TaskQuestions};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::record::MessageId;
@@ -163,11 +163,17 @@ pub enum How {
         /// The decision that the pressed choice replaces.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         replaces: Option<DecisionId>,
+        /// What the owner's answer says; none for a sentence the program wrote, and in a line an earlier co wrote.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        words: Option<String>,
     },
     /// Answered by a decision the owner took elsewhere.
     Decision {
         /// The decision.
         decision: DecisionId,
+        /// The owner's words that it records; none in a line an earlier co wrote.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        words: Option<String>,
     },
     /// Taken back by its asker, which answers nothing.
     TakenBack,
@@ -177,14 +183,15 @@ pub enum How {
 }
 
 impl How {
-    /// The words that answered: a member's, the line the owner's choice settles, or the decision's id; none where
-    /// nothing answered.
-    fn words(&self) -> Option<String> {
+    /// The answer a row that waits for one judges: a member's words or the owner's, of the page or of a decision.
+    fn answer(&self) -> Answer {
         match self {
-            How::Answered { words, .. } => Some(words.clone()),
-            How::Owner { settles, word, .. } => Some(settles.clone().unwrap_or_else(|| word.to_string())),
-            How::Decision { decision } => Some(decision.to_string()),
-            How::TakenBack | How::Unknown => None,
+            How::Answered { words, .. } => Answer::Words(words.clone()),
+            How::Owner { words, .. } | How::Decision { words, .. } => {
+                words.clone().map_or(Answer::Wordless, Answer::Words)
+            }
+            How::TakenBack => Answer::TakenBack,
+            How::Unknown => Answer::Wordless,
         }
     }
 }
@@ -355,6 +362,7 @@ impl Questions {
             word,
             settles: Some(settles),
             replaces,
+            ..
         } = &ended.how
         {
             let undecided = Undecided {
@@ -406,7 +414,7 @@ impl Questions {
             .past
             .iter()
             .filter(|(_, past)| tasks.contains(&past.task))
-            .filter_map(|(id, past)| Some((*id, past.ended.how.words()?)));
+            .map(|(id, past)| (*id, past.ended.how.answer()));
         let told: TaskQuestions = asked
             .into_iter()
             .map(|(_, task, raised)| (task.clone(), raised))

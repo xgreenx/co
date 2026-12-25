@@ -80,14 +80,36 @@ pub enum Stands {
     Ended(At),
 }
 
+/// How an ended question was answered, as a row that waits for one answer judges it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    /// The words that answered it: a member's, or the owner's on the page or in a decision.
+    Words(String),
+    /// Answered, with no words kept to judge it by: the owner's files alone, or a line an earlier co wrote.
+    Wordless,
+    /// Taken back by its asker.
+    TakenBack,
+}
+
+impl Answer {
+    /// The words that answered; none where none were kept.
+    pub fn words(&self) -> Option<&str> {
+        match self {
+            Answer::Words(words) => Some(words),
+            Answer::Wordless | Answer::TakenBack => None,
+        }
+    }
+}
+
 /// The questions asked in some tasks, by task.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskQuestions {
     /// The questions, by task.
     asked: BTreeMap<TaskId, Vec<Raised>>,
-    /// The words that answered each ended question, by its id; none for one taken back.
+    /// How each ended question was answered, by its id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    answers: BTreeMap<QuestionId, String>,
+    answers: BTreeMap<QuestionId, Answer>,
 }
 
 impl FromIterator<(TaskId, Raised)> for TaskQuestions {
@@ -112,15 +134,15 @@ impl TaskQuestions {
         self.asked.values().flatten()
     }
 
-    /// These, with the words that answered each of `answers`.
-    pub fn answered(mut self, answers: impl IntoIterator<Item = (QuestionId, String)>) -> TaskQuestions {
+    /// These, with how each of `answers` was answered.
+    pub fn answered(mut self, answers: impl IntoIterator<Item = (QuestionId, Answer)>) -> TaskQuestions {
         self.answers.extend(answers);
         self
     }
 
-    /// The words that answered `question`; none while it is open, and for one taken back.
-    pub fn answer(&self, question: &QuestionId) -> Option<&str> {
-        self.answers.get(question).map(String::as_str)
+    /// How `question` was answered; none while it is open.
+    pub fn answer(&self, question: &QuestionId) -> Option<&Answer> {
+        self.answers.get(question)
     }
 
     /// These, with the line of each open question of `task` replaced by one that says who may read it.

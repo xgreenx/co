@@ -400,6 +400,7 @@ impl Questioning {
                 word: said.id,
                 settles,
                 replaces: settled.replaces.filter(|_| read && said.typed().is_some()),
+                words: said.typed().map(|_| text.clone()),
             },
         };
         self.settle(by, scene, open, given)
@@ -477,7 +478,10 @@ impl Questioning {
             said: format!("{decision}, {}", taken.settles),
             struck: &[],
             listed,
-            how: How::Decision { decision },
+            how: How::Decision {
+                decision,
+                words: Some(taken.words.clone()),
+            },
         };
         self.settle(by.into(), scene, open, given)
     }

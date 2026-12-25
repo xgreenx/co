@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use co_core::{Body, FileStamp, Finished, MANAGER, PrState, Refusal, TaskId};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
-use co_store::raised::{TaskQuestions, TellsQuestions as _};
+use co_store::raised::{Answer, TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
@@ -206,7 +206,7 @@ impl Look {
                 What::Question { .. } => "is answered",
             };
             let left = match &need.what {
-                What::Question { id, .. } => self.questions.answer(id).map(str::to_owned),
+                What::Question { id, .. } => self.questions.answer(id).and_then(Answer::words).map(str::to_owned),
                 _ => self.end(task, need).map(|end| end.results.join(", ")),
             };
             match left.filter(|left| !left.is_empty()) {
@@ -264,9 +264,21 @@ impl Look {
             let task = self.open().find(|task| task.id == id)?;
             let need = Need::of(name);
             let request = matches!(need.what, What::Request(_));
+            let answer = match &need.what {
+                What::Question { id, .. } => Some(self.questions.answer(id).and_then(Answer::words).unwrap_or("")),
+                _ => None,
+            };
             let why = match stands {
                 Stands::Dropped if request => "was closed without a merge".to_owned(),
                 Stands::Unknown if request => "is linked in no task, so nobody hears of its merge".to_owned(),
+                Stands::Dropped if let Some(words) = answer => format!("was answered otherwise ({words})"),
+                Stands::Unknown if answer.is_some() => "was asked in no open task".to_owned(),
+                Stands::TakenBack => "was taken back by its asker".to_owned(),
+                Stands::Unjudged => {
+                    "was answered with no words kept to judge it by: read its answer, and take the name out where \
+                     it is the one the row waits for"
+                        .to_owned()
+                }
                 Stands::Left => "stands open in a closed task".to_owned(),
                 Stands::Open | Stands::Done | Stands::Unknown => "is a row of no plan".to_owned(),
                 Stands::Dropped => match self.end(task, &need).and_then(|end| end.dropped.as_deref()) {

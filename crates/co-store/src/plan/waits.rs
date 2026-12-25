@@ -12,7 +12,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::{Plan, Row};
-use crate::raised::{self, TaskQuestions};
+use crate::raised::{self, Answer, TaskQuestions};
 use crate::store::StoreError;
 use crate::task::Task;
 
@@ -39,8 +39,8 @@ pub struct Need {
 enum Asked {
     /// Nobody ended it.
     Open,
-    /// It ended, with the words that answered it; none for one taken back.
-    Ended(Option<String>),
+    /// It ended so.
+    Ended(Answer),
 }
 
 impl Asked {
@@ -144,6 +144,10 @@ pub enum Stands {
     Dropped,
     /// Its task closed while it had work left.
     Left,
+    /// The question it waits for was taken back by its asker.
+    TakenBack,
+    /// The question it waits for one answer to was answered with no words kept to judge that by.
+    Unjudged,
     /// No plan read here has a row of this name, and no log its end.
     Unknown,
 }
@@ -151,7 +155,10 @@ pub enum Stands {
 impl Stands {
     /// Whether it never comes as things stand.
     pub fn never(self) -> bool {
-        matches!(self, Stands::Dropped | Stands::Left | Stands::Unknown)
+        matches!(
+            self,
+            Stands::Dropped | Stands::Left | Stands::Unknown | Stands::TakenBack | Stands::Unjudged
+        )
     }
 }
 
@@ -207,12 +214,12 @@ impl Outside {
         }
     }
 
-    /// It with how the questions of `told` stand: answered or taken back is done, and one nobody asked unknown.
+    /// It with how the questions of `told` stand, and one nobody asked unknown.
     pub fn told(mut self, told: &TaskQuestions) -> Outside {
         let asked = |raised: &raised::Raised| match (&raised.id, &raised.stands) {
             (raised::RaisedId::Question(id), raised::Stands::Open { .. }) => Some((*id, Asked::Open)),
             (raised::RaisedId::Question(id), raised::Stands::Ended(_)) => {
-                Some((*id, Asked::Ended(told.answer(id).map(str::to_owned))))
+                Some((*id, Asked::Ended(told.answer(id).cloned().unwrap_or(Answer::Wordless))))
             }
             (raised::RaisedId::Blocker(_), _) => None,
         };
@@ -221,7 +228,7 @@ impl Outside {
     }
 
     /// How `question` stands for a row that waits for `answer`, or for any where none: open while nobody told the
-    /// questions, and dropped once another answer or a take-back ended it.
+    /// questions, dropped once another answer ended it, and unjudged where no words of the answer were kept.
     fn question(&self, question: &QuestionId, answer: Option<&str>) -> Stands {
         let Some(told) = &self.questions else {
             return Stands::Open;
@@ -229,11 +236,12 @@ impl Outside {
         match told.get(question) {
             None => Stands::Unknown,
             Some(Asked::Open) => Stands::Open,
-            Some(Asked::Ended(None)) => Stands::Dropped,
-            Some(Asked::Ended(Some(words))) => match answer {
-                Some(answer) if !Asked::begins(words, answer) => Stands::Dropped,
-                _ => Stands::Done,
-            },
+            Some(Asked::Ended(Answer::TakenBack)) => Stands::TakenBack,
+            Some(Asked::Ended(Answer::Wordless)) if answer.is_some() => Stands::Unjudged,
+            Some(Asked::Ended(Answer::Words(words))) if answer.is_some_and(|answer| !Asked::begins(words, answer)) => {
+                Stands::Dropped
+            }
+            Some(Asked::Ended(_)) => Stands::Done,
         }
     }
 
@@ -268,7 +276,9 @@ impl fmt::Display for Needed {
         f.write_str(match self.stands {
             Stands::Open | Stands::Done => "",
             Stands::Dropped if request => " (closed without a merge)",
-            Stands::Dropped if question => " (answered otherwise, or taken back)",
+            Stands::Dropped if question => " (answered otherwise)",
+            Stands::TakenBack => " (taken back)",
+            Stands::Unjudged => " (answered with no words to judge it by)",
             Stands::Dropped => " (dropped)",
             Stands::Left => " (open in a closed task)",
             Stands::Unknown if request => " (linked in no task)",

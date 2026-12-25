@@ -46,7 +46,7 @@ use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine};
 use co_review::verdict::{Judgment, Word};
 use co_store::called::{self, called};
-use co_store::raised::{RaisedId, Stands, TaskQuestions, TellsQuestions};
+use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Carries, CarryError, Entry, Step, Task, TaskFile, Tasks};
@@ -643,9 +643,11 @@ impl BeforeCode<'_> {
                 .split_whitespace()
                 .next()
                 .and_then(|id| id.parse::<QuestionId>().ok());
-            let answer = id.and_then(|id| Some(self.asked?.answer(&id)?.to_owned()));
+            let answer = id.and_then(|id| self.asked?.answer(&id));
             match (answer, self.asked) {
-                (Some(answer), _) => writeln!(f, "  {waits}, answered: {answer}")?,
+                (Some(Answer::Words(words)), _) => writeln!(f, "  {waits}, answered: {words}")?,
+                (Some(Answer::Wordless), _) => writeln!(f, "  {waits}: answered, with no words kept")?,
+                (Some(Answer::TakenBack), _) => writeln!(f, "  {waits}: taken back")?,
                 (None, Some(_)) => writeln!(f, "  {waits}: not answered")?,
                 (None, None) => writeln!(f, "  {waits}: its answer was not read")?,
             }

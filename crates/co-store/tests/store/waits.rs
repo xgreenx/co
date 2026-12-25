@@ -1,7 +1,7 @@
 //! What a plan's rows wait for, as their `after` column and their state say it.
 
 use co_core::{At, QuestionId, TaskId};
-use co_store::raised::{self, Raised, RaisedId, TaskQuestions};
+use co_store::raised::{self, Answer, Raised, RaisedId, TaskQuestions};
 use co_store::{Outside, Plan, Row};
 
 /// The rows of a plan whose lines give the label, the owner, the `after` cell and the state.
@@ -28,8 +28,8 @@ fn wait_outside(own: &[Row], id: &str, outside: &Outside) -> String {
     wait.map(|wait| wait.to_string()).unwrap_or_default()
 }
 
-/// The questions of T-0001: each id, open where no end is given, ended with its answer's words or taken back.
-fn told(questions: &[(&str, Option<Option<&str>>)]) -> TaskQuestions {
+/// The questions of T-0001: each id, open where no end is given, else ended with that answer.
+fn told(questions: &[(&str, Option<Answer>)]) -> TaskQuestions {
     let at: At = "2026-12-16T10:00:00+00:00".parse().expect("a moment");
     let task: TaskId = "T-0001".parse().expect("a task");
     let raised = questions.iter().map(|(id, end)| {
@@ -51,13 +51,13 @@ fn told(questions: &[(&str, Option<Option<&str>>)]) -> TaskQuestions {
         (task.clone(), raised)
     });
     let answers = questions.iter().filter_map(|(id, end)| {
-        let words = (*end)??;
-        Some((id.parse::<QuestionId>().expect("a question"), words.to_owned()))
+        let answer = end.clone()?;
+        Some((id.parse::<QuestionId>().expect("a question"), answer))
     });
     raised.collect::<TaskQuestions>().answered(answers)
 }
 
-/// Break: open the row on any answer where it names one, or on a question taken back.
+/// Breaks: open the row on any answer where it names one, on a question taken back, or on an answer without words.
 #[test]
 fn a_question_holds_the_row_until_the_answer_it_names() {
     let own = rows(&[
@@ -69,20 +69,27 @@ fn a_question_holds_the_row_until_the_answer_it_names() {
     let open = untold.told(&told(&[("Q-0012", None), ("Q-0013", None)]));
     assert_eq!(wait_outside(&own, "Any", &open), "waits for `Q-0012`");
     assert_eq!(wait_outside(&own, "Yes", &open), "waits for `Q-0013 yes`");
-    let answered = Outside::default().told(&told(&[
-        ("Q-0012", Some(Some("no"))),
-        ("Q-0013", Some(Some("Yes: now"))),
-    ]));
+    let words = |words: &str| Some(Answer::Words(words.to_owned()));
+    let answered = Outside::default().told(&told(&[("Q-0012", words("no")), ("Q-0013", words("Yes: now"))]));
     assert_eq!(wait_outside(&own, "Any", &answered), "");
     assert_eq!(wait_outside(&own, "Yes", &answered), "");
-    let otherwise = Outside::default().told(&told(&[("Q-0012", Some(None)), ("Q-0013", Some(Some("yesterday")))]));
-    assert_eq!(
-        wait_outside(&own, "Any", &otherwise),
-        "waits for `Q-0012` (answered otherwise, or taken back)"
-    );
+    let otherwise = Outside::default().told(&told(&[
+        ("Q-0012", Some(Answer::TakenBack)),
+        ("Q-0013", words("yesterday")),
+    ]));
+    assert_eq!(wait_outside(&own, "Any", &otherwise), "waits for `Q-0012` (taken back)");
     assert_eq!(
         wait_outside(&own, "Yes", &otherwise),
-        "waits for `Q-0013 yes` (answered otherwise, or taken back)"
+        "waits for `Q-0013 yes` (answered otherwise)"
+    );
+    let wordless = Outside::default().told(&told(&[
+        ("Q-0012", Some(Answer::Wordless)),
+        ("Q-0013", Some(Answer::Wordless)),
+    ]));
+    assert_eq!(wait_outside(&own, "Any", &wordless), "");
+    assert_eq!(
+        wait_outside(&own, "Yes", &wordless),
+        "waits for `Q-0013 yes` (answered with no words to judge it by)"
     );
     let unasked = Outside::default().told(&told(&[]));
     assert_eq!(

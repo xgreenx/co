@@ -6,7 +6,7 @@ use std::fs;
 use co_core::{Body, Left, PushRef, QuestionId, Summary, System};
 use co_fixtures::store::git;
 use co_review::leave::Leaving;
-use co_store::raised::Stands;
+use co_store::raised::{Answer, Stands};
 
 use crate::fixture::{Desk, LATER, Outcome, Refused, question, unanswered};
 
@@ -117,9 +117,10 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     );
     let ended = Stands::Ended(LATER.parse()?);
     desk.questions.0.replace(Some(vec![question("Q-0012", ended)?]));
-    desk.questions
-        .1
-        .replace(vec![("Q-0012".parse::<QuestionId>()?, "one file".to_owned())]);
+    desk.questions.1.replace(vec![(
+        "Q-0012".parse::<QuestionId>()?,
+        Answer::Words("one file".to_owned()),
+    )]);
     let (_, row) = desk.co("dev-10").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-10 (took; was free (developer))");
     Ok(())
