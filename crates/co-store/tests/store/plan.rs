@@ -606,12 +606,12 @@ fn a_plan_without_after_gets_it_filled_from_what_its_rows_said_of_their_order() 
     };
     assert_eq!(
         text,
-        "# Plan\n\n## Rows\n\n| task | owner | runs in parallel with | after | state |\n|---|---|---|---|---|\n\
-         | Core | dev-1 | – | any | open |\n| Mark | dev-2 | after Core | Core | open |\n\
-         | Lamp | dev-3 | – | any | waiting |\n| Pipe | dev-3 | – | any | held (waiting on the paint) |\n\
-         | Wall | dev-3 | – | any | held |\n| Rack | dev-1 | – | any | open |\n\
-         | Sign | dev-1 | – | any | held (parked till Monday) |\n| Gate | dev-1 | – | any | held (the paint) |\n\
-         | Roof | dev-1 | Core | Core | done |\n\nA line after.\n"
+        "# Plan\n\n## Rows\n\n| task | owner | runs in parallel with | after | points | state |\n|---|---|---|---|---|---|\n\
+         | Core | dev-1 | – | any |  | open |\n| Mark | dev-2 | after Core | Core |  | open |\n\
+         | Lamp | dev-3 | – | any |  | waiting |\n| Pipe | dev-3 | – | any |  | held (waiting on the paint) |\n\
+         | Wall | dev-3 | – | any |  | held |\n| Rack | dev-1 | – | any |  | open |\n\
+         | Sign | dev-1 | – | any |  | held (parked till Monday) |\n| Gate | dev-1 | – | any |  | held (the paint) |\n\
+         | Roof | dev-1 | Core | Core |  | done |\n\nA line after.\n"
     );
     let now = |state: &str| Became::Now(state.to_owned());
     let changed: Vec<(&str, &Became)> = rows.iter().map(|row| (row.id.as_str(), &row.state)).collect();
@@ -633,6 +633,32 @@ fn a_plan_without_after_gets_it_filled_from_what_its_rows_said_of_their_order() 
     let Ok(refused) = ordered.typed(&before, "T-0001", |_| Ok::<_, Infallible>(Plan::from("")));
     assert_eq!(refused, []);
     assert_eq!(ordered.ordered(date(2026, 12, 25), &[]), Ok(None));
+}
+
+/// A table that has `after` gets an empty `points` behind it, whatever columns follow, and one that has both, or none
+/// of a row's owner, stays as it is. Break: put `points` at the end of the line.
+#[test]
+fn a_table_with_after_gets_an_empty_points_behind_it() {
+    let owners = "| word | meaning | after |\n|---|---|---|\n| Kiln | the oven | any |\n";
+    let both = "| task | owner | after | points | state |\n|---|---|---|---|---|\n| Roof | dev-1 | any | 3 | open |\n";
+    let before = Plan::from(
+        format!(
+            "{owners}\n{both}\n| task | owner | after | state |\n|---|---|---|---|\n| Core | dev-1 | any | open |\n\n\
+             | task | owner | after |\n|---|---|---|\n| Mark | dev-1 | Core |\n"
+        )
+        .as_str(),
+    );
+    assert_eq!(
+        before.ordered(date(2026, 12, 25), &[]),
+        Ok(Some((
+            format!(
+                "{owners}\n{both}\n| task | owner | after | points | state |\n|---|---|---|---|---|\n\
+                 | Core | dev-1 | any |  | open |\n\n\
+                 | task | owner | after | points |\n|---|---|---|---|\n| Mark | dev-1 | Core |  |\n"
+            ),
+            Vec::new()
+        )))
+    );
 }
 
 /// Breaks: leave out of `after` a request, a question or a day that a state or an old order names, or keep its row
@@ -669,7 +695,7 @@ fn a_state_or_an_old_order_naming_what_co_watches_opens_its_row() {
         ]
     );
     assert!(
-        text.contains("| Bolt | dev-1 | – | https://github.com/xgreenx/co/pull/7 | open |"),
+        text.contains("| Bolt | dev-1 | – | https://github.com/xgreenx/co/pull/7 |  | open |"),
         "{text}"
     );
 }
@@ -691,8 +717,8 @@ fn a_given_row_goes_to_the_open_row_of_its_word() {
     let Ok(Some((text, _))) = before.ordered(date(2026, 12, 25), &[given("Kiln")]) else {
         panic!("a plan without after is left as it was");
     };
-    assert!(text.contains("| Kiln | dev-1 | – | any | done |"), "{text}");
-    assert!(text.contains("| Kiln | dev-2 | – | Core | open |"), "{text}");
+    assert!(text.contains("| Kiln | dev-1 | – | any |  | done |"), "{text}");
+    assert!(text.contains("| Kiln | dev-2 | – | Core |  | open |"), "{text}");
     assert_eq!(
         before.ordered(date(2026, 12, 25), &[given("Gone")]),
         Err(Ungiven {
@@ -715,7 +741,10 @@ fn a_state_that_holds_keeps_its_hold_whatever_it_names() {
     };
     let held = "held (rests: too slow; https://github.com/xgreenx/co/pull/3 stays a draft)";
     assert_eq!(rows[0].state, Became::Now(held.to_owned()));
-    assert!(text.contains(&format!("| Pair | dev-1 | – | any | {held} |")), "{text}");
+    assert!(
+        text.contains(&format!("| Pair | dev-1 | – | any |  | {held} |")),
+        "{text}"
+    );
 }
 
 /// Break: hold a row whose state notes something on `open`, or open it.
@@ -737,9 +766,9 @@ fn a_note_on_open_keeps_its_state_for_the_lead_to_tell() {
             ("Vane", &Became::Unsaid)
         ]
     );
-    assert!(text.contains("| Kiln | dev-1 | – | any | open (parked) |"), "{text}");
+    assert!(text.contains("| Kiln | dev-1 | – | any |  | open (parked) |"), "{text}");
     assert!(
-        text.contains("| Vane | dev-1 | – | any | open: its second half |"),
+        text.contains("| Vane | dev-1 | – | any |  | open: its second half |"),
         "{text}"
     );
 }
@@ -795,9 +824,9 @@ fn a_row_given_by_hand_has_its_cells_and_a_given_row_the_plan_lacks_leaves_it_al
     let Ok(Some((text, _))) = before.ordered(date(2026, 12, 25), &rows) else {
         panic!("a plan without after is left as it was");
     };
-    assert!(text.contains("| Mark | dev-1 | after Core | any | open |"), "{text}");
+    assert!(text.contains("| Mark | dev-1 | after Core | any |  | open |"), "{text}");
     assert!(
-        text.contains("| Lamp | dev-1 | – | any | held (the paint dries) |"),
+        text.contains("| Lamp | dev-1 | – | any |  | held (the paint dries) |"),
         "{text}"
     );
     assert_eq!(

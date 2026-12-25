@@ -1,0 +1,1 @@
+- **`co plans-after` also gives each table of rows an empty column `points`,** behind `after`.

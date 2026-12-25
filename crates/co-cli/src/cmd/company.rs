@@ -165,8 +165,8 @@ pub enum ForwardArgs {
         #[arg(long)]
         base_file: BaseFile,
     },
-    /// Give every open task's plan the column `after`, from what its rows said of their order, and print each plan's
-    /// diff (manager or team lead). Without `--write` it writes nothing.
+    /// Give every open task's plan the column `after`, from what its rows said of their order, and an empty `points`
+    /// behind it, and print each plan's diff (manager or team lead). Without `--write` it writes nothing.
     PlansAfter {
         /// A TOML file of `[[row]]` tables, each with `task`, `row` and its `after` cell or `state` as its lead gives
         /// them.
@@ -538,7 +538,10 @@ impl Command for ForwardArgs {
                     true => "written",
                     false => "a trial: nothing written",
                 };
-                out.print(format_args!("{} plans given `after`, {done}\n", orders.ordered.len()))?;
+                out.print(format_args!(
+                    "{} plans given `after` and `points`, {done}\n",
+                    orders.ordered.len()
+                ))?;
             }
             ForwardArgs::Route { id, yes } => {
                 let task = co.route(id.as_str(), &yes.set())?;

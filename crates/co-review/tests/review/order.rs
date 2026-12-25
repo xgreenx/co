@@ -41,8 +41,8 @@ fn a_trial_writes_nothing_and_a_write_gives_each_open_plan_after() -> Outcome {
     let written = desk.co("manager").order(&given, true)?;
     assert_eq!(written.ordered[0].planned.diff(), trial.ordered[0].planned.diff());
     let plan = desk.file("plan.md");
-    assert!(plan.contains("| task | owner | after | state |"), "{plan}");
-    assert!(plan.contains("| Mark | dev-1 | Core | open |"), "{plan}");
+    assert!(plan.contains("| task | owner | after | points | state |"), "{plan}");
+    assert!(plan.contains("| Mark | dev-1 | Core |  | open |"), "{plan}");
     assert!(desk.co("manager").order(&[], true)?.ordered.is_empty());
     Ok(())
 }
