@@ -122,13 +122,14 @@ impl Found {
 
     /// The hooks and the public clones are what co prints for the company of the checkout.
     fn company(&mut self, root: &Path, build: &Build) {
-        let what = format!("build/{COMPANY}");
-        let Some(company) = self.hold(&what, Settings::of(&build.path().join(COMPANY))) else {
+        let (what, file) = (format!("build/{COMPANY}"), build.path().join(COMPANY));
+        let text = self.hold(&what, fs::read_to_string(&file));
+        let Some(company) = text.and_then(|text| self.hold(&what, Settings::read(&file, &text))) else {
             return;
         };
-        let clones = PublicClones::of(company.checkout(), company.public());
+        let clones = PublicClones::of(&company.checkout, &company.public_repositories);
         match fs::read_to_string(build.path().join(CLONES)).if_there() {
-            Ok(None) if company.public().is_empty() => {}
+            Ok(None) if company.public_repositories.is_empty() => {}
             Ok(Some(text)) if text == clones => {}
             Ok(_) => self
                 .wrong
@@ -142,7 +143,7 @@ impl Found {
             self.wrong
                 .push(format!("{SETTINGS}: `disableAllHooks` turns each hook off"));
         }
-        let (printed, stand) = (Standing::printed(company.checkout()), hooks.all());
+        let (printed, stand) = (Standing::printed(&company.checkout), hooks.all());
         let missing = printed.iter().filter(|hook| !stand.contains(hook));
         self.wrong
             .extend(missing.map(|hook| format!("{SETTINGS}: no hook as `co hook settings` prints it: {hook}")));

@@ -19,7 +19,7 @@ use crate::cmd::hook::closed::{Closed, Refused};
 use crate::cmd::hook::triggers::Table;
 
 /// The file, in `build/`.
-pub(super) const FILE: &str = "expected.toml";
+pub(crate) const FILE: &str = "expected.toml";
 /// The task pin a brief names here; a line writes `{pin}`.
 const PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// The personality commit a review brief names; `{personality}`.
@@ -36,10 +36,10 @@ const SEARCH: Duration = Duration::from_secs(20);
 /// The lines of each kind. A kind that is missing, empty or unknown is refused, so nobody empties the file unseen.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Expected {
+pub(crate) struct Expected {
     /// The tables of `build/` that a program of the company's own reads, each with that program's file.
     #[serde(default, rename = "read-by")]
-    pub(super) read_by: BTreeMap<String, String>,
+    pub(crate) read_by: BTreeMap<String, String>,
     text: Lines<TextLine>,
     trigger: Lines<TriggerLine>,
     closed: Lines<ClosedLine>,
@@ -255,7 +255,7 @@ struct NameLine {
 
 impl Checkout {
     /// The brief of `role` for a member of a task.
-    pub(super) fn brief(&self, role: &Role) -> Result<String, String> {
+    pub(crate) fn brief(&self, role: &Role) -> Result<String, String> {
         let member = Member {
             task: "T-0001",
             name: "dev-api",
@@ -269,7 +269,7 @@ impl Checkout {
     }
 
     /// Its brief for a review.
-    pub(super) fn review(&self, role: &Role) -> Result<String, String> {
+    pub(crate) fn review(&self, role: &Role) -> Result<String, String> {
         let reviewer = Reviewer {
             pr: PR,
             name: "review-5",
@@ -291,7 +291,7 @@ impl Checkout {
 
 /// What is wrong with one line.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Unmet {
+pub(crate) struct Unmet {
     kind: &'static str,
     why: String,
     said: String,
@@ -305,10 +305,10 @@ impl fmt::Display for Unmet {
 }
 
 /// What the lines are asked of: one checkout's settings and texts, each read once.
-pub(super) struct Checkout {
-    pub(super) root: PathBuf,
-    pub(super) build: Build,
-    pub(super) catalog: Catalog,
+pub(crate) struct Checkout {
+    pub(crate) root: PathBuf,
+    pub(crate) build: Build,
+    pub(crate) catalog: Catalog,
     config: Config,
     limits: StaffLimits,
     closed: Closed,
@@ -317,7 +317,7 @@ pub(super) struct Checkout {
 
 impl Checkout {
     /// The settings of the checkout `root`.
-    pub(super) fn of(root: &Path) -> Result<Checkout, Refusal> {
+    pub(crate) fn of(root: &Path) -> Result<Checkout, Refusal> {
         let build = Build::at(root.join("build"));
         let refused =
             |what: &str, why: &dyn fmt::Display| Refusal::new(format!("build/{FILE} is not asked: {what}: {why}"));
@@ -408,7 +408,7 @@ trait Asked {
 
 impl Expected {
     /// Every line that `checkout` answers otherwise.
-    pub(super) fn unmet(&self, checkout: &Checkout) -> Vec<Unmet> {
+    pub(crate) fn unmet(&self, checkout: &Checkout) -> Vec<Unmet> {
         let mut unmet = Vec::new();
         self.text.ask(checkout, &mut unmet);
         self.trigger.ask(checkout, &mut unmet);

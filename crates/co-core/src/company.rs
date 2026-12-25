@@ -176,7 +176,8 @@ pub struct Settings {
     sample: bool,
     repository: String,
     program_repository: String,
-    public_repositories: Vec<&'static str>,
+    /// The repositories that strangers read.
+    pub public_repositories: Vec<&'static str>,
     owner: String,
     owner_name_word: String,
     panel: String,
@@ -184,7 +185,8 @@ pub struct Settings {
     app_login: String,
     bot_login: String,
     app_since: String,
-    checkout: String,
+    /// The main checkout, below the home.
+    pub checkout: String,
     work: String,
     claude_program: String,
     launchd_prefix: String,
@@ -213,27 +215,8 @@ impl Settings {
         file.into()
     }
 
-    /// The settings of a checkout's `company.toml`.
-    pub fn of(file: &Path) -> Result<Settings, SettingsError> {
-        let text = fs::read_to_string(file).map_err(|source| SettingsError::Unread {
-            file: file.to_owned(),
-            source,
-        })?;
-        Settings::read(file, &text)
-    }
-
-    /// The main checkout, below the home.
-    pub fn checkout(&self) -> &str {
-        &self.checkout
-    }
-
-    /// The repositories that strangers read.
-    pub fn public(&self) -> &[&'static str] {
-        &self.public_repositories
-    }
-
     /// The settings in `text`, which `file` holds.
-    fn read(file: &Path, text: &str) -> Result<Settings, SettingsError> {
+    pub fn read(file: &Path, text: &str) -> Result<Settings, SettingsError> {
         let document: Document = toml::from_str(text).map_err(|source| SettingsError::Unparsed {
             file: file.to_owned(),
             source: Box::new(source),
