@@ -157,7 +157,7 @@ fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
         "E=x; D=~; echo ' D=/tmp'; E=.vault; cat $D/$E/a".to_owned(),
         "D=~; D=$D/.vault; echo ' D=/x'; cat $D/a".to_owned(),
         "H=~; echo ' H=/tmp'; D=$H/.vault; echo ' D=/tmp'; cat $D/a".to_owned(),
-        twice("ABCDEFGJKL"),
+        twice("ABCDEFGJKL") + "rm $A",
     ] {
         assert!(desk.refuses(&line)?, "{line:.60}");
     }
@@ -169,6 +169,7 @@ fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
         "D=~/work; D=$D/notes; cat $D/a".to_owned(),
         "A=~; B=a; A=/tmp; B=b; cat $A/$B".to_owned(),
         twice("ABCDE"),
+        twice("ABCDEFGJKL"),
         format!("cat > /tmp/page.html <<'E'\n{marks}${{x}}\nE\nls /tmp"),
         calls,
     ] {
@@ -1327,6 +1328,10 @@ fn a_find_that_deletes_a_folder_is_judged_as_its_removal() -> Outcome {
         "find ~/work -type f -execdir rm {} \\;",
         "cd ~/work; find . -delete",
         "find ~/notes -delete",
+        "find ~/work -name '*.tmp' -delete",
+        "find ~/work -maxdepth 3 -name '*.tmp' -delete",
+        "find ~/work -maxdepth 1 -exec rm -r {} +",
+        "find ~/notes -maxdepth 2 -delete",
         "find ~/notes -name '*.md' -delete",
         "find ~/notes/kept -delete",
         "find ~/work -type f | xargs rm",
@@ -1367,6 +1372,8 @@ fn a_find_that_deletes_a_folder_is_judged_as_its_removal() -> Outcome {
         "find ~/work/open -type f -exec rm {} +",
         "find ~/notes/old -name '*.md' -delete",
         "find ~/notes -name __pycache__ -delete",
+        "find ~/work -maxdepth 1 -name '*.tmp' -delete",
+        "find ~/work -name '*.tmp' -not -path '*/.box/*' -delete",
         "find ~/work -type d",
         "find ~/notes -name '*.md'",
         "rm /tmp/x; find ~/work -type f | xargs cat",

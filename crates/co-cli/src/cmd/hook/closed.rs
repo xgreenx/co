@@ -75,6 +75,8 @@ const LISTERS: [&str; 9] = [
 ];
 /// The programs that delete what they name.
 const REMOVERS: [&str; 3] = ["rm", "rmdir", "unlink"];
+/// What a line that deletes holds.
+static REMOVES: LazyLock<Regex> = pattern!(r"\b(?:rm|rmdir|unlink)\b|-delete\b");
 /// The programs that take the names of files from what is written to them.
 const TAKERS: [&str; 3] = ["parallel", "read", "xargs"];
 /// The programs that start the command among their arguments, each with its short options that take a value.
@@ -360,7 +362,7 @@ impl Closed {
     /// The same without its way out: `line` is read as it stands, then with each value of a name it sets twice.
     fn with_each_value(&self, line: &str, folder: &Path, home: &Path, disk: &Disk) -> Option<Refused> {
         let names = |line: &str| Some(Refused::Names(Box::new(self.first(line, folder, home, disk)?)));
-        names(line).or_else(|| match Ran::with_each_value(line) {
+        names(line).or_else(|| match Ran::with_each_value(line, REMOVES.is_match(line)) {
             Some(lines) => lines.iter().find_map(|line| names(line)),
             None => Some(Refused::Crowded),
         })
@@ -1451,8 +1453,13 @@ impl Look<'_> {
                         !places.is_empty() && places.iter().all(|place| listed.lack(&place.path, endings))
                     })
                 };
+                // What a closed folder holds lies one deeper than itself, and a `**` may stand for no folder.
+                let too_deep = |end: &str| {
+                    let parts = end.split('/').filter(|part| *part != "**").count() + usize::from(rule.folder);
+                    search.deletes_to.is_some_and(|deepest| parts > deepest)
+                };
                 kept && !no_such_file()
-                    && ends.iter().any(|end| {
+                    && ends.iter().filter(|end| !too_deep(end)).any(|end| {
                         let (written, searched) = search.written(&spelled, &folder, &run_in, end);
                         let first = search
                             .left
@@ -1719,6 +1726,8 @@ struct Search<'r> {
     left: Vec<LeftOut>,
     /// Whether what it finds is deleted, so that a path closed to changes alone counts too.
     deletes: bool,
+    /// How many folders deep it deletes, where that is known.
+    deletes_to: Option<usize>,
 }
 
 /// A pattern of what a search leaves out.
@@ -1921,6 +1930,7 @@ impl<'r> Search<'r> {
             endings: kept_to(ran),
             left,
             deletes: deletes(ran) || beside.goes_on && beside.deletes,
+            deletes_to: find.deletes_to.filter(|_| !goes_on),
         })
     }
 

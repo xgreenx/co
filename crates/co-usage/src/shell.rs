@@ -367,11 +367,12 @@ impl Ran {
         Some((name, value.as_str(), end))
     }
 
-    /// `line`, without its heredocs, once for each way to give each name that it reads and sets to more than one value one
-    /// of them: a name reads as that value from where it is set to it, and before that as the one set last. None where
-    /// that is more text than [`FILLED`] or more than [`MOST_WAYS`]. What seems to set a name may be quoted text or a word of a list, so the shell
-    /// may read an earlier value than the last.
-    pub fn with_each_value(line: &str) -> Option<Vec<String>> {
+    /// `line`, without its heredocs, once for each way to give each name that it reads and sets to more than one value
+    /// one of them: a name reads as that value from where it is set to it, and before that as the one set last. None
+    /// where that is more text than [`FILLED`], or, for a line that `deletes`, more than [`MOST_WAYS`]. Any other line
+    /// with more ways is read with the first values of all names, then with the second ones, and so on. What seems to
+    /// set a name may be quoted text or a word of a list, so the shell may read an earlier value than the last.
+    pub fn with_each_value(line: &str, deletes: bool) -> Option<Vec<String>> {
         let script = Ran::unfed(line);
         let read: HashSet<&str> = VARIABLE
             .captures_iter(&script)
@@ -399,12 +400,12 @@ impl Ran {
         if values.is_empty() {
             return Some(Vec::new());
         }
-        let ways = values
+        let all = values
             .values()
-            .try_fold(1_usize, |ways, held| ways.checked_mul(held.len()))?;
-        if ways > MOST_WAYS || ways * script.len() > FILLED {
-            return None;
-        }
+            .try_fold(1_usize, |ways, held| ways.checked_mul(held.len()))
+            .filter(|ways| *ways <= MOST_WAYS && ways * script.len() <= FILLED);
+        let most = values.values().map(Vec::len).max().filter(|_| !deletes);
+        let ways = all.or(most)?;
         let mut left = FILLED;
         (0..ways)
             .map(|way| {
@@ -412,7 +413,10 @@ impl Ran {
                 let chosen: HashMap<&str, &String> = values
                     .iter()
                     .map(|(name, held)| {
-                        let value = &held[rest % held.len()];
+                        let value = match all {
+                            Some(_) => &held[rest % held.len()],
+                            None => &held[way.min(held.len() - 1)],
+                        };
                         rest /= held.len();
                         (*name, value)
                     })
