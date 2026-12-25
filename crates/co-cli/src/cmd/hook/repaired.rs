@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use co_core::{At, Build, ConfigError, Home, Refusal, ToolUseId};
+use co_docker::Labels;
 use co_watch::listed::FirstFew;
 use serde::{Deserialize, Serialize};
 
