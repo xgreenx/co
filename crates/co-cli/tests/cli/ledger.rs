@@ -570,6 +570,7 @@ fn nothing_to_build_waits_for_a_second_person() -> Outcome {
         id: later,
         feature: Some(feature.parse().expect("features")),
         features: None,
+        split_file: None,
     };
     desk.by("team-lead", |pen| work("none").run(pen, || MAIN.parse()))?;
     let own = confirm("team-lead", later)
