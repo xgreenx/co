@@ -208,8 +208,10 @@ impl Recording {
         let mut child = started?;
         let (sound, pieces) = mpsc::sync_channel::<Vec<u8>>(QUEUED);
         if let Some(mut input) = child.stdin.take() {
+            let idle = speech.idle;
+            // A piece that does not come within `idle` ends the sound: the input closes, and the program writes.
             thread::spawn(move || {
-                for piece in pieces {
+                while let Ok(piece) = pieces.recv_timeout(idle) {
                     if input.write_all(&piece).is_err() {
                         break;
                     }

@@ -6,6 +6,7 @@ use std::fmt::Debug;
 use std::fs;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::time::Duration;
 
 use co_core::{
     Build, Command, CommandRunner, Config, ConfigError, Done, Home, LONGEST_TEXT, ProviderId, Repo, RunError, TaskId,
@@ -463,6 +464,14 @@ fn the_page_s_speech_program_is_named_by_full_paths_and_its_sum() {
             Some("/opt/speech.sb"),
             sum.clone()
         )
+    );
+    assert_eq!(named.idle, Speech::IDLE);
+    let idle = read(&format!(
+        "[speech]\nprogram = \"/opt/speech\"\nsum = {sum:?}\nmodel = \"/m\"\nsandbox = \"/s\"\nsandbox_sum = {sum:?}\nidle = \"5s\"\n"
+    ));
+    assert_eq!(
+        idle.expect("the settings read").map(|speech| speech.idle),
+        Some(Duration::from_secs(5))
     );
     for refused in [
         speech("speech", "/opt/model.gguf", "/opt/speech.sb"),
