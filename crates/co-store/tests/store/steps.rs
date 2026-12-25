@@ -11,7 +11,7 @@ fn line(row: &str, body: &str) -> String {
     format!(r#"{{"at":"{AT}","session":"local_a","row":"{row}",{body}}}"#)
 }
 
-/// Breaks: fail on a kind of a later version, or on a line cut short; or give one row the steps of another.
+/// Breaks: fail on a kind or a longer step of a later version, or on a line cut short; or give one row the steps of another.
 #[test]
 fn the_steps_of_a_row_are_its_last_list_with_the_marks_of_the_steps_that_stayed() {
     let folder = TaskFolder::open();
@@ -21,7 +21,7 @@ fn the_steps_of_a_row_are_its_last_list_with_the_marks_of_the_steps_that_stayed(
         line("Menu", r#""kind":"written","steps":["draw it","print it","see it"]"#),
         line("Menu", r#""kind":"done","step":"draw it""#),
         line("Menu", r#""kind":"done","step":"print it""#),
-        line("Fee", r#""kind":"written","steps":["count it"]"#),
+        line("Fee", &format!(r#""kind":"written","steps":["{}"]"#, "x".repeat(201))),
         line("Menu", r#""kind":"of_a_later_co","weight":3"#),
         line("Menu", r#""kind":"written","steps":["price it","draw it","see it"]"#),
     ];

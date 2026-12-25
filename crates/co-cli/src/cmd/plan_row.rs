@@ -9,6 +9,7 @@ use co_review::split::SplitAnswer;
 use co_review::steps::Stepped;
 use co_store::NewCell;
 use co_store::order::Subtask;
+use co_store::steps::StepList;
 
 use crate::cmd::msg::BodyFile;
 
@@ -41,7 +42,7 @@ impl PlanStepsArgs {
     pub fn told(self, co: &mut Company<'_>) -> Result<String, Refusal> {
         let row = self.row;
         let stepped = match (self.body_file, self.done) {
-            (Some(body), _) => co.write_steps(&row, body.read()?.parse().map_err(Refusal::of)?)?,
+            (Some(body), _) => co.write_steps(&row, body.parsed()?)?,
             (None, Some(number)) => co.step_done(&row, number)?,
             (None, None) => Stepped {
                 steps: co.steps_of(&row)?,
@@ -79,6 +80,9 @@ pub struct PlanRowArgs {
     /// where the row is new or split anew: why no other split delivers sooner in solid quality, as `co plan` takes it
     #[arg(long, value_name = "path")]
     pub split_file: Option<BodyFile>,
+    /// of a new row, the steps in which it is built, as `co plan steps` takes them
+    #[arg(long, value_name = "path", requires = "below")]
+    pub steps_file: Option<BodyFile>,
 }
 
 impl PlanRowArgs {
@@ -86,12 +90,14 @@ impl PlanRowArgs {
     pub fn write(self, co: &mut Company<'_>) -> Result<(TaskId, Planned), Refusal> {
         let split = self.split_file.as_ref().map(BodyFile::read).transpose()?;
         let split = split.as_deref().map_or(SplitAnswer::Missing, SplitAnswer::Given);
+        let steps = self.steps_file.as_ref().map(BodyFile::parsed::<StepList>).transpose()?;
         let Subtask { task, row } = self.row;
         let write = RowWrite {
             row: &row,
             below: self.below.as_deref(),
             cells: &self.cells,
             more: self.add.as_deref(),
+            steps: steps.as_ref(),
         };
         let planned = co.plan_row(&task, write, split)?;
         Ok((task, planned))
