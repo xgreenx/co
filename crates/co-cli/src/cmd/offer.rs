@@ -65,11 +65,15 @@ impl fmt::Display for Offered<'_> {
         }
         write!(
             f,
-            "{task} row {} is free for a {}: run `{} take {task} {}`.\n{}",
+            "{task} row {} is free for a {}: run `{} take {task} {}{}`.\n{}",
             row.id(),
             called(&self.freed.free_for),
             self.co.display(),
             row.id(),
+            self.beside
+                .iter()
+                .map(|row| format!(" --with {}", row.id()))
+                .collect::<String>(),
             called::row(&row.line)
         )?;
         if self.beside.is_empty() {

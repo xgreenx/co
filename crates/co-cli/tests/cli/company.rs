@@ -1348,7 +1348,7 @@ fn an_offer_ends_with_the_small_rows_for_the_same_pull_request() {
     case.commit_plan();
     let beside = format!(
         "{}\nThe take gives you these small ones for the same pull request too, 3 points in all: `B`.",
-        case.offer("", "A", row)
+        case.offer("", "A", row).replace("A`.", "A --with B`.")
     );
     assert_eq!(offers.next(), [("dev-ring".to_owned(), beside)]);
 }
@@ -1370,7 +1370,7 @@ fn small_rows_offered_together_pass_on_together_and_one_take_gives_both() {
     case.commit_plan();
     let both = format!(
         "{}\nThe take gives you these small ones for the same pull request too, 3 points in all: `B`.",
-        case.offer("", "A", row)
+        case.offer("", "A", row).replace("A`.", "A --with B`.")
     );
     assert_eq!(offers.next(), [("dev-ring".to_owned(), both.clone())]);
     assert_eq!(offers.over("dev-ring"), [("dev-two".to_owned(), both)]);

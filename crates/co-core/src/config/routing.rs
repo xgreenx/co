@@ -99,7 +99,7 @@ pub struct Routing {
     pub named_rows_free: Option<At>,
     /// `co` calls the reviewers of each pull request linked from then on; of none where nothing says it.
     pub reviewers_called: Option<At>,
-    /// The most points a member has in work, and that one take gives.
+    /// The points of work a member should come to with a take: it is asked why where it has more, or less while others fit.
     pub allowance: u8,
 }
 

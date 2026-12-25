@@ -1,4 +1,4 @@
-//! How much work a member holds now, against what it may hold.
+//! How much work a member holds now, against the points it should come to.
 
 use std::fmt;
 
@@ -6,12 +6,17 @@ use co_store::Row;
 
 use crate::free::FreeRow;
 
-/// What a member can work on now, against the points it may hold.
+/// The points by which a sum may stay under the aim and still reach it.
+const ABOUT: u32 = 1;
+/// The most points of a row that nobody is asked to split.
+const SMALL: u32 = 3;
+
+/// What a member can work on now, against the points it should come to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InWork {
     /// Its rows that wait for nothing, less one of a task for each open pull request there that names no row.
     pub(crate) rows: Vec<FreeRow>,
-    /// The points it may hold ([`Routing::allowance`](co_core::Routing::allowance)).
+    /// The points it should come to ([`Routing::allowance`](co_core::Routing::allowance)).
     pub(crate) allowance: u8,
 }
 
@@ -21,11 +26,16 @@ impl InWork {
         row.points.map_or(1, |points| u32::from(u8::from(points)))
     }
 
+    /// Whether a part of `row` may be a row of its own.
+    pub(crate) fn big(row: &Row) -> bool {
+        InWork::weight(row) > SMALL
+    }
+
     fn points(&self) -> u32 {
         self.rows.iter().map(|one| InWork::weight(&one.row)).sum()
     }
 
-    /// The points it may still take.
+    /// The points that are still missing.
     pub(crate) fn left(&self) -> u32 {
         u32::from(self.allowance).saturating_sub(self.points())
     }
@@ -36,7 +46,26 @@ impl InWork {
         self
     }
 
-    /// Whether `row` fits: one of more points than a member may hold goes to somebody with nothing in work.
+    /// It with `rows` of `task` too.
+    pub(crate) fn with<'r>(mut self, task: &str, rows: impl IntoIterator<Item = &'r Row>) -> InWork {
+        self.rows.extend(rows.into_iter().map(|row| FreeRow {
+            task: task.to_owned(),
+            row: row.clone(),
+        }));
+        self
+    }
+
+    /// Whether it stays under the aim.
+    pub(crate) fn short(&self) -> bool {
+        self.left() > ABOUT
+    }
+
+    /// Whether several rows go past the aim; one alone may be of any size.
+    pub(crate) fn past(&self) -> bool {
+        self.rows.len() > 1 && self.points() > u32::from(self.allowance)
+    }
+
+    /// Whether an offer names `row`: one of more points than the aim goes to somebody with nothing in work.
     pub fn fits(&self, row: &Row) -> bool {
         self.points() == 0 || InWork::weight(row) <= self.left()
     }

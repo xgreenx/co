@@ -3,11 +3,13 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{PrLinked, PrRow, PullRequestRef};
+use co_core::{Body, PrLinked, PrRow, PullRequestRef, TakeSaid};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::company::Took;
+use co_review::wanted::Wanted;
 use co_store::roster::Roster;
+use co_store::task::Tasks as _;
 
 use crate::fixture::{Desk, Outcome};
 
@@ -121,19 +123,220 @@ fn a_row_with_an_open_request_takes_nothing_off() -> Outcome {
     Ok(())
 }
 
-/// Breaks: give a row past the allowance to whoever names it, or refuse it without what is in work; refuse one that a
-/// lead gave no points, which nobody is offered.
-#[test]
-fn a_take_past_the_allowance_says_what_is_in_work() -> Outcome {
-    let full = desk(5, &[("A", OWN, "3", "open"), ("B", FREE, "3", "open")])?;
-    let task = &full.task;
-    let refused = full.co("dev-a").take(full.id(), "B").err().ok_or("B was given")?;
-    let said = format!("row B of {task} is 3 points, and you have 3 of 5 points in work: {task} A (3).");
-    assert!(refused.to_string().starts_with(&said), "{refused}");
+/// The task's rows with the files that decide which are near.
+fn spread(rows: &[(&str, &str, &str, &str)]) -> Outcome<Desk> {
+    let desk = desk(5, &[])?;
+    let mut plan = "| row | owner | files | points | state |\n|---|---|---|---|---|\n".to_owned();
+    for (id, owner, files, points) in rows {
+        plan += &format!("| {id}. bake | {owner} | {files} | {points} | open |\n");
+    }
+    fs::write(desk.path("plan.md"), plan)?;
+    Ok(desk)
+}
 
+/// A take of `rows` with what is said.
+fn wanted(rows: &[&str], alone: Option<&str>, because: Option<&str>) -> Wanted {
+    Wanted {
+        rows: rows.iter().map(|row| (*row).to_owned()).collect(),
+        said: TakeSaid {
+            alone: alone.map(str::to_owned),
+            because: because.map(str::to_owned),
+            whole: None,
+        },
+    }
+}
+
+/// Breaks, each of which turns a case red: ask at the aim or one point under it; ask of a row that nothing fits beside;
+/// ask of one big row alone whether it is one area; ask nothing of several past the aim.
+#[test]
+fn a_take_asks_only_where_it_misses_the_aim() -> Outcome {
+    // A row that calls a further reviewer joins no other by itself, so the take names it.
+    const APART: &str = ".github/workflows/ci.yml";
+    let own = |points| ("A", OWN, "a.rs", points);
+    let cases: [(&str, &[(&str, &str, &str, &str)], &[&str]); 9] = [
+        (
+            "five",
+            &[
+                ("B", FREE, "b.rs", "3"),
+                ("D", FREE, "b.rs", "2"),
+                ("C", FREE, APART, "1"),
+            ],
+            &[],
+        ),
+        (
+            "four",
+            &[own("2"), ("B", FREE, "b.rs", "2"), ("C", FREE, APART, "1")],
+            &[],
+        ),
+        (
+            "three, and one more fits",
+            &[("B", FREE, "b.rs", "3"), ("C", FREE, APART, "2")],
+            &["alone"],
+        ),
+        (
+            "three, and none fits",
+            &[("B", FREE, "b.rs", "3"), ("C", FREE, APART, "3")],
+            &[],
+        ),
+        (
+            "three, and one of no points",
+            &[("B", FREE, "b.rs", "3"), ("C", FREE, APART, "0")],
+            &[],
+        ),
+        ("six from two", &[own("3"), ("B", FREE, "b.rs", "3")], &["because"]),
+        (
+            "a big one alone",
+            &[("B", FREE, "b.rs", "5"), ("C", FREE, APART, "1")],
+            &["whole"],
+        ),
+        (
+            "a bigger one alone",
+            &[("B", FREE, "b.rs", "13"), ("C", FREE, APART, "1")],
+            &["whole"],
+        ),
+        (
+            "a big one beside one",
+            &[own("1"), ("B", FREE, "b.rs", "8")],
+            &["because", "whole"],
+        ),
+    ];
+    for (what, rows, asked) in cases {
+        let desk = spread(rows)?;
+        let took = desk.co("dev-a").take(desk.id(), "B");
+        if asked.is_empty() {
+            assert_eq!(took?.row.id(), "B", "{what}");
+            continue;
+        }
+        let said = took.err().ok_or(what)?.to_string();
+        let command = said.lines().last().unwrap_or_default();
+        let flags: String = asked.iter().map(|flag| format!(" --{flag} \"<why>\"")).collect();
+        assert_eq!(
+            command,
+            format!("Run: `co take {} B{flags}`", desk.task),
+            "{what}: {said}"
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: write the take before it is answered; ask again after the answer; keep no reason, or one nobody asked for;
+/// leave what was said already out of the command.
+#[test]
+fn a_take_that_is_answered_passes_and_keeps_the_reason() -> Outcome {
+    let desk = spread(&[("A", OWN, "a.rs", "3"), ("B", FREE, "b.rs", "8")])?;
+    let plan = fs::read_to_string(desk.path("plan.md"))?;
+    let task = &desk.task;
+    let refused = desk
+        .co("dev-a")
+        .take(desk.id(), "B")
+        .err()
+        .ok_or("B was given")?
+        .to_string();
+    let sum = format!("nothing is taken yet. With this you have 11 of 5 points in work: {task} A (3), {task} B (8).\n");
+    assert!(refused.starts_with(&sum), "{refused}");
+    assert_eq!(fs::read_to_string(desk.path("plan.md"))?, plan);
+
+    let half = desk
+        .co("dev-a")
+        .take(desk.id(), wanted(&["B"], None, Some("it's the oven")));
+    let half = half.err().ok_or("B was given")?.to_string();
+    let command = format!("Run: `co take {task} B --because 'it'\\''s the oven' --whole \"<why>\"`");
+    assert_eq!(half.lines().last(), Some(command.as_str()));
+
+    let empty = desk.co("dev-a").take(desk.id(), wanted(&["B"], None, Some(" ")));
+    assert!(empty.err().ok_or("an empty reason")?.to_string().contains("say why"));
+
+    let mut answered = wanted(&["B"], Some("not asked"), Some("both are the oven"));
+    answered.said.whole = Some("one mould".to_owned());
+    desk.co("dev-a").take(desk.id(), answered)?;
+    let events = desk.store().events(task)?;
+    let kept = events.iter().find_map(|event| match &event.body {
+        Body::Taken(taken) => Some(taken.said.clone()),
+        _ => None,
+    });
+    let said = TakeSaid {
+        alone: None,
+        because: Some("both are the oven".to_owned()),
+        whole: Some("one mould".to_owned()),
+    };
+    assert_eq!(kept, Some(said));
+    Ok(())
+}
+
+/// Breaks: name the free rows in the order of the plan, or one that does not fit; leave out the command with the row in it.
+#[test]
+fn a_take_under_the_aim_names_the_nearest_rows_first() -> Outcome {
+    let desk = spread(&[
+        ("A", FREE, "crates/oven/a.rs", "1"),
+        ("B", FREE, ".github/workflows/bake.yml, docs/b.md", "2"),
+        ("C", FREE, ".github/workflows/ci.yml, crates/oven/c.rs", "2"),
+        ("D", FREE, ".github/workflows/ci.yml, crates/oven/a.rs", "3"),
+        ("E", FREE, ".github/workflows/ci.yml, crates/oven/a.rs", "5"),
+    ])?;
+    let refused = desk.co("dev-a").take(desk.id(), "A").err().ok_or("A was given")?;
+    let refused = refused.to_string();
+    let named: Vec<&str> = refused
+        .lines()
+        .filter_map(|line| line.split_once("--with ")?.1.get(..1))
+        .collect();
+    assert_eq!(named, ["D", "C", "B"], "{refused}");
+    assert!(
+        refused.contains(&format!("`co take {} A --with D`", desk.task)),
+        "{refused}"
+    );
+
+    let alone = wanted(&["A"], Some("the others wait for a tray"), None);
+    let Took { row, joined, .. } = desk.co("dev-a").take(desk.id(), alone)?;
+    assert_eq!((row.id(), joined.len()), ("A", 0));
+    Ok(())
+}
+
+/// Breaks: refuse the whole set for a row that is gone; keep still about it; or give nothing back when all are gone.
+#[test]
+fn a_set_with_a_row_gone_gives_the_rest() -> Outcome {
+    let taken = "dev-b (took; was free (developer))";
+    let desk = spread(&[
+        ("A", taken, "a.rs", "2"),
+        ("B", FREE, "b.rs", "2"),
+        ("C", FREE, ".github/workflows/ci.yml, c.rs", "2"),
+    ])?;
+    let Took { row, joined, gone, .. } = desk.co("dev-a").take(desk.id(), wanted(&["A", "B", "C"], None, None))?;
+    let joined: Vec<&str> = joined.iter().map(|row| row.id()).collect();
+    assert_eq!((row.id(), joined), ("B", vec!["C"]));
+    let [gone] = &gone[..] else {
+        return Err("one row was gone".into());
+    };
+    assert!(gone.reason().starts_with("row A of"), "{gone}");
+
+    let again = desk.co("dev-a").take(desk.id(), wanted(&["A", "Z"], None, None));
+    assert!(again.err().ok_or("no row Z")?.to_string().contains("0 rows named 'Z'"));
+    Ok(())
+}
+
+/// Break: refuse a row that a lead gave no points, which nobody is offered.
+#[test]
+fn a_row_without_points_is_given_to_whoever_names_it() -> Outcome {
     let bare = desk(5, &[("B", FREE, "", "open")])?;
     let Took { row, joined, .. } = bare.co("dev-a").take(bare.id(), "B")?;
     assert_eq!((row.id(), joined.len()), ("B", 0));
+    Ok(())
+}
+
+/// Break: stop at the rows that fit in turn, where another set comes to the aim.
+#[test]
+fn a_take_looks_for_the_set_that_comes_to_the_aim() -> Outcome {
+    let desk = desk(
+        5,
+        &[
+            ("A", FREE, "1", "open"),
+            ("B", FREE, "1", "open"),
+            ("C", FREE, "1", "open"),
+            ("D", FREE, "3", "open"),
+        ],
+    )?;
+    let Took { joined, .. } = desk.co("dev-a").take(desk.id(), "A")?;
+    let joined: Vec<&str> = joined.iter().map(|row| row.id()).collect();
+    assert_eq!(joined, ["B", "D"]);
     Ok(())
 }
 
@@ -148,7 +351,7 @@ fn one_take_gives_the_small_rows_that_fit_and_leaves_the_rest_free() -> Outcome 
             ("C", FREE, "3", "open"),
         ],
     )?;
-    let Took { task, row, joined } = desk.co("dev-a").take(desk.id(), "A")?;
+    let Took { task, row, joined, .. } = desk.co("dev-a").take(desk.id(), "A")?;
     assert!(joined.iter().all(|row| task.row_takes.contains_key(row.id())));
     let joined: Vec<&str> = joined.iter().map(|row| row.id()).collect();
     assert_eq!((row.id(), joined), ("A", vec!["B"]));

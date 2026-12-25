@@ -17,7 +17,7 @@ use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
     Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
-    Routing, Sha, ShortSha, Subject, System, TEAM_LEAD, TaskId, Verdict, WATCHER,
+    Routing, Sha, ShortSha, Subject, System, TEAM_LEAD, TakeSaid, TaskId, Verdict, WATCHER,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, MainRow};
 use co_ledger::needs::Question;
@@ -49,6 +49,7 @@ use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
 use co_review::verdict::{Judgment, Word};
+use co_review::wanted::Wanted;
 use co_store::Row;
 use co_store::called::{self, called};
 use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
@@ -118,6 +119,18 @@ pub enum ForwardArgs {
         id: Option<TaskId>,
         /// The row's short name, the first word of its first cell; where rows share it, more of the cell's first words.
         row: Vec<String>,
+        /// Another row to take with it, once for each. One that is gone meanwhile is left out.
+        #[arg(long, requires = "row")]
+        with: Vec<String>,
+        /// Why no other free row goes with it, where co names some that fit.
+        #[arg(long, requires = "row")]
+        alone: Option<String>,
+        /// Why you take several rows that go past the points you should have in work.
+        #[arg(long, requires = "row")]
+        because: Option<String>,
+        /// Why nobody else can do a part of a row of more than three points now.
+        #[arg(long, requires = "row")]
+        whole: Option<String>,
     },
     /// End a plan row of yours: it reads `done`, and the rows that waited for it can start. The task's team lead or
     /// manager may end any row, or give one up.
@@ -346,12 +359,26 @@ impl Command for ForwardArgs {
                     out.print(format_args!("{unread}\n"))?;
                 }
             }
-            ForwardArgs::Take { id: Some(id), row } => {
+            ForwardArgs::Take {
+                id: Some(id),
+                row,
+                with,
+                alone,
+                because,
+                whole,
+            } => {
                 if let Some(stands) = ask::<StandsRoute>(place.daemon()?, &(), ANSWER)? {
                     return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
                 }
                 let roster = Roster::of(&**store)?;
-                let took = co.take(&id, &row.join(" "))?;
+                let wanted = Wanted {
+                    rows: [row.join(" ")].into_iter().chain(with).collect(),
+                    said: TakeSaid { alone, because, whole },
+                };
+                let took = co.take(&id, wanted)?;
+                for gone in &took.gone {
+                    out.print(format_args!("Not given: {}\n", gone.reason()))?;
+                }
                 let Took { task, row, .. } = &took;
                 let questions = Question::open(store, &[task])?;
                 let asked = TellsQuestions::of(place, std::slice::from_ref(&id)).ok();

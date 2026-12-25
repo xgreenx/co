@@ -3,7 +3,7 @@
 use std::fs;
 use std::sync::Arc;
 
-use co_core::{Body, PrRow, PrSettled, PrState, Taken};
+use co_core::{Body, PrRow, PrSettled, PrState, TakeSaid, Taken};
 use co_fixtures::pr;
 use co_fixtures::tasks::{URL, linked, pull, session};
 use co_messages::members::KeptStaff;
@@ -65,6 +65,7 @@ impl Case {
             name: "dry-peer".to_owned(),
             row: "Menu".to_owned(),
             repos: vec!["acme/company".to_owned()],
+            said: TakeSaid::default(),
         });
     }
 

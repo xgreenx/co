@@ -54,3 +54,4 @@ pub mod take;
 pub mod tell;
 pub mod unread;
 pub mod verdict;
+pub mod wanted;

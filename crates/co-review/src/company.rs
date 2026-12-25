@@ -9,8 +9,8 @@ use co_core::company::OWNER;
 use co_core::{
     Assigned, At, Body, Build, CODE_OWNER, Chatted, CompanyRoles, Config, ConfigError, DEVELOPER, DecisionId, Event,
     GateName, Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Pinned, PullRequestRef, REVIEWER, Refusal,
-    Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, TaskId,
-    Unassigned,
+    Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, TakeSaid, Taken,
+    TaskId, Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
@@ -28,13 +28,14 @@ use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use crate::allowance::InWork;
-use crate::beside::Group;
+use crate::beside::{Area, Group};
 use crate::free::FreeRow;
 use crate::holds::Holds;
 use crate::last_row::{Board, Open};
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
 use crate::sets::QuestionsError;
 use crate::take::{Taker, Takes, Taking};
+use crate::wanted::{Filled, Wanted};
 
 /// Who merges what `[gate.merge]` leaves to the company, in one task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,12 +53,14 @@ pub struct Took {
     pub task: Task,
     /// The row it named, as the plan has it now.
     pub row: Row,
-    /// The rows that joined it.
+    /// The others: those named with it, then those that joined.
     pub joined: Vec<Row>,
+    /// Why it gave none of these, which the member named too.
+    pub gone: Vec<Refusal>,
 }
 
 impl Took {
-    /// The ids of the rows that joined, as a text lists them; none where it gave one row.
+    /// The ids of the other rows, as a text lists them; none where it gave one row.
     pub fn with(&self) -> Option<String> {
         let ids: Vec<&str> = self.joined.iter().map(Row::id).collect();
         (!ids.is_empty()).then(|| ids.join(", "))
@@ -597,9 +600,19 @@ impl Company<'_> {
     /// alone, named by its id or, where rows share it, by more of its label's first words, with or without the marks a
     /// label carries: the cell then says that it took the row, under the name the task knows it by, and it holds the
     /// row's review position on the task in the repos the row works in. The first take wins. Refused for a row that waits,
-    /// with what it waits for, and for a free one that does not fit what the member has in work ([`InWork::fits`]). Small
-    /// free rows of the task join it, as many as fit, but for one that another member has just been offered.
-    pub fn take(&mut self, task_id: &TaskId, named: &str) -> Result<Took, CompanyError> {
+    /// with what it waits for. Small free rows of the task join it, as many as fit, but for one that another member has
+    /// just been offered. Of several named rows it gives those that are still free. It writes nothing where it asks why the
+    /// rows come to more points than the member should have in work, or to less while others fit, or why a big one stays
+    /// whole.
+    pub fn take(&mut self, task_id: &TaskId, wanted: impl Into<Wanted>) -> Result<Took, CompanyError> {
+        let wanted = wanted.into();
+        let TakeSaid { alone, because, whole } = &wanted.said;
+        for said in [alone, because, whole].into_iter().flatten() {
+            if said.trim().is_empty() {
+                return Err(Refusal::new("say why in a few words: it is kept with the take.").into());
+            }
+            self.clean(said)?;
+        }
         let roster = self.staff()?;
         let (member, limits) = (self.standing(&roster)?, self.build.limits()?);
         if let Some(ended) = self.awaiting_fresh(&roster)?.get(&member.session) {
@@ -623,7 +636,7 @@ impl Company<'_> {
                 member,
                 limits: &limits,
                 staff: self.sharing(&roster, write.now()),
-                named,
+                wanted: &wanted,
                 waits: &board.waits,
                 board: Some(&board),
             };
@@ -651,7 +664,7 @@ impl Company<'_> {
         })
     }
 
-    /// The take `taking` of a row of `task_id`, within `write`.
+    /// The take `taking` of rows of `task_id`, within `write`.
     pub(crate) fn take_in(
         &mut self,
         write: &mut Write<'_>,
@@ -662,13 +675,15 @@ impl Company<'_> {
             member,
             limits,
             staff,
-            named,
+            wanted,
             waits,
             board,
         } = *taking;
-        let words: Vec<&str> = named.split_whitespace().collect();
-        let rows_named = |plan: &Plan| plan.named(&words);
-        let count = |found: Vec<Row>| not_one(task_id, &words, &found);
+        let one_named = |plan: &Plan, words: &str| {
+            let words: Vec<&str> = words.split_whitespace().collect();
+            let count = |found: Vec<Row>| not_one(task_id, &words, &found);
+            <[Row; 1]>::try_from(plan.named(&words)).map(|[row]| row).map_err(count)
+        };
         let task = write.load(task_id.as_str())?;
         let roster = self.staff()?;
         let hold = roster.hold.as_ref();
@@ -678,69 +693,91 @@ impl Company<'_> {
         let plan = TaskFile::Plan;
         let last = LastPlanned::of(self.store, task_id.as_str())?;
         let now = write.now();
-        let mut joined = Vec::new();
+        let mut given: Vec<(&str, Row)> = Vec::new();
+        let (mut joined, mut gone, mut said) = (Vec::new(), Vec::new(), TakeSaid::default());
         let mut claim = |text: &str| {
             let plan = Plan::from(text);
-            let [row] = rows_named(&plan).try_into().map_err(count)?;
+            let named: Vec<(&str, Row)> = wanted
+                .rows
+                .iter()
+                .map(|words| Ok((words.as_str(), one_named(&plan, words)?)))
+                .collect::<Result<_, Refusal>>()?;
             if let Some(refusal) = last.refusal(text) {
                 return Err(refusal);
             }
-            let taker = Taker {
-                member,
-                session: &session,
-                limits,
-                staff,
+            let refusal = |row: &Row| {
+                let taker = Taker {
+                    member,
+                    session: &session,
+                    limits,
+                    staff,
+                };
+                if let Some(refusal) = task.take_refusal(&taker, row) {
+                    return Some(task.refused_take(refusal, &plan, waits, &taker));
+                }
+                if let Some(refusal) = Company::awaits_answer(waits, &task, row) {
+                    return Some(refusal);
+                }
+                // Work that has begun goes on past what the row waits for, and past its other open requests.
+                let state = waits.state(&task.id, row);
+                let stops = match state {
+                    RowState::Held(_) => true,
+                    RowState::Waits { .. } | RowState::InReview { .. } => board.is_some(),
+                    RowState::Done | RowState::Dropped | RowState::Taken(_) | RowState::Ready(_) => false,
+                };
+                if stops {
+                    return Some(Refusal::new(format!("row {} of {task_id} {state}.", row.id())));
+                }
+                let hold = hold.filter(|hold| board.is_some() && hold.holds(&task.id, row.id()))?;
+                Some(Refusal::of(hold))
             };
-            if let Some(refusal) = task.take_refusal(&taker, &row) {
-                return Err(task.refused_take(refusal, &plan, waits, &taker));
+            for (words, row) in named {
+                match refusal(&row) {
+                    Some(refusal) => gone.push(refusal),
+                    None if given.iter().any(|(_, one)| one.line == row.line) => {}
+                    None => given.push((words, row)),
+                }
             }
-            if let Some(refusal) = Company::awaits_answer(waits, &task, &row) {
-                return Err(refusal);
-            }
-            // Work that has begun goes on past what the row waits for, and past its other open requests.
-            let state = waits.state(&task.id, &row);
-            let stops = match state {
-                RowState::Held(_) => true,
-                RowState::Waits { .. } | RowState::InReview { .. } => board.is_some(),
-                RowState::Done | RowState::Dropped | RowState::Taken(_) | RowState::Ready(_) => false,
+            let Some((_, first)) = given.first() else {
+                let why: Vec<&str> = gone.iter().map(Refusal::reason).collect();
+                return Err(Refusal::new(why.join("\n")));
             };
-            if stops {
-                return Err(Refusal::new(format!("row {} of {task_id} {state}.", row.id())));
-            }
             if let Some(board) = board {
-                let in_work = board.in_work(member).without(task_id.as_str(), &row);
-                if let Some(hold) = hold.filter(|hold| hold.holds(&task.id, row.id())) {
-                    return Err(Refusal::of(hold));
-                }
-                let meant = row.cell().is_some_and(|cell| cell.begun_by(&name));
-                if !meant && !in_work.fits(&row) {
-                    let points = InWork::weight(&row);
-                    return Err(Refusal::new(format!(
-                        "row {} of {task_id} is {points} points, and you have {in_work}. End one of those first, or give it \
-                         up with `co leave`.",
-                        row.id()
-                    )));
-                }
+                let rows = || given.iter().map(|(_, row)| row);
+                let before = rows().fold(board.in_work(member), |sum, row| sum.without(task_id.as_str(), row));
                 let open = plan.open_rows();
-                let on_offer = board.on_offer(member, (&task.id, row.id()), now);
+                let on_offer = board.on_offer(member, (&task.id, first.id()), now);
                 let free = FreeRow::among(member, &open, &task, limits, None).filter(|row| {
                     waits.state(&task.id, row).ready()
                         && plan.named(&[row.id()]).len() == 1
                         && Company::awaits_answer(waits, &task, row).is_none()
                         && board.goes_on(&task, row)
                         && !on_offer.contains(&(task.id.clone(), row.id().to_owned()))
+                        && !rows().any(|one| one.line == row.line)
                 });
                 let mut free: Vec<Row> = free.cloned().collect();
                 free.sort_by_cached_key(|row| board.places.of(&task.id, row));
                 let group = Group {
                     task: &task,
-                    first: &row,
-                    left: in_work.left(),
+                    first,
+                    left: before.clone().with(task_id.as_str(), rows().skip(1)).left(),
                     routing: &self.config.routing,
                 };
-                joined = group.beside(free);
+                joined = group.beside(free.clone());
+                free.retain(|row| !joined.iter().any(|one| one.line == row.line));
+                let area = Area::of(first, &task.repos);
+                free.sort_by_cached_key(|row| area.near(&Area::of(row, &task.repos)));
+                let filled = Filled {
+                    task: task_id,
+                    named: rows().collect(),
+                    in_work: before.with(task_id.as_str(), rows().chain(&joined)),
+                    others: free,
+                    whole: task.kept_whole().collect(),
+                    said: &wanted.said,
+                };
+                said = filled.asks()?;
             }
-            let rows = [&row].into_iter().chain(&joined);
+            let rows = given.iter().map(|(_, row)| row).chain(&joined);
             let owners: HashMap<String, String> = rows.map(|row| (row.line.clone(), row.taken_by(&name))).collect();
             Ok(plan.with_owners(&owners))
         };
@@ -751,20 +788,34 @@ impl Company<'_> {
             plan.name(),
         )?;
         let after = Plan::from(after.as_str());
-        let [row] = rows_named(&after).try_into().map_err(count)?;
-        let joined: Vec<Row> = joined.iter().flat_map(|row| after.named(&[row.id()])).collect();
-        let taken = |row: &Row| Taken {
-            role: CompanyRoles::position_of(&member.role).to_owned(),
-            member: id.clone(),
-            name: name.clone(),
-            row: row.id().to_owned(),
-            repos: row.repos_in(&task.repos),
-        };
-        let mut now = self.append(write, task_id.as_str(), taken(&row).into(), None)?;
-        for row in &joined {
-            now = self.append(write, task_id.as_str(), taken(row).into(), None)?;
+        let mut rows = given
+            .iter()
+            .map(|(words, _)| one_named(&after, words))
+            .collect::<Result<Vec<Row>, Refusal>>()?;
+        rows.extend(joined.iter().flat_map(|row| after.named(&[row.id()])));
+        let mut now = task;
+        for row in &rows {
+            let taken = Taken {
+                role: CompanyRoles::position_of(&member.role).to_owned(),
+                member: id.clone(),
+                name: name.clone(),
+                row: row.id().to_owned(),
+                repos: row.repos_in(&now.repos),
+                said: TakeSaid {
+                    alone: said.alone.take(),
+                    because: said.because.take(),
+                    whole: said.whole.clone().filter(|_| InWork::big(row)),
+                },
+            };
+            now = self.append(write, task_id.as_str(), taken.into(), None)?;
         }
-        Ok(Took { task: now, row, joined })
+        let row = rows.remove(0);
+        Ok(Took {
+            task: now,
+            row,
+            joined: rows,
+            gone,
+        })
     }
 
     /// Opens the task `new`, which this session manages. Only the manager of an open task opens one; an empty store takes
