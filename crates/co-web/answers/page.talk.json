@@ -4,6 +4,7 @@
       "place": "2026-05-04T09:20:00/W-0003",
       "day": "2026-05-04",
       "at": "2026-05-04T09:20:00+00:00",
+      "row": null,
       "kind": "word",
       "id": "W-0003",
       "text": "Print the day on the bill too.",
@@ -33,6 +34,7 @@
       "place": "2026-05-04T09:10:00/item-5",
       "day": "2026-05-04",
       "at": "2026-05-04T09:10:00+00:00",
+      "row": "Calendar",
       "kind": "question",
       "n": 5,
       "by": "lead-1",
@@ -42,6 +44,7 @@
       "place": "2026-05-04T09:05:00/M-200004",
       "day": "2026-05-04",
       "at": "2026-05-04T09:05:00+00:00",
+      "row": null,
       "kind": "answer",
       "to": "W-0002",
       "by": "lead-1",
@@ -51,6 +54,7 @@
       "place": "2026-05-04T09:00:00/W-0002",
       "day": "2026-05-04",
       "at": "2026-05-04T09:00:00+00:00",
+      "row": null,
       "kind": "word",
       "id": "W-0002",
       "text": "When can I see the calendar?",
@@ -75,6 +79,7 @@
       "place": "2026-05-04T08:40:00/note-10",
       "day": "2026-05-04",
       "at": "2026-05-04T08:40:00+00:00",
+      "row": "Calendar",
       "kind": "note",
       "by": "lead-1",
       "text": "The calendar shows each open day. The shop's hours come from one list now.",
@@ -91,6 +96,7 @@
       "place": "2026-05-04T08:30:00/https://github.com/acme/site/pull/12",
       "day": "2026-05-04",
       "at": "2026-05-04T08:30:00+00:00",
+      "row": null,
       "kind": "merged",
       "prs": [
         "https://github.com/acme/site/pull/12"
@@ -100,6 +106,7 @@
       "place": "2026-05-02T10:00:00/P-0001",
       "day": "2026-05-02",
       "at": "2026-05-02T10:00:00+00:00",
+      "row": null,
       "kind": "said",
       "text": "They pay at the door.\nNo card, no account.",
       "settled": [
@@ -119,6 +126,7 @@
       "place": "2026-05-01T00:00:00/1",
       "day": "2026-05-01",
       "at": null,
+      "row": null,
       "kind": "said",
       "text": "I want a shop for seeds.",
       "settled": []

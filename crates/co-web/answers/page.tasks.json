@@ -95,6 +95,7 @@
           "owner": "acme",
           "repo": "site",
           "number": 12,
+          "row": "Calendar",
           "registered_by": "dev-1",
           "move": "merge",
           "since": "2026-05-04T09:40:00+00:00"
@@ -104,12 +105,16 @@
         {
           "id": "P-0002",
           "day": "2026-05-04",
-          "text": "Seeds are sold by weight."
+          "text": "Seeds are sold by weight.",
+          "rows": [
+            "Basket"
+          ]
         },
         {
           "id": "P-0001",
           "day": "2026-05-02",
-          "text": "The shop opens in one country first."
+          "text": "The shop opens in one country first.",
+          "rows": []
         }
       ],
       "blockers": [],
@@ -247,6 +252,7 @@
           "owner": "acme",
           "repo": "app",
           "number": 7,
+          "row": "Stops",
           "registered_by": "dev-1",
           "move": "reviewers",
           "since": "2026-05-04T09:30:00+00:00"
