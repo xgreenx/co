@@ -182,10 +182,16 @@ struct Source {
     skills: Vec<String>,
     /// Each standing member's name and role, in the order hired.
     holders: Vec<(String, String)>,
+    pinned: Pinned,
+}
+
+/// The prompts that members were given, to tell which of them `main` still has.
+#[derive(Default)]
+struct Pinned {
     /// What `main` commits; none where it cannot be read as a pin.
-    committed: Option<Arc<Committed>>,
-    /// What each member's own pin commits, by the member's name.
-    pinned: BTreeMap<String, Arc<Committed>>,
+    main: Option<Arc<Committed>>,
+    /// What the pin of each member does, by its name.
+    members: BTreeMap<String, Arc<Committed>>,
 }
 
 impl RoleSetups {
@@ -203,9 +209,9 @@ impl RoleSetups {
                 .map(|member| (member.name.clone(), member.role.clone()))
                 .collect()
         })?;
-        let (committed, pinned) = self.pinned(&main).unwrap_or_else(|error| {
+        let pinned = self.pinned(&main).unwrap_or_else(|error| {
             tracing::warn!(%error, "co-page: the page cannot tell which prompt a member read");
-            (None, BTreeMap::new())
+            Pinned::default()
         });
         Ok(Source {
             reader: Reader::of(&self.staff, &*self.screens)?,
@@ -214,24 +220,26 @@ impl RoleSetups {
             settings: self.build.role_settings()?,
             skills: self.skills(),
             holders,
-            committed,
             pinned,
         })
     }
 
     /// What `main` commits, and what the pin of each member the checkout keeps one for does.
-    fn pinned(&self, main: &TaskPin) -> Result<(Option<Arc<Committed>>, BTreeMap<String, Arc<Committed>>), Refusal> {
+    fn pinned(&self, main: &TaskPin) -> Result<Pinned, Refusal> {
         let kept = Checkout(self.main.clone()).kept()?;
         let pins = kept.keys().map(|commit| TaskPin::new(&self.main, commit));
         let pins: Vec<TaskPin> = [main.clone()].into_iter().chain(pins).collect();
         let read = self.commits.committed(&self.main, &pins)?;
-        let mut pinned = BTreeMap::new();
+        let mut members = BTreeMap::new();
         for (commit, names) in kept {
             // A pin this checkout no longer has says nothing of its members' prompts.
             let Some(committed) = read.get(&commit) else { continue };
-            pinned.extend(names.into_iter().map(|name| (name, Arc::clone(committed))));
+            members.extend(names.into_iter().map(|name| (name, Arc::clone(committed))));
         }
-        Ok((read.get(&main.commit).cloned(), pinned))
+        Ok(Pinned {
+            main: read.get(&main.commit).cloned(),
+            members,
+        })
     }
 
     /// The names of the account's skills, sorted; none where it has no folder of them.
@@ -336,12 +344,12 @@ impl Source {
     /// The members that hold role `key`, and whether each last read the prompt `main` has.
     fn holders(&self, key: &str) -> Vec<RoleHolder> {
         let prompt = |committed: &Arc<Committed>| committed.prompts.get(&file(key)).cloned();
-        let main = self.committed.as_ref().and_then(prompt);
+        let main = self.pinned.main.as_ref().and_then(prompt);
         let holding = self.holders.iter().filter(|(_, role)| role == key);
         holding
             .filter(|(name, _)| !self.reader.screen.names([name.as_str()], &self.repos))
             .filter_map(|(name, _)| {
-                let read = self.pinned.get(name).map(prompt);
+                let read = self.pinned.members.get(name).map(prompt);
                 Some(RoleHolder {
                     name: name.parse().ok()?,
                     current: main.as_ref().zip(read).map(|(main, read)| read.as_ref() == Some(main)),
