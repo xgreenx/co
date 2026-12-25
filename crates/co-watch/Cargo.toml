@@ -59,10 +59,15 @@ kqueue.workspace = true
 # nix: a timer by the wall clock (EVFILT_TIMER with NOTE_ABSOLUTE), which kqueue's crate gives no time.
 nix.workspace = true
 
+[features]
+# test-helpers: what only the suites call: a stop of the duties that waits for their threads.
+test-helpers = []
+
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 co-github = { workspace = true, features = ["test-helpers"] }
 co-messages = { workspace = true, features = ["test-helpers"] }
+co-watch = { path = ".", features = ["test-helpers"] }
 # percent-encoding: the query strings a test reads back.
 percent-encoding.workspace = true
 tempfile.workspace = true

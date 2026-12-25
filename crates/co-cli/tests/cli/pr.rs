@@ -315,7 +315,7 @@ fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
     let opened = case
         .folder
         .store()
-        .create("The shop", &["ada/shop".into()], writer, &Build::compiled())
+        .write(|write| write.create("The shop", &["ada/shop".into()], writer, &Build::compiled()))
         .expect("a task");
     let task = case.staffed(opened.id);
     let checkout = Checkout::on(BRANCH);

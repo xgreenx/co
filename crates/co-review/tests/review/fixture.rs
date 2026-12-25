@@ -308,7 +308,10 @@ impl Desk {
             routing: &self.config.routing,
             carry: &mut NoCarry,
         };
-        Ok(self.store().create(title, &[REPO.into()], writer, &self.build)?.id)
+        Ok(self
+            .store()
+            .write(|write| write.create(title, &[REPO.into()], writer, &self.build))?
+            .id)
     }
 
     /// `body` appended to the staffed task by the member `key`, as the store takes it with no check.

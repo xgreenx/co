@@ -105,7 +105,7 @@ impl Case {
             carry: &mut NoCarry,
         };
         let task = store
-            .create("Review queue", &[REPO.into()], writer, &build)
+            .write(|write| write.create("Review queue", &[REPO.into()], writer, &build))
             .expect("a new task")
             .id;
         let case = Case {

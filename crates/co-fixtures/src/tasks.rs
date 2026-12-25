@@ -113,7 +113,7 @@ impl TaskFolder {
             carry: &mut NoCarry,
         };
         self.store
-            .create(title, &[REPO.into()], writer, &self.build)
+            .write(|write| write.create(title, &[REPO.into()], writer, &self.build))
             .expect("a new task")
     }
 

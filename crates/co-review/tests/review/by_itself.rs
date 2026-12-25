@@ -7,7 +7,7 @@ use co_core::company::OWNER_LOGIN;
 use co_core::{
     Conclusion, Decision, MergesWithoutOwner, PrRow, PrState, PrTagged, PullRequestRef, Refusal, Verdict, Whole as _,
 };
-use co_fixtures::github::{FakeGitHub, TRUNK};
+use co_fixtures::github::{FakeGitHub, TRUNK, app};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, verdict_of};
 use co_github::{
@@ -97,7 +97,7 @@ impl Complete {
         let touched = Touched {
             commits: vec![
                 commit(OLDER, BEFORE, Some(Login::from(&*OWNER_LOGIN)))?,
-                commit(HEAD, MADE, Some(Login::app()))?,
+                commit(HEAD, MADE, Some(app()))?,
             ],
             notes: Vec::new(),
         };

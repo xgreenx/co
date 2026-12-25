@@ -6,7 +6,7 @@ use std::{fs, slice};
 
 use co_core::company::OWNER_LOGIN;
 use co_core::{Account, Acts, At, Conclusion, Decision, Doer, PrLinked, PrState, PullRequestRef, Sha, Verdict};
-use co_fixtures::github::{FakeGitHub, Since, TRUNK};
+use co_fixtures::github::{FakeGitHub, Since, TRUNK, app};
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull, subject, verdict_of};
 use co_github::{
     Act, ActError, Acting, Before, Ci, GitHubReview, HeadRecord, HeadRun, HeldBack, Login, MainRow, MergeState,
@@ -117,7 +117,7 @@ impl Shop<'_> {
             by_itself: false,
             pushes: vec![
                 push(PushKind::Moved, Login::from(&*OWNER_LOGIN), OLD, HEAD),
-                push(PushKind::BranchCreation, Login::app(), &"0".repeat(40), OLD),
+                push(PushKind::BranchCreation, app(), &"0".repeat(40), OLD),
             ],
             required: vec![RequiredRun {
                 name: "tests".to_owned(),
