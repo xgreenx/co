@@ -145,16 +145,19 @@ fn a_session_runs_its_newest_conversation_since_its_last_empty_one() {
     let (heard, went_on) = ("2026-12-17T11:00:00+00:00", "2026-12-17T12:00:00+00:00");
     let mut log = vec![began(heard, "c-1", false), began(went_on, "c-2", false)];
     let runs = |log: &[Change]| log.roster().running.remove("local_a1");
-    let running = |conversation: &str, since: &str| {
+    let running = |conversation: &str, since: &str, ended: &[&str]| {
         Some(Running {
             conversation: conversation.to_owned(),
             since: at(since),
+            ended: ended.iter().map(ToString::to_string).collect(),
         })
     };
-    assert_eq!(runs(&log), running("c-2", heard));
+    assert_eq!(runs(&log), running("c-2", heard, &[]));
     let cleared = "2026-12-17T13:00:00+00:00";
     log.push(began(cleared, "c-3", true));
-    assert_eq!(runs(&log), running("c-3", cleared));
+    assert_eq!(runs(&log), running("c-3", cleared, &["c-2"]));
+    log.push(began("2026-12-17T14:00:00+00:00", "c-2", false));
+    assert_eq!(runs(&log), running("c-2", cleared, &[]), "a person went back to it");
 }
 
 #[test]

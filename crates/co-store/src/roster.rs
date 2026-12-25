@@ -140,6 +140,17 @@ pub struct Running {
     /// When the session last began an empty one, or when `co` first heard of one of its conversations: what the member
     /// ended since is in its memory still.
     pub since: At,
+    /// The conversations it left for an empty one.
+    pub ended: BTreeSet<String>,
+}
+
+impl Running {
+    /// The conversation the session goes on in, `last` being the one it was seen in last: that one, unless the session
+    /// left it for an empty one.
+    pub fn after<'r>(&'r self, last: Option<&'r str>) -> &'r str {
+        last.filter(|last| !self.ended.contains(*last))
+            .unwrap_or(&self.conversation)
+    }
 }
 
 /// How this machine's builds go since a moment: slowly, one at a time, or at full speed.
@@ -434,9 +445,17 @@ impl Roster {
                 conversation,
                 empty,
             }) => {
-                let before = self.running.get(&session).filter(|_| !empty);
-                let since = before.map_or(at, |running| running.since);
-                self.running.insert(session, Running { conversation, since });
+                let running = self.running.entry(session).or_insert_with(|| Running {
+                    conversation: conversation.clone(),
+                    since: at,
+                    ended: BTreeSet::new(),
+                });
+                let before = mem::replace(&mut running.conversation, conversation);
+                if empty {
+                    running.since = at;
+                    running.ended.insert(before);
+                }
+                running.ended.remove(&running.conversation);
             }
             Change::Revoked { at, entry, words } => {
                 let revoke = Prompted {

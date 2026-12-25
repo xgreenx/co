@@ -14,14 +14,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_cli::cmd::msg::ring::{Company, Machine};
-use co_core::{Home, Limit, Never, SessionRecord, StaffLimits, SystemClock};
+use co_core::{Every, ForWhom, Home, Limit, Never, SessionRecord, StaffLimits, SystemClock};
 use co_fixtures::logs::Warnings;
 use co_fixtures::staff::{held, hired};
 use co_fixtures::store::GitStore;
 use co_fixtures::{Suite, company_session, member_name};
 use co_messages::members::KeptStaff;
 use co_session::session::SessionId;
-use co_store::roster::{Directory, FOLDER, Roster};
+use co_store::log::LogRow as _;
+use co_store::roster::{Began, Change, Directory, FOLDER, Roster};
 use co_store::store::StoreError;
 use co_watch::ring::{Processes, Staff};
 
@@ -31,6 +32,8 @@ static HELD: LazyLock<String> = LazyLock::new(|| held("2026-12-17T10:40:00+00:00
 
 /// A conversation a transcript records.
 const CONVERSATION: &str = "0f6d3a52-8a5e-4c39-9a11-6d1f2b7c4e01";
+/// The one after it.
+const NEXT: &str = "1a7e4b63-9b6f-4d4a-8b22-7e2a3c8d5f12";
 /// What a ringer logs once it holds its lock and rings.
 const RINGING: &str = "co msg ring: ringing for the store's daemon";
 /// How long a child may take to start: a loaded machine starts the debug binary in seconds.
@@ -51,7 +54,13 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
         .expect("the staff lines");
     let store = Arc::new(store);
     let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
-    (git, Company::of(Arc::clone(store.reading()), kept, limits))
+    let company = Company {
+        store: Arc::clone(store.reading()),
+        kept,
+        limits,
+        fresh_start: ForWhom::Every(Every::All),
+    };
+    (git, company)
 }
 
 /// A standing member's session is a member; a session the tasks and the roster never named is none.
@@ -76,6 +85,31 @@ fn a_member_the_limits_keep_off_reads_as_off() {
     assert!(off.read().off(&company_session("local_peer")));
     let (_git, on) = company(&[&HIRED]);
     assert!(!on.read().off(&company_session("local_peer")));
+}
+
+/// A member whose conversation the staff log names goes on in it once it left the one it was seen in; any other goes on
+/// where it was seen. Break: ask nobody what it left, and a wake resumes the conversation from before.
+#[test]
+fn a_member_goes_on_in_the_conversation_it_left_the_last_one_for() {
+    let began = |conversation: &str, empty: bool| {
+        let began = Began {
+            at: "2026-12-17T10:40:00+00:00".parse().expect("a moment"),
+            session: "local_peer".to_owned(),
+            conversation: conversation.to_owned(),
+            empty,
+        };
+        Change::Began(began).line().expect("a line")
+    };
+    let (heard, cleared) = (began(CONVERSATION, false), began(NEXT, true));
+    let last: SessionId = CONVERSATION.parse().expect("a session id");
+    let goes_on = |lines: &[&str]| {
+        let (_git, company) = company(lines);
+        let current = company.read().current(&company_session("local_peer"), Some(&last));
+        current.map(|conversation| conversation.to_string())
+    };
+    assert_eq!(goes_on(&[&HIRED]).as_deref(), Some(CONVERSATION));
+    assert_eq!(goes_on(&[&HIRED, &heard]).as_deref(), Some(CONVERSATION));
+    assert_eq!(goes_on(&[&HIRED, &heard, &cleared]).as_deref(), Some(NEXT));
 }
 
 /// A read answers every question from one look at the store, so a tick over every member reads

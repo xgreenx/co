@@ -2,6 +2,7 @@
 //! mailroom appends, a change of the staff log, a wake's end.
 //! It rings each live member's socket or launcher and wakes each down member headless on a thread of its own.
 
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::fs::{self, File};
@@ -14,10 +15,11 @@ use std::time::SystemTime;
 use clap::Args;
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
-    Build, Clock, CompanySession, Config, Home, IfThere as _, MANAGER, Pid, Presence, Refusal, SessionRecord,
+    Build, Clock, CompanySession, Config, ForWhom, Home, IfThere as _, MANAGER, Pid, Presence, Refusal, SessionRecord,
     SessionRecords, Sessions, SessionsError, StaffLimits, System, SystemClock, Wakes,
 };
 use co_messages::members::{KeptStaff, Members};
+use co_review::fresh::FreshStart;
 use co_session::conversation::Reads;
 use co_session::cuts;
 use co_session::session::SessionId;
@@ -83,7 +85,13 @@ impl Ring {
         // reading again only the logs that changed.
         let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
         let limits = build.limits().map_err(|e| refused(&e))?;
-        let company = Company::of(Arc::clone(store.reading()), kept.clone(), limits);
+        let fresh_start = Config::load(build).map_err(|e| refused(&e))?.routing.fresh_start;
+        let company = Company {
+            store: Arc::clone(store.reading()),
+            kept: kept.clone(),
+            limits,
+            fresh_start,
+        };
         // The owner's hold is appended to the staff log and sends the daemon nothing, so the loop hears that file
         // itself.
         let follow = [company.log()];
@@ -129,17 +137,17 @@ impl Ring {
 
 /// The staff as the store's roster and tasks say now, read again at each [`Staff::read`].
 pub struct Company {
-    store: Arc<ReadStore>,
-    kept: Arc<KeptStaff>,
-    limits: StaffLimits,
+    /// The store.
+    pub store: Arc<ReadStore>,
+    /// Its tasks and roster as last read.
+    pub kept: Arc<KeptStaff>,
+    /// What each member never takes.
+    pub limits: StaffLimits,
+    /// Whose sessions begin an empty conversation once a row of their own has ended.
+    pub fresh_start: ForWhom,
 }
 
 impl Company {
-    /// The staff of `store`, whose tasks and roster `kept` reads and whose members never take what `limits` list.
-    pub fn of(store: Arc<ReadStore>, kept: Arc<KeptStaff>, limits: StaffLimits) -> Company {
-        Company { store, kept, limits }
-    }
-
     /// The staff log: the file the roster reads, where `co hold` appends the owner's hold.
     pub fn log(&self) -> PathBuf {
         self.store.root().join(roster::FOLDER).join(CURRENT)
@@ -163,7 +171,8 @@ impl Staff for Company {
         Box::new(Read {
             directory,
             roster,
-            limits: &self.limits,
+            company: self,
+            awaiting: OnceCell::new(),
         })
     }
 }
@@ -172,7 +181,26 @@ impl Staff for Company {
 struct Read<'c> {
     directory: Option<Arc<Directory>>,
     roster: Option<Arc<Roster>>,
-    limits: &'c StaffLimits,
+    company: &'c Company,
+    /// The sessions that begin an empty conversation, read when the first is asked about.
+    awaiting: OnceCell<BTreeSet<String>>,
+}
+
+impl Read<'_> {
+    /// The sessions that begin an empty conversation before anything new; none where the roster or the tasks do not
+    /// read.
+    fn awaiting(&self) -> BTreeSet<String> {
+        let Some(roster) = &self.roster else {
+            return BTreeSet::new();
+        };
+        let served = &self.company.fresh_start;
+        let awaiting = FreshStart { served, roster }.awaiting(&self.company.store);
+        awaiting
+            .inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))
+            .unwrap_or_default()
+            .into_keys()
+            .collect()
+    }
 }
 
 impl Staffed for Read<'_> {
@@ -194,7 +222,23 @@ impl Staffed for Read<'_> {
         self.roster
             .as_ref()
             .and_then(|roster| roster.by_session(session.as_str()))
-            .is_some_and(|member| self.limits.off(&member.name).is_some())
+            .is_some_and(|member| self.company.limits.off(&member.name).is_some())
+    }
+
+    fn current(&self, session: &CompanySession, last: Option<&SessionId>) -> Option<SessionId> {
+        let running = self
+            .roster
+            .as_ref()
+            .and_then(|roster| roster.running.get(session.as_str()));
+        let Some(running) = running else {
+            return last.cloned();
+        };
+        let last = last.map(ToString::to_string);
+        running.after(last.as_deref()).parse().ok()
+    }
+
+    fn begins_empty(&self, session: &CompanySession) -> bool {
+        self.awaiting.get_or_init(|| self.awaiting()).contains(session.as_str())
     }
 
     fn held(&self) -> Option<bool> {

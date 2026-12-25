@@ -103,6 +103,10 @@ struct Roster {
     sessions: BTreeMap<String, String>,
     launchers: BTreeSet<String>,
     off: BTreeSet<String>,
+    /// By session, the conversation it began empty, which it left every other one for.
+    cleared: BTreeMap<String, String>,
+    /// The sessions that begin an empty conversation before anything new.
+    awaiting: BTreeSet<String>,
     hold: Mutex<bool>,
     unread: Mutex<bool>,
     ticks: AtomicUsize,
@@ -131,6 +135,15 @@ impl Staffed for &Roster {
 
     fn off(&self, session: &CompanySession) -> bool {
         self.off.contains(session.as_str())
+    }
+
+    fn current(&self, session: &CompanySession, last: Option<&SessionId>) -> Option<SessionId> {
+        let cleared = self.cleared.get(session.as_str());
+        cleared.map_or(last.cloned(), |cleared| Some(conversation(cleared)))
+    }
+
+    fn begins_empty(&self, session: &CompanySession) -> bool {
+        self.awaiting.contains(session.as_str())
     }
 
     fn held(&self) -> Option<bool> {
@@ -500,6 +513,7 @@ fn a_down_member_is_woken_once_per_new_message_and_a_live_one_never() {
             Wake {
                 member: member(PEER),
                 claude: conversation(CONVERSATION),
+                empty: false,
                 cwd: format!("/work/{CONVERSATION}").into(),
                 unread: vec![id("M-200001")],
             },
@@ -636,6 +650,43 @@ fn a_wake_resumes_the_kept_conversation_not_a_dead_record_s() {
     bench.mail.owes("peer", &[("M-200001", false)]);
     bench.tick(&ringer);
     assert_eq!(bench.launched(), [(CONVERSATION.into(), vec![id("M-200001")])]);
+}
+
+/// Break: resume the conversation the ringer keeps, and a member runs twice: in the one it left, and in its new one.
+#[test]
+fn a_wake_resumes_the_conversation_a_member_began_and_never_the_one_it_left() {
+    for (removed, empty) in [(vec![], false), (vec![NEWER], true)] {
+        let mut bench = Bench::peer();
+        let staff = Arc::get_mut(&mut bench.staff).unwrap();
+        staff.cleared.insert(PEER.into(), NEWER.into());
+        Arc::get_mut(&mut bench.machine).unwrap().removed = removed.iter().map(ToString::to_string).collect();
+        let ringer = bench.ringer();
+        bench.mail.owes("peer", &[("M-200001", false)]);
+        let woken: Vec<_> = bench.tick(&ringer).into_iter().map(|(wake, _)| wake).collect();
+        let began_in = if empty { CONVERSATION } else { NEWER };
+        assert_eq!(
+            woken,
+            [Wake {
+                member: member(PEER),
+                claude: conversation(NEWER),
+                empty,
+                cwd: format!("/work/{began_in}").into(),
+                unread: vec![id("M-200001")],
+            }]
+        );
+        assert_eq!(bench.ring().resumed[&member(PEER)], conversation(NEWER));
+    }
+}
+
+/// Break: resume it all the same, and a member that ended a row takes the next one with the memory of the last.
+#[test]
+fn a_member_that_begins_anew_is_woken_in_an_empty_conversation() {
+    let mut bench = Bench::peer();
+    Arc::get_mut(&mut bench.staff).unwrap().awaiting.insert(PEER.into());
+    let ringer = bench.ringer();
+    bench.mail.owes("peer", &[("M-200001", false)]);
+    let woken: Vec<_> = bench.tick(&ringer).into_iter().map(|(wake, _)| wake.empty).collect();
+    assert_eq!(woken, [true]);
 }
 
 /// A member whose conversation nothing names is woken by nobody, and named stranded once.
@@ -908,6 +959,7 @@ fn the_owner_s_hold_ends_the_wakes_that_run_and_starts_none() {
     let waking = Waking {
         unread: vec![id("M-200001")],
         claude: conversation(CONVERSATION),
+        empty: false,
         cwd: "/work".into(),
         held: false,
         held_at: None,
@@ -919,6 +971,7 @@ fn the_owner_s_hold_ends_the_wakes_that_run_and_starts_none() {
     let gone = Waking {
         unread: vec![id("M-200002")],
         claude: conversation(NEWER),
+        empty: false,
         pid: Some(5151),
         proc_start: Some("x".into()),
         ..waking.clone()
@@ -1115,6 +1168,7 @@ fn a_wake_the_hold_ended_is_retried_at_once() {
     let held = Waking {
         unread: vec![id("M-200001")],
         claude: conversation(CONVERSATION),
+        empty: false,
         cwd: "/work".into(),
         held: true,
         held_at: None,
@@ -1132,6 +1186,7 @@ fn a_wake_the_hold_ended_is_retried_at_once() {
     let wake = Wake {
         member: member(PEER),
         claude: conversation(CONVERSATION),
+        empty: false,
         cwd: "/work".into(),
         unread: vec![id("M-200001")],
     };
@@ -1249,6 +1304,7 @@ fn launched_earlier() -> RingState {
             Waking {
                 unread: vec![id("M-200001")],
                 claude: conversation(CONVERSATION),
+                empty: false,
                 cwd: "/work".into(),
                 held: false,
                 held_at: None,

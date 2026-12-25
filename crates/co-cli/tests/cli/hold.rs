@@ -17,7 +17,7 @@ use co_cli::cmd::staff::StaffArgs;
 use co_core::SessionRecord;
 use co_core::company::OWNER;
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Build, Env, Home, StaffLimits, SystemClock, Way, WordId};
+use co_core::{At, Build, Env, ForWhom, Home, StaffLimits, SystemClock, Way, WordId};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, Stopped, TaskFolder};
 use co_fixtures::transcript::StopMark;
@@ -185,11 +185,12 @@ impl Case {
     /// The ringer's view of the company: whether it reads the owner's hold, as it does before ending each running wake.
     fn ringer_held(&self) -> Option<bool> {
         let store = Arc::new(Store::folder(self.folder.root()));
-        Company::of(
-            Arc::clone(store.reading()),
-            Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
-            StaffLimits::default(),
-        )
+        Company {
+            store: Arc::clone(store.reading()),
+            kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+            limits: StaffLimits::default(),
+            fresh_start: ForWhom::default(),
+        }
         .read()
         .held()
     }

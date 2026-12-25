@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{At, Body, Event, MANAGER};
+use co_core::{At, Body, Event, ForWhom, MANAGER};
 use co_store::roster::Roster;
-use co_store::store::ReadStore;
+use co_store::store::{ReadStore, StoreError};
 use co_store::task::Tasks as _;
 
 use crate::company::{Company, CompanyError};
@@ -36,23 +36,33 @@ impl EndedRow {
     }
 }
 
-impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The members of `roster` that begin an empty conversation before anything new, by session, each with the row it
-    /// ended last since its conversation began. Only those the company names for it, never a manager, and only sessions
-    /// whose conversation `co` knows: any other could not be told to begin one.
-    pub fn awaiting_fresh(&self, roster: &Roster) -> Result<BTreeMap<String, EndedRow>, CompanyError> {
-        let served = roster.members().iter().filter(|member| {
-            let named = self.config.routing.fresh_start.serves(&member.name);
+/// Whose sessions begin an empty conversation once a row of their own has ended.
+#[derive(Clone, Copy, Debug)]
+pub struct FreshStart<'a> {
+    /// Whom the company names for it.
+    pub served: &'a ForWhom,
+    /// The staff.
+    pub roster: &'a Roster,
+}
+
+impl FreshStart<'_> {
+    /// The members that begin an empty conversation before anything new, by session, each with the row it ended last
+    /// since its conversation began, as the logs of `store`'s tasks tell. Only those named for it, never a manager, and
+    /// only sessions whose conversation `co` knows: any other could not be told to begin one.
+    pub fn awaiting(&self, store: &ReadStore) -> Result<BTreeMap<String, EndedRow>, StoreError> {
+        let FreshStart { served, roster } = *self;
+        let members = roster.members().iter().filter(|member| {
+            let named = served.serves(&member.name);
             named && member.role != MANAGER
         });
-        let since: BTreeMap<&str, At> = served
+        let since: BTreeMap<&str, At> = members
             .filter_map(|member| Some((member.session.as_str(), roster.running.get(&member.session)?.since)))
             .collect();
         let mut awaiting: BTreeMap<String, EndedRow> = BTreeMap::new();
         let Some(oldest) = since.values().min() else {
             return Ok(awaiting);
         };
-        let listing = self.store.as_ref().tasks()?;
+        let listing = store.tasks()?;
         for task in listing.iter() {
             for event in task.events.iter().rev().take_while(|event| event.at > *oldest) {
                 if since.get(event.session.as_str()).is_none_or(|since| event.at <= *since) {
@@ -71,5 +81,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
         }
         Ok(awaiting)
+    }
+}
+
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The members of `roster` that begin an empty conversation before anything new, as [`FreshStart::awaiting`] finds
+    /// them with whom the company names for it.
+    pub fn awaiting_fresh(&self, roster: &Roster) -> Result<BTreeMap<String, EndedRow>, CompanyError> {
+        let served = &self.config.routing.fresh_start;
+        Ok(FreshStart { served, roster }.awaiting(self.store.as_ref())?)
     }
 }

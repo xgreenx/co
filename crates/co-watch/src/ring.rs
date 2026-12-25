@@ -56,6 +56,11 @@ pub trait Staffed {
     fn is_claude(&self, session: &CompanySession) -> bool;
     /// Whether `session`'s member is off: nothing rings or wakes it.
     fn off(&self, session: &CompanySession) -> bool;
+    /// The conversation that `session` goes on in, `last` being the one its live process or its last wake ran in: that
+    /// one, unless the member left it for an empty one.
+    fn current(&self, session: &CompanySession, last: Option<&SessionId>) -> Option<SessionId>;
+    /// Whether `session`'s member begins an empty conversation before anything new.
+    fn begins_empty(&self, session: &CompanySession) -> bool;
     /// Whether the owner's hold stands; none when the roster did not read, which the ringer takes for neither.
     fn held(&self) -> Option<bool>;
 }
@@ -138,13 +143,15 @@ struct Kept {
     ticked: Option<Timestamp>,
 }
 
-/// A down member's session to resume headless, in its folder, for its unread messages.
+/// A down member's session to run headless, in its folder, for its unread messages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wake {
     /// The member's session.
     pub member: CompanySession,
-    /// The Claude conversation it continues.
+    /// The Claude conversation it continues, or the member's last one when it begins an `empty` one.
     pub claude: SessionId,
+    /// Whether it begins an empty conversation.
+    pub empty: bool,
     /// The folder that conversation started in.
     pub cwd: PathBuf,
     /// The messages it is woken for.
@@ -208,8 +215,11 @@ pub struct RingState {
 pub struct Waking {
     /// The messages it was woken for.
     pub unread: Vec<MessageId>,
-    /// The Claude conversation it resumes.
+    /// The Claude conversation it resumes, or the member's last one when it begins an `empty` one.
     pub claude: SessionId,
+    /// Whether it begins an empty conversation.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub empty: bool,
     /// The folder it runs in.
     pub cwd: PathBuf,
     /// Whether the owner's hold asked it to end.
@@ -330,6 +340,7 @@ impl Waking {
         Wake {
             member,
             claude: self.claude.clone(),
+            empty: self.empty,
             cwd: self.cwd.clone(),
             unread: self.unread.clone(),
         }
@@ -545,7 +556,11 @@ impl Ringer {
             }
             let ids: Vec<MessageId> = ids.iter().map(|p| p.id).collect();
             kept.state.prune(&member, &ids);
-            let resumed = kept.state.resumed.get(&member).cloned();
+            let last = kept.state.resumed.get(&member).cloned();
+            let resumed = staff.current(&member, last.as_ref());
+            if let Some(current) = resumed.clone().filter(|_| resumed != last) {
+                kept.state.resumed.insert(member.clone(), current);
+            }
             if self.live(&records, &member, resumed.as_ref()) {
                 let idle = self.idle(&records, &member, resumed.as_ref());
                 let limited = idle.as_ref().is_some_and(|idle| self.limited(idle));
@@ -574,7 +589,11 @@ impl Ringer {
                 kept.strand(&mut tick, name, "no conversation of it is known");
                 continue;
             };
-            let Some(cwd) = self.processes.folder(&claude) else {
+            // A conversation that ended before its first turn has no transcript to resume.
+            let begun = self.processes.folder(&claude);
+            let empty = begun.is_none() || staff.begins_empty(&member);
+            let left = last.as_ref().filter(|last| **last != claude);
+            let Some(cwd) = begun.or_else(|| self.processes.folder(left?)) else {
                 kept.strand(&mut tick, name, "its conversation has no folder");
                 continue;
             };
@@ -584,6 +603,7 @@ impl Ringer {
                 wake: Wake {
                     member,
                     claude,
+                    empty,
                     cwd,
                     unread: fresh,
                 },
@@ -599,6 +619,7 @@ impl Ringer {
                 Waking {
                     unread: wake.unread.clone(),
                     claude: wake.claude.clone(),
+                    empty: wake.empty,
                     cwd: wake.cwd.clone(),
                     held: false,
                     held_at: None,

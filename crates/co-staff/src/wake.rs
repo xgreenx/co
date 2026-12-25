@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek};
+use std::iter;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -89,13 +90,13 @@ pub const WAKE_DEADLINE: Duration = Duration::from_secs(4 * 3600);
 /// The flags that summarize a wake's thinking: hidden ones, which a claude release may drop, or drop the value of.
 pub const THINKING: [&str; 2] = ["--thinking-display", "summarized"];
 
-/// A wake to run: the member, the conversation it continues, where it runs and the messages it is summoned for.
+/// A wake to run: the member, the conversation it continues if any, where it runs and the messages it is summoned for.
 #[derive(Clone, Copy, Debug)]
 pub struct Woken<'w> {
     /// The member's id.
     pub member: &'w str,
-    /// The claude conversation it continues.
-    pub claude: &'w str,
+    /// The claude conversation it continues; none for an empty one.
+    pub claude: Option<&'w str>,
     /// The folder it runs in.
     pub cwd: &'w Path,
     /// The unread messages it is summoned for, by id.
@@ -146,7 +147,7 @@ impl Resume {
             .unwrap_or_default())
     }
 
-    /// Runs `wake` to its end and gives the conversation it continued in, which the next wake resumes. Its claude
+    /// Runs `wake` to its end and gives the conversation it ran in, which the next wake resumes. Its claude
     /// starts with the member's session profile, as `store`'s staff has it, and its prompt last; a roster that does not
     /// read fails the wake before any claude starts. `launched` hears the pid right after
     /// the spawn; its error stops the wake. A claude that refuses [`THINKING`] runs again without it.
@@ -163,17 +164,12 @@ impl Resume {
             .map_err(|e| WakeError::Failed(format!("the session profile of {} did not read: {e}", wake.member)))?;
         let ids: Vec<&str> = wake.unread.iter().map(String::as_str).collect();
         let prompt = OsString::from(Summon { ids, co: &self.co }.to_string());
-        let mut argv: Vec<OsString> = [
-            "-p",
-            "--resume",
-            wake.claude,
-            "--model",
-            &self.model,
-            "--output-format",
-            "json",
-        ]
-        .map(OsString::from)
-        .into();
+        let goes_on = wake.claude.into_iter().flat_map(|claude| ["--resume", claude]);
+        let mut argv: Vec<OsString> = iter::once("-p")
+            .chain(goes_on)
+            .chain(["--model", &self.model, "--output-format", "json"])
+            .map(OsString::from)
+            .collect();
         argv.extend(flags);
         let thinking: Vec<OsString> = THINKING.iter().map(OsString::from).chain([prompt.clone()]).collect();
         let (mut code, mut error) = self.run(wake, &[argv.as_slice(), &thinking].concat(), launched)?;
