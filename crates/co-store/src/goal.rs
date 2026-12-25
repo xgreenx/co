@@ -15,7 +15,7 @@ pub struct Goal {
 }
 
 impl Goal {
-    /// The goal that `intake`, a task's `intake.md`, gives; none where it gives none.
+    /// The goal that `intake`, a task's `intake.md`, gives; none where it gives none or leaves it empty.
     pub fn of(intake: &str) -> Option<Goal> {
         let mut lines = intake.lines().skip_while(|line| !line.starts_with(GOAL));
         let first = lines.next()?.strip_prefix(GOAL)?;
@@ -24,6 +24,9 @@ impl Goal {
         let written = lines.iter().skip_while(|line| line.is_empty());
         let paragraph: Vec<&str> = written.take_while(|line| !line.is_empty()).copied().collect();
         let paragraph = paragraph.join(" ");
+        if paragraph.is_empty() {
+            return None;
+        }
         let end = paragraph.find(". ").map_or(paragraph.len(), |at| at + 1);
         Some(Goal {
             whole: lines.join(" "),

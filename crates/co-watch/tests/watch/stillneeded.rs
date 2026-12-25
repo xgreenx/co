@@ -182,7 +182,7 @@ fn a_task_nothing_moves_is_asked_of_its_lead_and_then_of_the_owner() {
     assert_eq!((case.asked(), case.open(LEAD)), (vec![TASK.to_owned()], 0));
     let asking = case.duty.owner.asked.lock().expect("the list")[0].clone();
     assert_eq!(asking.what, "Do we still need T-0001, Gate dry run?");
-    let why = "Nothing moved it since 2026-12-18. Its lead gave no answer in a day. Left: Menu, Oven.";
+    let why = "Nothing moved it since 2026-12-18. Its lead gave no answer in a day. Left: The page, Oven.";
     assert!(asking.why.ends_with(why), "{}", asking.why);
     assert_eq!((asking.about.row, asking.blocks), (None, true));
 

@@ -43,7 +43,7 @@ const EVERY: Duration = Duration::from_secs(60 * 60);
 /// The most open rows a question names.
 const NAMED: usize = 5;
 /// The files of a task's folder that the program writes by itself.
-const OWN: [&str; 2] = ["events.jsonl", "status.md"];
+const OWN: [&str; 3] = ["events.jsonl", "status.md", "decisions.md"];
 
 /// The stops of all work: the one that stands and those that ended.
 pub struct Stops<'r> {
@@ -431,7 +431,7 @@ impl<O: Owner> StillNeeded<O> {
                 }
                 continue;
             }
-            if told.put.contains_key(&task.id) || told.put.len() >= MOST {
+            if told.put.len() >= MOST {
                 continue;
             }
             let intake = self.store.text(&task.id, TaskFile::Intake)?;
@@ -472,13 +472,20 @@ impl<O: Owner> Duty for StillNeeded<O> {
         for task in tasks.iter().filter(|task| task.open()) {
             plans.push((task, Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str())));
         }
+        let with_owner =
+            |task: &String| listed.contains(task) || told.put.contains_key(task) || told.ended.contains_key(task);
+        let listed: BTreeSet<&String> = tasks
+            .iter()
+            .map(|task| &task.id)
+            .filter(|task| with_owner(task))
+            .collect();
         let (mut tells, mut doubted, mut due) = (Vec::new(), Vec::new(), BTreeSet::new());
         for (task, plan) in &plans {
             let kept = Kept {
                 task,
                 plan,
                 changed: Kept::changed(&self.store.root().join(&task.id))?,
-                listed: listed.contains(&task.id) || told.ended.contains_key(&task.id),
+                listed: listed.contains(&task.id),
             };
             let (Asking::Due { last, unsure }, Ok(plan_of)) = (kept.asking(&stops, now), task.id.parse()) else {
                 continue;
