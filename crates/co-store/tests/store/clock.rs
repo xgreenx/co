@@ -4,7 +4,7 @@ use std::error::Error;
 use std::ops::Range;
 
 use co_core::Event;
-use co_store::task::{Clock, Ended, Task};
+use co_store::task::{Beside, Clock, Ended, Task};
 use jiff::{SignedDuration, Timestamp};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -89,11 +89,11 @@ fn rounds() -> Vec<String> {
 fn a_rows_time_is_told_apart_by_what_it_waited_for() -> Outcome {
     let task = task(rounds())?;
 
-    let clock = task.clock("Oven", at("11:07")?, &[]).ok_or("no clock")?;
+    let clock = task.clock("Oven", at("11:07")?, &Beside::default()).ok_or("no clock")?;
 
     assert_eq!(minutes(&clock), [40, 20, 7, 0]);
     assert_eq!(clock.used().as_mins(), 67);
-    assert_eq!(task.clock("Door", at("11:07")?, &[]), None);
+    assert_eq!(task.clock("Door", at("11:07")?, &Beside::default()), None);
     let week = at("11:00")?..at("12:00")?;
     let ended = Ended {
         row: "Oven",
@@ -120,7 +120,9 @@ fn a_review_begins_when_its_author_calls_for_it() -> Outcome {
         merges("10:55"),
     ]);
 
-    let clock = task(lines)?.clock("Oven", at("10:55")?, &[]).ok_or("no clock")?;
+    let clock = task(lines)?
+        .clock("Oven", at("10:55")?, &Beside::default())
+        .ok_or("no clock")?;
 
     assert_eq!(minutes(&clock), [30, 20, 5, 0]);
     Ok(())
@@ -132,14 +134,23 @@ fn a_review_begins_when_its_author_calls_for_it() -> Outcome {
 fn the_waits_of_runs_count_once_and_behind_the_reviews() -> Outcome {
     let task = task(rounds())?;
     let turn = |from, to| -> Outcome<Range<Timestamp>> { Ok(at(from)?..at(to)?) };
-    let turns = [
+    let turns = vec![
         turn("09:50", "10:02")?,
         turn("10:35", "10:40")?,
         turn("10:38", "10:45")?,
         turn("10:52", "10:58")?,
     ];
 
-    let clock = task.clock("Oven", at("11:07")?, &turns).ok_or("no clock")?;
+    let clock = task
+        .clock(
+            "Oven",
+            at("11:07")?,
+            &Beside {
+                turns,
+                held: Vec::new(),
+            },
+        )
+        .ok_or("no clock")?;
 
     assert_eq!(minutes(&clock), [28, 20, 19, 0]);
     Ok(())
@@ -151,7 +162,7 @@ fn a_row_that_was_let_go_stands_still_until_the_next_take() -> Outcome {
     let left = r#""name":"ada","row":"Oven","waits":["Q-0001"],"done":"","left":"","tried":"","known":"","changes":"""#;
     let task = task([takes("10:00"), line("10:15", "left", "ada", left), takes("11:00")])?;
 
-    let clock = |until| -> Outcome<Clock> { Ok(task.clock("Oven", at(until)?, &[]).ok_or("no clock")?) };
+    let clock = |until| -> Outcome<Clock> { Ok(task.clock("Oven", at(until)?, &Beside::default()).ok_or("no clock")?) };
 
     assert_eq!(minutes(&clock("11:20")?), [35, 0, 0, 45]);
     assert_eq!(minutes(&clock("10:45")?), [15, 0, 0, 30], "still nobody's");

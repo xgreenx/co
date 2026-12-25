@@ -3,8 +3,10 @@
 //! turn.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use co_core::{At, PullRequestRef, Refusal};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{Hold, Roster, RosterError};
@@ -103,6 +105,18 @@ impl EndedHold {
     /// Whether it held every row of `task` while it stood.
     pub fn holds_all(&self, task: &str) -> bool {
         !self.except.touches(task)
+    }
+}
+
+impl Roster {
+    /// When a hold of the owner's stopped `row` of `task`; one that stands has no end yet.
+    pub fn held_times(&self, task: &str, row: &str) -> Vec<Range<Timestamp>> {
+        let ended = self.ended_holds.iter().filter(|hold| hold.holds(task, row));
+        let stands = self.hold.iter().filter(|hold| hold.holds(task, row));
+        ended
+            .map(|hold| hold.began.into()..hold.ended.into())
+            .chain(stands.map(|hold| hold.at.into()..Timestamp::MAX))
+            .collect()
     }
 }
 
