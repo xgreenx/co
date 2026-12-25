@@ -477,10 +477,7 @@ fn a_request_to_another_host_gets_nothing() {
 /// Break: leave out the look at `Sec-Fetch-Site`, and any site the owner opens keeps the daemon busy.
 #[test]
 fn a_question_from_another_sites_page_never_reaches_the_daemon() {
-    let standing = Standing {
-        tasks: Vec::new(),
-        unread: 0,
-    };
+    let standing = Standing::default();
     let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
     let page = Page::of(company.clone());
     let from = |site: &str, path: &str| {
@@ -539,10 +536,7 @@ fn pass(digit: &str) -> Pass {
 /// Break: answer a question before the look, and a browser that showed nothing reads what the daemon says.
 #[test]
 fn a_browser_that_is_not_signed_in_sees_the_door_alone() {
-    let standing = Standing {
-        tasks: Vec::new(),
-        unread: 0,
-    };
+    let standing = Standing::default();
     let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
     let page = Page::of(company.clone());
     let door = page.get("/hello.html").body;
@@ -571,10 +565,7 @@ fn a_browser_that_is_not_signed_in_sees_the_door_alone() {
 /// Break: count each question as a use, and a page that stands open somewhere keeps its browser signed in for good.
 #[test]
 fn a_load_of_the_page_is_a_use_and_a_question_is_none() {
-    let standing = Standing {
-        tasks: Vec::new(),
-        unread: 0,
-    };
+    let standing = Standing::default();
     let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
     let page = Page::of(company.clone());
     page.get("/");
@@ -1055,8 +1046,8 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         unread: 1,
     };
     let standing = Standing {
-        tasks: Vec::new(),
         unread: 2,
+        ..Standing::default()
     };
     let crew = Crew { members: Vec::new() };
     let waits = OnOwner {
@@ -1389,10 +1380,7 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
 /// or keep the copies when the page sent something, and it reads its own word as not there.
 #[test]
 fn what_one_page_read_serves_the_others_until_something_changes() {
-    let standing = Standing {
-        tasks: Vec::new(),
-        unread: 0,
-    };
+    let standing = Standing::default();
     let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
     let (daemon, asks, reply) = Waits::new(company.clone());
     let page = Page::of(daemon);
@@ -1432,8 +1420,8 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
 #[test]
 fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_is() {
     let standing = Standing {
-        tasks: Vec::new(),
         unread: 3,
+        ..Standing::default()
     };
     let waits = OnOwner {
         items: Vec::new(),
@@ -1488,8 +1476,8 @@ fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_i
 fn an_answer_the_page_holds_is_not_sent_again() {
     let laid = Laid::small();
     let standing = |unread| Standing {
-        tasks: Vec::new(),
         unread,
+        ..Standing::default()
     };
     let holding = |unread| Company::default().replies::<TasksRoute>(&Reply::Answer(standing(unread)));
     let company = holding(3);
@@ -1707,10 +1695,7 @@ const STRANGER: &str = "Host: localhost\r\nProxy-Host: page.test:10000\r\nX-Forw
 /// address there.
 #[test]
 fn whoever_comes_over_the_internet_is_a_stranger_until_signed_in() {
-    let standing = Standing {
-        tasks: Vec::new(),
-        unread: 0,
-    };
+    let standing = Standing::default();
     let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
     let page = Page::by(Way::Internet, company.clone());
     let get = |path: &str, more: &str| page.send(&format!("GET {path} HTTP/1.1\r\n{STRANGER}{more}\r\n"));
