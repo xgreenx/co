@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use co_core::{At, Home, IfThere as _, Refuses, Replace as _};
+use co_core::{At, Home, IfThere as _, Refuses, Replace as _, TaskId};
 use co_sys::{NewSession as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use rustix::io::Errno;
@@ -350,6 +350,14 @@ impl Runs {
     /// Every run the folder has, by number. A file that does not read is left out with a warning.
     pub fn all(&self) -> Result<Vec<Seen>, RunsError> {
         self.only(|_| true)
+    }
+
+    /// The tasks for which a run of the member named `owner` waits or goes on.
+    pub fn queued(&self, owner: &str) -> Result<BTreeSet<TaskId>, RunsError> {
+        let stands = |state: &State| matches!(state, State::Waiting | State::AtLock | State::Running);
+        let of = self.all()?.into_iter().filter(|run| stands(&run.state));
+        let of = of.map(|run| run.entry.what).filter(|what| what.owner == owner);
+        Ok(of.filter_map(|what| what.task).collect())
     }
 
     /// The runs whose number `asked` names, as [`Runs::all`] reads them; no other run's file is opened.

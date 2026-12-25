@@ -2,7 +2,8 @@
 //! unread message that asks for something, an ask it owes or a closed task's answer it owes, and lets the turn end at
 //! once under the owner's hold or a person's stop. Its block carries the unread messages' text. A notice or an offer
 //! waits for the next wake on its own. A member whom `next_piece` in `routing.toml` names reads there which piece of work
-//! it starts next, and the turn goes on with it. `hook prompt` adds the member's unread messages beside its next prompt,
+//! it starts next, and the turn goes on with it. Before that it hears, once, of a last message that asks a lead something
+//! and holds nobody, and of a row it took that no request, run or wait moves on. `hook prompt` adds the member's unread messages beside its next prompt,
 //! and `hook post` to its next tool result. `hook failed` says when a failed command's output lost its end.
 //! `hook write` puts a Bash line right that zsh would misread, and refuses a write into Claude Code's own memory
 //! folders. `hook triggers` prints where the plain trigger
@@ -32,6 +33,7 @@ use co_core::{Home, HookRoom, Pid, Refusal};
 use co_messages::envelope::{COMPACT_WINDOW, EndedRoute, PostAsk, PostRoute, StandsRoute};
 use co_messages::msg::shown::Shown;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
+use co_review::at_rest::RestRoute;
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_session::transcript::Transcript;
 use serde::{Deserialize, Serialize};
@@ -257,7 +259,7 @@ impl StopHook {
         let open = ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
         // A notice or an offer alone waits for the next wake; once another item blocks, the block carries it too.
         if !open.iter().any(Item::holds_a_turn) {
-            let parts: Vec<String> = asked.into_iter().chain(input.next_piece(&daemon)).collect();
+            let parts: Vec<String> = asked.into_iter().chain(input.goes_on(&daemon)).collect();
             return Ok((!parts.is_empty()).then(|| parts.join(GAP)));
         }
         let mut room = HookRoom::hook();
@@ -286,7 +288,7 @@ impl StopHook {
             .into_iter()
             .chain(list)
             .chain(asked)
-            .chain(input.next_piece(&daemon))
+            .chain(input.goes_on(&daemon))
             .collect();
         Ok(Some(parts.join(GAP)))
     }
@@ -304,6 +306,15 @@ impl StopHook {
 }
 
 impl StopInput {
+    /// What a turn that ends goes on with: what the caller left with nobody, else its next piece.
+    fn goes_on(&self, daemon: &impl Daemon) -> Option<String> {
+        ask::<RestRoute>(daemon, &(), DEADLINE)
+            .inspect_err(|error| tracing::warn!(%error, "co hook stop: what the caller left with nobody was not read"))
+            .ok()
+            .flatten()
+            .or_else(|| self.next_piece(daemon))
+    }
+
     /// The caller's next piece of work, which the turn goes on with; none for a conversation that is nearly full, which
     /// its own summary interrupts soon. It is named once, so it is asked for only where the block that names it follows.
     fn next_piece(&self, daemon: &impl Daemon) -> Option<String> {

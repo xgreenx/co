@@ -7,7 +7,7 @@ use co_core::{Home, Refusal, TaskId};
 
 use co_messages::answer::{Answer, Asking};
 use co_review::next_piece::{Looking, PieceAsk, PieceRoute};
-use co_run::{Runs, State};
+use co_run::Runs;
 use co_store::roster::{Member, Roster};
 use co_store::store::Store;
 use jiff::Timestamp;
@@ -28,13 +28,9 @@ pub struct Pieces {
 impl Pieces {
     /// The tasks for which a run of `member` waits or goes on.
     fn queued(&self, member: &Member) -> Result<BTreeSet<TaskId>, Refusal> {
-        let runs = Runs::home(&self.home)
-            .and_then(|runs| runs.all())
-            .map_err(|error| Refusal::new(format!("the runs do not read: {error}")))?;
-        let stands = |state: &State| matches!(state, State::Waiting | State::AtLock | State::Running);
-        let of = runs.into_iter().filter(|run| stands(&run.state));
-        let of = of.map(|run| run.entry.what).filter(|what| what.owner == member.name);
-        Ok(of.filter_map(|what| what.task).collect())
+        Runs::home(&self.home)
+            .and_then(|runs| runs.queued(&member.name))
+            .map_err(|error| Refusal::new(format!("the runs do not read: {error}")))
     }
 }
 
