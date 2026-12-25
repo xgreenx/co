@@ -514,7 +514,7 @@ pub(crate) struct Sources {
     settings: String,
     /// What stands beside its binary for the acts on GitHub.
     acts: Listed,
-    /// The page that its binary serves; none leaves it the one compiled in.
+    /// The page that its binary serves; without one it serves none.
     page: Option<Source>,
 }
 
