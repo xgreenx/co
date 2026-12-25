@@ -364,6 +364,8 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
     let next = Next {
         learned: Vec::new(),
         held: Vec::new(),
+        unbuilt: Vec::new(),
+        unsaid: Vec::new(),
         red: Vec::new(),
         unread: Vec::new(),
         taken: Vec::new(),

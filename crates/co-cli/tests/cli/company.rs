@@ -986,6 +986,32 @@ fn a_closed_task_takes_what_a_member_learned() {
     );
 }
 
+/// Breaks: say it of a task without features, or read the open row a close leaves as one that builds.
+#[test]
+fn a_feature_without_a_row_is_told_to_the_plans_writer_and_at_the_close() {
+    let case = Case::new();
+    case.daemon();
+    let plan = |feature: &str| {
+        format!(
+            "| task | owner | after | feature | state |\n|---|---|---|---|---|\n\
+             | Room | free (developer) | any | {feature} | open |\n"
+        )
+    };
+    let silent = "rows Room say nothing of a feature";
+    assert!(!case.plan(&plan("")).contains(silent));
+    let spec = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. |  |\n";
+    fs::write(case.path("spec.md"), spec).expect("the features");
+    assert!(!case.plan(&plan("Talk")).contains(silent));
+    let printed = case.plan(&plan(""));
+    assert!(printed.contains(silent), "{printed}");
+    case.plan(&plan("Talk"));
+
+    let closed = case.step_done("stopped: a trial");
+
+    let left = format!("{0} is closed with features that no row built: {0}/Talk.", case.task);
+    assert!(closed.contains(&left), "{closed}");
+}
+
 /// A plan whose row A the developer owns.
 const OWNED: &str = "| task | owner | files it owns |\n|---|---|---|\n\
 | A. `next_owners` | dry-developer | `build/co/task.py` |\n";
