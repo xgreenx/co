@@ -285,7 +285,7 @@ impl<G> StageReads<G> {
             let left = reviewed.left(
                 &ci.head,
                 &self.config,
-                &KeptPaths(standing.files()),
+                &KeptPaths(standing.files().as_deref()),
                 &mut kept.carried(),
             );
             let lacks = match left {

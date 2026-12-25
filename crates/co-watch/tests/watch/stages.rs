@@ -135,8 +135,9 @@ impl Epic {
             )),
             checks: Box::new(move |prs| github.checks(prs)),
         };
-        reads.standings.look(&looks, &KeptFiles::default()).expect("a look");
-        reads.standings.list(&looks, reads.standings.changes());
+        let kept = KeptFiles::default();
+        reads.standings.look(&looks, &kept).expect("a look");
+        reads.standings.list(&looks, &kept, reads.standings.changes());
     }
 }
 
