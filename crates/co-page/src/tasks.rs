@@ -148,7 +148,7 @@ impl Serves for OpenTasks {
         // The questions have a lock of their own, so they are read before the staff is taken again.
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.questions.of(&ids)?;
-        let (heads, missing, places) = self.staff.read(|index, _| {
+        let (heads, missing, places, stand) = self.staff.read(|index, _| {
             let mut open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
             open.sort_by(|a, b| a.by_orbit(b));
             let heads: Vec<Head> = open
@@ -159,6 +159,10 @@ impl Serves for OpenTasks {
                 heads,
                 reader.unread(index).filter_map(|id| id.parse().ok()).collect(),
                 projects.map(|projects| Places::of(index, projects)),
+                index
+                    .tasks()
+                    .map(|task| (task.id.clone(), task.open()))
+                    .collect::<Vec<_>>(),
             )
         })?;
         // The files are read once the staff is free again.
@@ -171,7 +175,7 @@ impl Serves for OpenTasks {
         let ledger = Ledger::of(&*self.store)
             .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
             .ok();
-        let moment = Moment::at(&*self.store, self.store.now().to_zoned(TimeZone::UTC).date());
+        let moment = Moment::at(&*self.store, self.store.now().to_zoned(TimeZone::UTC).date()).knowing(stand);
         let standing = ledger
             .as_ref()
             .map(|ledger| ledger.standing_by_task(&moment))

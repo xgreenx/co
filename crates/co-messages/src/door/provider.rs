@@ -349,7 +349,7 @@ impl Providers {
     /// Where `provider` sends a browser back to that came by `way`, as it is written down there.
     pub fn back(&self, way: Way, provider: &ProviderId) -> Result<String, ProviderError> {
         let host = self.hosts.at(way).ok_or(ProviderError::Nowhere)?;
-        Ok(format!("https://{host}{BACK}{}", provider.as_str()))
+        Ok(format!("{}{BACK}{}", host.origin(), provider.as_str()))
     }
 
     /// Sends a browser that came by `way` to `provider`. Nothing is kept here of a browser that leaves.

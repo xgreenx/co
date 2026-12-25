@@ -244,7 +244,12 @@ impl Follower {
         if let Err(error) = self.kernel.follow(&file) {
             tracing::debug!(%error, "co_watch::moves: the session's record is not there now");
         }
-        let mut stands = self.session(pid);
+        let record = self.records.record(Pid(pid));
+        // Claude Code empties a record before it writes it anew. That write is heard too, and so is the process's end.
+        if record.is_none() && file.exists() {
+            return false;
+        }
+        let mut stands = record.as_ref().and_then(Session::of);
         let known = self.sessions.get(&pid);
         if let Some(session) = &stands
             && known.is_none_or(|known| known.started != session.started)

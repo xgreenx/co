@@ -30,11 +30,11 @@ impl Admits for Site {
     }
 
     fn sent(&self, way: Way, head: &RequestHead) -> Result<bool, RequestError> {
-        let from = head.one("origin")?.and_then(|origin| origin.strip_prefix("https://"));
+        let from = head.one("origin")?;
         let hosts = self.hosts();
         Ok(from
             .zip(hosts.at(way))
-            .is_some_and(|(from, host)| from.eq_ignore_ascii_case(host))
+            .is_some_and(|(from, host)| from.eq_ignore_ascii_case(&host.origin()))
             && head.one("sec-fetch-site")? == Some("same-origin"))
     }
 }

@@ -66,6 +66,7 @@ use co_sys::ThisThread;
 use co_usage::{Places, Tally};
 use co_watch::alertwatch::{DailyLine, Kubectl, SiteAlerts};
 use co_watch::approved::Approved;
+use co_watch::authorless::Authorless;
 use co_watch::checks::Checks;
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
@@ -1021,6 +1022,14 @@ impl Daemon {
             co: self.home.co(),
         };
         running.start(&duties, rowfree).map_err(started)?;
+        let authorless = Authorless {
+            staff: Arc::clone(&kept),
+            sends: duties.sends.clone(),
+            limits: self.limits()?,
+            github: self.github(),
+            known: self.known.clone(),
+        };
+        running.start(&duties, authorless).map_err(started)?;
         let leadless = Leadless {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(room),

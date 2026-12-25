@@ -434,7 +434,8 @@ pub(crate) fn copy(from: &Path, to: &Path) {
 /// its first task, managed by the caller; the next forward step waits for a daemon.
 ///
 /// Breaks: ask the daemon for the queue of a store that holds nothing, and the first task is refused; ask it of none,
-/// and the second task opens unasked.
+/// and the second task opens unasked; or fetch main's head from the settings' address, and a clone of another
+/// repository, as `co`'s own with the sample's settings, opens no task.
 #[test]
 fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
     let suite = Suite::open().expect("a folder");
@@ -451,6 +452,10 @@ fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
         &["config", &format!("url.{}.insteadOf", origin.display()), &address],
     );
     git(&main, &["push", "-q", "origin", "main"]);
+    git(
+        &main,
+        &["remote", "set-url", "origin", "https://github.com/acme/site.git"],
+    );
     let tasks = suite.root().join("tasks");
     let home = short_home();
     let path = std::env::var_os("PATH").expect("a PATH");
