@@ -26,10 +26,11 @@ use co_cli::cmd::settings::Setting;
 use co_cli::cmd::update::{
     CommandPath, CommandsArgs, Failed, FailedRoute, Job, Page, Step, Tell, Told, Tree, Update, UpdateArgs,
 };
+use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
-use co_core::{Acts, At, Build, Env, Home, IfThere as _, Refusal, Sha, SystemClock, Unwound, WATCHER, Whole as _};
+use co_core::{Acts, At, Build, Env, Home, IfThere as _, Refusal, Sha, SystemClock, WATCHER, Whole as _};
 use co_fixtures::github::{FakeGitHub, Repo};
 use co_fixtures::staff::hired;
 use co_fixtures::store::GitStore;

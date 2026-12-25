@@ -72,6 +72,22 @@
       "settled": []
     },
     {
+      "place": "2026-05-04T08:40:00/note-10",
+      "day": "2026-05-04",
+      "at": "2026-05-04T08:40:00+00:00",
+      "kind": "note",
+      "by": "lead-1",
+      "text": "The calendar shows each open day. The shop's hours come from one list now.",
+      "files": [
+        {
+          "sum": "0707070707070707070707070707070707070707070707070707070707070707",
+          "name": "calendar.png",
+          "kind": "png",
+          "size": 48200
+        }
+      ]
+    },
+    {
       "place": "2026-05-04T08:30:00/https://github.com/acme/site/pull/12",
       "day": "2026-05-04",
       "at": "2026-05-04T08:30:00+00:00",
