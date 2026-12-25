@@ -1,1 +1,0 @@
-- **A `request:` or `merged:` step of a row counts no request that was over before the row's first list of steps.** A step may name its request by the link, and then waits for that one alone. For one from before the list, `co plan steps T-0001/Menu --done 2` marks the step by hand, and `co plan steps` says how many there are; `--open` says why a mark of `co`'s stays.

@@ -4,7 +4,7 @@
 use std::fmt;
 
 use co_core::{Config, Globs, PathRule, PullRequestRef, RoleKey};
-use co_store::task::Task;
+use co_store::task::{BackFiles, Task};
 use indexmap::IndexSet;
 use serde::Deserialize;
 use thiserror::Error;
@@ -83,12 +83,13 @@ impl Approver<'_> {
         }
         let given = self.task.verdicts_of(self.pr, self.member, self.role);
         let named = given.iter().rev().find(|verdict| !verdict.back.is_empty());
-        let named = named.into_iter().flat_map(|verdict| &verdict.back).map(String::as_str);
-        let found = given.iter().flat_map(|verdict| &verdict.findings);
-        let found = found.flat_map(|found| {
+        let named = named.map_or(&[][..], |verdict| &verdict.back);
+        let held = BackFiles::of(named);
+        let found = given.iter().flat_map(|verdict| &verdict.findings).flat_map(|found| {
             let place = Place(&found.place);
             self.files.iter().filter(move |file| place.names(file).is_some())
         });
+        let found = found.filter(|file| !held.hold(file));
         let globs: IndexSet<&str> = named.chain(found.map(String::as_str)).chain(self.routed()).collect();
         Offer(globs.into_iter().map(str::to_owned).collect())
     }
