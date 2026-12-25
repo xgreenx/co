@@ -18,6 +18,7 @@ use crate::awaited::{Item, NotListed};
 use crate::button::fixed::Look;
 use crate::button::list::{NoList, NotNow};
 use crate::button::{Grade, LastFailure, Press, Ready, Shown, Stand};
+use crate::door::Browser;
 use crate::members::{Reach, Staff};
 use crate::messages::mailroom::{Mailroom, MailroomError};
 use crate::messages::presses::PressedAct;
@@ -78,7 +79,7 @@ pub enum NotPressed {
     #[error("the members' names did not read: {0}")]
     Unnamed(Refusal),
     /// The owner stopped all work after he pressed the list.
-    #[error("all work is stopped")]
+    #[error("all work was stopped")]
     AllStopped,
     /// Nobody can tell whether the owner has stopped all work.
     #[error("it can't be read whether all work is stopped: {0}")]
@@ -182,8 +183,8 @@ impl Drop for Held {
 
 /// Where a press comes from.
 struct Origin<'a> {
-    /// The browser that sent it, by the name it gave itself.
-    browser: &'a str,
+    /// The browser that sent it.
+    browser: &'a Browser,
     /// What it counts for.
     grade: Grade,
     /// The step of the pressed list that takes it; none for a press on its button alone.
@@ -200,7 +201,7 @@ pub struct Begun {
     pressing: Pressing,
     item: Item,
     step: Step,
-    browser: String,
+    browser: Browser,
     /// When the owner pressed.
     since: At,
     /// What held it back right before this start; none for one that did not wait.
@@ -343,7 +344,7 @@ impl Pressing {
     }
 
     /// Checks a press that the owner's browser sent, and writes it down. Nothing starts before [`Begun::finish`].
-    pub fn press(&self, press: &Press, browser: &str, grade: Grade) -> Result<Begun, NotPressed> {
+    pub fn press(&self, press: &Press, browser: &Browser, grade: Grade) -> Result<Begun, NotPressed> {
         let n = press.item;
         let item = self.room.read(|mailroom| Self::item(mailroom, n))?;
         let held = self.busy.hold(n).ok_or(NotPressed::Already(n))?;
@@ -367,7 +368,7 @@ impl Pressing {
         }
         let first = ready.shown.act.steps().into_iter().next();
         let act = first.ok_or(NotPressed::NoButton(item.n))?;
-        let browser = origin.browser.to_owned();
+        let browser = origin.browser.clone();
         let step = self.write_down(&item, origin, 0, act)?;
         Ok(Begun {
             pressing: self.clone(),
@@ -415,7 +416,7 @@ impl Pressing {
     /// Reads again what became of each press that more is to come of, and starts only what waits: a step that a stop of the
     /// daemon cut off may have run. It is for the daemon's start and for news of a run. News that comes while a step still
     /// starts waits for that, so none is lost.
-    pub fn read_again(&self) {
+    pub fn read_again(&self, signed_in: impl Fn(&Browser) -> Result<bool, Refusal>) {
         let open: Vec<u32> = self
             .room
             .read(|mailroom| mailroom.open_presses().map(|press| press.step.n).collect());
@@ -428,7 +429,7 @@ impl Pressing {
                 continue;
             };
             if press.waits() {
-                self.go_on_waiting(&press, &act, held);
+                self.go_on_waiting(&press, &act, held, &signed_in);
                 continue;
             }
             let last = press.seen.as_ref().map(|read| &read.seen);
@@ -490,7 +491,7 @@ impl Pressing {
             let pressed = Pressed {
                 n,
                 at,
-                browser: browser.to_owned(),
+                browser: browser.name.to_string(),
                 button: item.button.clone(),
                 step,
                 head: item.moved_to(&act),
@@ -499,7 +500,8 @@ impl Pressing {
             let told = mailroom.awaited_item(n).filter(|_| alone);
             let notice = told.map(|listed| {
                 let text = format!(
-                    "The owner pressed the button of item {n} in {browser}: {}\n{}",
+                    "The owner pressed the button of item {n} in {}: {}\n{}",
+                    browser.name,
                     item.what,
                     act.page()
                 );
@@ -645,7 +647,7 @@ impl Begun {
             let Some(next) = steps.get(step).filter(|_| done) else {
                 return;
             };
-            now = match pressing.next(&item, step, next) {
+            now = match pressing.next(&item, &browser, step, next) {
                 Ok(written) => written,
                 Err(why) => {
                     let why = format!("The approval is given, and the merge was not started: {why}");
@@ -659,12 +661,9 @@ impl Begun {
 impl Pressing {
     /// Reads `act`, the step `step` of the press on `item`, now that the one before is done, and writes it down. Refused
     /// where GitHub can't do it any more, and where the manager changed the button or took the item off.
-    fn next(&self, item: &Item, step: usize, act: &Act) -> Result<Step, NotPressed> {
-        let browser = self
-            .room
-            .read(|mailroom| mailroom.press(item.n).map(|press| press.step.browser.clone()));
+    fn next(&self, item: &Item, browser: &Browser, step: usize, act: &Act) -> Result<Step, NotPressed> {
         let origin = Origin {
-            browser: &browser.unwrap_or_default(),
+            browser,
             // The first step was taken, and this one belongs to it.
             grade: Grade::Full,
             moved: None,
