@@ -340,6 +340,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             line: line.clone(),
             act,
             approved: state.approved.by,
+            wait: self.config.approvals.merge.wait_by_itself(),
         });
         Ok(Found {
             line: Some(line),

@@ -148,7 +148,14 @@ impl fmt::Display for Tried {
         };
         line(f)?;
         if found.leaves.is_empty() {
-            return writeln!(f, "it would merge by itself. Nothing was merged.");
+            let wait = found.merge.as_ref().map(|merge| merge.wait);
+            return match wait.filter(|wait| wait.is_positive()) {
+                Some(wait) => writeln!(
+                    f,
+                    "it would merge by itself, {wait:#} after its merge line at the earliest. Nothing was merged."
+                ),
+                None => writeln!(f, "it would merge by itself. Nothing was merged."),
+            };
         }
         writeln!(f, "it does not merge by itself:")?;
         for why in &found.leaves {

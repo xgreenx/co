@@ -1,6 +1,7 @@
 //! Which repositories merge a complete line by themselves, and which changes stay a person's: approvals.toml's
 //! `[gate.merge.self]`.
 
+use jiff::SignedDuration;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -18,6 +19,9 @@ pub(crate) struct SelfMerges {
     by_hand: Vec<String>,
     /// The paths that a person merges whatever their importance.
     by_hand_paths: Globs,
+    /// How long after its line a request merges at the earliest, such as `5m`: until then a member can still hold it.
+    #[serde(default)]
+    wait: SignedDuration,
     /// The jobs whose failure on the default branch keeps only some requests.
     #[serde(default)]
     after_merge: Vec<AfterMerge>,
@@ -130,6 +134,11 @@ impl MergeTable {
     /// The repositories whose complete merge lines may merge by themselves.
     pub fn by_itself(&self) -> &[Repo] {
         self.by_itself.as_ref().map_or(&[], |table| &table.repos)
+    }
+
+    /// How long after its line a request merges by itself at the earliest.
+    pub fn wait_by_itself(&self) -> SignedDuration {
+        self.by_itself.as_ref().map_or(SignedDuration::ZERO, |table| table.wait)
     }
 
     /// Whether a change of `files` may merge by itself while `job` is red on the default branch of `repo`: the job runs

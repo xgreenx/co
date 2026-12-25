@@ -10,6 +10,7 @@ use co_github::{Act, Before, Seen};
 use co_store::called::called;
 use co_store::roster::Directory;
 use jiff::civil::Date;
+use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use crate::answer::{Answer, Asking};
@@ -34,6 +35,8 @@ pub struct Complete {
     pub act: Act,
     /// Whose approves count there.
     pub approved: Vec<String>,
+    /// How long after the line it merges at the earliest.
+    pub wait: SignedDuration,
 }
 
 /// What becomes of a merge line that says it may merge by itself.
@@ -43,6 +46,8 @@ pub enum Standing {
     ByHand,
     /// Another request's merge is missing, which GitHub tells.
     Waits,
+    /// Nothing is missing but the time until then.
+    Until(Timestamp),
     /// The end of a check is missing, which GitHub tells.
     Runs,
     /// The same, and no event tells when it ends: GitHub works out whether it merges, or the owner stops all work.
@@ -97,7 +102,9 @@ impl Sending {
     /// written, where the log says by now that it may not: what was read of the line, the holds and the switch may be
     /// older than a member's word against it.
     pub fn starts_self_merge(&self, complete: &Complete, before: Before) -> Result<(), NotStarted> {
-        let Complete { line, act, approved } = complete;
+        let Complete {
+            line, act, approved, ..
+        } = complete;
         let start = SelfMergeStarted {
             line: line.id,
             at: self.clock.now().into(),
