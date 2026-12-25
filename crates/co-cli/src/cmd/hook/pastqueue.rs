@@ -421,12 +421,15 @@ impl Display for PastQueue {
         f.write_str("co run add --task <task> -- ")?;
         let queued = run.as_ref().map_or(&self.command, |run| &run.build);
         f.write_str(&shlex::try_join(queued.iter().map(String::as_str)).unwrap_or_default())?;
-        f.write_str(match run {
-            Some(_) => "`. The message of its end names the program's path: start that yourself, as often as you like.",
-            None => "`. It tells you when the run has ended.",
-        })?;
+        match run {
+            Some(run) => write!(f, "`. {}", run.start())?,
+            None => f.write_str("`. It tells you when the run has ended.")?,
+        }
         if !self.set.is_empty() {
-            f.write_str(" A variable reaches a run on this machine alone, not one that goes to another.")?;
+            f.write_str(match run {
+                Some(_) => " The program needs the variables of your line too.",
+                None => " A variable reaches a run on this machine alone, not one that goes to another.",
+            })?;
         }
         Ok(())
     }

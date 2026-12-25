@@ -342,7 +342,7 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         ),
         (
             "cargo run -p engine --example=turns",
-            "cargo build -p engine --example=turns",
+            "cargo build -p engine '--example=turns'",
         ),
         ("cargo run", "cargo build"),
         ("cargo run -p engine -- --example turns", "cargo build -p engine"),
@@ -383,6 +383,17 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         why.contains("`CI=1 SIZE='a b' co run add --task <task> -- cargo test`"),
         "{why}"
     );
+    let set = desk
+        .answer("SIZE=2 cargo run --example turns -- 'a turn' 3")?
+        .ok_or("a refusal")?;
+    let why = set.permission_decision_reason.ok_or("a reason")?;
+    for said in [
+        "`SIZE=2 co run add --task <task> -- cargo build --example turns`",
+        "`<path> 'a turn' 3`",
+        "needs the variables of your line too",
+    ] {
+        assert!(why.contains(said), "{why}");
+    }
     assert!(why.contains("a run on this machine alone"), "{why}");
     desk.session = "local_nobody";
     assert_eq!(desk.answer("cargo test")?, None, "no member's session");

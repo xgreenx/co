@@ -297,17 +297,22 @@ fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
     ] {
         assert_eq!(read(builds).queued_only(&words(line)), queued, "{line}");
     }
-    for (line, build) in [
+    for (line, build, start) in [
         (
             "cargo run --release --bin engine serve --port 1",
             "cargo build --release --bin engine",
+            "<path> serve --port 1",
         ),
         (
-            "cargo run --example turns -p engine -- 3",
+            "cargo run --example turns -p engine -- a* 3",
             "cargo build --example turns -p engine",
+            "<path> 'a*' 3",
         ),
     ] {
         let why = read(builds).admits(&words(line)).expect_err("a refusal").to_string();
-        assert!(why.contains(&format!("`{build}`")), "{why}");
+        assert!(
+            why.contains(&format!("-- {build}`")) && why.contains(&format!("`{start}`")),
+            "{why}"
+        );
     }
 }
