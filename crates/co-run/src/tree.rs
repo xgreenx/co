@@ -8,10 +8,10 @@ use std::{fs, io};
 use crate::entry::What;
 use crate::lanes::Lane;
 use crate::package::Manifest;
-use co_core::{Command, CommandRunner, Env, GitDir, NotASha, Refuses, Repo, RunError, Sha, System};
+use co_core::{Command, CommandRunner, Env, GitDir, NotASha, Refusal, Refuses, Repo, RunError, Sha, System};
 
 /// How long git has for each step.
-const DEADLINE: Duration = Duration::from_secs(120);
+pub(crate) const DEADLINE: Duration = Duration::from_secs(120);
 
 /// A clone's files at one moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +99,20 @@ impl Files {
             clone,
             tree,
         })
+    }
+
+    /// Refuses a `cargo` command in a folder of the clone that no package holds.
+    pub fn builds(&self, command: &[String]) -> Result<(), Refusal> {
+        let elsewhere = command.iter().any(|word| word.starts_with("--manifest-path"));
+        let cargo = command.first().is_some_and(|program| program == "cargo") && !elsewhere;
+        let mut folders = self.folder.ancestors();
+        if !cargo || folders.any(|folder| self.clone.join(folder).join("Cargo.toml").is_file()) {
+            return Ok(());
+        }
+        Err(Refusal::new(format!(
+            "{} is in no package: ask in the folder of its `Cargo.toml`",
+            self.clone.join(&self.folder).display()
+        )))
     }
 
     fn git(clone: &Path, index: Option<&OsStr>, args: &[&str]) -> Result<String, TreeError> {

@@ -22,8 +22,8 @@ use co_fixtures::Program as _;
 use co_fixtures::github::Repo as _;
 use co_fixtures::logs::Warnings;
 use co_run::{
-    End, Entry, Files, Follow, GRACE, Lane, Out, Over, Place, Places, Runs, RunsError, Standing, State, Stop, Turn,
-    What,
+    End, Entry, Files, Follow, GRACE, Lane, Out, Over, Place, Places, Runs, RunsError, Standing, Starts, State, Stop,
+    Turn, What,
 };
 use jiff::{SignedDuration, Timestamp};
 use nix::sys::signal::{Signal, kill};
@@ -103,8 +103,8 @@ fn a_run() {
             std::process::exit(0);
         }
         let script = if turn.lane() == Lane::Away { AWAY } else { SCRIPT };
-        let script = std::env::var_os(script).map(PathBuf::from);
-        let Some(back) = turn.run(script, &SystemClock).expect("an end") else {
+        let starts = std::env::var_os(script).map_or(Starts::Folder, |script| Starts::Script(script.into()));
+        let Some(back) = turn.run(starts, &SystemClock).expect("an end") else {
             break;
         };
         turn = back;
