@@ -54,7 +54,14 @@ fn a_request_takes_off_the_row_it_names() -> Outcome {
             author: String::new(),
         };
         desk.write_as("dev-row", link)?;
-        desk.write_as("dev-row", PrRow { url, row: "T".into() })?;
+        desk.write_as(
+            "dev-row",
+            PrRow {
+                url,
+                row: "T".into(),
+                beside: Vec::new(),
+            },
+        )?;
     }
     assert!(busy()?, "U is left");
     let row = "U".to_owned();
@@ -63,6 +70,7 @@ fn a_request_takes_off_the_row_it_names() -> Outcome {
         PrRow {
             url: pull(pr!(22)),
             row,
+            beside: Vec::new(),
         },
     )?;
     assert!(!busy()?, "each has its request");

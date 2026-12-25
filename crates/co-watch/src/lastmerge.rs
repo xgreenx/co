@@ -77,7 +77,11 @@ impl Merged {
         }
         let mut rows: BTreeMap<String, Vec<(PullRequestRef, At)>> = BTreeMap::new();
         let mut open = BTreeSet::new();
-        for (pr, row) in &task.pr_rows {
+        for (pr, row) in task
+            .pr_rows
+            .iter()
+            .flat_map(|(pr, rows)| rows.iter().map(move |row| (pr, row)))
+        {
             match task.settled.get(pr) {
                 None => {
                     open.insert(row);

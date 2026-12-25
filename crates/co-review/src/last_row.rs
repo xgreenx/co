@@ -80,7 +80,7 @@ impl OpenTask<'_> {
         let mine = owned.filter(|(_, owner)| owner.is_some_and(|owner| owner.session == member.session));
         let rows: Vec<&Row> = mine.map(|(row, _)| row).collect();
         let linked = self.task.unsettled_links().filter(|(_, by)| *by == member.session);
-        let linked: Vec<Option<&String>> = linked.map(|(pr, _)| self.task.pr_rows.get(pr)).collect();
+        let linked: Vec<&[String]> = linked.map(|(pr, _)| self.task.rows_of(pr)).collect();
         let states: Vec<RowState<'_>> = rows.iter().map(|row| board.waits.state(&self.task.id, row)).collect();
         let waiting: Vec<(String, Wait)> = rows
             .iter()
@@ -90,12 +90,12 @@ impl OpenTask<'_> {
         let ready = rows.iter().zip(&states);
         let ready = ready.filter(|(_, state)| matches!(state, RowState::Taken(_) | RowState::Ready(_)));
         // A row the plan gives it and nobody took reads ready beside its own request.
-        let ready = ready.filter(|(row, _)| !linked.iter().flatten().any(|named| *named == row.id()));
+        let ready = ready.filter(|(row, _)| !linked.iter().copied().flatten().any(|named| named == row.id()));
         Share {
             ready: ready.map(|(row, _)| *row).collect(),
             rows,
             prs: linked.len(),
-            rowless: linked.iter().filter(|named| named.is_none()).count(),
+            rowless: linked.iter().filter(|named| named.is_empty()).count(),
             waiting,
         }
     }

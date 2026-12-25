@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use co_core::{Body, Left, PrLinked, PrRow, PushRef, QuestionId, System, TaskId};
+use co_core::{Body, Left, PrLinked, PrRow, PrRowLeft, PrSettled, PrState, PushRef, QuestionId, System, TaskId};
 use co_fixtures::pr;
 use co_fixtures::store::git;
 use co_fixtures::tasks::pull;
@@ -13,7 +13,7 @@ use co_review::leave::{HowFar, Leaving};
 use co_review::pr_row::RowOfPr;
 use co_store::raised::{Answer, Stands};
 use co_store::roster::Roster;
-use co_store::task::Tasks as _;
+use co_store::task::{Task, Tasks as _};
 
 use crate::fixture::{Desk, LATER, Outcome, Refused, question, unanswered};
 
@@ -208,7 +208,15 @@ fn a_row_let_go_with_an_open_request_is_taken_once_answered() -> Outcome {
         author: String::new(),
     };
     desk.write_to(&desk.task, "dev-9", link)?;
-    desk.write_to(&desk.task, "dev-9", PrRow { url, row: "A".into() })?;
+    desk.write_to(
+        &desk.task,
+        "dev-9",
+        PrRow {
+            url,
+            row: "A".into(),
+            beside: Vec::new(),
+        },
+    )?;
     desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
     desk.questions
         .0
@@ -254,6 +262,58 @@ fn a_link_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
                 desk.task
             )
         )
+    );
+    Ok(())
+}
+
+/// Breaks: keep the row in the request; take the only row out of one; or take one out of a request that merged.
+#[test]
+fn a_row_let_go_leaves_the_open_request_that_is_for_others_too() -> Outcome {
+    let desk = desk()?;
+    let [shared, merged] = [pr!(31), pr!(32)].map(pull);
+    for url in [&shared, &merged] {
+        let link = PrLinked {
+            url: url.clone(),
+            author: String::new(),
+        };
+        desk.write_to(&desk.task, "dev-9", link)?;
+        let named = PrRow {
+            url: url.clone(),
+            row: "B".into(),
+            beside: vec!["A".into()],
+        };
+        desk.write_to(&desk.task, "dev-9", named)?;
+    }
+    let state = PrState::Merged;
+    desk.write_as(
+        "manager",
+        PrSettled {
+            url: merged.clone(),
+            state,
+        },
+    )?;
+    let let_go = || -> Outcome<Task> { Ok(desk.co("dev-9").leave(desk.id(), "A", Leaving::of(summary())?)?.0) };
+    let task = let_go()?;
+    assert_eq!(
+        (task.rows_of(&shared), task.rows_of(&merged)),
+        (["B".to_owned()].as_slice(), ["A".to_owned(), "B".to_owned()].as_slice())
+    );
+    let alone = PrRow {
+        url: shared.clone(),
+        row: "A".into(),
+        beside: Vec::new(),
+    };
+    let gone = PrRowLeft {
+        url: shared.clone(),
+        row: "B".into(),
+    };
+    desk.write_to(&desk.task, "dev-9", alone)?;
+    desk.write_to(&desk.task, "dev-9", gone)?;
+    desk.co("dev-9").take(desk.id(), "A")?;
+    assert_eq!(
+        let_go()?.rows_of(&shared),
+        ["A"],
+        "it stays the row's request for the next taker"
     );
     Ok(())
 }

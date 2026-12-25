@@ -767,8 +767,8 @@ impl fmt::Display for BeforeCode<'_> {
         if let Some(left) = task.row_lefts.get(self.row.id()) {
             self.left(f, left)?;
         }
-        let requests = task.pr_rows.iter().filter(|(_, row)| *row == self.row.id());
-        for (request, _) in requests.filter(|(request, _)| !task.settled.contains_key(*request)) {
+        let requests = task.unsettled_links().map(|(request, _)| request);
+        for request in requests.filter(|request| task.rows_of(request).iter().any(|row| row == self.row.id())) {
             writeln!(f, "Open request: {request}")?;
         }
         for question in self.questions {
@@ -789,7 +789,8 @@ pub struct VerdictArgs {
     pub id: TaskId,
     /// PR link, `release:<owner/repo>@<tag>`, `push:<owner/repo>@<branch>`, or `route`.
     pub subject: Subject,
-    /// approve or changes; none with --findings, which holds it.
+    /// approve or changes; none with --findings, which holds it. With neither, a pull request's reviewer reads the
+    /// questions of its role, and no verdict is recorded.
     pub decision: Option<Decision>,
     /// The judged commit, full 40 characters.
     #[arg(long)]
@@ -828,6 +829,31 @@ pub struct VerdictReads<'g, G> {
 }
 
 impl VerdictArgs {
+    /// The questions of this session's role about `pr` at its head, before a verdict on it; none where the settings hold
+    /// none for a reviewer.
+    fn before(
+        &self,
+        place: &crate::Company<'_>,
+        store: &Store,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+    ) -> Result<Option<String>, Refusal> {
+        let head = github
+            .pull_request(Some(&pr.to_string()), None, Path::new("."))?
+            .head_sha;
+        if let Some(sha) = self.sha.as_ref().filter(|sha| **sha != head) {
+            return Err(Refusal::new(format!("{pr} is at {head}, not at {sha}.")));
+        }
+        let at = AskedAt {
+            task_id: self.id.as_str(),
+            pr,
+            sha: &head,
+        };
+        Ok(place
+            .acting(store)?
+            .ask_reviewer(github, at, self.on_behalf.as_deref())?)
+    }
+
     /// Records the verdict through `store` as `place`'s session, reading GitHub through `reads`, and prints what it
     /// recorded. On a linked PR it prints the thread, then sends the round's findings back to the developer once every
     /// seat has answered the head, or tells the team lead the approvals are complete, and names whom the writer wakes.
@@ -848,6 +874,15 @@ impl VerdictArgs {
             Subject::PullRequest(pr) => Some(pr),
             Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
         };
+        let bare = self.decision.is_none() && typed.is_none() && text.is_none();
+        if let Some(pr) = pr
+            && bare
+            && self.note.is_empty()
+            && self.checks.0.is_empty()
+            && let Some(asked) = self.before(place, store, github, pr)?
+        {
+            return out.print(asked);
+        }
         let mut words = Vec::new();
         for id in typed.iter().flat_map(Findings::decided) {
             let named = id
@@ -991,9 +1026,10 @@ pub enum PrArgs {
         /// The checkout's branch, empty when detached; goes with --head.
         #[arg(long, requires = "head")]
         branch: Option<String>,
-        /// The row of the task's plan it is for; your only open row there without it. The link takes it for you.
+        /// The row of the task's plan it is for, once for each of several, in place of those named before; your only open
+        /// row there without it. The link takes it for you.
         #[arg(long)]
-        row: Option<String>,
+        row: Vec<String>,
         /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
         #[arg(long)]
         answers: Option<BodyFile>,
@@ -1359,12 +1395,13 @@ impl PrArgs {
                     .transpose()
                     .map_err(|e| Refusal::new(format!("--answers {e}")))?;
                 let co = &mut acting()?;
-                let row = row.map(|row| co.open_row(&id, &row)).transpose()?;
+                let open = row.iter().map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
+                let rows = open.collect::<Result<Vec<OpenRow>, Refusal>>()?;
                 let linking = co.may_link(id.as_str(), &url)?;
                 if linking == Linking::Again {
                     post.out
                         .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
-                    post.row_of(co, &id, &url, row)?;
+                    post.rows_of(co, &id, &url, rows)?;
                     if answers.is_some() || co.asks_authors()? {
                         let sha = github.pull_request(Some(&url.to_string()), None, cwd)?.head_sha;
                         let at = AskedAt {
@@ -1411,7 +1448,7 @@ impl PrArgs {
                     let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
                     post.routed(task, &url, linker)?;
                 }
-                post.row_of(co, &id, &url, row)?;
+                post.rows_of(co, &id, &url, rows)?;
                 let author = co.session.id.clone();
                 post.last_row(co, &id, &author, &[]);
                 if let Linking::Corrects(before) = linking {
@@ -1843,6 +1880,22 @@ impl Post<'_, '_> {
             (false, true) => self.tell(member, text, Kind::Notice),
             (false, false) => self.tell(member, text, Kind::Offer),
         }
+    }
+
+    /// Records which rows of `task`'s plan `pr` is for, each of `named` or the linker's only open one, and says them.
+    fn rows_of(
+        &mut self,
+        co: &mut Company<'_>,
+        task: &TaskId,
+        pr: &PullRequestRef,
+        named: Vec<OpenRow>,
+    ) -> Result<(), Refusal> {
+        if named.is_empty() {
+            return self.row_of(co, task, pr, None);
+        }
+        named
+            .into_iter()
+            .try_for_each(|row| self.row_of(co, task, pr, Some(row)))
     }
 
     /// Records which row of `task`'s plan `pr` is for, `named` or the linker's only open one, and says it, or asks for it.

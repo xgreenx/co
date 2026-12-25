@@ -6,7 +6,6 @@ use std::path::Path;
 
 use co_core::company::Settings;
 use co_core::{Acts, ActsError, Build, Command, CommandRunner as _, Done, System};
-use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use super::{CHECK, CURRENT, CommandPath, START, Sources, Step, Stop, Tree, Update};
@@ -61,30 +60,20 @@ impl Update<'_> {
         ))
     }
 
-    /// The digest of the settings the services read at their start, as the commit of `sources` holds them, once `binary`
-    /// read each from the checkout; refused when one does not read. None for a binary that has no `co settings`.
-    pub(crate) fn settings(&self, binary: &Path, sources: &Sources) -> Result<Option<String>, Stop> {
-        let Sources { commit, tree, .. } = sources;
+    /// Refuses `binary` when a setting it reads at a start, as the commit of `sources` holds it, does not read. A binary
+    /// without `co settings` is taken as it is.
+    pub(crate) fn settings(&self, binary: &Path, sources: &Sources) -> Result<(), Stop> {
         let stopped = |fault: Unfit| {
             Stop::new(
-                Some(tree),
+                Some(&sources.tree),
                 Step::Settings,
-                format!("no service restarts: {} {fault}", tree.binary()),
+                format!("no service restarts: {} {fault}", sources.tree.binary()),
             )
         };
-        if !self.lists(binary, &["settings"]).map_err(stopped)? {
-            return Ok(None);
+        if self.lists(binary, &["settings"]).map_err(stopped)? {
+            self.asked(binary, vec!["settings".to_owned()]).map_err(stopped)?;
         }
-        let read = self.asked(binary, vec!["settings".to_owned()]).map_err(stopped)?;
-        let files: Vec<String> = String::from_utf8_lossy(&read.stdout)
-            .lines()
-            .map(|file| format!("build/{file}"))
-            .collect();
-        let named = ["ls-tree", commit.as_str(), "--"]
-            .into_iter()
-            .chain(files.iter().map(String::as_str));
-        let held = self.printed(&named.collect::<Vec<_>>())?;
-        Ok(Some(hex::encode(Sha256::digest(held))))
+        Ok(())
     }
 
     /// The first of `binary`'s `--help`, `commands` and each listed command's `--help` that it does not answer, as

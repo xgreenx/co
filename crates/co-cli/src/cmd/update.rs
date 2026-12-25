@@ -31,6 +31,7 @@ use sha2::{Digest, Sha256};
 use crate::{Checked, Cli, Command as CliCommand, Context};
 use beside::{ACTS, APP, Folder, Listed, NoFile};
 use checked::Unfit;
+pub use noted::{Found, Noted, Source};
 use pin::{FOLDER, PIN, Pin, PinError};
 use stopped::{CompanyDaemon, Stop};
 pub use stopped::{Failed, FailedRoute, Step, Tell, Told};
@@ -42,6 +43,7 @@ mod checked;
 mod fetch;
 pub mod live;
 mod made;
+mod noted;
 mod pin;
 mod stopped;
 mod swapped;
@@ -57,8 +59,6 @@ const BUILDS: &str = "co-update";
 const SETTINGS: &str = "build/company.toml";
 /// The file updates take turns on with a `flock`.
 const LOCK: &str = ".co-update.lock";
-/// The file of `bin` that names the settings the jobs were last restarted for.
-const SETTLED: &str = ".co-settings";
 /// The command by which a binary reads the acts in a folder.
 const CHECK: [&str; 2] = ["settings", "acts"];
 /// 43 GB: under it the current binary keeps serving.
@@ -67,6 +67,9 @@ const MIN_FREE: u64 = 43 * Bytes::GB;
 const GIT: Duration = Duration::from_secs(30);
 /// How long the release build may take.
 const BUILD: Duration = Duration::from_secs(60 * 60);
+
+/// The checkout's folder of the company's settings, which the jobs read.
+const BUILT: &str = "build";
 /// How long each of the new binary's `--help` and its `commands`, and each `launchctl`, may take.
 const START: Duration = Duration::from_secs(30);
 /// How long the daemon has to answer `update.failed`.
@@ -319,21 +322,20 @@ impl Update<'_> {
         if moved {
             self.serves(&binary, &tree, fresh, err)?;
         }
-        let settings = self.settings(&binary, &sources)?;
+        self.settings(&binary, &sources)?;
         self.place(&sources, &binary)?;
         let laid = self.lay(&sources, &binary)?;
-        let settled = bin.join(SETTLED);
         if moved {
             Update::swap(&bin, &tree)?;
             writeln!(out, "co update: {CURRENT} -> {}", tree.binary()).ok();
-        } else if let Some(settings) = &settings
-            && fs::read_to_string(&settled).ok().as_ref() != Some(settings)
-        {
-            Update::mark(&bin, &tree, &Job::ALL)?;
-            writeln!(out, "co update: the settings changed").ok();
-        }
-        if let Some(settings) = settings {
-            fs::write(&settled, settings).map_err(Stop::file(Some(&tree), &settled))?;
+        } else {
+            let now = |source, path: &Path, found: &Found| self.now(&sources.commit, source, path, found);
+            let unsettled: Vec<Job> = Job::ALL.into_iter().filter(|job| job.unsettled(&bin, now)).collect();
+            if !unsettled.is_empty() {
+                Update::mark(&bin, &tree, &unsettled)?;
+                let jobs: Vec<String> = unsettled.iter().map(Job::to_string).collect();
+                writeln!(out, "co update: the settings {} read changed", jobs.join(", ")).ok();
+            }
         }
         let restarted = self.restart(&bin, &tree, out, err);
         let answered = match &laid {
@@ -368,6 +370,27 @@ impl Update<'_> {
             Step::Other,
             format!("git {} failed: {}", args.join(" "), stderr.trim()),
         ))
+    }
+
+    /// What a job that read `path` from `source` would find there now, in the kind of `found`: a file of the checkout's
+    /// `build` as `commit` or origin's main holds it, so a change nobody committed starts nothing, and any other file,
+    /// such as the acts beside a binary, as it stands. None where git or the disk cannot tell.
+    fn now(&self, commit: &Sha, source: Source, path: &Path, found: &Found) -> Option<Found> {
+        let held = |rev: &str, path: &Path| {
+            let path = path.strip_prefix(&self.checkout).ok()?.to_str()?;
+            let done = self.git(&["cat-file", "-e", &format!("{rev}:{path}")]).ok()?;
+            if !done.succeeded() {
+                return Some(None);
+            }
+            self.printed(&["show", &format!("{rev}:{path}")]).ok().map(Some)
+        };
+        match source {
+            Source::Main => held(ORIGIN_MAIN, path).map(|text| found.of(text)),
+            Source::Disk if path.starts_with(self.checkout.join(BUILT)) => {
+                held(commit.as_str(), path).map(|text| found.of(text))
+            }
+            Source::Disk => found.again(path).ok(),
+        }
     }
 
     /// The commit HEAD names now.
