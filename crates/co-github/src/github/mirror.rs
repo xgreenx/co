@@ -116,10 +116,11 @@ impl Mirrors {
 
     /// The newest commit of `pr`, as `github` and its copy show it, where that brings nothing of its own since `covered`
     /// but merges of `base` and the conflicts they mend. None where it still ends at `covered`, and where it isn't open
-    /// or brings more.
+    /// or brings more. Nor of a fork's: a stranger pushes there, and what mends a conflict is theirs to write.
     pub fn mended(&self, github: &Gh, pr: &PullRequestRef, covered: &Sha, base: &str) -> Result<Option<Sha>> {
         let pull = github.pulled(pr)?;
-        if pull.state != PrState::Open || pull.head.sha == *covered {
+        let ours = pull.head.repo.is_some_and(|repo| repo.full_name == pr.repo);
+        if pull.state != PrState::Open || pull.head.sha == *covered || !ours {
             return Ok(None);
         }
         let mirror = self.of(&pr.repo);
