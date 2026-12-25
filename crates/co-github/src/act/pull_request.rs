@@ -33,7 +33,7 @@ impl Pulled {
             state if self.draft && *state != MergeableState::Dirty => return None,
             MergeableState::Clean | MergeableState::HasHooks | MergeableState::Unstable => return None,
             MergeableState::Blocked | MergeableState::Behind if before.passes_rules() => return None,
-            MergeableState::Blocked => "a check or an approval is still missing".into(),
+            MergeableState::Blocked => "GitHub's rules hold it back: a check or an approval may be missing".into(),
             MergeableState::Behind => format!("it has to be updated with {into} first"),
             MergeableState::Dirty => format!("it conflicts with {into}"),
             MergeableState::Unknown => "GitHub hasn't worked out yet whether it can merge".into(),

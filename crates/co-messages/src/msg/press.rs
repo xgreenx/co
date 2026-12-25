@@ -111,6 +111,9 @@ pub enum NotPressed {
     /// Whoever does the act is not set up for it.
     #[error("we couldn't start it: our tool is set up wrongly. The team lead has to mend it")]
     Unready(#[source] ActError),
+    /// GitHub gave no answer as its doer signed in.
+    #[error("GitHub didn't answer, so we couldn't start it. Press again")]
+    Unanswered(#[source] ActError),
     /// The press was not written down.
     #[error(transparent)]
     Unlogged(#[from] MailroomError),
@@ -126,6 +129,10 @@ impl From<ActError> for NotPressed {
             ActError::SignIn(_) | ActError::NoStart | ActError::Program { .. } => {
                 tracing::error!(%error, "co_messages::msg::press: nothing is set up to start an act");
                 NotPressed::Unready(error)
+            }
+            ActError::Unanswered(_) => {
+                tracing::warn!(%error, "co_messages::msg::press: an act was not started");
+                NotPressed::Unanswered(error)
             }
         }
     }

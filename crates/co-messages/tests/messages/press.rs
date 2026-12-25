@@ -1012,7 +1012,8 @@ fn an_end_of_an_unknown_kind_reads_as_one_nobody_can_tell() {
     ));
 }
 
-/// Break: hand the owner the cause as the program tells it, which only its settings' keeper can mend.
+/// Breaks: hand the owner the cause as the program tells it, which only its settings' keeper can mend; or send them to
+/// that keeper where a second press would do.
 #[test]
 fn an_act_that_nobody_is_set_up_to_start_says_who_mends_it() {
     let refused = NotPressed::from(ActError::NoStart);
@@ -1020,6 +1021,8 @@ fn an_act_that_nobody_is_set_up_to_start_says_who_mends_it() {
         refused.to_string().ends_with("The team lead has to mend it"),
         "{refused}"
     );
+    let silent = NotPressed::from(ActError::Unanswered("no end in time".into()));
+    assert!(silent.to_string().ends_with("Press again"), "{silent}");
     let stands = NotPressed::from(ActError::Stands("it is a draft".to_owned()));
     assert_eq!(stands.to_string(), "it is a draft");
 }

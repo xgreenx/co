@@ -1133,20 +1133,23 @@ fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
         });
         sent.collect::<Vec<_>>()
     };
-    let managers = |note: String| (vec![MANAGER.to_owned()], false, note);
+    let managers = |n: u32, note: &str| {
+        let note = format!("\nFrom co: this answers item {n}.{note}");
+        (vec![MANAGER.to_owned()], false, note)
+    };
     let waits = |member: &str| {
         let note = "\nFrom co: the item names you as waiting for this answer.";
         (vec![member.to_owned()], true, note.to_owned())
     };
     let missed = |hold: &str, why: &str| format!("\nFrom co: this answer did not go to {hold}: {why}.");
 
-    assert_eq!(went(1, &[]), [managers(String::new())]);
-    assert_eq!(went(2, &["manager"]), [managers(String::new())]);
+    assert_eq!(went(1, &[]), [managers(1, "")]);
+    assert_eq!(went(2, &["manager"]), [managers(2, "")]);
     let menu = format!("{task}/Menu");
     assert_eq!(
         went(3, &["dry-developer", &menu, "dry-peer"]),
         [
-            managers("\nFrom co: this answer went to dry-developer, dry-peer too.".to_owned()),
+            managers(3, "\nFrom co: this answer went to dry-developer, dry-peer too."),
             waits(DEVELOPER),
             waits(PEER),
         ]
@@ -1160,12 +1163,12 @@ fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
     ];
     assert_eq!(
         went(4, &[&till, &over, "ada", "dry-architect"]),
-        [managers(nobody.concat())]
+        [managers(4, &nobody.concat())]
     );
     let oven = format!("{task}/Oven");
     let one_off = "\nFrom co: this answer went to dry-peer too.".to_owned()
         + &missed("dry-architect", "no message goes to a member who is off");
-    assert_eq!(went(5, &[&oven, "dry-architect"]), [managers(one_off), waits(PEER)]);
+    assert_eq!(went(5, &[&oven, "dry-architect"]), [managers(5, &one_off), waits(PEER)]);
 }
 
 /// Break: say nothing of an item that is off the list, to the managers or to the owner.

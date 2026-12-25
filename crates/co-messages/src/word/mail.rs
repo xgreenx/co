@@ -167,12 +167,20 @@ impl WordMail {
             Some((reach.directory.label(name), reach.but_off(to, &self.limits).ok()?))
         });
         let left = self.questions.left_open(said);
-        let open = left.as_ref().map(StaysOpen::to_string).unwrap_or_default();
         let heard = match &said.word {
             Some(Word::Answer { item, .. }) if left.is_none() => self.questions.heard(*item, &managers)?,
             _ => Heard::default(),
         };
         let gone = heard.gone;
+        // The managers take an item off the list by its number, which the sentence leaves out.
+        let about = match &said.word {
+            Some(Word::Answer { item, .. }) if left.is_none() && gone.is_none() => {
+                format!("\nFrom co: this answers item {item}.")
+            }
+            Some(Word::AskBack { item, .. }) => format!("\nFrom co: this asks back about item {item}."),
+            _ => String::new(),
+        };
+        let open = left.map(|left| left.to_string()).unwrap_or(about);
         let letters = match member {
             Some((address, to)) => {
                 managers.retain(|manager| !to.contains(manager));
