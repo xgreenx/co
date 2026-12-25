@@ -410,16 +410,22 @@ pub(crate) trait OnGitHub {
     }
 
     /// Asks GitHub to do it, on the account of `sign`, and gives the run it started, where it starts one.
-    /// A run it has just made is asked for `again`. `before` is the look ahead of its start, and `text` what
-    /// [`OnGitHub::prepare`] gave for it.
+    /// A run it has just made is asked for `again`.
     fn send(
         &self,
         github: &Gh,
         again: AskAgain,
         sign: Sign<'_>,
-        before: &Before,
-        text: Option<String>,
+        ready: Ready<'_>,
     ) -> Result<Option<String>, GitHubError>;
+}
+
+/// What an act is sent with.
+pub(crate) struct Ready<'a> {
+    /// The look ahead of its start.
+    before: &'a Before,
+    /// What [`OnGitHub::prepare`] gave for it.
+    text: Option<String>,
 }
 
 /// Whether an act can be sent.

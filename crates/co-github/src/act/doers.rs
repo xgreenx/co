@@ -17,7 +17,9 @@ use crate::act::program::{Programs, Runnable as _};
 use crate::act::pull_request::{Approvals as _, OnPull};
 use crate::act::release::OnRelease;
 use crate::act::workflow::OnRun;
-use crate::act::{Act, ActError, Acting, Before, Ended, HeldBack, OnGitHub, Prepared, Rules, Seen, Stood, WaitsOn};
+use crate::act::{
+    Act, ActError, Acting, Before, Ended, HeldBack, OnGitHub, Prepared, Ready, Rules, Seen, Stood, WaitsOn,
+};
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
 use crate::{AskAgain, Gh, GitHub as _};
@@ -133,7 +135,7 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
                 };
             }
         };
-        match on.send(self.github, self.again, sign, before, text) {
+        match on.send(self.github, self.again, sign, Ready { before, text }) {
             Ok(link) => Ended::Took { link },
             Err(e @ GitHubError::Paused { .. }) => Ended::Limited(e.to_string()),
             Err(ref e @ GitHubError::Failed { ref stderr, .. }) => {

@@ -6,7 +6,7 @@ use co_core::company::OWNER_LOGIN;
 use co_core::{Repo, RunRef, Sha};
 use serde::{Deserialize, Serialize};
 
-use crate::act::{Act, ActError, Before, OnGitHub, Stood, WorkflowFile};
+use crate::act::{Act, ActError, Before, OnGitHub, Ready, Stood, WorkflowFile};
 use crate::github::acts::Triggered;
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
@@ -270,14 +270,7 @@ impl OnGitHub for OnRun<'_> {
         }
     }
 
-    fn send(
-        &self,
-        github: &Gh,
-        again: AskAgain,
-        sign: Sign<'_>,
-        _: &Before,
-        _: Option<String>,
-    ) -> Result<Option<String>, GitHubError> {
+    fn send(&self, github: &Gh, again: AskAgain, sign: Sign<'_>, _: Ready<'_>) -> Result<Option<String>, GitHubError> {
         match *self {
             OnRun::Start {
                 repo,

@@ -5,7 +5,7 @@ use std::slice;
 use co_core::{PrState, PullRequestRef, Sha};
 use serde::Serialize;
 
-use crate::act::{Act, ActError, Before, HeldBack, OnGitHub, Prepared, Stood, WaitsOn};
+use crate::act::{Act, ActError, Before, HeldBack, OnGitHub, Prepared, Ready, Stood, WaitsOn};
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
 use crate::github::rest::{MergeableState, Pulled};
@@ -345,14 +345,7 @@ impl OnGitHub for OnPull<'_> {
         Some(self.pr)
     }
 
-    fn send(
-        &self,
-        github: &Gh,
-        _: AskAgain,
-        sign: Sign<'_>,
-        before: &Before,
-        text: Option<String>,
-    ) -> Result<Option<String>, GitHubError> {
+    fn send(&self, github: &Gh, _: AskAgain, sign: Sign<'_>, ready: Ready<'_>) -> Result<Option<String>, GitHubError> {
         let (route, sha) = (format!("repos/{}/pulls/{}", self.pr.repo, self.pr.number), self.head);
         match self.merges {
             Some((how, _)) => github.write(
@@ -361,7 +354,7 @@ impl OnGitHub for OnPull<'_> {
                 &Merging {
                     sha,
                     merge_method: how,
-                    commit_message: text,
+                    commit_message: ready.text,
                 },
                 sign,
             ),
@@ -369,7 +362,7 @@ impl OnGitHub for OnPull<'_> {
                 let review = Reviewing {
                     commit_id: sha,
                     event: "APPROVE",
-                    body: before.by_agent().then(|| GitHubReview::text_by_company(sha)),
+                    body: ready.before.by_agent().then(|| GitHubReview::text_by_company(sha)),
                 };
                 github.write("POST", &format!("{route}/reviews"), &review, sign)
             }
