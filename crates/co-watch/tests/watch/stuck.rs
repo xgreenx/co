@@ -19,7 +19,7 @@ use crate::duties::Desk;
 
 const MEMBER: &str = "local_peer";
 /// The call that waits: a word of its arguments that no note may repeat, and a program set apart by its folder.
-const CALL: &str = r#"{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","id":"t-1","name":"Bash","input":{"command":"cd /work && TOKEN=hushed /usr/bin/git push hushed | tee log && git log"}}]}}"#;
+const CALL: &str = r#"{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","id":"t-1","name":"Bash","input":{"command":"cd /work && TOKEN=hushed /usr/bin/git push hushed | tee log && git log; KEYS=(hushed other) make; [[ $A =~ ^(one|hushed)$ ]]"}}]}}"#;
 
 /// The staff as a test sets it.
 #[derive(Clone, Default)]
@@ -128,7 +128,7 @@ fn a_question_is_told_once_when_it_stood_five_minutes() {
     assert_eq!(window.duty.every(now), Duration::from_secs(60));
 
     let text = "**dry-peer is stuck at a question in its own window since 2026-12-18 10:00 UTC** and goes on only once a \
-                person answers it there. It holds up a call of Bash that runs `cd`, `git`, `tee`. Unread there: 6.";
+                person answers it there. It holds up a call of Bash that runs `git`, `tee`, `make`. Unread there: 6.";
     let told = ["dry-team-lead", "manager"].map(|to| (to.to_owned(), text.to_owned()));
     assert_eq!(window.turn("2026-12-18T10:05:00Z"), told);
     assert_eq!(window.turn("2026-12-18T10:30:00Z"), none);
@@ -142,6 +142,19 @@ fn a_question_is_told_once_when_it_stood_five_minutes() {
         2,
         "a second question is news"
     );
+}
+
+/// Break: forget what was told once the member is at work, and each turn of another session of its brings the note anew.
+#[test]
+fn a_question_that_outlasts_another_session_s_turn_is_told_once() {
+    let mut window = Window::of(&["dry-team-lead"], Some(CALL));
+    let since = "2026-12-18T10:00:00+00:00";
+    window.stands(Presence::Stuck, Some(since));
+    assert_eq!(window.told("2026-12-18T10:06:00Z").len(), 2);
+    window.stands(Presence::Working, Some("2026-12-18T10:07:00+00:00"));
+    assert_eq!(window.told("2026-12-18T10:07:00Z"), Vec::<String>::new());
+    window.stands(Presence::Stuck, Some(since));
+    assert_eq!(window.told("2026-12-18T10:08:00Z"), Vec::<String>::new());
 }
 
 /// Break: tell of an idle member, or of one at work on a long call.

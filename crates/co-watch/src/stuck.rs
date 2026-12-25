@@ -1,21 +1,20 @@
 //! Members stuck at a question: a call that needs a person's yes, or a question to one, stands in the window of a
 //! member's session and holds its turn up until somebody answers it there. Once it stood five minutes, who runs the
-//! member's open rows and the manager hear of it, once for each question, with the names of the programs the call runs
-//! and none of its arguments.
+//! member's open rows and the manager hear of it, once for each question, with the known programs the call runs and no
+//! other word of it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{At, MANAGER, Minute, Presence, Refusal, StaffRow, pattern};
+use co_core::{At, MANAGER, Minute, Presence, Refusal, StaffRow};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_session::call::Call;
 use co_usage::shell::Ran;
 use jiff::{SignedDuration, Timestamp};
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::duty::{Duty, News, Tell};
@@ -28,8 +27,74 @@ pub const LONG: SignedDuration = SignedDuration::from_mins(5);
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 /// The most programs of a call a note names.
 const MOST: usize = 5;
-/// A program's name as a note may repeat it; any other word is left out.
-static PLAIN: LazyLock<Regex> = pattern!(r"^[A-Za-z][A-Za-z0-9._+-]{0,30}$");
+/// The programs a note names. Where a line holds a list or a pattern in parentheses, a word of it stands where a program
+/// would, so any other word is left out.
+const KNOWN: &[&str] = &[
+    "awk",
+    "aws",
+    "bash",
+    "brew",
+    "bun",
+    "cargo",
+    "cat",
+    "chmod",
+    "claude",
+    "co",
+    "cp",
+    "curl",
+    "defaults",
+    "deno",
+    "docker",
+    "find",
+    "forge",
+    "gh",
+    "git",
+    "go",
+    "grep",
+    "helm",
+    "jq",
+    "kill",
+    "kubectl",
+    "launchctl",
+    "ln",
+    "ls",
+    "make",
+    "mkdir",
+    "mv",
+    "node",
+    "npm",
+    "npx",
+    "open",
+    "osascript",
+    "perl",
+    "pip",
+    "pkill",
+    "pnpm",
+    "psql",
+    "python",
+    "python3",
+    "rg",
+    "rm",
+    "rsync",
+    "ruby",
+    "rustup",
+    "scp",
+    "security",
+    "sed",
+    "sh",
+    "sqlite3",
+    "ssh",
+    "sudo",
+    "tar",
+    "tee",
+    "terraform",
+    "touch",
+    "uv",
+    "wget",
+    "xargs",
+    "yarn",
+    "zsh",
+];
 
 /// The duty over the members `attendance` lists.
 pub struct Stuck<A, S> {
@@ -87,7 +152,7 @@ impl<A: Attendance, S: Staffed> Stuck<A, S> {
     }
 }
 
-/// A call as a note names it: its tool, and the programs its command line runs.
+/// A call as a note names it: its tool, and the [`KNOWN`] programs its command line runs.
 struct Named<'a>(&'a Call);
 
 impl fmt::Display for Named<'_> {
@@ -97,7 +162,7 @@ impl fmt::Display for Named<'_> {
         let ran = command.as_deref().map(Ran::all).unwrap_or_default();
         let mut named: Vec<&str> = Vec::new();
         for program in ran.iter().map(|ran| ran.program.as_str()) {
-            if named.len() < MOST && PLAIN.is_match(program) && !named.contains(&program) {
+            if named.len() < MOST && KNOWN.contains(&program) && !named.contains(&program) {
                 named.push(program);
             }
         }
@@ -127,9 +192,16 @@ impl<A: Attendance, S: Staffed + Send + 'static> Duty for Stuck<A, S> {
     /// A question whose record says no moment counts as one that stood long.
     fn pass(&mut self, told: &mut StuckTold, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
         let mut stuck = self.attendance.rows()?;
+        // While another session of a member runs a turn the member is at work, and its question may stand on. One without a
+        // moment can't be told from the next, so it is forgotten there.
+        told.0.retain(|session, since| {
+            let row = stuck.iter().find(|row| row.session == *session);
+            row.is_some_and(|row| match row.state {
+                Presence::Stuck => row.since == *since,
+                _ => since.is_some(),
+            })
+        });
         stuck.retain(|row| row.state == Presence::Stuck);
-        told.0
-            .retain(|session, since| stuck.iter().any(|row| row.session == *session && row.since == *since));
         stuck.retain(|row| !told.0.contains_key(&row.session));
         let ends = |row: &StaffRow| {
             row.since
