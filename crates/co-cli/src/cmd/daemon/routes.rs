@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
+use super::pieces::Pieces;
 use co_core::daemon::Handler;
 use co_core::{
     At, Build, Clock, Env, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System, SystemClock,
@@ -22,7 +23,7 @@ use co_messages::envelope::{
 use co_messages::files::Files;
 use co_messages::members::{KeptBlockers, KeptStaff, Walk};
 use co_messages::messages::room::Room;
-use co_messages::msg::answer_files::AnswerFiles;
+use co_messages::msg::answer_files::{AnswerFiles, NoteFiles, NoteFilesRoute};
 use co_messages::msg::awaited::Following;
 use co_messages::msg::begun::Begun;
 use co_messages::msg::buttons::KeptButtons;
@@ -75,6 +76,7 @@ use co_page::wishes::WishList;
 use co_page::written::Written;
 use co_review::company::CompanyError;
 use co_review::decided::Holdings as _;
+use co_review::next_piece::PieceRoute;
 use co_run::Runs;
 use co_shown::{Line, PageFile, Site};
 use co_store::board::Boards;
@@ -514,15 +516,20 @@ impl<'d> Routes<'d> {
             turn: Mutex::new(()),
         };
         let sending = self.sending();
+        let files = AnswerFiles {
+            files: Files::beside(&self.daemon.home.words_dir(&self.daemon.id)),
+            judges: Judges {
+                screens: self.screens.clone(),
+                works: self.staff.clone(),
+            },
+        };
+        let notes = NoteFiles {
+            files: files.clone(),
+            room: self.room.clone(),
+        };
         let resolving = Resolving {
             sending: sending.clone(),
-            files: AnswerFiles {
-                files: Files::beside(&self.daemon.home.words_dir(&self.daemon.id)),
-                judges: Judges {
-                    screens: self.screens.clone(),
-                    works: self.staff.clone(),
-                },
-            },
+            files,
         };
         let carried = Carried {
             room: self.room.clone(),
@@ -556,6 +563,11 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
         };
         let questioning = self.questioning();
+        let pieces = Pieces {
+            looks: self.daemon.looks(&self.room, &self.github),
+            store: Arc::clone(&self.daemon.store),
+            home: home.clone(),
+        };
         let nexts = Nexts {
             store: Arc::clone(store.reading()),
             merge: self.daemon.config.approvals.merge.clone(),
@@ -584,6 +596,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
             Arc::new(Served::<SendRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
+            Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<SelfMergeSwitchRoute, _>::of(sending.clone(), identify.clone())),
@@ -628,6 +641,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<question::RaisedRoute, _>::of(questioning, identify.clone())),
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
+            Arc::new(Served::<PieceRoute, _>::of(pieces, identify.clone())),
         ];
         if let Some(docker) = &self.followed.docker {
             handlers.extend::<Handlers>(vec![

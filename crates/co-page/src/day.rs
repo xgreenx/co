@@ -326,6 +326,7 @@ impl Reader {
             | Body::Released(_)
             | Body::KeptBack(_)
             | Body::Chatted(_)
+            | Body::Told(_)
             | Body::Joined(_)
             | Body::Routed(_)
             | Body::LearnedOwed(_)
@@ -351,7 +352,8 @@ impl Reader {
             | Body::Deployed(_)
             | Body::ActGranted(_)
             | Body::Finished(_)
-            | Body::LastRows(_) => return None,
+            | Body::LastRows(_)
+            | Body::PieceNamed(_) => return None,
         })
     }
 }

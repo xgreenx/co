@@ -12,12 +12,14 @@
 
 mod entry;
 mod lanes;
+mod parts;
 mod runs;
 mod tree;
 mod turn;
 
 pub use entry::{End, Entry, Out, State, What};
-pub use lanes::{Ci, Front, Lane, Lanes, NamedTests};
+pub use lanes::{Ci, Front, Lane, Lanes, NamedTests, Places};
+pub use parts::Parts;
 pub use runs::{GRACE, Place, Runs, RunsError, Seen};
 pub use tree::{Files, TreeError};
 pub use turn::{Stop, Turn, TurnError};

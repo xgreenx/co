@@ -31,6 +31,7 @@ use rustix::process::{Pid as RawPid, Signal, kill_process_group};
 use thiserror::Error;
 
 use crate::doorbell::Doorbell;
+use crate::harness::tokens::Tally as _;
 
 /// The lock a launcher holds in its folder while it runs.
 const LOCK: &str = "lock";
@@ -556,7 +557,7 @@ impl Launcher<'_> {
             }
         };
         if let Some(running) = &mut self.running {
-            running.spent = Some(running.spent.into_iter().chain([more]).sum());
+            running.spent = Some(running.spent.unwrap_or_default().plus(more));
         }
     }
 

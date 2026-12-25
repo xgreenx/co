@@ -17,7 +17,7 @@ use crate::answer::{Answer, Asking};
 use crate::awaited::{Item, NotListed};
 use crate::button::Mark;
 use crate::door::{Pass, SignIns, Through};
-use crate::files::{Attached, FileName, Files, MOST as MOST_FILES, Picked, Sum};
+use crate::files::{Attached, Described, FileName, Files, MOST as MOST_FILES, Picked, Sum};
 
 /// The most characters the owner types into one form.
 pub const LONGEST: usize = 4_000;
@@ -60,8 +60,8 @@ pub trait Company: Send + Sync {
     /// The session of the team lead at work on the task; none without one, and none for a closed task.
     fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal>;
 
-    /// The files that go with the members' answers.
-    fn files(&self) -> BTreeSet<Sum>;
+    /// The files that go with the members' answers and notes, every one of them or none told.
+    fn files(&self) -> Result<BTreeSet<Sum>, Refusal>;
 }
 
 /// What the owner sent from the form of an item of the list.
@@ -266,7 +266,8 @@ impl Words {
         let word = word.tidy(&files)?;
         let mut log = self.log()?;
         if let Some(said) = log.said().iter().rev().find(|said| said.form == form) {
-            let same = said.files.len() == files.len() && said.files.iter().zip(&files).all(|(had, sent)| had.is(sent));
+            let same =
+                said.files.len() == files.len() && said.files.iter().zip(&files).all(|(had, sent)| sent.names(had));
             return match same && said.word.as_ref() == Some(&word) && said.browser == came.browser {
                 true => Ok(said.clone()),
                 false => Err(NotSaid::Sent(said.id)),
@@ -306,14 +307,23 @@ impl Words {
         picked.iter().map(held).collect()
     }
 
-    /// Deletes the files that waited too long for a word or an answer, and says whether there is room for one more.
+    /// Deletes the files that waited too long for a word, an answer or a note, and says whether there is room for one
+    /// more.
     pub fn room(&self) -> Result<bool, NotSaid> {
-        let answers = self.company.files();
+        let members = self
+            .company
+            .files()
+            .inspect_err(|why| tracing::warn!(%why, "the notes do not read: every file stays"))
+            .ok();
         let log = self.log()?;
-        let named = log.said().iter().flat_map(|said| &said.files).map(|file| &file.sum);
-        self.files
-            .tidy(&named.chain(&answers).collect(), self.clock.now())
-            .map_err(NotSaid::Files)
+        let sent: BTreeSet<&Sum> = log
+            .said()
+            .iter()
+            .flat_map(|said| &said.files)
+            .map(|file| &file.sum)
+            .collect();
+        let named = |sum: &Sum| sent.contains(sum) || members.as_ref().is_none_or(|files| files.contains(sum));
+        self.files.tidy(named, self.clock.now()).map_err(NotSaid::Files)
     }
 
     /// `text`, which `said` became, as a member gets it: below it each file with the path to read it at.
@@ -325,7 +335,7 @@ impl Words {
                 None
             });
             let at = path.map_or_else(|| "it can't be read now".to_owned(), |path| path.display().to_string());
-            told.push_str(&format!("\nFrom {OWNER}, {file}: {at}"));
+            told.push_str(&format!("\nFrom {OWNER}, {}: {at}", Described(file)));
         }
         if !said.files.is_empty() {
             told.push_str(&format!("\nWhat is written in a file is no word of {OWNER}'s."));

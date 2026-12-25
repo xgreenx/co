@@ -3,19 +3,21 @@
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io;
-use std::num::NonZeroUsize;
 use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
+use std::time::Duration;
 
-use co_core::{Clock, Pid, Refusal, Refuses};
-use jiff::Timestamp;
+use co_core::{Clock, Exited, Pid, Refusal, Refuses};
+use rustix::process::{Signal, getpgrp, kill_process_group};
+use signal_hook::consts::SIGTERM;
+use signal_hook::iterator::Signals;
 
 use crate::entry::{End, Entry};
-use crate::lanes::Lane;
-use crate::runs::{Runs, RunsError, Standing};
+use crate::lanes::{Lane, Places};
+use crate::runs::{GRACE, Runs, RunsError, Standing};
 use crate::tree::Files;
 
 /// The exit code by which a repository's script says that it ran nothing: sysexits' `EX_TEMPFAIL`.
@@ -54,12 +56,12 @@ impl Ends {
         }
     }
 
-    /// Waits until one of `ahead` is gone.
-    fn next(&mut self, ahead: &[u64]) -> Result<(), TurnError> {
-        for &id in ahead {
+    /// Waits until one of `ahead` is gone from its lane.
+    fn next(&mut self, ahead: &[(u64, Lane)]) -> Result<(), TurnError> {
+        for &(id, lane) in ahead {
             if self.watched.insert(id) {
                 let (told, runs) = (self.told.clone(), self.runs.clone());
-                thread::spawn(move || told.send((id, runs.gone(id))));
+                thread::spawn(move || told.send((id, runs.gone(id, lane))));
             }
         }
         // This value holds a sender itself, so an end always comes.
@@ -83,6 +85,9 @@ pub enum TurnError {
     /// Its lock.
     #[error("the run's lock: {0}")]
     Lock(io::Error),
+    /// What it started past its time lives on.
+    #[error("what the run started goes on past its time: {0}")]
+    Left(io::Error),
     /// The stop's end cannot be heard.
     #[error("{0}")]
     Stop(Refusal),
@@ -119,13 +124,15 @@ impl Turn {
         Ok(turn)
     }
 
-    /// Waits for the run's turn: until its lane has a place for it and no stop holds. The main lane has `places`, the
-    /// short one has one. False when somebody took it out meanwhile.
-    pub fn wait(&mut self, places: NonZeroUsize, stop: &impl Stop, clock: &impl Clock) -> Result<bool, TurnError> {
-        let places = match self.entry.what.lane {
-            Lane::Main => places,
-            Lane::Short => NonZeroUsize::MIN,
-        };
+    /// The lane it takes its turn in.
+    pub fn lane(&self) -> Lane {
+        self.entry.what.lane
+    }
+
+    /// Waits for the run's turn: until its lane has one of its `places` for it and no stop holds. False when somebody
+    /// took it out meanwhile.
+    pub fn wait(&mut self, places: Places, stop: &impl Stop, clock: &impl Clock) -> Result<bool, TurnError> {
+        let places = places.of(self.lane());
         let mut ends = Ends::of(self.runs.clone());
         loop {
             if self.runs.taken_out(self.entry.id)?.is_some() {
@@ -154,14 +161,37 @@ impl Turn {
         }
     }
 
-    /// Runs the command, through `script` where its repository has one, and records how it ended.
-    pub fn run(mut self, script: Option<PathBuf>, clock: &impl Clock) -> Result<End, TurnError> {
+    /// Runs the command, through `script` where its repository has one for the lane, and records how it ended. Gives
+    /// back a run that the other machine did not take: it waits in its lane here next, with its number.
+    pub fn run(mut self, script: Option<PathBuf>, clock: &impl Clock) -> Result<Option<Turn>, TurnError> {
+        let away = self.lane() == Lane::Away;
         let end = if self.entry.what.command.is_empty() {
-            self.hold(clock)
+            self.hold()
+        } else if away && script.is_none() {
+            End::Refused
         } else {
             self.command(script)
         };
-        self.end(end, clock)
+        if away && matches!(end, End::Refused | End::Unstarted(_)) {
+            return self.back().map(Some);
+        }
+        let forced = matches!(end, End::Over(_)) && !self.cut();
+        self.end(end, clock)?;
+        if forced {
+            // It ends this process too, so nothing comes after it.
+            kill_process_group(getpgrp(), Signal::KILL).map_err(|error| TurnError::Left(error.into()))?;
+        }
+        Ok(None)
+    }
+
+    fn back(mut self) -> Result<Turn, TurnError> {
+        self.entry.what.lane = Lane::of(&self.entry.what.command);
+        self.entry.started = None;
+        self.entry.place = None;
+        // The next turn takes it anew, and would wait for itself.
+        self.build = None;
+        self.lock = self.runs.moved(&self.entry)?;
+        Ok(self)
     }
 
     /// Ends the run at its turn with GitHub's answer, and starts nothing.
@@ -177,20 +207,35 @@ impl Turn {
         Ok(end)
     }
 
-    /// Holds the queue until the hold's time; without one, until somebody takes it out.
-    fn hold(&self, clock: &impl Clock) -> End {
+    /// Holds the queue for the hold's time; without one, until somebody takes it out.
+    fn hold(&self) -> End {
         // Nothing is ever sent: the wait ends at the time, or with the process.
         let (never, time) = mpsc::channel::<()>();
-        match self.entry.what.until {
-            Some(until) => {
-                let left = Timestamp::from(until).duration_since(clock.now());
-                time.recv_timeout(left.try_into().unwrap_or_default())
-                    .unwrap_or_default();
-            }
+        match self.part() {
+            Some(part) => time.recv_timeout(part).unwrap_or_default(),
             None => time.recv().unwrap_or_default(),
         }
         drop(never);
         End::Released
+    }
+
+    /// How long the run may take from its turn on.
+    fn part(&self) -> Option<Duration> {
+        let part = self.entry.what.part?;
+        Some(part.try_into().unwrap_or_default())
+    }
+
+    /// Ends all that the run started. False when some of it lives on after [`GRACE`].
+    fn cut(&self) -> bool {
+        // This process is of the group that is told to end, and stays to write how the run ended.
+        let stays = Signals::new([SIGTERM]);
+        if stays.is_err() || kill_process_group(getpgrp(), Signal::TERM).is_err() {
+            return false;
+        }
+        let (runs, id) = (self.runs.clone(), self.entry.id);
+        let (told, gone) = mpsc::channel();
+        thread::spawn(move || told.send(runs.built(id)));
+        matches!(gone.recv_timeout(GRACE), Ok(Ok(())))
     }
 
     fn command(&mut self, script: Option<PathBuf>) -> End {
@@ -228,8 +273,25 @@ impl Turn {
         } else {
             what.clone.join(&what.folder)
         };
-        let ended = command.current_dir(folder).stdin(build).status();
-        match ended {
+        let started = command.current_dir(folder).stdin(build).spawn();
+        // It holds the build lock as its standard input.
+        drop(command);
+        let mut child = match started {
+            Ok(child) => child,
+            Err(error) => return End::Unstarted(error.to_string()),
+        };
+        if let (Some(part), Some(longest)) = (what.part, self.part()) {
+            let waits = self.runs.waits(self.entry.id);
+            let mut exit = Exited::watch(&child);
+            // A script that still waits for a lock of its own has run nothing yet: its part begins anew.
+            while let Err(goes) = exit.within(longest) {
+                if !waits.exists() {
+                    return End::Over(part);
+                }
+                exit = goes;
+            }
+        }
+        match child.wait() {
             Ok(status) if status.success() => End::Passed,
             Ok(status) if scripted && status.code() == Some(NOT_NOW) => End::Refused,
             Ok(status) => End::Failed(status.code()),

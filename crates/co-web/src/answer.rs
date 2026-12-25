@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use co_messages::files::Stored;
+use co_core::Sha;
+use co_messages::files::{Stored, StoredAs as _};
 use serde::Serialize;
 
 use crate::question::{NoAnswer, json};
@@ -30,10 +31,16 @@ Connection: close\r\n";
 pub(crate) enum Answer {
     /// 200: a file of the page.
     File(Arc<File>),
-    /// 200: the daemon's answer, as JSON, in gzip where the browser takes it so.
-    Json { text: Arc<Text>, gzip: bool },
+    /// 200: the daemon's answer, as JSON, in gzip where the browser takes it so, with the sum of the page's files.
+    Json {
+        text: Arc<Text>,
+        gzip: bool,
+        page_sum: Option<String>,
+    },
     /// 200: a step at the door, as JSON, and the cookies it sets.
     AtDoor { json: String, cookies: Vec<String> },
+    /// 200: the commit whose page the server serves.
+    Commit(Sha),
     /// 400 where the question does not fit its route, 502 where the daemon has no answer, 503 where too many wait, 507
     /// where no file has room; each with its reason.
     Without(NoAnswer),
@@ -56,6 +63,7 @@ impl Answer {
         json(answer).map_or_else(Answer::Without, |json| Answer::Json {
             text: Arc::new(Text::from(json)),
             gzip: false,
+            page_sum: None,
         })
     }
 
@@ -64,7 +72,8 @@ impl Answer {
         let mut more = String::new();
         let (status, kind, body) = match self {
             Answer::File(file) => ("200 OK", file.kind.content_type(), file.body.clone()),
-            Answer::Json { text, gzip } => {
+            Answer::Json { text, gzip, page_sum } => {
+                more.extend(page_sum.map(|sum| format!("Page-Sum: {sum}\r\n")));
                 let packed = if gzip { text.gzip() } else { None };
                 more.extend(packed.map(|_| "Content-Encoding: gzip\r\n"));
                 (
@@ -77,6 +86,7 @@ impl Answer {
                 more.extend(cookies.iter().map(|set| format!("Set-Cookie: {set}\r\n")));
                 ("200 OK", "application/json", json.into_bytes())
             }
+            Answer::Commit(commit) => ("200 OK", "text/plain", commit.as_str().into()),
             Answer::Without(reason @ NoAnswer::Unfit) => {
                 ("400 Bad Request", "text/plain", reason.to_string().into_bytes())
             }

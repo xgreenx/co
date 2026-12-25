@@ -12,7 +12,7 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -24,12 +24,13 @@ use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::daemon::managers::Managers;
 use co_cli::cmd::settings::Setting;
 use co_cli::cmd::update::{
-    CommandPath, CommandsArgs, Failed, FailedRoute, Job, Step, Tell, Told, Tree, Update, UpdateArgs,
+    CommandPath, CommandsArgs, Failed, FailedRoute, Job, Page, Step, Tell, Told, Tree, Update, UpdateArgs,
 };
+use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
-use co_core::{Acts, At, Build, Env, Home, IfThere as _, Refusal, Sha, SystemClock, Unwound, WATCHER, Whole as _};
+use co_core::{Acts, At, Build, Env, Home, IfThere as _, Refusal, Sha, SystemClock, WATCHER, Whole as _};
 use co_fixtures::github::{FakeGitHub, Repo};
 use co_fixtures::staff::hired;
 use co_fixtures::store::GitStore;
@@ -42,6 +43,7 @@ use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
 use co_messages::send::{Secrets, Sending};
 use co_store::store::Store;
+use co_web::Served;
 use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -217,6 +219,19 @@ struct Checkout {
     builds: PathBuf,
     launches: PathBuf,
     env: Env,
+    /// What the page's server says; none has it serve what it is asked for.
+    says: Mutex<Option<Served>>,
+    /// Whether the update ends where it asks the page's server.
+    ends: AtomicBool,
+}
+
+/// The page's server says what the test has it say, and else the commit it is asked for.
+impl Page for Checkout {
+    fn serves(&self, commit: &Sha, _: Duration) -> Result<Served, Refusal> {
+        assert!(!self.ends.load(Ordering::SeqCst), "the update ends here");
+        let says = self.says.lock().whole().clone();
+        Ok(says.unwrap_or_else(|| Served::Commit(commit.clone())))
+    }
 }
 
 impl Checkout {
@@ -267,6 +282,8 @@ impl Checkout {
             builds,
             launches,
             env,
+            says: Mutex::new(None),
+            ends: AtomicBool::new(false),
         }
     }
 
@@ -450,6 +467,7 @@ impl Checkout {
             github,
             env,
             tell: heard,
+            page: self,
             min_free,
         };
         let result = update.run(&mut out, &mut err);
@@ -1341,6 +1359,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 github: &FakeGitHub::new(),
                 env: &checkout.env,
                 tell: &heard,
+                page: checkout,
                 min_free: 0,
             };
             let mut err = Vec::new();
@@ -2401,6 +2420,123 @@ fn a_page_that_cannot_be_served_leaves_the_one_before() {
     }
     assert_eq!(checkout.kicks(), Vec::<String>::new());
     assert!(!checkout.bin.join("out.js").exists());
+}
+
+/// A page whose server does not answer with it goes, the one before stands again, and later updates leave it away until
+/// the settings name another. Breaks, each in turn: ask nobody; leave the link where it is; restart the server once
+/// alone; forget which page was put back; take a server that names no commit for one that failed.
+#[test]
+fn a_page_that_does_not_answer_gives_way_to_the_one_before() {
+    let paged = Paged::open();
+    let checkout = &paged.checkout;
+    let (good, bad, next) = (paged.draw("good"), paged.draw("bad"), paged.draw("next"));
+    let laid = |rev: &str, list: &str| Some((format!("web-{rev}"), list.to_owned()));
+    let loaded = [("LOADED", "1")];
+    let says = |served: Option<Served>| *checkout.says.lock().whole() = served;
+    let one = checkout.tree();
+    paged.name(&good);
+    assert_eq!(paged.update(&[], &[&good]).stopped(), None);
+
+    paged.name(&bad);
+    for (served, why) in [
+        (Served::Nobody, "nobody answers".to_owned()),
+        (
+            Served::Commit(good.parse().expect("a commit")),
+            format!("it serves {good}"),
+        ),
+    ] {
+        fs::remove_file(checkout.bin.join(".co-page-put-back"))
+            .if_there()
+            .expect("none or gone");
+        let before = checkout.kicks().len();
+        says(Some(served));
+        let ran = paged.update(&loaded, &[&bad]);
+        assert_eq!(ran.told(), [one.failed(Step::PutBack)], "{why}: {}", ran.err);
+        assert!(ran.err.contains(&why), "{why}: {}", ran.err);
+        assert_eq!(paged.serves(&one), laid(&good, "good"), "{why}");
+        let page = Job::Page.kickstart();
+        assert_eq!(checkout.kicks()[before..], [page.clone(), page], "{why}");
+    }
+
+    let kicks = checkout.kicks();
+    let ran = paged.update(&loaded, &[&bad]);
+    assert_eq!((ran.stopped(), checkout.kicks()), (None, kicks), "{}", ran.err);
+    says(None);
+    let two = checkout.commit("two");
+    let ran = paged.update(&loaded, &[&bad]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(
+        paged.serves(&two),
+        laid(&good, "good"),
+        "a new program has the page that stood"
+    );
+
+    paged.name(&next);
+    says(Some(Served::Unnamed));
+    let ran = paged.update(&loaded, &[&next]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert!(ran.err.contains("names no commit"), "{}", ran.err);
+    assert_eq!(paged.serves(&two), laid(&next, "next"));
+}
+
+/// An update that ends before the page's server answered is followed by one that restarts it, asks and puts back the
+/// page before. Break: ask only for a page that this update laid.
+#[test]
+fn the_update_after_one_that_ended_early_asks_for_the_page() {
+    let paged = Paged::open();
+    let checkout = &paged.checkout;
+    let (good, bad) = (paged.draw("good"), paged.draw("bad"));
+    let loaded = [("LOADED", "1")];
+    let one = checkout.tree();
+    paged.name(&good);
+    assert_eq!(paged.update(&loaded, &[&good]).stopped(), None);
+    paged.name(&bad);
+    checkout.ends.store(true, Ordering::SeqCst);
+    let ended = thread::scope(|scope| scope.spawn(|| paged.update(&loaded, &[&bad])).join().is_err());
+    assert!(ended);
+    checkout.ends.store(false, Ordering::SeqCst);
+    assert_eq!(paged.serves(&one), Some((format!("web-{bad}"), "bad".to_owned())));
+
+    *checkout.says.lock().whole() = Some(Served::Nobody);
+    let ran = paged.update(&loaded, &[&bad]);
+
+    assert_eq!(ran.told(), [one.failed(Step::PutBack)], "{}", ran.err);
+    assert_eq!(paged.serves(&one), Some((format!("web-{good}"), "good".to_owned())));
+    let kicks = checkout.kicks();
+    let ran = paged.update(&loaded, &[&bad]);
+    assert_eq!((ran.stopped(), checkout.kicks()), (None, kicks), "{}", ran.err);
+}
+
+/// A page before that the program no longer reads is not put back: the managers hear that the owner may have none, and
+/// the next update asks again. Break: put it back unread.
+#[test]
+fn a_page_before_that_the_program_does_not_read_is_not_put_back() {
+    let paged = Paged::open();
+    let checkout = &paged.checkout;
+    let (old, new) = (paged.draw("old"), paged.draw("new"));
+    let loaded = [("LOADED", "1")];
+    let one = checkout.tree();
+    let stands = Some((format!("web-{new}"), "new".to_owned()));
+    paged.name(&old);
+    assert_eq!(paged.update(&loaded, &[&old]).stopped(), None);
+    let list = checkout.bin.join(format!("web-{old}")).join("page.json");
+    fs::write(list, "unread").expect("a list from before");
+    paged.name(&new);
+
+    *checkout.says.lock().whole() = Some(Served::Nobody);
+    let ran = paged.update(&loaded, &[&new]);
+    assert_eq!(ran.told(), [one.failed(Step::Unanswered)], "{}", ran.err);
+    assert_eq!(paged.serves(&one), stands);
+    *checkout.says.lock().whole() = None;
+    let kicks = checkout.kicks().len();
+    let ran = paged.update(&loaded, &[&new]);
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(
+        checkout.kicks()[kicks..],
+        [Job::Page.kickstart()],
+        "it is asked once more"
+    );
+    assert_eq!(paged.serves(&one), stands);
 }
 
 /// A pin that goes back brings a program that knows no page. Break: lay it all the same, unread.

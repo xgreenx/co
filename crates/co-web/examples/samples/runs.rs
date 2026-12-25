@@ -107,7 +107,7 @@ impl Queue {
                 front: None,
                 alone: false,
                 mac: None,
-                until: None,
+                part: None,
             },
             added: at(added)?,
             process: None,

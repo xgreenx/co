@@ -50,8 +50,10 @@ const FILES: &str = "/files";
 const PRESS: &str = "/press";
 /// Where it asks what the owner's passkey has to sign for one.
 const CHALLENGE: &str = "/press/challenge";
+/// Where whoever comes from this machine or the owner's network hears which commit's page it serves.
+pub(crate) const COMMIT: &str = "/commit";
 /// The addresses that the server answers itself. No file of a page stands at one of them or below it.
-pub(crate) const OWN: [&str; 4] = [ANSWERS, STEPS, FILES, PRESS];
+pub(crate) const OWN: [&str; 5] = [ANSWERS, STEPS, FILES, PRESS, COMMIT];
 
 /// The server of the owner's page.
 pub struct Server<D> {
@@ -155,6 +157,13 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         let posts = head.method() == "POST";
         if !posts {
             head.bodiless()?;
+        }
+        // A commit of a public repository, so it asks for no owner and no host.
+        if self.way == Way::Inside && head.path() == COMMIT && !posts {
+            let commit = self.server.page.as_ref().and_then(WebPage::commit);
+            return Ok(commit
+                .map_or(Answer::NotFound, |commit| Answer::Commit(commit.clone()))
+                .into());
         }
         if !self.server.site.admits(self.way, &head)? || !self.answers(&head) {
             return Ok(Answer::Forbidden.into());
@@ -297,7 +306,10 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
                 tracing::debug!(question = question.name, %reason, "co web: a question has no answer");
                 Answer::Without(reason)
             },
-            |text| Answer::Json { text, gzip },
+            |text| {
+                let page_sum = self.server.page.as_ref().map(|page| page.sum().to_owned());
+                Answer::Json { text, gzip, page_sum }
+            },
         ))
     }
 
