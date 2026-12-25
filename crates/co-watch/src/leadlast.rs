@@ -33,6 +33,9 @@ use crate::duty::{Duty, News, Tell};
 /// How often the requests are read with no change of a task, at least: a hold ends without one.
 const EVERY: Duration = Duration::from_secs(60 * 60);
 
+/// The shortest sleep: a moment that is past stays so while the passes fail, and they never run without a rest.
+const PAUSE: Duration = Duration::from_secs(60);
+
 /// How long changes stand before their lead is asked to decide them.
 pub const CALM: Duration = Duration::from_secs(30 * 60);
 
@@ -289,9 +292,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
     type Error = LeadLastError;
 
     fn every(&self, now: Timestamp) -> Duration {
-        let next = self.looked.next.map(|next| next.duration_since(now));
-        // One that came due since the pass is asked about at once.
-        next.map_or(EVERY, |ahead| Duration::try_from(ahead).unwrap_or_default().min(EVERY))
+        self.looked.next.map_or(EVERY, |next| {
+            Duration::try_from(next.duration_since(now)).map_or(PAUSE, |left| left.clamp(PAUSE, EVERY))
+        })
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {

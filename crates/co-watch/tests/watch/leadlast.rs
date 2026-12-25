@@ -342,15 +342,15 @@ fn the_time_runs_from_the_last_changes() {
     assert_eq!(asks.told().len(), 1);
 }
 
-/// Break: look again after an hour alone, and changes in a quiet store reach the lead half an hour late.
+/// Breaks: look again after an hour alone, and changes in a quiet store reach the lead half an hour late; or sleep no
+/// time once their moment is past, and passes that fail follow each other without a rest.
 #[test]
 fn the_next_pass_comes_when_the_changes_have_stood() {
     let mut asks = Asks::contested();
-    asks.desk.at(STILL_FRESH);
     asks.told();
     let after = |asks: &Asks, now: &str| asks.duty.every(now.parse().unwrap());
-    assert_eq!(after(&asks, STILL_FRESH), Duration::from_secs(60));
-    assert_eq!(after(&asks, STOOD), Duration::ZERO, "it came due while the pass ran");
+    assert_eq!(after(&asks, NOW), Duration::from_secs(25 * 60));
+    assert_eq!(after(&asks, STOOD), Duration::from_secs(60), "no pass since");
     asks.desk.at(STOOD);
     asks.told();
     assert_eq!(after(&asks, STOOD), Duration::from_secs(60 * 60));
