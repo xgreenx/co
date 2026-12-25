@@ -277,6 +277,34 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take only the lines that `co hook settings` prints; or take a startup's program from the folder the session
+/// starts in, where a branch can bring one.
+#[test]
+fn a_hook_may_start_the_program_of_co_update_at_once() -> Outcome {
+    let (startup, main) = (
+        r#"\"$CLAUDE_PROJECT_DIR\"/bin/co "#,
+        r#"\"$HOME/your-company/bin/co\" "#,
+    );
+    let program = r#"\"$HOME/your-company/bin/co-current\" "#;
+    let direct = |startup_runs: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        let checkout = Checkout::open()?;
+        let path = checkout.0.path().join(".claude/settings.json");
+        let text = fs::read_to_string(&path)?;
+        assert_eq!((text.matches(startup).count(), text.matches(main).count()), (1, 8));
+        let of_main = format!(r#"CO_CHECKOUT=\"$HOME/your-company\" {program}"#);
+        fs::write(&path, text.replace(main, &of_main).replace(startup, startup_runs))?;
+        let mut faults = checkout.faults()?;
+        faults.retain(|fault| fault.contains("hook"));
+        Ok(faults)
+    };
+    let of_project = format!(r#"CO_CHECKOUT=\"$CLAUDE_PROJECT_DIR\" {program}"#);
+    assert_eq!(direct(&of_project)?, Vec::<String>::new());
+    let planted = r#"CO_CHECKOUT=\"$CLAUDE_PROJECT_DIR\" \"$CLAUDE_PROJECT_DIR/bin/co-current\" "#;
+    let [fault] = direct(planted)?.try_into().map_err(|faults| format!("{faults:?}"))?;
+    assert!(fault.contains("prints it: SessionStart for startup: "), "{fault}");
+    Ok(())
+}
+
 /// What co asks of every company. Each is written wrong alone; the break is to leave its question out of `Found::at`.
 #[test]
 fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
@@ -464,6 +492,39 @@ fn a_company_without_a_pin_needs_the_pre_push_hook_alone() -> Outcome {
     let laid = checkout.lay(&["--hooks"])?;
     assert!(laid.ends_with("pre-push\n") && laid.lines().count() == 1, "{laid}");
     assert!(checkout.faults()?.is_empty());
+    Ok(())
+}
+
+/// A company whose settings name no `[owner] email`, as before co laid the clones' settings, still runs, and so does the
+/// check: the one laid file that holds the address is told as not laid and is no fault, and `co settings lay` leaves it.
+/// Break: refuse settings without the key; or check that file whatever the settings hold.
+#[test]
+fn a_company_without_the_owner_s_email_runs_and_is_told_what_is_not_laid() -> Outcome {
+    let email = "email = \"your-login@users.noreply.github.com\"\n";
+    let checkout = Checkout::open()?.turned("build/company.toml", email, "")?;
+    let config = checkout.0.path().join("build/git-hooks/program/config");
+    let before = fs::read(&config)?;
+    let installed = Installed::with(&settings("office").replace("email = \"lin@users.noreply.github.com\"\n", ""))?;
+    let run = |args: &[&str]| -> Result<Output, Box<dyn Error>> {
+        Ok(Command::new(installed.program()?)
+            .args(["settings"])
+            .args(args)
+            .arg(checkout.0.path())
+            .env("HOME", checkout.1.path())
+            .output()?)
+    };
+
+    let checked = run(&["check"])?;
+    let said = String::from_utf8(checked.stdout)?;
+    assert!(!said.lines().any(|line| line.starts_with("- ")), "{said}");
+    assert!(
+        said.contains("build/git-hooks/program/config: co lays it once `email` under `[owner]`"),
+        "{said}"
+    );
+    let laid = run(&["lay"])?;
+    assert!(laid.status.success(), "{}", String::from_utf8_lossy(&laid.stderr));
+    assert!(String::from_utf8(laid.stdout)?.is_empty());
+    assert_eq!(fs::read(&config)?, before);
     Ok(())
 }
 
@@ -1135,6 +1196,58 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
         assert!(ran.err.contains("approvals.toml"), "{stopped:?}: {}", ran.err);
     }
     assert!(!company.tasks().join("T-0001").exists());
+    Ok(())
+}
+
+/// Break: lay the lock without its switch, compare nothing in `settings check`, or lay a place that is not there.
+#[test]
+fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Outcome {
+    let checkout = Checkout::open()?;
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\", \"~/gone\"]\n";
+    fs::write(checkout.0.path().join("build/shell.toml"), table)?;
+    let home = tempfile::tempdir()?;
+    fs::create_dir(home.path().join("shut"))?;
+    let installed = Installed::with(&settings("office"))?;
+    let co = |args: &[&str], root: Option<&Path>| -> Result<(String, String), Box<dyn Error>> {
+        let ran = Command::new(installed.program()?)
+            .args(args)
+            .args(root)
+            .env("HOME", home.path())
+            .output()?;
+        Ok((String::from_utf8(ran.stdout)?, String::from_utf8(ran.stderr)?))
+    };
+    let root = Some(checkout.0.path());
+    let parts = home.path().canonicalize()?.join(".local/state/co/lock");
+    let differs = "it is not as co lays it";
+    assert_eq!(co(&["settings", "check"], root)?.0.matches(differs).count(), 3);
+
+    let (script, open) = co(&["settings", "lay", "--lock"], root)?;
+
+    assert_eq!(script, format!("{}\n", parts.join("run").display()), "{open}");
+    assert_eq!(
+        open,
+        "co settings lay: ~/gone is not there\nco settings lay: no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute\n"
+    );
+    let said = co(&["settings", "check"], root)?.0;
+    assert!(
+        !said.contains(differs) && said.contains("the lock: ~/gone is not there"),
+        "{said}"
+    );
+    symlink("/", home.path().join("shut/out"))?;
+    let laid = Command::new(installed.program()?)
+        .args(["settings", "lay", "--lock"])
+        .args(root)
+        .env("HOME", home.path())
+        .output()?;
+    assert_eq!(laid.status.code(), Some(1), "a link leads out");
+    assert!(co(&["settings", "check"], root)?.0.contains("- the lock: ~/shut: "));
+    let profile = fs::read_to_string(parts.join("profile.sb"))?;
+    assert!(profile.contains("/shut\")") && !profile.contains("/gone"), "{profile}");
+    for (turn, off) in [("off", true), ("on", false)] {
+        co(&["lock", turn], None)?;
+        assert_eq!(parts.join("off").exists(), off, "co lock {turn}");
+        assert_eq!(co(&["settings", "check"], root)?.0.contains("switched off"), off);
+    }
     Ok(())
 }
 

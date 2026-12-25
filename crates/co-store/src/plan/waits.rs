@@ -1,8 +1,8 @@
 //! Whether nobody can start a row now, worked out from what it names each time it is asked.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::sync::{Arc, LazyLock};
+use std::{fmt, iter};
 
 use co_core::{Body, Finished, PrState, PullRequestRef, QuestionId, ReleaseRef, Repo, TaskId, pattern};
 use percent_encoding::percent_decode_str;
@@ -393,8 +393,14 @@ impl Need {
         let names = words
             .split_whitespace()
             .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()));
-        let names = names.filter(|name| !name.is_empty()).map(Need::of);
-        names.filter(|need| !matches!(need.what, What::Row { .. })).collect()
+        let mut names = names.filter(|name| !name.is_empty()).peekable();
+        let needs = iter::from_fn(|| {
+            let name = names.next()?;
+            let run = name.eq_ignore_ascii_case("run");
+            let id = names.next_if(|next| run && next.bytes().all(|byte| byte.is_ascii_digit()));
+            Some(id.map_or_else(|| Need::of(name), |id| Need::of(&format!("{name} {id}"))))
+        });
+        needs.filter(|need| !matches!(need.what, What::Row { .. })).collect()
     }
 
     /// How it stands: of its plan's rows `own`, of those `others` gives of another task's plan, and of `outside`.

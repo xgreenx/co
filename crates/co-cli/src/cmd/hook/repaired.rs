@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use co_command::lock::Lock;
 use co_core::{At, Build, ConfigError, Home, Refusal, ToolUseId};
 use co_docker::Labels;
 use co_watch::listed::FirstFew;
@@ -43,6 +44,9 @@ pub struct ShellToml {
     /// The labels of a member's containers; without them none gets one.
     #[serde(default)]
     pub(crate) container: Option<Labels>,
+    /// The lock of macOS that a member's commands start under; without it none does.
+    #[serde(default)]
+    pub(crate) lock: Option<Lock>,
 }
 
 impl ShellToml {

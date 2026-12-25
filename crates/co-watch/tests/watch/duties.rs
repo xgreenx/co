@@ -62,7 +62,7 @@ const MORNING: &str = "2026-12-06T07:05:00Z";
 /// The staffed task's team lead and manager (co-fixtures' `TaskFolder::staffed`).
 const LEAD: &str = "local_team-lead";
 const MANAGER: &str = "local_manager";
-const DEVELOPER: &str = "local_developer";
+pub(crate) const DEVELOPER: &str = "local_developer";
 const PEER: &str = "local_peer";
 /// How long a test waits for a duty's thread before it fails.
 const BOUND: Duration = Duration::from_secs(10);

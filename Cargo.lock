@@ -498,6 +498,7 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "thiserror 2.0.21",
+ "toml",
  "tracing",
  "tracing-subscriber",
 ]
@@ -701,6 +702,7 @@ dependencies = [
  "co-ledger",
  "co-store",
  "co-usage",
+ "jiff",
  "regex",
  "serde",
  "serde_json",

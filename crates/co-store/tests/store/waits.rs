@@ -148,7 +148,7 @@ fn a_day_a_release_and_an_unknown_request_hold_the_row() {
 }
 
 /// Breaks: take a run for a row's name; let the row wait on though a log tells that the run is over; or take another run's
-/// end for it.
+/// end for it; or read a hold word by word, and it names no run.
 #[test]
 fn a_run_holds_the_row_until_a_log_tells_that_it_is_over() {
     let own = rows(&["| Last | dev-1 | run 128 | waiting |"]);
@@ -160,6 +160,19 @@ fn a_run_holds_the_row_until_a_log_tells_that_it_is_over() {
     let waits = |task: Task| wait_outside(&own, "Last", &Outside::of(&own, &[&task]));
     assert_eq!(waits(over(127)), "waits for `run 128`");
     assert_eq!(waits(over(128)), "");
+
+    let held = rows(&["| Last | dev-1 | | held (until Run 128 of 3 is over) |"]);
+    let names: Vec<Need> = held[0].held_for();
+    assert!(
+        matches!(
+            names[..],
+            [Need {
+                what: What::Run(128),
+                ..
+            }]
+        ),
+        "{names:?}"
+    );
 }
 
 /// Break: take a draft's page for a release's, and the row waits for good for an address that goes.

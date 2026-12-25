@@ -1100,7 +1100,7 @@ impl Written {
 
     /// Runs `each` on every message to or from `member`, oldest first, one held at a time.
     pub fn each_of(&self, member: &str, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
-        self.sent(|sent| {
+        self.each(|sent| {
             if sent.opens_to(member) {
                 each(sent);
             }
@@ -1110,7 +1110,7 @@ impl Written {
     /// Who heard each text the watcher ever sent, from the whole log; [`Mailroom::watcher_lines`] has those of late.
     pub fn told(&self) -> Result<HashMap<String, HashSet<String>>, MailroomError> {
         let mut told: HashMap<String, HashSet<String>> = HashMap::new();
-        self.sent(|sent| {
+        self.each(|sent| {
             if sent.sender == WATCHER {
                 told.entry(sent.text).or_default().extend(sent.to);
             }
@@ -1122,7 +1122,7 @@ impl Written {
     /// Both files are checked as a start checks them before any message is read: the own file's chain line by line,
     /// and the history against the hash its genesis line names, so a line rewritten in place refuses the read. Each
     /// file is read a line at a time, once to check it and once for its messages.
-    fn sent(&self, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
+    pub fn each(&self, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
         self.check()?;
         for (file, end) in [(&self.history, None), (&self.own, Some(self.end))] {
             let mut number = 0;
