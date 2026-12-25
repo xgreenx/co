@@ -158,7 +158,7 @@ impl Office {
     /// The developer's question on the owner's list.
     fn with_the_owner(&self) -> (QuestionId, Item) {
         let id = self.with_the_manager();
-        let put = self.kitchen.act(MANAGER, id, to_owner());
+        let put = self.kitchen.act(MANAGER, id, to_owner_unlike(self.numbers()));
         let Ok(Answered::Passed(placed)) = put else {
             panic!("it is not with the owner: {put:?}");
         };
@@ -169,6 +169,11 @@ impl Office {
 
     fn items(&self) -> Vec<Item> {
         self.kitchen.desk.room.read(|mailroom| mailroom.items().collect())
+    }
+
+    /// The numbers of the items on the list.
+    fn numbers(&self) -> Vec<u32> {
+        self.items().iter().map(|item| item.n).collect()
     }
 
     /// Writes `word` down and lets the daemon go on with it.
@@ -343,11 +348,16 @@ pub(crate) fn beside() -> Draft {
 
 /// The manager's pass to the owner, with what the question does not say.
 fn to_owner() -> Reply {
+    to_owner_unlike(Vec::new())
+}
+
+/// The same from a manager who read the items `unlike`.
+fn to_owner_unlike(unlike: Vec<u32>) -> Reply {
     Reply::Up {
         advice: "The printer comes tomorrow.".to_owned(),
         details: Box::new(beside()),
         recommend: None,
-        unlike: Vec::new(),
+        unlike,
     }
 }
 
@@ -554,6 +564,7 @@ fn a_choice_replaces_only_a_decision_in_force_that_reaches_no_further_than_its_q
             .map(|choice| choice.parse().expect("a choice"))
             .collect(),
             owner: Some(Box::new(beside())),
+            unlike: office.numbers(),
             ..office.kitchen.question()
         };
         office.kitchen.ask(MANAGER, &question)
@@ -683,6 +694,10 @@ fn a_members_question_that_is_the_owners_to_answer_goes_straight_to_the_owner() 
         ),
     ];
     for (question, his) in straight {
+        let question = Asking {
+            unlike: office.numbers(),
+            ..question
+        };
         let placed = office.kitchen.ask(DEVELOPER, &question).expect("a question");
         let item = office.items().pop().expect("an item");
         assert_eq!((placed.to.as_str(), placed.item), ("owner", Some(item.n)));
@@ -725,6 +740,7 @@ fn a_decision_keeps_a_question_only_where_it_holds_and_says_so() {
             about: format!("{task}/Menu").parse().expect("a row"),
             kept_by: Some(kept),
             owner: Some(Box::new(beside())),
+            unlike: office.numbers(),
             ..office.kitchen.question()
         };
         office.kitchen.ask(DEVELOPER, &question)
@@ -1062,7 +1078,7 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
                 ..beside()
             },
             button: None,
-            unlike: Vec::new(),
+            unlike: office.numbers(),
         };
         Desk::ask::<AddRoute, _>(questioning.clone(), MANAGER, &add)
     };
@@ -1315,7 +1331,7 @@ fn what_the_owners_list_asks_already_is_shown_and_not_added() {
 
     let other = Asking {
         unlike: vec![first.n],
-        ..again.clone()
+        ..again
     };
     let second = office.kitchen.ask(MANAGER, &other).expect("another question").item;
     let second = second.expect("its item");
