@@ -1873,6 +1873,7 @@ fn only_the_files_the_services_read_once_restart_them() {
         [
             "asks.toml",
             "buttons.toml",
+            "consents.toml",
             "disk.toml",
             "harness.toml",
             "lanes.toml",

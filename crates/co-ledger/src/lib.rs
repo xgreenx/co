@@ -10,6 +10,7 @@
     clippy::unwrap_used
 )]
 
+mod consents;
 mod day;
 pub mod decisions;
 mod guides;
@@ -22,6 +23,7 @@ mod signature;
 mod terms;
 mod text;
 
+pub use consents::{Consent, ConsentError};
 pub use day::{Day, DayError};
 pub use guides::Guide;
 pub use log::LogError;

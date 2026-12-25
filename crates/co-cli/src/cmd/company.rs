@@ -21,6 +21,7 @@ use co_core::{
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::needs::Question;
+use co_ledger::{Consent, ConsentError};
 use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{IdError, MergeLine};
@@ -1135,6 +1136,7 @@ impl PrArgs {
                         let asked = co.ask_author(github.as_ref(), at, answers.as_ref(), all)?;
                         post.out.print(asked)?;
                     }
+                    post.unagreed(Consent::questions(co.build, github.as_ref(), &url, id.as_str()))?;
                     return Ok(());
                 }
                 let named = |branch: String| Some(branch).filter(|branch| !branch.is_empty());
@@ -1197,6 +1199,7 @@ impl PrArgs {
                 };
                 let asked = co.ask_author(github.as_ref(), at, answers.as_ref(), all)?;
                 post.out.print(asked)?;
+                post.unagreed(Consent::questions(co.build, github.as_ref(), &url, id.as_str()))?;
             }
             PrArgs::Hold { url, reason } => {
                 let hold = HoldPr { pr: url, reason };
@@ -1587,6 +1590,19 @@ impl Post<'_, '_> {
             self.taken(co, task, row, task.member_id(&co.session.id))?;
         }
         Ok(())
+    }
+
+    /// Prints each question of `read` about lines that need a yes before the merge. The link has landed, so lines that
+    /// were not read are only said.
+    fn unagreed(&mut self, read: Result<Vec<String>, ConsentError>) -> Result<(), Refusal> {
+        match read {
+            Ok(questions) => questions
+                .iter()
+                .try_for_each(|question| self.out.print(format_args!("{question}\n"))),
+            Err(error) => self.out.print(format_args!(
+                "whether a line of it needs a yes before it merges is not known: {error}\n"
+            )),
+        }
     }
 
     /// Prints the route `url`'s link gave `task`, which had none, and tells its team leads, else its managers, but
