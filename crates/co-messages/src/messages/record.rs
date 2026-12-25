@@ -5,11 +5,12 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::iter;
 use std::ops::Not;
 use std::str::FromStr;
 
 use co_core::details::{Details, Say};
-use co_core::{At, Lenient, PullRequestRef, RunRef, StoreJson, WordId};
+use co_core::{At, Lenient, OneLine as _, PullRequestRef, RunRef, StoreJson, TooLong, WordId};
 use co_github::{Act, Before, Seen};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -360,7 +361,7 @@ impl MergeLine {
     }
 }
 
-/// What a merge is good for, in one sentence of its author's.
+/// What gets better with a merge and for whom, in one sentence of its author's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct What(String);
@@ -369,16 +370,26 @@ impl What {
     /// What a line of `text` has to open with, a list's mark and bold letters aside.
     pub const OPENS: &str = "What:";
 
-    /// The first sentence behind [`What::OPENS`]; none where no line opens with it, or nothing follows it there.
+    /// A line that says it, for an author who left it out.
+    pub const EXAMPLE: &str = "What: People with a long name can use the links, which refused them until now.";
+
+    /// The first sentence behind [`What::OPENS`], read on to the next empty line or list mark; none where no line opens
+    /// with it or nothing follows it there. None either for a sentence with a link, which the owner reads below it, and for
+    /// one that no item takes: longer than [`LONGEST_TEXT`](co_core::LONGEST_TEXT), or not on one line.
     pub fn said(text: &str) -> Option<What> {
-        let line = text.lines().find_map(|line| {
-            let line = line.replace("**", "");
+        let mut lines = text.lines().map(|line| line.replace("**", ""));
+        let first = lines.find_map(|line| {
             let line = line.trim_start_matches(['-', '*', ' ']).strip_prefix(What::OPENS)?;
             Some(line.trim().to_owned())
         })?;
-        let ends = [". ", "! ", "? "].iter().filter_map(|end| line.find(end)).min();
-        let sentence = ends.map_or(&*line, |end| &line[..=end]);
-        (!sentence.is_empty()).then(|| What(sentence.to_owned()))
+        let more = lines.map(|line| line.trim().to_owned());
+        let more = more.take_while(|line| !line.is_empty() && !line.starts_with("- ") && !line.starts_with("* "));
+        let whole = iter::once(first).chain(more).collect::<Vec<String>>().join(" ");
+        let whole = whole.trim();
+        let ends = [". ", "! ", "? "].iter().filter_map(|end| whole.find(end)).min();
+        let sentence = ends.map_or(whole, |end| &whole[..=end]);
+        let taken = sentence.is_one_line() && TooLong::check(sentence).is_ok();
+        (taken && !sentence.is_empty() && !sentence.contains("://")).then(|| What(sentence.to_owned()))
     }
 }
 
