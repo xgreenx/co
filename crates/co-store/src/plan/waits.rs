@@ -370,9 +370,7 @@ impl Wait {
     pub fn is_followed(&self) -> bool {
         match self {
             Wait::State(words) => !Need::named(words).is_empty(),
-            Wait::For(needed) => needed
-                .iter()
-                .all(|one| matches!(one.stands, Stands::Open | Stands::Done)),
+            Wait::For(needed) => needed.iter().all(|one| !one.stands.never()),
         }
     }
 }
