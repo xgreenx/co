@@ -78,6 +78,54 @@ pub enum Stumble {
         /// How often.
         times: NonZeroU32,
     },
+    /// A press that got no answer.
+    Unanswered {
+        /// Which.
+        press: Pressed,
+        /// The form of its word, for one that holds a word.
+        says: Option<Says>,
+        /// What came instead.
+        why: Why,
+        /// How often.
+        times: NonZeroU32,
+    },
+}
+
+/// What came in place of an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// The server could not read what the page sent.
+    Unfit,
+    /// The server said that it has none.
+    Unserved,
+    /// Nothing, for as long as the page waits.
+    Late,
+    /// Nothing: the connection broke, or none was made.
+    Lost,
+}
+
+/// A form of a [`Word`](co_messages::word::Word), by its name there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[expect(missing_docs, reason = "each is a form of `Word`, described there")]
+pub enum Says {
+    Answer,
+    AskBack,
+    Task,
+    Line,
+    About,
+    Staff,
+    Assign,
+    Free,
+    Orbit,
+    RowOrbit,
+    Stop,
+    GoOn,
+    Later,
+    Pause,
+    Quiet,
+    Undo,
 }
 
 /// A place in a script of the page.
@@ -158,6 +206,7 @@ enum Place {
     Promise(Option<ErrorName>, Option<Spot>),
     Picture,
     Slow(Pressed),
+    Unanswered(Pressed, Option<Says>, Why),
 }
 
 impl From<&Stumble> for Place {
@@ -167,6 +216,7 @@ impl From<&Stumble> for Place {
             Stumble::Promise { name, at, .. } => Place::Promise(*name, at.clone()),
             Stumble::Picture { .. } => Place::Picture,
             Stumble::Slow { press, .. } => Place::Slow(*press),
+            Stumble::Unanswered { press, says, why, .. } => Place::Unanswered(*press, *says, *why),
         }
     }
 }
@@ -181,6 +231,17 @@ impl fmt::Display for Spot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Spot { file, line, column } = self;
         write!(f, "{file}:{line}:{column}")
+    }
+}
+
+impl fmt::Display for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Why::Unfit => "the server could not read it",
+            Why::Unserved => "the server had none",
+            Why::Late => "none came in time",
+            Why::Lost => "the connection broke",
+        })
     }
 }
 
@@ -206,6 +267,19 @@ impl fmt::Display for Stumble {
             }
             Stumble::Slow { press, ms, times } => {
                 write!(f, "slow answer to {press:?}, up to {ms} ms")?;
+                times
+            }
+            Stumble::Unanswered {
+                press,
+                says,
+                why,
+                times,
+            } => {
+                write!(f, "no answer to {press:?}")?;
+                if let Some(says) = says {
+                    write!(f, " of {says:?}")?;
+                }
+                write!(f, ", {why}")?;
                 times
             }
         };

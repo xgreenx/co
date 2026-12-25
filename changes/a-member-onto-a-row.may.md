@@ -1,0 +1,1 @@
+- On the page a member can be put on one row of a task's plan, not only on the task.

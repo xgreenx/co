@@ -8,7 +8,7 @@ use co_core::Way;
 use co_core::daemon::Reply;
 use co_fixtures::logs::Warnings;
 use co_page::follow::{FollowRoute, Followed};
-use co_page::stumble::{Engine, ErrorName, Pressed, Spot, Stumble, StumbleRoute, Stumbled};
+use co_page::stumble::{Engine, ErrorName, Pressed, Says, Spot, Stumble, StumbleRoute, Stumbled, Why};
 use co_web::WebPage;
 use tempfile::TempDir;
 
@@ -63,7 +63,8 @@ fn a_fault_reaches_the_daemon_with_the_commit_and_the_engine() {
             {{"kind":"error","name":"TypeError","at":{{"file":"{file}","line":210,"column":7}},"times":3}},
             {{"kind":"promise","times":1}},
             {{"kind":"picture","times":2}},
-            {{"kind":"slow","press":"take_back","ms":2400,"times":2}}]}}"#
+            {{"kind":"slow","press":"take_back","ms":2400,"times":2}},
+            {{"kind":"unanswered","press":"ask","says":"assign","why":"unfit","times":1}}]}}"#
         )
     };
     let answer = page.post("/stumble", &headers(), &named(&sum, "main.js"));
@@ -93,6 +94,12 @@ fn a_fault_reaches_the_daemon_with_the_commit_and_the_engine() {
                 press: Pressed::TakeBack,
                 ms: 2400,
                 times: times(2),
+            },
+            Stumble::Unanswered {
+                press: Pressed::Ask,
+                says: Some(Says::Assign),
+                why: Why::Unfit,
+                times: times(1),
             },
         ],
     };
@@ -139,6 +146,11 @@ fn what_does_not_fit_is_refused_whole() {
         (
             &own,
             r#"{"stumbles":[{"kind":"slow","press":"merge","ms":1,"times":1}]}"#.to_owned(),
+            bad,
+        ),
+        (
+            &own,
+            r#"{"stumbles":[{"kind":"unanswered","press":"ask","says":"secret","why":"lost","times":1}]}"#.to_owned(),
             bad,
         ),
         (&own, r#"{"stumbles":[]}"#.to_owned(), bad),

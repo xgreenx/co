@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use co_core::{At, Build, Config, MemberName, Orbit, Refusal, TaskId, Way, WordId};
 use co_fixtures::clock::Hands;
+use co_ledger::decisions::RowName;
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
 use co_messages::files::{FileKind, Files, LARGEST, MOST, Picked, Sum};
@@ -276,11 +277,14 @@ fn each_form_makes_its_sentence() {
         desk.sentence(5, more(false)),
         format!("Remove one {:#}.", called("team-lead"))
     );
-    let assign = Word::Assign {
+    let assign = |row| Word::Assign {
         member: name("ada"),
         task: task("T-0001"),
+        row,
     };
-    assert_eq!(desk.sentence(6, assign), "Move ada to T-0001.");
+    assert_eq!(desk.sentence(6, assign(None)), "Move ada to T-0001.");
+    let row = RowName::try_from("Oven".to_owned()).unwrap();
+    assert_eq!(desk.sentence(19, assign(Some(row))), "Move ada to row Oven of T-0001.");
     let free = |on| Word::Free {
         task: task("T-0001"),
         on,
@@ -438,10 +442,12 @@ fn a_word_that_cannot_hold_is_refused_before_it_is_written() {
     let nobody = Word::Assign {
         member: name("bob"),
         task: task("T-0001"),
+        row: None,
     };
     let nowhere = Word::Assign {
         member: name("ada"),
         task: task("T-0002"),
+        row: None,
     };
     assert!(matches!(desk.say(1, stranger), Err(NotSaid::NoMember(_))));
     assert!(matches!(desk.say(1, nobody), Err(NotSaid::NoMember(_))));

@@ -12,7 +12,8 @@ use co_messages::button::Sent;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::Room;
 use co_messages::msg::notices::WatcherSends;
-use co_page::stumble::{Engine, ErrorName, Pressed, Spot, Stumble, Stumbled, Stumbles};
+use co_messages::word::Word;
+use co_page::stumble::{Engine, ErrorName, Pressed, Says, Spot, Stumble, Stumbled, Stumbles, Why};
 use co_store::store::Store;
 use tempfile::TempDir;
 
@@ -132,6 +133,32 @@ fn slow_presses_leave_room_for_errors_and_a_commit_has_ten_places() {
     assert_eq!(desk.told(&daemon, "1", vec![error(30)]), None);
 }
 
+/// Breaks: tell a press without an answer by its kind alone; or take two reasons for one place.
+#[test]
+fn a_press_without_an_answer_is_told_with_its_form_and_reason() {
+    let desk = Desk::open(NAMED);
+    let daemon = desk.daemon();
+    let unanswered = |why| Stumble::Unanswered {
+        press: Pressed::Ask,
+        says: Some(Says::Assign),
+        why,
+        times: NonZeroU32::MIN,
+    };
+    let told = desk
+        .told(&daemon, "1", vec![unanswered(Why::Unfit)])
+        .expect("a message");
+    assert!(
+        told.contains("\n- no answer to Ask of Assign, the server could not read it ×1"),
+        "{told}"
+    );
+    let told = desk.told(&daemon, "1", vec![unanswered(Why::Unfit), unanswered(Why::Lost)]);
+    let told = told.expect("another reason");
+    assert!(
+        told.contains("the connection broke") && !told.contains("could not read"),
+        "{told}"
+    );
+}
+
 /// Break: tell the managers where the settings name nobody.
 #[test]
 fn a_company_that_names_nobody_is_told_nothing() {
@@ -196,5 +223,43 @@ fn a_slow_press_has_the_word_it_is_sent_with() {
         let sent: Sent = serde_json::from_str(&format!(r#"{{"send":"{word}",{fields}}}"#)).expect("a press");
         let named: Pressed = serde_json::from_str(&format!("\"{word}\"")).expect("its name");
         assert_eq!(pressed(&sent), named);
+    }
+}
+
+/// The name of each form, which no kind of `Word` lacks: a new one does not compile here without its own.
+fn says(word: &Word) -> Says {
+    match word {
+        Word::Answer { .. } => Says::Answer,
+        Word::AskBack { .. } => Says::AskBack,
+        Word::Task { .. } => Says::Task,
+        Word::Line { .. } => Says::Line,
+        Word::About { .. } => Says::About,
+        Word::Staff { .. } => Says::Staff,
+        Word::Assign { .. } => Says::Assign,
+        Word::Free { .. } => Says::Free,
+        Word::Orbit { .. } => Says::Orbit,
+        Word::RowOrbit { .. } => Says::RowOrbit,
+        Word::Stop => Says::Stop,
+        Word::GoOn => Says::GoOn,
+        Word::Later { .. } => Says::Later,
+        Word::Pause { .. } => Says::Pause,
+        Word::Quiet { .. } => Says::Quiet,
+        Word::Undo { .. } => Says::Undo,
+    }
+}
+
+/// Break: name a form otherwise than it is sent.
+#[test]
+fn a_form_without_an_answer_has_the_word_it_is_sent_with() {
+    for (form, fields) in [
+        ("assign", r#","member":"ada","task":"T-0001","row":"Oven""#),
+        ("row_orbit", r#","task":"T-0001","row":"Oven","to":"now""#),
+        ("task", r#","text":"a""#),
+        ("go_on", ""),
+        ("quiet", r#","on":true"#),
+    ] {
+        let word: Word = serde_json::from_str(&format!(r#"{{"says":"{form}"{fields}}}"#)).expect("a form");
+        let named: Says = serde_json::from_str(&format!("\"{form}\"")).expect("its name");
+        assert_eq!(says(&word), named);
     }
 }
