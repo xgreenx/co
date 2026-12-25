@@ -1,0 +1,1 @@
+- **`co wait edit --task` names a subtask,** `T-0001/Menu`: a task with open ones is refused with their names, as `co wait add` refuses it.

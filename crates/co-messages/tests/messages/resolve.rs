@@ -441,6 +441,7 @@ fn a_manager_writes_an_item_anew_and_it_keeps_its_number_and_its_moment() {
             what: None,
             recommend: None,
             details,
+            row: None,
             button: None,
             no_button: false,
         };
@@ -519,6 +520,7 @@ fn an_item_keeps_its_button_over_an_edit_and_a_restart_until_a_manager_names_ano
             what: what.map(str::to_owned),
             recommend: None,
             details: Draft::default(),
+            row: None,
             button,
             no_button,
         };
@@ -566,6 +568,7 @@ fn a_button_about_something_else_than_its_item_is_refused() {
             what: None,
             recommend: None,
             details: Draft::default(),
+            row: None,
             button: Some(merge(16, 'a')),
             no_button: false,
         };

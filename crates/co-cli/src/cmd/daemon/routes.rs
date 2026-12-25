@@ -660,7 +660,10 @@ impl<'d> Routes<'d> {
                 questioning.clone(),
                 identify.clone(),
             )),
-            Arc::new(Served::<awaited::EditRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<awaited::EditRoute, _>::of(
+                questioning.clone(),
+                identify.clone(),
+            )),
             Arc::new(Served::<awaited::DoneRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::ListRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::BlockersRoute, _>::of(
