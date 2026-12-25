@@ -665,6 +665,35 @@ fn red_checks_github_names_none_of_stop_the_merge_until_read() -> Outcome {
     Ok(())
 }
 
+/// Breaks, each in turn: let `objections` or `open_points` walk every last verdict.
+#[test]
+fn a_verdict_beside_the_seats_neither_stops_a_merge_nor_answers_a_persons_point() -> Outcome {
+    for (decision, notes, says) in [
+        (Decision::Changes, Vec::new(), None),
+        (Decision::Approve, vec![comment(BETWEEN)?], Some("> Please rename it")),
+    ] {
+        let desk = Desk::open()?.approved(URL)?.later();
+        let beside = Verdict {
+            sha: Some(commit_id(HEAD)),
+            beside: Some("takes no reviews (a word)".to_owned()),
+            ..verdict_of("developer", decision)
+        };
+        desk.write_as("developer", beside)?;
+        let github = with(|_, _, activity| activity.notes = notes)?;
+        let merge = Merge {
+            desk: &desk,
+            github: &github,
+            read: None,
+        };
+        match (merge.by("team-lead")?, says) {
+            (Err(why), Some(says)) => assert!(why.contains(says), "{why}"),
+            (Ok(_), None) => {}
+            (merged, says) => return Err(format!("{merged:?}, not {says:?}").into()),
+        }
+    }
+    Ok(())
+}
+
 /// Break: pass a reviewer's changes recorded after the look.
 #[test]
 fn the_managers_changes_at_the_head_hold_the_merge_and_any_others_stop_it_until_read() -> Outcome {

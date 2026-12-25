@@ -723,6 +723,8 @@ fn a_verdict_beside_the_seats_fills_no_place_and_holds_no_merge() {
 fn a_verdict_beside_the_seats_leaves_the_leads_decision_as_it_is() {
     for (at, later) in [(HEAD, Decision::Approve), (OLD, Decision::Changes)] {
         let mut case = Case::new();
+        // The changes at the older commit count at this one, which the thread already held.
+        case.review("peer", HEAD, Decision::Approve);
         case.review("peer", at, Decision::Changes);
         case.review("team-lead", HEAD, Decision::Approve);
         let beside = Verdict {
