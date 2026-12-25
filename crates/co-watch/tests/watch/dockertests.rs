@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use co_core::{Build, Command, CommandRunner, Done, Env, Home, RunError};
 use co_docker::Labels;
+use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{TaskFolder, session, step};
 use co_store::store::ReadStore;
 use co_store::task::Step;
@@ -163,6 +164,7 @@ impl Company {
             OwnChecks {
                 tests,
                 costs: Box::new(OwnCosts),
+                github: Arc::new(FakeGitHub::default()),
             },
         );
         let mut duty = duty.hearing(Some(heard));
@@ -341,6 +343,7 @@ fn it_waits_where_nothing_is_heard_of_docker() {
         OwnChecks {
             tests,
             costs: Box::new(OwnCosts),
+            github: Arc::new(FakeGitHub::default()),
         },
     );
     let tells = duty.pass(&mut ChecksTold::default(), Timestamp::now()).expect("a pass");

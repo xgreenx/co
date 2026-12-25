@@ -177,6 +177,8 @@ pub struct FakeGitHub {
     pub compares: BTreeMap<(String, String), Compare>,
     /// The compare every pair answers with where `compares` names none.
     pub compare_any: Option<Compare>,
+    /// How many commits a head has that its base lacks, by repository, base and head.
+    pub aheads: BTreeMap<(String, String, String), u64>,
     /// Each repository, ancestor and head whose history holds the ancestor.
     pub holds: BTreeSet<(String, String, String)>,
     /// The same for a history that does not hold it.
@@ -305,6 +307,8 @@ pub enum Asked {
     Contains(String, String, String),
     /// The merge base of a base and a head, in a repository.
     MergeBase(String, String, String),
+    /// How many commits a head has that its base lacks, of a repository, a base and a head.
+    Ahead(String, String, String),
     /// A file's text, by its repository, path and ref.
     FileText(String, String, String),
     /// Whether a release is out.
@@ -941,6 +945,13 @@ impl GitHub for FakeGitHub {
             )),
             None => Err(Self::none(format!("no compare of {ancestor} with {head} in {repo}"))),
         }
+    }
+
+    fn ahead(&self, repo: &RepoName, base: &Sha, head: &str) -> Result<u64> {
+        let of = (repo.to_string(), base.to_string(), head.to_owned());
+        self.read(Asked::Ahead(of.0.clone(), of.1.clone(), of.2.clone()))?;
+        let ahead = self.aheads.get(&of).copied();
+        ahead.ok_or_else(|| Self::none(format!("no compare of {base} with {head} in {repo}")))
     }
 
     fn merge_base(&self, repo: &RepoName, base: &str, head: &str) -> Result<Sha> {

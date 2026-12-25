@@ -1,0 +1,1 @@
+- **Two more checks of `co`'s own for `checks.toml`:** `role_pin = { branch = "main" }` tells that the commit your roles are written from trails its branch, and `[check.mcp_server]` that a session which starts now does not get an MCP server of this machine.

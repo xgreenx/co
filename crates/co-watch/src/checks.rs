@@ -5,15 +5,19 @@
 mod daemon_cost;
 mod docker_disk;
 mod docker_tests;
+mod mcp_server;
+mod role_pin;
 
 use std::collections::{BTreeMap, HashSet};
 use std::convert::Infallible;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use std::{fs, io};
 
 use co_core::{Build, Command, CommandRunner, ConfigError, Env, ProgramFile, RunError};
 use co_docker::{Docker, DockerError};
+use co_github::GitHub;
 use co_messages::messages::record::Wake;
 use jiff::{Span, SpanRelativeTo, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -26,6 +30,8 @@ use daemon_cost::{Judged, Looked};
 pub use daemon_cost::{Costs, DaemonCost, OwnCosts};
 pub use docker_disk::DockerDisk;
 pub use docker_tests::{DockerTests, TestsError, TestsOf};
+pub use mcp_server::{McpServer, McpServerError};
+pub use role_pin::{RolePin, RolePinError};
 
 /// The table in the build folder.
 const FILE: &str = "checks.toml";
@@ -68,6 +74,10 @@ pub enum Work {
     DockerTests(DockerTests),
     /// Looks at what the daemon itself costs.
     DaemonCost(DaemonCost),
+    /// Looks whether the pin of the roles trails its branch.
+    RolePin(RolePin),
+    /// Looks whether a session gets an MCP server of this machine.
+    McpServer(Box<McpServer>),
 }
 
 /// A row as it is written: `run`, or the key of one of co's own checks.
@@ -79,6 +89,8 @@ struct Written {
     docker_disk: Option<DockerDisk>,
     docker_tests: Option<DockerTests>,
     daemon_cost: Option<DaemonCost>,
+    role_pin: Option<RolePin>,
+    mcp_server: Option<McpServer>,
     every: Every,
     needs: Option<Needs>,
     to: String,
@@ -88,7 +100,10 @@ struct Written {
 #[derive(Debug, thiserror::Error)]
 pub enum NoCheck {
     /// It names none, or more than one.
-    #[error("the check {0} has to hold exactly one of `run`, `docker_disk`, `docker_tests` and `daemon_cost`")]
+    #[error(
+        "the check {0} has to hold exactly one of `run`, `docker_disk`, `docker_tests`, `daemon_cost`, `role_pin` and \
+         `mcp_server`"
+    )]
     NotOne(String),
     /// It says what a check of co's own needs, which that check knows itself.
     #[error("the check {0}: `needs` goes with `run` alone")]
@@ -105,6 +120,8 @@ impl TryFrom<Written> for Check {
             docker_disk,
             docker_tests,
             daemon_cost,
+            role_pin,
+            mcp_server,
             every,
             needs,
             to,
@@ -117,6 +134,8 @@ impl TryFrom<Written> for Check {
             docker_disk.map(Work::DockerDisk),
             docker_tests.map(Work::DockerTests),
             daemon_cost.map(Work::DaemonCost),
+            role_pin.map(Work::RolePin),
+            mcp_server.map(Box::new).map(Work::McpServer),
         ];
         let mut works = works.into_iter().flatten();
         let (Some(work), None) = (works.next(), works.next()) else {
@@ -245,7 +264,11 @@ impl<R> Checks<R> {
             } => self.docker.as_ref().is_none_or(DockerHeard::answers),
             // It removes, so it runs in the daemon that keeps the machine alone, never in one over a copy of the store.
             Work::DockerTests(_) => self.docker.as_ref().is_some_and(DockerHeard::answers),
-            Work::Run { needs: None, .. } | Work::DockerDisk(_) | Work::DaemonCost(_) => true,
+            Work::Run { needs: None, .. }
+            | Work::DockerDisk(_)
+            | Work::DaemonCost(_)
+            | Work::RolePin(_)
+            | Work::McpServer(_) => true,
         }
     }
 }
@@ -276,6 +299,12 @@ enum CheckError {
     /// The daemon's own cost does not read.
     #[error("what the daemon costs: {0}")]
     Cost(io::Error),
+    /// Whether the roles' pin trails could not be told.
+    #[error(transparent)]
+    RolePin(#[from] RolePinError),
+    /// Whether a session gets the server could not be told.
+    #[error(transparent)]
+    McpServer(#[from] McpServerError),
 }
 
 /// What co's own checks look at.
@@ -284,6 +313,8 @@ pub struct OwnChecks {
     pub tests: TestsOf,
     /// What the daemon costs.
     pub costs: Box<dyn Costs>,
+    /// The GitHub that holds what the company pins.
+    pub github: Arc<dyn GitHub + Send>,
 }
 
 /// What a run of a check came to.
@@ -299,6 +330,12 @@ impl<R: CommandRunner> Checks<R> {
     fn found(&self, check: &Check, last: Option<Ran>, now: Timestamp) -> Result<Found, CheckError> {
         Ok(match &check.work {
             Work::Run { program, .. } => Found::Said(self.printed(program)?, Ran::At(now)),
+            Work::RolePin(pin) => Found::Said(pin.trailing(&self.main, &*self.own.github)?, Ran::At(now)),
+            Work::McpServer(server) => {
+                let home = self.own.tests.home.path();
+                let text = server.lacking(home, &self.main, &self.runner, &self.env)?;
+                Found::Said(cut(&text), Ran::At(now))
+            }
             Work::DockerTests(tests) => {
                 let text = tests.cleared(&self.own.tests, &self.runner, DEADLINE, now)?;
                 Found::Said(cut(&text), Ran::At(now))

@@ -33,8 +33,8 @@ use crate::github::pull_request::{
 use crate::github::reader::ReadTokens;
 use crate::github::record::HeadRecord;
 use crate::github::rest::{
-    self, Approval, Comment, CommitName, Compared, GitCommit, Listed, ListedIssue, MergeBase, Pull, Pulled, Repository,
-    Review, Runs, Side, Standing, Written,
+    self, Ahead, Approval, Comment, CommitName, Compared, GitCommit, Listed, ListedIssue, MergeBase, Pull, Pulled,
+    Repository, Review, Runs, Side, Standing, Written,
 };
 use crate::github::touched::{Touched, TouchedRaw};
 use crate::github::{ByPr, GitHub, Result};
@@ -376,6 +376,11 @@ impl GitHub for Gh {
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {
         let standing: Standing = self.api.of(repo).compared(repo, ancestor.as_str(), head)?;
         Ok(standing.status != Side::Lacking)
+    }
+
+    fn ahead(&self, repo: &Repo, base: &Sha, head: &str) -> Result<u64> {
+        let ahead: Ahead = self.api.of(repo).compared(repo, base.as_str(), head)?;
+        Ok(ahead.ahead_by)
     }
 
     fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha> {
