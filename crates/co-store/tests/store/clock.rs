@@ -53,8 +53,11 @@ fn ends(clock: &str) -> String {
 /// The task whose log holds `lines` behind its first.
 fn task(lines: impl IntoIterator<Item = String>) -> Outcome<Task> {
     let created = line("09:00", "created", "lead", r#""title":"shop","repos":["acme/shop"]"#);
-    let events: Result<Vec<Event>, _> = [created].into_iter().chain(lines).map(|line| line.parse()).collect();
-    Ok(Task::fold("T-0001", events?)?)
+    let mut events = Vec::new();
+    for line in [created].into_iter().chain(lines) {
+        events.push(Event::from_json(&line)?.ok_or("a kind nobody knows")?);
+    }
+    Ok(Task::fold("T-0001", events)?)
 }
 
 /// The minutes of `clock`: work, reviews, queue, parked.

@@ -15,6 +15,7 @@ use co_watch::weekly::{WeeklyError, WeeklyRuns};
 use crate::duties::Desk;
 
 const TASK: &str = "T-0001";
+const TIMES: &str = "[points]\n5 = \"1h\"\n";
 const ROLE: &str = "process-contractor";
 const FIRST: &str = "local_first";
 const SECOND: &str = "local_second";
@@ -26,15 +27,17 @@ const NEXT: &str = "2026-12-15T06:45:00Z";
 impl Desk {
     /// The duty a daemon started now holds, `ROLE` running `every`.
     fn weekly(&self, every: &str) -> Result<WeeklyRuns, WeeklyError> {
-        let (build, queue) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        fs::write(build.path().join("times.toml"), "[points]\n5 = \"1h\"\n").unwrap();
+        let [build, queue] = ["build", "queue"].map(|name| self.tasks.root().join(name));
+        fs::create_dir_all(&build).unwrap();
+        fs::create_dir_all(&queue).unwrap();
+        fs::write(build.join("times.toml"), TIMES).unwrap();
         let roles = format!("[role.{ROLE}]\nbrief = \"x\"\nevery = \"{every}\"\n\n[role.developer]\n");
-        fs::write(build.path().join("roles.toml"), roles).unwrap();
+        fs::write(build.join("roles.toml"), roles).unwrap();
         WeeklyRuns::of(
-            &Build::at(build.path()),
+            &Build::at(build),
             Arc::new(KeptStaff::of(Arc::clone(self.store.reading()))),
             Arc::clone(self.store.reading()),
-            Runs::at(queue.path()).unwrap(),
+            Runs::at(queue).unwrap(),
         )
     }
 

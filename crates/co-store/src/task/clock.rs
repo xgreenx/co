@@ -94,7 +94,7 @@ impl Task {
                 let requests = self
                     .settled
                     .iter()
-                    .filter(|(pr, _)| self.merged(pr) && self.rows_of(pr).iter().any(|row| *row == finished.row));
+                    .filter(|(pr, _)| self.merged(pr) && self.rows_of(pr).contains(&finished.row));
                 let merged = requests.map(|(_, settled)| Timestamp::from(settled.at)).max()?;
                 Some(Ended {
                     row: &finished.row,
