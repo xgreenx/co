@@ -1,14 +1,18 @@
-//! `msg.inbox`, `msg.show`, `msg.read`, `queue.open` and `queue.merge_lines`: what a member reads of its
+//! `msg.inbox`, `msg.find`, `msg.show`, `msg.read`, `queue.open` and `queue.merge_lines`: what a member reads of its
 //! mail, the answers its queue holds it to and the merges it is asked for. The staff and the answers owed are read, and
 //! each message is shaped, with the mailroom's lock let go; under it run only the fold's reads and the read marks'
 //! append.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
-use co_core::{At, Clock, PullRequestRef, Refusal};
+use co_core::{At, Clock, Fold as _, MemberName, PullRequestRef, Refusal};
+use jiff::Timestamp;
 
 use crate::answer::{Answer, Asking};
-use crate::envelope::{EndedRoute, InboxAsk, InboxRoute, MessageId, ReadRoute, Received, ShowRoute};
+use crate::envelope::{
+    EndedRoute, FindAsk, FindRoute, FoundMail, InboxAsk, InboxRoute, MessageId, ReadRoute, Received, ShowRoute,
+};
 use crate::members::{Reach, Staff};
 use crate::messages::record::{MergeLine, Sent};
 use crate::messages::room::Room;
@@ -42,13 +46,59 @@ impl Reading {
 
     /// `messages` as their recipients receive them, each recipient labelled as `reach` names it.
     pub(crate) fn received(reach: &Reach, messages: &[Sent]) -> Result<Vec<Received>, Refusal> {
-        messages
-            .iter()
-            .map(|sent| {
-                Received::of(sent, |member| reach.directory.label(member).to_owned())
-                    .map_err(|e| Refusal::new(format!("message {} cannot be shown: {e}", sent.id)))
+        messages.iter().map(|sent| Self::shown(reach, sent)).collect()
+    }
+
+    /// `sent` as its recipients receive it, each labelled as `reach` names it.
+    fn shown(reach: &Reach, sent: &Sent) -> Result<Received, Refusal> {
+        Received::of(sent, |member| reach.directory.label(member).to_owned())
+            .map_err(|e| Refusal::new(format!("message {} cannot be shown: {e}", sent.id)))
+    }
+}
+
+impl FindAsk {
+    /// Whether it describes `message`; its own words are case-folded.
+    fn describes(&self, message: &Received) -> bool {
+        let from = |member: &MemberName| message.message.envelope.name == *member;
+        let to = |member: &MemberName| message.labels.iter().any(|label| label == member.as_str());
+        let text = message.message.text.fold();
+        self.with.as_ref().is_none_or(|member| from(member) || to(member))
+            && self.from.as_ref().is_none_or(from)
+            && self.to.as_ref().is_none_or(to)
+            && self.since.is_none_or(|since| Timestamp::from(message.at) >= since)
+            && self.words.iter().all(|word| text.contains(word))
+    }
+}
+
+impl Answer<FindRoute> for Reading {
+    /// The log's files are read once the lock is let go, a message at a time, and at most `limit` of them are held.
+    fn answer(&self, asking: &Asking, mut ask: FindAsk) -> Result<FoundMail, Refusal> {
+        for word in &mut ask.words {
+            *word = word.fold();
+        }
+        let reach = self.reach()?;
+        let mut found = Ok(FoundMail {
+            all: 0,
+            newest: VecDeque::new(),
+        });
+        let written = self.room.read(|mailroom| mailroom.written());
+        written
+            .each_of(asking.member.as_str(), |sent| {
+                let Ok(mail) = &mut found else { return };
+                match Self::shown(&reach, &sent) {
+                    Ok(message) if ask.describes(&message) => {
+                        mail.all += 1;
+                        mail.newest.push_back(message);
+                        if mail.newest.len() > ask.limit {
+                            mail.newest.pop_front();
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(refusal) => found = Err(refusal),
+                }
             })
-            .collect()
+            .map_err(|e| Refusal::new(format!("the daemon's log cannot be read: {e}")))?;
+        found
     }
 }
 
