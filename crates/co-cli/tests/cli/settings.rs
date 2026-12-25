@@ -1,15 +1,17 @@
 //! A program of any company: which one it serves, by the settings file beside it, and what it says without one.
 
+use std::env;
 use std::error::Error;
-use std::fs::{self, Permissions};
+use std::fs;
 use std::io::{BufRead as _, BufReader};
-use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use co_core::daemon::{Stamp, StoreId};
 use co_core::{Acts, Build, Home};
+use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::store::GitStore;
 use co_store::log::LogRow as _;
@@ -139,9 +141,9 @@ impl Checkout {
             .arg(dir.path())
             .status()?;
         assert!(copied.success());
-        let search = dir.path().join("build/names.sh");
-        fs::write(&search, "#!/bin/sh\n! grep -q zebra\n")?;
-        fs::set_permissions(&search, Permissions::from_mode(0o755))?;
+        dir.path()
+            .join("build/names.sh")
+            .script("#!/bin/sh\n! grep -q zebra\n")?;
         Ok(Checkout(dir))
     }
 
@@ -157,9 +159,13 @@ impl Checkout {
     /// What `co settings check` prints of it.
     fn said(&self) -> Result<String, Box<dyn Error>> {
         let installed = Installed::with(&settings("office"))?;
+        // A `git` of the checkout's `tools` comes first.
+        let path = env::var_os("PATH").unwrap_or_default();
+        let folders = [self.0.path().join("tools")].into_iter().chain(env::split_paths(&path));
         let ran = Command::new(installed.program()?)
             .args(["settings", "check"])
             .arg(self.0.path())
+            .env("PATH", env::join_paths(folders)?)
             .output()?;
         let said = String::from_utf8(ran.stdout)?;
         let faultless = !said.lines().any(|line| line.starts_with("- "));
@@ -296,6 +302,56 @@ fn a_hook_of_the_company_s_own_is_told_and_no_fault() -> Outcome {
         checkout
             .said()?
             .contains("a hook that co does not print: Stop: bin/bell")
+    );
+    Ok(())
+}
+
+/// The page is fetched from its repository, read and asked its samples. Breaks: read no page; or take one that has no
+/// samples.
+#[test]
+fn the_page_that_the_company_names_answers_this_program() -> Outcome {
+    let answers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-web/answers");
+    let with = |list: &str, samples: bool| -> Result<Vec<String>, Box<dyn Error>> {
+        let checkout = Checkout::open()?;
+        let page = checkout.0.path().join("example/page");
+        fs::create_dir_all(page.join("page/answers"))?;
+        for (file, text) in [
+            ("page.json", list),
+            ("start.html", "the owner's"),
+            ("hello.html", "a stranger's"),
+        ] {
+            fs::write(page.join("page").join(file), text)?;
+        }
+        for answer in fs::read_dir(&answers)?.filter(|_| samples) {
+            let answer = answer?;
+            fs::copy(answer.path(), page.join("page/answers").join(answer.file_name()))?;
+        }
+        page.init("main");
+        let commit = page.commit_all("a page");
+        fs::write(
+            checkout.0.path().join("build/web.toml"),
+            format!("repository = \"example/page\"\ncommit = \"{commit}\"\n"),
+        )?;
+        fs::create_dir(checkout.0.path().join("tools"))?;
+        let here = checkout.0.path().display();
+        checkout.0.path().join("tools/git").script(&format!(
+            "#!/bin/sh\nPATH=\"${{PATH#*:}}\"\nfor arg; do\n  shift\n  case \"$arg\" in https://github.com/*) \
+             arg=\"{here}/${{arg#https://github.com/}}\" ;; esac\n  set -- \"$@\" \"$arg\"\ndone\nexec git \"$@\"\n"
+        ))?;
+        checkout.faults()
+    };
+    let list = r#"{"version": 1, "owner": "start.html", "stranger": "hello.html", "open": []}"#;
+    let faults = with(list, true)?;
+    assert!(faults.is_empty(), "{faults:#?}");
+    let faults = with(list, false)?;
+    assert!(
+        faults[0].contains("the page keeps no copy of the samples"),
+        "{faults:#?}"
+    );
+    let faults = with("{}", true)?;
+    assert!(
+        faults[0].starts_with("- build/web.toml: ") && faults.len() == 1,
+        "{faults:#?}"
     );
     Ok(())
 }
