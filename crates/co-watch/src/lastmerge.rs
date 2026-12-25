@@ -1,10 +1,10 @@
 //! Rows whose requests are all in: the member who took a row whose linked pull requests are all settled, one at least
 //! merged, gets one open ask to end the row or to say what is left. A row with a request of co's own code is asked once
 //! the program that serves holds each of its merges, as GitHub tells by the merge commits, with the row's name and its
-//! `Done:` sentence as what to look at; a merge of which GitHub tells no commit, or a program that knows no commit of its
-//! own, asks once at the merge. Any other row is asked at the merge and again each day. The ask ends with `co finish`,
-//! and the watcher takes it back once the row ends, changes hands or has an open request again; one asked because the
-//! program held its merges stays when an older program serves again.
+//! `Done:` sentence as what to look at; a merge whose commit GitHub does not tell yet is looked up again at the next
+//! pass, and a program that knows no commit of its own asks once at the merge. Any other row is asked at the merge and
+//! again each day. The ask ends with `co finish`, and the watcher takes it back once the row ends, changes hands or has
+//! an open request again; one asked because the program held its merges stays when an older program serves again.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
@@ -46,8 +46,8 @@ pub struct LastMerge<G> {
     github: Arc<G>,
     /// The commit this program was built at; none where it knows none.
     program: Option<String>,
-    /// Whether the program holds each merge of co's code that a pass looked at: the program does not change while it
-    /// runs, nor does a merge's commit.
+    /// Whether the program holds each merge of co's code that a pass found the commit of: the program does not change
+    /// while it runs, nor does a merge's commit.
     holds: HashMap<PullRequestRef, Holds>,
 }
 
@@ -56,7 +56,7 @@ pub struct LastMerge<G> {
 pub(crate) enum Holds {
     Yes,
     No,
-    /// GitHub tells no commit of the merge, or the program knows none of its own.
+    /// The program knows no commit of its own.
     Unknown,
 }
 
@@ -78,7 +78,7 @@ enum With {
     Day(i64),
     /// The program that serves holds each merge of co's code.
     Held,
-    /// Whether the program holds a merge of co's code is unknown, so it is asked about once.
+    /// The program knows no commit of its own, so whether it holds a merge of co's code is unknown: asked about once.
     Once,
 }
 
@@ -328,20 +328,24 @@ impl<G: GitHub> LastMerge<G> {
     }
 
     /// Asks GitHub whether the program holds each of `prs`, merges of co's code: one call for their commits, and one
-    /// for each commit.
+    /// for each commit. A merge whose commit GitHub does not tell yet, as just after the merge, is asked about at the
+    /// next pass.
     fn look_up(&mut self, prs: &[PullRequestRef]) -> Result<(), GitHubError> {
+        let Some(program) = &self.program else {
+            self.holds.extend(prs.iter().map(|pr| (pr.clone(), Holds::Unknown)));
+            return Ok(());
+        };
         if prs.is_empty() {
             return Ok(());
         }
         let settled = self.github.settlements(prs)?;
         for pr in prs {
-            let commit = settled.get(pr).and_then(|settled| settled.commit.as_ref());
-            let holds = match (commit, &self.program) {
-                (Some(commit), Some(program)) => match self.github.contains(&pr.repo, commit, program)? {
-                    true => Holds::Yes,
-                    false => Holds::No,
-                },
-                _ => Holds::Unknown,
+            let Some(commit) = settled.get(pr).and_then(|settled| settled.commit.as_ref()) else {
+                continue;
+            };
+            let holds = match self.github.contains(&pr.repo, commit, program)? {
+                true => Holds::Yes,
+                false => Holds::No,
             };
             self.holds.insert(pr.clone(), holds);
         }

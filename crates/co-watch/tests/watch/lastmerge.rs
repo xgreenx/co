@@ -292,16 +292,29 @@ fn a_row_of_co_is_asked_once_when_the_program_that_serves_holds_its_merges() {
     );
 }
 
-/// Breaks: ask no more about a merge whose commit is unknown; or ask about it again at each program.
+/// Breaks: ask no more about a merge where the program knows no commit of its own; or ask about it again later.
 #[test]
-fn a_merge_of_co_whose_commit_is_unknown_is_asked_about_once() {
+fn a_program_that_knows_no_commit_of_its_own_asks_once() {
     let url = &program();
     let mut case = Case::new();
     case.links(url);
     case.settles(url, PrState::Merged);
-    case.serves("aa", url, None, false);
     assert_eq!(case.told().len(), 1);
     case.answers();
-    case.serves("bb", url, None, false);
+    case.duty = Case::duty(&case.desk, FakeGitHub::new(), None);
     assert_eq!(case.told(), []);
+}
+
+/// Breaks: take a merge whose commit GitHub does not tell yet for one the program can't know, and ask at once; or never
+/// look it up again.
+#[test]
+fn a_merge_whose_commit_github_does_not_tell_yet_is_looked_up_again() {
+    let url = &program();
+    let mut case = Case::new();
+    case.links(url);
+    case.settles(url, PrState::Merged);
+    case.serves("bb", url, None, false);
+    assert_eq!(case.told(), [], "no commit yet");
+    case.serves("bb", url, Some("cc"), true);
+    assert_eq!(case.told().len(), 1);
 }
