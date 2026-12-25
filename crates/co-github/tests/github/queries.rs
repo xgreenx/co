@@ -1012,17 +1012,19 @@ fn the_newest_run_of_a_check_speaks_for_it() {
     assert!(script.query(0).contains("workflowRun { event workflow { id } }"));
 }
 
-/// A made-up answer for PRs 61 to 66, each head with a sign-off check that passed: a workflow that has listed no job
+/// A made-up answer for PRs 61 to 66 and 68, each head with a sign-off check that passed: a workflow that has listed no job
 /// yet; one whose listed job passed while others are to come; one through while a second waits; all through beside
 /// another app's suite that never runs; an older run of a workflow left open beside its newer one; a first workflow and
-/// no check at all.
+/// no check at all; and one whose listed job runs.
 const TO_COME: &str = include_str!("../checks/workflows-to-come.json");
 
 /// A head has passed only once each workflow started for it has ended, also one of which the rollup lists nothing yet.
-/// Break: take the rollup's word; count another app's suite; or judge every run of a workflow.
+/// Break: take the rollup's word; count another app's suite; judge every run of a workflow; or name one
+/// beside its own job that runs.
 #[test]
 fn a_head_passes_once_each_of_its_workflows_ended() {
-    let prs = [61, 62, 63, 64, 65, 66].map(|number| reference(&format!("https://github.com/acme/site/pull/{number}")));
+    let prs =
+        [61, 62, 63, 64, 65, 66, 68].map(|number| reference(&format!("https://github.com/acme/site/pull/{number}")));
     let script = ScriptedGh::new(&[Answer::ok(TO_COME)]);
     let checks = script.gh().checks(&prs).expect("the checks");
     let stands: Vec<_> = prs
@@ -1039,6 +1041,7 @@ fn a_head_passes_once_each_of_its_workflows_ended() {
             stood("passed", Some(Outcome::Passed)),
             stood("passed", Some(Outcome::Passed)),
             stood("still running: workflow CI", None),
+            stood("still running: tests", None),
         ]
     );
 }
