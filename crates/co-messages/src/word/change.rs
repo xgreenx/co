@@ -59,10 +59,10 @@ pub enum NotChanged {
     #[error("{0} is closed")]
     Closed(TaskId),
     /// The word changed nothing that could be taken back.
-    #[error("{0} changed nothing: it stood so before")]
+    #[error("{0} changed nothing: it was already like that")]
     Idle(WordId),
     /// Something else changed the same thing since.
-    #[error("{by} changed it after {word}, so {word} changes nothing now; say what you want instead")]
+    #[error("{by} changed it after {word}, so {word} can't be undone. Say what you want instead")]
     Since {
         /// The word, or the one to take back.
         word: WordId,

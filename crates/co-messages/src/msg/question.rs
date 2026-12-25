@@ -39,7 +39,6 @@ mod straight;
 
 pub(crate) use heard::Heard;
 use heard::Unheard;
-pub(crate) use owner::StaysOpen;
 use owner::ToOwner;
 pub use owner::{Decides, Deciding, OwnersAnswer};
 use straight::Answerer;

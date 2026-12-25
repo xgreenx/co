@@ -1,7 +1,7 @@
 //! A merge and an approval, each started once by its doer and then read from GitHub.
 
 use std::fs::{self, File, Permissions};
-use std::io;
+use std::io::{self, ErrorKind};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::process::Command;
@@ -30,14 +30,18 @@ const START: &str = "2026-12-03T08:00:00Z";
 /// Ten minutes and a second after [`START`].
 const LATE: &str = "2026-12-03T08:10:01Z";
 
-/// The App, with a token or none.
-struct App(Option<&'static str>);
+/// The App, with a token or why it has none.
+struct App(Result<&'static str, ErrorKind>);
 
 impl AppSignIn for App {
     type Error = io::Error;
 
     fn token(&self, _: &Repo) -> io::Result<String> {
-        self.0.map(str::to_owned).ok_or_else(|| io::Error::other("no key"))
+        self.0.map(str::to_owned).map_err(io::Error::from)
+    }
+
+    fn unanswered(error: &io::Error) -> bool {
+        error.kind() == ErrorKind::TimedOut
     }
 }
 
@@ -60,7 +64,7 @@ impl Company {
             home,
             approvals: Config::load(&Build::compiled()).expect("the build's files").approvals,
             gh,
-            app: App(Some("made-up")),
+            app: App(Ok("made-up")),
             now: START,
         }
     }
@@ -496,7 +500,10 @@ fn a_draft_that_a_rule_holds_back_is_marked_ready_and_not_merged() {
     let Seen::NotDone { why } = seen else {
         panic!("{seen:?}")
     };
-    assert!(why.contains("marked ready") && why.contains("a rule of main"), "{why}");
+    assert!(
+        why.contains("marked ready") && why.contains("GitHub's rules hold it back"),
+        "{why}"
+    );
     assert_eq!(script.writes(), 1);
 }
 
@@ -540,14 +547,17 @@ fn a_merge_github_works_out_is_asked_for_again() {
     assert!(found.is_ok(), "{found:?}");
 }
 
-/// Break: find out at the start alone, once the press is stored.
+/// Breaks: find out at the start alone, once the press is stored; or take an answer that never came for a wrong set-up.
 #[test]
 fn an_app_that_cant_sign_in_is_said_before_the_start() {
     let script = ScriptedGh::new(&[open()]);
     let mut company = Company::new(script.gh());
-    company.app = App(None);
+    company.app = App(Err(ErrorKind::NotFound));
     let refused = company.doers().before(&approve(), &doer("app"), false);
     assert!(matches!(refused, Err(ActError::SignIn(_))), "{refused:?}");
+    company.app = App(Err(ErrorKind::TimedOut));
+    let refused = company.doers().before(&approve(), &doer("app"), false);
+    assert!(matches!(refused, Err(ActError::Unanswered(_))), "{refused:?}");
 }
 
 /// A program gets the act and an environment that names no key. Break: hand it this process's environment, believe its
