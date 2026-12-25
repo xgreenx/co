@@ -386,7 +386,9 @@ impl Daemon for Notices {
                 .lock()
                 .unwrap()
                 .push(serde_json::from_str(ask.get()).unwrap());
-            if let Some((asked, answers)) = self.slow.lock().unwrap().take() {
+            // Taken first: a lock held while this one waits would hold up the next notice.
+            let slow = self.slow.lock().unwrap().take();
+            if let Some((asked, answers)) = slow {
                 asked.send(()).unwrap();
                 answers.recv().unwrap();
             }
