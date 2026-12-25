@@ -431,6 +431,16 @@ impl AnswerLog {
         })
     }
 
+    /// What `session` answered at `sha` to the questions of its role, the newest answer of each.
+    fn own(&self, session: &str, sha: &Sha) -> HashMap<&QuestionName, &OwnAnswered> {
+        let here = self.0.iter().filter(|row| row.session == session && row.sha == *sha);
+        let answers = here.filter_map(|row| match &row.body {
+            RowBody::ReviewAnswered { answers, .. } => Some(answers),
+            _ => None,
+        });
+        answers.flatten().map(|answer| (&answer.question, answer)).collect()
+    }
+
     /// The lines that put the change in the scopes of `set` at any head it was asked at.
     fn touched(&self, set: &SetName) -> HashSet<&CallId> {
         let asked = self.0.iter().filter_map(|row| match &row.body {

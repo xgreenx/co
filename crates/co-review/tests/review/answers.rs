@@ -909,7 +909,7 @@ fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
 }
 
 /// Breaks: refuse a verdict for a missing or a wrong answer; keep an answer whose line or finding is not there; leave
-/// out the finding that an answer led to.
+/// out the finding that an answer led to; ask again, or record twice, what is answered at the same head.
 #[test]
 fn a_verdict_records_its_reviewer_s_own_answers_and_waits_for_none() -> Outcome {
     let case = Case::by_role()?;
@@ -947,7 +947,7 @@ fn a_verdict_records_its_reviewer_s_own_answers_and_waits_for_none() -> Outcome 
         [
             "your answer is not recorded: reads: this review has no finding 2".to_owned(),
             format!("your answer is not recorded: reads: shown src/net.rs:9 is no line with text at {at}"),
-            "your answer is not recorded: past is no open question of your role here".to_owned(),
+            "your answer is not recorded: past is no question of your role here".to_owned(),
         ]
     );
 
@@ -961,6 +961,14 @@ fn a_verdict_records_its_reviewer_s_own_answers_and_waits_for_none() -> Outcome 
         },
     ];
     assert_eq!(case.own("peer", &[found], &right)?, "", "nothing is open");
+    assert_eq!(
+        case.own("peer", &[], &[])?,
+        "",
+        "the answers stand for a verdict given anew"
+    );
+    assert_eq!(case.own("peer", &[found], &right)?, "", "the same file again");
+    let again = case.before("peer")?.ok_or("asked nothing")?;
+    assert!(again.starts_with("you answered each question of the "), "{again}");
     let [answered] = &case.recorded("review-answered")?[..] else {
         return Err("one line of answers".into());
     };

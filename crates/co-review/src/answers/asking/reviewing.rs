@@ -7,10 +7,12 @@ use co_core::{Refusal, RoleKey};
 use co_github::GitHub;
 use co_store::called::called;
 use co_store::store::Store;
+use indexmap::IndexMap;
 
 use super::{AskedAt, HeadTexts};
 use crate::answers::{AnswerLog, AnswerRow, Own, OwnAnswered, RowBody};
 use crate::company::{Company, CompanyError};
+use crate::outside::QuestionName;
 use crate::scope::InScope;
 use crate::sets::{Questions, RoleQuestion};
 use crate::verdict::Judgment;
@@ -49,7 +51,19 @@ impl Company<'_, Store> {
             ))
             .into());
         };
-        let asked = questions.of_role(&role, &scopes);
+        let mut asked = questions.of_role(&role, &scopes);
+        let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
+        let answered = log.own(&self.session.id, at.sha);
+        let fitting = !asked.is_empty();
+        asked.retain(|question| !answered.contains_key(question.name));
+        if fitting && asked.is_empty() {
+            return Ok(Some(format!(
+                "you answered each question of the {} about {} at {}; no verdict is recorded.\n",
+                called(role.as_str()),
+                at.pr,
+                at.sha
+            )));
+        }
         if asked.is_empty() {
             return Ok(Some(format!(
                 "no question of the {} fits {} at {}; no verdict is recorded.\n",
@@ -109,22 +123,31 @@ impl Company<'_, Store> {
         let Some(Asker { role, scopes }) = self.asker(&mut texts, questions, asked.on_behalf)? else {
             return Ok(Default::default());
         };
-        let mut open = questions.of_role(&role, &scopes);
+        let asked_here = questions.of_role(&role, &scopes);
         let mut rows: Vec<AnswerRow> = Vec::new();
-        if !open.is_empty() {
-            rows.extend(self.put(at, &role, &open)?);
+        if !asked_here.is_empty() {
+            rows.extend(self.put(at, &role, &asked_here)?);
         }
+        let log = AnswerLog::of(self.store, at.task_id, pr)?;
+        let before = log.own(&self.session.id, sha);
         let findings = asked.typed.map_or(0, |typed| typed.tags().len());
-        let (mut said, mut answers) = (String::new(), Vec::new());
+        let mut said = String::new();
+        let mut answers: IndexMap<&QuestionName, OwnAnswered> = IndexMap::new();
         for given in own {
-            match self.answered(&mut texts, given, &open, findings) {
-                Ok(answer) => {
-                    open.retain(|question| *question.name != given.question);
-                    answers.push(answer);
-                }
+            match self.answered(&mut texts, given, &asked_here, findings) {
+                Ok(answer) => drop(answers.insert(&given.question, answer)),
                 Err(why) => said.push_str(&format!("your answer is not recorded: {why}\n")),
             }
         }
+        let open: Vec<RoleQuestion<'_>> = asked_here
+            .into_iter()
+            .filter(|question| !answers.contains_key(question.name) && !before.contains_key(question.name))
+            .collect();
+        // A verdict given anew with the same file repeats its answers.
+        let answers: Vec<OwnAnswered> = answers
+            .into_values()
+            .filter(|answer| before.get(&answer.question) != Some(&answer))
+            .collect();
         if !answers.is_empty() {
             rows.push(self.row(at, RowBody::ReviewAnswered { role, answers }));
         }
@@ -189,17 +212,17 @@ impl Company<'_, Store> {
         }))
     }
 
-    /// The answer `given` to one of the questions still `open`, for a review of `findings` findings.
+    /// The answer `given` to one of the questions `asked`, for a review of `findings` findings.
     fn answered<G: GitHub>(
         &self,
         texts: &mut HeadTexts<'_, G>,
         given: &Own,
-        open: &[RoleQuestion<'_>],
+        asked: &[RoleQuestion<'_>],
         findings: usize,
     ) -> Result<OwnAnswered, CompanyError> {
         let question = &given.question;
-        if !open.iter().any(|open| open.name == question) {
-            return Err(Refusal::new(format!("{question} is no open question of your role here")).into());
+        if !asked.iter().any(|asked| asked.name == question) {
+            return Err(Refusal::new(format!("{question} is no question of your role here")).into());
         }
         if let Some(number) = given.finding.filter(|number| !(1..=findings).contains(number)) {
             return Err(Refusal::new(format!("{question}: this review has no finding {number}")).into());
