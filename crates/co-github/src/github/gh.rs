@@ -32,8 +32,8 @@ use crate::github::pull_request::{
 use crate::github::reader::ReadTokens;
 use crate::github::record::HeadRecord;
 use crate::github::rest::{
-    self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Pulled, Repository, Review,
-    Runs, Side, Standing, Written,
+    self, Approval, Comment, CommitName, Compared, GitCommit, Listed, ListedIssue, MergeBase, Pull, Pulled, Repository,
+    Review, Runs, Side, Standing, Written,
 };
 use crate::github::touched::{Touched, TouchedRaw};
 use crate::github::{ByPr, GitHub, Result};
@@ -448,6 +448,13 @@ impl GitHub for Gh {
             .of(repo)
             .rest::<Repository>(&format!("repos/{repo}"))?
             .default_branch)
+    }
+
+    fn open_pr(&self, repo: &Repo, branch: &str) -> Result<Option<PullRequestRef>> {
+        let head = format!("{}:{branch}", repo.owner());
+        let route = format!("repos/{repo}/pulls?state=open&per_page=1&head={}", UrlWord(&head));
+        let listed = self.api.of(repo).rest::<Vec<Listed>>(&route)?;
+        Ok(listed.into_iter().next().map(|pr| pr.html_url))
     }
 
     fn head_runs(&self, repo: &Repo, sha: &Sha) -> Result<Vec<ActionsRun>> {
