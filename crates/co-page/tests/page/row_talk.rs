@@ -230,7 +230,7 @@ fn a_held_row_looks_like_one_that_nobody_spoke_of() {
         let refusal = desk.said.talk(ask).expect_err("no talk").to_string();
         refusal.replace(&id, "it")
     };
-    assert_eq!(refused("T-0008/Menu"), refused("T-0999/Menu"));
+    assert_eq!(refused("T-0008/Menu"), refused("T-0099/Menu"));
     let rowless = Ask {
         row: Some(row("Menu")),
         ..Ask::default()
