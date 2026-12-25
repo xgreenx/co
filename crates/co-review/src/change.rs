@@ -363,7 +363,7 @@ impl Checkout {
         }
         match Merging::of(&borrowed.path(), ours, theirs) {
             Ok(Merging::Clean(tree)) => Ok(Some(tree)),
-            Ok(Merging::Conflicts { .. }) => Ok(None),
+            Ok(Merging::Conflicts(_)) => Ok(None),
             Err(error) => {
                 tracing::warn!(%error, "a step is shown whole: git did not merge its base");
                 Ok(None)
