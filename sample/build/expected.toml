@@ -16,8 +16,9 @@ of = { file = ["agents/reviewer.md"] }
 has = ["Approve the exact commit you read", "You change nothing in the pull request yourself."]
 
 # A call and the rules of `triggers.toml` it fires, in their order and no others. `tool` is `Bash` without a word; `given`
-# holds its commands, or another tool's files; `printed` what came out; `failed` what a failed call said; `role` asks that
-# role's rules alone; `file` is how the path of the file ends that the first rule brings.
+# holds its commands, or another tool's files; `printed` what came out; `failed`, in place of these three,
+# what a failed call said; `role` asks that role's rules alone; `file` is how the path of the file ends that the first
+# rule brings.
 [[trigger]]
 why = "a plain listing brings no hint"
 given = ["ls -la", "git status"]

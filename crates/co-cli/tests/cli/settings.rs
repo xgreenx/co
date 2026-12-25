@@ -575,6 +575,39 @@ fn a_kind_without_a_line_and_an_unknown_word_are_refused() -> Outcome {
     Ok(())
 }
 
+/// A line that would hold whatever the checkout says is refused. Breaks, each in turn: look for the end of `between` from
+/// the start of its first phrase; take an empty phrase; ask the rules of a role that nobody has; pass over what stands
+/// beside `failed`; take a trigger that names no call.
+#[test]
+fn a_line_that_asks_nothing_is_refused() -> Outcome {
+    let of = "of = { file = [\"agents/reviewer.md\"] }";
+    let has = "has = [\"Approve the exact commit you read\", \"You change nothing in the pull request yourself.\"]";
+    let call = "given = [\"ls -la\", \"git status\"]\nfires = []";
+    for (from, to, told) in [
+        (
+            of,
+            "of = { file = [\"agents/reviewer.md\"] }\nbetween = [\"Approve the\", \"Approve the\"]",
+            "has no \"Approve the\" behind \"Approve the\"",
+        ),
+        (has, "has = [\"\"]", "an empty phrase asks nothing"),
+        (
+            call,
+            "given = [\"ls -la\"]\nfires = []\nrole = \"develoer\"",
+            "develoer",
+        ),
+        (
+            call,
+            "given = [\"ls -la\"]\nfailed = [\"denied\"]\nfires = []",
+            "`failed` stands without",
+        ),
+        (call, "fires = []", "it names no call"),
+    ] {
+        let faults = Checkout::open()?.turned("build/expected.toml", from, to)?.faults()?;
+        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+    }
+    Ok(())
+}
+
 /// The App's settings beside the program alone make a company with an App, so that a checkout that lost them moves no
 /// call to the owner's account. Break: ask the checkout's folder alone.
 #[test]

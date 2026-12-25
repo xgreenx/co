@@ -87,17 +87,14 @@ enum Texts {
 #[serde(deny_unknown_fields)]
 struct TriggerLine {
     why: String,
-    #[serde(default = "TriggerLine::shell")]
-    tool: String,
+    /// The tool called; without it the shell.
+    tool: Option<String>,
     /// The commands of a shell, or the files of another tool; each is a case.
-    #[serde(default = "TriggerLine::nothing")]
-    given: Lines<String>,
+    given: Option<Lines<String>>,
     /// What the call printed; each is a case.
-    #[serde(default = "TriggerLine::nothing")]
-    printed: Lines<String>,
-    /// What the conversation read of a call that failed; each is a case.
-    #[serde(default)]
-    failed: Vec<String>,
+    printed: Option<Lines<String>>,
+    /// What the conversation read of a call that failed; each is a case, and the line names nothing else of the call.
+    failed: Option<Lines<String>>,
     /// Whose rules are asked; without it all of them.
     role: Option<String>,
     /// The rules in their order; none for a call that fires none.
@@ -342,16 +339,20 @@ impl Asked for TextLine {
         if self.has.is_empty() && self.lacks.is_empty() {
             return Err("it names no phrase".to_owned());
         }
+        let mut phrases = self.has.iter().chain(&self.lacks).chain(self.between.iter().flatten());
+        if phrases.any(String::is_empty) {
+            return Err("an empty phrase asks nothing".to_owned());
+        }
         let mut unmet = Vec::new();
         for (name, text, role) in self.texts(checkout)? {
             let mut part = text.as_str();
             if let Some([from, to]) = &self.between {
                 let start = part.find(from).ok_or_else(|| format!("{name} has no {from:?}"))?;
                 part = &part[start..];
-                let end = part
+                let end = part[from.len()..]
                     .find(to)
                     .ok_or_else(|| format!("{name} has no {to:?} behind {from:?}"))?;
-                part = &part[..end];
+                part = &part[..from.len() + end];
             }
             let mut rest = part;
             for phrase in &self.has {
@@ -376,18 +377,28 @@ impl Asked for TextLine {
 }
 
 impl TriggerLine {
-    fn shell() -> String {
-        "Bash".to_owned()
-    }
-
-    fn nothing() -> Lines<String> {
-        Lines(vec![String::new()])
-    }
-
     /// Each call of it, with the words that name it.
-    fn calls(&self) -> Vec<(String, ToolCall)> {
+    fn calls(&self) -> Result<Vec<(String, ToolCall)>, String> {
+        let named = self.tool.is_some() || self.given.is_some() || self.printed.is_some();
+        if let Some(failed) = &self.failed {
+            if named {
+                return Err("`failed` stands without `tool`, `given` and `printed`".to_owned());
+            }
+            let failed = failed.0.iter().map(|error| {
+                let call = ToolCall {
+                    error: Some(error.clone()),
+                    ..ToolCall::default()
+                };
+                (format!("a call that failed with {error:?}"), call)
+            });
+            return Ok(failed.collect());
+        }
+        if self.given.is_none() && self.printed.is_none() {
+            return Err("it names no call".to_owned());
+        }
+        let tool = self.tool.as_deref().unwrap_or("Bash");
         let call = |given: &str, printed: &str| {
-            let input = match self.tool.as_str() {
+            let input = match tool {
                 "Bash" => ToolInput {
                     command: Some(given.to_owned()),
                     ..ToolInput::default()
@@ -398,7 +409,7 @@ impl TriggerLine {
                 },
             };
             ToolCall {
-                tool_name: self.tool.clone(),
+                tool_name: tool.to_owned(),
                 tool_input: input,
                 tool_response: Some(ToolResponse {
                     stdout: Some(printed.to_owned()),
@@ -407,26 +418,18 @@ impl TriggerLine {
                 error: None,
             }
         };
+        let nothing = [String::new()];
+        let each = |cases: &Option<Lines<String>>| cases.as_ref().map_or(&nothing[..], |cases| &cases.0).to_vec();
         let mut calls = Vec::new();
-        for given in &self.given.0 {
-            for printed in &self.printed.0 {
+        for given in each(&self.given) {
+            for printed in each(&self.printed) {
                 calls.push((
-                    format!("{} {given:?} that printed {printed:?}", self.tool),
-                    call(given, printed),
+                    format!("{tool} {given:?} that printed {printed:?}"),
+                    call(&given, &printed),
                 ));
             }
         }
-        if !self.failed.is_empty() {
-            let failed = self.failed.iter().map(|error| {
-                let call = ToolCall {
-                    error: Some(error.clone()),
-                    ..ToolCall::default()
-                };
-                (format!("a call that failed with {error:?}"), call)
-            });
-            calls = failed.collect();
-        }
-        calls
+        Ok(calls)
     }
 }
 
@@ -442,10 +445,13 @@ impl Asked for TriggerLine {
         if let Some(rule) = self.fires.iter().find(|rule| table.named(rule).is_none()) {
             return Err(format!("triggers.toml has no rule {rule}"));
         }
+        if let Some(role) = &self.role {
+            checkout.catalog.role(role).map_err(|e| e.to_string())?;
+        }
         let role = self.role.as_deref();
         let read = |rule: &str| role.is_none() || table.named(rule).is_some_and(|rule| rule.is_for(role));
         let mut unmet = Vec::new();
-        for (name, call) in self.calls() {
+        for (name, call) in self.calls()? {
             let said: Vec<_> = table
                 .said_on(&call, Path::new("/no/such/disk"))
                 .filter(|said| read(said.rule))
