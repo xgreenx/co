@@ -129,7 +129,7 @@ impl MainHead<'_> {
             Ok(String::from_utf8_lossy(&done.stdout).into_owned())
         };
         let named = told(&["config", "--get", "remote.origin.url"])?;
-        let rewrites = told(&["config", "-z", "--show-scope", "--get-regexp", REWRITES])?;
+        let rewrites = told(&["config", "-z", "--get-regexp", REWRITES])?;
         let company = Origin::company(env);
         let address = company.checked(&named)?;
         company.unrewritten(&rewrites)?;

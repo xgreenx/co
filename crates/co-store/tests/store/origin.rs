@@ -58,8 +58,9 @@ fn a_rewrite_that_leads_to_the_same_repository_passes() {
 }
 
 /// A setting in any scope that leads to another repository is refused, naming it and where it leads.
-/// Breaks: look at the repository's own settings alone, as a user's `--global` would pass; or compare the repository
-/// alone, and plain `http` carries the token unencrypted.
+/// Breaks: look at the repository's own settings alone, as a user's `--global` would pass; compare the repository
+/// alone, and plain `http` carries the token unencrypted, or the scheme by its letters' case; or judge the way a push
+/// takes alone, and a fetch takes the `insteadOf` or the `url` that another `pushInsteadOf` or `pushurl` hides.
 #[test]
 fn a_rewrite_that_leads_elsewhere_is_refused_naming_where() {
     let company = Origin::at("https://github.com/owner/company.git");
@@ -67,6 +68,21 @@ fn a_rewrite_that_leads_elsewhere_is_refused_naming_where() {
         (
             "url.https://github.com/other/.insteadof\nhttps://github.com/owner/\0",
             "url.https://github.com/other/.insteadof",
+            "https://github.com/other/company.git",
+        ),
+        (
+            "url.HTTP://github.com/.insteadof\nhttps://github.com/\0",
+            "url.HTTP://github.com/.insteadof",
+            "HTTP://github.com/owner/company.git",
+        ),
+        (
+            "url.git@github.com:.pushinsteadof\nhttps://github.com/\0url.https://github.com/other/.insteadof\nhttps://github.com/owner/\0",
+            "url.https://github.com/other/.insteadof",
+            "https://github.com/other/company.git",
+        ),
+        (
+            "remote.https://github.com/owner/company.git.pushurl\nhttps://github.com/owner/company.git\0remote.https://github.com/owner/company.git.url\nhttps://github.com/other/company.git\0",
+            "remote.https://github.com/owner/company.git.url",
             "https://github.com/other/company.git",
         ),
         (
