@@ -187,7 +187,7 @@ fn a_run_for_another_machine_alone_is_never_queued_for_this_one() {
         harness: "codex".to_owned(),
     });
     let work = Home::at(case.home.path()).work();
-    for (folder, runs) in [("joan/clone", false), ("joanna/clone", true)] {
+    for (folder, runs) in [("joan/clone", false), ("joanna/clone", true), ("ada/clone", true)] {
         let folder = work.join(folder);
         fs::create_dir_all(&folder).expect("a folder");
         folder.init("main");
@@ -198,9 +198,9 @@ fn a_run_for_another_machine_alone_is_never_queued_for_this_one() {
             assert!(runs || said.contains("joan's, who works in codex"), "{said}");
         }
     }
-    case.ended(2);
+    case.ended(4);
     let listed = case.passes("ada", &["list", "--all"]);
-    assert_eq!(listed.lines().count(), 2, "{listed}");
+    assert_eq!(listed.lines().count(), 4, "{listed}");
 }
 
 #[test]
