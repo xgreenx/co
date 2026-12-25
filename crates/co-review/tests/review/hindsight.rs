@@ -111,7 +111,7 @@ fn a_no_ends_with_the_yes_of_its_own_reviewer() {
 
     let mut other = says("ada", ONE, Decision::Approve, 12);
     if let Body::Verdict(verdict) = &mut other.body {
-        verdict.role = "architect".parse().expect("a role");
+        verdict.role = "architect".into();
     }
     let seats = [says("ada", ONE, Decision::Changes, 10), other];
     assert_eq!(told(&seats, &[]), [format!("ada asked for changes on {ONE}: 90 min")]);
