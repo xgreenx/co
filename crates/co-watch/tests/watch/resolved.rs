@@ -301,6 +301,30 @@ fn free_rows_without_points_are_asked_for_once_and_offered_once_they_have_them()
     assert_eq!(desk.heard(), [told(PEER, "T-0001 First is free")]);
 }
 
+/// Break: offer the rows as the plan has them.
+#[test]
+fn the_rows_that_come_free_at_once_are_offered_by_their_orbit() {
+    let desk = Desk::waits(&["| Old | free (developer) | | open |"]);
+    assert_eq!(desk.heard(), []);
+    let moved = RowMoved {
+        row: "Second".to_owned(),
+        to: Some(Orbit::Now),
+        word: None,
+    };
+    desk.tasks.append(TASK, &session(MANAGER), moved.into(), None).unwrap();
+    let placed = Moved {
+        to: Orbit::Now,
+        word: None,
+    };
+    desk.tasks.append(TASK, &session(MANAGER), placed.into(), None).unwrap();
+    desk.after(&[
+        "| First | free (developer) | | open |",
+        "| Second | free (developer) | | open |",
+    ]);
+    let texts: Vec<String> = desk.heard().into_iter().map(|(_, _, text)| text).collect();
+    assert_eq!(texts, ["T-0001 Second is free", "T-0001 First is free"]);
+}
+
 /// Breaks: offer the rows as the plan has them, or the tasks by their numbers; or read the place a task or a row was given
 /// before.
 #[test]
@@ -334,7 +358,8 @@ fn the_rows_that_come_free_at_once_are_offered_by_the_board_and_the_order_in_the
         "| First | free (developer) | | open |",
         "| Second | free (developer) | | open |",
     ]);
-    let till = "| task | owner | after | state |\n|---|---|---|---|\n| Till | free (developer) | | open |\n";
+    let till =
+        "| task | owner | after | state | points |\n|---|---|---|---|---|\n| Till | free (developer) | | open | 1 |\n";
     fs::write(desk.store.root().join(&second).join("plan.md"), till).unwrap();
     let texts: Vec<String> = desk.heard().into_iter().map(|(_, _, text)| text).collect();
     let order = [

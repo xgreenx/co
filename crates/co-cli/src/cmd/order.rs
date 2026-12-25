@@ -109,7 +109,11 @@ impl SetArgs {
             }
             (Some(About { task, row: None }), None) => co.order_rows(&task, keys::<Subtask>(&list)?, self.base)?,
             (None, None) => co.order_board(keys::<TaskId>(&list)?, self.base)?,
-            (_, Some(_)) => return Err(Refusal::new("--at sets the place of one row: name it, such as T-0001/Menu")),
+            (_, Some(_)) => {
+                return Err(Refusal::new(
+                    "--at sets the place of one row: name it, such as T-0001/Menu",
+                ));
+            }
             (Some(about), None) => {
                 return Err(Refusal::new(format!(
                     "{about} is one row: --at sets its place, and --file orders the open tasks or the rows of one"

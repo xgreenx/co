@@ -400,7 +400,10 @@ impl SetRows {
             let due = set.next_if(|(place, ..)| *place <= woven.len());
             let next = match due {
                 Some((.., key)) => Some(key),
-                None => rest.next().map(|one| &one.key).or_else(|| set.next().map(|(.., key)| key)),
+                None => rest
+                    .next()
+                    .map(|one| &one.key)
+                    .or_else(|| set.next().map(|(.., key)| key)),
             };
             let Some(key) = next else { break };
             woven.push(key.clone());
@@ -599,7 +602,10 @@ impl Orders {
         let order = self.of_task(id);
         let mut named = HashSet::new();
         // A label of marks alone names no row, and two rows can share a name.
-        let names = open.iter().map(Row::id).filter(|name| !name.is_empty() && named.insert(*name));
+        let names = open
+            .iter()
+            .map(Row::id)
+            .filter(|name| !name.is_empty() && named.insert(*name));
         names
             .map(|name| Subtask {
                 task: id.clone(),
