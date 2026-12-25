@@ -472,7 +472,7 @@ impl Setting {
     /// The keys at the top of the file that switch a guard, each of which is off where the file leaves it out.
     fn switches(self) -> &'static [&'static str] {
         match self {
-            Setting::Routing => &["asks_split", "next_piece"],
+            Setting::Routing => &["asks_split", "asks_steps", "next_piece"],
             Setting::Shell => &["on", "closed"],
             _ => &[],
         }

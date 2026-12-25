@@ -226,7 +226,8 @@ pub enum Msg {
     Wait(Wait),
     /// Hand one of your asks on to another member of the staff, as a new ask in that member's queue.
     Hand(Hand),
-    /// Park one of your asks until an answer, a pull request's merge or close, or a moment returns it to your queue.
+    /// Park one of your asks until something that `co` sees come returns it to your queue: an answer, a pull request's merge or
+    /// close, a row, a release or a run.
     Park(Park),
     /// Say only that you have a message: it ends the ask, and its sender finds it in `co next`, with no message.
     Taken(Take),

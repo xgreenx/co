@@ -600,8 +600,8 @@ fn a_long_talk_comes_in_parts_the_newest_first() {
     assert_eq!((texts(&rest), &rest.next), (vec!["line 0"], &None));
 }
 
-/// Break: answer the copy as read once the member read its own message, leave the answer out, or show what a parked ask
-/// waits for no more.
+/// Break: answer the copy as read once the member read its own message, leave the answer out, or show no more what a parked ask
+/// waits for.
 #[test]
 fn a_word_shows_who_got_it_who_read_it_and_what_came_back() {
     let said = Said::open();
@@ -641,12 +641,12 @@ fn a_word_shows_who_got_it_who_read_it_and_what_came_back() {
             until,
             reason: "It bakes.".into(),
         };
-        said.mail.room.add(vec![Record::Parked(parked)]).expect("a park");
+        said.mail.room.add(vec![parked.into()]).expect("a park");
         word().2[0].until.as_ref().map(|line| line.as_str().to_owned())
     };
-    let moment = "2099-01-01T00:00:00+00:00";
-    assert_eq!(until(moment.parse().expect("a moment")).as_deref(), Some(moment));
-    assert_eq!(until("2026-01-01T00:00:00+00:00".parse().expect("a moment")), None);
+    assert_eq!(until("run 128".parse().expect("a run")).as_deref(), Some("run 128"));
+    let past = "2099-01-01T00:00:00+00:00".to_owned();
+    assert_eq!(until(past.try_into().expect("a line of the log")), None);
 
     said.answer(id, item, "It is.\nAnd it is clean.");
     let talk = said.general();

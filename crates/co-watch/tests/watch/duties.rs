@@ -357,9 +357,8 @@ impl Desk {
 
     /// The asks that wait in the developer's queue now.
     pub(crate) fn queue(&self) -> Vec<MessageId> {
-        let now = self.now.now().into();
         self.room
-            .read(|mailroom| mailroom.inbox(DEVELOPER).queue(now).map(|ask| ask.id).collect())
+            .read(|mailroom| mailroom.inbox(DEVELOPER).queue().map(|ask| ask.id).collect())
     }
 
     /// The id of the message logged next.

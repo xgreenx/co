@@ -265,10 +265,7 @@ impl Seats {
 
     /// How many asks `member` has open.
     fn open(&self, member: &str) -> usize {
-        let now = self.desk.duties.clock.now().into();
-        self.desk
-            .room
-            .read(|mailroom| mailroom.inbox(member).queue(now).count())
+        self.desk.room.read(|mailroom| mailroom.inbox(member).queue().count())
     }
 
     /// `member` closes its asks and says no more than that it has them.
@@ -283,7 +280,7 @@ impl Seats {
         let ids: Vec<MessageId> = self
             .desk
             .room
-            .read(|mailroom| mailroom.inbox(member).queue(now).map(|sent| sent.id).collect());
+            .read(|mailroom| mailroom.inbox(member).queue().map(|sent| sent.id).collect());
         let closed = ids.into_iter().map(taken).map(Record::Taken);
         self.desk.room.add(closed.collect()).unwrap();
     }

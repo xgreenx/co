@@ -61,7 +61,7 @@ const NUMBER: &str = "CO_VERSION";
 /// `co version`.
 #[derive(Debug, Args)]
 pub struct VersionArgs {
-    /// The version to bring live, such as 0.3.0, or `back` for the one before the version that main names.
+    /// The version to bring live, such as 0.3.0 or main-1a2b3c4d, or `back` for the one before the version that main names.
     pub to: To,
     /// You looked at the faults that the last look named, and they are no reason to go back: why. It is kept with them, and
     /// the look goes on.

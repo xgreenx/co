@@ -4,7 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{DecisionId, NoteId, PullRequestRef, Repo};
-use co_ledger::notes::{AnyOf, Event, How, Known, NoForm, NoteMoment, On, Program, Shown, Text, Topic, Touch};
+use co_ledger::notes::{AnyOf, Event, How, Known, NoForm, On, Program, Shown, Text, Touch};
 
 /// Opens the answer of a member who can't show the line asked for.
 const UNSHOWN: &str = "can't show it";
@@ -12,6 +12,10 @@ const UNSHOWN: &str = "can't show it";
 const NONE: [&str; 3] = ["", "no", "none"];
 /// Says that a note is for every role or repository.
 const ALL: &str = "all";
+/// What a member does with what no event brings.
+const NO_EVENT: &str = "A note is kept only with the event that brings it: a command's answer, a written or new file, or \
+                        a call. Could co do the right thing by itself, so that nobody has to know it? Then it is no \
+                        note but a fault to mend: co gripe \"<the command, and what co would do>\" --lost <time>";
 /// What `source` says for a line of the writer's own session.
 const SESSION: &str = "session";
 
@@ -32,12 +36,6 @@ pub enum Field {
     Command,
     /// The line where it happened.
     Seen,
-    /// The topic a question stands under.
-    Topic,
-    /// The question.
-    Question,
-    /// Why no program sees the moment.
-    Unseen,
     /// What a program would do.
     Program,
     /// The line that shows the harm.
@@ -57,7 +55,7 @@ pub enum Field {
 }
 
 /// Each field by the name that opens its line, with a right answer.
-const FIELDS: [(Field, &str, &str); 18] = [
+const FIELDS: [(Field, &str, &str); 15] = [
     (
         Field::Text,
         "text",
@@ -72,13 +70,6 @@ const FIELDS: [(Field, &str, &str); 18] = [
         Field::Seen,
         "seen",
         "! [remote rejected] … (refusing to allow a GitHub App to create or update workflow …)",
-    ),
-    (Field::Topic, "topic", "GitHub Actions workflows"),
-    (Field::Question, "question", "Who can push a change to a workflow file?"),
-    (
-        Field::Unseen,
-        "unseen",
-        "it is a judgement while one writes; no command, file or message shows it",
     ),
     (Field::Program, "program", "git push: refuse a branch behind its remote"),
     (
@@ -109,21 +100,11 @@ pub struct Answers(Vec<(Field, String)>);
 
 /// When a note is needed, as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum When {
-    /// At an event.
-    Event {
-        /// The event, whose line the writer can't show or nobody looked for yet.
-        event: Event,
-        /// The line to look for.
-        seen: Option<String>,
-    },
-    /// When a member asks.
-    Topic {
-        /// The question it answers.
-        topic: Topic,
-        /// Why no program sees its moment.
-        unseen: String,
-    },
+pub struct When {
+    /// The event, whose line the writer can't show or nobody looked for yet.
+    pub event: Event,
+    /// The line to look for.
+    pub seen: Option<String>,
 }
 
 /// A line of the writer's session, as written.
@@ -261,61 +242,33 @@ impl Answers {
             .map_err(|error| Field::Text.wrong(error.to_string()))
     }
 
-    /// Why no program sees the moment of a note.
-    fn unseen(&self) -> Result<&str, Wrong> {
-        self.need(Field::Unseen)
-    }
-
-    /// What a member gives a note that is kept already: an event, or why there is none.
-    pub fn moment(&self) -> Result<NoteMoment, Wrong> {
-        if self.first(Field::Unseen).is_some() {
-            let why = self.unseen()?.to_owned();
-            return Ok(NoteMoment::Unseen { why });
-        }
-        match self.on()? {
-            Some(on) => Ok(NoteMoment::Event(self.event(on)?)),
-            None => Err(Field::On.wrong("the note has its topic: name an event, or say in `unseen` why there is none")),
-        }
-    }
-
-    /// When it is needed. One under a topic says why no program sees its moment.
+    /// When it is needed.
     pub fn when(&self) -> Result<When, Wrong> {
-        let Some(on) = self.on()? else {
-            let topic = Topic {
-                topic: self.need(Field::Topic)?.to_owned(),
-                question: self.need(Field::Question)?.to_owned(),
-            };
-            let unseen = self.unseen()?.to_owned();
-            return Ok(When::Topic { topic, unseen });
-        };
-        let mut event = self.event(on)?;
+        let mut event = self.event()?;
         let (seen, why) = match Line::of(self.need(Field::Seen)?) {
             Line::Quoted(quote) => (Some(quote), "nobody looked for it yet".to_owned()),
             Line::Unshown { why } => (None, why),
         };
         event.seen = Shown::Unshown { why };
-        Ok(When::Event { event, seen })
+        Ok(When { event, seen })
     }
 
-    /// The kind of its event; none for a topic.
-    fn on(&self) -> Result<Option<On>, Wrong> {
-        Ok(Some(match self.need(Field::On)? {
-            "answer" => On::Answer,
-            "written" => On::Written,
-            "created" => On::Created,
-            "message" => On::Message,
-            "call" => On::Call,
-            "topic" => return Ok(None),
-            other => {
-                return Err(Field::On.wrong(format!(
-                    "{other:?} is none of answer, written, created, message, call and topic"
-                )));
-            }
-        }))
+    /// The kind of its event.
+    fn on(&self) -> Result<On, Wrong> {
+        match self.first(Field::On).unwrap_or_default() {
+            "answer" => Ok(On::Answer),
+            "written" => Ok(On::Written),
+            "created" => Ok(On::Created),
+            "call" => Ok(On::Call),
+            other => Err(Field::On.wrong(format!(
+                "{other:?} is none of answer, written, created and call. {NO_EVENT}"
+            ))),
+        }
     }
 
-    /// The event `on` with its words.
-    fn event(&self, on: On) -> Result<Event, Wrong> {
+    /// Its event, with its words.
+    pub fn event(&self) -> Result<Event, Wrong> {
+        let on = self.on()?;
         let has = self.either(Field::Has)?;
         if has.is_empty() {
             return Err(Field::Has.wrong("an event needs the words that stand in it"));
