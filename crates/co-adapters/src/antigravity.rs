@@ -6,6 +6,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{CliTokens, Command, CommandRunner, Env, LimitWindow, PlanLimit, System, pattern};
@@ -37,6 +38,11 @@ const TOOLS: [&str; 4] = ["read_file", "edit_file", "write_file", "run_command"]
 /// get to check it in time. A new
 /// release is recorded again (`tests/antigravity/RECORDING.md`), and the tests show a change to this text.
 const SIGNED_OUT: &str = "Error: authentication required.";
+
+/// How `antigravity login --status` starts its stderr line when it finds no sign-in. It exits 1 for any trouble.
+const NO_SIGN_IN: &[u8] = b"Error: not signed in";
+/// How long `antigravity login --status` may run.
+const STATUS_WITHIN: Duration = Duration::from_secs(30);
 
 /// How a turn's error reads when the conversation the summon resumes is gone, around the conversation's id.
 const NO_CONVERSATION: (&str, &str) = ("conversation \"", "\" not found");
@@ -242,8 +248,6 @@ impl ReadUsage for AgyUsage {
 struct Antigravity {
     executable: PathBuf,
     model: String,
-    /// The member's home, once set up.
-    home: Option<PathBuf>,
 }
 
 impl Antigravity {
@@ -252,7 +256,6 @@ impl Antigravity {
         Ok(Antigravity {
             executable: install.executable,
             model: install.model,
-            home: None,
         })
     }
 }
@@ -320,8 +323,7 @@ impl Adapter for Antigravity {
         vec![("AGY_CLI_DISABLE_AUTO_UPDATE", "true".to_owned())]
     }
 
-    fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError> {
-        self.home = Some(home.to_owned());
+    fn setup(&mut self, card: &Card, _home: &Path) -> Result<Vec<Written>, AdapterError> {
         let agent = FrontMatter { card };
         let settings = Settings {
             enable_terminal_sandbox: false,
@@ -339,6 +341,33 @@ impl Adapter for Antigravity {
                 text: settings + "\n",
             },
         ])
+    }
+
+    /// By `antigravity login --status`.
+    fn signed_in(&self, _card: &Card, home: &Path) -> Result<(), AdapterError> {
+        let argv = [
+            self.executable.display().to_string(),
+            "login".to_owned(),
+            "--status".to_owned(),
+        ];
+        let ran = |source| AdapterError::Run {
+            vendor: Vendor::Antigravity,
+            source,
+        };
+        let done = System::default()
+            .run(&Command::new(argv, STATUS_WITHIN).env(Env::of_member(home, &self.env())))
+            .map_err(ran)?;
+        if done.stderr.starts_with(NO_SIGN_IN) {
+            return Err(AdapterError::SignIn {
+                vendor: Vendor::Antigravity,
+                why: format!(
+                    "is missing: the member needs `antigravity login` with its own HOME={}, which {OWNER} runs in a \
+                     terminal",
+                    home.display()
+                ),
+            });
+        }
+        done.checked().map(drop).map_err(ran)
     }
 
     fn skills(&self) -> PathBuf {
@@ -379,19 +408,7 @@ impl Adapter for Antigravity {
 
     fn heard(&mut self, from: Output, line: &str) -> Option<Heard> {
         match from {
-            Output::Stderr => line.starts_with(SIGNED_OUT).then(|| {
-                let home = self
-                    .home
-                    .as_ref()
-                    .map_or_else(String::new, |home| format!("={}", home.display()));
-                Heard::SignedOut(AdapterError::SignIn {
-                    vendor: Vendor::Antigravity,
-                    why: format!(
-                        "is missing: the member needs `antigravity login` with its own HOME{home}, which {OWNER} runs \
-                         in a terminal"
-                    ),
-                })
-            }),
+            Output::Stderr => line.starts_with(SIGNED_OUT).then_some(Heard::SignedOut),
             Output::Stdout => match serde_json::from_str::<Event>(line) {
                 Ok(Event::Init { conversation_id }) if !conversation_id.is_empty() => {
                     Some(Heard::Started(Conversation(conversation_id)))

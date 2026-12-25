@@ -213,15 +213,15 @@ struct Running {
     spent: Option<CliTokens>,
     /// A line said the conversation it resumed is gone.
     lost: bool,
-    /// A line said the CLI holds no sign-in: what the owner does then.
-    signed_out: Option<String>,
+    /// A line said the CLI holds no sign-in.
+    signed_out: bool,
     /// The launcher stopped it: its exit counts toward no crash loop.
     stopped: bool,
 }
 
 /// Why a summon failed.
 enum Why {
-    /// The CLI said that it holds no sign-in: what the owner does then.
+    /// The CLI's status said that it holds no sign-in: what the owner does then.
     SignedOut(String),
     /// It broke, or gave no answer.
     Broke(String),
@@ -230,7 +230,7 @@ enum Why {
 /// A failed summon, as a crash loop counts it.
 struct Failure {
     at: Instant,
-    /// The CLI said that it holds no sign-in.
+    /// The CLI's status said that it holds no sign-in.
     signed_out: bool,
 }
 
@@ -251,6 +251,8 @@ pub struct Launcher<'m> {
     backoff: Duration,
     limit: Duration,
     failures: VecDeque<Failure>,
+    /// How many summons since the last done turn the CLI refused for a sign-in that its status doesn't miss.
+    refused: usize,
     halted: bool,
     /// A signal heard while the loop waited on a stopping process.
     signal: Option<i32>,
@@ -298,6 +300,7 @@ impl<'m> Launch<'m> {
             backoff: timing.backoff_first,
             limit: timing.limit_first,
             failures: VecDeque::new(),
+            refused: 0,
             halted: false,
             signal: None,
             summoned: BTreeSet::new(),
@@ -522,9 +525,9 @@ impl Launcher<'_> {
                 self.keep(conversation);
                 self.end(Ended::Done);
             }
-            Some(Heard::SignedOut(why)) => {
+            Some(Heard::SignedOut) => {
                 if let Some(running) = &mut self.running {
-                    running.signed_out = Some(why.to_string());
+                    running.signed_out = true;
                 }
             }
             Some(Heard::Unread(line)) => tracing::warn!(
@@ -714,7 +717,7 @@ impl Launcher<'_> {
             ended: None,
             spent: None,
             lost: false,
-            signed_out: None,
+            signed_out: false,
             stopped: false,
         });
     }
@@ -765,6 +768,7 @@ impl Launcher<'_> {
         match (running.ended, running.signed_out) {
             (Some(Ended::Done), _) => {
                 self.failures.clear();
+                self.refused = 0;
                 self.backoff = timing.backoff_first;
                 self.limit = timing.limit_first;
                 self.ask = Some(now);
@@ -784,9 +788,9 @@ impl Launcher<'_> {
                 self.ask = Some(now + self.limit.max(lifts));
                 self.limit = (self.limit * 2).min(timing.limit_max);
             }
-            (_, Some(why)) => self.failed(Why::SignedOut(why)),
-            (Some(Ended::Failed(error)), None) => self.failed(Why::Broke(format!("its turn failed: {error}"))),
-            (None, None) => self.failed(Why::Broke(format!("its CLI exited ({status:?}) before its turn ended"))),
+            (_, true) => self.signed_out(),
+            (Some(Ended::Failed(error)), false) => self.failed(Why::Broke(format!("its turn failed: {error}"))),
+            (None, false) => self.failed(Why::Broke(format!("its CLI exited ({status:?}) before its turn ended"))),
         }
     }
 
@@ -845,6 +849,41 @@ impl Launcher<'_> {
         }
     }
 
+    /// Asks the CLI's status after it said at a summon that it holds no sign-in, as it does of one that stands when its
+    /// check ran out of time. Only a status that says so too counts toward a halt.
+    fn signed_out(&mut self) {
+        let home = self.launch.folder.join(STATE);
+        match self.launch.adapter.signed_in(&self.launch.card, &home) {
+            Err(error @ AdapterError::SignIn { .. }) => self.failed(Why::SignedOut(error.to_string())),
+            Ok(()) => self.refused("its own status says the sign-in stands"),
+            Err(error) => self.refused(&format!("its own status gave no answer: {error}")),
+        }
+    }
+
+    /// Summons the member again after the longest backoff. The managers hear once when it goes on for as many summons
+    /// as make a crash loop.
+    fn refused(&mut self, status: &str) {
+        let timing = self.launch.timing;
+        self.refused += 1;
+        self.ask = Some(Instant::now() + timing.backoff_max);
+        tracing::warn!(
+            member = %self.launch.member,
+            %status,
+            times = self.refused,
+            "co_staff::harness::launcher::Launcher::refused: the CLI asked for a sign-in"
+        );
+        if self.refused == timing.crash_ends {
+            self.tell(&format!(
+                "launcher for {}: its {} CLI asked for a sign-in at {} summons in a row, and {status}. It summons the \
+                 member again every {:?}.",
+                self.launch.member,
+                self.launch.adapter.vendor(),
+                self.refused,
+                timing.backoff_max
+            ));
+        }
+    }
+
     /// Counts a failed summon, and halts the member on a crash loop; else the next summon waits the backoff. The halt
     /// names a missing sign-in only when each summon of the loop said so.
     fn failed(&mut self, why: Why) {
@@ -866,7 +905,7 @@ impl Launcher<'_> {
         if self.failures.len() >= timing.crash_ends {
             let summons = self.failures.len();
             let why = match self.failures.iter().all(|failure| failure.signed_out) {
-                true => format!("{said}; it said so at {summons} summons in a row"),
+                true => format!("{said}; its own status said so at {summons} summons in a row"),
                 false => format!(
                     "its {} CLI failed {summons} summons in a row within {:?}; the last: {said}",
                     self.launch.adapter.vendor(),
@@ -893,11 +932,15 @@ impl Launcher<'_> {
              gui/$(id -u)/{LAUNCHD_PREFIX}.harness.{member}` starts a new launcher."
         );
         tracing::warn!(member = %member, %why, "co_staff::harness::launcher::Launcher::halt: halted the member");
-        if let Err(unanswered) = self.launch.mail.tell_managers(&text) {
+        self.tell(&text);
+    }
+
+    fn tell(&self, text: &str) {
+        if let Err(unanswered) = self.launch.mail.tell_managers(text) {
             tracing::warn!(
-                member = %member,
+                member = %self.launch.member,
                 %unanswered,
-                "co_staff::harness::launcher::Launcher::halt: the managers' notice did not go"
+                "co_staff::harness::launcher::Launcher::tell: the managers' notice did not go"
             );
         }
     }

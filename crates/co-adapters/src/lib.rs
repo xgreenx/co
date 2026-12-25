@@ -218,8 +218,8 @@ pub enum Heard {
     /// it, as for [`Heard::Started`].
     Finished(Conversation),
     /// The CLI says that it holds no sign-in. It can say so of one that stands, when its check ran out of time: the
-    /// summon counts as failed, and only such answers alone, as many as make a crash loop, halt the member.
-    SignedOut(AdapterError),
+    /// launcher asks [`Adapter::signed_in`].
+    SignedOut,
     /// A line the adapter cannot read, for the launcher's log.
     Unread(String),
 }
@@ -313,9 +313,13 @@ pub trait Adapter: Send {
     fn env(&self) -> Vec<(&'static str, String)>;
 
     /// The files written under the CLI's `home` before each summon: its settings and the card. A file the CLI's own
-    /// sign-in writes too is rebuilt on what the sign-in left there. A missing sign-in counts as
-    /// [`Heard::SignedOut`] does, and a command that gave no answer as a failed summon; any other error halts the member.
+    /// sign-in writes too is rebuilt on what the sign-in left there. A missing sign-in and a command that gave no
+    /// answer count as a failed summon; any other error halts the member.
     fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError>;
+
+    /// Whether the CLI's `home` holds a sign-in, by the CLI's own status: [`AdapterError::SignIn`] with the owner's step
+    /// where it holds none, another error where the status gave no answer.
+    fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError>;
 
     /// The folder under the CLI's home it reads skills from.
     fn skills(&self) -> PathBuf;
