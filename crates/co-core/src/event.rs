@@ -845,10 +845,12 @@ struct Named {
     commit: Option<String>,
     #[serde(default)]
     head: Option<String>,
+    #[serde(default)]
+    release: Option<String>,
 }
 
 impl Named {
-    /// Whether `line` of `kind` holds a text that names no pull request, no subject or no commit where it is to name
+    /// Whether `line` of `kind` holds a text that names no pull request, no release, no subject or no commit where it is to name
     /// one. An empty text names no commit either, but where the field may be without one.
     fn misnamed(kind: &str, line: &str) -> bool {
         fn names_no<T: FromStr>(text: &Option<String>) -> bool {
@@ -860,6 +862,7 @@ impl Named {
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
             "pr" | "pr-row" | "outside" | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
             "held" => names_no::<PullRequestRef>(&named.url) || names_no::<PullRequestRef>(&named.until),
+            "published" => names_no::<ReleaseRef>(&named.release),
             "act-granted" => names_no::<PullRequestRef>(&named.subject),
             "merged" => names_no::<PullRequestRef>(&named.subject) || names_no::<Sha>(&named.sha),
             "message" | "verdict" => {

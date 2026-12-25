@@ -130,6 +130,11 @@ pub enum SubjectError {
     /// It is no workflow run's link, where only a run is taken.
     #[error("not a run's link: {0:?}; use https://github.com/<owner>/<repo>/actions/runs/<id>")]
     Run(String),
+    /// It is no release, where only a release is taken.
+    #[error(
+        "not a release: {0:?}; use https://github.com/<owner>/<repo>/releases/tag/<tag> or release:<owner>/<repo>@<tag>"
+    )]
+    Release(String),
     /// It is nothing a verdict judges.
     #[error(
         "not a PR link, a release, a push or a route: {0:?}; use https://github.com/<owner>/<repo>/pull/<n>, \
@@ -233,7 +238,7 @@ impl FromStr for ReleaseRef {
     type Err = SubjectError;
 
     fn from_str(text: &str) -> Result<ReleaseRef, SubjectError> {
-        let error = || SubjectError::Subject(text.to_owned());
+        let error = || SubjectError::Release(text.to_owned());
         let found = RELEASE.captures(text).or_else(|| RELEASE_PAGE.captures(text));
         let found = found.ok_or_else(error)?;
         Ok(ReleaseRef {
