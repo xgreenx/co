@@ -7,13 +7,8 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Condvar, Mutex};
 use std::{iter, slice};
 
-<<<<<<< HEAD
 use co_core::{Acts, At, Clock, Doer, Refusal, Sha, Whole as _};
-use co_github::{Act, ActError, Acting, Before, HeldBack, Seen};
-=======
-use co_core::{Acts, At, Clock, Doer, Refusal, Whole as _};
 use co_github::{Act, ActError, Acting, Before, HeldBack, Seen, WaitsOn};
->>>>>>> a-press-waits
 use co_store::called::called;
 use co_store::roster::RosterError;
 use co_store::store::ReadStore;
