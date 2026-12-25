@@ -1,0 +1,250 @@
+//! Which of its role's questions a reviewer is asked as a task goes on: at a later head, beside another reviewer, on
+//! another pull request.
+
+use co_core::{Assigned, PrLinked, Sha, Verdict};
+use co_fixtures::tasks::{HEAD, URL, pull};
+use co_review::answers::AskedAt;
+
+use crate::answers::{Case, OwnEntry};
+use crate::findings::{DROPPED, Found};
+use crate::fixture::{Outcome, approve};
+
+/// Six questions of a developer, three at a time and the first two first, and the one that ends every review.
+const PICKS: &str = r#"
+author = "Show each."
+reviewer = "Before your verdict."
+asked_at_once = { small = 3, large = 4, lines = 10, review = 3, first = 2 }
+closing = { name = "claim", text = "Which claim did you check?", card = "cards/developer.md:9" }
+[[set]]
+name = "own-first"
+role = "developer"
+any = true
+question = [
+    { name = "caller", text = "Who calls it?", card = "cards/developer.md:1" },
+    { name = "same", text = "Is it there already?", card = "cards/developer.md:2" },
+    { name = "simpler", text = "Is there a simpler way?", card = "cards/developer.md:3" },
+]
+[[set]]
+name = "own-shape"
+role = "developer"
+scopes = ["stored-shape"]
+question = [{ name = "shape", text = "Who reads it?", card = "cards/developer.md:4" }]
+[[set]]
+name = "own-sql"
+role = "developer"
+scopes = ["sql"]
+question = [{ name = "plan", text = "Which index?", card = "cards/developer.md:5" }]
+[[set]]
+name = "own-last"
+role = "developer"
+any = true
+question = [
+    { name = "names", text = "Is it named for what it is?", card = "cards/developer.md:6" },
+    { name = "hack", text = "Is it a hack?", card = "cards/developer.md:7" },
+]
+"#;
+const SCOPES: &str = r#"
+comment = '^\s*//'
+[[scope]]
+name = "stored-shape"
+files = ['\.rs$']
+added = ['Serialize']
+[[scope]]
+name = "sql"
+files = ['\.rs$']
+added = ['SELECT']
+"#;
+/// The change with a stored shape, and with a statement beside it.
+const SHAPE: &[&str] = &["#[derive(Serialize)]", "struct Row;"];
+const STATEMENT: &[&str] = &["#[derive(Serialize)]", "struct Row;", "const Q: &str = \"SELECT 1\";"];
+
+/// The head called by the digit `n`.
+fn head(n: u8) -> String {
+    n.to_string().repeat(40)
+}
+
+impl Case {
+    /// PR 9 with a stored shape, read by the developers `peer` and `second`.
+    fn picks() -> Outcome<Case> {
+        let mut case = Case::by_role()?;
+        case.set("questions.toml", PICKS)?;
+        case.set("scopes.toml", SCOPES)?;
+        case.push(HEAD, SHAPE);
+        let second = Assigned {
+            role: "developer".into(),
+            member: "local_second".into(),
+            name: "dry-second".into(),
+            repo: None,
+            reviews: "local_developer".into(),
+        };
+        case.desk.write_to(&case.desk.task, "manager", second)?;
+        Ok(case)
+    }
+
+    /// The names of the questions `key` is asked about `url` at the head of the change.
+    fn names(&self, key: &str, url: &str) -> Outcome<Vec<String>> {
+        let at = AskedAt {
+            task_id: &self.desk.task,
+            pr: &pull(url),
+            sha: &self.head,
+        };
+        let said = self
+            .desk
+            .co(key)
+            .ask_reviewer(&self.github, at, None)?
+            .ok_or("nothing")?;
+        Ok(names(&said))
+    }
+
+    /// The approve of `key` on PR 9 at `sha`, on record without an answer.
+    fn approved(&self, key: &str, sha: &Sha) -> Outcome {
+        let given = Verdict {
+            sha: Some(sha.clone()),
+            ..approve(URL, "developer", &["developer"])
+        };
+        self.desk.write_to(&self.desk.task, key, given)
+    }
+}
+
+/// The questions that `said` lists.
+fn names(said: &str) -> Vec<String> {
+    let listed = said.lines().filter_map(|line| line.strip_prefix("- "));
+    let name = |line: &str| line.split([' ', ':']).next().unwrap_or_default().to_owned();
+    listed.map(name).collect()
+}
+
+/// Breaks: leave out the role's first two or the closing one; ask one that the change is in no scope of; put one that
+/// fits by its scope after those that fit any change.
+#[test]
+fn a_first_review_is_asked_the_role_s_first_then_what_fits_the_change() -> Outcome {
+    let case = Case::picks()?;
+    assert_eq!(case.names("peer", URL)?, ["caller", "same", "shape", "claim"]);
+    Ok(())
+}
+
+/// Breaks: count by the reviewer; hand out the picks of a verdict without recording them at once.
+#[test]
+fn two_reviewers_at_one_head_share_no_question_but_the_closing_one() -> Outcome {
+    let case = Case::picks()?;
+    case.names("peer", URL)?;
+    assert_eq!(case.names("second", URL)?, ["simpler", "names", "hack", "claim"]);
+
+    let case = Case::picks()?;
+    let peer = names(&case.weigh("peer", &[], &[])?.said);
+    let second = names(&case.weigh("second", &[], &[])?.said);
+    assert_eq!(peer, ["caller", "same", "shape", "claim"]);
+    assert_eq!(second, ["simpler", "names", "hack", "claim"]);
+    Ok(())
+}
+
+/// Breaks: count by the head; put the role's order before what the change since touches; ask at random once all were
+/// asked.
+#[test]
+fn each_later_head_is_asked_what_was_not_asked_yet_then_the_longest_ago() -> Outcome {
+    let mut case = Case::picks()?;
+    case.names("peer", URL)?;
+    case.approved("peer", &case.head)?;
+    case.push(&head(1), STATEMENT);
+    assert_eq!(case.names("peer", URL)?, ["plan", "simpler", "names", "claim"]);
+    case.approved("peer", &case.head)?;
+    case.push(&head(2), STATEMENT);
+    assert_eq!(case.names("peer", URL)?, ["hack", "caller", "same", "claim"]);
+    Ok(())
+}
+
+/// Break: count a question as asked where its reviewer left without a verdict.
+#[test]
+fn a_head_left_without_a_verdict_uses_up_no_question() -> Outcome {
+    let mut case = Case::picks()?;
+    case.names("peer", URL)?;
+    case.push(&head(1), SHAPE);
+    assert_eq!(case.names("second", URL)?, ["caller", "same", "shape", "claim"]);
+    Ok(())
+}
+
+/// Breaks: pick anew for a reviewer who asks again at one head; record it twice.
+#[test]
+fn a_reviewer_keeps_its_questions_at_one_head() -> Outcome {
+    let case = Case::picks()?;
+    let first = case.names("peer", URL)?;
+    case.names("second", URL)?;
+    assert_eq!(case.names("peer", URL)?, first);
+    assert_eq!(names(&case.weigh("peer", &[], &[])?.said), first);
+    assert_eq!(case.recorded("review-asked")?.len(), 2, "once for each reviewer");
+    Ok(())
+}
+
+/// Breaks: never ask again whether a finding is mended; ask it at each later head.
+#[test]
+fn a_question_that_led_to_a_finding_comes_back_once() -> Outcome {
+    let mut case = Case::picks()?;
+    let found = Found {
+        place: "src/net.rs:1",
+        ..DROPPED
+    };
+    let led = OwnEntry {
+        question: "same",
+        shown: Some("src/net.rs:1"),
+        cannot: None,
+        finding: Some(1),
+    };
+    case.names("peer", URL)?;
+    case.own("peer", &[found], &[led])?;
+    let at = case.head.clone();
+    case.push(&head(1), SHAPE);
+    let said = case.before("second")?.ok_or("nothing")?;
+    let mended =
+        format!("- same (by it dry-peer found \"drops the row.\" at {at}: is it mended?): Is it there already?");
+    assert!(said.contains(&mended), "{said}");
+    assert_eq!(names(&said), ["same", "simpler", "names", "claim"]);
+    assert_eq!(case.before("second")?, Some(said), "the same head");
+    assert_eq!(case.names("peer", URL)?, ["hack", "caller", "shape", "claim"]);
+    case.approved("second", &case.head)?;
+    case.push(&head(2), SHAPE);
+    let later = case.before("peer")?.ok_or("nothing")?;
+    assert!(!later.contains("mended"), "{later}");
+    Ok(())
+}
+
+/// Break: start each pull request of a task over.
+#[test]
+fn another_pull_request_of_the_task_goes_on_where_the_first_stopped() -> Outcome {
+    let mut case = Case::picks()?;
+    case.names("peer", URL)?;
+    let ten = URL.replace("/pull/9", "/pull/10");
+    assert_ne!(ten, URL);
+    let linked = PrLinked {
+        url: pull(&ten),
+        author: String::new(),
+    };
+    case.desk.write_to(&case.desk.task, "developer", linked)?;
+    case.github.add(&ten, HEAD, &["src/net.rs"]);
+    assert_eq!(case.names("peer", &ten)?, ["simpler", "names", "hack", "claim"]);
+    Ok(())
+}
+
+/// Break: take lines that name only questions the settings hold no longer for a review of the role.
+#[test]
+fn questions_of_older_settings_make_no_review_the_later_one() -> Outcome {
+    let case = Case::by_role()?;
+    case.names("peer", URL)?;
+    case.set("questions.toml", PICKS)?;
+    case.set("scopes.toml", SCOPES)?;
+    assert_eq!(case.names("peer", URL)?, ["caller", "same", "shape", "claim"]);
+    Ok(())
+}
+
+/// Break: ask one question twice, or none, where the role has fewer than a review asks.
+#[test]
+fn a_role_with_fewer_questions_than_places_is_asked_each_once() -> Outcome {
+    let case = Case::picks()?;
+    case.set("questions.toml", &PICKS.replace("review = 3", "review = 30"))?;
+    let all = ["caller", "same", "shape", "simpler", "names", "hack", "claim"];
+    assert_eq!(case.names("peer", URL)?, all);
+    let mut second = case.names("second", URL)?;
+    second.sort_unstable();
+    let mut sorted = all.map(str::to_owned);
+    sorted.sort_unstable();
+    assert_eq!(second, sorted);
+    Ok(())
+}

@@ -30,6 +30,9 @@ pub struct QuestionSets {
     /// The lot that leaves half of the pull requests without the sets; none asks them of each.
     #[serde(default)]
     by_lot: Option<ByLot>,
+    /// The question that ends every review, whatever its role; none for no such question.
+    #[serde(default)]
+    closing: Option<SetQuestion>,
     /// The sets.
     #[serde(default)]
     set: Vec<QuestionSet>,
@@ -45,9 +48,12 @@ struct AtOnce {
     large: usize,
     /// The added and removed lines from which a change is no small one.
     lines: u64,
-    /// Of a reviewer; none for no limit.
+    /// Of a reviewer, beside the closing one; none for no limit.
     #[serde(default)]
     review: Option<usize>,
+    /// How many of them are the first of the role, in its first review of a task.
+    #[serde(default)]
+    first: usize,
 }
 
 /// Half of the pull requests, drawn by the names of their branches, are asked one question where the others are asked the
@@ -92,8 +98,21 @@ pub struct SetQuestion {
     pub card: CardLine,
 }
 
-/// A question of a reviewer's role that fits a change.
+/// What the reviewers in a role are asked about a change.
 #[derive(Debug)]
+pub(crate) struct OfRole<'a> {
+    /// The role's questions, in the file's order.
+    pub(crate) all: Vec<RoleQuestion<'a>>,
+    /// The one that ends every review.
+    pub(crate) closing: Option<RoleQuestion<'a>>,
+    /// How many of the first the role's first review of a task is asked.
+    pub(crate) first: usize,
+    /// How many one review is asked beside the closing one.
+    pub(crate) places: usize,
+}
+
+/// A question for the reviewers of a change.
+#[derive(Clone, Debug)]
 pub(crate) struct RoleQuestion<'a> {
     /// Its name.
     pub(crate) name: &'a QuestionName,
@@ -101,6 +120,8 @@ pub(crate) struct RoleQuestion<'a> {
     pub(crate) text: &'a str,
     /// The scopes of its set that the change is in; none for one asked of any change.
     pub(crate) scopes: Vec<&'a InScope>,
+    /// Whether the change is in one, or it is asked of any.
+    pub(crate) fits: bool,
 }
 
 /// A line of a file that holds a rule.
@@ -137,7 +158,7 @@ pub enum QuestionsError {
         /// The second.
         question: QuestionName,
     },
-    /// Two sets have one name, or a set has that of the calls or of the lot.
+    /// Two sets have one name, or a set has that of the calls, of the lot or of the closing question.
     #[error("{QUESTIONS}: two sets are called {0}")]
     SameSet(SetName),
     /// It isn't said, or said twice, which changes a set is asked of.
@@ -216,7 +237,8 @@ impl Questions {
             .sets
             .iter()
             .flat_map(|sets| &sets.set)
-            .flat_map(|set| &set.question);
+            .flat_map(|set| &set.question)
+            .chain(self.sets.iter().filter_map(|sets| sets.closing.as_ref()));
         of_calls
             .or_else(|| {
                 of_sets
@@ -233,16 +255,16 @@ impl Questions {
             large,
             lines: from,
             review: _,
+            first: _,
         } = self.sets.as_ref()?.asked_at_once;
         Some(if lines < from { small } else { large })
     }
 
-    /// Whether a set is put to reviewers.
+    /// Whether reviewers are asked anything.
     pub(crate) fn asks_reviewers(&self) -> bool {
         self.sets
-            .iter()
-            .flat_map(|sets| &sets.set)
-            .any(|set| set.role.is_some())
+            .as_ref()
+            .is_some_and(|sets| sets.closing.is_some() || sets.set.iter().any(|set| set.role.is_some()))
     }
 
     /// What a reviewer reads above the questions of its role.
@@ -250,27 +272,31 @@ impl Questions {
         self.sets.as_ref().map_or("", |sets| sets.reviewer.trim())
     }
 
-    /// The questions that a reviewer in `role` is asked about a change in `scopes`, in the file's order, up to the limit.
-    pub(crate) fn of_role<'a>(&'a self, role: &RoleKey, scopes: &'a [InScope]) -> Vec<RoleQuestion<'a>> {
-        let Some(sets) = &self.sets else {
-            return Vec::new();
-        };
+    /// What a reviewer in `role` may be asked about a change in `scopes`; none where no set is there.
+    pub(crate) fn of_role<'a>(&'a self, role: &RoleKey, scopes: &'a [InScope]) -> Option<OfRole<'a>> {
+        let sets = self.sets.as_ref()?;
         let of_role = sets.set.iter().filter(|set| set.role.as_ref() == Some(role));
-        let fitting = of_role.filter_map(|set| {
+        let all = of_role.flat_map(|set| {
             let of_set = |one: &&InScope| set.scopes.contains(&one.scope);
             let scopes: Vec<&InScope> = scopes.iter().filter(of_set).collect();
-            (set.any || !scopes.is_empty()).then_some((set, scopes))
-        });
-        fitting
-            .flat_map(|(set, scopes)| {
-                set.question.iter().map(move |question| RoleQuestion {
-                    name: &question.name,
-                    text: &question.text,
-                    scopes: scopes.clone(),
-                })
+            set.question.iter().map(move |question| RoleQuestion {
+                name: &question.name,
+                text: &question.text,
+                fits: set.any || !scopes.is_empty(),
+                scopes: scopes.clone(),
             })
-            .take(sets.asked_at_once.review.unwrap_or(usize::MAX))
-            .collect()
+        });
+        Some(OfRole {
+            all: all.collect(),
+            closing: sets.closing.as_ref().map(|question| RoleQuestion {
+                name: &question.name,
+                text: &question.text,
+                scopes: Vec::new(),
+                fits: true,
+            }),
+            first: sets.asked_at_once.first,
+            places: sets.asked_at_once.review.unwrap_or(usize::MAX),
+        })
     }
 
     /// The lines that put the change of `files` in a scope.
@@ -339,7 +365,15 @@ impl QuestionSets {
         let (mut names, mut texts): (HashSet<&QuestionName>, HashSet<&str>) =
             of_calls.map(|(name, text)| (name, text.trim())).unzip();
         names.insert(&once_more);
-        let mut sets = HashSet::from([SetName::calls(), SetName::once_more()]);
+        if let Some(closing) = &self.closing
+            && (!names.insert(&closing.name) || !texts.insert(closing.text.trim()))
+        {
+            return Err(QuestionsError::Twice {
+                set: SetName::closing(),
+                question: closing.name.clone(),
+            });
+        }
+        let mut sets = HashSet::from([SetName::calls(), SetName::once_more(), SetName::closing()]);
         for set in &self.set {
             if !sets.insert(set.name.clone()) {
                 return Err(QuestionsError::SameSet(set.name.clone()));
