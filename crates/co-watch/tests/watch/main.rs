@@ -14,6 +14,7 @@ mod deadline;
 mod deploys;
 mod diskspace;
 mod dockerkeep;
+mod dockertests;
 mod drillwatch;
 mod duerows;
 mod duties;

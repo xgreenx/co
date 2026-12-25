@@ -9,7 +9,7 @@ use co_watch::listed::FirstFew;
 use serde::{Deserialize, Serialize};
 
 use crate::Company;
-use crate::cmd::hook::labelled::{Labels, Taker, Unlabelled};
+use crate::cmd::hook::labelled::{Taker, Unlabelled};
 use crate::cmd::hook::misread::{Misread, Repair};
 use crate::cmd::hook::post::Kept;
 
@@ -41,7 +41,7 @@ pub struct ShellToml {
     pub(crate) instead: BTreeMap<String, String>,
     /// The labels of a member's containers; without them none gets one.
     #[serde(default)]
-    container: Option<Labels>,
+    pub(crate) container: Option<Labels>,
 }
 
 impl ShellToml {
