@@ -530,7 +530,7 @@ impl Planned {
                     ),
                     false => format!(
                         "{id} is held for nothing that `co` can see end, so nobody hears when it may go on: name the \
-                         request, release, day or question, as in `held (until 2026-12-24)`"
+                         request, release, run, day or question, as in `held (until 2026-12-24)`"
                     ),
                 });
             }

@@ -188,13 +188,13 @@ fn a_covers_check_names_one_decision_id() {
         "covers:P-0002,P-0003",
         "covers:P-0002\n",
     ];
-    let checks: Vec<String> = ["build", "P-42", "cover:P-1"]
-        .into_iter()
-        .chain(named)
-        .chain(misnamed)
-        .map(str::to_owned)
-        .collect();
-    assert_eq!(Verdict::misnamed_covers(&checks), misnamed);
+    let covers = |check: &str| Verdict::covers(&["build".to_owned(), check.to_owned()]).map(|id| id.to_string());
+    for check in named {
+        assert_eq!(covers(check).as_deref(), check.strip_prefix(Verdict::COVERS), "{check}");
+    }
+    for check in misnamed.into_iter().chain(["P-0002", "cover:P-0001"]) {
+        assert_eq!(covers(check), None, "{check:?}");
+    }
 }
 
 /// `fixtures/event/typed.jsonl`: two verdicts as the live logs hold them, a typed review of the whole change and a
