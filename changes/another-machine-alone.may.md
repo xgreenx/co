@@ -1,0 +1,1 @@
+- **`co run add --server "<why>"` keeps a run off this machine:** it goes to the machine that `away` in `lanes.toml` names, or waits until that one may answer again. A clone in the work folder of a member of another harness than Claude Code has this by itself. An `away` script ends with 77 for a run that may never go there, and with 75, as before, where nothing answers now.

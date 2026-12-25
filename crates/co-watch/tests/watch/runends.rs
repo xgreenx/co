@@ -57,6 +57,7 @@ impl Case {
             front: None,
             alone: false,
             mac: None,
+            server: None,
             part: None,
         }
     }

@@ -3,12 +3,13 @@
 
 use std::fs::{self, File};
 use std::io::{BufRead as _, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use co_core::{At, Home};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
+use co_fixtures::renamed::Renamed;
 use co_fixtures::tasks::{TaskFolder, session};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
@@ -24,6 +25,7 @@ const AT: &str = "2026-12-17T10:00:00+00:00";
 struct Case {
     folder: TaskFolder,
     home: TempDir,
+    program: PathBuf,
 }
 
 impl Case {
@@ -31,6 +33,7 @@ impl Case {
         let case = Case {
             folder: TaskFolder::open(),
             home: tempfile::tempdir().expect("a home"),
+            program: env!("CARGO_BIN_EXE_co").into(),
         };
         for (name, role) in [("lead", "team-lead"), ("ada", "developer"), ("grace", "developer")] {
             case.staff(Change::Hired {
@@ -66,11 +69,15 @@ impl Case {
 
     /// `co run <args>` by the member `name`, in the clone.
     fn run(&self, name: &str, args: &[&str]) -> Output {
+        self.run_in(&self.path("clone"), name, args)
+    }
+
+    fn run_in(&self, folder: &Path, name: &str, args: &[&str]) -> Output {
         let path = std::env::var("PATH").expect("a PATH");
-        Command::new(env!("CARGO_BIN_EXE_co"))
+        Command::new(&self.program)
             .arg("run")
             .args(args)
-            .current_dir(self.path("clone"))
+            .current_dir(folder)
             .env_clear()
             .env("PATH", format!("{}:{path}", self.path("bin").display()))
             .env("HOME", self.home.path())
@@ -162,6 +169,83 @@ fn a_program_the_settings_do_not_list_is_refused_and_not_queued() {
         );
     }
     assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");
+}
+
+/// Breaks: queue the run for this machine; or leave the harness of the clone's owner out of account.
+#[test]
+fn a_run_for_another_machine_alone_is_never_queued_for_this_one() {
+    let case = Case::new();
+    let test = ["--", "cargo", "test", "a_name"];
+    let said = case.refused("ada", &[&["add", "--server", "an outsider's code"], &test[..]].concat());
+    assert!(said.contains("(an outsider's code)"), "{said}");
+    case.staff(Change::Hired {
+        at: at(),
+        session: "local_joan".to_owned(),
+        name: "joan".to_owned(),
+        role: "developer".to_owned(),
+        harness: "codex".to_owned(),
+    });
+    let work = Home::at(case.home.path()).work();
+    for (folder, runs) in [("joan/clone", false), ("joanna/clone", true), ("ada/clone", true)] {
+        let folder = work.join(folder);
+        fs::create_dir_all(&folder).expect("a folder");
+        folder.init("main");
+        for mac in [&["--mac", "macos"][..], &[]] {
+            let ran = case.run_in(&folder, "ada", &[&["add"], mac, &test[..]].concat());
+            let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+            assert_eq!(ran.status.success(), runs, "{said}");
+            assert!(runs || said.contains("joan's, who works in codex"), "{said}");
+        }
+    }
+    case.ended(4);
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert_eq!(listed.lines().count(), 4, "{listed}");
+}
+
+/// Breaks: hear nothing of the queue's folder; or leave out of the list what the run waits for.
+#[test]
+fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
+    let company = Renamed::open().expect("a company");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let of = "[repo.\"ada/engine\"]\n";
+    assert!(settings.contains(of), "{settings}");
+    fs::write(&lanes, settings.replacen(of, &format!("{of}away = \"away\"\n"), 1)).expect("the settings");
+    company.at("").init("main");
+    company
+        .at("bin/co")
+        .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))
+        .expect("the program");
+    let case = Case {
+        program: company.at("bin/co"),
+        ..Case::new()
+    };
+    case.path("clone")
+        .run(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
+    let [asked, answer] = ["asked", "answer"].map(|name| case.path(name));
+    for pipe in [&asked, &answer] {
+        mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+    }
+    let (up, code) = (asked.display(), answer.display());
+    let script = format!("#!/bin/sh\necho up > '{up}'\nread code < '{code}'\nexit $code\n");
+    company.at("away").script(&script).expect("a script");
+    let test = ["--", "cargo", "test", "a_name"];
+    case.passes("ada", &[&["add", "--server", "an outsider's code"], &test[..]].concat());
+    case.passes("ada", &[&["add"], &test[..]].concat());
+
+    fs::read(&asked).expect("the first is there");
+    fs::write(&answer, "75\n").expect("closed");
+    fs::read(&asked).expect("the second is there");
+    let listed = case.passes("ada", &["list"]);
+    let waits = "1 waiting 0 min, away lane, until the other machine answers another run or a new one is added";
+    assert!(listed.contains(waits), "{listed}");
+    fs::write(&answer, "0\n").expect("open");
+    fs::read(&asked).expect("the first is there again");
+    fs::write(&answer, "0\n").expect("open");
+    case.ended(1);
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert_eq!(listed.matches("passed").count(), 2, "{listed}");
+    assert_eq!(case.journal(), "");
 }
 
 #[test]
