@@ -507,6 +507,7 @@ fn a_command_says_which_request_and_row_it_is_about() {
     assert_eq!(about("take"), None);
     let row = Some(About::default().rows([&oven]));
     assert_eq!(about("plan row T-0001/Oven --set points=3"), row);
+    assert_eq!(about("plan steps T-0001/Oven --done 1"), row);
     assert_eq!(about("plan T-0001 plan.md --body-file - --base-file plan.md"), None);
     assert_eq!(about("remind add 2026-12-30 bake"), Some(About::default()));
     assert_eq!(about("step T-0001 execution"), None);
@@ -958,6 +959,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "handover local_x local_y",
                 "plan T-0001 plan.md --body-file - --base-file a.md",
                 "plan row T-0001/Menu --set points=3",
+                "plan steps T-0001/Menu --done 1",
                 "route T-0001",
                 "step T-0001 execution",
                 "verdict T-0001 https://github.com/ada/company/pull/9 approve --body-file -",

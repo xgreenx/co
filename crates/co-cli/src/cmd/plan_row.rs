@@ -6,6 +6,7 @@ use co_review::company::Company;
 use co_review::plan::Planned;
 use co_review::plan_row::RowWrite;
 use co_review::split::SplitAnswer;
+use co_review::steps::Stepped;
 use co_store::NewCell;
 use co_store::order::Subtask;
 
@@ -17,6 +18,46 @@ pub enum PlanPart {
     /// write one row of plan.md over the plan as it stands: some of its cells, more text, or a new row below another; the
     /// checks of the whole file hold (its manager or team lead)
     Row(PlanRowArgs),
+    /// the steps in which a row is built, printed, written or marked done (its owner, the task's manager or team lead)
+    Steps(PlanStepsArgs),
+}
+
+/// `co plan steps <task>/<row>`.
+#[derive(Debug, Args)]
+pub struct PlanStepsArgs {
+    /// the row, such as T-0001/Menu
+    pub row: Subtask,
+    /// its steps, a line each, in the order they are done: 3 to 7, or 1 for a row of 0 or 1 point; the last says how
+    /// one sees that it works; a step whose text stays keeps its mark; - reads standard input
+    #[arg(long, value_name = "path")]
+    pub body_file: Option<BodyFile>,
+    /// the step that is done, by its number in the list
+    #[arg(long, value_name = "number", conflicts_with = "body_file")]
+    pub done: Option<usize>,
+}
+
+impl PlanStepsArgs {
+    /// Writes what is given through `co`, and says how the row's steps then stand.
+    pub fn told(self, co: &mut Company<'_>) -> Result<String, Refusal> {
+        let row = self.row;
+        let stepped = match (self.body_file, self.done) {
+            (Some(body), _) => co.write_steps(&row, body.read()?.parse().map_err(Refusal::of)?)?,
+            (None, Some(number)) => co.step_done(&row, number)?,
+            (None, None) => Stepped {
+                steps: co.steps_of(&row)?,
+                lost: Vec::new(),
+            },
+        };
+        let mut told = format!("{row}: {} steps done\n", stepped.steps);
+        for (number, step) in (1..).zip(stepped.steps.iter()) {
+            let mark = if step.mark.is_some() { "done" } else { "open" };
+            told.push_str(&format!("{number}. {mark}: {}\n", step.text));
+        }
+        for step in stepped.lost {
+            told.push_str(&format!("no longer a step, and its mark went with it: {}\n", step.text));
+        }
+        Ok(told)
+    }
 }
 
 /// `co plan row <task>/<row>`.
