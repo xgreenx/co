@@ -32,7 +32,7 @@ pub enum Start {
     /// With the first at this moment or later.
     Since(At),
     /// With the first logged after this one, the last of the answer before; the whole [`TrafficRoute::WINDOW`] where
-    /// that one is out of it.
+    /// that one is out of it. The asks that are [`Waits::Old`] are counted alone, since they change seldom.
     After(MessageId),
 }
 
@@ -40,8 +40,10 @@ pub enum Start {
 /// it, follows it or hands it on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moves {
-    /// Every open ask, however old, by the member that owes the answer.
+    /// The open asks, however old, by the member that owes the answer: every one, but for those counted in `older`.
     pub asks: Vec<OpenAsk>,
+    /// How many that are [`Waits::Old`] an answer to [`Start::After`] leaves out.
+    pub older: usize,
     /// The messages, in the order logged, at most [`TrafficRoute::MOST`].
     pub messages: Vec<Moved>,
     /// Whether more are logged after the last of them.
