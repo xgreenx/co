@@ -61,8 +61,8 @@ fn an_approve_names_the_files_that_bring_the_request_back() -> Outcome {
     Ok(())
 }
 
-/// Breaks: offer a file that its last list holds already; leave out the files of its findings, the globs that ask for its role, or what its last approve named; or
-/// offer the glob of a rule that no file of the change matches.
+/// Breaks: leave out the files of its findings, the globs that ask for its role, or what its last approve named; offer a
+/// file that this holds already, or the glob of a rule that no file of the change matches.
 #[test]
 fn co_offers_the_files_of_its_findings_and_of_its_role() -> Outcome {
     let mut bench = called(&["architect"])?;

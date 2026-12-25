@@ -1,5 +1,5 @@
-//! The files whose change after an approve brings a pull request back to the reviewer that gave it: the globs its review
-//! names as `back`, and those that `co` offers for it.
+//! The files whose change after an approve brings a pull request back to the reviewer that gave it: the globs its
+//! review names as `back`, and those that `co` offers for it.
 
 use std::fmt;
 

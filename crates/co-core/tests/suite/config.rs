@@ -11,6 +11,7 @@ use co_core::{
     Account, AskedMethod, At, Build, ByHand, Changed, Config, ConfigError, Critical, GateName, Group, Groups,
     MergeTable, PushRef, Repo, RouteName, Ruling, SettingsReader, System, WATCHER, Waiting,
 };
+use jiff::SignedDuration;
 use serde::Deserialize;
 use tempfile::TempDir;
 use toml::Table;
@@ -814,6 +815,9 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
     let readme = [("README.md", None)];
 
     let config = with(table).expect("the table loads");
+    assert_eq!(config.approvals.merge.wait_by_itself(), SignedDuration::ZERO);
+    let waits = with(&format!("{table}wait = \"5m\"\n")).expect("the table loads");
+    assert_eq!(waits.approvals.merge.wait_by_itself(), SignedDuration::from_mins(5));
     assert_eq!(by_hand(&config, &app, &readme, &["design"]), None);
     assert_eq!(by_hand(&config, &app, &[], &[]), Some(ByHand::Unlisted));
     assert_eq!(by_hand(&config, &site, &readme, &[]), Some(ByHand::Repo(site)));
