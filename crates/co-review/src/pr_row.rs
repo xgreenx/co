@@ -217,7 +217,7 @@ impl Company<'_> {
                         staff: self.sharing(&roster, write.now()),
                         named: &row,
                         waits: &waits,
-                        in_work: None,
+                        board: None,
                     };
                     Begun::of(self.take_in(write, task_id, &taking))?
                 }

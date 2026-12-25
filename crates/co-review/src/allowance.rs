@@ -30,6 +30,12 @@ impl InWork {
         u32::from(self.allowance).saturating_sub(self.points())
     }
 
+    /// It without `row` of `task`.
+    pub(crate) fn without(mut self, task: &str, row: &Row) -> InWork {
+        self.rows.retain(|one| one.task != task || one.row.id() != row.id());
+        self
+    }
+
     /// Whether `row` fits: one of more points than a member may hold goes to somebody with nothing in work.
     pub fn fits(&self, row: &Row) -> bool {
         self.points() == 0 || InWork::weight(row) <= self.left()

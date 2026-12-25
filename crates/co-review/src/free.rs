@@ -25,6 +25,11 @@ pub struct FreeRow {
 }
 
 impl FreeRow {
+    /// Its task and its id.
+    pub(crate) fn id(&self) -> (String, String) {
+        (self.task.clone(), self.row.id().to_owned())
+    }
+
     /// The member its owner cell names, where nobody has begun it.
     pub(crate) fn meant_for(&self) -> Option<&str> {
         match self.row.cell() {

@@ -562,7 +562,7 @@ impl Company<'_> {
     /// label carries: the cell then says that it took the row, under the name the task knows it by, and it holds the
     /// row's review position on the task in the repos the row works in. The first take wins. Refused for a row that waits,
     /// with what it waits for, and for a free one that does not fit what the member has in work ([`InWork::fits`]). Small
-    /// free rows of the task join it, as many as fit.
+    /// free rows of the task join it, as many as fit, but for one that another member has just been offered.
     pub fn take(&mut self, task_id: &TaskId, named: &str) -> Result<Took, CompanyError> {
         let roster = self.staff()?;
         let (member, limits) = (self.standing(&roster)?, self.build.limits()?);
@@ -589,7 +589,7 @@ impl Company<'_> {
                 staff: self.sharing(&roster, write.now()),
                 named,
                 waits: &board.waits,
-                in_work: Some(&board.in_work(member)),
+                board: Some(&board),
             };
             self.take_in(write, task_id, &taking)
         })
@@ -628,7 +628,7 @@ impl Company<'_> {
             staff,
             named,
             waits,
-            in_work,
+            board,
         } = *taking;
         let words: Vec<&str> = named.split_whitespace().collect();
         let rows_named = |plan: &Plan| plan.named(&words);
@@ -641,6 +641,7 @@ impl Company<'_> {
         let name = task.names.get(&id).unwrap_or(&member.name).clone();
         let plan = TaskFile::Plan;
         let last = LastPlanned::of(self.store, task_id.as_str())?;
+        let now = write.now();
         let mut joined = Vec::new();
         let mut claim = |text: &str| {
             let plan = Plan::from(text);
@@ -664,13 +665,14 @@ impl Company<'_> {
             let state = waits.state(&task.id, &row);
             let stops = match state {
                 RowState::Held(_) => true,
-                RowState::Waits { .. } | RowState::InReview { .. } => in_work.is_some(),
+                RowState::Waits { .. } | RowState::InReview { .. } => board.is_some(),
                 RowState::Done | RowState::Dropped | RowState::Taken(_) | RowState::Ready(_) => false,
             };
             if stops {
                 return Err(Refusal::new(format!("row {} of {task_id} {state}.", row.id())));
             }
-            if let Some(in_work) = in_work {
+            if let Some(board) = board {
+                let in_work = board.in_work(member).without(task_id.as_str(), &row);
                 if let Some(hold) = hold.filter(|hold| hold.holds(&task.id, row.id())) {
                     return Err(Refusal::of(hold));
                 }
@@ -684,11 +686,13 @@ impl Company<'_> {
                     )));
                 }
                 let open = plan.open_rows();
+                let on_offer = board.on_offer(member, now);
                 let free = FreeRow::among(member, &open, &task, limits, None).filter(|row| {
                     waits.state(&task.id, row).ready()
                         && plan.named(&[row.id()]).len() == 1
                         && Company::awaits_answer(waits, &task, row).is_none()
-                        && hold.is_none_or(|hold| !hold.holds(&task.id, row.id()))
+                        && board.goes_on(&task, row)
+                        && !on_offer.contains(&(task.id.clone(), row.id().to_owned()))
                 });
                 let mut free: Vec<Row> = free.cloned().collect();
                 free.sort_by(|one, other| task.by_row_orbit(one, other));

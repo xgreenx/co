@@ -155,3 +155,49 @@ fn one_take_gives_the_small_rows_that_fit_and_leaves_the_rest_free() -> Outcome 
     assert_eq!(desk.fitting()?, Vec::<String>::new(), "C stays free for somebody else");
     Ok(())
 }
+
+/// Break: count the taken row, which names its taker, as in work already, and nothing joins it.
+#[test]
+fn a_row_that_names_its_taker_brings_the_small_ones_too() -> Outcome {
+    let rows = [
+        ("A", "dev-a", "2", "open"),
+        ("B", FREE, "2", "open"),
+        ("C", FREE, "1", "open"),
+    ];
+    let desk = desk(5, &rows)?;
+    let Took { joined, .. } = desk.co("dev-a").take(desk.id(), "A")?;
+    let joined: Vec<&str> = joined.iter().map(|row| row.id()).collect();
+    assert_eq!(joined, ["B", "C"]);
+    Ok(())
+}
+
+/// Breaks: let a take or an offer bring a row that another member was just offered; or keep it from its own.
+#[test]
+fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
+    let desk = desk(
+        5,
+        &[
+            ("A", FREE, "2", "open"),
+            ("B", FREE, "2", "open"),
+            ("C", FREE, "1", "open"),
+        ],
+    )?;
+    desk.hire("dev-b", "developer", "claude")?;
+    let roster = Roster::of(desk.store())?;
+    let mut co = desk.co("dev-a");
+    let [a, b] = ["dev-a", "dev-b"].map(|name| roster.by_session(&format!("local_{name}")).expect("on the staff"));
+    let free = co.free_rows(a, &BTreeSet::new())?.0;
+    co.offered(b, &desk.task, &[&free[1].row])?;
+    let beside = |member| -> Outcome<Vec<String>> {
+        let rows = desk.co("dev-a").small_rows_with(member, &free[0])?;
+        Ok(rows.iter().map(|row| row.id().to_owned()).collect())
+    };
+    assert_eq!(
+        (beside(a)?, beside(b)?),
+        (vec!["C".to_owned()], vec!["B".to_owned(), "C".to_owned()])
+    );
+    let Took { joined, .. } = co.take(desk.id(), "A")?;
+    let joined: Vec<&str> = joined.iter().map(|row| row.id()).collect();
+    assert_eq!(joined, ["C"]);
+    Ok(())
+}

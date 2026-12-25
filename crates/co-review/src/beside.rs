@@ -77,18 +77,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let task = store.load(&first.task)?;
         let limits = self.build.limits()?;
         let roster = self.staff()?;
-        let board = self.board(&roster, store.now())?;
+        let now = store.now();
+        let board = self.board(&roster, now)?;
+        let on_offer = board.on_offer(member, now);
         let free = board.free(member, &limits, None).into_iter();
+        let free = free.filter(|free| free.task == first.task && !on_offer.contains(&free.id()));
         let group = Group {
             task: &task,
             first: &first.row,
             left: board.in_work(member).left(),
             routing: &self.config.routing,
         };
-        Ok(group.beside(
-            free.filter(|free| free.task == first.task)
-                .map(|free| free.row)
-                .collect(),
-        ))
+        Ok(group.beside(free.map(|free| free.row).collect()))
     }
 }

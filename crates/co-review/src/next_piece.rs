@@ -131,6 +131,14 @@ impl Named<'_> {
 }
 
 impl Board<'_> {
+    /// The rows that another member than `member` heard of a moment before `now`, each after its task: they are its to
+    /// take first.
+    pub(crate) fn on_offer(&self, member: &Member, now: Timestamp) -> BTreeSet<(String, String)> {
+        let lately = self.named(now.checked_sub(OFFERED).unwrap_or(Timestamp::MIN));
+        let others = lately.iter().filter(|one| one.member != member.session);
+        others.map(|one| (one.task.to_owned(), one.row.to_owned())).collect()
+    }
+
     /// The pieces named since `from`, oldest first.
     pub(crate) fn named(&self, from: Timestamp) -> Vec<Named<'_>> {
         let mut named: Vec<Named<'_>> = self
