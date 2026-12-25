@@ -132,7 +132,7 @@ while read -r old new ref; do
     [ "$ref" = "refs/heads/{BRANCH}" ] || continue
     now=$(git rev-parse -q --verify "$ref")
     [ "$new" = "$now" ] && continue
-    case $new in *[!0]*) ;; *) grep -qx "$now $ref" "$(git rev-parse --git-common-dir)/packed-refs" && continue ;; esac
+    case $new in *[!0]*) ;; *) grep -qsx "$now $ref" "$(git rev-parse --git-common-dir)/packed-refs" && continue ;; esac
     echo "refused: refs/heads/{BRANCH} is the company's task store, which only co writes." >&2
     echo "If this folder is a copy of the store, its .git names the real one: make a copy with 'co task copy <folder>'." >&2
     echo "The manager's repair runs with CO_STORE_REPAIR=<why> in its environment." >&2
