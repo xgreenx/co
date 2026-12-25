@@ -339,7 +339,7 @@ fn a_team_lead_s_ask_tells_the_members() {
         .unwrap_or_else(|e| panic!("{e}"))
         .unwrap_or_else(|| panic!("no notice posted"));
     let to: Vec<&str> = told.sent.to.iter().map(|r| r.session.as_str()).collect();
-    assert_eq!(to, [MANAGER, DEV]);
+    assert_eq!(to, [DEV, MANAGER]);
 }
 
 /// A lift posts LIFTED to the live members and to each one told of the hold, whose session may have ended since: one

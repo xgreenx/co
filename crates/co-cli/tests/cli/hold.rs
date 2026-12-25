@@ -450,7 +450,7 @@ fn a_word_from_the_page_holds_and_lifts() {
     case.daemon_of(None, words);
     let staff = |key: &str, act: &str, word: &str| case.co(key, &["staff", act, "--word", word], "");
     let member = staff("developer", "hold", "W-0002");
-    assert_eq!(member.err, "co: a hold belongs to the manager or the team lead\n");
+    assert_eq!(member.err, "co: a hold belongs to the manager or the team-lead\n");
     assert_eq!(case.roster().hold, None);
     let held = staff("manager", "hold", "W-0002");
     assert_eq!((held.code, held.err.as_str()), (Some(0), ""));
@@ -469,7 +469,7 @@ fn a_word_from_the_page_holds_and_lifts() {
     }
     assert_eq!(
         staff("developer", "lift", "W-0005").err,
-        "co: a lift belongs to the manager or the team lead\n"
+        "co: a lift belongs to the manager or the team-lead\n"
     );
     let lifted = staff("manager", "lift", "W-0005");
     assert_eq!((lifted.code, lifted.err.as_str()), (Some(0), ""));
@@ -541,7 +541,7 @@ fn a_developer_s_hold_is_refused() {
     let ran = case.co("developer", &["staff", "hold", "--body-file", "-"], "stop all work");
     assert_eq!(
         (ran.code, ran.err.as_str()),
-        (Some(1), "co: a hold belongs to the manager or the team lead\n")
+        (Some(1), "co: a hold belongs to the manager or the team-lead\n")
     );
     assert_eq!(case.roster().hold, None);
     assert_eq!(case.asked(), Vec::<String>::new());
