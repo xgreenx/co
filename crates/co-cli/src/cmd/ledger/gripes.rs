@@ -123,8 +123,8 @@ impl fmt::Display for Shown<'_> {
 }
 
 impl GripeArgs {
-    /// Records under the store lock what the caller names; where others are near it and the caller has not said which one
-    /// it is, shows those and records nothing.
+    /// Records under the store lock what the caller names. Refused with the near ones where there are any and the caller
+    /// has not said which one it is.
     pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
         let staffed = Staffed::of(office.office.store, office.build)?;
         office.store.write(|write| {
@@ -157,13 +157,13 @@ impl GripeArgs {
                     .to_string())
                 }
                 Named::Near(near) => {
-                    let mut said = "Not recorded yet. Is it one of these?\n".to_owned();
+                    let mut said = "not recorded yet. Is it one of these?\n".to_owned();
                     for gripe in near.into_iter().take(NEAR) {
                         let standing = gripe.standing(|subtask| write.mend(subtask))?;
                         said.push_str(&Shown { gripe, standing }.to_string());
                     }
-                    said.push_str("Then send it again with `--same <its id>`. If it is none of them, with `--new`.\n");
-                    Ok(said)
+                    said.push_str("Then send it again with `--same <its id>`. If it is none of them, with `--new`.");
+                    Err(Refusal::new(said))
                 }
             }
         })

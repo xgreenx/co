@@ -911,8 +911,8 @@ fn a_member_names_a_gripe_and_says_which_of_the_near_ones_it_is() -> Outcome {
 
     let first = "G-0001: The oven queue is long\n  named once by dry-developer; 40 min lost\n";
     assert_eq!(said("developer", desk.gripe("The oven queue is long", "A")?)?, first);
-    let near = said("architect", desk.gripe("A long oven queue", "B")?)?;
-    assert!(near.contains(first) && near.starts_with("Not recorded yet"), "{near}");
+    let near = said("architect", desk.gripe("A long oven queue", "B")?).expect_err("a near gripe");
+    assert!(near.to_string().contains(first), "{near}");
     assert_eq!(desk.log("gripes")?.lines().count(), 1);
 
     let same = GripeArgs {
