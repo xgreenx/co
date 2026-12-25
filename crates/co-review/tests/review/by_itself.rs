@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use co_core::company::OWNER_LOGIN;
 use co_core::{
-    At, Conclusion, Decision, MergesWithoutOwner, PrRow, PrState, PrTagged, PullRequestRef, Refusal, Tags, Verdict,
+    At, Conclusion, Decision, MergesWithoutOwner, PrRow, PrState, PrTagged, PullRequestRef, Refusal, Verdict,
     Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, TRUNK, app};
