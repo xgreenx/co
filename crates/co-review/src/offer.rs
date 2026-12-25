@@ -4,7 +4,7 @@ use co_core::details::{Choice, Details, His, Say};
 use co_core::{At, PrState, PullRequestRef, Refusal, Ruling, Sha, ShortSha as _, TaskId};
 use co_github::{GitHub, MergeStatus, RequiredChecks};
 use co_messages::button::fixed::Look;
-use co_messages::button::{Act, Buttons, Shown};
+use co_messages::button::{Buttons, Shown};
 use co_messages::messages::record::MergeLine;
 use co_messages::msg::merge::{Offer, Whose};
 use co_store::store::ReadStore;
