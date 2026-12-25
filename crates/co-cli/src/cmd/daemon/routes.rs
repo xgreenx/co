@@ -639,7 +639,11 @@ impl<'d> Routes<'d> {
                 questioning.clone(),
                 identify.clone(),
             )),
-            Arc::new(Served::<question::RaisedRoute, _>::of(questioning, identify.clone())),
+            Arc::new(Served::<question::RaisedRoute, _>::of(
+                questioning.clone(),
+                identify.clone(),
+            )),
+            Arc::new(Served::<question::MineRoute, _>::of(questioning, identify.clone())),
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
             Arc::new(rests),
