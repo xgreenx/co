@@ -39,7 +39,6 @@ impl ReadStore {
             }
         });
     }
-    }
 
     /// Refuses a folder whose `.git` names a work tree that git keeps for another folder: a copy made with the `.git`
     /// file in it, whose commits would land on the store's branch.
