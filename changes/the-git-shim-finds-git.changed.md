@@ -1,0 +1,1 @@
+- **The git shim of `crates/co-cli/laid/` finds the real git however `PATH` spells its own folder:** with a slash at the end it called itself without end. Copy it anew.

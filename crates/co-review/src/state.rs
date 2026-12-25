@@ -8,8 +8,8 @@ use std::time::Instant;
 use std::{fmt, slice, thread};
 
 use co_core::{
-    At, Beginning as _, Config, Critical, Decision, Group, HeldBy, MANAGER, MergeTable, PrState, PullRequestRef,
-    Refusal, RoleKey, Ruling, ScopedAnswer as _, Sha, ShortSha, Verdict,
+    At, Beginning as _, Config, Critical, Decision, DecisionId, Group, HeldBy, MANAGER, MergeTable, PrState,
+    PullRequestRef, Refusal, RoleKey, Ruling, ScopedAnswer as _, Sha, ShortSha, Verdict,
 };
 use co_github::{
     Activity, Carries, CarryError, Ci, FileDiff, GitHub, GitHubError, Look, MergeState, MergeStatus, Note,
@@ -60,6 +60,29 @@ impl LastVerdict {
     /// Whether it holds the merge of its pull request at `head`: the manager's `changes`, given there.
     pub(crate) fn holds(&self, head: &Sha) -> bool {
         !self.beside && self.role == MANAGER && self.decision == Decision::Changes && self.sha.as_ref() == Some(head)
+    }
+
+    /// What keeps it from being an approve of `head` that names the decision `id`, in words; none where it is one.
+    pub(crate) fn lacks_name(&self, head: &Sha, id: DecisionId) -> Option<String> {
+        let by = &self.by;
+        if self.decision != Decision::Approve {
+            return Some(format!("{by} asks for changes"));
+        }
+        if self.sha.as_ref() != Some(head) {
+            return Some(format!("{by} approves another commit"));
+        }
+        if Verdict::covers(&self.checks) == Some(id) {
+            return None;
+        }
+        let named = self
+            .checks
+            .iter()
+            .filter_map(|check| check.strip_prefix(Verdict::COVERS));
+        let named: Vec<&str> = named.collect();
+        Some(match named.is_empty() {
+            true => format!("{by} names no decision"),
+            false => format!("{by} names {}", named.join(", ")),
+        })
     }
 }
 
