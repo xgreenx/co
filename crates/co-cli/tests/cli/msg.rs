@@ -1796,7 +1796,6 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
             notice: false,
             no_deadline: false,
             re: Some(id("M-0001")),
-            file: Vec::new(),
             ask: false,
             merge: None,
             sha: None,
