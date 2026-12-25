@@ -1,7 +1,6 @@
 //! `co tell`: what a member that works on a task tells the owner, in the task's talk on the page.
 
 use co_core::{Refusal, Told};
-use co_store::store::Writer as _;
 use co_store::task::Tasks as _;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -11,7 +10,7 @@ use crate::company::{Company, CompanyError};
 impl Company<'_> {
     /// Writes `told` into the log of an open task. Whether this session's member told the owner something there on the
     /// same day already, in UTC.
-    pub fn tell(&mut self, task_id: &str, told: Told) -> Result<bool, CompanyError> {
+    pub fn tell_owner(&mut self, task_id: &str, told: Told) -> Result<bool, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id)?;

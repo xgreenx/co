@@ -69,7 +69,7 @@ impl Command for TellArgs {
         let again = ctx
             .company
             .acting(store)?
-            .tell(self.task.as_str(), Told { text, files })?;
+            .tell_owner(self.task.as_str(), Told { text, files })?;
         let already = match again {
             true => "\nYou wrote here today already: put what belongs together into one note.",
             false => "",

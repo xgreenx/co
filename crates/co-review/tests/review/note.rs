@@ -16,9 +16,9 @@ fn note(text: &str) -> Told {
 #[test]
 fn a_note_stands_in_the_log_and_the_second_of_a_day_is_told_so() -> Outcome {
     let desk = Desk::open()?;
-    assert!(!desk.co("developer").tell(&desk.task, note("The oven is in."))?);
-    assert!(!desk.co("team-lead").tell(&desk.task, note("It heats."))?);
-    assert!(desk.co("developer").tell(&desk.task, note("It bakes."))?);
+    assert!(!desk.co("developer").tell_owner(&desk.task, note("The oven is in."))?);
+    assert!(!desk.co("team-lead").tell_owner(&desk.task, note("It heats."))?);
+    assert!(desk.co("developer").tell_owner(&desk.task, note("It bakes."))?);
     let task = desk.store().load(&desk.task)?;
     let notes: Vec<(&str, &str)> = task.notes().map(|note| (note.by, note.told.text.as_str())).collect();
     let expected = [
@@ -34,11 +34,11 @@ fn a_note_stands_in_the_log_and_the_second_of_a_day_is_told_so() -> Outcome {
 #[test]
 fn what_is_no_note_is_written_nowhere() -> Outcome {
     let desk = Desk::open()?;
-    desk.co("nobody").tell(&desk.task, note("Hello.")).refused();
-    let empty = desk.co("developer").tell(&desk.task, note(" \n")).refused();
+    desk.co("nobody").tell_owner(&desk.task, note("Hello.")).refused();
+    let empty = desk.co("developer").tell_owner(&desk.task, note(" \n")).refused();
     assert!(empty.starts_with("the note is empty"), "{empty}");
     let secret = note(&format!("use AKIA{}", "B".repeat(16)));
-    let secret = desk.co("developer").tell(&desk.task, secret).refused();
+    let secret = desk.co("developer").tell_owner(&desk.task, secret).refused();
     assert!(secret.contains("a credential"), "{secret}");
     assert!(!secret.contains("AKIA"), "{secret}");
     assert_eq!(desk.store().load(&desk.task)?.notes().count(), 0);
@@ -54,7 +54,7 @@ fn a_closed_task_takes_no_note() -> Outcome {
         note: "done".into(),
     };
     desk.write_as("manager", done)?;
-    let refusal = desk.co("developer").tell(&desk.task, note("One more.")).refused();
+    let refusal = desk.co("developer").tell_owner(&desk.task, note("One more.")).refused();
     assert!(refusal.contains("is closed"), "{refusal}");
     Ok(())
 }
