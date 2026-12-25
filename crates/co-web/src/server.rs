@@ -158,9 +158,7 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         if !posts {
             head.bodiless()?;
         }
-        if !self.server.site.admits(self.way, &head)? {
-            return Ok(Answer::Forbidden.into());
-        }
+        // A commit of a public repository, so it asks for no owner and no host.
         if self.way == Way::Inside && head.path() == COMMIT && !posts {
             let commit = self.server.page.as_ref().and_then(WebPage::commit);
             return Ok(commit

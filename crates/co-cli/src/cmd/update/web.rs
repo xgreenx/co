@@ -175,7 +175,7 @@ impl Update<'_> {
         file.replace_with(commit.as_str().as_bytes()).map_err(unwritten)?;
         let stands = match before {
             Some(before) => {
-                Update::mark(&self.checkout.join("bin"), tree, &[Job::Page])?;
+                self.turn(tree, link, before)?;
                 format!("{} stands again", before.display())
             }
             None => {
