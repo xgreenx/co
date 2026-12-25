@@ -112,6 +112,7 @@ impl Seen {
             dropped: None,
             seen: seen.map(str::to_owned),
             parts: Vec::new(),
+            met: Vec::new(),
         })
     }
 }
