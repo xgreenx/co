@@ -113,7 +113,7 @@ use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
 use hearing::StoreHearing;
 use now::Now;
 use parts::Parts;
-use present::Present;
+use present::{AtLimits, Present};
 use pressing::Tended;
 use routes::{Followed, Routes};
 use spent::TallySpending;
@@ -1010,7 +1010,10 @@ impl Daemon {
         let rowfree = Rowfree {
             store: Arc::clone(self.store.reading()),
             sends: duties.sends.clone(),
-            attendance: Present(self.standings(room, self.limits()?)),
+            attendance: AtLimits {
+                present: Present(self.standings(room, self.limits()?)),
+                machine: Machine::of(self.home.clone(), Arc::clone(&kept), Arc::new(SystemClock)),
+            },
             gives: self.looks(room, &self.github()),
             runs: Queue::home(&self.home).map_err(|error| Refusal::new(format!("co daemon: {error}")))?,
             work: self.home.work(),

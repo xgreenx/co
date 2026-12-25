@@ -2,11 +2,13 @@
 
 use std::cell::Cell;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use co_core::{
-    At, Body, Build, Config, Left, Paused, PrLinked, PrRow, Presence, PushRef, Refusal, StaffRow, System, Taken,
+    At, Body, Build, Config, Event, Left, Paused, PrLinked, PrRow, Presence, PushRef, Refusal, StaffRow, System, Taken,
     TaskId, WATCHER,
 };
 use co_fixtures::store::{Clones, git};
@@ -18,12 +20,13 @@ use co_messages::messages::record::Record;
 use co_messages::messages::taken::Taken as Marked;
 use co_messages::question::About;
 use co_run::{End, Entry, Lane, Runs, What};
+use co_store::roster::Change;
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
 use co_watch::duty::Passed;
-use co_watch::rowfree::{Rowfree, TakesBack};
+use co_watch::rowfree::{Limits, Rowfree, TakesBack};
 use co_watch::unbegun::Attendance;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
 use crate::duties::Desk;
@@ -32,6 +35,8 @@ use crate::duties::Desk;
 const TASK: &str = "T-0001";
 const LEAD: &str = "local_team-lead";
 const PEER: &str = "local_peer";
+/// Whoever works while a test looks at the peer's row.
+const COOK: &str = "local_cook";
 /// A day after [`AT`], to the minute.
 const NOW: &str = "2026-12-18T10:00:00Z";
 /// A day after [`NOW`].
@@ -40,13 +45,19 @@ const NEXT: &str = "2026-12-19T10:00:00Z";
 const LATELY: &str = "2026-12-18T09:00:00+00:00";
 const TAKEN: &str = "| Menu: the page | dry-peer (took; was free (developer)) | | open |";
 
-/// What the members do, as a test sets it.
+/// What the members do, as a test sets it, and whether the peer's plan is at its limit.
 #[derive(Clone, Default)]
-struct Rows(Arc<Mutex<Vec<StaffRow>>>);
+struct Rows(Arc<Mutex<Vec<StaffRow>>>, Arc<AtomicBool>);
 
 impl Attendance for Rows {
     fn rows(&self) -> Result<Vec<StaffRow>, Refusal> {
         Ok(self.0.lock().unwrap().clone())
+    }
+}
+
+impl Limits for Rows {
+    fn limited(&self, member: &StaffRow) -> bool {
+        member.session == PEER && self.1.load(Ordering::Relaxed)
     }
 }
 
@@ -101,6 +112,8 @@ struct Case {
     clones: Clones,
     /// Whether a row can't be given back.
     refuses: Cell<bool>,
+    /// Until when the lead took a step each hour.
+    worked: Cell<Timestamp>,
 }
 
 impl Case {
@@ -133,10 +146,11 @@ impl Case {
         ];
         let case = Case {
             desk,
-            rows: Rows(Arc::new(Mutex::new(staff))),
+            rows: Rows(Arc::new(Mutex::new(staff)), Arc::default()),
             queue: tempfile::tempdir().unwrap(),
             clones: Clones::open(),
             refuses: Cell::new(false),
+            worked: Cell::new(AT.parse().unwrap()),
         };
         case.plan(row);
         case.takes(PEER, "dry-peer", repos);
@@ -260,12 +274,37 @@ impl Case {
         self.desk.room.add(vec![Record::QuestionAsked(asked)]).unwrap();
     }
 
+    /// The cook takes a step each hour up to `now`.
+    fn works(&self, now: &str) {
+        let now: Timestamp = now.parse().unwrap();
+        let mut log = fs::File::options()
+            .append(true)
+            .open(self.desk.store.root().join(TASK).join("events.jsonl"))
+            .unwrap();
+        while self.worked.get() + SignedDuration::from_hours(1) <= now {
+            self.worked.set(self.worked.get() + SignedDuration::from_hours(1));
+            let event = Event {
+                at: self.worked.get().into(),
+                session: COOK.to_owned(),
+                body: step(Step::Execution, "on it"),
+            };
+            writeln!(log, "{}", event.to_json().unwrap()).unwrap();
+        }
+    }
+
     /// Whom a pass told, and what.
     fn told(&self) -> Vec<(String, String)> {
         self.told_at(NOW)
     }
 
+    /// The same of a pass at `now`, up to which others worked.
     fn told_at(&self, now: &str) -> Vec<(String, String)> {
+        self.works(now);
+        self.passes(now)
+    }
+
+    /// The same of a pass at `now`, with no work of anybody since the last.
+    fn passes(&self, now: &str) -> Vec<(String, String)> {
         self.desk.at(now);
         let mut duty = Rowfree {
             store: Arc::clone(self.desk.store.reading()),
@@ -507,4 +546,95 @@ fn the_row_of_a_member_who_left_is_free_at_once_and_one_who_is_off_keeps_it() {
             );
         }
     }
+}
+
+/// Breaks, each in turn: count the time in which nobody took a step; leave that time out of the question's day.
+#[test]
+fn time_in_which_nobody_works_counts_for_no_row() {
+    let case = Case::new();
+    assert_eq!(case.passes("2026-12-24T10:00:00Z"), [], "a week later");
+    case.worked.set("2026-12-24T10:00:00Z".parse().unwrap());
+    case.log(step(Step::Execution, "on it"));
+    assert_eq!(case.told_at("2026-12-25T10:59:00Z"), [], "a minute early");
+    assert_eq!(case.told_at("2026-12-25T11:00:00Z"), [(PEER.to_owned(), asks(AT))]);
+    assert_eq!(case.passes("2026-12-31T11:00:00Z"), []);
+    assert!(case.cell().starts_with("dry-peer (took"));
+}
+
+/// What keeps the peer from work.
+#[derive(Clone, Copy, Debug)]
+enum Stop {
+    State(Presence),
+    Limit,
+}
+
+impl Case {
+    /// The peer can't work since `at`.
+    fn stops(&self, stop: Stop, at: &str) {
+        let at = At::from(at.parse::<Timestamp>().unwrap());
+        self.rows.0.lock().unwrap()[0].since = Some(at);
+        match stop {
+            Stop::State(state) => self.peer(Some(state)),
+            Stop::Limit => self.rows.1.store(true, Ordering::Relaxed),
+        }
+    }
+
+    /// It can work again.
+    fn goes_on(&self) {
+        self.peer(Some(Presence::Idle));
+        self.rows.1.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Breaks, one a stop: leave its arm out of `members`. And: forget what the passes before found.
+#[test]
+fn time_in_which_its_member_cannot_work_counts_for_no_row() {
+    for stop in [Stop::State(Presence::Off), Stop::State(Presence::Stuck), Stop::Limit] {
+        let case = Case::new();
+        // Ten hours at work, fourteen stopped, and fourteen at work again.
+        case.stops(stop, "2026-12-17T20:00:00Z");
+        for now in ["2026-12-17T20:00:00Z", "2026-12-18T04:00:00Z", NOW] {
+            assert_eq!(case.told_at(now), [], "{stop:?} at {now}");
+        }
+        case.goes_on();
+        assert_eq!(case.told_at("2026-12-18T23:59:00Z"), [], "{stop:?}, a minute early");
+        assert_eq!(
+            case.told_at("2026-12-19T00:00:00Z"),
+            [(PEER.to_owned(), asks(AT))],
+            "{stop:?}"
+        );
+    }
+}
+
+/// Break: leave the holds that ended out of `look`.
+#[test]
+fn a_hold_of_all_work_counts_for_no_row() {
+    let case = Case::new();
+    let at = |at: &str| At::from(at.parse::<Timestamp>().unwrap());
+    let held = Change::Held {
+        at: at("2026-12-17T20:00:00Z"),
+        entry: "entry-1".to_owned(),
+        words: "Everybody stops.".to_owned(),
+    };
+    case.desk.roster(held, "held");
+    let lifted = Change::Lifted {
+        at: at(NOW),
+        entry: "entry-2".to_owned(),
+        words: "Go on.".to_owned(),
+        stops: None,
+    };
+    case.desk.roster(lifted, "lifted");
+    assert_eq!(case.told_at("2026-12-18T23:59:00Z"), [], "a minute early");
+    assert_eq!(case.told_at("2026-12-19T00:00:00Z"), [(PEER.to_owned(), asks(AT))]);
+}
+
+/// Break: count the time at a limit for the question's day.
+#[test]
+fn a_question_stands_while_its_member_cannot_answer() {
+    let case = Case::new();
+    assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
+    case.stops(Stop::Limit, NOW);
+    assert_eq!(case.told_at(NEXT), []);
+    assert_eq!(case.asked(), [asks(AT)]);
+    assert!(case.cell().starts_with("dry-peer (took"));
 }
