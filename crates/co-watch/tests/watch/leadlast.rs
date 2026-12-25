@@ -242,6 +242,6 @@ fn a_lead_whose_queue_has_an_ask_about_it_gets_no_second() {
     let mut asks = Asks::waiting();
     let text = format!("{URL} is ready for your read.");
     let sends = &asks.desk.duties.sends;
-    sends.send(LEAD, &text, false, Wake::Now).unwrap();
+    sends.ask(LEAD, &text, Wake::Now).unwrap();
     assert_eq!(asks.told(), []);
 }

@@ -290,7 +290,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
         for (url, (pr, rung)) in wanted {
             match heads.get(&pr) {
                 Some(head) if head.state == PrState::Open && head.sha == rung.sha => {
-                    tells.push(Tell::ask(&rung.lead, &rung.text, Wake::Now));
+                    tells.push(Tell::owed(&rung.lead, &rung.text, Wake::Now));
                     told.0.insert(url, rung);
                 }
                 Some(_) => {
