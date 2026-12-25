@@ -15,6 +15,7 @@ use serde::Deserialize;
 
 use crate::company::{Company, CompanyError, NewTask, Pin};
 use crate::plan::{HandFile, Planned, Rewrite};
+use crate::split::SplitAnswer;
 
 /// A file of new features, and whose work they are.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -274,7 +275,12 @@ impl NewRow {
 
 impl Company<'_> {
     /// Writes new features with their rows to `task_id`, for its manager or team lead: its `spec.md`, then its plan.
-    pub fn plan_features(&mut self, task_id: &TaskId, new: &NewFeatures) -> Result<Vec<Planned>, CompanyError> {
+    pub fn plan_features(
+        &mut self,
+        task_id: &TaskId,
+        new: &NewFeatures,
+        split: SplitAnswer<'_>,
+    ) -> Result<Vec<Planned>, CompanyError> {
         if new.task != Whose::Standing(task_id.clone()) {
             return Err(Refusal::new(format!(
                 "the file names another task than {task_id}. A task of its own comes with the decision that asks for \
@@ -283,7 +289,8 @@ impl Company<'_> {
             .into());
         }
         let store = self.store;
-        store.write(|write| self.write_features(write, task_id, new, None))
+        let planned = store.write(|write| self.write_features(write, task_id, (new, split), None));
+        planned.map_err(|error| self.counted(error))
     }
 
     /// The features that words recorded for `own` name: `stays`, which stand, and `new`, whose task is opened in
@@ -365,12 +372,12 @@ impl Company<'_> {
     }
 
     /// Writes `new` into the `spec.md` and the plan of `task_id`, each by the checks of a hand write; a new row names
-    /// `decision`, which asks for it. A closed task gets none, as nobody works there.
+    /// `decision`, which asks for it, and stands by the answer `split`. A closed task gets none, as nobody works there.
     pub fn write_features(
         &mut self,
         write: &mut Write<'_>,
         task_id: &TaskId,
-        new: &NewFeatures,
+        (new, split): (&NewFeatures, SplitAnswer<'_>),
         decision: Option<DecisionId>,
     ) -> Result<Vec<Planned>, CompanyError> {
         if !write.load(task_id.as_str())?.open() {
@@ -392,6 +399,7 @@ impl Company<'_> {
                 text: &text,
                 base: None,
                 same: &[],
+                split,
             };
             planned.push(self.planned(write, &rewrite)?);
         }

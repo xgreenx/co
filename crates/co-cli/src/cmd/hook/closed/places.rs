@@ -4,6 +4,7 @@ use std::fs::{self, File, Metadata};
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use co_core::{Globs, IfThere as _, Refusal, Replace as _};
 use jiff::{SignedDuration, Timestamp};
@@ -138,6 +139,18 @@ impl Places {
         (!age.is_negative() && age <= OLD).then_some(places)
     }
 
+    /// The age of the list at `now`; none where `settings`, the file that its rules stand in, changed since the walk
+    /// began.
+    pub fn age(&self, settings: &Metadata, now: Timestamp) -> Option<Duration> {
+        let age = Duration::try_from(now.duration_since(self.began)).ok()?;
+        (Places::changed(settings)? < self.began).then_some(age)
+    }
+
+    /// When what `stands` tells of last changed, its rights and its place included.
+    fn changed(stands: &Metadata) -> Option<Timestamp> {
+        Timestamp::new(stands.ctime(), i32::try_from(stands.ctime_nsec()).ok()?).ok()
+    }
+
     /// Puts the list in the daemon's folder `state`, for its owner alone.
     pub fn save(&self, state: &Path) -> Result<(), Refusal> {
         let file = state.join(FILE);
@@ -167,7 +180,7 @@ impl Places {
             let made = Timestamp::try_from(stands.created().ok()?).ok()?;
             let older = made < self.began && self.mark.as_ref().map_or(!NUMBERS, |mark| mark.follows(&stands));
             // A new name in it changes both; the folder's own new place, which keeps the rest, changes one.
-            let changed = Timestamp::new(stands.ctime(), i32::try_from(stands.ctime_nsec()).ok()?).ok()?;
+            let changed = Places::changed(&stands)?;
             let named = (stands.ctime(), stands.ctime_nsec()) == (stands.mtime(), stands.mtime_nsec());
             let moved = changed >= self.began && !named;
             if stands.is_symlink() || !older || moved {

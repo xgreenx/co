@@ -616,6 +616,7 @@ impl Company<'_> {
                     file,
                     before: held,
                     after: now,
+                    owes: Vec::new(),
                 },
                 task,
                 row,
