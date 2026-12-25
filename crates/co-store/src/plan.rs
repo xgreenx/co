@@ -67,6 +67,8 @@ const WAITED_FOR: [&str; 3] = ["waits for", "after", "starts after"];
 const NEEDS: &str = WAITED_FOR[1];
 /// The column of how much work a row is.
 const POINTS: &str = "points";
+/// The column of which features of its task a row serves.
+const FEATURE: &str = "feature";
 /// The columns whose text says nothing of a row's order, beside its first: the files it owns.
 const FILES: [&str; 2] = ["files it owns", "files"];
 /// What a cell says a row comes after, to the end of the clause: `after Mark and Runs`, `waits on Mark`.
