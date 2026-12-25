@@ -92,6 +92,7 @@ fn a_piece_taken_up_makes_place_for_the_next_one() -> Outcome {
         "the link names none of the two"
     );
     let (task, mut co) = (desk.task.parse()?, desk.co("dev-row"));
+    co.take(&task, "A")?;
     let begun = co.open_row(&task, "A")?;
     co.row_of(&task, &pull(pr!(21)), Some(begun))?;
     assert_eq!(desk.piece("dev-row", KeptGoing)?.as_deref(), Some("B"));
