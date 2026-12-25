@@ -8,14 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use co_adapters::codex::{HOME, HOST};
-use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Install, Output, Turn, Vendor};
-use co_core::{LimitWindow, PlanLimit};
+use co_adapters::{Adapter, AdapterError, Card, Conversation, Counted, Ended, Install, Output, Turn, Vendor};
+use co_core::{CliTokens, LimitWindow, PlanLimit};
 use co_fixtures::{Program, member_name};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
-use crate::heard::Got;
+use crate::heard::{Got, Recorded};
 
 /// The fake Codex CLI.
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-codex");
@@ -300,6 +300,24 @@ fn a_later_summon_resumes_the_same_thread() {
         installed.run(adapter.as_mut(), &turn),
         [Got::Started(THREAD.to_owned()), Got::Ended(Ended::Done)]
     );
+}
+
+#[test]
+fn a_finished_turn_counts_its_whole_thread_with_the_cached_input_apart() {
+    // The mock model answers each call with 1,234 input tokens, 200 of them cached, and 56 of output: two calls in the
+    // first turn, one in the turn that resumes it.
+    let adapter = Installed::with(Host::Executable).adapter();
+    for (file, calls) in [("new-thread.jsonl", 2), ("resume.jsonl", 3)] {
+        assert_eq!(
+            adapter.count(file),
+            [Counted::Conversation(CliTokens {
+                input: calls * 1034,
+                cache_read: calls * 200,
+                output: calls * 56,
+            })],
+            "{file}"
+        );
+    }
 }
 
 /// A thread Codex no longer has is reported lost, so the launcher drops it and starts a new one. Break: read it as a

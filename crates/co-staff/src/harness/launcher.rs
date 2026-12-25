@@ -16,20 +16,22 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_adapters::usage::{USAGE_WITHIN, UsageRead};
-use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Output, Turn};
+use co_adapters::{Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Output, Turn};
 use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::Unanswered;
-use co_core::{CompanySession, LauncherRecord, MemberName, Pid, ProcessStart};
+use co_core::{CliTokens, CompanySession, LauncherRecord, MemberName, Pid, ProcessStart};
 use co_messages::envelope::MessageId;
 use co_messages::unaccepted::Unaccepted;
 use co_session::summon::Summon;
 use co_sys::{FileLock, NewSession, OwnFolder as _};
+use co_usage::TurnLine;
 use jiff::Timestamp;
 use rustix::io::Errno;
 use rustix::process::{Pid as RawPid, Signal, kill_process_group};
 use thiserror::Error;
 
 use crate::doorbell::Doorbell;
+use crate::harness::tokens::Tally as _;
 
 /// The lock a launcher holds in its folder while it runs.
 const LOCK: &str = "lock";
@@ -208,6 +210,8 @@ struct Running {
     asked: Vec<MessageId>,
     /// How its turn ended, once a line said so.
     ended: Option<Ended>,
+    /// What its turn used so far, once a line counted some.
+    spent: Option<CliTokens>,
     /// A line said the conversation it resumed is gone.
     lost: bool,
     /// The launcher stopped it: its exit counts toward no crash loop.
@@ -477,6 +481,11 @@ impl Launcher<'_> {
                 "co_staff::harness::launcher::Launcher::line: the CLI's stderr"
             );
         }
+        if from == Output::Stdout
+            && let Some(counted) = self.launch.adapter.counted(line)
+        {
+            self.count(counted);
+        }
         match self.launch.adapter.heard(from, line) {
             None => {}
             Some(Heard::Started(conversation)) => self.keep(conversation),
@@ -503,6 +512,46 @@ impl Launcher<'_> {
                 %line,
                 "co_staff::harness::launcher::Launcher::line: a line the adapter does not read"
             ),
+        }
+    }
+
+    /// Adds what a line counted to the running turn. A count of the whole conversation adds what it grew by since the
+    /// turn before.
+    fn count(&mut self, counted: Counted) {
+        let more = match counted {
+            Counted::Call(call) => call,
+            Counted::Conversation(all) => {
+                let Some(more) = self.record.counted.replace(all).and_then(|before| all.since(before)) else {
+                    tracing::warn!(
+                        member = %self.launch.member,
+                        "co_staff::harness::launcher::Launcher::count: nothing says what the conversation had used before \
+                         this turn; its tokens are not known"
+                    );
+                    return;
+                };
+                more
+            }
+        };
+        if let Some(running) = &mut self.running {
+            running.spent = Some(running.spent.unwrap_or_default().plus(more));
+        }
+    }
+
+    /// Writes down what a turn that is over used, for the tally of the company's tokens.
+    fn spend(&self, running: &Running) {
+        let Some(tokens) = running.spent else { return };
+        let turn = TurnLine {
+            at: Timestamp::now(),
+            model: self.launch.adapter.model().to_owned(),
+            asked: running.asked.iter().map(MessageId::to_string).collect(),
+            tokens,
+        };
+        if let Err(error) = turn.add_to(&self.launch.folder) {
+            tracing::warn!(
+                member = %self.launch.member,
+                %error,
+                "co_staff::harness::launcher::Launcher::spend: the turn's tokens were not written"
+            );
         }
     }
 
@@ -559,6 +608,9 @@ impl Launcher<'_> {
                 conversation = %was,
                 "co_staff::harness::launcher::Launcher::summon: the card changed; a new conversation starts"
             );
+        }
+        if self.record.conversation.is_empty() {
+            self.record.counted = Some(CliTokens::default());
         }
         let home = self.launch.folder.join(STATE);
         let conversation = Some(&self.record.conversation)
@@ -636,6 +688,7 @@ impl Launcher<'_> {
             heard: Instant::now(),
             asked,
             ended: None,
+            spent: None,
             lost: false,
             stopped: false,
         });
@@ -665,6 +718,7 @@ impl Launcher<'_> {
         self.record.harness = None;
         self.record.busy = false;
         self.save();
+        self.spend(&running);
         if running.ended != Some(Ended::Done) {
             for id in &running.asked {
                 self.summoned.remove(id);

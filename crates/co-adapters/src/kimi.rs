@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use crate::usage::ReadUsage;
-use crate::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, Output, Turn, Vendor, Written};
+use crate::{Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Install, Output, Turn, Vendor, Written};
 
 mod usage;
 
@@ -214,6 +214,15 @@ impl Adapter for Kimi {
                 Err(_) => Heard::unread(line),
             },
         }
+    }
+
+    fn model(&self) -> &str {
+        &self.model
+    }
+
+    /// Kimi's print mode prints no count. Its session's `wire.jsonl` holds one for each call.
+    fn counted(&self, _line: &str) -> Option<Counted> {
+        None
     }
 
     fn usage(&self) -> Box<dyn ReadUsage> {

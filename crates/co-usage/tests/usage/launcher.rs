@@ -3,8 +3,8 @@
 use std::fs::{self, File};
 use std::time::{Duration, UNIX_EPOCH};
 
-use co_core::Presence;
-use co_usage::Ask;
+use co_core::{CliTokens, Presence};
+use co_usage::{Ask, TurnLine};
 use serde::Serialize;
 
 use crate::fixture::{Company, Counts, Log, Mail, PR_9, Spent, SpentTokens, co, standing};
@@ -77,16 +77,18 @@ fn a_codex_members_turn_costs_astras_price_on_its_task() {
         &["local_amber-1"],
         &format!("Fix {PR_9}."),
     )]);
-    Log(company.launcher("amber-1").join("usage.jsonl")).write(&[Spent::of(
-        "2026-11-01T12:00:00Z",
-        "gpt-6.3-astra",
-        &["M-0013"],
-        SpentTokens {
+    let turn = TurnLine {
+        at: "2026-11-01T12:00:00Z".parse().unwrap_or_else(|e| panic!("{e}")),
+        model: "gpt-6.3-astra".to_owned(),
+        asked: vec!["M-0013".to_owned()],
+        tokens: CliTokens {
             input: 10_000,
             cache_read: 100_000,
             output: 2_000,
         },
-    )]);
+    };
+    let written = turn.add_to(&company.launcher("amber-1"));
+    written.unwrap_or_else(|e| panic!("{e}"));
     // 10,000 input at $8, 100,000 cached at $0.40 and 2,000 output at $40 per million, on the task of PR 9.
     assert_eq!(company.answer(&ask).member_usd("T-0003", "local_amber-1"), 0.2);
 }

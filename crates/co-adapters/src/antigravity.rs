@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{Command, CommandRunner, Env, LimitWindow, PlanLimit, System, pattern};
+use co_core::{CliTokens, Command, CommandRunner, Env, LimitWindow, PlanLimit, System, pattern};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,8 @@ use yaml_rust2::{Yaml, YamlEmitter};
 
 use crate::usage::{ReadUsage, USAGE_WITHIN, UsageRead};
 use crate::{
-    Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, MemberEnv as _, Output, Turn, Vendor, Written,
+    Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Install, MemberEnv as _, Output, Turn, Vendor,
+    Written,
 };
 
 /// The folder of agy's agents under the CLI's home: the member's card is the main agent there, named by its role.
@@ -41,6 +42,9 @@ const NO_CONVERSATION: (&str, &str) = ("conversation \"", "\" not found");
 
 /// The status of a turn that ended as the member finished it.
 const SUCCESS: &str = "SUCCESS";
+
+/// The state of a step that is over.
+const DONE: &str = "DONE";
 
 /// Words of a turn's error that mean the plan's usage limit refused it.
 static LIMITED: LazyLock<Regex> = pattern!(r"(?i)quota|rate.?limit|usage limit|exhausted|\b429\b");
@@ -104,6 +108,28 @@ impl TurnResult {
         }
         Heard::Ended(Ended::Failed(error))
     }
+}
+
+/// What a line `--output-format stream-json` prints counts. A `result` counts the whole conversation once more, and
+/// is left out.
+#[derive(Deserialize)]
+struct Count {
+    step_update: Option<Step>,
+}
+
+/// A step of the turn; its `state` turns [`DONE`] once, and a model call's step names its tokens then.
+#[derive(Deserialize)]
+struct Step {
+    state: String,
+    usage: Option<CallUsage>,
+}
+
+/// One model call's tokens: the input without its cached part, the output with the thinking.
+#[derive(Deserialize)]
+struct CallUsage {
+    input_tokens: u64,
+    cache_read_tokens: u64,
+    output_tokens: u64,
 }
 
 /// What `agy usage --json` prints: the command's data holds each model group's limits.
@@ -374,6 +400,24 @@ impl Adapter for Antigravity {
                 Err(_) => Heard::unread(line),
             },
         }
+    }
+
+    fn model(&self) -> &str {
+        &self.model
+    }
+
+    fn counted(&self, line: &str) -> Option<Counted> {
+        let Count { step_update } = serde_json::from_str(line).ok()?;
+        let CallUsage {
+            input_tokens,
+            cache_read_tokens,
+            output_tokens,
+        } = step_update.filter(|step| step.state == DONE)?.usage?;
+        Some(Counted::Call(CliTokens {
+            input: input_tokens,
+            cache_read: cache_read_tokens,
+            output: output_tokens,
+        }))
     }
 
     fn usage(&self) -> Box<dyn ReadUsage> {
