@@ -765,7 +765,7 @@ fn a_press_that_waits_ends_after_seven_days_by_a_stop_of_all_work_and_with_its_s
         .read_again(|_| Err(Refusal::new("the sign-ins do not read")));
     assert!(page.waits_for().is_some());
     page.pressing.read_again(|browser| Ok(*browser != laptop()));
-    assert!(matches!(page.stand(), Stand::Failed { why, .. } if why.contains("signed out")));
+    assert!(matches!(page.stand(), Stand::Failed { why, .. } if why.contains("sign-in ended")));
     assert_eq!(page.started().len(), 1);
 }
 

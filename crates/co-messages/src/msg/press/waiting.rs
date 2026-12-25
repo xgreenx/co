@@ -77,7 +77,7 @@ impl WaitingPress {
             return Ok(Some("It waited seven days. Press again."));
         }
         if !signed_in(&self.browser)? {
-            return Ok(Some("Its browser was signed out while it waited. Press again."));
+            return Ok(Some("Its sign-in ended while it waited. Press again."));
         }
         let roster = Roster::of(&*pressing.store).map_err(Refusal::of)?;
         let stopped = roster.was_held_since(self.since);
