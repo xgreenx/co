@@ -1,5 +1,7 @@
 //! A merge and an approval of a pull request: what GitHub shows of each, and how an account does it.
 
+use std::slice;
+
 use co_core::{PrState, PullRequestRef, Sha};
 use serde::Serialize;
 
@@ -7,7 +9,7 @@ use crate::act::{Act, ActError, Before, HeldBack, OnGitHub, Stood, WaitsOn};
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
 use crate::github::rest::{MergeableState, Pulled};
-use crate::{AskAgain, Gh, GitHub, MergeMethod, ReviewState};
+use crate::{AskAgain, Gh, GitHub, MergeMethod, RequiredChecks, ReviewState};
 
 /// What marks a draft ready for review: REST has no call for it.
 const MARK_READY: &str = include_str!("../../graphql/mark_ready.graphql");
@@ -246,6 +248,25 @@ impl OnGitHub for OnPull<'_> {
             }),
             Err(_) => None,
         }
+    }
+
+    fn unpassed(&self, github: &Gh, before: &Before) -> Result<Option<String>, GitHubError> {
+        if self.merges.is_none() || before.pressed {
+            return Ok(None);
+        }
+        let read = github.checks(slice::from_ref(self.pr))?.remove(self.pr);
+        let Some(ci) = read else {
+            return Ok(Some("GitHub doesn't show how its checks stand".into()));
+        };
+        if ci.head != *self.head {
+            return Ok(Some(format!("its newest commit is {} now", ci.head)));
+        }
+        let lacks = (!ci.required.is_empty()).then(|| ci.required_checks());
+        let lacks = lacks.filter(|checks| *checks != RequiredChecks::Passed);
+        Ok(lacks.map(|checks| {
+            let (into, all) = (&ci.base, ci.required.join(", "));
+            format!("{into} requires {all}, and at this commit its checks are {checks}")
+        }))
     }
 
     fn ruled(&self) -> Option<&PullRequestRef> {
