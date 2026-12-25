@@ -184,6 +184,12 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
     let points = "points = 3 }";
     for (was, now, why) in [
         (own.as_str(), "", "missing field `task`"),
+        ("name = \"Notice\"", "name = \"Talk\"", "names the feature `Talk` twice"),
+        (
+            "word = \"Find\"",
+            "word = \"Find it\"",
+            "a row is called by one word, not `Find it`",
+        ),
         ("row = \"Cart\"\n", "", "missing field `row`"),
         (
             points,

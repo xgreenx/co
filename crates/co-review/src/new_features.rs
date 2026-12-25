@@ -1,6 +1,7 @@
 //! The features a member writes with the work that builds them: each a line of the task's `spec.md` and a row of its
 //! plan, in a task that stands or in one opened for them, all in one write.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 use std::str::FromStr;
@@ -124,10 +125,21 @@ impl FromStr for NewFeatures {
     fn from_str(text: &str) -> Result<NewFeatures, Refusal> {
         let given: NewFeatures =
             toml::from_str(text).map_err(|error| Refusal::new(format!("the features do not read: {error}")))?;
-        match given.feature.is_empty() {
-            true => Err(Refusal::new("the file holds no `[[feature]]`.")),
-            false => Ok(given),
+        if given.feature.is_empty() {
+            return Err(Refusal::new("the file holds no `[[feature]]`."));
         }
+        let mut names = BTreeSet::new();
+        for NewFeature { name, row, .. } in &given.feature {
+            if !names.insert(name) {
+                return Err(Refusal::new(format!("the file names the feature `{name}` twice.")));
+            }
+            if let BuiltBy::New(NewRow { word, .. }) = row
+                && word.split_whitespace().count() != 1
+            {
+                return Err(Refusal::new(format!("a row is called by one word, not `{word}`.")));
+            }
+        }
+        Ok(given)
     }
 }
 

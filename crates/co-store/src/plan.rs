@@ -677,7 +677,12 @@ impl Plan {
             None => {
                 let rule = format!("|{}\n", "---|".repeat(header.len()));
                 let text = self.text.trim_end();
-                format!("{text}\n\n{heading}\n\n{}{rule}{}", table_row(header), table_row(cells))
+                let gap = if text.is_empty() { "" } else { "\n\n" };
+                format!(
+                    "{text}{gap}{heading}\n\n{}{rule}{}",
+                    table_row(header),
+                    table_row(cells)
+                )
             }
         }
     }
@@ -700,26 +705,22 @@ impl Plan {
 
     /// The text with a row more, `cells` by the headings they stand under and `label` in its first column: the last of
     /// the last table that has a column for each of them, or of one added at the end. A column that `cells` leaves out
-    /// reads `–`.
+    /// is empty.
     pub fn with_new_row(&self, label: &str, cells: &[(&str, &str)]) -> String {
+        let heads = |name: &str, held: &str| name == held || [name, held].iter().all(|name| FILES.contains(name));
         let has = |table: &&Table| {
-            cells
-                .iter()
-                .all(|(name, _)| table.header.iter().any(|held| held == name))
+            let mut names = cells.iter().map(|(name, _)| *name);
+            names.all(|name| table.header.iter().any(|held| heads(name, held)))
         };
         let Some(table) = self.tables.iter().rfind(has) else {
             let header: Vec<&str> = iter::once("task").chain(cells.iter().map(|(name, _)| *name)).collect();
             let row: Vec<&str> = iter::once(label).chain(cells.iter().map(|(_, cell)| *cell)).collect();
             return self.with_row("## Rows", &header, &row);
         };
-        let row = table.header.iter().enumerate().map(|(at, name)| match at {
-            0 => label,
-            _ => cells
-                .iter()
-                .find(|(held, _)| held == name)
-                .map_or("–", |(_, cell)| *cell),
-        });
-        self.with_line_in(table, &row.collect::<Vec<_>>())
+        let given = |held: &str| cells.iter().find(|(name, _)| heads(name, held));
+        let rest = table.header.iter().skip(1);
+        let rest = rest.map(|held| given(held).map_or("", |(_, cell)| *cell));
+        self.with_line_in(table, &iter::once(label).chain(rest).collect::<Vec<_>>())
     }
 
     /// The text with the first table row whose line, as [`Row::line`] holds it, is `line` replaced by `with`.
