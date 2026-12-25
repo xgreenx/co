@@ -5,13 +5,14 @@ use std::sync::atomic::Ordering;
 
 use co_core::company::OWNER_LOGIN;
 use co_core::{
-    Conclusion, Decision, MainRow, MergesWithoutOwner, PrState, PrTagged, PullRequestRef, Refusal, Verdict, Whole as _,
+    Conclusion, Decision, MergesWithoutOwner, PrState, PrTagged, PullRequestRef, Refusal, Verdict, Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, TRUNK};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, verdict_of};
 use co_github::{
-    Act, Committed, IssueText, JobAttempt, Login, MergeStatus, Note, RollupState, RunStatus, Touched, WorkflowRun,
+    Act, Committed, IssueText, JobAttempt, Login, MainRow, MergeStatus, Note, RollupState, RunStatus, Touched,
+    WorkflowRun,
 };
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_messages::msg::self_merge::Standing;

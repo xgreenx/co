@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 
+use co_core::{Build, ConfigError, Repo};
 use jiff::SignedDuration;
 use serde::Deserialize;
 
-use super::{Build, ConfigError, RUNS};
-use crate::Repo;
+/// The workflow runs and the main branches that are watched.
+const RUNS: &str = "runs.toml";
 
 /// A `[[main]]` row of `build/runs.toml`: a repository whose main branch's checks are watched.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

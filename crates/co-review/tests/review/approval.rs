@@ -5,14 +5,12 @@ use std::collections::BTreeMap;
 use std::{fs, slice};
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{
-    Account, Acts, At, Conclusion, Decision, Doer, MainRow, PrLinked, PrState, PullRequestRef, Sha, Verdict,
-};
+use co_core::{Account, Acts, At, Conclusion, Decision, Doer, PrLinked, PrState, PullRequestRef, Sha, Verdict};
 use co_fixtures::github::{FakeGitHub, Since, TRUNK};
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull, subject, verdict_of};
 use co_github::{
-    Act, ActError, Acting, Before, GitHubReview, HeadRecord, HeadRun, HeldBack, Login, MergeState, MergeStatus, Push,
-    PushKind, RequiredRun, ReviewDecision, ReviewState, Seen,
+    Act, ActError, Acting, Before, GitHubReview, HeadRecord, HeadRun, HeldBack, Login, MainRow, MergeState,
+    MergeStatus, Push, PushKind, RequiredRun, ReviewDecision, ReviewState, Seen,
 };
 use co_ledger::decisions::{Ends, Level};
 use co_review::merge::{MergeRequest, Merging, Reading, Trunk};

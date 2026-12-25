@@ -1,8 +1,8 @@
 //! Whether the main branch a request goes into is red, which stops its merge where a `[[main]]` row of `runs.toml` says
 //! so: a merge on top starts the branch's checks anew, and a mend below it never shows that it passed.
 
-use co_core::{MainRow, Message, PullRequestRef, Refusal, RoleKey};
-use co_github::GitHub;
+use co_core::{Message, PullRequestRef, Refusal, RoleKey};
+use co_github::{GitHub, MainRow};
 use co_store::store::Store;
 use co_store::task::Tasks as _;
 

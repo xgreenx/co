@@ -30,7 +30,6 @@ mod merge;
 mod notes;
 mod roles;
 mod routing;
-mod runs;
 
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
@@ -46,7 +45,6 @@ pub use roles::{Effort, RoleSettings};
 use roles::{RolePrompt, Roles};
 use routing::RoutingFile;
 pub use routing::{Every, ForWhom, PathRule, Question, Route, Routing};
-pub use runs::MainRow;
 
 /// One group of roles: an approval from any of them satisfies it.
 pub type Group = Vec<String>;
@@ -71,8 +69,6 @@ const LIMITS: &str = "limits.toml";
 const APPROVALS: &str = "approvals.toml";
 /// The table of who reviews which path.
 const ROUTING: &str = "routing.toml";
-/// The workflow runs and the main branches that are watched.
-const RUNS: &str = "runs.toml";
 /// How long git has to name the main checkout.
 const GIT_DEADLINE: Duration = Duration::from_secs(60);
 

@@ -3,10 +3,9 @@
 use std::collections::BTreeMap;
 use std::slice;
 
-use co_core::MainRow;
 use co_fixtures::github::{FakeGitHub, TRUNK};
 use co_fixtures::tasks::{HEAD, REPO, URL};
-use co_github::{Conclusion, WorkflowRun};
+use co_github::{Conclusion, MainRow, WorkflowRun};
 use co_review::merge::{MergeRequest, Merged, Merging, Trunk};
 
 use crate::by_itself::{job, pushed};
