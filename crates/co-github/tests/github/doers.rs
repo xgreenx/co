@@ -830,7 +830,8 @@ fn a_page_has_one_start_at_a_time() {
     let seen = start();
     assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
     assert!(script.calls().is_empty());
-    drop(held);
+    // A child that another test starts now holds a copy of the file for a moment: closing ours alone frees nothing.
+    held.unlock().expect("it is free");
     let seen = start();
     assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
 }
