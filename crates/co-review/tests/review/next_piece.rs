@@ -163,32 +163,29 @@ fn a_piece_that_never_reached_its_member_is_named_again() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name it as long as no other row is free, and each member whose turn ends hears of the same one; leave out what
-/// is on its way, and those whose turns end at once do; or keep that forever, and a piece that got lost reaches nobody.
+/// Breaks: put what is on its way to dev-row before the rest, and two turns that end at once go for one row; or leave out
+/// what somebody else heard of, and dev-two rests beside a free row.
 #[test]
-fn the_only_free_row_is_named_to_one_member_for_ten_minutes() -> Outcome {
-    let mut desk = desk()?.later();
-    desk.plan(&[("F", "free (developer)", "any", "open")])?;
+fn a_row_that_somebody_else_hears_of_comes_after_the_others() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[
+        ("F", "free (developer)", "any", "open"),
+        ("G", "free (developer)", "any", "open"),
+    ])?;
     let unheard = Beside {
         unheard: true,
         ..Beside::default()
     };
     let piece = desk.piece_beside("dev-row", Ended, &unheard)?.ok_or("none")?;
     let mut second = Beside::default();
-    {
-        let roster = Roster::of(desk.store())?;
-        let member = roster.by_session("local_dev-row").ok_or("no member")?;
-        second.on_the_way.add(piece.given(member), desk.store().now());
-    }
-    let hears = |desk: &Desk, name, beside: &Beside| -> Outcome<Option<String>> {
-        let piece = desk.piece_beside(name, Ended, beside)?;
+    let roster = Roster::of(desk.store())?;
+    let member = roster.by_session("local_dev-row").ok_or("no member")?;
+    second.on_the_way.add(piece.given(member), desk.store().now());
+    let hears = || -> Outcome<Option<String>> {
+        let piece = desk.piece_beside("dev-two", Ended, &second)?;
         Ok(piece.map(|piece| piece.row.id().to_owned()))
     };
-    assert_eq!(hears(&desk, "dev-two", &second)?, None, "on its way to dev-row");
-    assert_eq!(hears(&desk, "dev-row", &second)?.as_deref(), Some("F"), "named again");
-    assert_eq!(hears(&desk, "dev-two", &Beside::default())?, None, "dev-row heard it");
-    desk.go_to(desk.store().now() + SignedDuration::from_mins(11));
-    assert_eq!(hears(&desk, "dev-two", &second)?.as_deref(), Some("F"));
+    assert_eq!([hears()?.as_deref(), hears()?.as_deref()], [Some("G"), Some("F")]);
     Ok(())
 }
 

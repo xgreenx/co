@@ -89,6 +89,16 @@ impl fmt::Display for LastRow {
     }
 }
 
+/// Where a member stands among those who can take a free row: fewer open points first, then whoever heard of a piece the
+/// longest ago.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Turn {
+    /// The points of its unfinished rows.
+    points: u32,
+    /// When it last heard of a piece.
+    heard: Option<Timestamp>,
+}
+
 /// An open task with its plan's unfinished rows.
 struct OpenTask<'r> {
     task: Arc<Task>,
@@ -345,6 +355,12 @@ impl<'r> Board<'r> {
         tasks.flat_map(|task| task.events.iter().map(|event| (task.id.as_str(), event)))
     }
 
+    /// The points of the unfinished rows that `member` alone owns, those that wait too.
+    fn points(&self, member: &Member) -> u32 {
+        let shares = self.tasks.iter().map(|open| open.share(member, self));
+        shares.flat_map(|share| share.rows).map(InWork::weight).sum()
+    }
+
     /// Whether `member` has no row to work on now, of whatever task.
     fn rests(&self, member: &Member) -> bool {
         self.tasks.iter().all(|open| open.share(member, self).to_start() == 0)
@@ -385,6 +401,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(busy
             .map(|member| (member.session.clone(), board.in_work(member)))
             .collect())
+    }
+
+    /// Whose turn it is to hear of a free row first, by session: the least of them.
+    pub fn turns(&self, roster: &Roster) -> Result<BTreeMap<String, Turn>, CompanyError> {
+        let board = self.board(roster, self.store.as_ref().now())?;
+        let named = board.named(Timestamp::MIN);
+        let heard: BTreeMap<&str, Timestamp> = named.iter().map(|one| (one.member, one.at)).collect();
+        let turn = |member: &Member| Turn {
+            points: board.points(member),
+            heard: heard.get(member.session.as_str()).copied(),
+        };
+        let members = roster.members().iter();
+        Ok(members.map(|member| (member.session.clone(), turn(member))).collect())
     }
 }
 

@@ -141,6 +141,9 @@ pub enum ForwardArgs {
         /// Why nobody else can do a part of a row of more than three points now.
         #[arg(long, requires = "row")]
         whole: Option<String>,
+        /// Why you leave the free row to others, which the task's team lead reads where nobody takes it: takes nothing.
+        #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole"])]
+        not: Option<String>,
     },
     /// End a plan row of yours: it reads `done`, and the rows that waited for it can start. The task's team lead or
     /// manager may end any row, or give one up.
@@ -428,7 +431,14 @@ impl Command for ForwardArgs {
                 alone,
                 because,
                 whole,
+                not,
             } => {
+                if let Some(why) = not {
+                    let words = row.join(" ");
+                    let row = co.pass(&id, &words.split_whitespace().collect::<Vec<_>>(), &why)?;
+                    out.print(format_args!("{id} {}: left to others.\n", row.id()))?;
+                    return Ok(ExitCode::SUCCESS);
+                }
                 if let Some(stands) = ask::<StandsRoute>(place.daemon()?, &(), ANSWER)? {
                     return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
                 }

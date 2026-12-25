@@ -326,6 +326,9 @@ pub struct PieceNamed {
     pub member: String,
     /// The row's id.
     pub row: String,
+    /// Why it leaves the row to others, in its words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// How the work of a task's plan is split: rows that a write opened or split anew, and why no other split delivers them

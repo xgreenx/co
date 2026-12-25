@@ -1,0 +1,110 @@
+//! The free rows that members heard of and nobody took.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use co_core::{Body, PieceNamed, Refusal, TaskId};
+use co_store::roster::{Member, Roster};
+use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::{Plan, Row};
+use jiff::Timestamp;
+
+use crate::company::{Company, CompanyError, not_one};
+use crate::next_piece::OFFERED;
+
+/// A free row that somebody heard of since its last take.
+#[derive(Clone, Debug)]
+pub struct Untaken {
+    /// Its task.
+    pub task: Arc<Task>,
+    /// The row.
+    pub row: Row,
+    /// When the first one heard of it.
+    pub since: Timestamp,
+    /// The sessions of those who heard, each with why it leaves the row to others, where it said so.
+    pub heard: BTreeMap<String, Option<String>>,
+}
+
+impl Untaken {
+    /// When its offer has stood for [`OFFERED`].
+    pub fn due(&self) -> Timestamp {
+        self.since.checked_add(OFFERED).unwrap_or(Timestamp::MAX)
+    }
+
+    /// `row` of `task` as the task's log tells who heard of it; none where nobody did since its last take.
+    fn of(task: &Arc<Task>, row: &Row) -> Option<Untaken> {
+        let (mut since, mut heard) = (None, BTreeMap::new());
+        for event in &task.events {
+            match &event.body {
+                Body::Taken(taken) if Row::id_of(&taken.row) == row.id() => {
+                    since = None;
+                    heard.clear();
+                }
+                Body::PieceNamed(named) if named.row == row.id() => {
+                    since.get_or_insert(Timestamp::from(event.at));
+                    let why = heard.entry(named.member.clone()).or_insert(None);
+                    *why = named.why.clone().or(why.take());
+                }
+                _ => {}
+            }
+        }
+        Some(Untaken {
+            task: Arc::clone(task),
+            row: row.clone(),
+            since: since?,
+            heard,
+        })
+    }
+}
+
+impl Company<'_> {
+    /// The rows free at `now` that somebody heard of and nobody took since.
+    pub fn untaken(&self, roster: &Roster, now: Timestamp) -> Result<Vec<Untaken>, CompanyError> {
+        let board = self.board(roster, now)?;
+        Ok(board
+            .vacant()
+            .filter_map(|(task, row)| Untaken::of(task, row))
+            .collect())
+    }
+
+    /// Records that each member of `offers` hears of its rows of `task`, so none of them is named to it again today.
+    pub fn offered(&mut self, task: &str, offers: &[(&Member, Vec<&Row>)]) -> Result<(), CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            for (member, rows) in offers {
+                for row in rows {
+                    let named = PieceNamed {
+                        member: member.session.clone(),
+                        row: row.id().to_owned(),
+                        why: None,
+                    };
+                    self.append(write, task, named.into(), None)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Records `why` the caller leaves the free row of `task` that begins with `words` to others.
+    pub fn pass(&mut self, task: &TaskId, words: &[&str], why: &str) -> Result<Row, CompanyError> {
+        let member = self.standing(&self.staff()?)?.session.clone();
+        let store = self.store;
+        store.write(|write| {
+            let named = Plan::from(write.text(task.as_str(), TaskFile::Plan)?.as_str()).named(words);
+            let [row] = &named[..] else {
+                return Err(not_one(task, words, &named).into());
+            };
+            if row.free_for().is_none() {
+                let refused = format!("{task} row {} is not free, so nobody asks why you leave it.", row.id());
+                return Err(Refusal::new(refused).into());
+            }
+            let named = PieceNamed {
+                member: member.clone(),
+                row: row.id().to_owned(),
+                why: Some(why.to_owned()),
+            };
+            self.append(write, task.as_str(), named.into(), None)?;
+            Ok(row.clone())
+        })
+    }
+}

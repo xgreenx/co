@@ -432,9 +432,15 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         "Check waits for `Fee`",
         "Release waits for `Names`, `Docs`, `Wire`",
         "arch-1 may take Shape",
+        "dev-3 may take Store",
         "dev-1 may take Store",
+        "dev-2 may take Store",
+        "dev-1 may take Fee",
         "dev-2 may take Fee",
+        "dev-3 may take Fee",
+        "dev-2 may take Clean",
         "dev-3 may take Clean",
+        "dev-1 may take Clean",
         "manager hears of the unknown https://github.com/ada/company/pull/21",
     ]);
 
