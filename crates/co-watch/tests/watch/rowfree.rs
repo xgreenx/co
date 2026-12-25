@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use co_core::{
     At, Body, Build, Config, Event, Left, Paused, PrLinked, PrRow, PrSettled, PrState, Presence, PushRef, Refusal,
-    StaffRow, System, Taken, TaskId, WATCHER,
+    StaffRow, System, TakeSaid, Taken, TaskId, WATCHER,
 };
 use co_fixtures::store::{Clones, git};
 use co_fixtures::tasks::{AT, pull, session, step};
@@ -181,6 +181,7 @@ impl Case {
             name: name.to_owned(),
             row: "Menu".to_owned(),
             repos: repos.iter().map(ToString::to_string).collect(),
+            said: TakeSaid::default(),
         });
     }
 

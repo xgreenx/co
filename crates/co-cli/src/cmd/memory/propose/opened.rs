@@ -4,7 +4,7 @@ use std::io;
 
 use co_core::daemon::{Daemon, ask};
 use co_core::{NoteId, Refusal};
-use co_ledger::notes::{Needed, Notes, Place, Shown, Source, Standing, Without};
+use co_ledger::notes::{Notes, Place, Shown, Source, Standing, Without};
 use co_messages::envelope::ShowRoute;
 use co_reader::{Opened, Screen};
 use co_store::store::ReadStore;
@@ -61,7 +61,7 @@ impl Opening<'_> {
     /// What the reader is shown beside the note `standing`.
     fn evidence(&self, standing: &Standing) -> Result<Evidence, Refusal> {
         let unread = |error: io::Error| Refusal::new(format!("the members' transcripts do not read: {error}"));
-        let (form, needed) = (&standing.note.form, standing.needed());
+        let (form, event) = (&standing.note.form, standing.event());
         let mut named = Vec::new();
         if let Source::Session(place) = &form.source {
             named.push(("source", place));
@@ -73,7 +73,7 @@ impl Opening<'_> {
             }
             Without::Said { .. } | Without::Unshown { .. } => {}
         }
-        if let Needed::Event(event) = needed
+        if let Some(event) = event
             && let Shown::At(place) = &event.seen
         {
             named.push(("seen", place));
@@ -89,7 +89,7 @@ impl Opening<'_> {
         for (what, place) in named {
             shown.opened.push(self.opened(what, place).map_err(unread)?);
         }
-        if let Needed::Event(event) = needed {
+        if let Some(event) = event {
             let firings = Firings::of(event, self.transcripts).map_err(unread)?;
             shown.fired = Some(u32::try_from(firings.count).unwrap_or(u32::MAX));
             for fired in firings.places {

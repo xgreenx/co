@@ -7,10 +7,12 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{Build, ConfigError, MANAGER, Minute, Refusal};
+use co_core::{Body, Build, ConfigError, MANAGER, Minute, OneLine as _, Refusal, TakeSaid, Taken};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_store::called::called;
+use co_store::store::ReadStore;
+use co_store::task::Tasks as _;
 use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
 use jiff::civil::{Time, Weekday};
@@ -23,6 +25,8 @@ use crate::duty::{Duty, Tell};
 
 /// How `every` is written: a weekday's full name in any case, then the time.
 const EVERY: &str = "%A %H:%M";
+/// The most answers of takes that a run's message quotes.
+const QUOTED: usize = 20;
 /// The time between two runs of a role.
 const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
@@ -91,15 +95,65 @@ impl Every {
 pub struct WeeklyRuns {
     schedules: BTreeMap<String, Every>,
     staff: Arc<KeptStaff>,
+    /// The tasks, whose takes a run's message counts.
+    store: Arc<ReadStore>,
 }
 
 impl WeeklyRuns {
-    /// The runs `build`'s roles name, told to the members `staff` holds.
-    pub fn of(build: &Build, staff: Arc<KeptStaff>) -> Result<WeeklyRuns, WeeklyError> {
+    /// The runs `build`'s roles name, told to the members `staff` holds, with the takes of `store`.
+    pub fn of(build: &Build, staff: Arc<KeptStaff>, store: Arc<ReadStore>) -> Result<WeeklyRuns, WeeklyError> {
         Ok(WeeklyRuns {
             schedules: WeeklyRuns::schedules(build)?,
             staff,
+            store,
         })
+    }
+
+    /// The takes from `since` until `due`, as a paragraph behind the run's text: how many rows, and what was said where a
+    /// take asked. Nothing where no row was taken.
+    fn takes(&self, since: Timestamp, due: Timestamp) -> String {
+        let tasks = match self.store.tasks() {
+            Ok(listing) => listing.tasks,
+            Err(error) => return format!("\n\nThe takes of that time do not read: {error}"),
+        };
+        let mut takes: Vec<(Timestamp, &str, &Taken)> = Vec::new();
+        for task in &tasks {
+            takes.extend(task.events.iter().filter_map(|event| match &event.body {
+                Body::Taken(taken) => Some((Timestamp::from(event.at), task.id.as_str(), &**taken)),
+                _ => None,
+            }));
+        }
+        takes.retain(|(at, ..)| (since..due).contains(at));
+        takes.sort_by_key(|(at, ..)| *at);
+        if takes.is_empty() {
+            return String::new();
+        }
+        let answers = |what: &str, of: fn(&TakeSaid) -> Option<&str>| -> Vec<String> {
+            let said = takes
+                .iter()
+                .filter_map(|(_, task, taken)| Some((task, taken, of(&taken.said)?)));
+            said.map(|(task, taken, why)| format!("- {what}: {task} {}, {}: {}", taken.row, taken.name, why.one_line()))
+                .collect()
+        };
+        let past = answers("past the aim", |said| said.because.as_deref());
+        let alone = answers("alone", |said| said.alone.as_deref());
+        let whole = answers("a big row whole", |said| said.whole.as_deref());
+        let mut text = format!(
+            "\n\nRows taken in that time: {}. Answers that takes asked for: {} for several rows past the aim of points, {} \
+             for less though others fitted, {} for a big row kept whole.",
+            takes.len(),
+            past.len(),
+            alone.len(),
+            whole.len()
+        );
+        let all = [past, alone, whole].concat();
+        for line in all.iter().take(QUOTED) {
+            text += &format!("\n{line}");
+        }
+        if all.len() > QUOTED {
+            text += &format!("\n- {} more", all.len() - QUOTED);
+        }
+        text
     }
 
     /// When each role of `build` that names a weekly run is due.
@@ -143,10 +197,11 @@ impl Duty for WeeklyRuns {
                 continue;
             }
             let text = format!(
-                "Weekly run due: cover {} to {} UTC; report to the {}.",
+                "Weekly run due: cover {} to {} UTC; report to the {}.{}",
                 Minute(since),
                 Minute(due),
-                called(MANAGER)
+                called(MANAGER),
+                self.takes(since, due)
             );
             tells.extend(
                 holders

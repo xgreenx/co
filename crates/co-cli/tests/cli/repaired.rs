@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt as _;
 
 use co_cli::cmd::hook::repaired::Repaired;
 use co_cli::cmd::hook::write::{CRASHED, LINE};
-use co_core::{Clock, Home, Taken};
+use co_core::{Clock, Home, TakeSaid, Taken};
 use co_fixtures::tasks::{TaskFolder, assigned, session};
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -504,6 +504,7 @@ fn a_container_gets_the_label_of_the_task_whose_row_its_member_took_last() -> Ou
             name: "dry-developer".to_owned(),
             row: "Shelf".to_owned(),
             repos: Vec::new(),
+            said: TakeSaid::default(),
         };
         desk.tasks
             .append(&task, &session("local_developer"), taken.into(), None)?;

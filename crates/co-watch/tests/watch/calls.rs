@@ -1,6 +1,7 @@
 //! The reviewers' calls: when each seat of a request is called, for whom, once, what ends a call, and what an author is
 //! told who asks a reviewer by hand.
 
+use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -35,6 +36,7 @@ const AUTHOR: &str = "local_developer";
 const FIRST: &str = "local_peer";
 const SECOND: &str = "local_second";
 const LEAD: &str = "local_team-lead";
+const OTHER_LEAD: &str = "local_other-lead";
 const ARCHITECT: &str = "local_architect";
 const MANAGER: &str = "local_manager";
 /// The request's next commit.
@@ -76,7 +78,16 @@ const READY: Told = Told {
 impl From<Told> for FakeGitHub {
     fn from(told: Told) -> FakeGitHub {
         let mut github = FakeGitHub::new();
-        github.add(URL, told.sha, &[told.file]);
+        told.add(URL, &mut github);
+        github
+    }
+}
+
+impl Told {
+    /// Has `github` tell it of the request at `url`.
+    fn add(&self, url: &str, github: &mut FakeGitHub) {
+        let told = self;
+        github.add(url, told.sha, &[told.file]);
         let head = Head {
             sha: commit_id(told.sha),
             additions: 10,
@@ -91,7 +102,7 @@ impl From<Told> for FakeGitHub {
             deleted_base: None,
             asked: Vec::new(),
         };
-        github.head_states.insert(URL.into(), head);
+        github.head_states.insert(url.into(), head);
         let mut ci = ci_at(told.sha, told.checks, "menu", "main");
         let named = match told.checks {
             Some(RollupState::Success) => &mut ci.passed,
@@ -101,8 +112,7 @@ impl From<Told> for FakeGitHub {
         if told.checks.is_some() {
             named.push("ci".to_owned());
         }
-        github.ci.insert(URL.into(), ci);
-        github
+        github.ci.insert(url.into(), ci);
     }
 }
 
@@ -155,6 +165,30 @@ impl Seats {
     fn second(&self, called: &str, state: Presence) {
         self.desk.hire(SECOND, called, "developer");
         self.is(SECOND, "developer", state);
+    }
+
+    /// A second team lead at rest, whose task it is not.
+    fn other_lead(&self) {
+        self.desk.hire(OTHER_LEAD, &name(OTHER_LEAD), "team-lead");
+        self.is(OTHER_LEAD, "team-lead", Presence::Idle);
+    }
+
+    /// The author links the requests `new`, each ready; GitHub tells all from 10 on beside PR 9.
+    fn requests(&mut self, new: RangeInclusive<u64>) {
+        let mut github = FakeGitHub::from(READY);
+        for number in 10..=*new.end() {
+            let url = URL.replace("/pull/9", &format!("/pull/{number}"));
+            READY.add(&url, &mut github);
+            if new.contains(&number) {
+                self.write(AUTHOR, linked(&url));
+            }
+        }
+        self.reads(Arc::new(github));
+    }
+
+    /// How many asks each of the two leads has open.
+    fn leads(&self) -> [usize; 2] {
+        [LEAD, OTHER_LEAD].map(|lead| self.open(lead))
     }
 
     fn is(&self, session: &str, role: &str, state: Presence) {
@@ -504,6 +538,60 @@ fn the_manager_is_called_for_a_request_that_the_lead_wrote() {
         called.contains(&MANAGER.to_owned()) && !called.contains(&LEAD.to_owned()),
         "{called:?}"
     );
+}
+
+/// Breaks: call the task's own lead whatever waits there; or move no call that lay for ten minutes; or move each of
+/// them, and the other lead has them all.
+#[test]
+fn a_leads_seat_goes_to_the_lead_with_fewer_calls() {
+    let mut seats = Seats::of(READY);
+    seats.requests(10..=16);
+    seats.turn();
+    seats.other_lead();
+    assert_eq!(seats.leads(), [8, 0]);
+    seats.requests(17..=17);
+    seats.turn();
+    assert_eq!(seats.leads(), [8, 1], "the new one");
+    seats.desk.at("2026-12-17T10:14:00Z");
+    seats.turn();
+    assert_eq!(seats.leads(), [8, 1]);
+    seats.desk.at("2026-12-17T10:15:00Z");
+    seats.turn();
+    assert_eq!(seats.leads(), [5, 4]);
+    seats.close(OTHER_LEAD);
+    seats.desk.at("2026-12-17T10:30:00Z");
+    seats.turn();
+    assert_eq!(seats.leads(), [5, 0], "who said that they read has as many as before");
+}
+
+/// Breaks: move a call that its lead has begun; or move one again, and two leads who don't answer ring in turn.
+#[test]
+fn a_leads_call_moves_once_and_never_from_who_reads() {
+    for reads in [true, false] {
+        let mut seats = Seats::of(READY);
+        seats.other_lead();
+        assert_eq!(seats.called(), [FIRST, LEAD], "among equals the task's own");
+        if reads {
+            seats.close(LEAD);
+        }
+        let moved: &[&str] = if reads { &[] } else { &[OTHER_LEAD] };
+        for (at, called) in [("2026-12-17T10:15:00Z", moved), ("2026-12-17T10:40:00Z", &[])] {
+            seats.desk.at(at);
+            assert_eq!(seats.called(), called, "{at}, {reads}");
+        }
+        assert_eq!(seats.leads(), [0, usize::from(!reads)]);
+    }
+}
+
+/// Break: leave the seat to the manager where another lead can judge what a lead wrote.
+#[test]
+fn another_lead_is_called_for_a_request_that_a_lead_wrote() {
+    let mut seats = Seats::of(READY);
+    seats.other_lead();
+    seats.write(LEAD, linked(URL));
+    let called = seats.called();
+    assert!(called.contains(&OTHER_LEAD.to_owned()), "{called:?}");
+    assert_eq!((seats.open(MANAGER), seats.open(LEAD)), (0, 0));
 }
 
 /// Break: go by the record alone, and a daemon that ended between a call and its record brings a second one.

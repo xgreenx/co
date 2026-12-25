@@ -13,7 +13,7 @@ use co_core::daemon::{Caller, Handler, Reply, Route as _, Serves as _};
 use co_core::{
     Assigned, At, Body, Build, Clock as _, Command, CommandRunner, CompanyRoles, Config, Decision, Done, Env, Home,
     Limit, MANAGER, MergesWithoutOwner, Never, PrLinked, PrRow, PrSettled, PrState, PullRequestRef, Refusal, Repo,
-    Routing, RunError, RunRef, Sha, StaffLimits, Taken, Unassigned, Verdict,
+    Routing, RunError, RunRef, Sha, StaffLimits, TakeSaid, Taken, Unassigned, Verdict,
 };
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
@@ -4017,6 +4017,7 @@ fn a_merge_that_asks_its_member_to_end_the_row_is_told_by_that_ask_alone() {
                 name: "dry-developer".to_owned(),
                 row: "Menu".to_owned(),
                 repos: vec![REPO.to_owned()],
+                said: TakeSaid::default(),
             };
             let linked = PrRow {
                 url: pull(&pr(12)),

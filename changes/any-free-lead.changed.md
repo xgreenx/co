@@ -1,0 +1,1 @@
+- **The last approve is asked of the team lead with the fewest open calls, whichever task it is.** A call that a lead has not begun after ten minutes moves once to a lead with fewer. There is nothing to set.

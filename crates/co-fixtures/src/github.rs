@@ -12,8 +12,8 @@ use std::time::Duration;
 use co_core::{At, Doer, PrState, PullRequestRef, ReleaseRef, Repo as RepoName, RunRef, Sha, Whole as _};
 use co_github::github::Result;
 use co_github::{
-    Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Compare, FileDiff,
-    Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, HeadRecord, Headline, HeldBack, Issue, IssueText,
+    Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Commit, Compare,
+    FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, HeadRecord, Headline, HeldBack, Issue, IssueText,
     JobAttempt, Landed, LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note,
     PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement,
     TakenBack, Tips, Touched, WorkflowRun,
@@ -155,6 +155,8 @@ pub struct FakeGitHub {
     pub followed_runs: Mutex<BTreeMap<String, WorkflowRun>>,
     /// The file each run kept, by the run's id and the artifact's name.
     pub run_files: BTreeMap<(u64, String), String>,
+    /// The commit and the workflow file that each program was built of, by its content.
+    pub built_of: BTreeMap<Vec<u8>, (Commit, String)>,
     /// The workflow runs Actions lists at each repository and commit, newest first.
     pub head_runs_at: BTreeMap<(String, String), Vec<ActionsRun>>,
     /// How each run stands, by its link; one not here is not found.
@@ -1065,6 +1067,15 @@ impl GitHub for FakeGitHub {
             .get(&(run.id, name.to_owned()))
             .cloned()
             .ok_or_else(|| Self::none(format!("no artifact {name} of run {}", run.id)))
+    }
+
+    fn built(&self, file: &Path, commit: &Commit, workflow: &str) -> Result<()> {
+        let content = fs::read(file).map_err(|e| Self::none(format!("{}: {e}", file.display())))?;
+        match self.built_of.get(&content) {
+            Some((of, by)) if of == commit && by == workflow => Ok(()),
+            Some((of, by)) => Err(Self::none(format!("a record of {of} by {by}"))),
+            None => Err(Self::none("no record".to_owned())),
+        }
     }
 
     fn newest(&self, repo: &RepoName) -> Result<Vec<Headline>> {

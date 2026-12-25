@@ -1,6 +1,7 @@
 //! The weekly runs: when a role is told of its run, what time the run covers, and what an `every` may say.
 
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use co_watch::weekly::{WeeklyError, WeeklyRuns};
 
 use crate::duties::Desk;
 
+const TASK: &str = "T-0001";
 const ROLE: &str = "process-contractor";
 const FIRST: &str = "local_first";
 const SECOND: &str = "local_second";
@@ -29,6 +31,7 @@ impl Desk {
         WeeklyRuns::of(
             &Build::at(build.path()),
             Arc::new(KeptStaff::of(Arc::clone(self.store.reading()))),
+            Arc::clone(self.store.reading()),
         )
     }
 
@@ -70,6 +73,40 @@ fn each_holder_is_told_once_at_the_due_time_from_the_one_after_the_first_pass_on
     let week = "2026-12-08 06:45 to 2026-12-15 06:45";
     assert_eq!(desk.runs(every, NEXT), vec![told(FIRST, week), told(SECOND, week)]);
     assert_eq!(desk.runs(every, "2026-12-15T06:45:01Z"), vec![]);
+}
+
+/// Breaks: count a take before the week or after it; leave out what was said, or whose it is.
+#[test]
+fn a_run_counts_the_takes_of_its_week_and_quotes_their_answers() {
+    let desk = Desk::new();
+    desk.hire(FIRST, "first", ROLE);
+    desk.runs("tuesday 06:45", DUE);
+    let takes = [
+        ("2026-12-08T06:44:59+00:00", "Early", ",\"because\":\"too early\""),
+        ("2026-12-08T06:45:00+00:00", "Oven", ",\"because\":\"one\\narea\""),
+        ("2026-12-10T06:45:00+00:00", "Door", ""),
+        ("2026-12-15T06:45:00+00:00", "Late", ",\"alone\":\"too late\""),
+    ];
+    let mut log = OpenOptions::new()
+        .append(true)
+        .open(desk.tasks.root().join(TASK).join("events.jsonl"))
+        .unwrap();
+    for (at, row, said) in takes {
+        writeln!(
+            log,
+            r#"{{"v":1,"at":"{at}","kind":"taken","session":"local_dev","role":"developer","member":"local_dev","name":"dev","row":"{row}","repos":[]{said}}}"#
+        )
+        .unwrap();
+    }
+    desk.at(NEXT);
+    let Passed::Told(ids) = desk.duties.turn(&mut desk.weekly("tuesday 06:45").unwrap()) else {
+        panic!("the turn did not run")
+    };
+    let text = desk.room.logged(ids[0]).text;
+    let (_, takes) = text.split_once("\n\n").expect("the takes");
+    let counted = "Rows taken in that time: 2. Answers that takes asked for: 1 for several rows past the aim of points, 0 \
+                   for less though others fitted, 0 for a big row kept whole.";
+    assert_eq!(takes, format!("{counted}\n- past the aim: {TASK} Oven, dev: one area"));
 }
 
 /// Break: cover the last week alone, and the weeks a daemon was down for are in no run.

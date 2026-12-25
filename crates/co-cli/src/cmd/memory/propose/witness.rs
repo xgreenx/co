@@ -97,7 +97,7 @@ impl Stood {
     /// When a note is needed, its event's line found and the event seen there.
     pub fn needed(&self, when: When) -> Result<Needed, Wrong> {
         let (event, seen) = match when {
-            When::Topic(topic) => return Ok(Needed::Topic(topic)),
+            When::Topic { topic, .. } => return Ok(Needed::Topic(topic)),
             When::Event { event, seen } => (event, seen),
         };
         if seen.is_none() {

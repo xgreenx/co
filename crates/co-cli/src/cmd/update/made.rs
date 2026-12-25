@@ -2,55 +2,40 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use cargo_metadata::Message;
 use co_core::{Command, CommandRunner as _, IfThere as _, System};
 use co_sys::{Bytes, FreeSpace as _};
 
-use super::fetch::{FetchError, Program};
 use super::pin::{FOLDER, Pin};
 use super::{BUILD, CURRENT, Sources, Step, Stop, Tree, Update, WORKSPACE};
 
-/// The program an update installs.
-pub(crate) enum Made {
-    /// GitHub built it.
-    Fetched(Program),
-    /// cargo built it here, at this path.
-    Built(PathBuf),
-}
-
-impl Made {
-    /// Writes it to `staged`.
-    pub(crate) fn write(&self, staged: &Path) -> io::Result<()> {
-        match self {
-            Made::Fetched(program) => program.write(staged),
-            Made::Built(built) => fs::copy(built, staged).map(drop),
-        }
-    }
-}
-
 impl Update<'_> {
-    /// The program of `sources`: the one GitHub built, or, where there is none to fetch, one built here. A fetched one
-    /// that is not the pin's ends the update, as nobody knows yet why it differs.
-    pub(crate) fn make(&self, sources: &Sources, out: &mut dyn Write, err: &mut dyn Write) -> Result<Made, Stop> {
-        match sources.pin.as_ref().and_then(|pin| pin.fetch(self.env)) {
-            Some(Ok(program)) => {
-                writeln!(out, "co update: fetched the program GitHub built").ok();
-                return Ok(Made::Fetched(program));
-            }
-            Some(Err(e @ FetchError::Other { .. })) => {
-                let why = format!("{e}; {CURRENT} still serves");
-                return Err(Stop::new(Some(&sources.tree), Step::Checksum, why));
-            }
-            Some(Err(e)) => {
-                writeln!(err, "co update: {e}; it is built here").ok();
-            }
-            None => {}
+    /// Lays the program of `sources` at `staged`: the one GitHub built where the pin names a release, which is never
+    /// built here in its place, and else one built here.
+    pub(crate) fn make(
+        &self,
+        sources: &Sources,
+        staged: &Path,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> Result<(), Stop> {
+        let laid = sources
+            .pin
+            .as_ref()
+            .and_then(|pin| pin.lay(self.github, self.env, staged));
+        if let Some(laid) = laid {
+            laid.map_err(|e| Stop::new(Some(&sources.tree), e.step(), format!("{e}; {CURRENT} still serves")))?;
+            writeln!(out, "co update: fetched the program GitHub built").ok();
+            return Ok(());
         }
         self.floor(&sources.tree, err)?;
-        self.build(sources, err).map(Made::Built)
+        let built = self.build(sources, err)?;
+        fs::copy(built, staged)
+            .map(drop)
+            .map_err(Stop::file(Some(&sources.tree), staged))
     }
 
     /// Refused when the checkout's disk has under [`Update::min_free`] bytes free.
