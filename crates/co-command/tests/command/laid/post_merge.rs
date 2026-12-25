@@ -15,10 +15,10 @@ use tempfile::TempDir;
 
 use super::text;
 
-/// Names the program of a checkout; else says how it was started into the fifo beside the checkout, whose reader so
-/// waits for it.
+/// Names the program of a checkout, leaving a file `named` beside the checkout; else says how it was started into the
+/// fifo beside the checkout, whose reader so waits for it.
 const CO: &str = r#"#!/bin/sh
-if [ "$1 $2" = "update name" ]; then echo co-0123; exit; fi
+if [ "$1 $2" = "update name" ]; then touch "$(dirname "$0")/../../named"; echo co-0123; exit; fi
 echo "$@" "${TURN:--}" > "$(dirname "$0")/../../said"
 "#;
 
@@ -128,4 +128,19 @@ fn a_merge_whose_pin_names_a_release_waits_for_no_lane() {
     fixture.git(&["checkout", "-q", "main"]);
 
     assert_eq!(fixture.merge(), "update -\n");
+}
+
+/// A company without `build/co` has no pin to update to. Break: leave out the end where `build/co/Cargo.toml` is not
+/// there, and the hook asks `co` for its program's name.
+#[test]
+fn a_merge_in_a_company_without_build_co_starts_nothing() {
+    let fixture = Fixture::open();
+    fixture.git(&["checkout", "-q", "merged"]);
+    fixture.git(&["rm", "-q", "-r", "build/co"]);
+    fixture.git(&["commit", "-q", "-m", "three"]);
+    fixture.git(&["checkout", "-q", "main"]);
+
+    fixture.git(&["merge", "-q", "--ff-only", "merged"]);
+
+    assert!(!fixture.home.path().join("named").exists());
 }
