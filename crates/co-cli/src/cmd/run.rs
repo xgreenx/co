@@ -3,7 +3,6 @@
 use std::cell::Cell;
 use std::fmt;
 use std::io::{self, Write as _};
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
@@ -12,7 +11,7 @@ use std::sync::mpsc;
 use clap::{Args, Subcommand};
 use co_core::{At, Clock, MANAGER, Refusal, Repo, ShortSha as _, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
-use co_run::{End, Entry, Files, GRACE, Lane, Lanes, Out, Place, Runs, Seen, State, Stop, Turn, What};
+use co_run::{End, Entry, Files, GRACE, Lane, Lanes, Out, Place, Places, Runs, Seen, State, Stop, Turn, What};
 use co_store::called::called;
 use co_store::roster::{Directory, FOLDER, Roster};
 use co_store::store::ReadStore;
@@ -223,10 +222,10 @@ impl<'c, 'e> Queue<'c, 'e> {
         said.map(Some).map_err(Refusal::from)
     }
 
-    /// The script that starts the runs of `repo`, in the company's main checkout.
-    fn script(&self, repo: Option<&Repo>) -> Result<Option<PathBuf>, Refusal> {
+    /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.
+    fn script(&self, repo: Option<&Repo>, lane: Lane) -> Result<Option<PathBuf>, Refusal> {
         let lanes = Lanes::of(self.company.build())?;
-        let Some(script) = repo.and_then(|repo| lanes.script(repo)) else {
+        let Some(script) = repo.and_then(|repo| lanes.script(repo, lane)) else {
             return Ok(None);
         };
         Ok(Some(self.company.main_checkout()?.join(script)))
@@ -266,13 +265,7 @@ impl AddArgs {
         let front = self.front.as_deref().map(|reason| lanes.front(reason)).transpose()?;
         let folder = std::env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let files = Files::of(&folder)?;
-        let lane = Lane::of(&self.command);
-        // A repository's own script says where its runs start: at the top of the tree.
-        let starts = match files.repo.as_ref().and_then(|repo| lanes.script(repo)) {
-            Some(_) => files.clone.clone(),
-            None => files.clone.join(&files.folder),
-        };
-        let what = What {
+        let mut what = What {
             owner: Caller::of(queue.company)?.name,
             task: self.task,
             repo: files.repo,
@@ -280,12 +273,21 @@ impl AddArgs {
             folder: files.folder,
             commit: files.commit,
             tree: Some(files.tree),
+            lane: Lane::of(&self.command),
             command: self.command,
-            lane,
             front: self.front,
             alone: front.is_some_and(|front| front.alone),
             mac: self.mac,
             until: None,
+        };
+        if lanes.leaves(&what) {
+            what.lane = Lane::Away;
+        }
+        let lane = what.lane;
+        // A repository's own script says where its runs start: at the top of the tree.
+        let starts = match what.repo.as_ref().and_then(|repo| lanes.script(repo, lane)) {
+            Some(_) => what.clone.clone(),
+            None => what.clone.join(&what.folder),
         };
         let github = match queue.github(&what) {
             Ok(Some(Said::Answered(answer))) => {
@@ -448,18 +450,18 @@ impl TurnArgs {
         let what = entry.what.clone();
         // A hold goes alone, so it needs no settings, and starts where they do not read.
         let places = if what.command.is_empty() {
-            NonZeroUsize::MIN
+            Places::default()
         } else {
             let lanes = Lanes::of(queue.company.build())?;
             lanes.admits(&what.command)?;
-            lanes.main()
+            lanes.places()
         };
         let stop = StaffHold {
             store: Arc::clone(queue.company.reader()?),
             said: Cell::new(false),
         };
         let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?;
-        if turn.wait(places, &stop, &SystemClock)? {
+        while turn.wait(places, &stop, &SystemClock)? {
             match queue.github(&what) {
                 Ok(Some(Said::Answered(answer))) => {
                     turn.answered(answer.to_string(), &SystemClock)?;
@@ -468,7 +470,11 @@ impl TurnArgs {
                 Ok(_) => {}
                 Err(error) => tracing::warn!(%error, "co run: GitHub's answer did not read, so the command runs"),
             }
-            turn.run(queue.script(what.repo.as_ref())?, &SystemClock)?;
+            let script = queue.script(what.repo.as_ref(), turn.lane())?;
+            let Some(back) = turn.run(script, &SystemClock)? else {
+                break;
+            };
+            turn = back;
         }
         Ok(ExitCode::SUCCESS)
     }

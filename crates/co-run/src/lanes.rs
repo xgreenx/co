@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use co_core::{Build, ConfigError, Refusal, Repo};
 use serde::{Deserialize, Serialize};
 
+use crate::entry::What;
+
 /// The file's name in the build folder.
 const FILE: &str = "lanes.toml";
 
@@ -19,10 +21,43 @@ pub struct Lanes {
     /// How many runs of the main lane go at once.
     #[serde(default = "Lanes::one")]
     main: NonZeroUsize,
+    /// How many runs another machine takes at once.
+    #[serde(default = "Lanes::one")]
+    away: NonZeroUsize,
     #[serde(default)]
     front: BTreeMap<String, Front>,
     #[serde(default)]
     repo: BTreeMap<Repo, RepoRun>,
+}
+
+/// How many runs go at once in the lanes that may take more than one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Places {
+    /// The main lane's.
+    pub main: NonZeroUsize,
+    /// Those on another machine.
+    pub away: NonZeroUsize,
+}
+
+impl Default for Places {
+    /// One in each lane.
+    fn default() -> Places {
+        Places {
+            main: NonZeroUsize::MIN,
+            away: NonZeroUsize::MIN,
+        }
+    }
+}
+
+impl Places {
+    /// How many runs of `lane` go at once.
+    pub(crate) fn of(self, lane: Lane) -> NonZeroUsize {
+        match lane {
+            Lane::Short => NonZeroUsize::MIN,
+            Lane::Main => self.main,
+            Lane::Away => self.away,
+        }
+    }
 }
 
 /// A program the queue may start, with the first word after it where it needs one: `cargo test`.
@@ -57,6 +92,8 @@ pub struct Front {
 struct RepoRun {
     /// The script that lays out the tree and runs the command, in the company's checkout.
     run: Option<PathBuf>,
+    /// The script that has another machine run the command, in the company's checkout.
+    away: Option<PathBuf>,
     /// The check on GitHub that answers some of its runs.
     ci: Option<Ci>,
 }
@@ -85,8 +122,10 @@ impl Program {
 pub enum Lane {
     /// Tests called by name in one crate or in the test programs of one name, or the check of one crate.
     Short,
-    /// Every other run.
+    /// Every other run here.
     Main,
+    /// A run on another machine, which takes nothing from those here. One that it does not take goes back to its lane.
+    Away,
 }
 
 co_core::named!(Lane);
@@ -264,9 +303,19 @@ impl Lanes {
         NonZeroUsize::MIN
     }
 
-    /// How many runs of the main lane go at once; one where the settings say nothing.
-    pub fn main(&self) -> NonZeroUsize {
-        self.main
+    /// How many runs go at once in each lane; one where the settings say nothing.
+    pub fn places(&self) -> Places {
+        Places {
+            main: self.main,
+            away: self.away,
+        }
+    }
+
+    /// Whether `what` asks another machine first: its repository has a script for that, and nothing binds it to this
+    /// machine. The script says no for files that may not go there.
+    pub fn leaves(&self, what: &What) -> bool {
+        let script = what.repo.as_ref().and_then(|repo| self.script(repo, Lane::Away));
+        script.is_some() && !what.alone && what.mac.is_none()
     }
 
     /// Refuses a command the settings do not list, by its program and first word.
@@ -293,9 +342,14 @@ impl Lanes {
         })
     }
 
-    /// The script that starts the runs of `repo`, relative to the company's checkout; none runs them in their clone.
-    pub fn script(&self, repo: &Repo) -> Option<&PathBuf> {
-        self.repo.get(repo)?.run.as_ref()
+    /// The script that starts the runs of `repo` in `lane`, relative to the company's checkout. Without one the runs
+    /// here start in their clone, and none leaves.
+    pub fn script(&self, repo: &Repo, lane: Lane) -> Option<&PathBuf> {
+        let scripts = self.repo.get(repo)?;
+        match lane {
+            Lane::Short | Lane::Main => scripts.run.as_ref(),
+            Lane::Away => scripts.away.as_ref(),
+        }
     }
 
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.

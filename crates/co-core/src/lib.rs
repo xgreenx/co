@@ -82,7 +82,7 @@ pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Attendance, Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
     LauncherRecord, LauncherRoots, LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart, RunError,
-    SessionRecord, SessionRecords, Sessions, SessionsError, System, Unwound, Waiting, Wakes,
+    SessionRecord, SessionRecords, Sessions, SessionsError, System, Wakes,
 };
 pub use realpath::Realpath;
 pub use refusal::{Refusal, Refuses};

@@ -54,6 +54,7 @@ pub use {co_adapters, co_command, co_core, co_memory, co_reader, co_roles, co_wa
 mod landing;
 pub mod main_head;
 pub mod provenance;
+pub mod unwound;
 pub mod wake;
 
 use std::cell::OnceCell;
