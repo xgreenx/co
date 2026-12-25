@@ -3,6 +3,7 @@
 use clap::CommandFactory;
 use co_cli::Cli;
 use co_cli::provenance::Provenance;
+use co_core::{CODE_OWNER, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, SECURITY_AUDITOR, TEAM_LEAD};
 use std::error::Error;
 use std::process::{Command, Stdio};
 
@@ -83,4 +84,28 @@ fn a_rust_log_that_is_no_filter_is_said_in_plain_text() -> Result<(), Box<dyn Er
 fn each_command_name_belongs_to_one_area() {
     // clap's own check of the tree: two areas naming the same command (`msg`) fail here, by name.
     Cli::command().debug_assert();
+}
+
+/// A key between backticks is a word to type.
+/// Break: write `the release-operator` in the help of a command or of a flag.
+#[test]
+fn the_help_of_each_command_names_a_role_by_words() {
+    let keys = [
+        CODE_OWNER,
+        PERFORMANCE_ENGINEER,
+        RELEASE_OPERATOR,
+        SECURITY_AUDITOR,
+        TEAM_LEAD,
+    ];
+    let mut found = Vec::new();
+    let mut open = vec![Cli::command()];
+    while let Some(mut command) = open.pop() {
+        let help = command.render_long_help().to_string();
+        let said: Vec<&str> = help.split('`').step_by(2).collect();
+        for key in keys.iter().filter(|key| said.iter().any(|text| text.contains(**key))) {
+            found.push(format!("{}: {key}", command.get_name()));
+        }
+        open.extend(command.get_subcommands().cloned());
+    }
+    assert_eq!(found, Vec::<String>::new());
 }
