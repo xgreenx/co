@@ -1,6 +1,6 @@
 //! What a plan's rows wait for, as their `after` column and their state say it.
 
-use co_store::{Plan, Row};
+use co_store::{Outside, Plan, Row};
 
 /// The rows of a plan whose lines give the label, the owner, the `after` cell and the state.
 fn rows(lines: &[&str]) -> Vec<Row> {
@@ -11,7 +11,11 @@ fn rows(lines: &[&str]) -> Vec<Row> {
 /// Why nobody can start the row `id` of `own`, where T-0002's plan has the rows `other`; empty for a row to start.
 fn wait(own: &[Row], other: &[Row], id: &str) -> String {
     let row = own.iter().find(|row| row.id() == id).expect("the row");
-    let wait = row.wait(own, |task| (task.as_str() == "T-0002").then_some(other));
+    let wait = row.wait(
+        own,
+        |task| (task.as_str() == "T-0002").then_some(other),
+        &Outside::default(),
+    );
     wait.map(|wait| wait.to_string()).unwrap_or_default()
 }
 
@@ -46,6 +50,15 @@ fn a_name_that_never_comes_holds_the_row() {
         wait(&own, &[], "Typo"),
         "waits for `Mrak` (no such row), `T-0009 Runs` (no such row)"
     );
+}
+
+/// Break: take a day for a row's name, or open the row while the day is still ahead.
+#[test]
+fn a_day_and_an_unknown_request_hold_the_row() {
+    let request = "https://github.com/o/r/pull/7";
+    let own = rows(&[&format!("| Last | dev-1 | 2026-12-31 and <{request}> | waiting |")]);
+    let said = format!("waits for `2026-12-31`, `{request}` (linked in no task)");
+    assert_eq!(wait(&own, &[], "Last"), said);
 }
 
 /// Break: open a parked row with what it names, or a waiting one whose table has no `after` column to read.
