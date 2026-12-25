@@ -14,6 +14,7 @@ use co_messages::awaited::Item;
 use co_messages::button::Mark;
 use co_messages::doubles::{OpenPrs, Unasked};
 use co_messages::files::Sum;
+use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::questions::{Asked, PutToOwner, Question};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, Sent, Until};
@@ -294,11 +295,13 @@ impl Said {
     pub(crate) fn route(&self) -> TaskTalk<Staff> {
         let build = self.page.home.path().join("build");
         std::fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n").expect("the projects");
+        let store = Arc::new(ReadStore::folder(self.page.home.path().join("tasks")));
         TaskTalk {
-            store: Arc::new(ReadStore::folder(self.page.home.path().join("tasks"))),
+            // Read anew for each route: a test's lines stand in no journal, which a kept index follows.
+            staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
+            store,
             words: Arc::clone(&self.mail.words),
             room: Arc::clone(&self.mail.room),
-            staff: Arc::clone(&self.page.days.staff),
             at_work: self.at_work.clone(),
             screens: Arc::clone(&self.page.days.screens),
             build: Build::at(build),
