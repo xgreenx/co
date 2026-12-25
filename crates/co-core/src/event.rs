@@ -732,18 +732,6 @@ impl Verdict {
     /// The check by which an approve names the owner's decision that covers its change: this and the decision's id.
     pub const COVERS: &str = "covers:";
 
-    /// The `covers:` checks among `checks` that name no decision id, in their order: `covers:P-42`, `covers:the drop`.
-    pub fn misnamed_covers(checks: &[String]) -> Vec<&str> {
-        checks
-            .iter()
-            .filter(|c| {
-                c.strip_prefix(Self::COVERS)
-                    .is_some_and(|id| id.parse::<DecisionId>().is_err())
-            })
-            .map(String::as_str)
-            .collect()
-    }
-
     /// The one decision that `checks` name as covering the change; none for none, for several, or for a text that is no id.
     pub fn covers(checks: &[String]) -> Option<DecisionId> {
         let mut named = checks
