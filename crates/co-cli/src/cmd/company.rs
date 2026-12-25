@@ -102,7 +102,7 @@ pub enum ForwardArgs {
         #[arg(long)]
         reviews: Option<String>,
     },
-    /// Take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
+    /// As the release-operator, take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
     /// you can take now.
     Take {
         /// The task.
