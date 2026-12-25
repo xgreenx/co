@@ -1223,8 +1223,7 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
     let look = |looks: &RequestSources| standings.look(looks, &kept).expect("a look");
     let files = || {
         let told = standings.told();
-        let files = told.of(&pull(URL)).expect("the request").files();
-        files.map(<[String]>::to_vec)
+        told.of(&pull(URL)).expect("the request").files()
     };
     let draft = Ci {
         draft: true,
@@ -1232,24 +1231,76 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
     };
     let drafted = looks(draft, &["a.rs"]);
     look(&drafted);
-    standings.list(&drafted, standings.changes());
+    standings.list(&drafted, &kept, standings.changes());
     assert_eq!(files(), None, "a draft");
 
     let first = looks(ci(HEAD, RollupState::Success, &[]), &["a.rs"]);
     look(&first);
     assert_eq!(files(), None, "not listed yet");
-    standings.list(&first, standings.changes());
+    standings.list(&first, &kept, standings.changes());
     assert_eq!(files(), Some(vec!["a.rs".to_owned()]));
     let same = looks(ci(HEAD, RollupState::Failure, &["Tests"]), &["b.rs"]);
     look(&same);
-    standings.list(&same, standings.changes());
+    standings.list(&same, &kept, standings.changes());
     assert_eq!(files(), Some(vec!["a.rs".to_owned()]), "the list stands");
 
     let pushed = looks(ci(MERGED, RollupState::Success, &[]), &["b.rs"]);
     look(&pushed);
     assert_eq!(files(), None, "another head");
-    standings.list(&pushed, standings.changes());
+    standings.list(&pushed, &kept, standings.changes());
     assert_eq!(files(), Some(vec!["b.rs".to_owned()]));
+}
+
+/// The merge table and the list of a request's files read GitHub once between them, also after a push the reviews are not
+/// at yet, and a list GitHub refused is left alone for a while. Breaks, each in turn: keep them for the merge table by
+/// the head the reviews are in at; ask again for a refused list at each look.
+#[test]
+fn a_requests_files_are_read_once_whoever_asks() {
+    let desk = Desk::open();
+    desk.at_merge();
+    let kept = KeptFiles::default();
+    let reads = |github: FakeGitHub| {
+        let cache = TempDir::new().expect("a folder");
+        let github = Arc::new(github);
+        let reading = github.clone();
+        let looks = RequestSources {
+            store: Arc::clone(desk.folder.shared().reading()),
+            merge: desk.config.approvals.merge.clone(),
+            github: github.clone(),
+            carry: Arc::new(KeptCarry::new(
+                github.clone(),
+                Known::new(cache.path()),
+                Carry::monotonic(),
+            )),
+            checks: Box::new(move |prs| reading.checks(prs)),
+        };
+        let standings = OpenRequests::of(room(cache.path()));
+        for _ in 0..2 {
+            standings.look(&looks, &kept).expect("a look");
+            standings.list(&looks, &kept, standings.changes());
+        }
+        let told = standings.told();
+        let at_merge = told.of(&pull(URL)).expect("the request").merge.is_some();
+        (at_merge, github.file_reads.load(Ordering::Relaxed))
+    };
+    let at = |head: &str| {
+        let mut github = github(ci(head, RollupState::Success, &[]));
+        github.add(URL, HEAD, &["src/lib.rs"]);
+        github.add(URL, head, &["src/lib.rs"]);
+        github
+    };
+    assert_eq!(reads(at(HEAD)), (true, 1));
+    assert_eq!(reads(at(MERGED)), (true, 1), "a push");
+    let refusing = FakeGitHub {
+        merge_state: [].into(),
+        files: [].into(),
+        ..github(ci(
+            "cccccccccccccccccccccccccccccccccccccccc",
+            RollupState::Success,
+            &[],
+        ))
+    };
+    assert_eq!(reads(refusing), (false, 1), "refused");
 }
 
 /// An event of GitHub has the thread look again, and so does the start of checks that had ended. Breaks, each in turn:
