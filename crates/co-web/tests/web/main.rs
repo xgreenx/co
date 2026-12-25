@@ -49,6 +49,7 @@ use flate2::read::GzDecoder;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
+mod entry;
 mod sample;
 #[cfg(target_os = "macos")]
 mod speech;
