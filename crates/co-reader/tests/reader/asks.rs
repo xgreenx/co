@@ -143,7 +143,7 @@ fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::
     ] {
         assert!(given.contains(&line), "{line} is not in {given:?}");
     }
-    for foreign in ["the-user", "a-sign-in", "secret"] {
+    for foreign in ["the-user", "a-sign-in", "secret", "HTTPS_PROXY", "NODE_EXTRA_CA_CERTS"] {
         assert!(!given.iter().any(|line| line.contains(foreign)), "{foreign}: {given:?}");
     }
     Ok(())

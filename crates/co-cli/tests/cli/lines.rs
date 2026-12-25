@@ -28,13 +28,13 @@ use crate::triggers::read;
 const CONVERSATION: &str = "5f1c-a7";
 
 /// A home and the marks in it.
-struct Desk {
-    home: TempDir,
+pub(crate) struct Desk {
+    pub(crate) home: TempDir,
     table: Table,
 }
 
 impl Desk {
-    fn open(table: Table) -> Desk {
+    pub(crate) fn open(table: Table) -> Desk {
         let home = tempfile::tempdir().expect("a home");
         Desk { home, table }
     }
@@ -75,7 +75,7 @@ impl Desk {
     }
 
     /// What `co hook <hook>` prints for `input` in this home, whose store is a copy without a daemon.
-    fn hook(&self, hook: &str, input: &str) -> Result<String, Box<dyn Error>> {
+    pub(crate) fn hook(&self, hook: &str, input: &str) -> Result<String, Box<dyn Error>> {
         let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(["hook", hook])
             .env("HOME", self.home.path())
