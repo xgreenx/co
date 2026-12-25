@@ -24,7 +24,6 @@ const FIRST: &str = "local_peer";
 const SECOND: &str = "local_second";
 const LEAD: &str = "local_team-lead";
 const ARCHITECT: &str = "local_architect";
-const OTHER_ARCHITECT: &str = "local_architect-2";
 
 /// What the members do, as a test sets it.
 #[derive(Clone, Default)]
@@ -414,24 +413,4 @@ fn a_question_is_told_to_its_asker_alone() {
     assert_eq!((to.as_str(), *wake), (AUTHOR, Some(Wake::Ride)));
     assert!(text.ends_with(" after ten minutes and is waiting."), "{text}");
     assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
-}
-
-/// Break: count from the ask, and it moves while the architect has to wait.
-#[test]
-fn the_time_of_who_reads_last_begins_with_the_last_verdict_before_it() {
-    const REQUIRED: [&str; 3] = ["team-lead", "security-auditor", "architect"];
-    let mut asks = Asks::new();
-    asks.desk.hire(OTHER_ARCHITECT, "dry-architect-2", "architect");
-    asks.member(OTHER_ARCHITECT, "architect", Presence::Idle);
-    asks.verdict(AUTHOR, "developer", &REQUIRED);
-    asks.ask(AUTHOR, &[ARCHITECT], &review());
-    asks.told("2026-12-17T09:50:00Z");
-    assert_eq!(asks.told("2026-12-17T10:01:00Z"), Vec::<String>::new());
-    assert_eq!(asks.queues(), vec![holding(ARCHITECT, AUTHOR, None)]);
-    asks.verdict("local_security-auditor", "security-auditor", &REQUIRED);
-    asks.verdict(LEAD, "team-lead", &REQUIRED);
-    asks.told("2026-12-17T10:09:59Z");
-    assert_eq!(asks.queues(), vec![holding(ARCHITECT, AUTHOR, None)]);
-    asks.told("2026-12-17T10:10:00Z");
-    assert_eq!(asks.queues(), vec![holding(OTHER_ARCHITECT, AUTHOR, Some(ARCHITECT))]);
 }

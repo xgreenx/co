@@ -8,8 +8,8 @@ use std::ptr;
 use std::str::FromStr;
 
 use co_core::{
-    ARCHITECT, At, Body, DEVELOPER, Decision, Event, Group, Groups as _, MANAGER, Message, PrState, PrStateError,
-    PullRequestRef, Refusal, RoleKey, SECURITY_AUDITOR, Scope, Sha, ShortSha, Subject, TEAM_LEAD, Tags, Verdict,
+    At, Body, DEVELOPER, Decision, Event, Group, Groups as _, MANAGER, Message, PrState, PrStateError, PullRequestRef,
+    Refusal, RoleKey, Scope, Sha, ShortSha, Subject, TEAM_LEAD, Tags, Verdict,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
