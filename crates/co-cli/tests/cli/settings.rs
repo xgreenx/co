@@ -4,7 +4,7 @@ use std::env;
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead as _, BufReader};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -36,6 +36,7 @@ public = ["ada/co"]
 [owner]
 name = "Lin"
 login = "lin"
+email = "lin@users.noreply.github.com"
 
 [app]
 login = "lin-app"
@@ -179,6 +180,25 @@ impl Checkout {
         Ok(said)
     }
 
+    /// `co settings lay` of it with `args`: what it printed.
+    fn lay(&self, args: &[&str]) -> Result<String, Box<dyn Error>> {
+        let installed = Installed::with(&settings("office"))?;
+        let ran = Command::new(installed.program()?)
+            .args(["settings", "lay"])
+            .args(args)
+            .arg(self.0.path())
+            .output()?;
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        Ok(String::from_utf8(ran.stdout)?)
+    }
+
+    /// Makes it a git repository.
+    fn git(&self) -> Result<&Checkout, Box<dyn Error>> {
+        let made = Command::new("git").args(["init", "-q"]).arg(self.0.path()).status()?;
+        assert!(made.success());
+        Ok(self)
+    }
+
     /// The faults among it.
     fn faults(&self) -> Result<Vec<String>, Box<dyn Error>> {
         let mut faults: Vec<String> = Vec::new();
@@ -266,9 +286,9 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
         ),
         (
             "build/git-hooks/public.config",
-            "[cC][oO]",
-            "co",
-            "it is not what `co hook clones` prints",
+            "# Written",
+            "# Changed",
+            "build/git-hooks/public.config: it is not the text co lays; `co settings lay` lays it",
         ),
         ("build/limits.toml", "", "limit = 1\n", "build/limits.toml: "),
         (
@@ -296,6 +316,80 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
             "{file}: {told}: {faults:#?}"
         );
     }
+    Ok(())
+}
+
+/// A file co lays that is missing or another is laid again, each by its new text, and one that stands stays. Break:
+/// lay only where none stands, or lay over each.
+#[test]
+fn co_lays_each_of_its_files_that_is_missing_or_another() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    fs::remove_file(root.join("bin/co"))?;
+    fs::write(root.join("build/slack/sandbox"), "(version 1)\n")?;
+    assert_eq!(checkout.faults()?.len(), 2);
+
+    assert_eq!(checkout.lay(&[])?, "bin/co\nbuild/slack/sandbox\n");
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    assert_eq!(checkout.lay(&[])?, "");
+    Ok(())
+}
+
+/// A company set up before co laid its launcher has its only program at `bin/co`. Break: lay over whatever stands
+/// there.
+#[test]
+fn co_never_lays_over_a_program_at_the_launchers_path() -> Outcome {
+    let checkout = Checkout::open()?;
+    let launcher = checkout.0.path().join("bin/co");
+    launcher.copy_of(Path::new("/usr/bin/true"))?;
+    let program = fs::read(&launcher)?;
+
+    assert_eq!(checkout.lay(&[])?, "");
+    assert_eq!(fs::read(&launcher)?, program);
+    assert!(!checkout.0.path().join("bin/co-current").exists());
+    let faults = checkout.faults()?;
+    assert_eq!(faults.len(), 1, "{faults:#?}");
+    assert!(
+        faults[0].starts_with("- bin/co: it is a program, which co never lays over"),
+        "{faults:#?}"
+    );
+    Ok(())
+}
+
+/// Break: compare the text alone.
+#[test]
+fn a_launcher_that_can_t_be_run_is_a_fault() -> Outcome {
+    let checkout = Checkout::open()?;
+    let launcher = checkout.0.path().join("bin/co");
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o644))?;
+    assert_eq!(
+        checkout.faults()?,
+        ["- bin/co: it can't be run; `co settings lay` lays it"]
+    );
+    Ok(())
+}
+
+/// The hooks git runs in the checkout's repository are co's: one missing and somebody's own are faults, and `co
+/// settings lay --hooks` lays the missing ones beside somebody's. Break: leave the hooks out of `Found::laid`, or lay
+/// over somebody's hook.
+#[test]
+fn the_hooks_git_runs_are_cos_and_somebody_s_own_stays() -> Outcome {
+    let checkout = Checkout::open()?;
+    checkout.git()?;
+    let hooks = checkout.0.path().join(".git/hooks");
+    let own = "#!/bin/sh\nmake check\n";
+    hooks.join("pre-push").script(own)?;
+    let faults = checkout.faults()?;
+    assert_eq!(faults.len(), 3, "{faults:#?}");
+    assert!(
+        faults[2].ends_with("pre-push: it is somebody's own, which co leaves; `co settings lay --hooks` lays co's"),
+        "{faults:#?}"
+    );
+
+    let laid = checkout.lay(&["--hooks"])?;
+    assert_eq!(laid.lines().count(), 2, "{laid}");
+    assert_eq!(fs::read_to_string(hooks.join("pre-push"))?, own);
+    assert_eq!(checkout.faults()?.len(), 1);
     Ok(())
 }
 

@@ -13,6 +13,7 @@
 mod args;
 pub mod ghapp;
 pub mod git;
+pub mod laid;
 mod path;
 pub mod push;
 mod python;
