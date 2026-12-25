@@ -19,7 +19,7 @@ use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
 use co_run::{Entry, Runs, RunsError};
 use co_store::raised::{Stands, TaskQuestions, TellsQuestions as _};
-use co_store::roster::{Roster, RosterError};
+use co_store::roster::{EndedHold, Hold, Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{OwnerCell, Row, Waits};
@@ -158,6 +158,10 @@ struct Look {
     runs: Vec<Entry>,
     /// When nobody worked.
     still: Still,
+    /// The owner's hold, while it stands.
+    hold: Option<Hold>,
+    /// The holds that were lifted.
+    ended_holds: Vec<EndedHold>,
     /// When each member with a taken row could not work, by its name.
     members: BTreeMap<String, Still>,
     now: Timestamp,
@@ -182,17 +186,21 @@ impl<'l> Taken<'l> {
             return None;
         };
         let named = task.names.iter().find(|(_, name)| *name == by);
+        let mut still = look.still.and(look.members.get(by));
+        for ended in look.ended_holds.iter().filter(|ended| ended.holds(&task.id, row.id())) {
+            still.add(ended.began.into(), ended.ended.into());
+        }
         Some(Taken {
             look,
             task,
             row,
             by,
             session: named.map(|(session, _)| session.as_str()),
-            still: look.still.and(look.members.get(by)),
+            still,
         })
     }
 
-    /// Whether something holds the row with its taker: what it waits for, a day of its own, an open request, or a
+    /// Whether something holds the row with its taker: the owner's hold, what it waits for, a day of its own, an open request, or a
     /// question of its taker that nobody has answered. A request of the taker that names no row may be for this one.
     fn held(&self) -> bool {
         let Taken {
@@ -207,7 +215,8 @@ impl<'l> Taken<'l> {
             named => named.iter().any(|named| named == row.id()),
         });
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if Some(asker.as_str()) == *session);
-        request
+        look.hold.as_ref().is_some_and(|hold| hold.holds(&task.id, row.id()))
+            || request
             || look.waits.wait(&task.id, row).is_some()
             || row.due().iter().any(|day| *day >= look.now.utc_day())
             || look.questions.asked(&task.id).any(|raised| asks(&raised.stands))
@@ -318,11 +327,8 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         let questions = self.sends.room.of(&ids)?;
         let steps = all.iter().flat_map(|task| &task.events);
         let steps = steps.filter(|step| step.session != WATCHER).map(|step| step.at.into());
-        // No pass runs while a hold stands, so each is over.
-        let mut still = Still::between(steps, now);
-        for ended in Roster::of(&*self.store)?.ended_holds {
-            still.add(ended.began.into(), ended.ended.into());
-        }
+        let still = Still::between(steps, now);
+        let Roster { hold, ended_holds, .. } = Roster::of(&*self.store)?;
         let staff = self.attendance.rows()?;
         let waits = Waits::of(all, |id| self.store.text(id, TaskFile::Plan), now, &questions)?;
         let rows = open.iter().flat_map(|task| waits.rows(&task.id));
@@ -332,6 +338,8 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         });
         Ok(Look {
             still,
+            hold,
+            ended_holds,
             members: self.members(&takers.collect(), &staff, told, now)?,
             staff,
             waits,

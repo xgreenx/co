@@ -638,7 +638,7 @@ fn a_member_a_day_at_a_question_keeps_its_row_and_the_lead_hears_it_once() {
     assert!(case.cell().starts_with("dry-peer (took"));
 }
 
-/// Break: leave the holds that ended out of `look`.
+/// Break: leave the holds that ended out of `Taken::of`.
 #[test]
 fn a_hold_of_all_work_counts_for_no_row() {
     let case = Case::new();
@@ -659,6 +659,46 @@ fn a_hold_of_all_work_counts_for_no_row() {
     case.desk.roster(lifted, "lifted");
     assert_eq!(case.told_at("2026-12-17T15:59:00Z"), [], "a minute early");
     assert_eq!(case.told_at("2026-12-17T16:00:00Z"), [(PEER.to_owned(), asks(AT))]);
+}
+
+/// Breaks: ask of a row while a hold stops it; take off the last of two holds alone; or take one off for a row that it
+/// leaves out.
+#[test]
+fn a_hold_counts_for_the_rows_it_stops_and_asks_nothing_of_them() {
+    let holds = |case: &Case, except: &str, from: &str, to: &str| {
+        let at = |at: &str| At::from(at.parse::<Timestamp>().unwrap());
+        let held = Change::Held {
+            at: at(from),
+            entry: from.to_owned(),
+            words: "All but one stop.".to_owned(),
+            except: [format!("{TASK}/{except}")].into(),
+        };
+        case.desk.roster(held, "held");
+        if !to.is_empty() {
+            let lifted = Change::Lifted {
+                at: at(to),
+                entry: to.to_owned(),
+                words: "Go on.".to_owned(),
+                stops: None,
+            };
+            case.desk.roster(lifted, "lifted");
+        }
+    };
+    let stopped = Case::new();
+    holds(&stopped, "Docs", "2026-12-17T11:00:00Z", "2026-12-17T12:00:00Z");
+    holds(&stopped, "Docs", "2026-12-17T13:00:00Z", "2026-12-17T15:00:00Z");
+    // Four hours at work and the three of both holds.
+    assert_eq!(stopped.told_at("2026-12-17T16:59:00Z"), [], "a minute early");
+    assert_eq!(stopped.told_at("2026-12-17T17:00:00Z"), [(PEER.to_owned(), asks(AT))]);
+
+    let stands = Case::new();
+    holds(&stands, "Docs", "2026-12-17T12:00:00Z", "");
+    assert_eq!(stands.passes("2026-12-18T10:00:00Z"), []);
+    assert!(stands.cell().starts_with("dry-peer (took"));
+
+    let left_out = Case::new();
+    holds(&left_out, "Menu", "2026-12-17T12:00:00Z", "");
+    assert_eq!(left_out.told(), [(PEER.to_owned(), asks(AT))]);
 }
 
 /// Break: count the time at a limit for the question's hour.
