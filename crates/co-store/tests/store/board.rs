@@ -451,7 +451,8 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         decision: "8080".into(),
     };
     folder.append(&task, "manager", resolved, None)?;
-    let plan = "| task | owner | state |\n|---|---|---|\n| A the gate | ada | open |\n| B the lamp | bea | done |\n";
+    let plan = "| task | owner | points | state |\n|---|---|---|---|\n| A the gate | ada | 3 | open |\n\
+                | B the lamp | bea |  | done |\n| C the oven | bea |  | open |\n";
     fs::write(folder.store.root().join(&task).join("plan.md"), plan)?;
     let mut github = FakeGitHub::new();
     github.states.insert(URL.into(), PrState::Merged);

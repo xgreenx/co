@@ -7,9 +7,9 @@ use co_core::daemon::{Route, Serves};
 use co_core::{At, MemberName, Refusal, Repo, TaskId};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Passage, Screens};
-use co_store::Row;
 use co_store::raised::TellsQuestions;
 use co_store::store::ReadStore;
+use co_store::{Points, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::plans::{Places, Planned, Plans, Progress, RowsNow, TaskRow, ids, named, tasks};
@@ -55,6 +55,8 @@ pub struct PlanRow {
     pub taken: Option<At>,
     /// How far it is.
     pub state: Progress,
+    /// How much work it is; none where its plan says not.
+    pub points: Option<Points>,
     /// The ids of the rows of this plan that come first.
     pub after: Vec<Line>,
     /// The rows of other tasks that come first.
@@ -161,6 +163,7 @@ impl Reader {
                 owners: self.owners(row),
                 taken: *taken,
                 state: sources.now.progress(sources.task, row),
+                points: row.points,
                 after: first.filter_map(|first| self.line(&first.id, &first.repos)).collect(),
                 elsewhere: self.elsewhere(row, sources),
                 words: row

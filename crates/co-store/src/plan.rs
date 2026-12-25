@@ -3,6 +3,7 @@
 mod after;
 mod label;
 mod owner;
+mod points;
 mod state;
 mod typed;
 mod waits;
@@ -20,6 +21,7 @@ pub use after::{Became, Cell, Given, HandState, Ordered, Split, Ungiven, Unstate
 pub use label::{Label, unmarked};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
+pub use points::{OffScale, Points};
 pub use state::RowState;
 pub use typed::{Typed, Untyped};
 pub use waits::{Need, Needed, Outside, Stands, Wait, Waits, What};
@@ -150,6 +152,8 @@ pub struct Row {
     pub after: Vec<After>,
     /// What its `after` column lists; empty in a table without one.
     pub needs: Vec<Need>,
+    /// How much work it is; none where its `points` cell says none of the scale, or its table has no such column.
+    pub points: Option<Points>,
 }
 
 impl Row {
@@ -559,6 +563,7 @@ impl Plan {
                         .flat_map(|(name, cell)| clauses(name, cell))
                         .collect(),
                     needs: get(NEEDS).map(|cell| Need::listed(&cell)).unwrap_or_default(),
+                    points: get(POINTS).and_then(|cell| cell.parse().ok()),
                 });
             }
         }
