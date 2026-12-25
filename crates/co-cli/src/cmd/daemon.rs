@@ -6,6 +6,7 @@ pub mod fresh;
 mod givesback;
 pub mod hearing;
 pub mod managers;
+mod needing;
 pub mod news;
 pub mod now;
 pub mod own_runs;
@@ -46,6 +47,7 @@ use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
 use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
+use co_messages::msg::question::Questioning;
 use co_messages::queue::QueueCheck;
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
@@ -102,6 +104,7 @@ use co_watch::runends::RunEnds;
 use co_watch::runwatch::Runs;
 use co_watch::safeguards::Safeguards;
 use co_watch::selfmerge::Unmerged;
+use co_watch::stillneeded::StillNeeded;
 use co_watch::storelink::StoreLink;
 use co_watch::stuck::Stuck;
 use co_watch::unbegun::{Clocks, Unbegun};
@@ -406,6 +409,8 @@ struct Shared {
     calls: CallNews,
     board: CallBoard,
     sending: Sending,
+    /// The questions of the tasks, for the one whether a task is still needed.
+    questions: Questioning,
     /// What is heard of Docker; none without its keeper.
     docker: Option<DockerHeard>,
 }
@@ -552,6 +557,7 @@ impl Daemon {
             calls,
             board,
             sending: routes.sending(),
+            questions: routes.questioning(),
             docker: docker.as_ref().map(DockerKeep::heard),
         };
         let duties = self.duties(&room, shared)?;
@@ -895,6 +901,7 @@ impl Daemon {
             calls,
             board,
             sending,
+            questions,
             docker,
         } = shared;
         let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(System::default());
@@ -957,7 +964,15 @@ impl Daemon {
             running.start(&duties, pace).map_err(started)?;
         }
         let list = PageFile::path(&Build::at(self.main.join(BUILD)));
-        running.start(&duties, LostEntries { screens, list }).map_err(started)?;
+        running
+            .start(
+                &duties,
+                LostEntries {
+                    screens: Arc::clone(&screens),
+                    list,
+                },
+            )
+            .map_err(started)?;
         let unbegun = Unbegun {
             sends: duties.sends.clone(),
             begun,
@@ -997,6 +1012,18 @@ impl Daemon {
             };
             running.start(&duties, calls).map_err(started)?;
         }
+        let needed = StillNeeded {
+            store: self.store.clone(),
+            sends: duties.sends.clone(),
+            routing: self.config.routing.clone(),
+            owner: Needing {
+                questions,
+                staff: Arc::clone(&kept),
+                screens: Arc::clone(&screens),
+                build: self.build.clone(),
+            },
+        };
+        running.start(&duties, needed).map_err(started)?;
         let last = LastMerge {
             staff: Arc::clone(&kept),
             store: Arc::clone(self.store.reading()),

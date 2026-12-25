@@ -355,6 +355,14 @@ pub struct KeptBack {
     pub auditor: Option<String>,
 }
 
+/// Whether an open task that nothing moves is still needed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Needed {
+    /// Why it is, in the words of whoever says so; none where nobody of its leads can say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub because: Option<String>,
+}
+
 /// The task was given in a chat.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chatted {
@@ -1086,6 +1094,7 @@ bodies! {
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",
     KeptBack => "kept-back",
+    Needed => "needed",
     Chatted => "chatted",
     Told => "told",
 }

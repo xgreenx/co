@@ -14,6 +14,7 @@ use co_ledger::Projects;
 use co_ledger::decisions::{Ledger, Moment};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
+use co_store::goal::Goal;
 use co_store::order::{Base, Orders, Subtask};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::store::ReadStore;
@@ -35,9 +36,6 @@ use crate::reader::{Links as _, Reader};
 use crate::written::Written;
 
 use self::lineup::Lineup;
-
-/// What the goal's item in an `intake.md` starts with; the item runs over the lines after it to the next item or heading.
-const GOAL: &str = "- **Goal**:";
 
 /// `page.tasks`: the open tasks in the order of the company's list.
 pub struct TasksRoute;
@@ -412,19 +410,11 @@ impl Reader {
     /// The first sentence of the goal `intake`, the `intake.md` of the task of `head`, gives; none where it gives none,
     /// or where any line of it names what the page never shows.
     fn goal(&self, head: &Head, intake: &str) -> Option<Line> {
-        let mut lines = intake.lines().skip_while(|line| !line.starts_with(GOAL));
-        let first = lines.next()?.strip_prefix(GOAL)?;
-        let rest = lines.take_while(|line| !line.starts_with("- ") && !line.starts_with('#'));
-        let lines: Vec<&str> = [first].into_iter().chain(rest).map(str::trim).collect();
-        let whole = lines.join(" ");
-        if self.screen.names([head.id.as_str(), &whole], &head.repos) {
+        let goal = Goal::of(intake)?;
+        if self.screen.names([head.id.as_str(), &goal.whole], &head.repos) {
             return None;
         }
-        let written = lines.iter().skip_while(|line| line.is_empty());
-        let paragraph: Vec<&str> = written.take_while(|line| !line.is_empty()).copied().collect();
-        let paragraph = paragraph.join(" ");
-        let end = paragraph.find(". ").map_or(paragraph.len(), |at| at + 1);
-        self.line(&unmarked(&paragraph[..end]), &head.repos)
+        self.line(&goal.sentence, &head.repos)
     }
 
     /// The open rows of `plan`, the plan of the task of `head` with its lines `written`, each where it stands in
