@@ -56,6 +56,7 @@ mod slack;
 mod small;
 mod staff;
 mod stand_in;
+mod stop;
 mod task;
 mod triggers;
 mod unlisted;
