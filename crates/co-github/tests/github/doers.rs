@@ -293,10 +293,12 @@ fn the_owners_press_waits_for_what_can_pass() {
         let before = company.doers().before(&act, &owner, true).expect("the press is taken");
         let seen = company.doers().start(&act, &owner, &before);
         assert!(
-            matches!(seen, Seen::Waits { on, .. } if on == for_what),
+            matches!(&seen, Seen::Waits { on, .. } if *on == for_what),
             "{state}: {seen:?}"
         );
         assert_eq!(script.writes(), usize::from(for_what == WaitsOn::Rule), "{state}");
+        let told = matches!(&seen, Seen::Waits { why, .. } if why.contains("rule violations"));
+        assert_eq!(told, for_what == WaitsOn::Rule, "{state}: {seen:?}");
 
         let script = ScriptedGh::new(&[held()]);
         let company = Company::new(script.gh());
@@ -327,6 +329,27 @@ fn the_owners_press_waits_for_what_can_pass() {
         ),
         "{silent:?}"
     );
+}
+
+/// Break: wait at each no of GitHub's while a rule isn't met, and the card names the rule for seven days where the account
+/// may not merge at all.
+#[test]
+fn the_owners_press_ends_at_a_no_that_nothing_clears() {
+    for status in [401, 403, 422] {
+        let held = || mergeable("blocked");
+        let refusal = Answer::failed(format!("gh: Not for this account (HTTP {status})"));
+        let script = ScriptedGh::new(&[held(), held(), held(), refusal, held()]);
+        let company = Company::new(script.gh());
+        let before = company
+            .doers()
+            .before(&merge(), &doer("owner"), true)
+            .expect("the press is taken");
+        let seen = company.doers().start(&merge(), &doer("owner"), &before);
+        assert!(
+            matches!(&seen, Seen::NotDone { why } if why.contains("Not for this account")),
+            "{status}: {seen:?}"
+        );
+    }
 }
 
 /// Break: refuse a draft, and the owner's press on one does nothing; or merge it as it stands, which GitHub refuses.
