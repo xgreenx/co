@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
+use super::own_runs::OwnRuns;
 use super::pieces::Pieces;
 use super::rests::Rests;
 use co_core::daemon::Handler;
@@ -556,17 +557,18 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
         };
         let questioning = self.questioning();
+        let runs = Arc::new(OwnRuns::of(home.clone()));
         let pieces = Pieces {
             looks: self.daemon.looks(&self.room, &self.github),
             store: Arc::clone(&self.daemon.store),
-            home: home.clone(),
+            runs: Arc::clone(&runs),
             identify: identify.clone(),
         };
         let rests = Rests {
             looks: self.daemon.looks(&self.room, &self.github),
             store: Arc::clone(&self.daemon.store),
             room: self.room.clone(),
-            home: home.clone(),
+            runs,
             identify: identify.clone(),
             said: Mutex::default(),
         };
