@@ -3,13 +3,14 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicUsize;
 
-use co_core::{At, Decision, PrState, Verdict};
+use co_core::company::OWNER;
+use co_core::{At, Decision, PrLinked, PrState, Verdict};
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
 use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState};
 
-use crate::fixture::{Desk, Outcome, Refused, Told};
+use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO, Told, approve};
 
 /// A PR no task links.
 const STRAY: &str = pr!(11);
@@ -134,6 +135,59 @@ fn a_verdict_beside_the_seats_is_shown_next_to_the_one_that_counts() -> Outcome 
     let verdicts = "\n- developer dry-peer: approve at this head\n\
                     - developer dry-peer: changes at this head, beside the seats\n";
     assert!(printed.contains(verdicts), "{printed}");
+    Ok(())
+}
+
+/// The company merges `live/` of the second repo once a team lead's approve says `on-testnet`. Breaks: leave the checks
+/// out of the verdict's line; print what holds a path the owner merges whatever a reviewer says, or one of a closed PR.
+#[test]
+fn a_verdict_shows_its_checks_and_a_path_that_waits_for_one_is_missing() -> Outcome {
+    let desk = Desk::open()?;
+    let url = format!("https://github.com/{SECOND_REPO}/pull/2");
+    let linked = PrLinked {
+        url: url.parse()?,
+        author: "developer".to_owned(),
+    };
+    desk.write_as("developer", linked)?;
+    let state = |path: &str, now: PrState| -> Outcome<String> {
+        let mut answers = Answers::passing();
+        answers.merge.state = now;
+        let mut github = answers.github(&url)?;
+        github.files.insert(url.clone(), vec![path.to_owned()]);
+        Ok(desk.co("developer").stands(&github, &url.parse()?)?.to_string())
+    };
+    let (live, waits) = (
+        "live/shop.yaml",
+        "a team-lead's approve at this head carries `--checks on-testnet`",
+    );
+    desk.write_as("team-lead", approve(&url, "team-lead", &["team-lead", "developer"]))?;
+    let printed = state(live, PrState::Open)?;
+    let missing = format!(
+        "\n- team-lead dry-team-lead: approve at this head\nmissing: no approval of its newest version by developer; \
+         {live}: it is {OWNER}'s until {waits}\n"
+    );
+    assert!(printed.contains(&missing), "{printed}");
+    desk.write_as("peer", approve(&url, "developer", &["team-lead", "developer"]))?;
+    let printed = state(live, PrState::Open)?;
+    assert!(printed.contains(&format!("\nmissing: {live}: it is")), "{printed}");
+    for (path, now) in [("other/shop.yaml", PrState::Open), (live, PrState::Merged)] {
+        let printed = state(path, now)?;
+        assert!(!printed.contains("missing:"), "{path} {now:?}: {printed}");
+    }
+    let checked = Verdict {
+        checks: vec!["on-testnet".to_owned()],
+        ..approve(&url, "team-lead", &["team-lead", "developer"])
+    };
+    desk.write_as("team-lead", checked)?;
+    let printed = state(live, PrState::Open)?;
+    let said = "\n- team-lead dry-team-lead: approve at this head, checks on-testnet\n";
+    assert!(printed.contains(said) && !printed.contains("missing:"), "{printed}");
+    // GitHub fails on the files alone: what else was read stays.
+    let mut github = Answers::passing().github(&url)?;
+    github.files.clear();
+    let printed = desk.co("developer").stands(&github, &url.parse()?)?.to_string();
+    let unread = "\nmissing: a path may wait for a check, its files were not read: ";
+    assert!(printed.contains(said) && printed.contains(unread), "{printed}");
     Ok(())
 }
 

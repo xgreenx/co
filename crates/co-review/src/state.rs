@@ -7,8 +7,8 @@ use std::time::Instant;
 use std::{fmt, slice, thread};
 
 use co_core::{
-    At, Beginning as _, Decision, Group, MANAGER, PrState, PullRequestRef, Refusal, RoleKey, ScopedAnswer as _, Sha,
-    ShortSha,
+    At, Beginning as _, Critical, Decision, Group, HeldBy, MANAGER, PrState, PullRequestRef, Refusal, RoleKey, Ruling,
+    ScopedAnswer as _, Sha, ShortSha, Verdict,
 };
 use co_github::{
     Activity, Ci, FileDiff, GitHub, GitHubError, Look, MergeState, MergeStatus, Note, RequiredChecks, RollupState, Tips,
@@ -74,6 +74,8 @@ pub struct State {
     pub approved: Approved,
     /// The members' holds on it, or why nobody tells them.
     pub holds: Result<Vec<HeldPr>, Refusal>,
+    /// The path that still waits for a check of a reviewer, once [`Company::stands`] asked, or why nobody tells it.
+    waits: Result<Option<Critical>, Refusal>,
     /// The files it changes, once somebody asked for them.
     files: OnceLock<Option<Vec<FileDiff>>>,
 }
@@ -277,8 +279,31 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             reviews: self.reviews(pr)?,
             holds: self.holds.on(pr),
             standing,
+            waits: Ok(None),
             files: OnceLock::new(),
         })
+    }
+
+    /// Where `pr` stands, as [`Company::state`] has it, with the path of an open one whose merge waits for a check that
+    /// no approve at its head says.
+    pub fn stands(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
+        let mut state = self.state(github, pr)?;
+        if state.standing.merge.state != PrState::Open || state.reviews.is_none() {
+            return Ok(state);
+        }
+        state.waits = match self.ruling(github, pr, &state) {
+            Ok(Ruling::Owner(
+                why @ Critical::Path {
+                    why: HeldBy::Asked { .. },
+                    ..
+                },
+            )) => Ok(Some(why)),
+            Ok(_) => Ok(None),
+            Err(error) => Err(Refusal::new(format!(
+                "a path may wait for a check, its files were not read: {error}"
+            ))),
+        };
+        Ok(state)
     }
 
     /// What the approves of `pr` that count at `head` come to; nothing while no task links it.
@@ -369,25 +394,34 @@ impl fmt::Display for State {
                         role,
                         by,
                         decision,
+                        checks,
                         sha,
                         beside,
                         ..
                     } = verdict;
                     let (role, sha) = (called(role.as_str()), sha.as_ref());
+                    let claims = Verdict::claims(checks);
                     let place = if *beside { ", beside the seats" } else { "" };
                     match sha == Some(&ci.head) {
-                        true => writeln!(f, "- {role} {by}: {decision} at this head{place}")?,
+                        true => writeln!(f, "- {role} {by}: {decision} at this head{claims}{place}")?,
                         false => writeln!(
                             f,
-                            "- {role} {by}: {decision} at {}, not this head{place}",
+                            "- {role} {by}: {decision} at {}, not this head{claims}{place}",
                             sha.map_or("", ShortSha::short_sha)
                         )?,
                     }
                 }
             }
         }
-        if let (Some(_), Some(lacks), PrState::Open) = (&self.reviews, self.approved.lacks(), merge.state) {
-            writeln!(f, "missing: {lacks}")?;
+        if self.reviews.is_some() && merge.state == PrState::Open {
+            let waits = match &self.waits {
+                Ok(path) => path.as_ref().map(Critical::to_string),
+                Err(why) => Some(why.reason().to_owned()),
+            };
+            let missing: Vec<String> = self.approved.lacks().into_iter().chain(waits).collect();
+            if !missing.is_empty() {
+                writeln!(f, "missing: {}", missing.join("; "))?;
+            }
         }
         let said: Vec<&Note> = standing.said().collect();
         if said.is_empty() {
