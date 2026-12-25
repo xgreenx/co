@@ -30,9 +30,10 @@ fn desk() -> Outcome<Desk> {
 impl Desk {
     /// The plan of `rows`, each its id, owner cell, the rows it waits for and state.
     pub(crate) fn plan(&self, rows: &[(&str, &str, &str, &str)]) -> Outcome {
-        let mut text = "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n".to_owned();
+        let mut text =
+            "| task | owner | files it owns | after | state | points |\n|---|---|---|---|---|---|\n".to_owned();
         for (id, owner, after, state) in rows {
-            text += &format!("| {id}. work | {owner} | docs/flow.md | {after} | {state} |\n");
+            text += &format!("| {id}. work | {owner} | docs/flow.md | {after} | {state} | 1 |\n");
         }
         Ok(fs::write(self.path("plan.md"), text)?)
     }

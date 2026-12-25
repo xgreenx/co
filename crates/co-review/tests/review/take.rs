@@ -7,6 +7,7 @@ use std::fs;
 use co_core::{Assigned, Body, Paused, Refusal, Resumed, StaffLimits, StepTaken, Taken};
 use co_fixtures::tasks::REPO;
 use co_fixtures::{account, name};
+use co_review::company::Took;
 use co_review::plan::{Freed, HandFile};
 use co_store::Plan;
 use co_store::roster::Roster;
@@ -53,7 +54,7 @@ fn desk() -> Outcome<Desk> {
 #[test]
 fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outcome {
     let desk = desk()?;
-    let (task, row) = desk.co("dev-9").take(desk.id(), "A")?;
+    let Took { task, row, .. } = desk.co("dev-9").take(desk.id(), "A")?;
     assert_eq!(row.id(), "A");
     assert!(
         desk.file("plan.md")
@@ -88,7 +89,7 @@ fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outc
 #[test]
 fn a_row_naming_no_repo_of_a_multi_repo_task_gives_its_taker_all_of_them() -> Outcome {
     let desk = desk()?;
-    let (task, _) = desk.co("dev-9").take(desk.id(), "F")?;
+    let Took { task, .. } = desk.co("dev-9").take(desk.id(), "F")?;
     assert_eq!(task.repos_of(&member("dev-9")), [REPO, SECOND_REPO]);
     assert!(
         desk.file("plan.md")
@@ -106,9 +107,9 @@ fn a_single_repo_task_scopes_any_row_to_its_one_repo() -> Outcome {
         desk.store().root().join(&single).join("plan.md"),
         format!("{PLAN}| L. the log | free (developer) | log.md | open |\n"),
     )?;
-    let (task, _) = desk.co("dev-9").take(&single.parse()?, "F")?;
+    let Took { task, .. } = desk.co("dev-9").take(&single.parse()?, "F")?;
     assert_eq!(task.repos_of(&member("dev-9")), [REPO]);
-    let (task, _) = desk.co("dev-9").take(&single.parse()?, "L")?;
+    let Took { task, .. } = desk.co("dev-9").take(&single.parse()?, "L")?;
     let rows = task.events.iter().filter_map(|e| match &e.body {
         Body::Taken(taken) => Some((taken.row.as_str(), taken.repos.clone())),
         _ => None,
@@ -155,7 +156,7 @@ fn a_reviewer_takes_a_reviewer_row_as_the_developer_and_no_developer_row() -> Ou
     let desk = desk()?;
     desk.hire("rev-9", "reviewer", "claude")?;
     let reviewer = member("rev-9");
-    let (task, _) = desk.co("rev-9").take(desk.id(), "G")?;
+    let Took { task, .. } = desk.co("rev-9").take(desk.id(), "G")?;
     assert_eq!(
         (task.role_of(&reviewer), task.repos_of(&reviewer)),
         (Some("developer"), vec![REPO])
@@ -192,7 +193,7 @@ fn a_code_owner_takes_a_row_of_one_repo_only() -> Outcome {
         )
     );
     assert_eq!(desk.file("plan.md"), PLAN, "nothing written");
-    let (task, _) = desk.co("own-9").take(desk.id(), "I")?;
+    let Took { task, .. } = desk.co("own-9").take(desk.id(), "I")?;
     assert_eq!(
         (task.role_of(&owner), task.repos_of(&owner)),
         (Some("code-owner"), vec![SECOND_REPO])
@@ -243,7 +244,7 @@ fn a_member_known_by_another_name_takes_under_that_name() -> Outcome {
             reviews: String::new(),
         },
     )?;
-    let (task, _) = desk.co("dev-9").take(desk.id(), "A")?;
+    let Took { task, .. } = desk.co("dev-9").take(desk.id(), "A")?;
     assert!(
         desk.file("plan.md")
             .contains("| A. the gate | bob-dev (took; was free (developer)) | infra: secrets.tf | open |")
@@ -258,13 +259,13 @@ fn a_member_known_by_another_name_takes_under_that_name() -> Outcome {
 fn a_further_row_adds_its_repos_and_a_member_with_every_repo_keeps_them() -> Outcome {
     let desk = desk()?;
     let taker = member("dev-9");
-    let (task, _) = desk.co("dev-9").take(desk.id(), "A")?;
+    let Took { task, .. } = desk.co("dev-9").take(desk.id(), "A")?;
     assert_eq!(task.repos_of(&taker), [SECOND_REPO]);
-    let (task, _) = desk.co("dev-9").take(desk.id(), "B")?;
+    let Took { task, .. } = desk.co("dev-9").take(desk.id(), "B")?;
     assert_eq!(task.repos_of(&taker), [REPO, SECOND_REPO]);
     let desk = self::desk()?;
     desk.hire("developer", "developer", "claude")?;
-    let (task, _) = desk.co("developer").take(desk.id(), "A")?;
+    let Took { task, .. } = desk.co("developer").take(desk.id(), "A")?;
     assert_eq!(task.repos_of(&member("developer")), [REPO, SECOND_REPO]);
     assert!(
         desk.file("plan.md")
@@ -366,7 +367,7 @@ fn a_row_that_names_one_member_is_taken_by_that_member_alone() -> Outcome {
         ("A", "| dev-9 (took; was dev-9 (from dev-8)) |"),
         ("B", "| dev-9 (took; was only dev-9) |"),
     ] {
-        let (task, _) = desk.co("dev-9").take(desk.id(), row)?;
+        let Took { task, .. } = desk.co("dev-9").take(desk.id(), row)?;
         assert_eq!(task.role_of(&member("dev-9")), Some("developer"));
         assert!(desk.file("plan.md").contains(cell), "{}", desk.file("plan.md"));
     }
@@ -400,7 +401,7 @@ fn a_named_row_nobody_began_is_taken_by_another_of_its_role_where_the_settings_o
         let refused = desk.co("dev-8").take(desk.id(), row).refused();
         assert!(refused.contains(why), "{refused}");
     }
-    let (_, row) = desk.co("dev-8").take(desk.id(), "A")?;
+    let Took { row, .. } = desk.co("dev-8").take(desk.id(), "A")?;
     assert_eq!((row.taker(), row.taken_from()), (Some("dev-8"), Some("dev-9")));
     Ok(())
 }
@@ -422,7 +423,7 @@ fn a_bold_or_italic_label_names_the_row_by_its_plain_id() -> Outcome {
             task = desk.task
         )
     );
-    let (task, row) = desk.co("dev-bold").take(desk.id(), "**F12.")?;
+    let Took { task, row, .. } = desk.co("dev-bold").take(desk.id(), "**F12.")?;
     assert_eq!(
         (row.id(), task.role_of(&member("dev-bold"))),
         ("F12", Some("developer"))
@@ -457,7 +458,7 @@ fn a_shared_first_word_takes_the_row_its_label_s_words_name() -> Outcome {
     let desk = Desk::open()?;
     fs::write(desk.path("plan.md"), SHARED)?;
     desk.hire("dev-9", "developer", "claude")?;
-    let (_, row) = desk.co("dev-9").take(desk.id(), "alert: the fee route")?;
+    let Took { row, .. } = desk.co("dev-9").take(desk.id(), "alert: the fee route")?;
     assert_eq!(row.label, "**alert: the fee route**");
     assert_eq!(
         desk.file("plan.md"),
@@ -495,7 +496,7 @@ fn a_first_word_a_closed_row_shares_takes_the_open_one() -> Outcome {
     let desk = Desk::open()?;
     fs::write(desk.path("plan.md"), SHARED)?;
     desk.hire("dev-9", "developer", "claude")?;
-    let (_, row) = desk.co("dev-9").take(desk.id(), "Report")?;
+    let Took { row, .. } = desk.co("dev-9").take(desk.id(), "Report")?;
     assert_eq!(row.label, "**Report 1: a greeting**");
     Ok(())
 }

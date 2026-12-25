@@ -13,10 +13,10 @@ use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_store::raised::{Answer, TaskQuestions, TellsQuestions as _};
-use co_store::roster::{Roster, RosterError};
+use co_store::roster::{Hold, Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Need, Needed, Row, RowState, Stands, Wait, Waits, What};
+use co_store::{Need, Needed, Points, Row, RowState, Stands, Wait, Waits, What};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -31,7 +31,8 @@ const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Whom an offer of a free row reaches.
 pub enum Offer {
-    /// These hear it; none where each member who can take it is at work, and hears of its next piece as its turn ends.
+    /// These hear it; none where each member who can take it is at work or hears of another row now: it hears of its
+    /// next piece as its turn ends.
     Told(Vec<Tell>),
     /// No member of the staff can ever take it, with why, where there is more to say.
     Nobody(Option<String>),
@@ -45,11 +46,13 @@ pub struct Vacancy<'l> {
     pub row: &'l Row,
     /// The member who had it when it came free, by name.
     pub had: Option<&'l str>,
+    /// The sessions of the members who heard of it and did not take it: none of them hears of it again.
+    pub heard: BTreeSet<String>,
 }
 
 /// Offers free rows to the members who can take them.
 pub trait Offering: Send + 'static {
-    /// The offer of each of `rows` now, in their order.
+    /// The offer of each of `rows` now, in their order: each to one member, and no two to the same.
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal>;
 }
 
@@ -104,6 +107,8 @@ enum Mark {
     Taken(String),
     /// Whoever this owner cell names can begin it.
     Ready(String),
+    /// It is free and has no points, so nobody is offered it.
+    Unpointed,
 }
 
 impl ResolvedTold {
@@ -222,6 +227,24 @@ impl Look {
         self.open().map(|task| (task.id.clone(), of(task))).collect()
     }
 
+    /// Leaves each row that the owner's hold stops as `before` has it, so that its change is told once the hold ends.
+    fn freeze(&self, marks: &mut Marks, before: Option<&Marks>) {
+        let Some(hold) = &self.roster.hold else {
+            return;
+        };
+        for (task, rows) in marks {
+            let before = before.and_then(|before| before.get(task));
+            rows.retain(|id, mark| {
+                let was = before.and_then(|rows| rows.get(id));
+                let held = hold.holds(task, id);
+                if let Some(was) = was.filter(|_| held) {
+                    mark.clone_from(was);
+                }
+                !held || was.is_some()
+            });
+        }
+    }
+
     fn mark(&self, task: &Task, row: &Row) -> Mark {
         let needed = self.waits.needed(&task.id, row);
         let come = needed.iter().all(|one| one.stands == Stands::Done);
@@ -233,6 +256,7 @@ impl Look {
         }
         match self.waits.state(&task.id, row) {
             RowState::Taken(by) | RowState::InReview { by, .. } => Mark::Taken(by.to_owned()),
+            RowState::Ready(Some(_)) if row.free_for().is_some() && row.points.is_none() => Mark::Unpointed,
             RowState::Ready(Some(cell)) => Mark::Ready(cell.to_string()),
             RowState::Ready(None) | RowState::Held(_) | RowState::Waits { .. } | RowState::Done | RowState::Dropped => {
                 Mark::Held
@@ -402,6 +426,7 @@ impl Look {
         offers: &impl Offering,
     ) -> Result<Vec<Tell>, Refusal> {
         let (mut tells, mut free) = (Vec::new(), Vec::new());
+        let mut unpointed: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for task in self.open() {
             let goes_on = task.paused.is_none() && paused.contains(&task.id);
             for row in self.rows(task) {
@@ -415,7 +440,16 @@ impl Look {
                     _ => None,
                 };
                 match (was, mark) {
-                    _ if Look::newly_free(row, mark, was) => free.push(Vacancy { task, row, had }),
+                    _ if Look::newly_free(row, mark, was) => free.push(Vacancy {
+                        task,
+                        row,
+                        had,
+                        heard: BTreeSet::new(),
+                    }),
+                    (was, Mark::Unpointed) if was != Some(&Mark::Unpointed) => {
+                        let rows = unpointed.entry(self.lead(task)).or_default();
+                        rows.push(format!("- {} `{id}`", task.id));
+                    }
                     (Some(Mark::Waits), Mark::Held | Mark::Taken(_) | Mark::Ready(_)) => {
                         tells.extend(self.opened(task, row));
                     }
@@ -441,6 +475,15 @@ impl Look {
                     _ => {}
                 }
             }
+        }
+        for (lead, rows) in unpointed {
+            let text = format!(
+                "These free rows have no points, and nobody is offered one before it has: write them with `co plan`, on \
+                 the scale {}.\n{}",
+                Points::SCALE.map(|number| number.to_string()).join(", "),
+                rows.join("\n")
+            );
+            tells.push(Tell::ask(lead, text, Wake::Now));
         }
         if free.is_empty() {
             return Ok(tells);
@@ -589,8 +632,10 @@ impl<O: Offering> Duty for Resolved<O> {
     fn pass(&mut self, told: &mut ResolvedTold, now: Timestamp) -> Result<Vec<Tell>, ResolvedError> {
         let look = Look::of(&self.store, &self.room, now)?;
         self.room.meet(&look.parked, now.into())?;
-        let (marks, never, lapsed) = (look.marks(), look.never(), look.lapsed());
-        let mut tells = match told.before(&marks) {
+        let (mut marks, never, lapsed) = (look.marks(), look.never(), look.lapsed());
+        let before = told.before(&marks);
+        look.freeze(&mut marks, before.as_ref());
+        let mut tells = match before {
             None => look.first(),
             Some(before) => {
                 let mut tells = look.turned(&marks, &before, &told.paused, &self.offers)?;
@@ -622,6 +667,8 @@ struct Seen {
     /// How many pull requests the tasks link, how many of these are settled, how many merged, and how many
     /// releases are out.
     outside: [usize; 4],
+    /// The owner's hold.
+    hold: Option<Hold>,
 }
 
 /// How many changes of the store and ends of questions were counted, and what asks are parked until.
@@ -633,8 +680,8 @@ struct Followed {
 }
 
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
-/// request linked, settled or opened again, a release published, a question ended, or an ask parked until another thing
-/// than before.
+/// request linked, settled or opened again, a release published, a question ended, the owner's hold began or ended, or an
+/// ask parked until another thing than before.
 struct PlanNews {
     store: Arc<ReadStore>,
     room: Arc<Room>,
@@ -663,6 +710,7 @@ impl PlanNews {
                 merged.count(),
                 tasks.iter().map(|task| task.published.len()).sum(),
             ],
+            hold: Roster::of(&*self.store).ok().and_then(|roster| roster.hold),
         })
     }
 }
