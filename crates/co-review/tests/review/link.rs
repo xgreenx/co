@@ -602,8 +602,8 @@ impl Desk {
 }
 
 /// Breaks: leave the row untaken or give one another member took, let a refused take end the link, take the first of
-/// several rows, leave the row a link named before, write a row twice, take a row the plan has not, take it before the link stands, or keep the row of a
-/// link that moved to another member.
+/// several rows, leave the row a link named before, write a row twice, take a row the plan has not, take it before the
+/// link stands, or keep the row of a link that moved to another member.
 #[test]
 fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome {
     let desk = Desk::open()?;
