@@ -1,10 +1,12 @@
-//! `decision`, `recall`, `needs`, `remind` and `note`: the owner's decisions word for word, what waits on the owner,
-//! the owner's reminders, and the notes members are shown.
+//! `decision`, `recall`, `needs`, `remind`, `note`, `gripe` and `gripes`: the owner's decisions word for word, what waits
+//! on the owner, the owner's reminders, the notes members are shown, and what cost members time.
 
 pub mod decision;
+pub mod gripes;
 mod known;
 
 use self::decision::{Added, DecisionCommand};
+use self::gripes::{GripeArgs, GripesArgs, GripesCommand};
 use self::known::Known;
 use super::awaited::Listed;
 use super::hook::heard::Transcripts;
@@ -45,7 +47,7 @@ use std::process::ExitCode;
 use crate::about::About;
 use crate::{Checked, Command, Context};
 
-/// `decision`, `recall`, `needs`, `remind` and `note`.
+/// `decision`, `recall`, `needs`, `remind`, `note`, `gripe` and `gripes`.
 #[derive(Debug, Subcommand)]
 pub enum LedgerArgs {
     /// The owner's decisions word for word, which co recall finds (manager).
@@ -61,6 +63,10 @@ pub enum LedgerArgs {
     /// Notes members are shown: send one back to its reader, end it, or say what brings it.
     #[command(subcommand)]
     Note(NoteCommand),
+    /// Name what cost you time or was bad in your work, such as a long queue for tests.
+    Gripe(GripeArgs),
+    /// What cost the members time or was bad, the dearest first; `end` answers one (manager).
+    Gripes(GripesArgs),
 }
 
 /// `co recall`.
@@ -159,8 +165,13 @@ impl Command for LedgerArgs {
         match self {
             LedgerArgs::Recall(_)
             | LedgerArgs::Needs(_)
+            | LedgerArgs::Gripes(GripesArgs { answer: None, .. })
             | LedgerArgs::Decision(DecisionCommand::List(_) | DecisionCommand::Show(_)) => QueueCheck::Read,
-            LedgerArgs::Decision(_) | LedgerArgs::Remind(_) | LedgerArgs::Note(_) => QueueCheck::Forward,
+            LedgerArgs::Decision(_)
+            | LedgerArgs::Remind(_)
+            | LedgerArgs::Note(_)
+            | LedgerArgs::Gripe(_)
+            | LedgerArgs::Gripes(_) => QueueCheck::Forward,
         }
     }
 
@@ -233,6 +244,22 @@ impl Command for LedgerArgs {
                 company.daemon()?,
             )?,
             LedgerArgs::Remind(remind) => remind.run(&writes()?)?,
+            LedgerArgs::Gripe(gripe) => gripe.run(&writes()?)?,
+            LedgerArgs::Gripes(GripesArgs { answer: None, all }) => GripesArgs::list(all, &reads()?)?,
+            LedgerArgs::Gripes(GripesArgs {
+                answer: Some(GripesCommand::End(end)),
+                ..
+            }) => {
+                let answered = end.run(&writes()?)?;
+                let mut printed = answered.to_string();
+                for member in answered.untold().filter(|_| company.copy_folder().is_none()) {
+                    printed.push_str(&match answered.tell(member, company) {
+                        Ok(sent) => format!("told: {sent}\n"),
+                        Err(error) => format!("not told: {member}: {error}\n"),
+                    });
+                }
+                printed
+            }
             LedgerArgs::Note(note) => {
                 let pen = writes()?;
                 note.run(&pen, |event| {
