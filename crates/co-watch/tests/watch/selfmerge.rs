@@ -368,6 +368,7 @@ impl Desk {
             change: None,
             branch: None,
             workflow: None,
+            base: None,
         });
     }
 
