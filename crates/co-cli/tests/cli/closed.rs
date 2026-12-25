@@ -137,6 +137,20 @@ fn a_closed_path_is_refused_where_the_approvals_do_not_read() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read such a line with the first values alone; or count the values of a name that nothing reads.
+#[test]
+fn a_line_that_gives_a_name_more_values_than_it_is_read_with_is_refused() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let many = (0..64).map(|at| format!("D=/x{at} ")).collect::<String>();
+    for last in ["; D=/y", "; echo ' D=/y'", "; a=(x D=/y)"] {
+        let line = format!("a=({many}); D=~{last}; cat $D/.vault/a");
+        assert!(desk.refuses(&line)?, "{last}");
+    }
+    assert!(!desk.refuses(&format!("a=({many}); D=/y; ls /tmp"))?);
+    assert!(!desk.refuses("for i in 1 2; do N=1; N=2; echo $N; done")?);
+    Ok(())
+}
+
 /// Breaks: take one way of naming a path out of `Look`, or keep a heredoc's operator in the line that is read again.
 #[test]
 fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {

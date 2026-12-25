@@ -1,7 +1,7 @@
 //! The commands a Bash line runs, each a program and its arguments. It reads words, not a whole shell: quotes, escapes,
 //! comments and heredoc bodies are honoured, and a command inside a quoted substitution is not seen.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::iter;
 use std::mem;
@@ -304,25 +304,38 @@ impl Ran {
         Some((name, value.as_str(), end))
     }
 
-    /// `line` once for each value of a name that it sets to more than one, with that value in the name's place. What
-    /// seems to set a name may be quoted text or a word of a list, so the shell may read an earlier value.
-    pub fn with_each_value(line: &str) -> Vec<String> {
-        let mut values: HashMap<&str, Vec<String>> = HashMap::new();
+    /// `line` once for each value of a name that it sets to more than one and reads, with that value in the name's
+    /// place; none where that is more than [`VALUES`] lines or more text than [`FILLED`]. What seems to set a name may
+    /// be quoted text or a word of a list, so the shell may read an earlier value.
+    pub fn with_each_value(line: &str) -> Option<Vec<String>> {
+        let read: HashSet<&str> = VARIABLE
+            .captures_iter(line)
+            .filter_map(|name| Some(name.get(1)?.as_str()))
+            .collect();
+        let mut values: HashMap<String, Vec<String>> = HashMap::new();
         let mut from = 0;
         while let Some((name, value, end)) = Ran::set_after(line, from) {
-            let held = values.entry(name).or_default();
-            held.extend(Ran::value(value).filter(|value| !held.contains(value)));
+            if read.contains(name) {
+                let held = values.entry(name.to_owned()).or_default();
+                held.extend(Ran::value(value).filter(|value| !held.contains(value)));
+                if held.len() > VALUES {
+                    return None;
+                }
+            }
             from = end;
         }
         values.retain(|_, held| held.len() > 1);
         let most = values.values().map(Vec::len).max().unwrap_or_default();
         let mut left = FILLED;
-        (0..most.min(VALUES))
+        (0..most)
             .map(|at| {
-                let one = values
+                let one: HashMap<String, String> = values
                     .iter()
-                    .map(|(name, held)| ((*name).to_owned(), held[at.min(held.len() - 1)].clone()));
-                Ran::filled(line, &one.collect(), &mut left)
+                    .map(|(name, held)| (name.clone(), held[at.min(held.len() - 1)].clone()))
+                    .collect();
+                let read = VARIABLE.captures_iter(line).filter_map(|name| one.get(&name[1]));
+                left = left.checked_sub(line.len() + read.map(String::len).sum::<usize>())?;
+                Some(Ran::filled(line, &one, &mut FILLED.clone()))
             })
             .collect()
     }

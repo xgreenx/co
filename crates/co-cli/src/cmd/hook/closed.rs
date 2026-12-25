@@ -256,6 +256,27 @@ pub struct Closed {
     state: Option<PathBuf>,
 }
 
+/// Why a line is refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// It names a closed path.
+    Names(Box<Named>),
+    /// It sets a name to more values than the line is read with.
+    Crowded,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refused::Names(named) => named.fmt(f),
+            Refused::Crowded => f.write_str(
+                "This command sets one variable too many times to tell which paths it names. Give each value a name of \
+                 its own, or put the command into a script file.",
+            ),
+        }
+    }
+}
+
 /// What a line names of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
@@ -318,27 +339,37 @@ impl Closed {
         Closed { state, ..self }
     }
 
-    /// The first closed path that `line`, run in `folder`, reads or changes.
-    pub fn named(&self, line: &str, folder: &Path, home: &Path) -> Option<Named> {
+    /// Why `line`, run in `folder`, is refused: the first closed path that it reads or changes.
+    pub fn refused(&self, line: &str, folder: &Path, home: &Path) -> Option<Refused> {
         let disk = Disk::beside(self);
-        let first = |line: &str| {
-            self.first(line, folder, home, &disk).or_else(|| {
-                let mut each = Ran::with_each_value(line).into_iter();
-                each.find_map(|line| self.first(&line, folder, home, &disk))
-            })
+        let first = |line: &str| self.with_each_value(line, folder, home, &disk);
+        let mut named = match first(line)? {
+            Refused::Names(named) => named,
+            Refused::Crowded => return Some(Refused::Crowded),
         };
-        let mut named = first(line)?;
         named.mended = self.mended(line, &named, first);
         named.left_out = self.left_out(line, &named);
-        Some(named)
+        Some(Refused::Names(named))
+    }
+
+    /// The same without its way out: `line` is read as it stands, then with each value of a name it sets twice.
+    fn with_each_value(&self, line: &str, folder: &Path, home: &Path, disk: &Disk) -> Option<Refused> {
+        let names = |line: &str| Some(Refused::Names(Box::new(self.first(line, folder, home, disk)?)));
+        names(line).or_else(|| match Ran::with_each_value(line) {
+            Some(lines) => lines.iter().find_map(|line| names(line)),
+            None => Some(Refused::Crowded),
+        })
     }
 
     /// `line` with each closed path left out that its one search reaches, `named` and then each that `first` still
     /// finds; none where it stays refused.
-    fn mended(&self, line: &str, named: &Named, first: impl Fn(&str) -> Option<Named>) -> Option<String> {
+    fn mended(&self, line: &str, named: &Named, first: impl Fn(&str) -> Option<Refused>) -> Option<String> {
         let mut left = vec![named.rule.clone()];
         let mut line = self.without(line, named)?;
-        while let Some(named) = first(&line) {
+        while let Some(refused) = first(&line) {
+            let Refused::Names(named) = refused else {
+                return None;
+            };
             if left.contains(&named.rule) {
                 return None;
             }
