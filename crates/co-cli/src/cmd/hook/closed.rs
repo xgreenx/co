@@ -418,7 +418,7 @@ impl Rule {
                 }
                 let near = folder.join(rest.join("/"));
                 let found = disk.filled(&near.to_string_lossy());
-                found.iter().find(|path| !disk.lacks(path.to_path_buf()))?;
+                found.iter().find(|path| !disk.lacks((*path).clone()))?;
             }
             Some(rest.join("/"))
         })
