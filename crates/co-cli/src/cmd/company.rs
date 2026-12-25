@@ -524,7 +524,7 @@ impl Command for ForwardArgs {
                     out.print(format_args!("{}:\n{}", order.task, order.planned.diff()))?;
                     for row in order.rows.iter().filter(|row| row.state == Became::Unsaid) {
                         out.print(format_args!(
-                            "{}: row {} holds without saying for what, so its state stays: `{}`\n",
+                            "{}: row {}: only its lead can tell what `{}` means, so it stays; give it with `--given`\n",
                             order.task,
                             row.id,
                             row.was.as_deref().unwrap_or_default()

@@ -665,15 +665,37 @@ fn a_state_or_an_old_order_naming_what_co_watches_opens_its_row() {
             ("Loft", "https://github.com/xgreenx/co/pull/9", &open),
             ("Hall", "any", &Became::Now("held (closed 2026-12-01)".to_owned())),
             ("Yard", "Core", &open),
-            (
-                "Shed",
-                "any",
-                &Became::Now("held (open (https://github.com/xgreenx/co/pull/3, a draft))".to_owned())
-            ),
+            ("Shed", "any", &Became::Unsaid),
         ]
     );
     assert!(
         text.contains("| Bolt | dev-1 | – | https://github.com/xgreenx/co/pull/7 | open |"),
+        "{text}"
+    );
+}
+
+/// Break: hold a row whose state notes something on `open`, or open it.
+#[test]
+fn a_note_on_open_keeps_its_state_for_the_lead_to_tell() {
+    let before = Plan::from(
+        "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n| Core | dev-1 | – | open |\n\
+         | Kiln | dev-1 | – | open (parked) |\n| Vane | dev-1 | – | open: its second half |\n",
+    );
+    let Ok(Some((text, rows))) = before.ordered(date(2026, 12, 25), &[]) else {
+        panic!("a plan without after is left as it was");
+    };
+    let states: Vec<(&str, &Became)> = rows.iter().map(|row| (row.id.as_str(), &row.state)).collect();
+    assert_eq!(
+        states,
+        [
+            ("Core", &Became::Kept),
+            ("Kiln", &Became::Unsaid),
+            ("Vane", &Became::Unsaid)
+        ]
+    );
+    assert!(text.contains("| Kiln | dev-1 | – | any | open (parked) |"), "{text}");
+    assert!(
+        text.contains("| Vane | dev-1 | – | any | open: its second half |"),
         "{text}"
     );
 }

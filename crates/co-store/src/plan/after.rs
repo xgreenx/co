@@ -18,7 +18,8 @@ pub enum Became {
     Kept,
     /// The state it has now.
     Now(String),
-    /// Kept for now: it holds the row without saying for what, which only its lead can tell.
+    /// Kept for now: it holds the row without saying for what, or notes something on `open`; only its lead can tell
+    /// which state it means.
     Unsaid,
 }
 
@@ -110,7 +111,7 @@ impl Plan {
                             let endless = waiting && named.is_empty();
                             if opens || (now == OPEN || waiting) && !endless {
                                 Became::Now(OPEN.to_owned())
-                            } else if unsaid {
+                            } else if unsaid || noted {
                                 Became::Unsaid
                             } else if endless {
                                 Became::Now(format!("held ({was})"))
