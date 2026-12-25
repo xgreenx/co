@@ -13,9 +13,11 @@ use serde::Deserialize;
 use crate::Context;
 use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use crate::cmd::hook::lines::Lines;
+use crate::cmd::hook::longrun::LongRuns;
 use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::notes::{Brought, Showable};
 use crate::cmd::hook::post::{Event, GAP, Output, PostInput};
+use crate::cmd::hook::refused::Gained;
 use crate::cmd::hook::triggers::FailedText;
 
 /// The variable that sets how many characters of a command's output Claude Code keeps.
@@ -102,7 +104,7 @@ impl FailedHook {
                 tool_response: input.tool_response,
                 error: input.error,
             });
-            let refused = lines.refused(&conversation, &text);
+            let Gained { refused, ended } = lines.gained(&conversation, &text);
             let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
             let mut room = HookRoom::hook();
             for part in &added {
@@ -114,6 +116,10 @@ impl FailedHook {
                 &calls,
                 &Mac::of(&ctx.company, &home),
             ));
+            let mut room = HookRoom::hook();
+            room.take(&added.join(GAP));
+            let runs = LongRuns::of(&home, &conversation);
+            added.extend(runs.questions(ctx.company.build(), &ended, room));
             let own = input.whose.step(call.as_ref());
             let steps: Vec<Brought<'_>> = own.into_iter().chain(refused.iter().map(Brought::refused)).collect();
             let mut room = HookRoom::hook();
