@@ -9,6 +9,7 @@ use std::process::{Command, Output};
 use co_core::{At, Home};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
+use co_fixtures::renamed::Renamed;
 use co_fixtures::tasks::{TaskFolder, session};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
@@ -24,6 +25,7 @@ const AT: &str = "2026-12-17T10:00:00+00:00";
 struct Case {
     folder: TaskFolder,
     home: TempDir,
+    program: PathBuf,
 }
 
 impl Case {
@@ -31,6 +33,7 @@ impl Case {
         let case = Case {
             folder: TaskFolder::open(),
             home: tempfile::tempdir().expect("a home"),
+            program: env!("CARGO_BIN_EXE_co").into(),
         };
         for (name, role) in [("lead", "team-lead"), ("ada", "developer"), ("grace", "developer")] {
             case.staff(Change::Hired {
@@ -71,7 +74,7 @@ impl Case {
 
     fn run_in(&self, folder: &Path, name: &str, args: &[&str]) -> Output {
         let path = std::env::var("PATH").expect("a PATH");
-        Command::new(env!("CARGO_BIN_EXE_co"))
+        Command::new(&self.program)
             .arg("run")
             .args(args)
             .current_dir(folder)
@@ -201,6 +204,51 @@ fn a_run_for_another_machine_alone_is_never_queued_for_this_one() {
     case.ended(4);
     let listed = case.passes("ada", &["list", "--all"]);
     assert_eq!(listed.lines().count(), 4, "{listed}");
+}
+
+/// Breaks: hear nothing of the queue's folder; or leave out of the list what the run waits for.
+#[test]
+fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
+    let company = Renamed::open().expect("a company");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let of = "[repo.\"ada/engine\"]\n";
+    assert!(settings.contains(of), "{settings}");
+    fs::write(&lanes, settings.replacen(of, &format!("{of}away = \"away\"\n"), 1)).expect("the settings");
+    company.at("").init("main");
+    company
+        .at("bin/co")
+        .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))
+        .expect("the program");
+    let case = Case {
+        program: company.at("bin/co"),
+        ..Case::new()
+    };
+    case.git(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
+    let [asked, answer] = ["asked", "answer"].map(|name| case.path(name));
+    for pipe in [&asked, &answer] {
+        mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+    }
+    let (up, code) = (asked.display(), answer.display());
+    let script = format!("#!/bin/sh\necho up > '{up}'\nread code < '{code}'\nexit $code\n");
+    company.at("away").script(&script).expect("a script");
+    let test = ["--", "cargo", "test", "a_name"];
+    case.passes("ada", &[&["add", "--server", "an outsider's code"], &test[..]].concat());
+    case.passes("ada", &[&["add"], &test[..]].concat());
+
+    fs::read(&asked).expect("the first is there");
+    fs::write(&answer, "75\n").expect("closed");
+    fs::read(&asked).expect("the second is there");
+    let listed = case.passes("ada", &["list"]);
+    let waits = "1 waiting 0 min, away lane, until the other machine answers another run or a new one is added";
+    assert!(listed.contains(waits), "{listed}");
+    fs::write(&answer, "0\n").expect("open");
+    fs::read(&asked).expect("the first is there again");
+    fs::write(&answer, "0\n").expect("open");
+    case.ended(1);
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert_eq!(listed.matches("passed").count(), 2, "{listed}");
+    assert_eq!(case.journal(), "");
 }
 
 #[test]
