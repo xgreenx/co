@@ -1397,7 +1397,7 @@ impl PrArgs {
                 let seats = post
                     .place
                     .daemon()
-                    .and_then(|daemon| ask::<CallsRoute>(daemon, &url, ANSWER));
+                    .and_then(|daemon| Ok(ask::<CallsRoute>(daemon, &url, ANSWER)?));
                 for seat in seats.unwrap_or_default() {
                     post.out.print(format_args!("{seat}\n"))?;
                 }
