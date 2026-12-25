@@ -28,6 +28,7 @@ pub mod free;
 pub mod fresh;
 pub mod fresh_reviews;
 pub mod handed;
+pub mod hindsight;
 pub mod holds;
 pub mod last_row;
 pub mod learned;

@@ -751,6 +751,67 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     assert_eq!(dropped.code, Some(2), "a row is given up for a reason: {}", dropped.err);
 }
 
+/// Breaks: count another member's runs, those of another row, those that ended before the take, or one that picks tests by
+/// name; or leave the queue out, and a row whose tests ended red five times ends without a word. Count a time in which two
+/// runs waited twice, or another's waits.
+#[test]
+fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    case.plan("| task | owner | state |\n|---|---|---|\n| A. the oven | free (developer) | open |\n");
+    let task = &case.task;
+    let took = case.co("dev-9", &["take", task, "A"], "");
+    assert_eq!(took.code, Some(0), "{}", took.err);
+    let runs = Home::at(case.home.path()).work().join("runs");
+    fs::create_dir_all(&runs).expect("the queue");
+    let now = Timestamp::now();
+    let red = |id: u64, owner: &str, row: &str, words: &str, added: Timestamp| {
+        let words: Vec<String> = words.split(' ').map(|word| format!("{word:?}")).collect();
+        let at = |minutes| At::from(added + SignedDuration::from_mins(minutes));
+        let (words, started, ended) = (words.join(","), at(4), at(7));
+        let entry = format!(
+            r#"{{"v":1,"id":{id},"owner":"{owner}","task":"{task}","row":"{row}","clone":"/clone","folder":"",
+                "command":[{words}],"lane":"main","alone":false,"added":"{}","started":"{started}","ended":"{ended}",
+                "end":{{"failed":101}}}}"#,
+            at(0)
+        );
+        fs::write(runs.join(format!("{id}.json")), entry).expect("a file");
+    };
+    red(1, "dev-9", "A", "cargo test", now - SignedDuration::from_hours(9));
+    for id in 2..=5 {
+        red(id, "dev-9", "A", "cargo test", now + SignedDuration::from_mins(1));
+    }
+    for id in 10..=15 {
+        red(id, "dev-9", "A", "cargo test bakes", now + SignedDuration::from_mins(1));
+    }
+    red(20, "dev-8", "A", "cargo test", now + SignedDuration::from_mins(30));
+    red(21, "dev-9", "B", "cargo test", now + SignedDuration::from_mins(30));
+    let report = case.saved("report.md", "what was found\n");
+    let end = ["finish", task, "A", "--result", &report, "--part", "1=done"];
+    red(22, "dev-9", "A", "cargo test", now + SignedDuration::from_mins(3));
+    let asked = case.co("dev-9", &end, "");
+    assert_eq!(asked.code, Some(1), "{}", asked.out);
+    assert!(
+        asked.err.contains("\n1. `cargo test` ended red 5 times: 15 min\n"),
+        "{}",
+        asked.err
+    );
+    let ended = case.co(
+        "dev-9",
+        &[&end[..], &["--met", "1=once the disk was full"]].concat(),
+        "",
+    );
+    assert_eq!(ended.code, Some(0), "{}", ended.err);
+    let asks = "\nWhat was bad or slow? co gripe \"<one line>\" --lost 40m\n";
+    assert!(ended.out.contains(asks), "{}", ended.out);
+    let gripes = case.co("dev-9", &["gripes"], "").out;
+    assert_eq!(
+        gripes,
+        "G-0001: waits in the queue of runs\n  named once by co; 6 min lost\n"
+    );
+}
+
 /// Break: write the plan before the rows it adds are read, and a typed `waiting` stands where `co` alone says it.
 #[test]
 fn a_plan_that_types_a_row_s_state_is_refused_with_the_line_as_it_should_read() {

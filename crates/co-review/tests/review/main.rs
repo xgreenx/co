@@ -22,6 +22,7 @@ mod fixture;
 mod free;
 mod fresh;
 mod handover;
+mod hindsight;
 mod last_row;
 mod learned;
 mod leave;

@@ -10,6 +10,8 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use clap::{Args, Subcommand};
+use co_command::names::{Going, Names};
+use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::{At, Clock, MANAGER, Refusal, Repo, ShortSha as _, System, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
 use co_run::{
@@ -338,6 +340,21 @@ impl<'c, 'e> Queue<'c, 'e> {
         Ok(script.map_or(Goes::There, |script| Goes::ask(&script, what, &System::default())))
     }
 
+    /// Refuses a run over files of a public repository that name this company: the push would refuse them after the wait.
+    /// Tests called by name, the step between two changes, go all the same.
+    fn unnamed(&self, files: &Files, command: &[String]) -> Result<(), Refusal> {
+        let public = |repo: &Repo| PUBLIC_REPOSITORIES.iter().any(|public| repo.to_string() == *public);
+        if !files.repo.as_ref().is_some_and(public) || files.lane(command) == Lane::Short {
+            return Ok(());
+        }
+        let names = Names::of(self.company.build(), self.company.home()?, self.company.env().clone())?;
+        let finds = names.files(&files.clone, files.paths()?)?;
+        if finds.is_empty() {
+            return Ok(());
+        }
+        Err(Refusal::new(format!("not queued: {}", names.told(&finds, Going::Kept))))
+    }
+
     /// Where the runs of `repo` start in `lane`.
     fn starts(&self, repo: Option<&Repo>, lane: Lane) -> Result<Starts, Refusal> {
         let lanes = Lanes::of(self.company.build())?;
@@ -395,6 +412,7 @@ impl AddArgs {
         let back = queue.starts(files.repo.as_ref(), Lane::Main)?;
         if matches!(back, Starts::Copy(_)) {
             files.builds(&self.command)?;
+            queue.unnamed(&files, &self.command)?;
         }
         let server = match queue.foreign(&files.clone)? {
             Some(why) if self.mac.is_some() => return Err(Refusal::new(format!("no `--mac` here: {why}"))),

@@ -12,8 +12,9 @@ use std::process::ExitCode;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use crate::cmd::settings::head::HeadCheck;
 use clap::{Args, Subcommand};
-use co_core::company::OWNER;
+use co_core::company::{OWNER, REPOSITORY};
 use co_core::daemon::ask;
 use co_core::{
     Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
@@ -39,7 +40,7 @@ use co_review::company::{Assignment, Company, Took};
 use co_review::decided::WholeTask;
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
-use co_review::finish::{Done, Finish, How, LiveLook, Part, Proof};
+use co_review::finish::{Done, Finish, How, LiveLook, MetAnswer, Part, Proof};
 use co_review::handed::Others;
 use co_review::holds::Holds;
 use co_review::leave::{HowFar, Leaving};
@@ -76,6 +77,7 @@ use crate::cmd::plan_row::{PlanPart, PlanRowArgs, PlanStepsArgs, StepsTold};
 use crate::cmd::question::{AskArgs, BlockArgs};
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
+use crate::row_runs::QueueRuns;
 use crate::{Checked, Command, Context};
 
 /// `assign`, `take`, `finish`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`:
@@ -159,8 +161,13 @@ pub enum ForwardArgs {
         /// answered for.
         #[arg(long = "part", value_name = "numbers=done|row")]
         parts: Vec<Part>,
+        /// What you say of each thing that went wrong, by the numbers `co finish` prints without it: `1=N-0001` for a
+        /// note you wrote on it, `1=fault <what is broken or missing>` for the list of gripes, or `1=once <why it was a
+        /// single case>`.
+        #[arg(long = "met", value_name = "number=note|fault what|once why")]
+        met: Vec<MetAnswer>,
         /// Give the row up (team lead or manager): the rows that wait for it wait on.
-        #[arg(long = "drop", requires = "because", conflicts_with_all = ["results", "seen", "parts"])]
+        #[arg(long = "drop", requires = "because", conflicts_with_all = ["results", "seen", "parts", "met"])]
         dropped: bool,
         /// Why it is given up.
         #[arg(long, requires = "dropped")]
@@ -495,6 +502,7 @@ impl Command for ForwardArgs {
                 results,
                 seen,
                 parts,
+                met,
                 dropped: _,
                 because,
             } => {
@@ -505,10 +513,13 @@ impl Command for ForwardArgs {
                         ask::<ShowRoute>(place.daemon()?, message, ANSWER)?;
                     }
                 }
+                let runs = QueueRuns::of(place.home()?.clone());
                 let done = Done {
                     results: &results,
                     seen: seen.as_ref(),
                     parts: &parts,
+                    met: &met,
+                    runs: Some(&runs),
                 };
                 let how = because.as_deref().map_or(How::Done(done), How::Dropped);
                 let github = place.pr_states()?;
@@ -1351,6 +1362,13 @@ impl MergeArgs {
             out.print(format_args!("whether a main branch is red is not known: {why}\n"))?;
             Ok::<_, Refusal>(Vec::new())
         })?;
+        let checkout = place.main_checkout()?;
+        let head = HeadCheck {
+            repository: &REPOSITORY,
+            checkout: &checkout,
+            home: place.home()?,
+            env: place.env(),
+        };
         let by = Merging {
             github: &**github,
             acting: &doers,
@@ -1360,6 +1378,7 @@ impl MergeArgs {
                 mains: &mains,
                 mends: self.mends.as_deref(),
             },
+            files: Some(&head),
         };
         // Ahead of every look: a merge may not go by an approval that an earlier run left.
         let left = LeftApprovals {
@@ -1413,8 +1432,9 @@ impl MergeArgs {
                     yes,
                     approved,
                     trunk,
+                    files,
                 }) => {
-                    for line in unnamed.into_iter().chain(trunk) {
+                    for line in unnamed.into_iter().chain(files).chain(trunk) {
                         out.print(format_args!("{line}\n"))?;
                     }
                     let login = by.map(|login| format!(", as {login}")).unwrap_or_default();

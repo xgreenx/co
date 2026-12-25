@@ -39,7 +39,7 @@ impl Company<'_> {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Refuses a note that is not in `notes` or that another member wrote.
-    fn wrote(&self, notes: &Notes, id: NoteId) -> Result<(), CompanyError> {
+    pub(crate) fn wrote(&self, notes: &Notes, id: NoteId) -> Result<(), CompanyError> {
         let directory = Directory::load(self.store.as_ref())?;
         let member = directory.member(&self.session).unwrap_or(&self.session.id);
         let by = &notes.note(id)?.note.by;

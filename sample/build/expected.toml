@@ -65,7 +65,8 @@ files = ["docs/org.md"]
 gives = "company"
 
 # What a member takes, `"taken"`, or is kept from, `{ over = "<words of the limit>" }`: a `message`, a `row` in some
-# repositories, or `"any"` work at all.
+# repositories, or `"any"` work at all. No table lists the members, so a line that gives `"taken"` holds for a name that
+# nobody has: a member who gets another name gets it here too.
 [[limits]]
 why = "every member works"
 members = ["dev-1"]

@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::{fs, slice};
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{Account, Acts, At, Conclusion, Decision, Doer, PrLinked, PrState, PullRequestRef, Sha, Verdict};
+use co_core::{
+    Account, Acts, At, Conclusion, Decision, Doer, PrLinked, PrState, PullRequestRef, Refusal, Sha, Verdict,
+};
 use co_fixtures::github::{FakeGitHub, Since, TRUNK, app};
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull, subject, verdict_of};
 use co_github::{
@@ -13,7 +15,7 @@ use co_github::{
     MergeStatus, Push, PushKind, RequiredRun, ReviewDecision, ReviewState, RollupState, Seen,
 };
 use co_ledger::decisions::{Ends, Level};
-use co_review::merge::{MergeRequest, Merging, Reading, Trunk};
+use co_review::merge::{Files, HeadFiles, MergeRequest, Merging, Reading, Trunk};
 use co_sys::FileLock;
 use tempfile::TempDir;
 
@@ -58,6 +60,8 @@ struct Shop<'d> {
     withdrawn: Cell<usize>,
     /// The main branches whose checks are watched.
     mains: Vec<MainRow>,
+    /// The faults the check of the merge's files finds; none where they pass.
+    faulty: Option<String>,
 }
 
 impl Shop<'_> {
@@ -100,6 +104,7 @@ impl Shop<'_> {
             merges: Cell::new(0),
             withdrawn: Cell::new(0),
             mains: Vec::new(),
+            faulty: None,
         })
     }
 
@@ -211,11 +216,18 @@ impl Merges for Shop<'_> {
             acting: self,
             acts: Acts::read(folder, true).expect("a table"),
             again: AT_ONCE,
+            files: Some(self),
             trunk: Trunk {
                 mains: &self.mains,
                 mends: None,
             },
         }
+    }
+}
+
+impl HeadFiles for Shop<'_> {
+    fn lets(&self, _: &MergeRequest) -> Result<Files, Refusal> {
+        Ok(self.faulty.clone().map_or(Files::Pass(None), Files::Faulty))
     }
 }
 
@@ -353,6 +365,16 @@ fn nothing_is_approved_onto_a_red_main() -> Outcome {
     shop.github.attempts.insert((SECOND_REPO.to_owned(), 7), failed);
     let why = shop.refused(&shop.desk()?)?;
     assert!(why.contains("--mends"), "{why}");
+    Ok(())
+}
+
+/// Break: check the merge's files in `land` alone, after the approval.
+#[test]
+fn faulty_files_are_never_approved() -> Outcome {
+    let mut shop = Shop::open()?;
+    shop.faulty = Some("a brief names a stale command.".to_owned());
+    let why = shop.refused(&shop.desk()?)?;
+    assert!(why.starts_with("a brief names a stale command."), "{why}");
     Ok(())
 }
 

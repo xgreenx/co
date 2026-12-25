@@ -5,6 +5,7 @@ pub mod check;
 mod checkout;
 mod commands;
 mod expected;
+pub mod head;
 
 use std::collections::BTreeMap;
 use std::error::Error;

@@ -230,6 +230,13 @@ impl Machine {
         fs::write(self.path(&format!("{name}.go")), "go\n").expect("a word");
     }
 
+    /// Lets a place go. A program that another test starts at that moment holds its lock too, until it is its own.
+    fn leaves(&self, place: Place) {
+        let id = place.id();
+        drop(place);
+        self.ended(id);
+    }
+
     /// Waits until the run's process is gone, and says how it stands.
     fn ended(&self, id: u64) -> State {
         let path = self.path(&format!("runs/{id}.lock"));
@@ -471,7 +478,7 @@ fn an_end_wakes_the_runs_it_may_let_go_and_no_other() {
         }
         // The next in line alone.
         assert_eq!(woken, 1);
-        drop(waiting.pop_front());
+        waiting.pop_front().into_iter().for_each(|place| machine.leaves(place));
     }
 }
 
@@ -516,7 +523,7 @@ fn a_further_part_hears_that_the_part_before_it_was_taken_out() {
     };
     let behind = [longest.id(), first.id()].map(|id| (id, Lane::Main));
     assert_eq!(look(), Standing::Behind(behind.to_vec()));
-    drop(first);
+    machine.leaves(first);
     assert_eq!(look(), Standing::First(1));
 }
 
@@ -842,6 +849,23 @@ fn a_run_for_another_machine_alone_waits_until_that_one_may_answer() {
     machine.go("waits");
     assert_eq!(machine.ended(new), State::Ended(End::Passed));
     assert_eq!(machine.ended(waits), State::Ended(End::Passed));
+}
+
+/// Break: read the folder from its first run on, and a member's end reads every run the machine ever had.
+#[test]
+fn the_runs_since_a_moment_are_read_from_the_newest_back() {
+    let machine = Machine::new();
+    let moment = |hours| At::from(Timestamp::UNIX_EPOCH + SignedDuration::from_hours(hours));
+    let ids = [1, 2, 3].map(|hours| {
+        let place = machine.runs.add(machine.what(&["true"]), moment(hours));
+        place.expect("a place").id()
+    });
+    let since = |hours| {
+        let found = machine.runs.added_since(moment(hours)).expect("the runs");
+        found.iter().map(|entry| entry.id).collect::<Vec<_>>()
+    };
+    assert_eq!(since(3), [ids[2]]);
+    assert_eq!(since(2), [ids[2], ids[1]]);
 }
 
 /// Break: hear of runs that are added alone.
