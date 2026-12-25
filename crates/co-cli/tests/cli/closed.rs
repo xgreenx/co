@@ -137,17 +137,29 @@ fn a_closed_path_is_refused_where_the_approvals_do_not_read() -> Outcome {
     Ok(())
 }
 
-/// Breaks: read such a line with the first values alone; or count the values of a name that nothing reads.
+/// Breaks: fill the whole line with a value, not what stands behind it alone; or look for values in a heredoc's text; or
+/// leave the bound on the text out.
 #[test]
-fn a_line_that_gives_a_name_more_values_than_it_is_read_with_is_refused() -> Outcome {
+fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
-    let many = (0..64).map(|at| format!("D=/x{at} ")).collect::<String>();
-    for last in ["; D=/y", "; echo ' D=/y'", "; a=(x D=/y)"] {
-        let line = format!("a=({many}); D=~{last}; cat $D/.vault/a");
-        assert!(desk.refuses(&line)?, "{last}");
+    let made_up = |many: usize| (0..many).map(|at| format!("D=/x{at} ")).collect::<String>();
+    for line in [
+        format!("a=(x {}); D=~; echo ' D=/y'; cat $D/.vault/a", made_up(100)),
+        format!("a=(x {}); D=~; a=(x D=/y); cat $D/.vault/a", made_up(2)),
+        format!("D=~; echo ' D=/y'; echo {}; cat $D/.vault/a", "$D ".repeat(200_000)),
+    ] {
+        assert!(desk.refuses(&line)?, "{}", &line[line.len() - 60..]);
     }
-    assert!(!desk.refuses(&format!("a=({many}); D=/y; ls /tmp"))?);
-    assert!(!desk.refuses("for i in 1 2; do N=1; N=2; echo $N; done")?);
+    let marks = (0..100).map(|at| format!("<i x=\"{at}\">\n")).collect::<String>();
+    let calls = (0..70).map(|at| format!("N={at}; echo $N\n")).collect::<String>();
+    for line in [
+        "D=~/work; grep -rn key $D; D=~; ls $D".to_owned(),
+        "D=~/work; cp -R $D /tmp/there; D=~; cd $D".to_owned(),
+        format!("cat > /tmp/page.html <<'E'\n{marks}${{x}}\nE\nls /tmp"),
+        calls,
+    ] {
+        assert!(!desk.refuses(&line)?, "{}", &line[..40]);
+    }
     Ok(())
 }
 

@@ -49,8 +49,6 @@ static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 
 /// The most text that a line's variables are filled in with, in bytes: `A=$A$A` doubles a value each time.
 const FILLED: usize = 1 << 20;
-/// The most values of one name that a line is read again with.
-const VALUES: usize = 64;
 
 /// One command of a line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -272,10 +270,17 @@ impl Ran {
         value.trim_matches(['"', '\'']).to_owned()
     }
 
+    /// `line` without its heredocs, and with none of their operators, which would open one when it is read again.
+    fn unfed(line: &str) -> String {
+        let script = Ran::without_heredocs(line);
+        HEREDOC
+            .replace_all(&script, |found: &Captures<'_>| found[0].replacen("<<", " ", 1))
+            .into_owned()
+    }
+
     /// `line` with each variable in place that `read` finds a value for in what it is set to.
     fn with(line: &str, home: &str, read: impl Fn(&str) -> Option<String>) -> String {
-        let script = Ran::without_heredocs(line);
-        let script = HEREDOC.replace_all(&script, |found: &Captures<'_>| found[0].replacen("<<", " ", 1));
+        let script = Ran::unfed(line);
         let mut values = HashMap::from([("HOME".to_owned(), home.to_owned())]);
         let mut whole = String::new();
         let mut left = FILLED;
@@ -304,38 +309,51 @@ impl Ran {
         Some((name, value.as_str(), end))
     }
 
-    /// `line` once for each value of a name that it sets to more than one and reads, with that value in the name's
-    /// place; none where that is more than [`VALUES`] lines or more text than [`FILLED`]. What seems to set a name may
-    /// be quoted text or a word of a list, so the shell may read an earlier value.
+    /// `line`, without its heredocs, once for each value of a name that it sets to more than one and reads: the name
+    /// reads as that value from where it is set to it, and before that as the one set last. None where that is more text
+    /// than [`FILLED`]. What seems to set a name may be quoted text or a word of a list, so the shell may read an earlier
+    /// value than the last.
     pub fn with_each_value(line: &str) -> Option<Vec<String>> {
+        let script = Ran::unfed(line);
         let read: HashSet<&str> = VARIABLE
-            .captures_iter(line)
+            .captures_iter(&script)
             .filter_map(|name| Some(name.get(1)?.as_str()))
             .collect();
-        let mut values: HashMap<String, Vec<String>> = HashMap::new();
+        let mut sets = Vec::new();
+        let mut values: HashMap<&str, Vec<String>> = HashMap::new();
         let mut from = 0;
-        while let Some((name, value, end)) = Ran::set_after(line, from) {
-            if read.contains(name) {
-                let held = values.entry(name.to_owned()).or_default();
-                held.extend(Ran::value(value).filter(|value| !held.contains(value)));
-                if held.len() > VALUES {
+        while let Some((name, value, end)) = Ran::set_after(&script, from) {
+            if read.contains(name)
+                && let Some(value) = Ran::value(value)
+            {
+                let held = values.entry(name).or_default();
+                if !held.contains(&value) {
+                    held.push(value.clone());
+                }
+                if held.len() > 1 && held.len() * script.len() > FILLED {
                     return None;
                 }
+                sets.push((name, value, end));
             }
             from = end;
         }
-        values.retain(|_, held| held.len() > 1);
         let most = values.values().map(Vec::len).max().unwrap_or_default();
         let mut left = FILLED;
         (0..most)
+            .filter(|_| most > 1)
             .map(|at| {
-                let one: HashMap<String, String> = values
-                    .iter()
-                    .map(|(name, held)| (name.clone(), held[at.min(held.len() - 1)].clone()))
-                    .collect();
-                let read = VARIABLE.captures_iter(line).filter_map(|name| one.get(&name[1]));
-                left = left.checked_sub(line.len() + read.map(String::len).sum::<usize>())?;
-                Some(Ran::filled(line, &one, &mut FILLED.clone()))
+                let mut now: HashMap<String, String> = HashMap::new();
+                let mut whole = String::new();
+                let mut from = 0;
+                for (name, value, end) in &sets {
+                    whole.push_str(&Ran::filled_whole(&script[from..*end], &now, &mut left)?);
+                    if now.get(*name).is_none_or(|held| values[name].get(at) != Some(held)) {
+                        now.insert((*name).to_owned(), value.clone());
+                    }
+                    from = *end;
+                }
+                whole.push_str(&Ran::filled_whole(&script[from..], &now, &mut left)?);
+                Some(whole)
             })
             .collect()
     }
@@ -347,6 +365,13 @@ impl Ran {
             Some(list) => list.strip_suffix(')').map(|words| words.trim().replace('\n', " ")),
             None => Some(Ran::bare(value)),
         }
+    }
+
+    /// `text` with each variable `values` holds in place; none where that is longer than `left`, which it takes from.
+    fn filled_whole(text: &str, values: &HashMap<String, String>, left: &mut usize) -> Option<String> {
+        let held = VARIABLE.captures_iter(text).filter_map(|name| values.get(&name[1]));
+        *left = left.checked_sub(text.len() + held.map(String::len).sum::<usize>())?;
+        Some(Ran::filled(text, values, &mut FILLED.clone()))
     }
 
     /// `text` with each variable `values` holds in place, as long as `left` has room for its value.
