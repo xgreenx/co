@@ -67,6 +67,29 @@ pub struct Server<D> {
     uploads: Slots,
 }
 
+/// What a browser says of the answer it asks for.
+trait Asks {
+    /// Whether it takes gzip. Whoever names it with a weight gets the answer as it is.
+    fn takes_gzip(&self) -> Result<bool, RequestError>;
+
+    /// Whether it holds the file that carries `tag`; none carries no tag.
+    fn holds(&self, tag: Option<&str>) -> Result<bool, RequestError>;
+}
+
+impl Asks for RequestHead {
+    fn takes_gzip(&self) -> Result<bool, RequestError> {
+        Ok(self
+            .one("accept-encoding")?
+            .is_some_and(|all| all.split(',').any(|one| one.trim() == "gzip")))
+    }
+
+    fn holds(&self, tag: Option<&str>) -> Result<bool, RequestError> {
+        Ok(self
+            .one("if-none-match")?
+            .is_some_and(|all| all.split(',').any(|one| Some(one.trim()) == tag)))
+    }
+}
+
 /// What a request gets.
 enum Takes {
     Answer(Answer),
@@ -280,7 +303,14 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
                     Err(reason) => return Ok(Answer::Without(reason)),
                 }
             };
-            return Ok(file.map_or(Answer::NotFound, Answer::File));
+            let Some(file) = file else {
+                return Ok(Answer::NotFound);
+            };
+            if head.holds(file.kept_by())? {
+                return Ok(Answer::Same(file));
+            }
+            let gzip = head.takes_gzip()?;
+            return Ok(Answer::File { file, gzip });
         };
         if head.one("sec-fetch-site")?.is_some_and(|site| site != "same-origin") {
             return Ok(Answer::Forbidden);
@@ -291,9 +321,7 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         let Some(question) = Question::named(name) else {
             return Ok(Answer::NotFound);
         };
-        // Whoever names gzip with a weight gets the answer as it is.
-        let names_gzip = |takes: &str| takes.split(',').any(|one| one.trim() == "gzip");
-        let gzip = question.packs() && head.one("accept-encoding")?.is_some_and(names_gzip);
+        let gzip = question.packs() && head.takes_gzip()?;
         let answer = question.ask(query, &self.server.daemon, &self.server.shared);
         // A wait for a change is long enough for the browser's sign-in to end meanwhile.
         if question.name == FollowRoute::NAME
