@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, MemberName, NoteId, Refusal};
-use co_ledger::notes::{AnyOf, Line as NoteLine, Needed, Notes, On, Showing, Showings, Standing, Topic};
+use co_ledger::notes::{AnyOf, Line as NoteLine, Notes, On, Showing, Showings, Standing, Topic};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
 use co_store::log::LogRow as _;

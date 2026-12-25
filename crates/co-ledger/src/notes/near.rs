@@ -7,7 +7,7 @@ use co_core::HookRoom;
 
 use crate::terms::Terms;
 
-use super::{AnyOf, Needed, Note, Notes, Source, Standing};
+use super::{AnyOf, Note, Notes, Source, Standing};
 
 /// A live note that shares words with a text.
 #[derive(Clone, Debug, PartialEq)]
