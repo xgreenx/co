@@ -250,6 +250,18 @@ fn a_row_that_ends_a_second_time_opens_its_followers_again() {
     }
 }
 
+/// Break: look for a name in the plans alone, and a row whose line left its plan holds its followers for good.
+#[test]
+fn a_row_that_ended_and_left_its_plan_opens_what_waited_for_it() {
+    let last = "| Last | dry-peer | Mark | waiting |";
+    let desk = Desk::waits(&["| Mark | dry-developer | | open |", last]);
+    assert_eq!(desk.heard(), []);
+    desk.finished("Mark", "docs/mark.md");
+    desk.after(&[last]);
+    let text = "T-0001 row `Last` waits for nothing now: go on with it.\n- `Mark` is done: docs/mark.md\nLast";
+    assert!(desk.heard().contains(&told(PEER, text)));
+}
+
 /// With no lead and no manager on the staff the end of `Mark` goes to nobody, so that pass fails.
 /// Break: move the record on before the messages are out, and the lead never hears of `Mark`.
 #[test]

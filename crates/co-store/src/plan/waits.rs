@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 
-use co_core::{TaskId, pattern};
+use co_core::{Body, Finished, TaskId, pattern};
 use regex::Regex;
 
 use super::{Plan, Row};
@@ -71,8 +71,17 @@ pub enum Stands {
     Done,
     /// It was given up, so what the row waits for never came.
     Dropped,
-    /// No plan read here has a row of this name.
+    /// No plan read here has a row of this name, and no log its end.
     Unknown,
+}
+
+impl From<&Finished> for Stands {
+    fn from(end: &Finished) -> Stands {
+        match end.dropped {
+            Some(_) => Stands::Dropped,
+            None => Stands::Done,
+        }
+    }
 }
 
 impl Stands {
@@ -168,6 +177,11 @@ impl Row {
 
     /// Why nobody can start it now, by the same rows as [`Row::needed`]; none for a row to start.
     pub fn wait<'p>(&self, own: &[Row], others: impl Fn(&TaskId) -> Option<&'p [Row]>) -> Option<Wait> {
+        self.held(self.needed(own, others))
+    }
+
+    /// Why nobody can start it now, where what it names stands as `needed` says.
+    fn held(&self, mut needed: Vec<Needed>) -> Option<Wait> {
         if let Some(state) = self.on_hold() {
             return Some(Wait::State(Row::cut(state)));
         }
@@ -175,7 +189,6 @@ impl Row {
         if self.is_waiting() && self.needs.is_empty() {
             return Some(Wait::State(WAITING.to_owned()));
         }
-        let mut needed = self.needed(own, others);
         needed.retain(|one| one.stands != Stands::Done);
         (!needed.is_empty()).then_some(Wait::For(needed))
     }
@@ -187,6 +200,8 @@ pub struct Waits {
     open: BTreeMap<String, Vec<Row>>,
     /// The rows of each closed task that a row of an open one names.
     closed: BTreeMap<String, Vec<Row>>,
+    /// How each row stood that a task's log has ended, by the task and the row's id: a plan may have dropped its line.
+    ended: BTreeMap<String, BTreeMap<String, Stands>>,
 }
 
 impl Waits {
@@ -203,7 +218,18 @@ impl Waits {
             .iter()
             .filter(|task| !task.open() && named.contains(task.id.as_str()));
         let closed = over.map(read).collect::<Result<_, StoreError>>()?;
-        Ok(Waits { open, closed })
+        let known = tasks.iter().filter(|task| task.open() || closed.contains_key(&task.id));
+        let ended = known.map(|task| (task.id.clone(), Waits::ends(task))).collect();
+        Ok(Waits { open, closed, ended })
+    }
+
+    /// How each row that `task`'s log has ended stood at its last end.
+    fn ends(task: &Task) -> BTreeMap<String, Stands> {
+        let ends = task.events.iter().filter_map(|event| match &event.body {
+            Body::Finished(end) => Some((end.row.clone(), Stands::from(end))),
+            _ => None,
+        });
+        ends.collect()
     }
 
     /// The rows of the open task `task`.
@@ -218,12 +244,18 @@ impl Waits {
 
     /// Why nobody can start `row` of the open task `task` now; none for a row to start.
     pub fn wait(&self, task: &str, row: &Row) -> Option<Wait> {
-        row.wait(self.rows(task), |other| self.named(other))
+        row.held(self.needed(task, row))
     }
 
     /// What `row` of the open task `task` names to wait for, and how each stands.
     pub fn needed(&self, task: &str, row: &Row) -> Vec<Needed> {
-        row.needed(self.rows(task), |other| self.named(other))
+        let mut needed = row.needed(self.rows(task), |other| self.named(other));
+        for one in needed.iter_mut().filter(|one| one.stands == Stands::Unknown) {
+            let of = one.need.task.as_ref().map_or(task, TaskId::as_str);
+            let ended = self.ended.get(of).and_then(|rows| rows.get(&one.need.row));
+            one.stands = ended.copied().unwrap_or(Stands::Unknown);
+        }
+        needed
     }
 
     /// The rows of a task that a row names.
