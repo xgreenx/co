@@ -12,19 +12,19 @@ use super::Task;
 /// What a stretch of a row's time went to. The later one stands where two fall together: a row of which one request waits
 /// for its merge and another for its reviews is in review.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Goes {
+pub enum Goes {
     /// A run waits for its turn.
     InQueue,
     /// A request with every approve waits for its merge.
     ReadyToMerge,
     /// The reviewers were called to a commit, and not every approve is in, nor did anybody ask for changes.
     InReview,
-    /// Nobody can work on it: it was let go, and not taken again yet.
+    /// Nobody can work on it: it was let go and not taken again yet, or the owner holds it.
     Waiting,
 }
 
 /// A stretch and what it went to.
-type Stretch = (Range<Timestamp>, Goes);
+pub type Stretch = (Range<Timestamp>, Goes);
 
 /// How long a row took and what that time went to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,11 +35,25 @@ pub struct Clock {
     pub reviews: SignedDuration,
     /// The wait for a run's turn and for the merge.
     pub queue: SignedDuration,
-    /// The time in which nobody held it: it counts as used for nobody.
+    /// The time in which nobody could work on it: it counts as used for nobody.
     pub parked: SignedDuration,
 }
 
 impl Clock {
+    /// What the time of `whole` went to: work, but for what `stretches` tell.
+    pub fn over(whole: &Range<Timestamp>, stretches: &[Stretch]) -> Clock {
+        let within = |at: &Timestamp| *at > whole.start && *at < whole.end;
+        let ends = stretches.iter().flat_map(|(range, _)| [range.start, range.end]);
+        let mut marks: BTreeSet<Timestamp> = ends.filter(within).collect();
+        marks.extend([whole.start, whole.end]);
+        let mut clock = Clock::default();
+        for (from, to) in marks.iter().zip(marks.iter().skip(1)) {
+            let over = stretches.iter().filter(|(range, _)| range.contains(from));
+            *clock.part(over.map(|(_, goes)| *goes).max()) += to.duration_since(*from);
+        }
+        clock
+    }
+
     /// The time used.
     pub fn used(&self) -> SignedDuration {
         self.work + self.reviews + self.queue
@@ -55,11 +69,22 @@ impl Clock {
     }
 }
 
+/// What the log of a task does not tell of a row's waits.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Beside {
+    /// When its member's runs waited for their turns.
+    pub turns: Vec<Range<Timestamp>>,
+    /// When the owner held it.
+    pub held: Vec<Range<Timestamp>>,
+}
+
 /// A row that its member ended, with its result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ended<'t> {
     /// Its short name.
     pub row: &'t str,
+    /// When somebody first took it.
+    pub took: Timestamp,
     /// When its last request merged.
     pub merged: Timestamp,
     /// When its member ended it.
@@ -105,6 +130,7 @@ impl Task {
                 let merged = requests.map(|(_, settled)| Timestamp::from(settled.at)).max()?;
                 Some(Ended {
                     row: &finished.row,
+                    took: self.first_take(&finished.row).filter(|took| *took < merged)?,
                     merged,
                     at: event.at.into(),
                 })
@@ -114,25 +140,32 @@ impl Task {
         ended.collect()
     }
 
-    /// The time of `row` until `until`; `turns` are the waits of its member's runs. None for a row nobody took before.
-    pub fn clock(&self, row: &str, until: Timestamp, turns: &[Range<Timestamp>]) -> Option<Clock> {
-        let mut took = None;
+    /// When somebody first took `row`; none for one that nobody did.
+    fn first_take(&self, row: &str) -> Option<Timestamp> {
+        self.events.iter().find_map(|event| match &event.body {
+            Body::Taken(taken) if taken.row == row => Some(event.at.into()),
+            _ => None,
+        })
+    }
+
+    /// What the time `whole` of `row` went to; `beside` holds the waits that the log does not tell.
+    pub fn clock(&self, row: &str, whole: &Range<Timestamp>, beside: &Beside) -> Clock {
+        let until = whole.end;
         let mut let_go = None;
-        let mut stretches: Vec<Stretch> = turns.iter().map(|turn| (turn.clone(), Goes::InQueue)).collect();
+        let turns = beside.turns.iter().map(|turn| (turn.clone(), Goes::InQueue));
+        let held = beside.held.iter().map(|held| (held.clone(), Goes::Waiting));
+        let mut stretches: Vec<Stretch> = turns.chain(held).collect();
         for event in &self.events {
             match &event.body {
                 Body::Taken(taken) if taken.row == row => {
-                    let at = Timestamp::from(event.at);
-                    took.get_or_insert(at);
                     if let Some(since) = let_go.take() {
-                        stretches.push((since..at, Goes::Waiting));
+                        stretches.push((since..Timestamp::from(event.at), Goes::Waiting));
                     }
                 }
                 Body::Left(left) if left.row == row => let_go = Some(Timestamp::from(event.at)),
                 _ => {}
             }
         }
-        let took = took.filter(|took| *took < until)?;
         stretches.extend(let_go.map(|since| (since..until, Goes::Waiting)));
         for (pr, _) in self
             .prs
@@ -142,16 +175,22 @@ impl Task {
             stretches.extend(self.waited(pr, until));
         }
 
-        let within = |at: &Timestamp| *at > took && *at < until;
-        let ends = stretches.iter().flat_map(|(range, _)| [range.start, range.end]);
-        let mut marks: BTreeSet<Timestamp> = ends.filter(within).collect();
-        marks.extend([took, until]);
-        let mut clock = Clock::default();
-        for (from, to) in marks.iter().zip(marks.iter().skip(1)) {
-            let over = stretches.iter().filter(|(range, _)| range.contains(from));
-            *clock.part(over.map(|(_, goes)| *goes).max()) += to.duration_since(*from);
-        }
-        Some(clock)
+        Clock::over(whole, &stretches)
+    }
+
+    /// The rows of the take that gave `row` last: one member's takes that stand side by side in the log, itself among them.
+    pub fn taken_with(&self, row: &str) -> Vec<&str> {
+        let takes = self.events.chunk_by(|one, next| {
+            matches!((&one.body, &next.body), (Body::Taken(_), Body::Taken(_))) && one.session == next.session
+        });
+        let mut rows = takes.map(|events| {
+            let rows = events.iter().filter_map(|event| match &event.body {
+                Body::Taken(taken) => Some(taken.row.as_str()),
+                _ => None,
+            });
+            rows.collect::<Vec<_>>()
+        });
+        rows.rfind(|rows| rows.contains(&row)).unwrap_or_default()
     }
 
     /// What `pr` waited for, stretch by stretch, until its end or `until`.

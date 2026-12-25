@@ -97,6 +97,7 @@ use co_watch::leadless::Leadless;
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::offers::{OfferNews, Offers};
+use co_watch::overtime::Overtime;
 use co_watch::pace::{Budget, Pace};
 use co_watch::passedkeys::PassedKeys;
 use co_watch::power::{Pmset, Power};
@@ -1190,6 +1191,13 @@ impl Daemon {
             attendance: Present(self.standings(room, self.limits()?)),
         };
         running.start(&duties, unjudged).map_err(started)?;
+        let overtime = Overtime {
+            store: Arc::clone(self.store.reading()),
+            room: Arc::clone(room),
+            runs: Queue::home(&self.home).map_err(|error| Refusal::new(format!("co daemon: {error}")))?,
+            build,
+        };
+        running.start(&duties, overtime).map_err(started)?;
         let rowfree = Rowfree {
             store: Arc::clone(self.store.reading()),
             sends: duties.sends.clone(),
