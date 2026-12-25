@@ -3,6 +3,7 @@
 use std::fmt;
 
 use co_core::{PrRow, PullRequestRef, Refusal, TaskId};
+use co_store::roster::Roster;
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{OwnerCell, Plan, Row};
 
@@ -26,10 +27,7 @@ pub enum RowOfPr {
 
 /// An open row of a task's plan, which [`Company::open_row`] found there.
 #[derive(Clone, Debug)]
-pub struct OpenRow {
-    id: String,
-    begun: Begun,
-}
+pub struct OpenRow(String);
 
 /// Who began a row that a link names.
 #[derive(Clone, Debug)]
@@ -94,34 +92,32 @@ impl fmt::Display for RowLine<'_> {
 }
 
 impl Company<'_> {
-    /// The open row `named` of `task_id`'s plan for a request this session links, and the task as the take left it, where
-    /// nobody had begun the row: a standing member takes it, where a take gives it. Refused where the plan has no such
-    /// row or another member took it, before anything of the link is written.
-    pub fn open_row(&mut self, task_id: &TaskId, named: &str) -> Result<OpenRow, CompanyError> {
-        let rows = Plan::from(self.store.text(task_id.as_str(), TaskFile::Plan)?.as_str()).unfinished();
-        let Some(row) = rows.iter().find(|row| row.id() == named) else {
+    /// The open row `named` of `task_id`'s plan for a request this session links. Refused where the plan has no such row or
+    /// another member took it, before anything of the link is written.
+    pub fn open_row(&self, task_id: &TaskId, named: &str) -> Result<OpenRow, CompanyError> {
+        let task = self.store.load(task_id.as_str())?;
+        let plan = self.store.text(task_id.as_str(), TaskFile::Plan)?;
+        self.linkable_row((&task, &self.staff()?), &plan, named)?;
+        Ok(OpenRow(named.to_owned()))
+    }
+
+    /// The row `named` of `task`'s `plan`, open and taken by nobody else of `roster`.
+    fn linkable_row(&self, (task, roster): (&Task, &Roster), plan: &str, named: &str) -> Result<Row, CompanyError> {
+        let id = &task.id;
+        let mut rows = Plan::from(plan).unfinished();
+        let Some(at) = rows.iter().position(|row| row.id() == named) else {
             let ids: Vec<&str> = rows.iter().map(|row| row.id()).collect();
             let ids = ids.join(", ");
-            return Err(Refusal::new(format!("{task_id} has no open row {named}; its open rows: {ids}.")).into());
+            return Err(Refusal::new(format!("{id} has no open row {named}; its open rows: {ids}.")).into());
         };
-        let task = self.store.load(task_id.as_str())?;
-        let roster = self.staff()?;
-        let mine = |by: &str| {
-            let known = self.member_of(&task, &roster).and_then(|member| task.names.get(member));
-            known.is_some_and(|name| name == by)
-        };
-        let begun = match (row.cell(), roster.by_session(&self.session.id)) {
-            (Some(OwnerCell::Took { by, .. }), _) if !mine(by) => {
-                return Err(Refusal::new(format!("row {named} of {task_id} is {by}'s, who took it.")).into());
+        let row = rows.swap_remove(at);
+        if let Some(by) = row.taker() {
+            let known = self.member_of(task, roster).and_then(|member| task.names.get(member));
+            if known.is_none_or(|name| name != by) {
+                return Err(Refusal::new(format!("row {named} of {id} is {by}'s, who took it.")).into());
             }
-            (Some(OwnerCell::Free(_) | OwnerCell::Wish(_)), Some(_)) => Begun::of(self.take_begun(task_id, named))?,
-            (Some(OwnerCell::Only(names)), Some(_)) if names.len() == 1 => Begun::of(self.take_begun(task_id, named))?,
-            _ => Begun::Before,
-        };
-        Ok(OpenRow {
-            id: named.to_owned(),
-            begun,
-        })
+        }
+        Ok(row)
     }
 
     /// Records which row of `task_id`'s plan `pr`, linked by this session's member, is for: `named`, or else the one
@@ -142,37 +138,40 @@ impl Company<'_> {
                 return Err(Refusal::new(format!("{task_id} links no {pr} of yours.")).into());
             }
             let held = task.pr_rows.get(pr);
-            let mut begun = Begun::Before;
+            let plan = write.text(task_id.as_str(), TaskFile::Plan)?;
             let row = match named {
-                Some(open) => {
-                    begun = open.begun;
-                    open.id
-                }
+                Some(OpenRow(id)) => self.linkable_row((&task, &roster), &plan, &id)?,
                 None => {
                     if let Some(held) = held {
                         return Ok(RowOfPr::Named(held.clone()));
                     }
                     let name = task.names.get(member).map_or("", String::as_str);
-                    let plan = write.text(task_id.as_str(), TaskFile::Plan)?;
                     let mut own = Plan::from(plan.as_str()).unfinished();
                     own.retain(|row| row.owned_by(name));
-                    let row = match own.as_slice() {
-                        [row] => row,
-                        [] => return Ok(RowOfPr::NoRow),
-                        several => return Ok(RowOfPr::OneOf(several.iter().map(|row| row.id().to_owned()).collect())),
-                    };
-                    let begins = row.cell().is_some_and(|cell| cell.begun_by(name));
-                    if let Some(member) = roster.by_session(&self.session.id).filter(|_| begins) {
-                        let taking = Taking {
-                            member,
-                            limits: &limits,
-                            named: row.id(),
-                            waits: None,
-                        };
-                        begun = Begun::of(self.take_in(write, task_id, &taking))?;
+                    match <[Row; 1]>::try_from(own) {
+                        Ok([row]) => row,
+                        Err(own) if own.is_empty() => return Ok(RowOfPr::NoRow),
+                        Err(own) => return Ok(RowOfPr::OneOf(own.iter().map(|row| row.id().to_owned()).collect())),
                     }
-                    row.id().to_owned()
                 }
+            };
+            let begins = match row.cell() {
+                Some(OwnerCell::Free(_) | OwnerCell::Wish(_)) => true,
+                Some(OwnerCell::Only(names)) => names.len() == 1,
+                Some(OwnerCell::Took { .. }) | None => false,
+            };
+            let row = row.id().to_owned();
+            let begun = match roster.by_session(&self.session.id).filter(|_| begins) {
+                Some(member) => {
+                    let taking = Taking {
+                        member,
+                        limits: &limits,
+                        named: &row,
+                        waits: None,
+                    };
+                    Begun::of(self.take_in(write, task_id, &taking))?
+                }
+                None => Begun::Before,
             };
             if held != Some(&row) {
                 let named = PrRow {

@@ -602,7 +602,8 @@ impl Desk {
 }
 
 /// Breaks: leave the row untaken or give one another member took, let a refused take end the link, take the first of
-/// several rows, write a row twice, take a row the plan has not, or keep the row of a link that moved to another member.
+/// several rows, write a row twice, take a row the plan has not, take it before the link stands, or keep the row of a
+/// link that moved to another member.
 #[test]
 fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome {
     let desk = Desk::open()?;
@@ -643,6 +644,13 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
     assert_eq!(desk.store().load(&desk.task)?.pr_rows[&pull(OTHER)], "B");
     desk.hire("developer", "developer", "claude")?;
     plan(&[("A", "open"), ("B", "open")])?;
+    let before = desk.file("plan.md");
+    desk.co("developer").open_row(&task, "A")?;
+    assert_eq!(
+        desk.file("plan.md"),
+        before,
+        "a link that is refused after this leaves the row"
+    );
     let begun = row(Some("A"))?;
     let RowOfPr::Taken(taken) = &begun else {
         panic!("{begun:?}");
