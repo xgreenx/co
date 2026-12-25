@@ -4,6 +4,7 @@ use co_core::{PathRule, Routing};
 use co_store::Row;
 use co_store::roster::Member;
 use co_store::store::ReadStore;
+use co_store::task::Tasks as _;
 
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
@@ -15,7 +16,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The rows that `member` can take now beside the offered `first`: small ones of the same task and the same one
     /// repository that ask for no reviewer beyond the usual, with `first` at most [`MOST`] points and as many rows. Those
     /// that share a file with it come first, then the order of `co_store::task::Task::by_row_orbit`.
-    pub fn beside(&self, member: &Member, first: &FreeRow) -> Result<Vec<Row>, CompanyError> {
+    pub fn small_rows_with(&self, member: &Member, first: &FreeRow) -> Result<Vec<Row>, CompanyError> {
         let Some(mut left) = first.row.points.and_then(|points| MOST.checked_sub(points.into())) else {
             return Ok(Vec::new());
         };

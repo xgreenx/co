@@ -194,7 +194,7 @@ impl LiveOffers {
             task: one.task.id.clone(),
             row: one.row.clone(),
         };
-        let beside = company.beside(taker, &first).unwrap_or_else(|error| {
+        let beside = company.small_rows_with(taker, &first).unwrap_or_else(|error| {
             tracing::warn!(%error, "co daemon: an offer names no small rows beside it");
             Vec::new()
         });

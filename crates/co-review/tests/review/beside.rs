@@ -26,7 +26,7 @@ fn beside(rows: &[[&str; 5]]) -> Outcome<Vec<String>> {
         task: desk.task.clone(),
         row: Plan::from(plan.as_str()).open_rows().remove(0),
     };
-    let rows = co.beside(co.standing(&roster)?, &first)?;
+    let rows = co.small_rows_with(co.standing(&roster)?, &first)?;
     Ok(rows.iter().map(|row| row.id().to_owned()).collect())
 }
 
