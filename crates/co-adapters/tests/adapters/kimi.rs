@@ -155,6 +155,14 @@ fn a_summon_resumes_the_session_it_names() {
 }
 
 #[test]
+fn a_turn_counts_no_tokens_as_the_session_keeps_its_own_count() {
+    let adapter = Installed::new().adapter();
+    for file in ["new.stdout", "resume.stdout"] {
+        assert_eq!(adapter.count(file), [], "{file}");
+    }
+}
+
+#[test]
 fn a_session_kimi_no_longer_has_is_heard_lost() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();

@@ -63,9 +63,10 @@ pub use deadline::Deadline;
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Chatted, Created, Decision, Deployed, DispatchStarted, Dispatched, Event,
     EventError, Finished, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed, Merged,
-    MergesWithoutOwner, Message, Moved, Paused, Pinned, PrHeld, PrLinked, PrOutside, PrRow, PrSettled, PrTagged,
-    PrUntagged, Published, Ran, Released, ReposAdded, ReposRemoved, Resolved, Resumed, RouteName, Routed, RunGranted,
-    Scope, Standing, StepTaken, Tags, Taken, Told, Trigger, Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
+    MergesWithoutOwner, Message, Moved, Paused, PieceNamed, Pinned, PrHeld, PrLinked, PrOutside, PrRow, PrSettled,
+    PrTagged, PrUntagged, Published, Ran, Released, ReposAdded, ReposRemoved, Resolved, Resumed, RouteName, Routed,
+    RunGranted, Scope, Standing, StepTaken, Tags, Taken, Told, Trigger, Unassigned, Unplaced, Verdict, WindowGranted,
+    json_lines,
 };
 pub use file_stamp::{FileStamp, LastChange};
 pub use git_dir::GitDir;
@@ -80,7 +81,7 @@ pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
-    Attendance, Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
+    Attendance, Callers, CliTokens, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
     LauncherRecord, LauncherRoots, LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart, RunError,
     SessionRecord, SessionRecords, Sessions, SessionsError, System, Wakes,
 };

@@ -5,9 +5,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Install, Output, Vendor, Written};
+use co_adapters::{Adapter, AdapterError, Card, Conversation, Counted, Ended, Install, Output, Vendor, Written};
 use co_core::company::OWNER;
-use co_core::{LimitWindow, PlanLimit};
+use co_core::{CliTokens, LimitWindow, PlanLimit};
 use co_fixtures::{Program, member_name};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
@@ -67,6 +67,19 @@ enum Line<'a> {
 struct Step<'a> {
     step_type: &'a str,
     text_delta: &'a str,
+    state: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: Option<Usage>,
+}
+
+/// The tokens of a step, or of the whole conversation in a result.
+#[derive(Clone, Copy, Serialize)]
+struct Usage {
+    input_tokens: u64,
+    output_tokens: u64,
+    thinking_tokens: u64,
+    cache_read_tokens: u64,
+    total_tokens: u64,
 }
 
 #[derive(Serialize)]
@@ -74,6 +87,8 @@ struct Outcome<'a> {
     conversation_id: &'a str,
     status: &'a str,
     error: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: Option<Usage>,
 }
 
 impl Line<'_> {
@@ -222,6 +237,58 @@ fn a_summon_resumes_the_conversation_it_names() {
     assert_eq!(turn.argv, expected);
 }
 
+/// The numbers are a real conversation's: its third turn, read partly from the cache.
+#[test]
+fn a_finished_step_counts_its_call_and_a_result_counts_nothing_again() {
+    let adapter = Installed::new().adapter();
+    let step = |state, usage| Line::StepUpdate {
+        step_update: Step {
+            step_type: "agent_response",
+            text_delta: "ok",
+            state,
+            usage,
+        },
+    };
+    let call = Usage {
+        input_tokens: 2268,
+        output_tokens: 25,
+        thinking_tokens: 9,
+        cache_read_tokens: 7701,
+        total_tokens: 2293,
+    };
+    let result = Line::Result {
+        result: Outcome {
+            conversation_id: CONVERSATION,
+            status: "SUCCESS",
+            error: "",
+            usage: Some(Usage {
+                input_tokens: 21543,
+                output_tokens: 67,
+                thinking_tokens: 41,
+                cache_read_tokens: 7701,
+                total_tokens: 21610,
+            }),
+        },
+    };
+    let lines = [
+        step("ACTIVE", Some(call)),
+        step("DONE", None),
+        step("DONE", Some(call)),
+        result,
+    ];
+
+    let counted: Vec<Counted> = lines.iter().filter_map(|line| adapter.counted(&line.text())).collect();
+
+    assert_eq!(
+        counted,
+        [Counted::Call(CliTokens {
+            input: 2268,
+            cache_read: 7701,
+            output: 25,
+        })]
+    );
+}
+
 #[test]
 fn a_turn_names_its_conversation_first_and_ends_as_its_result_says() {
     let installed = Installed::new();
@@ -234,6 +301,8 @@ fn a_turn_names_its_conversation_first_and_ends_as_its_result_says() {
             step_update: Step {
                 step_type: "agent_response",
                 text_delta: "done",
+                state: "DONE",
+                usage: None,
             },
         },
         Line::Result {
@@ -241,6 +310,7 @@ fn a_turn_names_its_conversation_first_and_ends_as_its_result_says() {
                 conversation_id: CONVERSATION,
                 status: "SUCCESS",
                 error: "",
+                usage: None,
             },
         },
     ];
@@ -274,6 +344,7 @@ fn a_turn_the_usage_limit_refused_ends_limited_and_another_error_fails() {
             conversation_id: CONVERSATION,
             status: "ERROR",
             error,
+            usage: None,
         },
     };
 
