@@ -123,6 +123,11 @@ impl Row {
         Row::id_of(self.label.split_whitespace().next().unwrap_or("—"))
     }
 
+    /// The sentences of its text, as a reader takes them in.
+    pub fn sentences(&self) -> Vec<String> {
+        label::sentences(&self.label)
+    }
+
     /// Whether the label starts with `words`, each read as [`Row::id_of`] reads a word, so `alert: the` names
     /// `**alert: the fee page**`.
     pub fn called(&self, words: &[&str]) -> bool {

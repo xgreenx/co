@@ -143,6 +143,37 @@ fn tidy(text: &str) -> String {
     })
 }
 
+/// The sentences of `label`, without its tags and marks of bold and code. A stop inside parentheses, code or a word ends none,
+/// nor does one that a small letter follows.
+pub(crate) fn sentences(label: &str) -> Vec<String> {
+    let text = TAG.replace_all(label, "$1");
+    let (mut sentences, mut from, mut depth, mut code) = (Vec::new(), 0, 0_usize, false);
+    for (at, c) in text.char_indices() {
+        match c {
+            '`' => code = !code,
+            '(' if !code => depth += 1,
+            ')' if !code => depth = depth.saturating_sub(1),
+            '.' | '!' | '?' if !code && depth == 0 => {
+                let end = at + 1;
+                let rest = text[end..].trim_start_matches(['*', '_', '"', '”']);
+                let next = rest
+                    .trim_start()
+                    .chars()
+                    .find(|c| !matches!(c, '*' | '_' | '`' | '"' | '“' | '('));
+                if rest.starts_with(char::is_whitespace) && next.is_some_and(|next| !next.is_lowercase()) {
+                    let end = text.len() - rest.len();
+                    sentences.push(&text[from..end]);
+                    from = end;
+                }
+            }
+            _ => {}
+        }
+    }
+    sentences.push(&text[from..]);
+    let sentences = sentences.into_iter().map(|one| tidy(&unmarked(one)));
+    sentences.filter(|one| one.chars().any(char::is_alphanumeric)).collect()
+}
+
 /// The first sentence of `text`, and what follows it.
 fn sentence(text: &str) -> (&str, &str) {
     let ends = text.char_indices().filter(|&(_, c)| matches!(c, '.' | '!' | '?'));

@@ -64,7 +64,7 @@ pub use deadline::Deadline;
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Chatted, Created, Decision, Deployed, DispatchStarted, Dispatched, Event,
     EventError, FeatureSaid, Finished, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed,
-    Left, Merged, MergesWithoutOwner, Message, Moved, NewsNamed, Paused, PieceNamed, Pinned, PrHeld, PrLinked,
+    Left, Merged, MergesWithoutOwner, Message, Moved, NewsNamed, PartEnd, Paused, PieceNamed, Pinned, PrHeld, PrLinked,
     PrOutside, PrRow, PrRowLeft, PrSettled, PrTagged, PrUntagged, Published, Ran, Released, ReposAdded, ReposRemoved,
     Resolved, Resumed, RouteName, Routed, RowMoved, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Told, Trigger,
     Unassigned, Unplaced, Verdict, WindowGranted, json_lines,

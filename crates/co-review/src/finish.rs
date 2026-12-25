@@ -6,7 +6,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use co_core::{At, Body, DecisionId, Finished, MANAGER, PrState, PullRequestRef, Refusal, TEAM_LEAD, TaskId};
+use co_core::{At, Body, DecisionId, Finished, MANAGER, PartEnd, PrState, PullRequestRef, Refusal, TEAM_LEAD, TaskId};
 use co_github::GitHub;
 use co_ledger::decisions::Ledger;
 use co_messages::envelope::MessageId;
@@ -19,7 +19,9 @@ use crate::company::{Company, CompanyError, not_one};
 use crate::plan::{HandFile, LastPlanned, Planned};
 
 mod seen;
+mod whole;
 pub use seen::{LiveLook, LiveLookError};
+pub use whole::{Part, PartError};
 
 /// What a row leaves, by which its end is shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +85,8 @@ pub struct Done<'a> {
     pub results: &'a [Proof],
     /// What was seen of it live.
     pub seen: Option<&'a LiveLook>,
+    /// How the sentences of its text stand.
+    pub parts: &'a [Part],
 }
 
 /// How a row ends.
@@ -105,10 +109,12 @@ pub struct Closed {
     pub planned: Planned,
     /// What it leaves.
     pub results: Vec<String>,
-    /// The other rows of its owner that its merged pull requests are for and that ended with it, each with what it leaves.
-    pub joined: Vec<(Row, Vec<String>)>,
-    /// The rows that can start now it and the joined ones are done, each with its task; of a dropped row those that
-    /// waited for it, and wait on.
+    /// How each sentence of its text stands.
+    pub parts: Vec<PartEnd>,
+    /// The other rows of its owner that its merged pull requests are for and that nothing holds open.
+    pub beside: Vec<Row>,
+    /// The rows that can start now it is done, each with its task; of a dropped row those that waited for it, and wait
+    /// on.
     pub others: Vec<(String, Row)>,
     /// The open pull requests its text names and its owner did not link.
     pub named: Vec<PullRequestRef>,
@@ -164,12 +170,16 @@ impl fmt::Display for Closed {
             return Ok(());
         }
         writeln!(f, "{task}: row {row} is done. It leaves {}.", self.results.join(", "))?;
-        for (row, results) in &self.joined {
+        for PartEnd { says, row } in &self.parts {
+            if let Some(row) = row {
+                writeln!(f, "Row {row} has now: {says}")?;
+            }
+        }
+        for row in &self.beside {
             writeln!(
                 f,
-                "{task}: row {} is done with it. It leaves {}.",
-                row.id(),
-                results.join(", ")
+                "Its requests are for your row {0} too. Is that done? co finish {task} {0}",
+                row.id()
             )?;
         }
         if !others.is_empty() {
@@ -189,16 +199,16 @@ impl fmt::Display for Closed {
     }
 }
 
-/// The rows of open tasks that `rows` of `task` keep, or kept, by what `before` and `after` their end is read.
+/// The rows of open tasks that `row` of `task` keeps, or kept, by what `before` and `after` its end is read.
 struct Kept<'w> {
     task: &'w str,
-    rows: &'w [&'w Row],
+    row: &'w Row,
     before: &'w Waits,
     after: &'w Waits,
 }
 
 impl Kept<'_> {
-    /// Those that waited for one of them and wait for nothing now.
+    /// Those that waited for it and wait for nothing now.
     fn opened(&self) -> Vec<(String, Row)> {
         self.waited(|task, row| self.after.wait(task, row).is_none())
     }
@@ -211,8 +221,8 @@ impl Kept<'_> {
     fn waited(&self, now: impl Fn(&str, &Row) -> bool) -> Vec<(String, Row)> {
         let names = |task: &str, row: &Row| {
             let needed = self.before.needed(task, row);
-            let mut ended = self.rows.iter().map(|row| (self.task, row.id()));
-            ended.any(|ended| needed.iter().any(|one| one.need.row(task) == Some(ended)))
+            let ended = Some((self.task, self.row.id()));
+            needed.iter().any(|one| one.need.row(task) == ended)
         };
         let rows = self
             .before
@@ -406,9 +416,9 @@ impl Ending<'_> {
         Ok(results)
     }
 
-    /// The other open rows of its owner that a merged pull request linked for it is for too, each with what it leaves.
-    /// One that waits, or has another pull request open, stays.
-    fn joined(&self) -> Vec<(Row, Vec<String>)> {
+    /// The other open rows of its owner that a merged pull request linked for it is for too. One that waits, or has
+    /// another pull request open, is none.
+    fn beside(&self) -> Vec<Row> {
         let Some(owner) = self.owner else {
             return Vec::new();
         };
@@ -428,10 +438,8 @@ impl Ending<'_> {
                 && self.plans.wait(&self.task.id, other).is_none()
         });
         others
-            .filter_map(|other| {
-                let ending = Ending { row: other, ..*self };
-                Some((other.clone(), ending.results(&[]).ok()?))
-            })
+            .filter(|other| Ending { row: other, ..*self }.results(&[]).is_ok())
+            .cloned()
             .collect()
     }
 }
@@ -451,8 +459,8 @@ impl Company<'_> {
     /// row names, or what [`How::Done`] names. An owner with another row there may have one for no row open for that, so
     /// then a named result is enough. A row that is over is left as it is.
     ///
-    /// The other rows of the owner that its merged pull requests are for end with it, but for one that waits or has
-    /// another pull request open. A row that changes a program says what was seen of it live, else it is refused.
+    /// A row that changes a program says what was seen of it live, and each sentence of the row's text is done or has
+    /// another open row; else the end is refused, with the command that goes through.
     pub fn finish(
         &mut self,
         task_id: &TaskId,
@@ -518,7 +526,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let (state, results, dropped, joined) = match how {
+            let (state, results, dropped, parts, beside) = match how {
                 How::Done(done) => {
                     for proof in done.results {
                         self.holds(proof, &states)?;
@@ -530,26 +538,29 @@ impl Company<'_> {
                         states: &states,
                         plans: &before,
                     };
-                    let (results, joined) = (ending.results(done.results)?, ending.joined());
-                    ending.seen(done, &results)?;
-                    for (row, results) in &joined {
-                        Ending { row, ..ending }.seen(done, results)?;
-                    }
-                    ("done", results, None, joined)
+                    let results = ending.results(done.results)?;
+                    let whole = ending.whole(done)?;
+                    ending.told(done, &results, &whole)?;
+                    ("done", results, None, whole.parts, ending.beside())
                 }
                 How::Dropped(because) => {
                     if because.trim().is_empty() {
                         return Err(Refusal::new("a row is given up for a reason: --because \"<why>\"").into());
                     }
-                    ("dropped", Vec::new(), Some(because.trim().to_owned()), Vec::new())
+                    (
+                        "dropped",
+                        Vec::new(),
+                        Some(because.trim().to_owned()),
+                        Vec::new(),
+                        Vec::new(),
+                    )
                 }
             };
-            let shared = joined.iter().flat_map(|(_, results)| results);
             let seen = match how {
                 How::Done(done) => done.seen.map(ToString::to_string),
                 How::Dropped(_) => None,
             };
-            for text in results.iter().chain(&dropped).chain(&seen).chain(shared) {
+            for text in results.iter().chain(&dropped).chain(&seen) {
                 self.clean(text)?;
             }
             let last = LastPlanned::of(store, task_id.as_str())?;
@@ -559,11 +570,7 @@ impl Company<'_> {
                 file.file(),
                 |text| match last.refusal(text) {
                     Some(refusal) => Err(CompanyError::from(refusal)),
-                    None => {
-                        let first = Plan::from(text).with_state(&row, state);
-                        let rows = joined.iter().map(|(row, _)| row);
-                        Ok(rows.fold(first, |text, row| Plan::from(text.as_str()).with_state(row, state)))
-                    }
+                    None => Ok(Plan::from(text).with_state(&row, state)),
                 },
                 file.name(),
             )?;
@@ -574,18 +581,10 @@ impl Company<'_> {
                 row: row.id().to_owned(),
                 results: results.clone(),
                 dropped,
-                seen: seen.clone(),
+                seen,
+                parts: parts.clone(),
             };
-            let mut task = self.append(write, task_id.as_str(), finished.into(), None)?;
-            for (row, results) in &joined {
-                let finished = Finished {
-                    row: row.id().to_owned(),
-                    results: results.clone(),
-                    dropped: None,
-                    seen: seen.clone(),
-                };
-                task = self.append(write, task_id.as_str(), finished.into(), None)?;
-            }
+            let task = self.append(write, task_id.as_str(), finished.into(), None)?;
             self.print_decisions(write, task_id.as_str())?;
             let after = Waits::of(
                 &write.tasks()?.tasks,
@@ -593,10 +592,9 @@ impl Company<'_> {
                 write.now(),
                 &told,
             )?;
-            let ended: Vec<&Row> = [&row].into_iter().chain(joined.iter().map(|(row, _)| row)).collect();
             let kept = Kept {
                 task: task_id.as_str(),
-                rows: &ended,
+                row: &row,
                 before: &before,
                 after: &after,
             };
@@ -620,7 +618,8 @@ impl Company<'_> {
                 task,
                 row,
                 results,
-                joined,
+                parts,
+                beside,
                 others,
                 named,
             })))

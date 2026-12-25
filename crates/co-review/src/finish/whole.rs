@@ -149,7 +149,11 @@ impl Ending<'_> {
         let (task, row) = named.split_once('/').unwrap_or((&self.task.id, named));
         let own = task == self.task.id && row == self.row.id();
         let open = task.parse::<TaskId>().is_ok()
-            && self.plans.rows(task).iter().any(|one| one.id() == row && one.unfinished());
+            && self
+                .plans
+                .rows(task)
+                .iter()
+                .any(|one| one.id() == row && one.unfinished());
         if open && !own {
             return Ok(());
         }
