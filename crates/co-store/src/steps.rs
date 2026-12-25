@@ -1,6 +1,5 @@
 //! `steps.jsonl` in a task's folder: in which steps each row of its plan is built, and which of them are done.
 
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -423,9 +422,10 @@ impl Steps {
         }
     }
 
-    /// Marks what `co` sees of the row under each of its `names`, a task and a row of it: the first step that waits for a merge with the row's first merge, the
-    /// second with its second, and likewise the others. The steps stand in the order they are done, so a member's own
-    /// before such a step is done as well, and with the row's live end each one is.
+    /// Marks what `co` sees of the row under each of its `names`, a task and a row of it: the first step that waits for
+    /// a merge with the row's first merge, the second with its second, and likewise the others. The steps stand in the
+    /// order they are done, so a member's own before such a step is done as well, and with the row's live end each one
+    /// is.
     fn see(&mut self, names: &[(&Task, &str)]) {
         for sight in Sight::ALL {
             let waiting: Vec<usize> = (0..self.list.len())
@@ -492,13 +492,22 @@ impl RowSteps {
         }
         let mut held = BTreeMap::from([(task_id.to_owned(), tasks.load(task_id)?)]);
         for was in rows.0.values().flat_map(|steps| &steps.was) {
-            if let Entry::Vacant(place) = held.entry(was.task.to_string()) {
-                place.insert(tasks.load(was.task.as_str())?);
+            if held.contains_key(was.task.as_str()) {
+                continue;
+            }
+            match tasks.load(was.task.as_str()) {
+                Ok(task) => {
+                    held.insert(was.task.to_string(), task);
+                }
+                // Only what `co` saw of the row there is then missing.
+                Err(error) => tracing::warn!(%was, %error, "a row's steps are read without the task it came from"),
             }
         }
         for (row, steps) in &mut rows.0 {
             let was = steps.was.clone();
-            let before = was.iter().map(|was| (&held[was.task.as_str()], was.row.as_str()));
+            let before = was
+                .iter()
+                .filter_map(|was| Some((held.get(was.task.as_str())?, was.row.as_str())));
             let names: Vec<(&Task, &str)> = [(&held[task_id], row.as_str())].into_iter().chain(before).collect();
             steps.see(&names);
         }

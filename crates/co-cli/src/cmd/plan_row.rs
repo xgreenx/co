@@ -32,9 +32,8 @@ pub struct PlanStepsArgs {
     pub row: Subtask,
     /// its steps, a line each, in the order they are done: 3 to 7, or 1 for a row of 0 or 1 point; the last says how
     /// one sees that it works; `co` marks by itself a step that begins with `request:`, `merged:` or `live:`, and your
-    /// own before it; a step whose text stays keeps its mark; for a row
-    /// that had another name or task, `from T-0001/Page` alone, which takes over the steps and marks it had there; -
-    /// reads standard input
+    /// own before it; a step whose text stays keeps its mark; for a row that had another name or task,
+    /// `from T-0001/Page` alone, which takes over the steps and marks it had there; - reads standard input
     #[arg(long, value_name = "path")]
     pub body_file: Option<BodyFile>,
     /// the step that is done, by its number in the list
