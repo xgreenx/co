@@ -118,7 +118,12 @@ pub enum When {
         seen: Option<String>,
     },
     /// When a member asks.
-    Topic(Topic),
+    Topic {
+        /// The question it answers.
+        topic: Topic,
+        /// Why no program sees its moment.
+        unseen: String,
+    },
 }
 
 /// A line of the writer's session, as written.
@@ -257,7 +262,7 @@ impl Answers {
     }
 
     /// Why no program sees the moment of a note.
-    pub fn unseen(&self) -> Result<&str, Wrong> {
+    fn unseen(&self) -> Result<&str, Wrong> {
         self.need(Field::Unseen)
     }
 
@@ -280,8 +285,8 @@ impl Answers {
                 topic: self.need(Field::Topic)?.to_owned(),
                 question: self.need(Field::Question)?.to_owned(),
             };
-            self.unseen()?;
-            return Ok(When::Topic(topic));
+            let unseen = self.unseen()?.to_owned();
+            return Ok(When::Topic { topic, unseen });
         };
         let mut event = self.event(on)?;
         let (seen, why) = match Line::of(self.need(Field::Seen)?) {

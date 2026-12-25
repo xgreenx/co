@@ -349,7 +349,7 @@ impl Proposal<'_> {
             }
             .to_string());
         }
-        let mut form = checks.form(&answers).inspect_err(|back| {
+        let (mut form, moment) = checks.form(&answers).inspect_err(|back| {
             if let Back::Wrong(wrong) = back {
                 desk.log(Outcome::Back {
                     fields: wrong.iter().map(|wrong| wrong.field.name()).collect(),
@@ -377,9 +377,7 @@ impl Proposal<'_> {
             }
             let (standing, line) = notes.add(form, &desk.by, self.task, desk.now)?;
             write.add_rows(&[line], "note")?;
-            if standing.lacks_moment() {
-                let why = answers.unseen().map_err(|wrong| Refusal::from(Back::from(wrong)))?;
-                let moment = NoteMoment::Unseen { why: why.to_owned() };
+            if let Some(moment) = moment {
                 let signature = Signature {
                     by: &desk.by,
                     at: desk.now,
@@ -429,8 +427,9 @@ impl Checks<'_> {
         }
     }
 
-    /// The form `answers` give, once every line they name stands where they say; else everything wrong with them.
-    pub fn form(&self, answers: &Answers) -> Result<Form, Back> {
+    /// The form `answers` give, once every line they name stands where they say, and beside one under a topic why no
+    /// program sees its moment; else everything wrong with them.
+    pub fn form(&self, answers: &Answers) -> Result<(Form, Option<NoteMoment>), Back> {
         let mut reading = Reading::default();
         let text = reading.part(answers.text());
         let when = reading.part(answers.when());
@@ -462,6 +461,10 @@ impl Checks<'_> {
         }
         let stood = self.witness.find(&sought)?;
 
+        let moment = match &when {
+            Some(When::Topic { unseen, .. }) => Some(NoteMoment::Unseen { why: unseen.clone() }),
+            _ => None,
+        };
         let needed = when.map(|when| stood.needed(when)).and_then(|read| reading.part(read));
         let without = harm
             .map(|harm| self.without(harm, &stood))
@@ -475,17 +478,20 @@ impl Checks<'_> {
         let first = text.zip(needed).zip(without).zip(source);
         let rest = program.zip(touches).zip(roles).zip(repositories);
         match first.zip(rest) {
-            Some(((((text, needed), without), source), (((program, touches), roles), repositories))) => Ok(Form {
-                text,
-                needed,
-                program,
-                without,
-                source,
-                touches,
-                roles,
-                repositories,
-                learned_in: None,
-            }),
+            Some(((((text, needed), without), source), (((program, touches), roles), repositories))) => Ok((
+                Form {
+                    text,
+                    needed,
+                    program,
+                    without,
+                    source,
+                    touches,
+                    roles,
+                    repositories,
+                    learned_in: None,
+                },
+                moment,
+            )),
             None => Err(reading.0.into()),
         }
     }
