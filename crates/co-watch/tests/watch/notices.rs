@@ -3060,6 +3060,7 @@ fn decided(folder: &TaskFolder, task: &str, (member, role): (&str, &str), decisi
     let required = ["developer", "team-lead"].map(|role| vec![role.to_owned()]).to_vec();
     let verdict = Verdict {
         required,
+        sha: Some(commit_id(HEAD)),
         ..verdict_of(role, decision)
     };
     folder
