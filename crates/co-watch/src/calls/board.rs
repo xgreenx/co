@@ -147,8 +147,8 @@ impl CalledSends {
             SeatCall::Called { name, since } => {
                 let id = seat.readers.iter().find_map(|member| {
                     self.sending.room.read(|mailroom| {
-                        let asked = mailroom.inbox(member).review_asked(&pr, &followed.author);
-                        asked.map(|sent| sent.id)
+                        let inbox = mailroom.inbox(member);
+                        inbox.reviews_asked(&pr, &followed.author).next().map(|sent| sent.id)
                     })
                 });
                 let about = id.map_or_else(String::new, |id| {

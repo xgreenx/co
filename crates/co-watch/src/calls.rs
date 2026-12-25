@@ -274,7 +274,9 @@ impl Round<'_> {
     fn readers(&self, vacant: &Vacant) -> BTreeSet<String> {
         let sitters = self.members.roster.members().iter().filter(|member| {
             let position = CompanyRoles::position_of(&member.role);
-            member.session != self.open.author && vacant.group.iter().any(|role| role == position)
+            member.session != self.open.author
+                && !self.helpers.contains(&member.session)
+                && vacant.group.iter().any(|role| role == position)
         });
         let mut readers: BTreeSet<String> = sitters.map(|member| member.session.clone()).collect();
         if vacant.is_leads() {
@@ -544,14 +546,21 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         one.map_or_else(|| reader(lead, true), |one| reader(one, false))
     }
 
-    /// The ask that stands for `vacant` already: the author's own, or one of the watcher's that no record names.
-    fn asked(&self, round: &Round<'_>, vacant: &Vacant) -> Option<Call> {
+    /// The ask that stands for `vacant` already: the one that `calls` name for it, else one they name for no other
+    /// seat. A lead can hold the word about a seat that nobody can fill beside the call for their own.
+    fn asked(&self, round: &Round<'_>, vacant: &Vacant, calls: &[&Call]) -> Option<Call> {
+        let named = |text: &str, own: bool| {
+            let mut seats = calls.iter().filter(|call| (call.group == vacant.group) == own);
+            seats.any(|call| call.text == text)
+        };
         self.sends.room.read(|mailroom| {
             let mut readers = round.readers(vacant).into_iter().filter(|member| !round.off(member));
             readers.find_map(|member| {
-                let sent = mailroom
-                    .inbox(&member)
-                    .review_asked(&round.open.pr, &round.open.author)?;
+                let inbox = mailroom.inbox(&member);
+                let asks = || inbox.reviews_asked(&round.open.pr, &round.open.author);
+                let sent = asks()
+                    .find(|sent| named(&sent.text, true))
+                    .or_else(|| asks().find(|sent| !named(&sent.text, false)))?;
                 Some(Call {
                     group: vacant.group.clone(),
                     to: member,
@@ -635,7 +644,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                     .iter()
                     .find(|call| call.group == seat.group && !seat.ended(call) && !round.off(&call.to));
                 // An ask that moved to another member keeps its words, and its call goes with it.
-                let call = self.asked(&round, seat).or_else(|| stands.cloned());
+                let calls: Vec<&Call> = before.iter().chain(&out).collect();
+                let call = self.asked(&round, seat, &calls).or_else(|| stands.cloned());
                 let call = match call {
                     Some(call) => {
                         stand.insert(call.text.clone());

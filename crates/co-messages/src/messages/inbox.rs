@@ -148,11 +148,11 @@ impl Inbox {
             .any(|a| PullRequestRef::linked(&a.sent.text).any(|linked| linked == *pr))
     }
 
-    /// The first open ask that links `pr` alone, from the watcher or from `author`.
-    pub fn review_asked(&self, pr: &PullRequestRef, author: &str) -> Option<&Sent> {
+    /// The open asks that link `pr` alone, from the watcher or from `author`, in the order logged.
+    pub fn reviews_asked(&self, pr: &PullRequestRef, author: &str) -> impl Iterator<Item = &Sent> {
         let asks = self.asks.iter().map(|ask| &ask.sent);
         asks.filter(|sent| sent.sender == WATCHER || sent.sender == author)
-            .find(|sent| PullRequestRef::sole_link(&sent.text).as_ref() == Some(pr))
+            .filter(|sent| PullRequestRef::sole_link(&sent.text).as_ref() == Some(pr))
     }
 
     /// Parks each ask parked until `event` until `instead`.

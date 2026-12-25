@@ -358,7 +358,7 @@ fn the_call_goes_to_a_member_at_rest_and_never_to_one_that_is_off() {
 }
 
 /// Breaks: call a member whose limits say that it takes no review; or leave a seat that nobody can fill without a word,
-/// or with one at each pass.
+/// or with one at each pass; or take the word about it for the lead's own call, which is then taken back.
 #[test]
 fn a_seat_that_nobody_can_fill_is_the_leads_once() {
     let mut seats = Seats::of(READY);
@@ -374,10 +374,13 @@ fn a_seat_that_nobody_can_fill_is_the_leads_once() {
         1,
         "{calls:?}"
     );
-    assert_eq!(seats.called(), Vec::<String>::new());
+    for _ in 0..2 {
+        assert_eq!(seats.called(), Vec::<String>::new());
+        assert_eq!(seats.open(LEAD), 2, "the word about the seat and the call for its own");
+    }
 }
 
-/// Break: look at the author alone, and a member judges what they wrote together.
+/// Breaks: look at the author alone, and a member judges what they wrote together; or refuse the author's ask of them.
 #[test]
 fn who_works_on_the_requests_row_is_not_called_for_it() {
     let mut seats = Seats::of(READY);
@@ -390,6 +393,9 @@ fn who_works_on_the_requests_row_is_not_called_for_it() {
     };
     seats.write(AUTHOR, row);
     assert_eq!(seats.called(), [SECOND, LEAD]);
+    let help = format!("Which test shows the menu of {URL}?");
+    assert_eq!(seats.by_hand("dry-peer", &help, Kind::Ask), None);
+    assert!(seats.by_hand("dry-second", &help, Kind::Ask).is_some());
 }
 
 /// Break: ask the lead about its own request; or leave its seat to nobody.
