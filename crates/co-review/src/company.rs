@@ -1035,9 +1035,8 @@ impl Company<'_> {
 
     /// Ends one member's role on a running task, named by its session or its name: the gate stops serving it the
     /// task's repos, and its role's messages stop ringing it; its verdicts, threads and PRs stay its
-    /// own. The free cells of the open rows it took come back in the same write. Returns what it did and the
-    /// `plan.md` write that gave its rows back.
-    pub fn unassign(&mut self, task_id: &TaskId, named: &str) -> Result<(String, Planned), CompanyError> {
+    /// own. The free cells of the open rows it took come back in the same write. Returns what it did.
+    pub fn unassign(&mut self, task_id: &TaskId, named: &str) -> Result<String, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
@@ -1088,7 +1087,7 @@ impl Company<'_> {
                 last.refusal(text).map_or_else(|| Ok(plan.with_owners(&owners)), Err)
             };
             let file = HandFile::Plan;
-            let (before, after) = write.replace(
+            let (_, after) = write.replace(
                 task_id.as_str(),
                 file.file(),
                 |text| restore(text).map_err(CompanyError::from),
@@ -1129,8 +1128,10 @@ impl Company<'_> {
                 .into(),
                 None,
             )?;
-            let line = format!("{task_id}: {shown} ({session}) is no longer its {}", called(&role));
-            Ok((line, Planned { file, before, after }))
+            Ok(format!(
+                "{task_id}: {shown} ({session}) is no longer its {}",
+                called(&role)
+            ))
         })
     }
 }

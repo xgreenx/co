@@ -84,11 +84,6 @@ impl GhFolder {
         }
     }
 
-    /// Runs git in the folder.
-    fn git(&self, args: &[&str]) {
-        self.dir.path().run(args);
-    }
-
     /// The environment the real gh gets for `gh args`, the member's own GH_TOKEN and GH_REPO in `given`.
     fn env(&self, args: &[&str], given: &[(&str, &str)], app: &impl Mint) -> Result<Env, ShimError> {
         self.env_by(&Acts::read(Path::new("no folder"), true), args, given, app)
@@ -356,9 +351,9 @@ fn a_folders_remotes_name_the_account_of_a_read_and_gh_the_repository_of_a_write
     ];
     for (config, expected) in cases {
         let folder = GhFolder::new(Some("Owner/Asked"));
-        folder.git(&["init", "-q"]);
+        folder.dir.path().run(&["init", "-q"]);
         for (key, value) in config {
-            folder.git(&["config", key, value]);
+            folder.dir.path().run(&["config", key, value]);
         }
         let env = |args| folder.env(args, &[], &App::default()).expect("an environment");
         assert_eq!(token(&env(&["run", "list"])), expected.map(OsStr::new), "{config:?}");

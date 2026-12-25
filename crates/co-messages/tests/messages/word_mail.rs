@@ -94,7 +94,6 @@ impl Post {
             pause: PauseNotices {
                 room: Arc::clone(&desk.room),
                 staff: Arc::clone(&desk.sending.staff),
-                store: Arc::clone(tasks.shared().reading()),
                 clock: clock.clone(),
                 turn: Mutex::default(),
             },
@@ -136,7 +135,6 @@ impl Post {
             pause: PauseNotices {
                 room: Arc::clone(&self.mail.room),
                 staff: Arc::clone(&self.mail.staff),
-                store: Arc::clone(self.tasks.shared().reading()),
                 clock: self.mail.clock.clone(),
                 turn: Mutex::default(),
             },

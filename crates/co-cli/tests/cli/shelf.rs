@@ -166,7 +166,7 @@ impl Company {
         fs::create_dir_all(&at)?;
         at.init("main");
         commits(&at, "docs/fees.md", "A fee is paid once.")?;
-        Ok(at.run(&["rev-parse", "HEAD"]))
+        Ok(at.head())
     }
 
     /// The commit of each source, the pull requests and the pages it tells of now.
@@ -191,8 +191,7 @@ pub(crate) fn commits(root: &Path, path: &str, text: &str) -> Result<(), Box<dyn
     let file = root.join(path);
     fs::create_dir_all(file.parent().ok_or("a file in a folder")?)?;
     fs::write(file, text)?;
-    root.run(&["add", path]);
-    root.run(&["commit", "-q", "-m", path]);
+    root.commit_paths(&[path], path);
     Ok(())
 }
 
@@ -237,10 +236,7 @@ fn a_merge_in_a_source_is_told_once_the_shelf_is_old() -> Result<(), Box<dyn Err
     company.clock.on(LACKING);
     assert_eq!(company.told()?[0], [format!("acme/shop {before}")]);
     company.clock.on(PERIOD - LACKING);
-    assert_eq!(
-        company.told()?[0],
-        [format!("acme/shop {}", shop.run(&["rev-parse", "HEAD"]))]
-    );
+    assert_eq!(company.told()?[0], [format!("acme/shop {}", shop.head())]);
     Ok(())
 }
 

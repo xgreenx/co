@@ -288,6 +288,7 @@ fn nobody_at_work_or_with_a_verdict_or_an_ask_gets_it() {
         asks.queues().contains(&holding(FIRST, AUTHOR, None))
     };
     assert!(still(&|asks| asks.member(SECOND, "developer", Presence::Working)));
+    assert!(still(&|asks| asks.member(SECOND, "developer", Presence::Stuck)));
     assert!(still(&|asks| asks.member(SECOND, "developer", Presence::Off)));
     assert!(still(&|asks| asks.verdict(SECOND, "developer", &["developer"])));
     assert!(still(&|asks| asks.ask(LEAD, &[SECOND], "When does the drill run?")));

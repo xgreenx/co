@@ -12,17 +12,20 @@ use std::sync::{Arc, Mutex};
 
 use clap::Parser;
 use co_cli::cmd::company::{CompanyArgs, VerdictReads};
+use co_cli::cmd::daemon::Daemon;
+use co_cli::cmd::offer::LiveOffers;
 use co_cli::{Command as _, Context};
 use co_core::Home;
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{
-    At, Blocker, Body, Build, Env, Pid, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock, TaskId,
-    WATCHER,
+    At, Blocker, Body, Build, Env, Pid, PieceNamed, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock,
+    TaskId, WATCHER,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::name;
+use co_fixtures::store::git;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, pull, session};
 use co_fixtures::transcript::StopMark;
 use co_github::{Carry, Known};
@@ -31,19 +34,24 @@ use co_messages::envelope::{
     StandsRoute,
 };
 use co_messages::files::Picked;
+use co_messages::members::KeptStaff;
+use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Wake;
+use co_messages::messages::room::Room;
 use co_messages::msg::answer_files::NoteFilesRoute;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::msg::taken::{Marked, TakenRoute};
 use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_messages::word::AnswerRoomRoute;
-use co_review::next_piece::{PieceAsk, PieceRoute};
+use co_review::next_piece::{GivenPiece, PieceAsk, PieceRoute};
 use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, NoCarry, Step, TaskFile, Tasks};
+use co_watch::duty::Duty as _;
+use co_watch::resolved::{Resolved as OpenRows, ResolvedTold};
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -100,6 +108,18 @@ struct Queue {
 
 /// The line of a next piece.
 const PIECE: &str = "Your next piece";
+
+/// The daemon's answer that names it.
+fn piece() -> GivenPiece {
+    GivenPiece {
+        task: "T-0001".to_owned(),
+        named: PieceNamed {
+            member: "local_developer".to_owned(),
+            row: "A".to_owned(),
+        },
+        line: PIECE.to_owned(),
+    }
+}
 
 /// What a route is asked: a message, a resolution of an ask, the id of a message to show, a task, or when a next piece is asked for.
 #[derive(Deserialize)]
@@ -173,6 +193,21 @@ impl Post {
     /// How many notices wait unread.
     fn waiting(&self) -> usize {
         self.0.lock().expect("the notices").len()
+    }
+}
+
+/// The daemon's duty that offers the free rows, with what it told.
+struct Offers {
+    duty: OpenRows<LiveOffers>,
+    told: ResolvedTold,
+}
+
+impl Offers {
+    /// What the next pass tells, each with its member's key or its address.
+    fn next(&mut self) -> Vec<(String, String)> {
+        let tells = self.duty.pass(&mut self.told, Timestamp::now()).expect("a pass");
+        let key = |address: String| address.strip_prefix("local_").map(str::to_owned).unwrap_or(address);
+        tells.into_iter().map(|tell| (key(tell.address), tell.text)).collect()
     }
 }
 
@@ -259,7 +294,7 @@ impl Case {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
                 }
-                (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(PIECE)),
+                (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (NoteFilesRoute::NAME, Some(Written::Files(files)), _) => {
                     match files.iter().any(|file| file.name.to_string() == "hidden.txt") {
                         true => Answer::refused("the page may not show hidden.txt"),
@@ -399,6 +434,39 @@ impl Case {
             folder.join("intake.md").display(),
             folder.join("plan.md").display()
         )
+    }
+
+    /// Commits the plan to a branch `tasks` of the folder's parent, as a company's store stands: who is at work is read
+    /// from what is committed.
+    fn commit_plan(&self) {
+        let (main, tasks) = (self.folder.suite().root(), self.folder.root());
+        if !tasks.join(".git").exists() {
+            git(main, &["init", "-q", "-b", "tasks"]);
+            fs::write(tasks.join(".git"), "gitdir: ../.git\n").expect("the store's link to its repository");
+        }
+        git(tasks, &["add", "-A"]);
+        git(tasks, &["commit", "-q", "-m", &format!("{}: plan.md", self.task)]);
+    }
+
+    /// The daemon's duty over this case's store and home, which has seen the plan as it stands.
+    fn offers(&self) -> Offers {
+        let build = Build::compiled();
+        let daemon = Daemon::at(&build, Home::at(self.home.path()), Some(self.folder.root().to_owned()));
+        let daemon = daemon.expect("a daemon");
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let started = "2026-12-17T10:00:00+00:00".parse().expect("a moment");
+        let mailroom = Mailroom::start(&self.home.path().join("messages"), &history, started);
+        let room = Arc::new(Room::of(mailroom.expect("a mailroom")));
+        let kept = Arc::new(KeptStaff::of(Arc::clone(self.folder.shared().reading())));
+        let mut offers = Offers {
+            duty: daemon.resolved(&room, &kept),
+            told: ResolvedTold::default(),
+        };
+        offers.next();
+        offers
     }
 
     /// The offer of row `id`, written `line`, `ask` its opening.
@@ -885,11 +953,10 @@ fn a_row_closed_as_done_asks_its_owner_and_prints_the_writers() {
     assert_eq!(said, [last], "the lead who writes reads of dev-ring, and not of itself");
 }
 
-/// test_a_write_that_frees_a_row_offers_it_to_each_member_who_can_take_it_once and test_editing_a_free_row_s_text
-/// _offers_it_again_to_nobody. Breaks: drop the offers from `co plan`, and no developer hears of row C; compare cells
-/// across the write no more, and a second write offers it again; send a plain notice, and the offer is no offer.
+/// Breaks: offer a row in the command that writes it, and each developer hears it twice; offer a row to every member,
+/// and the architect or the one of another harness hears a developer's.
 #[test]
-fn a_write_that_frees_a_row_offers_it_to_each_developer_who_can_take_it_once() {
+fn a_free_row_is_offered_by_the_daemon_alone_to_each_developer_who_can_take_it() {
     let case = Case::new();
     let post = case.daemon();
     case.hire("dev-ring", "developer");
@@ -897,51 +964,28 @@ fn a_write_that_frees_a_row_offers_it_to_each_developer_who_can_take_it_once() {
     case.hire("arch-ring", "architect");
     case.hire_in("neon-ring", "developer", "kimi");
     case.hire("manager", "manager");
+    let mut offers = case.offers();
     let row = "| C. ring | free (developer) | `build/co/cli.py` |";
-    let out = case.plan(&format!("{OWNED}{row}\n"));
-    assert!(out.contains("to local_dev-ring: dry-dev-ring"), "{out}");
-    let offer = (Kind::Offer, case.offer("", "C", row));
-    assert_eq!(post.mail("dev-ring"), std::slice::from_ref(&offer));
-    assert_eq!(post.mail("dev-two"), [offer], "every idle developer");
-    post.mail("developer");
+    case.plan(&format!("{OWNED}{row}\n"));
+    for key in ["dev-ring", "dev-two"] {
+        assert_eq!(post.inbox(key), Vec::<String>::new(), "the command offers nothing");
+    }
+    let offer = case.offer("", "C", row);
     assert_eq!(
-        post.waiting(),
-        0,
-        "no architect, member of another harness or writer hears it"
+        offers.next(),
+        [("dev-ring".to_owned(), offer.clone()), ("dev-two".to_owned(), offer)]
     );
-    let edited = "| C. ring the members of its role | free (developer) | `build/co/cli.py` |";
-    case.plan(&format!("{OWNED}{edited}\n"));
-    assert_eq!(post.waiting(), 0, "the row was free before this write");
+    assert_eq!(offers.next(), []);
 }
 
-/// test_a_write_that_frees_a_row_offers_it_to_each_member_who_can_take_it_once: the writer rings nobody about its own
-/// write. Break: leave the writer out of the skipped, and the team lead is offered the lead's row it just freed.
-#[test]
-fn the_writer_of_a_plan_is_not_offered_the_row_it_freed() {
-    let case = Case::new();
-    let post = case.daemon();
-    case.hire("team-lead", "team-lead");
-    case.hire("lead-two", "team-lead");
-    let row = concat!(
-        "| B. the lead's part | free (team-lead) | ",
-        name!(),
-        ": docs/flow.md |"
-    );
-    let ran = case.plan_as("team-lead", &format!("{OWNED}{row}\n"));
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
-    assert_eq!(post.inbox("team-lead"), Vec::<String>::new(), "{}", ran.out);
-    let offer = case.offer("", "B", row).replace("for a developer", "for a team-lead");
-    assert_eq!(post.inbox("lead-two"), [offer]);
-}
-
-/// test_a_freed_row_citing_a_decision_of_late_is_offered_first_and_marked. Breaks: offer in the plan's order,
-/// and row E comes last; drop the mark, and its offer reads like the rest; read every decision as recent, and row C,
+/// Breaks: drop the mark, and its offer reads like the rest; read every decision as recent, and row C,
 /// citing one from 30 h ago, is marked too; match an id as a prefix, and row D's P-00021 reads as P-0002.
 #[test]
-fn a_freed_row_citing_a_decision_of_late_is_offered_first_and_marked() {
+fn a_free_row_citing_a_decision_of_late_is_offered_with_a_mark() {
     let case = Case::new();
-    let post = case.daemon();
+    case.daemon();
     case.hire("dev-ring", "developer");
+    let mut offers = case.offers();
     let now = Timestamp::now();
     for (hours, source, settles, words) in [
         (30, "chat:1", "an older ask", "then"),
@@ -977,43 +1021,25 @@ fn a_freed_row_citing_a_decision_of_late_is_offered_first_and_marked() {
         "| E. asked | free (developer) | `build/co/staff.py`, the owner's P-0002 |",
     ];
     case.plan(&format!("{OWNED}{}\n", rows.join("\n")));
-    assert_eq!(
-        post.inbox("dev-ring"),
-        [
-            case.offer(&format!("{OWNER}'s recent ask (P-0002): "), "E", rows[2]),
-            case.offer("", "C", rows[0]),
-            case.offer("", "D", rows[1]),
-        ]
-    );
+    let marked = format!("{OWNER}'s recent ask (P-0002): ");
+    let offered = [("", "C", rows[0]), ("", "D", rows[1]), (marked.as_str(), "E", rows[2])]
+        .map(|(mark, id, row)| ("dev-ring".to_owned(), case.offer(mark, id, row)));
+    assert_eq!(offers.next(), offered);
 }
 
-/// test_a_ledger_of_another_version_marks_no_offer_and_still_offers_the_row. Breaks: refuse the write on a ledger that
-/// does not read, and the row reaches nobody; look for offers on a write that frees nothing, and it speaks of them.
+/// Break: refuse the offers over a ledger that does not read, and the row reaches nobody.
 #[test]
 fn a_ledger_that_does_not_read_marks_no_offer_and_still_offers_the_row() {
     let case = Case::new();
-    let post = case.daemon();
+    case.daemon();
     case.hire("dev-ring", "developer");
+    let mut offers = case.offers();
     let ledger = case.folder.root().join("decisions/events.jsonl");
     fs::create_dir_all(ledger.parent().expect("a folder")).expect("the ledger's folder");
     fs::write(&ledger, "{\"v\": 2, \"kind\": \"added\", \"id\": \"P-0001\"}\n").expect("a ledger");
     let row = "| C. ring | free (developer) | `build/co/cli.py`, P-0001 |";
-    let ran = case.plan_as("manager", &format!("{OWNED}{row}\n"));
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
-    assert!(
-        ran.err.contains(&format!(
-            "co: the offers carry no mark of {OWNER}'s asks, as the decision ledger does not read: "
-        )),
-        "{}",
-        ran.err
-    );
-    assert_eq!(post.inbox("dev-ring"), [case.offer("", "C", row)]);
-    let ran = case.plan_as(
-        "manager",
-        &format!("{OWNED}{row}\n| D. docs | dry-peer | `docs/flow.md` |\n"),
-    );
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
-    assert!(!ran.err.contains("the offers"), "the write frees nothing: {}", ran.err);
+    case.plan(&format!("{OWNED}{row}\n"));
+    assert_eq!(offers.next(), [("dev-ring".to_owned(), case.offer("", "C", row))]);
 }
 
 /// test_an_offer_skips_a_member_a_person_stopped. Break: drop the stop from the filter, and dev-a gets row C while a
@@ -1021,15 +1047,15 @@ fn a_ledger_that_does_not_read_marks_no_offer_and_still_offers_the_row() {
 #[test]
 fn an_offer_skips_a_member_a_person_stopped() {
     let case = Case::new();
-    let post = case.daemon();
+    case.daemon();
     for key in ["dev-a", "dev-c"] {
         case.hire(key, "developer");
     }
     case.stop("dev-a");
+    let mut offers = case.offers();
     let row = "| C. ring | free (developer) | `build/co/cli.py` |";
     case.plan(&format!("{OWNED}{row}\n"));
-    assert_eq!(post.inbox("dev-a"), Vec::<String>::new(), "a person stopped it");
-    assert_eq!(post.inbox("dev-c"), [case.offer("", "C", row)]);
+    assert_eq!(offers.next(), [("dev-c".to_owned(), case.offer("", "C", row))]);
 }
 
 /// A freed row reaches every developer but the one at work with a row to work on; one whose request waits for its
@@ -1039,7 +1065,7 @@ fn an_offer_skips_a_member_a_person_stopped() {
 #[test]
 fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     let case = Case::new();
-    let post = case.daemon();
+    case.daemon();
     for key in ["dev-pr", "dev-row", "dev-idle", "dev-rest", "dev-down"] {
         case.hire(key, "developer");
     }
@@ -1058,73 +1084,50 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
         let ran = case.co(key, &["take", &case.task, row], "");
         assert_eq!(ran.code, Some(0), "{}", ran.err);
     }
-    for key in [
-        "dev-pr",
-        "dev-row",
-        "dev-idle",
-        "dev-rest",
-        "dev-down",
-        "developer",
-        "team-lead",
-    ] {
-        post.mail(key);
-    }
+    case.commit_plan();
+    let mut offers = case.offers();
     let held = case.file("plan.md");
     let row = "| D. docs | free (developer) | `docs/flow.md` |";
     case.plan(&format!("{held}{row}\n"));
-    assert_eq!(post.inbox("dev-idle"), [case.offer("", "D", row)]);
-    assert_eq!(
-        post.inbox("dev-pr"),
-        [case.offer("", "D", row)],
-        "its request is in review"
-    );
-    assert_eq!(post.inbox("dev-rest"), [case.offer("", "D", row)], "it is at rest");
-    assert_eq!(post.inbox("dev-row"), Vec::<String>::new(), "its taken row C is open");
-    assert_eq!(post.inbox("dev-down"), Vec::<String>::new(), "no session of it runs");
+    case.commit_plan();
+    let offer = case.offer("", "D", row);
+    let hearing = ["dev-pr", "dev-idle", "dev-rest"].map(|key| (key.to_owned(), offer.clone()));
+    assert_eq!(offers.next(), hearing);
 }
 
-/// test_an_unassign_offers_the_row_it_gives_back_to_all_but_the_member_it_removed. Break: drop `gone` from the
-/// unassign's offers, and the member just removed is offered its row back.
+/// Break: offer the row to whoever had it, and the member just removed is offered its row back.
 #[test]
-fn an_unassign_offers_the_row_it_gives_back_to_all_but_the_member_it_removed() {
+fn a_row_an_unassign_gives_back_is_offered_to_all_but_the_member_it_removed() {
     let case = Case::new();
-    let post = case.daemon();
+    case.daemon();
     case.hire("dev-new", "developer");
     case.hire("dev-ring", "developer");
     case.plan(&format!("{OWNED}| C. ring | free (developer) | `build/co/cli.py` |\n"));
     let ran = case.co("dev-new", &["take", &case.task, "C"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
-    for key in ["dev-new", "dev-ring", "developer", "team-lead"] {
-        post.mail(key);
-    }
+    let mut offers = case.offers();
     let ran = case.co("manager", &["unassign", &case.task, "dev-new"], "");
     assert!(ran.out.contains("is no longer its developer"), "{}", ran.err);
-    let freed = case
-        .file("plan.md")
-        .lines()
-        .find(|line| line.starts_with("| C."))
-        .unwrap_or_default()
-        .to_owned();
-    assert_eq!(post.inbox("dev-ring"), [case.offer("", "C", &freed)]);
-    assert_eq!(post.inbox("dev-new"), Vec::<String>::new());
+    let plan = case.file("plan.md");
+    let freed = plan.lines().find(|line| line.starts_with("| C.")).expect("the row");
+    assert_eq!(offers.next(), [("dev-ring".to_owned(), case.offer("", "C", freed))]);
 }
 
-/// test_a_freed_row_no_member_can_take_is_said. Break: drop the line, and the row reaches nobody in silence.
+/// Break: offer it to nobody in silence, and no lead learns that the row waits for a member who is not there.
 #[test]
-fn a_freed_row_no_member_can_take_is_said() {
+fn a_free_row_no_member_can_take_is_said_to_the_lead() {
     let case = Case::new();
     case.daemon();
-    let out = case.plan(&format!(
+    case.hire("manager", "manager");
+    let mut offers = case.offers();
+    case.plan(&format!(
         "{OWNED}| C. audit | free (security-auditor) | `build/co/cli.py` |\n"
     ));
-    assert!(
-        out.ends_with(&format!(
-            "{} row C is free for a security-auditor, and no standing Claude Code member can take it: send it to \
-             one.\n",
-            case.task
-        )),
-        "{out}"
+    let text = format!(
+        "{} row `C` is free, and no member can take it: send it to one.",
+        case.task
     );
+    assert_eq!(offers.next(), [("manager".to_owned(), text)]);
 }
 
 /// test_a_brief_that_fails_leaves_the_assignment, for a plan. Break: return the failed brief as the command's

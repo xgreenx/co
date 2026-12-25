@@ -27,6 +27,8 @@ fn desk() -> Outcome<Desk> {
 struct Beside {
     asked: BTreeSet<DecisionId>,
     queued: BTreeSet<TaskId>,
+    /// The member never gets the answer.
+    unheard: bool,
 }
 
 impl Desk {
@@ -41,7 +43,12 @@ impl Desk {
             queued: &beside.queued,
             now: self.store().now(),
         };
-        Ok(self.co(name).next_piece(&looking)?)
+        let mut co = self.co(name);
+        let piece = co.next_piece(&looking)?;
+        if let Some(piece) = piece.as_ref().filter(|_| !beside.unheard) {
+            co.piece_reached(piece.given(member))?;
+        }
+        Ok(piece)
     }
 
     /// The id of the row named to the member `name` that asks `ask` now.
@@ -137,6 +144,21 @@ fn a_piece_is_named_once_a_day_to_each_member() -> Outcome {
     );
     desk.go_to(desk.store().now() + SignedDuration::from_hours(25));
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
+    Ok(())
+}
+
+/// Break: write the record with the look, and a piece whose member hung up is lost to it for a day.
+#[test]
+fn a_piece_that_never_reached_its_member_is_named_again() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("A", "dev-row", "any", "open")])?;
+    let unheard = Beside {
+        unheard: true,
+        ..Beside::default()
+    };
+    let lost = desk.piece_beside("dev-row", Ended, &unheard)?.ok_or("none")?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some(lost.row.id()));
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
     Ok(())
 }
 

@@ -29,8 +29,7 @@ impl Clone {
             fs::create_dir_all(main.join("build/rust"))?;
             fs::write(main.join("build/roles.toml"), "")?;
             main.run(&["init", "-q", "-b", "main"]);
-            main.run(&["add", "."]);
-            main.run(&["commit", "-qm", "first"]);
+            main.commit_paths(&["."], "first");
             main.run(&["update-ref", ORIGIN_MAIN, "HEAD"]);
             Ok(())
         });
@@ -40,7 +39,7 @@ impl Clone {
         };
         let main = clone.main();
         MAIN.copy(&main)?;
-        let head = main.run(&["rev-parse", "HEAD"]);
+        let head = main.head();
         let tree = clone.tree().display().to_string();
         main.run(&["worktree", "add", "-q", "-b", "work", &tree]);
         Ok(Clone { head, ..clone })

@@ -14,6 +14,7 @@ use std::slice;
 
 use co_cli::main_head::MainHead;
 use co_core::company::CHECKOUT;
+use co_core::company::REPOSITORY;
 use co_core::{AskedMethod, Assigned, At, Build, Changed, Config, Env, Ruling};
 use co_fixtures::github::Repo;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
@@ -21,6 +22,7 @@ use co_fixtures::tasks::{TaskFolder, commit_id, session};
 use co_fixtures::{Prepared, Program};
 use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, PROMPTS, Personality};
 use co_store::log::LogRow as _;
+use co_store::origin::NAMED;
 use co_store::roster::{Change, FOLDER};
 use tempfile::TempDir;
 
@@ -61,14 +63,13 @@ impl World {
                 write(&remote.join(path), text)?;
             }
             remote.init("main");
-            remote.run(&["add", "."]);
-            remote.run(&["commit", "-qm", "cards"]);
+            remote.commit_paths(&["."], "cards");
             Ok(())
         });
         let dir = TempDir::new()?;
         let remote = dir.path().join("personality");
         PERSONALITY.copy(&remote)?;
-        let personality = remote.run(&["rev-parse", "HEAD"]);
+        let personality = remote.head();
         let root = dir.path().join("company");
         write(&root.join("docs/org.md"), ORG)?;
         let roles = format!("{ROLES}\n{REVIEWER}").replace(FIXTURE_PIN, &personality);
@@ -87,7 +88,9 @@ impl World {
         launcher.script(LAUNCHER)?;
         symlink(env!("CARGO_BIN_EXE_co"), root.join("bin/co-current"))?;
         root.init("main");
-        root.run(&["remote", "add", "origin", &root.display().to_string()]);
+        let address = format!("https://github.com/{REPOSITORY}.git");
+        root.run(&["remote", "add", "origin", &address]);
+        root.run(&["config", &format!("url.{}.insteadOf", root.display()), &address]);
         let catalog = Catalog::load(&Build::at(root.join("build")))?;
         let personality = Personality::new(&root, catalog.pin.clone(), Some(remote.display().to_string()));
         personality.sync()?;
@@ -96,10 +99,9 @@ impl World {
             catalog: &catalog,
         }
         .write(&personality)?;
-        root.run(&["add", "build", "docs", ".claude"]);
-        root.run(&["commit", "-qm", "cards"]);
+        root.commit_paths(&["build", "docs", ".claude"], "cards");
         root.run(&["fetch", "-q", "origin"]);
-        let pin = root.run(&["rev-parse", "HEAD"]);
+        let pin = root.head();
         let log = dir.path().join("git.log");
         for tool in LOGGED {
             let Some(real) = Env::current().real().which_real(tool, dir.path()) else {
@@ -132,6 +134,7 @@ impl World {
     fn env(&self) -> Env {
         let mut env = Env::current();
         env.0.insert("PATH".into(), self.path().into());
+        env.0.insert(NAMED.into(), self.root.clone().into());
         env
     }
 
@@ -155,6 +158,7 @@ impl World {
             .env("HOME", self.dir.path().join("home"))
             .env("CO_CHECKOUT", &self.root)
             .env("CO_STORE", self.tasks.root())
+            .env(NAMED, &self.root)
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_dev")
             .current_dir(folder)
             .output()?;
@@ -195,10 +199,9 @@ impl World {
     /// A new commit on main, fetched as origin's: a newer pin.
     fn commit_again(&self) -> Outcome<String> {
         write(&self.root.join("docs/next.md"), "# Next\n")?;
-        self.root.run(&["add", "docs"]);
-        self.root.run(&["commit", "-qm", "next"]);
+        self.root.commit_paths(&["docs"], "next");
         self.root.run(&["fetch", "-q", "origin"]);
-        Ok(self.root.run(&["rev-parse", "HEAD"]))
+        Ok(self.root.head())
     }
 
     /// The folder holding the prompts of `pin`.
@@ -229,6 +232,7 @@ impl World {
             .env("PATH", self.path())
             .env("HOME", self.dir.path().join("home"))
             .env("CLAUDE_PROJECT_DIR", &self.root)
+            .env(NAMED, &self.root)
             .current_dir(&self.root);
         hook
     }
@@ -334,7 +338,7 @@ fn a_pin_without_role_prompts_is_named_and_never_as_served() -> Outcome {
     world.root.run(&["rm", "-rq", "--cached", ".claude/agents"]);
     world.root.run(&["commit", "-qm", "no prompts"]);
     world.root.run(&["fetch", "-q", "origin"]);
-    let bare = world.root.run(&["rev-parse", "HEAD"]);
+    let bare = world.root.head();
     let synced = world.sync_as(&bare, &world.task)?;
     assert_eq!(synced.code, Some(1), "{synced}");
     let lacks = format!(".claude/agents is missing at {}: `co roles gen` writes it", &bare[..7]);
@@ -499,6 +503,35 @@ fn a_cards_pin_is_read_from_the_ref_files_without_a_process() -> Outcome {
 /// A file of origin's main is read from the newest commit there: an edit the main checkout's folder holds does not
 /// count, nor a commit on a branch, and a file main does not hold is refused by its name. Break: read the folder in
 /// `MainHead::file`, or leave out the fetch of `MainHead::newest`.
+/// main is fetched from the company's repository alone: while origin names another, or a setting sends the fetch
+/// elsewhere, nothing is fetched and the refusal says why.
+/// Breaks: fetch by the word `origin`; or leave the settings out of the address in `MainHead::address`.
+#[test]
+fn main_is_fetched_from_the_companys_repository_alone() -> Outcome {
+    let world = World::open()?;
+    let env = world.env();
+    let root = &world.root;
+    let head = MainHead::of(&env, root);
+    let company = format!("https://github.com/{REPOSITORY}.git");
+    root.run(&["remote", "set-url", "origin", "https://github.com/someone/else.git"]);
+    let elsewhere = head.newest().map_err(|refused| refused.to_string());
+    assert!(
+        elsewhere.as_ref().is_err_and(|why| why.contains("someone/else")),
+        "{elsewhere:?}"
+    );
+    root.run(&["remote", "set-url", "origin", &company]);
+    let way = root.display().to_string();
+    root.run(&["config", "url./elsewhere.git.insteadOf", &way]);
+    let rewritten = head.newest().map_err(|refused| refused.to_string());
+    assert!(
+        rewritten.as_ref().is_err_and(|why| why.contains("/elsewhere.git")),
+        "{rewritten:?}"
+    );
+    root.run(&["config", "--unset", "url./elsewhere.git.insteadOf"]);
+    head.newest()?;
+    Ok(())
+}
+
 #[test]
 fn a_file_of_main_is_read_from_its_newest_commit() -> Outcome {
     let world = World::open()?;
@@ -508,8 +541,7 @@ fn a_file_of_main_is_read_from_its_newest_commit() -> Outcome {
     let absent = head.file(&head.newest()?, path).map_err(|refused| refused.to_string());
     assert!(absent.as_ref().is_err_and(|why| why.contains(path)), "{absent:?}");
     write(&root.join(path), "one\n")?;
-    root.run(&["add", path]);
-    root.run(&["commit", "-qm", "approvals"]);
+    root.commit_paths(&[path], "approvals");
     root.run(&["switch", "-qc", "topic"]);
     write(&root.join(path), "two\n")?;
     root.run(&["commit", "-qam", "another"]);
@@ -538,8 +570,7 @@ fn a_merge_is_decided_by_the_gate_main_holds() -> Outcome {
     };
     write(&root.join(path), &method("merge"))?;
     write(&root.join(paths), &routing.replace(row, gate))?;
-    root.run(&["add", path, paths]);
-    root.run(&["commit", "-qm", "the tables"]);
+    root.commit_paths(&[path, paths], "the tables");
     write(&root.join(path), &method("rebase"))?;
     write(&root.join(paths), &routing)?;
     let gated = MainHead::of(&env, root).gated(&loaded)?;
