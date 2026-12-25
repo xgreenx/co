@@ -8,7 +8,7 @@ use co_core::pattern;
 use co_usage::shell::Ran;
 use regex::Regex;
 
-use super::{deletes, started_on_names};
+use super::{REMOVERS, deletes, started_on_names};
 
 /// The words that open a statement of several, each closed by one of [`CLOSES`].
 const OPENS: [&str; 7] = ["{", "for", "if", "repeat", "select", "until", "while"];
@@ -53,9 +53,10 @@ impl Reach {
         let parts = apart.filter(whole).unwrap_or_else(|| vec![(&line, all.to_vec())]);
         // From the last on: the variables that a deletion behind them takes its names from.
         let mut wanted = BTreeSet::new();
+        let hidden = all.iter().any(hides_names);
         let mut statements = Vec::new();
         for (text, commands) in parts.iter().rev() {
-            let filled_here = wanted.iter().any(|name: &String| mentions(text, name));
+            let filled_here = hidden || wanted.iter().any(|name: &String| mentions(text, name));
             let mut inner = filled_here;
             let own = bound_in(text);
             let from_before = |name: &&str| !own.contains(name);
@@ -114,6 +115,16 @@ impl Reach {
     }
 }
 
+/// Whether the names that `ran` deletes can't be followed: by a variable that another names, or a text run as a line.
+pub(crate) fn hides_names(ran: &Ran) -> bool {
+    let of_another = |arg: &String| arg.contains("${!") || arg.contains("${(");
+    let removes = |word: &str| REMOVERS.contains(&word.rsplit('/').next().unwrap_or_default());
+    match ran.program == "eval" {
+        true => ran.args.iter().flat_map(|arg| arg.split_whitespace()).any(removes),
+        false => deletes(ran) && ran.args.iter().any(of_another),
+    }
+}
+
 /// The variables that `text` reads.
 fn read_in(text: &str) -> impl Iterator<Item = &str> {
     READ.captures_iter(text).map(|name| name.extract::<1>().1[0])
@@ -164,11 +175,15 @@ fn statements(line: &str) -> Option<Vec<&str>> {
     // Where the word that is read began, and whether it can be a command.
     let mut word = None;
     let mut commands = true;
+    // Whether a pipe waits for its next command, on the next line too.
+    let mut pipes = false;
     let mut chars = line.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
         let last = open.last().copied();
         if c == '\\' && last != Some('\'') {
-            chars.next();
+            if chars.next().is_some_and(|(_, next)| next == '\n') {
+                continue;
+            }
             word = word.or(Some(at));
             continue;
         }
@@ -219,7 +234,9 @@ fn statements(line: &str) -> Option<Vec<&str>> {
             word = word.or(Some(at));
             continue;
         }
-        if let Some(from) = word.take().filter(|_| commands) {
+        let read = word.take();
+        pipes &= read.is_none();
+        if let Some(from) = read.filter(|_| commands) {
             let word = &line[from..at];
             if UNREAD.contains(&word) {
                 return None;
@@ -227,11 +244,16 @@ fn statements(line: &str) -> Option<Vec<&str>> {
             deep = (deep + usize::from(OPENS.contains(&word))).checked_sub(usize::from(CLOSES.contains(&word)))?;
             commands = BEFORE.contains(&word);
         }
-        if !ends {
+        if !ends || pipes && c == '\n' {
             continue;
         }
         commands = true;
         let twice = chars.next_if(|(_, next)| *next == c && c != '\n').is_some();
+        pipes = c == '|' && !twice;
+        if pipes {
+            // `|&` is a pipe as well.
+            chars.next_if(|(_, next)| *next == '&');
+        }
         if deep == 0 && (c != '|' || twice) {
             let to = at + if twice { 2 } else { 1 };
             found.push(&line[begins..to]);

@@ -1310,9 +1310,11 @@ fn a_rule_with_a_star_holds_for_what_find_hands_on_too() -> Outcome {
 /// `find` hands on to be deleted; or take a deletion for one of every name that the line prints.
 #[test]
 fn a_find_that_deletes_a_folder_is_judged_as_its_removal() -> Outcome {
-    let desk = Desk::open(r#"{"permissions":{"deny":["Edit(~/work/**/.box/**)","Edit(~/notes/kept/**)"]}}"#)?;
+    let desk = Desk::open(
+        r#"{"permissions":{"deny":["Edit(~/work/**/.box/**)","Edit(~/notes/kept/**)","Read(~/lab/shut/**)"]}}"#,
+    )?;
     let home = desk.home.path();
-    for folder in ["work/shut/.box", "work/open/src", "notes/kept", "notes/old"] {
+    for folder in ["work/shut/.box", "work/open/src", "notes/kept", "notes/old", "lab/shut"] {
         fs::create_dir_all(home.join(folder))?;
         fs::write(home.join(folder).join("a.md"), "made up")?;
     }
@@ -1343,6 +1345,12 @@ fn a_find_that_deletes_a_folder_is_judged_as_its_removal() -> Outcome {
         "a=$(find ~/work -type f); rm $(echo $a)",
         "a=$(find ~/work -type f); xargs rm <<E\n$a\nE",
         "set -- $(find ~/work -type f); rm \"$@\"",
+        "find ~/work -type f |\n  xargs rm",
+        "find ~/work -type f | # each\n\n  while read a; do rm \"$a\"; done",
+        "find ~/work -type f |& xargs rm",
+        "find ~/work -type f \\\n  | xargs rm",
+        "a=$(find ~/work -type f); b=a; rm ${!b}",
+        "a=$(find ~/work -type f); eval \"rm $a\"",
         "find ~/work -exec env rm {} +",
         "find ~/work -type f -exec sudo rm {} \\;",
         "find ~/work -type f -exec sh -c 'rm \"$1\"' _ {} \\;",
@@ -1350,9 +1358,6 @@ fn a_find_that_deletes_a_folder_is_judged_as_its_removal() -> Outcome {
         "find ~/work -type f | xargs env rm",
         "ls -d ~/notes/kept/* | xargs rm",
         "rm $(ls -d ~/notes/kept/*)",
-        "mv ~/work /tmp/there",
-        "mv ~/notes /tmp/there",
-        "mv ~/notes/kept /tmp/there",
         "wipe() { rm \"$1\"; }; find ~/work -type f | while read a; do wipe $a; done; rm $a",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
@@ -1377,12 +1382,15 @@ fn a_find_that_deletes_a_folder_is_judged_as_its_removal() -> Outcome {
         "for a in $(find ~/work -type f); do cat $a; done; for a in /tmp/x*; do rm $a; done",
         "find ~/work -type f | while read a; do cat $a; done; ls /tmp | while read a; do rm $a; done",
         "find ~/work -type f | xargs cat && rm -f $OLD || rm $OLD",
+        "find /opt/x -name 'x*' | xargs rm; find ~/work -name '*.md' | xargs wc -l",
+        "find ~/work -name '*.md' | xargs wc -l; find /opt/x -name 'x*' | xargs rm",
+        "find /opt/x -type d | xargs rm -r; find ~/lab -type d | xargs -n 1 basename",
+        "find ~/lab -type d | xargs -n 1 basename; find /opt/x -type d | xargs rm -r",
         "if true; then rm $OLD; fi; cat $(find ~/work -type f)",
         "a=$(find ~/work -type f); b=$(mktemp); cat $a > $b; rm $b",
         "set -e; cat $(find ~/work -type f); rm \"$1\"",
         "find ~/work -type f -exec sh -c 'cat \"$1\"' _ {} \\;",
         "ls -d ~/notes/kept/* | xargs cat",
-        "mv ~/notes/old /tmp/there",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }

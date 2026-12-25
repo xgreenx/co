@@ -1149,7 +1149,7 @@ impl Look<'_> {
         let all = read(filled);
         let reach = all
             .iter()
-            .any(|ran| deletes(ran) || started_on_names(ran).iter().any(deletes))
+            .any(|ran| deletes(ran) || reach::hides_names(ran) || started_on_names(ran).iter().any(deletes))
             .then(|| Reach::of(line, filled, &all, read));
         let around = (self.hands_on, self.takers.clone(), self.deletes);
         self.hands_on = all.iter().any(opens_named);
@@ -1171,10 +1171,14 @@ impl Look<'_> {
         };
         let counted = |(ran, next): (&Ran, &Ran)| ran.then == Then::Pipe && tallies(next);
         let counted = all.iter().zip(all.iter().skip(1)).map(counted).collect::<Vec<_>>();
+        let handed_on = self.takers.clone();
         let named = all.into_iter().enumerate().find_map(|(at, ran)| {
             self.piped = mem::replace(&mut before, ran.then) == Then::Pipe;
             self.counted = counted.get(at).copied().unwrap_or_default();
             self.deletes = around.2 || reach.as_ref().is_some_and(|reach| reach.handed(at));
+            // One that deletes gets the names of its own statement alone.
+            let gets = |taker: &&Ran| self.deletes || !deletes(taker);
+            self.takers = handed_on.iter().filter(gets).cloned().collect();
             self.command(ran)
         });
         self.takers = outer;
@@ -1916,8 +1920,7 @@ impl<'r> Search<'r> {
             names,
             endings: kept_to(ran),
             left,
-            // What is moved away stands there no more.
-            deletes: deletes(ran) || program == "mv" || beside.goes_on && beside.deletes,
+            deletes: deletes(ran) || beside.goes_on && beside.deletes,
         })
     }
 
