@@ -54,7 +54,7 @@ impl<G> Releases<G> {
                 }
             }
         }
-        awaited.retain(|release, _| tasks.iter().all(|task| !task.published.contains(release)));
+        awaited.retain(|release, _| tasks.iter().all(|task| !task.published.contains(release) || task.open()));
         Ok(awaited)
     }
 }
@@ -77,7 +77,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Releases<G> {
         hidden.retain(|release| awaited.contains_key(release));
         let mut tells = Vec::new();
         for (release, task) in awaited {
-            match self.github.published(&release) {
+            let read = self.github.published(&release);
+            let read = if matches!(read, Err(GitHubError::Failed { .. })) { Ok(true) } else { read };
+            match read {
                 Ok(false) => {
                     hidden.remove(&release);
                 }
@@ -95,7 +97,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Releases<G> {
                     self.store.append(&task, |_| Ok::<_, LoadError>(body), writer, None)?;
                 }
                 Err(GitHubError::Unreadable { repo }) => {
-                    if hidden.insert(release.clone()) {
+                    if hidden.insert(release.clone()) && task.is_empty() {
                         let roster = Roster::of(&*self.store)?;
                         let task = self.store.load(&task)?;
                         let lead = task.standing_lead(&roster).unwrap_or(MANAGER);
