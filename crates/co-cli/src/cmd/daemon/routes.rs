@@ -328,7 +328,6 @@ impl<'d> Routes<'d> {
             pause: PauseNotices {
                 room: Arc::clone(&self.room),
                 staff: self.staff.clone(),
-                store: Arc::clone(self.daemon.store.reading()),
                 clock: self.clock.clone(),
                 turn: Mutex::default(),
             },

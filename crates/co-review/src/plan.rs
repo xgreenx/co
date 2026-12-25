@@ -30,7 +30,7 @@ pub struct Changed {
     pub new: bool,
 }
 
-/// A row a `plan.md` write turned `free (<role>)`: the decisions the owner took lately
+/// A row that reads `free (<role>)`: the decisions the owner took lately
 /// that it cites, and the members `co take` gives it, or why it gives it to nobody.
 #[derive(Clone, Debug)]
 pub struct Freed {
@@ -537,29 +537,6 @@ impl Planned {
                 })
             })
             .collect()
-    }
-
-    /// The rows the write turned `free (<role>)` ([`Plan::freed_since`]), those citing a decision of `asked` first,
-    /// each with the members of `roster` that `co take` gives it, or why it gives it to nobody. `asked` is read only
-    /// when the write freed a row; `limits` keep a member from the rows it never takes.
-    pub fn freed(
-        &self,
-        task: &Task,
-        roster: &Roster,
-        asked: impl FnOnce() -> BTreeSet<DecisionId>,
-        limits: &StaffLimits,
-    ) -> Vec<Freed> {
-        let rows = Plan::from(self.after.as_str()).freed_since(&Plan::from(self.before.as_str()));
-        if rows.is_empty() {
-            return Vec::new();
-        }
-        let asked = asked();
-        let mut freed: Vec<Freed> = rows
-            .into_iter()
-            .filter_map(|row| Freed::of(row, task, roster, &asked, limits))
-            .collect();
-        freed.sort_by_key(|one| one.asks.is_empty());
-        freed
     }
 
     /// Each member of `roster` that owns a row of `task` the write ended as done, with those rows.

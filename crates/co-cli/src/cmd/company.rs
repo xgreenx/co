@@ -23,7 +23,6 @@ use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::needs::Question;
 use co_ledger::{Consent, ConsentError};
 use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
-use co_messages::members::KeptStaff;
 use co_messages::messages::record::{IdError, MergeLine};
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::msg::taken::TakenRoute;
@@ -48,21 +47,20 @@ use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned, Rewrite};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
 use co_review::verdict::{Judgment, Word};
+use co_store::Row;
 use co_store::called::{self, called};
 use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
-use co_store::roster::{Directory, Member, Roster};
+use co_store::roster::{Directory, Roster};
 use co_store::store::{ReadStore, Store};
-use co_store::task::{Carries, CarryError, Entry, Step, Task, TaskFile, Tasks};
-use co_store::{Row, Waits};
+use co_store::task::{Carries, CarryError, Entry, Step, Task, Tasks};
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{GitHubEvent, GitHubRoute};
 use jiff::tz::TimeZone;
 use thiserror::Error;
 
 use crate::cmd::doers::CompanyDoers;
-use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
-use crate::cmd::offer::{Idle, Offered, RecentAsks as _};
+use crate::cmd::offer::RecentAsks as _;
 use crate::cmd::question::{AskArgs, BlockArgs};
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
@@ -440,17 +438,8 @@ impl Command for ForwardArgs {
                 out.print(format_args!("{}\n", co.free_rows(member, &asked)?))?;
             }
             ForwardArgs::Unassign { id, member } => {
-                let task = store.load(id.as_str())?;
-                let named = task
-                    .names
-                    .iter()
-                    .find(|(session, name)| **session == member || **name == member);
-                let gone = named
-                    .map_or(member.as_str(), |(session, _)| session.as_str())
-                    .to_owned();
-                let (said, planned) = co.unassign(&id, &member)?;
+                let said = co.unassign(&id, &member)?;
                 out.print(format_args!("{said}\n"))?;
-                Post { place, out }.offer_freed(&co, id.as_str(), &planned, Some(&gone));
             }
             ForwardArgs::Handover { old, new } => {
                 // The user database's home, where `co` reads its own session: `HOME` points at no records of a
@@ -498,7 +487,6 @@ impl Command for ForwardArgs {
                     out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                     let mut post = Post { place, out };
                     post.brief_changed(&co, &id, &planned)?;
-                    post.offer_freed(&co, id.as_str(), &planned, None);
                     let ended = post.rows_ended(&mut co, &id, &planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
                     if co.config.routing.ask_waits {
@@ -1537,7 +1525,7 @@ impl Asked<'_> {
 
 impl crate::Company<'_> {
     /// Writes a plan row for each live note a program could take the place of, into the plan of the task `notes.toml`
-    /// names, and offers it as any freed row; nothing where the file names none. The note is live, so a failure is
+    /// names; nothing where the file names none. The note is live, so a failure is
     /// only said: the next note that goes live writes the row.
     pub(crate) fn note_tasks(&self, store: &Store, out: &mut dyn Write) {
         Post::landed(
@@ -1556,7 +1544,6 @@ impl crate::Company<'_> {
         out.print(planned.diff())?;
         let mut post = Post { place: self, out };
         post.brief_changed(&co, &id, &planned)?;
-        post.offer_freed(&co, id.as_str(), &planned, None);
         Ok(())
     }
 }
@@ -1862,80 +1849,6 @@ impl Post<'_, '_> {
                 (true, false) => self.tell(&ended.member, text, Kind::Notice)?,
             }
             self.last_row(co, id, &ended.member, &ended.rows);
-        }
-        Ok(())
-    }
-
-    /// Offers each row the write turned `free (<role>)` to every standing member whose `co take` accepts it, but the
-    /// writer, `gone` an unassign removed, a member that [`Idle`] leaves out, naming the row and its take line; a row citing a decision the owner
-    /// took lately goes first, its offer opening with [`RECENT_ASK`] and the ids. A row that reaches
-    /// nobody is said in a line. Every idle taker hears each row it may take. The plan has landed, so a failure is only
-    /// said.
-    fn offer_freed(&mut self, co: &Company<'_>, id: &str, planned: &Planned, gone: Option<&str>) {
-        let offered = self.offers(co, id, planned, gone);
-        Post::landed(offered, format!("the messages that {id}'s rows are free"));
-    }
-
-    fn offers(&mut self, co: &Company<'_>, id: &str, planned: &Planned, gone: Option<&str>) -> Result<(), Refusal> {
-        let roster = Roster::of(co.store)?;
-        let task = co.store.load(id)?;
-        let limits = co.build.limits()?;
-        let freed = planned.freed(&task, &roster, || self.asked(co.store), &limits);
-        if freed.is_empty() {
-            return Ok(());
-        }
-        let home = self.place.home()?;
-        // The staff only reads, so it takes the read-only store whatever the command writes through `co`.
-        let kept = Arc::new(KeptStaff::of(Arc::clone(self.place.reader()?)));
-        let machine = Machine::of(home.clone(), kept, self.place.clock());
-        let idle = Idle::of(co, &roster, &machine)?;
-        let hears = |member: &&Member| {
-            let left = member.session == co.session.id || gone == Some(member.session.as_str());
-            !left && idle.hears(member)
-        };
-        let tasks = co.store.tasks()?.tasks;
-        let told = co.questions_of(&tasks)?;
-        let waits = Waits::of(&tasks, |id| co.store.text(id, TaskFile::Plan), co.store.now(), &told)?;
-        for one in &freed {
-            let (row, free_for) = (one.row.id(), called(&one.free_for));
-            if let Some(wait) = waits.wait(id, &one.row) {
-                self.out.print(format_args!(
-                    "{id} row {row} {wait}: it is offered once it can start.\n"
-                ))?;
-                continue;
-            }
-            for over in &one.passed_over {
-                self.out.print(format_args!("{id} row {row} passes over {over}.\n"))?;
-            }
-            let takers: Vec<&Member> = match &one.takers {
-                Err(why) => {
-                    self.out.print(format_args!(
-                        "{id} row {row} is free for a {free_for}, and `co take` refuses it to anyone: {why}\n"
-                    ))?;
-                    continue;
-                }
-                Ok(takers) => takers.iter().filter(hears).collect(),
-            };
-            if takers.is_empty() {
-                self.out.print(format_args!(
-                    "{id} row {row} is free for a {free_for}, and no standing Claude Code member can take it: send it \
-                     to one.\n"
-                ))?;
-                continue;
-            }
-            let text = Offered {
-                task: id,
-                freed: one,
-                co: &home.co(),
-            }
-            .to_string();
-            for member in takers {
-                let sent = self.tell(&member.session, text.clone(), Kind::Offer);
-                Post::landed(
-                    sent,
-                    format!("the message that {id} row {row} is free to {}", member.name),
-                );
-            }
         }
         Ok(())
     }

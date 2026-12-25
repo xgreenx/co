@@ -1,0 +1,1 @@
+- A row that somebody can take now is offered by the daemon alone, once: a new one, one whose wait or hold ended, one let go, and those of a task that goes on. `co plan` and `co unassign` no longer offer rows themselves, so they return sooner.
