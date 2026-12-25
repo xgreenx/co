@@ -83,6 +83,7 @@ use co_watch::dockerkeep::{self, DockerHeard, DockerKeep, Keeping};
 use co_watch::drillwatch::DrillWatch;
 use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
+use co_watch::gripes::TopGripes;
 use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{
     GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable, WorkerReads,
@@ -1183,6 +1184,11 @@ impl Daemon {
                 },
             )
             .map_err(started)?;
+        let gripes = TopGripes {
+            store: Arc::clone(store.reading()),
+            build: self.build.clone(),
+        };
+        running.start(&duties, gripes).map_err(started)?;
         running
             .start(
                 &duties,

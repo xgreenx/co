@@ -50,7 +50,7 @@ impl Log {
         match gripes.name(which, naming, &self.approvals, plan(self.mend))? {
             Named::Recorded { gripe, line } => {
                 self.keep(&line)?;
-                Ok(gripe)
+                Ok(*gripe)
             }
             Named::Near(near) => {
                 let ids: Vec<String> = near.iter().map(|gripe| gripe.id.to_string()).collect();
