@@ -171,6 +171,7 @@ fn an_added_item_is_printed_with_what_ends_it() {
             recommend: "yes".parse().expect("an answer"),
             details: Draft::default(),
             link: add.pr.clone().map(Link::PullRequest),
+            row: None,
             button: None,
             unlike: Vec::new(),
         };

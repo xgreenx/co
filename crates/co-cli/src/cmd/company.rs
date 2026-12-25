@@ -35,6 +35,7 @@ use co_messages::queue::{
 use co_review::answers::{AskedAt, GivenAnswers, Ring};
 use co_review::change::Checkout;
 use co_review::company::{Assignment, Company, Took};
+use co_review::decided::WholeTask;
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::finish::{Finish, How, Proof};
@@ -363,6 +364,7 @@ impl Command for ForwardArgs {
                     routing: &co.config.routing,
                     questions: &questions,
                     asked: asked.as_ref(),
+                    decided: &co.decided_for_all(task),
                 })?;
                 if let Some(with) = took.with() {
                     out.print(format_args!(
@@ -625,6 +627,8 @@ struct BeforeCode<'a> {
     questions: &'a [Question],
     /// The task's questions as the mailroom tells them, with their answers; none where it did not answer.
     asked: Option<&'a TaskQuestions>,
+    /// What the owner decided for the whole task.
+    decided: &'a WholeTask,
 }
 
 impl BeforeCode<'_> {
@@ -729,6 +733,7 @@ impl fmt::Display for BeforeCode<'_> {
         for question in self.questions {
             writeln!(f, "Open question: {}", question.what)?;
         }
+        write!(f, "{}", self.decided)?;
         writeln!(
             f,
             "Ask whoever the row needs before code; {OWNER}'s questions go through the {}.",

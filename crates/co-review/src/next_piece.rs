@@ -6,11 +6,13 @@ use std::fmt;
 use co_core::daemon::Route;
 use co_core::{Body, DecisionId, PieceNamed, TaskId};
 use co_store::roster::Member;
+use co_store::task::Tasks as _;
 use co_store::{Label, Row};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::company::{Company, CompanyError};
+use crate::decided::WholeTask;
 use crate::free::FreeRow;
 use crate::last_row::Board;
 
@@ -71,6 +73,8 @@ pub struct NextPiece {
     pub task: String,
     /// The row.
     pub row: Row,
+    /// What the owner decided for the whole of its task.
+    pub decided: WholeTask,
 }
 
 impl NextPiece {
@@ -89,7 +93,7 @@ impl NextPiece {
 
 impl fmt::Display for NextPiece {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let NextPiece { task, row } = self;
+        let NextPiece { task, row, decided } = self;
         f.write_str("Your next piece, which nothing holds: ")?;
         match row.taker() {
             Some(_) => {
@@ -105,8 +109,9 @@ impl fmt::Display for NextPiece {
                 }
             )?,
         }
+        write!(f, "\n{decided}")?;
         f.write_str(
-            "\nGo on with it now. If it can't start, tell your team lead what it waits for and end the turn: it is not \
+            "Go on with it now. If it can't start, tell your team lead what it waits for and end the turn: it is not \
              named again today.",
         )
     }
@@ -206,7 +211,11 @@ impl Company<'_> {
         let mut free: Vec<FreeRow> = free.into_iter().filter(new).collect();
         free.sort_by_key(|piece| (piece.meant_for().is_some(), offered(piece)));
         let next = own.into_iter().find(new).or_else(|| free.into_iter().next());
-        Ok(next.map(|FreeRow { task, row }| NextPiece { task, row }))
+        let Some(FreeRow { task, row }) = next else {
+            return Ok(None);
+        };
+        let decided = self.decided_for_all(&self.store.load(&task)?);
+        Ok(Some(NextPiece { task, row, decided }))
     }
 
     /// Records that its member has `piece`, so it is named to that member no more today.
