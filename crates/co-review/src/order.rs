@@ -54,6 +54,17 @@ impl fmt::Display for By {
     }
 }
 
+impl Sequence {
+    /// What a row is: its points, its owner cell and its sentence.
+    fn about(row: &Row) -> String {
+        let points = match row.points {
+            Some(points) => format!("{points} points"),
+            None => "no points".to_owned(),
+        };
+        format!("{points}, {}: {}", row.owner, Label::from(row.label.as_str()).name)
+    }
+}
+
 impl fmt::Display for Sequence {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "base {}", self.base)?;
@@ -146,7 +157,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let rows = epic.plan.rows();
         let lines = epic.placed(&orders, task).into_iter().map(|Placed { key, new }| {
             let row = rows.iter().find(|row| row.unfinished() && row.id() == key.row);
-            (key.to_string(), new.into(), row.map(about).unwrap_or_default())
+            (
+                key.to_string(),
+                new.into(),
+                row.map(Sequence::about).unwrap_or_default(),
+            )
         });
         Ok(Sequence {
             base: orders.of_task(task).base,
@@ -162,7 +177,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         for (task, rows) in &work.0 {
             for row in rows.iter().filter(|row| row.unfinished()) {
                 let key = format!("{}/{}", task.id, row.id());
-                abouts.entry(key).or_insert_with(|| about(row));
+                abouts.entry(key).or_insert_with(|| Sequence::about(row));
             }
         }
         let lines = work.placed(&orders).into_iter().zip(1..).map(|(one, place)| {
@@ -179,15 +194,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             lines: lines.collect(),
         })
     }
-}
-
-/// The points of `row`, its owner cell and its sentence.
-fn about(row: &Row) -> String {
-    let points = match row.points {
-        Some(points) => format!("{points} points"),
-        None => "no points".to_owned(),
-    };
-    format!("{points}, {}: {}", row.owner, Label::from(row.label.as_str()).name)
 }
 
 /// Every open task with the rows of its plan.
