@@ -618,6 +618,40 @@ fn a_run_past_its_part_ends_with_all_it_started() {
     assert!(build.try_lock().is_ok(), "something it started lives on");
 }
 
+/// Break: end the run at its part's time whatever its script does, and one that waited for its lock ends without having
+/// run.
+#[test]
+fn a_part_counts_no_whole_wait_at_the_lock_of_its_script() {
+    let machine = Machine::new();
+    let script = machine.path("script");
+    let (up, go) = (machine.pipe("locked.up"), machine.pipe("locked.go"));
+    let never = machine.pipe("never");
+    script
+        .script(&format!(
+            "#!/bin/sh\n: > \"$CO_RUN_WAITS\"\necho up > '{}'; read word < '{}'\nrm \"$CO_RUN_WAITS\"\nread word < '{}'\n",
+            up.display(),
+            go.display(),
+            never.display()
+        ))
+        .expect("a script");
+    let part = SignedDuration::from_secs(1);
+    let what = What {
+        alone: true,
+        part: Some(part),
+        ..machine.what(&["cargo", "test"])
+    };
+    let run = machine.add_with(what, &[(SCRIPT, &script)]);
+    machine.started("locked");
+    let longer = Command::new("sleep")
+        .arg("1.5")
+        .status()
+        .expect("a wait longer than the part");
+    assert!(longer.success());
+    assert_eq!(machine.state(run), State::AtLock);
+    machine.go("locked");
+    assert_eq!(machine.ended(run), State::Ended(End::Over(part)));
+}
+
 #[test]
 fn a_killed_waiter_does_not_stop_the_one_behind_it() {
     let machine = Machine::new();

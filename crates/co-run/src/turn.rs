@@ -280,10 +280,16 @@ impl Turn {
             Ok(child) => child,
             Err(error) => return End::Unstarted(error.to_string()),
         };
-        if let (Some(part), Some(longest)) = (what.part, self.part())
-            && Exited::watch(&child).within(longest).is_err()
-        {
-            return End::Over(part);
+        if let (Some(part), Some(longest)) = (what.part, self.part()) {
+            let waits = self.runs.waits(self.entry.id);
+            let mut exit = Exited::watch(&child);
+            // A script that still waits for a lock of its own has run nothing yet: its part begins anew.
+            while let Err(goes) = exit.within(longest) {
+                if !waits.exists() {
+                    return End::Over(part);
+                }
+                exit = goes;
+            }
         }
         match child.wait() {
             Ok(status) if status.success() => End::Passed,
