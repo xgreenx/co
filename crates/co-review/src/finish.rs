@@ -264,10 +264,14 @@ impl<'t> Requests<'t> {
         }
     }
 
-    /// Those the store has as open, less those that name no row where `rowless` is false.
+    /// Those the store has as open, less those that name no row where `rowless` is false. One that somebody outside the
+    /// company opened holds a row only where it is linked for it: the owner linked it to review it.
     fn open(&self, rowless: bool) -> impl Iterator<Item = &'t PullRequestRef> {
         let open = self.task.unsettled_links().map(|(pr, _)| pr);
-        open.filter(move |pr| self.own(pr).unwrap_or(rowless))
+        open.filter(move |pr| {
+            let rowless = rowless && self.task.self_reviewer(pr) == Some(self.owner);
+            self.own(pr).unwrap_or(rowless)
+        })
     }
 
     /// Those merged, less those that an earlier end of the row left, or of any row where they name none. Of its owner's
