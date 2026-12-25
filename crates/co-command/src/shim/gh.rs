@@ -370,6 +370,15 @@ impl<'a> GhCall<'a> {
         self.command() == Some("pr") && self.verb() == Some("merge")
     }
 
+    /// Whether the call only takes back an automatic merge. With any other flag than the repository's it may merge, since
+    /// `--disable-auto` can be that flag's value.
+    pub(crate) fn stops_auto_merge(self) -> bool {
+        let mut flags = self.args.iter().filter(|word| word.starts_with('-'));
+        self.merges()
+            && self.args.iter().any(|word| word == "--disable-auto")
+            && flags.all(|flag| ["--disable-auto", "-R", "--repo"].contains(&flag.as_str()))
+    }
+
     /// Each repository the words of the call may name, beside the one it is taken to write to; one of a `-R` as it
     /// stands there, and an address read as no repository whole. A `gh api` call names it in its route alone.
     pub(crate) fn may_name(self) -> Vec<String> {

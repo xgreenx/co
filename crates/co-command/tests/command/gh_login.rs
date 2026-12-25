@@ -750,12 +750,13 @@ fn a_merge_by_hand_is_refused_where_co_alone_merges() {
     let folder = GhFolder::new(Some("acme/engine"));
     let acts = acts("[act]\nonly_co_merges = ['acme/site']\n", true);
     let engine = "https://github.com/acme/engine/pull/9";
-    let refused: [&[&str]; 13] = [
+    let refused: [&[&str]; 14] = [
         &["pr", "merge", "9", "-R", "acme/site", "--squash"],
         &["pr", "merge", "https://github.com/Acme/Site/pull/9"],
         &["pr", "merge", "https://github.com/acme/site/pull/9", "--auto"],
         &["pr", "merge", "https://github.com:443/acme/site/pull/9", "--admin"],
         &["pr", "merge", "9", "--body", "-Racme/site"],
+        &["pr", "merge", "9", "-R", "acme/site", "--body", "--disable-auto"],
         &["api", "-X", "PUT", "repos/acme/site/pulls/9/merge"],
         &[
             "api",
@@ -792,9 +793,10 @@ fn a_merge_by_hand_is_refused_where_co_alone_merges() {
         let env = folder.env_by(&acts, args, given, &App::default());
         assert!(matches!(env, Err(ShimError::OnlyCo(_))), "{args:?}: {env:?}");
     }
-    let go_on: [&[&str]; 8] = [
+    let go_on: [&[&str]; 9] = [
         &["pr", "merge", engine, "--squash"],
         &["pr", "merge", "9"],
+        &["pr", "merge", "9", "-R", "acme/site", "--disable-auto"],
         &["api", "-X", "PUT", "repos/acme/engine/pulls/9/merge"],
         &["api", "repos/acme/site/pulls/9/merge"],
         &["api", "repos/acme/engine/merges", "-f", "base=main", "-f", "head=side"],

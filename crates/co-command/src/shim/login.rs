@@ -132,7 +132,8 @@ impl Shim<'_> {
     /// Refuses `call`, a write to `repo`, where it merges and `co` alone merges in a repository that it may name.
     fn leaves_it_to_co(&self, call: GhCall<'_>, repo: &str) -> Result<(), ShimError> {
         let route = call.merge_route();
-        if route.is_none() && call.doing() != Some(Doing::Act(Kind::Merge)) {
+        let merges = route.is_some() || call.doing() == Some(Doing::Act(Kind::Merge));
+        if !merges || call.stops_auto_merge() {
             return Ok(());
         }
         let acts = self.acts.as_ref().map_err(|why| ShimError::Acts(why.to_string()))?;
