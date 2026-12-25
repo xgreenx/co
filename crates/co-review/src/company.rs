@@ -508,7 +508,7 @@ impl Company<'_> {
         let (member, limits) = (self.standing(&roster)?, self.build.limits()?);
         let store = self.store;
         store.write(|write| {
-            let waits = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan))?;
+            let waits = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), write.now())?;
             let taking = Taking {
                 member,
                 limits: &limits,

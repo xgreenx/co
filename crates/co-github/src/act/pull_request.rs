@@ -3,7 +3,7 @@
 use co_core::{PrState, PullRequestRef, Sha};
 use serde::Serialize;
 
-use crate::act::{Act, ActError, Before, OnGitHub, Stood};
+use crate::act::{Act, ActError, Before, HeldBack, OnGitHub, Stood, WaitsOn};
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
 use crate::github::rest::{MergeableState, Pulled};
@@ -62,6 +62,32 @@ impl<'a> OnPull<'a> {
         }
     }
 
+    /// What holds this merge of `pull` back for a time only, and how GitHub tells it: a press of the owner's waits for that.
+    fn passes(self, pull: &Pulled, before: &Before) -> Option<HeldBack> {
+        let base = self.goes_into(before);
+        let same = pull.head.sha == *self.head && base.is_none_or(|base| base == pull.base.name);
+        if !self.may_wait(before) || pull.merged || pull.state != PrState::Open || !same {
+            return None;
+        }
+        let into = &pull.base.name;
+        let (on, why) = match &pull.mergeable_state {
+            MergeableState::Dirty => (WaitsOn::Conflict, format!("it conflicts with {into}")),
+            MergeableState::Blocked => (
+                WaitsOn::Rule,
+                format!("GitHub refuses it while a rule of {into} isn't met"),
+            ),
+            MergeableState::Behind => (WaitsOn::Rule, format!("GitHub refuses it while it is behind {into}")),
+            MergeableState::Unknown => (
+                WaitsOn::Github,
+                "GitHub hasn't worked out yet whether it can merge".into(),
+            ),
+            MergeableState::Clean | MergeableState::HasHooks | MergeableState::Unstable | MergeableState::Other(_) => {
+                return None;
+            }
+        };
+        Some(HeldBack { on, why, rules: None })
+    }
+
     /// The branch that the pull request has to go into: the one a merge names, and for an approval the one it went into
     /// at the look `before` the start.
     fn goes_into(self, before: &'a Before) -> Option<&'a str> {
@@ -103,9 +129,13 @@ impl OnPull<'_> {
 }
 
 impl OnGitHub for OnPull<'_> {
-    /// A merge that GitHub still works out, as right after an approval, is asked for `again`.
+    /// A merge that GitHub still works out, as right after an approval, is asked for `again`. What a press of the owner's
+    /// waits for stops nothing here, and neither does a GitHub that gives no answer.
     fn before(&self, github: &Gh, again: AskAgain, before: Before) -> Result<Before, ActError> {
-        let mut pull = github.pulled(self.pr)?;
+        let mut pull = match github.pulled(self.pr) {
+            Err(e) if self.may_wait(&before) && !e.hidden() => return Ok(before),
+            pull => pull?,
+        };
         if self.merges.is_some() {
             self.settle(github, again, &mut pull, |pull| {
                 !pull.draft && pull.mergeable_state == MergeableState::Unknown
@@ -122,8 +152,8 @@ impl OnGitHub for OnPull<'_> {
             ..before
         };
         match self.stops(&pull, &before) {
-            Some(why) => Err(ActError::Stands(why)),
-            None => Ok(before),
+            Some(why) if self.passes(&pull, &before).is_none() => Err(ActError::Stands(why)),
+            Some(_) | None => Ok(before),
         }
     }
 
@@ -197,6 +227,26 @@ impl OnGitHub for OnPull<'_> {
         let still = pull.draft.then(|| "GitHub still shows a draft".to_owned());
         let why = still.or_else(|| self.stops(&pull, before));
         Ok(why.map(|why| format!("it was marked ready, and {why}")))
+    }
+
+    fn may_wait(&self, before: &Before) -> bool {
+        self.merges.is_some() && before.passes_rules()
+    }
+
+    fn waits(&self, github: &Gh, before: &Before) -> Option<HeldBack> {
+        match github.pulled(self.pr) {
+            Ok(pull) => self.passes(&pull, before),
+            Err(e) if self.may_wait(before) && !e.hidden() => Some(HeldBack {
+                on: WaitsOn::Github,
+                why: format!("GitHub gave no answer: {e}"),
+                rules: None,
+            }),
+            Err(_) => None,
+        }
+    }
+
+    fn ruled(&self) -> Option<&PullRequestRef> {
+        Some(self.pr)
     }
 
     fn send(&self, github: &Gh, _: AskAgain, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {

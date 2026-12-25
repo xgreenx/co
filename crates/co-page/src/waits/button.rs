@@ -51,6 +51,9 @@ pub enum WaitingStand {
         at: At,
         /// The page on GitHub to follow it on, once there is one.
         link: Option<Line>,
+        /// What it waits for before it goes on; none for one that runs.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        waits: Option<Line>,
     },
     /// Its act is done.
     Done {
@@ -196,9 +199,10 @@ impl Reader {
                 failed: failed.as_ref().map(last).transpose()?,
             },
             Stand::Listed { list } => WaitingStand::Listed { list: *list },
-            Stand::Pressed { at, link: page } => WaitingStand::Pressed {
+            Stand::Pressed { at, link: page, waits } => WaitingStand::Pressed {
                 at: *at,
                 link: link(page)?,
+                waits: waits.as_ref().map(|waits| line(waits)).transpose()?,
             },
             Stand::Done { at, link } => WaitingStand::Done {
                 at: *at,
