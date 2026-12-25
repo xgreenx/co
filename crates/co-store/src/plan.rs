@@ -61,6 +61,8 @@ const POINTS: &str = "points";
 pub(crate) const FEATURE: &str = "feature";
 /// The columns of the files a row owns.
 const FILES: [&str; 2] = ["files it owns", "files"];
+/// A row's name that calls it a release or a report, whose own work starts once the others' is in.
+static LAST: LazyLock<Regex> = pattern!(r"(?i)^\W*(?:release|report)\b");
 /// The state of an open row somebody can work on or has in a pull request: `open` or a word for work that goes on, alone
 /// or with the request's link.
 static AT_WORK: LazyLock<Regex> =
@@ -167,6 +169,13 @@ impl Row {
         self.needs
             .iter()
             .any(|need| matches!(&need.what, What::Row { task: None, id } if id == other.id()))
+    }
+
+    /// Whether its name, with or without its id, starts with `release` or `report`.
+    fn comes_last(&self) -> bool {
+        let named = self.label.trim_start();
+        let rest = named.split_once(char::is_whitespace).map_or("", |(_, rest)| rest);
+        LAST.is_match(named) || LAST.is_match(rest)
     }
 
     /// What of it says who does which part of the work, and when.
@@ -791,6 +800,28 @@ impl Plan {
         let mut rows = self.open_rows();
         rows.retain(|row| held.get(key.row(row)).is_none_or(|old| row.split() != old.split()));
         rows
+    }
+
+    /// The open rows here that `before` did not hold open and that wait for other open rows here, each with those
+    /// rows' ids; without a release or a report, which has nothing to start with before the others end. A row is
+    /// matched as [`Plan::new_to`] matches one.
+    pub fn waiting_since(&self, before: &Plan) -> Vec<(Row, BTreeSet<String>)> {
+        let (old, rows) = (before.open_rows(), self.open_rows());
+        let key = Key::of(before, self);
+        let held: BTreeSet<&str> = old.iter().map(|row| key.row(row)).collect();
+        let opened = rows
+            .iter()
+            .filter(|row| !held.contains(key.row(row)) && !row.comes_last());
+        opened
+            .map(|row| {
+                let first = rows.iter().filter(|other| row.waits_for(other));
+                (
+                    row.clone(),
+                    first.map(|other| other.id().to_owned()).collect::<BTreeSet<_>>(),
+                )
+            })
+            .filter(|(_, first)| !first.is_empty())
+            .collect()
     }
 
     /// Whether an open row of `changed`, rows of this plan, names `name` in its owner cell where no open row of

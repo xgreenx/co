@@ -269,6 +269,51 @@ fn a_row_is_split_anew_when_it_opens_or_its_owner_files_after_or_points_change()
     assert!(after.split_since(&after).is_empty());
 }
 
+/// Break: read a release's wait, a closed row's name, or a row the plan held open already; or take a row for another of
+/// its id.
+#[test]
+fn a_new_or_reopened_row_waits_for_the_open_rows_its_after_cell_names() {
+    let header = "| task | owner | after | state |\n|---|---|---|---|\n";
+    let plan = |rows: &[&str]| Plan::from((header.to_owned() + &rows.join("\n")).as_str());
+    let before = plan(&[
+        "| Core: the types | dev-1 | any | open |",
+        "| Held | dev-1 | Core | open |",
+        "| Again | dev-1 | Core | done |",
+        "| Gone | dev-1 | any | done |",
+        "| Twin: the first | dev-1 | any | open |",
+    ]);
+    let after = plan(&[
+        "| Core: the types | dev-1 | any | open |",
+        "| Held | dev-1 | `Core` | open |",
+        "| Again | dev-1 | Core | open |",
+        "| Gone | dev-1 | any | done |",
+        "| Api | dev-1 | Core, Again | open |",
+        "| Twin: the first | dev-1 | any | open |",
+        "| Twin: the second | dev-1 | Core | open |",
+        "| Closed | dev-1 | Gone | open |",
+        "| Theirs | dev-1 | T-0002 Core | open |",
+        "| **R. Release 1.2** | dev-1 | Core | open |",
+        "| Report: the numbers | dev-1 | Core | open |",
+        "| Reporter | dev-1 | Core | open |",
+    ]);
+    let waiting = after.waiting_since(&before);
+    let waiting: Vec<_> = waiting
+        .iter()
+        .map(|(row, first)| (row.id(), first.iter().map(String::as_str).collect::<Vec<_>>().join(" ")))
+        .collect();
+    assert_eq!(
+        waiting,
+        [
+            ("Again", "Core"),
+            ("Api", "Again Core"),
+            ("Twin", "Core"),
+            ("Reporter", "Core")
+        ]
+        .map(|(row, first)| (row, first.to_owned()))
+    );
+    assert!(after.waiting_since(&after).is_empty());
+}
+
 /// Break: name a closed row, or one whose table has the column.
 #[test]
 fn the_open_rows_of_a_table_without_after_are_named() {

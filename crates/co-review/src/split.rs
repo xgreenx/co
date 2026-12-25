@@ -271,22 +271,56 @@ pub enum SplitAnswer<'a> {
     Owed,
 }
 
+/// What each row that a plan opens needs from the open rows it waits for, a question a row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Needs(Vec<(String, String)>);
+
+impl Needs {
+    /// Those of the rows that `after` opens over `before`.
+    pub fn of(before: &str, after: &str) -> Needs {
+        let waiting = Plan::from(after).waiting_since(&Plan::from(before));
+        let named = |(row, first): (Row, BTreeSet<String>)| {
+            let first: Vec<String> = first.into_iter().collect();
+            (row.id().to_owned(), first.join("`, `"))
+        };
+        Needs(waiting.into_iter().map(named).collect())
+    }
+}
+
+impl fmt::Display for Needs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|(row, first)| {
+            writeln!(
+                f,
+                "- `{row}` waits for `{first}`. What does it need from it: a type, a trait, an endpoint? Make that a small \
+                 first row with the simplest working body, and start both now. If it must wait, write why."
+            )
+        })
+    }
+}
+
 /// The question a planner answers before `rows` of `task` stand, with what `co` counts in the plan they make.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asks {
     task: TaskId,
     rows: Vec<String>,
+    needs: Needs,
     /// None where they were not read.
     split: Option<Split>,
 }
 
 impl fmt::Display for Asks {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Asks { task, rows, split } = self;
+        let Asks {
+            task,
+            rows,
+            needs,
+            split,
+        } = self;
         let counts = split.as_ref().map(Split::to_string);
         write!(
             f,
-            "Is this the split that delivers {task} soonest in solid quality? New or split anew: {}.\n{}Answer in a file, \
+            "Is this the split that delivers {task} soonest in solid quality? New or split anew: {}.\n{needs}{}Answer in a file, \
              which `co plan {task} {}` takes with `--split-file <file>`:\nfirst = \"which shared part comes first\"\nbeside = \
              \"what then runs side by side\"\ntests = \"who tests while others write\"",
             rows.join(", "),
@@ -325,7 +359,9 @@ impl Splits for Task {
 pub struct Unanswered {
     task: TaskId,
     rows: Vec<String>,
-    /// The plan it would have made.
+    /// The plan as it stands.
+    held: String,
+    /// The one it would have made.
     text: String,
     why: String,
 }
@@ -385,6 +421,7 @@ impl Rewrite<'_> {
         Err(Unanswered {
             task: self.task_id.clone(),
             rows,
+            held: held.to_owned(),
             text: text.to_owned(),
             why,
         })
@@ -407,15 +444,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(Split::of(&board, task, roster.members(), &self.build.limits()?))
     }
 
-    /// The question on `rows` of the plan `text` of `task`; without the counts where they do not read, since the question
+    /// The question on `rows` of the plan `text` of `task`, which replaces `held`; without the counts where they do not read, since the question
     /// stands without them. Not inside a write: the daemon, which tells the questions that rows wait for, would wait for
     /// the store.
-    pub fn asks_split(&self, task: &TaskId, rows: &[String], text: &str) -> Asks {
+    pub fn asks_split(&self, task: &TaskId, rows: &[String], (held, text): (&str, &str)) -> Asks {
         let split = self.split_of(task, text);
         let split = split.inspect_err(|error| tracing::warn!(%error, %task, "the counts of a plan's split"));
         Asks {
             task: task.clone(),
             rows: rows.to_vec(),
+            needs: Needs::of(held, text),
             split: split.ok(),
         }
     }
@@ -425,7 +463,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let CompanyError::Unanswered(lacks) = &error else {
             return error;
         };
-        let asks = self.asks_split(&lacks.task, &lacks.rows, &lacks.text);
+        let asks = self.asks_split(&lacks.task, &lacks.rows, (&lacks.held, &lacks.text));
         Refusal::new(format!("{}.\n{asks}", lacks.why)).into()
     }
 }

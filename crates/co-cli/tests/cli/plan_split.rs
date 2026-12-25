@@ -28,8 +28,8 @@ impl Split {
         split
     }
 
-    /// `co plan` that writes `text`, with the answer `split` where there is one: why it is refused.
-    fn plan(&self, text: &str, split: Option<&str>) -> Option<String> {
+    /// What `co plan` that writes `text`, with the answer `split` where there is one, prints, or why it is refused.
+    fn runs(&self, text: &str, split: Option<&str>) -> Result<String, String> {
         let (body, base) = (self.0.saved("body.md", text), self.0.saved("base.md", &self.0.plan()));
         let mut args = vec![
             "plan",
@@ -42,7 +42,12 @@ impl Split {
         ];
         let split = split.map(|split| self.0.saved("split.md", split));
         args.extend(split.iter().flat_map(|split| ["--split-file", split]));
-        self.0.runs("team-lead", &args).err().map(|why| why.to_string())
+        self.0.runs("team-lead", &args).map_err(|why| why.to_string())
+    }
+
+    /// Why `co plan` as [`Split::runs`] has it is refused.
+    fn plan(&self, text: &str, split: Option<&str>) -> Option<String> {
+        self.runs(text, split).err()
     }
 
     #[track_caller]
@@ -157,4 +162,18 @@ fn an_answer_with_a_credential_is_refused_and_kept_nowhere() {
     let why = why.expect("a refusal");
     assert!(why.contains("a credential") && !why.contains(&secret), "{why}");
     assert_eq!((split.0.plan(), split.0.shown()), before);
+}
+
+/// Breaks: ask what a waiting row needs of none but those who left the answer out, or of them not at all.
+#[test]
+fn a_new_row_that_waits_for_an_open_one_is_asked_what_it_needs_from_it() {
+    let split = Split::new();
+    let waits = MENU.replace("(developer) |  |", "(developer) | Core |");
+    let more = plan(&[&ROWS[..], &[&waits]].concat());
+    let asks = "`Menu` waits for `Core`. What does it need from it: a type, a trait, an endpoint?";
+    let why = split.plan(&more, None).expect("a refusal");
+    assert_eq!(why.matches("What does it need from it").count(), 1, "{why}");
+    assert!(why.contains(asks), "{why}");
+    let printed = split.runs(&more, Some(ANSWER)).expect("a saved plan");
+    assert!(printed.contains(asks), "{printed}");
 }
