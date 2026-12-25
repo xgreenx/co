@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 
-use co_store::{Became, Label, OwnerCell, Plan, Untyped};
+use co_store::{Became, Given, Label, OwnerCell, Plan, Ungiven, Untyped};
 use jiff::civil::date;
 
 /// The one row of a plan whose label is `label` and state `state`.
@@ -601,7 +601,7 @@ fn a_plan_without_after_gets_it_filled_from_what_its_rows_said_of_their_order() 
          | Rack | dev-1 | – | in review |\n| Sign | dev-1 | – | parked till Monday |\n\
          | Gate | dev-1 | – | held (the paint) |\n| Roof | dev-1 | Core | done |\n\nA line after.\n",
     );
-    let Some((text, rows)) = before.ordered(date(2026, 12, 25)) else {
+    let Ok(Some((text, rows))) = before.ordered(date(2026, 12, 25), &[]) else {
         panic!("a plan without after is left as it was");
     };
     assert_eq!(
@@ -632,7 +632,7 @@ fn a_plan_without_after_gets_it_filled_from_what_its_rows_said_of_their_order() 
     let ordered = Plan::from(text.as_str());
     let Ok(refused) = ordered.typed(&before, "T-0001", |_| Ok::<_, Infallible>(Plan::from("")));
     assert_eq!(refused, []);
-    assert_eq!(ordered.ordered(date(2026, 12, 25)), None);
+    assert_eq!(ordered.ordered(date(2026, 12, 25), &[]), Ok(None));
 }
 
 /// Breaks: leave out of `after` a request, a question or a day that a state or an old order names, or keep its row
@@ -647,7 +647,7 @@ fn a_state_or_an_old_order_naming_what_co_watches_opens_its_row() {
          | Hall | dev-1 | – | closed 2026-12-01 |\n| Yard | dev-1 | – | waits for Core |\n\
          | Shed | dev-1 | – | open (https://github.com/xgreenx/co/pull/3, a draft) |\n",
     );
-    let Some((text, rows)) = before.ordered(date(2026, 12, 25)) else {
+    let Ok(Some((text, rows))) = before.ordered(date(2026, 12, 25), &[]) else {
         panic!("a plan without after is left as it was");
     };
     let cells: Vec<(&str, &str, &Became)> = rows
@@ -675,5 +675,39 @@ fn a_state_or_an_old_order_naming_what_co_watches_opens_its_row() {
     assert!(
         text.contains("| Bolt | dev-1 | – | https://github.com/xgreenx/co/pull/7 | open |"),
         "{text}"
+    );
+}
+
+/// Breaks: let a row's own cells win over what its lead gave, or write a plan that lacks a given row.
+#[test]
+fn a_row_given_by_hand_has_its_cells_and_a_given_row_the_plan_lacks_leaves_it_alone() {
+    let before = Plan::from(
+        "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n| Core | dev-1 | – | open |\n\
+         | Mark | dev-1 | after Core | waiting |\n| Lamp | dev-1 | – | waiting |\n",
+    );
+    let given = |row: &str, after: Option<&str>, state: Option<&str>| Given {
+        task: "T-0001".to_owned(),
+        row: row.to_owned(),
+        after: after.map(str::to_owned),
+        state: state.map(str::to_owned),
+    };
+    let rows = [
+        given("Mark", Some("any"), None),
+        given("Lamp", None, Some("held (the paint dries)")),
+    ];
+    let Ok(Some((text, _))) = before.ordered(date(2026, 12, 25), &rows) else {
+        panic!("a plan without after is left as it was");
+    };
+    assert!(text.contains("| Mark | dev-1 | after Core | any | open |"), "{text}");
+    assert!(
+        text.contains("| Lamp | dev-1 | – | any | held (the paint dries) |"),
+        "{text}"
+    );
+    assert_eq!(
+        before.ordered(date(2026, 12, 25), &[given("Gone", None, Some("open"))]),
+        Err(Ungiven {
+            task: "T-0001".to_owned(),
+            row: "Gone".to_owned()
+        })
     );
 }

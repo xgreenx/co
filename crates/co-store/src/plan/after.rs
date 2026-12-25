@@ -3,6 +3,7 @@
 //! reads as `co` reads a state.
 
 use jiff::civil::Date;
+use serde::Deserialize;
 
 use super::typed::{NOTHING, OPEN, WAITING, retyped, waits};
 use super::{NEEDS, Need, Outside, Plan, RowState, What, pipes};
@@ -19,6 +20,30 @@ pub enum Became {
     Now(String),
     /// Kept for now: it holds the row without saying for what, which only its lead can tell.
     Unsaid,
+}
+
+/// What a row's lead gives it by hand when its plan gets the column `after`, in place of what its cells said.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Given {
+    /// The row's task.
+    pub task: String,
+    /// The row's id.
+    pub row: String,
+    /// Its `after` cell.
+    pub after: Option<String>,
+    /// Its state.
+    pub state: Option<String>,
+}
+
+/// A row given by hand that its plan does not have, which leaves the plan as it is.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{task} has no row {row} in a table without `after`, which its lead gave by hand")]
+pub struct Ungiven {
+    /// The task.
+    pub task: String,
+    /// The row it lacks.
+    pub row: String,
 }
 
 /// One row of a plan given the column `after`.
@@ -38,8 +63,9 @@ impl Plan {
     /// The text with the column `after`, ahead of `state`, in each table of rows that lacks it, and what each of those
     /// rows became; none where every such table has it. A row that has not ended has its state read as a hand write's
     /// is, but where its state names what `co` can watch, which goes to `after` and opens it, and `waiting` or `waits`:
-    /// open with something named, else held, since nothing would end that wait. A day counts from `today` on.
-    pub fn ordered(&self, today: Date) -> Option<(String, Vec<Ordered>)> {
+    /// open with something named, else held, since nothing would end that wait. A day counts from `today` on. A row of
+    /// `given` has its cells as given; one the plan lacks refuses it all.
+    pub fn ordered(&self, today: Date, given: &[Given]) -> Result<Option<(String, Vec<Ordered>)>, Ungiven> {
         let rows = self.rows();
         let outside = Outside::default();
         let mut lines: Vec<String> = self.text.split_inclusive('\n').map(str::to_owned).collect();
@@ -94,9 +120,16 @@ impl Plan {
                         }
                     },
                 };
-                let after = match named.is_empty() {
-                    true => NOTHING.to_owned(),
-                    false => named.join(", "),
+                let by_hand = given.iter().find(|one| one.row == row.id());
+                let after = match (by_hand.and_then(|one| one.after.clone()), named.is_empty()) {
+                    (Some(after), _) => after,
+                    (None, true) => NOTHING.to_owned(),
+                    (None, false) => named.join(", "),
+                };
+                let became = match by_hand.and_then(|one| one.state.clone()) {
+                    Some(state) if Some(state.trim()) != was => Became::Now(state),
+                    Some(_) => Became::Kept,
+                    None => became,
                 };
                 if let (Some(column), Became::Now(now)) = (state, &became) {
                     put(&mut lines[*i], |line| super::spliced(line, column, now));
@@ -110,8 +143,14 @@ impl Plan {
                 });
             }
         }
+        if let Some(lacked) = given.iter().find(|one| !found.iter().any(|row| row.id == one.row)) {
+            return Err(Ungiven {
+                task: lacked.task.clone(),
+                row: lacked.row.clone(),
+            });
+        }
         let text = lines.concat();
-        (text != self.text).then_some((text, found))
+        Ok((text != self.text).then_some((text, found)))
     }
 }
 
