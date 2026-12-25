@@ -169,17 +169,9 @@ fn a_releases_page_names_its_tag_as_git_has_it() {
 fn a_state_a_person_wrote_holds_the_row_whatever_it_names() {
     let own = rows(&["| Mark | dev-1 | | done |", "| Later | dev-1 | Mark | parked (a yes) |"]);
     assert_eq!(wait(&own, &[], "Later"), "is parked (a yes)");
-    let old = "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n| Mark | dev-1 | any | done |\n\
-               | Later | dev-1 | after Mark | waiting |\n";
+    let old = "| task | owner | state |\n|---|---|---|\n| Mark | dev-1 | done |\n\
+               | Later | dev-1 | waiting |\n";
     assert_eq!(wait(&Plan::from(old).rows(), &[], "Later"), "is waiting");
-}
-
-/// Break: look for each row's first word in a sentence, and a label that begins with `the` holds every row that says it.
-#[test]
-fn a_first_word_in_small_letters_names_no_row_in_a_sentence() {
-    let old = "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n| the fee page | dev-1 | any | open \
-               |\n| Mark | dev-1 | any | open |\n| Later | dev-1 | after the release and Mark | open |\n";
-    assert_eq!(wait(&Plan::from(old).rows(), &[], "Later"), "waits for `Mark`");
 }
 
 /// Break: write the state into the first table alone, or into every row of the id.

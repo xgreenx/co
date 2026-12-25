@@ -506,7 +506,15 @@ fn under_the_owner_s_stop_it_starts_for_nobody_and_still_goes_off() {
     bench.hold("dry-developer").expect("a hold");
     let at: At = moment("10:01").into();
     let (entry, words) = ("u-1".into(), "stop all".into());
-    bench.desk.roster(Change::Held { at, entry, words }, "staff hold");
+    bench.desk.roster(
+        Change::Held {
+            at,
+            entry,
+            words,
+            except: Default::default(),
+        },
+        "staff hold",
+    );
     assert!(
         bench
             .hold("dry-peer")
@@ -548,7 +556,15 @@ fn the_owner_holds_it_and_reads_what_became_of_it() {
     };
     let at: At = moment("10:00").into();
     let (entry, words) = ("u-1".into(), "stop all".into());
-    bench.desk.roster(Change::Held { at, entry, words }, "staff hold");
+    bench.desk.roster(
+        Change::Held {
+            at,
+            entry,
+            words,
+            except: Default::default(),
+        },
+        "staff hold",
+    );
 
     bench.mac.break_at(&[Fault::Start]);
     let failed = wish(Wish::Hold);

@@ -197,6 +197,7 @@ impl Page {
             at: at.parse().expect("a moment"),
             entry: "W-0001".to_owned(),
             words: "Stop all work.".to_owned(),
+            except: Default::default(),
         };
         let line = Change::from(hold).line().expect("a line");
         let held = self.store.write(|write| write.add_lines(FOLDER, &[line], "held"));

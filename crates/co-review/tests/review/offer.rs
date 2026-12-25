@@ -261,6 +261,7 @@ fn no_merge_is_offered_while_the_owner_stops_all_work() -> Outcome {
         at: "2026-12-17T10:00:00+00:00".parse()?,
         entry: "P-1".to_owned(),
         words: "stop".to_owned(),
+        except: Default::default(),
     })?;
     assert_eq!(desk.whose(&titled(github())?, &line()?)?, Whose::Untold);
     Ok(())
