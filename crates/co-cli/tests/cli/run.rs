@@ -806,3 +806,33 @@ fn a_copy_without_its_git_leaves_the_repository_around_it_alone() {
     let listed = case.passes("ada", &["list", "--all"]);
     assert!(listed.contains("2 passed"), "{listed}");
 }
+
+/// Breaks: search nothing, and the push refuses the files after the wait; search a private repository too; or hold up a
+/// test called by its name.
+#[test]
+fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
+    let (company, case) = Case::copied("true");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    fs::write(&lanes, settings + "\n[repo.\"ada/co\"]\ncopy = true\n").expect("the settings");
+    let (private, public) = (case.path("clone"), case.path("public"));
+    fs::write(private.join("notes.md"), "As Lovelace said.\n").expect("a file");
+    private.copy_to(&public);
+    public.run(&["remote", "set-url", "origin", "https://github.com/ada/co.git"]);
+
+    let whole = ["add", "--mac", "macos", "--", "cargo", "test"];
+    let refused = case.run_in(&public, "ada", &whole);
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && said.contains("notes.md:1: Lovelace"),
+        "{said}"
+    );
+
+    let named = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    for (folder, command) in [(&public, &named[..]), (&private, &whole[..])] {
+        let added = case.run_in(folder, "ada", command);
+        assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    }
+    case.ended(1);
+    case.ended(2);
+}
