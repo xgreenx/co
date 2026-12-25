@@ -506,6 +506,35 @@ fn a_cards_pin_is_read_from_the_ref_files_without_a_process() -> Outcome {
 /// A file of origin's main is read from the newest commit there: an edit the main checkout's folder holds does not
 /// count, nor a commit on a branch, and a file main does not hold is refused by its name. Break: read the folder in
 /// `MainHead::file`, or leave out the fetch of `MainHead::newest`.
+/// main is fetched from the company's repository alone: while origin names another, or a setting sends the fetch
+/// elsewhere, nothing is fetched and the refusal says why.
+/// Breaks: fetch by the word `origin`; or leave the settings out of the address in `MainHead::address`.
+#[test]
+fn main_is_fetched_from_the_companys_repository_alone() -> Outcome {
+    let world = World::open()?;
+    let env = world.env();
+    let root = &world.root;
+    let head = MainHead::of(&env, root);
+    let company = format!("https://github.com/{REPOSITORY}.git");
+    root.run(&["remote", "set-url", "origin", "https://github.com/someone/else.git"]);
+    let elsewhere = head.newest().map_err(|refused| refused.to_string());
+    assert!(
+        elsewhere.as_ref().is_err_and(|why| why.contains("someone/else")),
+        "{elsewhere:?}"
+    );
+    root.run(&["remote", "set-url", "origin", &company]);
+    let way = root.display().to_string();
+    root.run(&["config", "url./elsewhere.git.insteadOf", &way]);
+    let rewritten = head.newest().map_err(|refused| refused.to_string());
+    assert!(
+        rewritten.as_ref().is_err_and(|why| why.contains("/elsewhere.git")),
+        "{rewritten:?}"
+    );
+    root.run(&["config", "--unset", "url./elsewhere.git.insteadOf"]);
+    head.newest()?;
+    Ok(())
+}
+
 #[test]
 fn a_file_of_main_is_read_from_its_newest_commit() -> Outcome {
     let world = World::open()?;
