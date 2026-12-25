@@ -328,7 +328,7 @@ fn a_press_on_other_things_deletes_nothing() {
     fs::write(page.home.path().join("cache/another"), "x".repeat(9000)).expect("a package");
     assert_eq!(page.looked().kinds[1].mark, marks[0]);
     let other = Mark::of(&(KindName::Caches, ["another cache"])).expect("a mark");
-    page.refuses(&[other], "something else");
+    page.refuses(&[other], "the list has changed");
     page.refuses(&[], "nothing is chosen");
 }
 
