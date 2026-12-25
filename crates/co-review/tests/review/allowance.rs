@@ -323,6 +323,21 @@ fn a_set_with_a_row_gone_gives_the_rest() -> Outcome {
     Ok(())
 }
 
+/// Break: ask why a big row stays whole although a take of it said so before.
+#[test]
+fn a_big_row_that_was_given_up_is_not_asked_about_again() -> Outcome {
+    let desk = spread(&[("B", FREE, "b.rs", "5")])?;
+    desk.hire("dev-b", "developer", "claude")?;
+    let mut answered = wanted(&["B"], None, None);
+    answered.said.whole = Some("one mould".to_owned());
+    let free = fs::read_to_string(desk.path("plan.md"))?;
+    desk.co("dev-a").take(desk.id(), answered)?;
+    fs::write(desk.path("plan.md"), free)?;
+    let Took { row, .. } = desk.co("dev-b").take(desk.id(), "B")?;
+    assert_eq!(row.id(), "B");
+    Ok(())
+}
+
 /// Break: refuse a row that a lead gave no points, which nobody is offered.
 #[test]
 fn a_row_without_points_is_given_to_whoever_names_it() -> Outcome {
