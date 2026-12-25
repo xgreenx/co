@@ -27,7 +27,7 @@ use co_messages::queue::QueueCheck;
 use co_store::called::called;
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::{ReadStore, Store};
-use co_store::task::{Judge, Listing, Task, TaskFile, Tasks};
+use co_store::task::{Judge, Listing, NoReviews, Task, TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -472,7 +472,7 @@ impl NeedsArgs {
         };
         let staffed = Staffed::of(office.store, office.build)?;
         let needs = Needs::of(&reads, office.now, |pr, said| {
-            Ok(Judge { table, github }.ruling(pr, said)? != Ruling::Company)
+            Ok(Judge { table, github }.ruling(pr, said, &NoReviews)? != Ruling::Company)
         })?
         .shown(|task| staffed.shows(task, office.session));
         let waits = ask::<ListRoute>(daemon, &(), ANSWER)
