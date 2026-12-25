@@ -410,7 +410,7 @@ impl SetRows {
                 .map(|at| set.remove(at).1)
                 .or_else(|| rest.next().map(|one| &one.key));
             let Some(key) = next else {
-                // Only rows set behind this place are left: they stand in the order of their places.
+                // Only rows set behind this place are left. Of two set past the end, the later is the last.
                 set.sort_by_key(|(place, _)| *place);
                 woven.extend(set.drain(..).map(|(_, key)| key.clone()));
                 break;
