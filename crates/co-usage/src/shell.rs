@@ -253,6 +253,16 @@ impl Ran {
     /// as its last value from there on. It holds no heredoc's text and no heredoc's operator, so what is read from it
     /// again opens none. A name past [`FILLED`] stays as it is spelled.
     pub fn with_variables(line: &str, home: &str) -> String {
+        Ran::with(line, home, |_| true)
+    }
+
+    /// The same, where a variable that holds what a command prints stays as it stands.
+    pub fn with_known_variables(line: &str, home: &str) -> String {
+        Ran::with(line, home, |value| !value.contains("$(") && !value.contains('`'))
+    }
+
+    /// `line` with the variables in place whose value is `known`.
+    fn with(line: &str, home: &str, known: impl Fn(&str) -> bool) -> String {
         let script = Ran::without_heredocs(line);
         let script = HEREDOC.replace_all(&script, |found: &Captures<'_>| found[0].replacen("<<", " ", 1));
         let mut values = HashMap::from([("HOME".to_owned(), home.to_owned())]);
@@ -263,10 +273,12 @@ impl Ran {
             let (name, value) = (&set[1], set.get(2).map_or("", |value| value.as_str()));
             let end = set.get_match().end();
             whole.push_str(&Ran::filled(&script[from..end], &values, &mut left));
-            values.insert(
-                name.to_owned(),
-                Ran::filled(value.trim_matches(['"', '\'']), &values, &mut left),
-            );
+            if known(value) {
+                let value = Ran::filled(value.trim_matches(['"', '\'']), &values, &mut left);
+                values.insert(name.to_owned(), value);
+            } else {
+                values.remove(name);
+            }
             from = end;
         }
         whole.push_str(&Ran::filled(&script[from..], &values, &mut left));

@@ -16,23 +16,59 @@ use serde::{Deserialize, Serialize};
 use super::braced;
 
 /// Quoted text in which the shell runs nothing and sets nothing.
-static QUOTED: LazyLock<Regex> = pattern!(r#"(?s)'[^']*'|"(?:[^"\\`$]|\\.|\$\\.|\$[^(\{\["\\`$])*\$?""#);
+static QUOTED: LazyLock<Regex> = pattern!(r#"(?s)'[^']*'|"(?:[^"\\`$]|\\.|\$\\.|\$\{\w+\}|\$[^(\{\["\\`$])*\$?""#);
 /// What may run, set or hide something in a line without its [`QUOTED`] text.
-static NOT_PLAIN: LazyLock<Regex> = pattern!(r#"['"\\`(!]|<<|(?:^|\s)\#|\$(?:\W|$)|(?:^|[;&|{\n])\s*[\w\[\]]+\+?="#);
-/// The programs that change nothing about the shell they are started from.
-const HARMLESS: [&str; 20] = [
-    "cat", "cd", "cut", "du", "echo", "egrep", "find", "git", "grep", "head", "jq", "ls", "pwd", "rg", "sed", "sort",
-    "tail", "tr", "uniq", "wc",
-];
+static NOT_PLAIN: LazyLock<Regex> = pattern!(
+    r#"(?x) ['"\\`(!] | << | (?:^|\s)\# | \$(?:\W|$) | [\w./-]\$\w
+    | (?:^|[\s;&|{])(?:\w{3,}|\w*\[[^=\s]*)\+?="#
+);
+/// What runs a command again after those behind it.
+static REPEATS: LazyLock<Regex> = pattern!(r"\b(?:for|until|while)\b");
+/// The start of a command whose output stands in the line.
+static INNER: LazyLock<Regex> = pattern!(r"\$\(([^(]|$)");
+/// The operator of a heredoc whose text the shell leaves as it is.
+static AS_WRITTEN: LazyLock<Regex> = pattern!(r#"<<-?\s*(?:'\w+'|"\w+")"#);
+/// The words of bash and zsh that may change the shell they stand in. Any other program runs beside it.
+const OWN: &str = "\
+    ! . [[ alias autoload bg bind bindkey break builtin bye case chdir command comparguments compadd compcall \
+    compctl compdescribe compfiles compgen compgroups complete compopt compquote compset comptags comptry \
+    compvalues continue coproc declare dirs disable disown echotc echoti emulate enable eval exec exit export fc \
+    fg float foreach function functions getln getopts hash help history integer let limit local log logout \
+    mapfile nocorrect noglob popd print private pushd pushln r read readarray readonly rehash repeat return \
+    sched select set setopt shift shopt source suspend time trap ttyctl typeset ulimit unalias unfunction unhash \
+    unlimit unset unsetopt vared zcompile zformat zle zmodload zparseopts zregexparse zstyle";
 
-/// Whether each option of the searchers in `line` stands among their arguments: neither what runs before them nor the
-/// hook's own variables give them one.
-pub(crate) fn tells_all(line: &str) -> bool {
-    let ran = Ran::all(line);
-    let last = ran.iter().rposition(|ran| READ.contains(&ran.program.as_str()));
-    let harmless = |ran: &Ran| ran.set.is_empty() && HARMLESS.contains(&ran.program.as_str());
-    last.is_some_and(|last| ran[..=last].iter().all(harmless))
-        && !NOT_PLAIN.is_match(&QUOTED.replace_all(line, "Q"))
+/// Whether each option of the searchers in `line` that keep to kinds of files stands among their arguments: neither what
+/// runs before them nor the hook's own variables give them one. `filled` is the line with its variables in place,
+/// but for those that hold what a command prints.
+pub(crate) fn tells_all(line: &str, filled: &str) -> bool {
+    let line = Ran::without_heredocs(line);
+    let line = AS_WRITTEN.replace_all(&line, "");
+    let text = QUOTED.replace_all(&line, "Q");
+    let Some(end) = text.rfind("--include") else {
+        return false;
+    };
+    // A loop may give a variable another value each time.
+    let repeats = REPEATS.is_match(&text[..end]);
+    let ran = Ran::all(if repeats { &line } else { filled });
+    let kept = |ran: &Ran| kept_to(ran).is_some();
+    let Some(last) = ran.iter().rposition(kept) else {
+        return false;
+    };
+    let options = ran.iter().filter(|ran| kept(ran)).flat_map(|ran| &ran.args);
+    let options = options.filter(|arg| arg.starts_with("--include")).count();
+    // What stands behind the last search changes nothing for it, where each option is written out.
+    let apart = !repeats && text.matches("--include").count() == options;
+    let text = if apart { &text[..end] } else { &text };
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+' | '[' | '/' | '~');
+    let harmless = |ran: &Ran| match ran.program.as_str() {
+        // A short name is none that a shell or a searcher reads.
+        "for" => ran.args.first().is_some_and(|name| name.len() < 3),
+        "printf" => !ran.args.iter().any(|arg| arg.starts_with("-v")),
+        program => ran.set.is_empty() && program.chars().all(plain) && !OWN.split(' ').any(|own| own == program),
+    };
+    ran[..=last].iter().all(harmless)
+        && !NOT_PLAIN.is_match(&INNER.replace_all(text, "\n$1"))
         && env::var_os("GREP_OPTIONS").is_none()
 }
 

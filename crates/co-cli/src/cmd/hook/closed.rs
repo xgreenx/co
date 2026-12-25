@@ -382,7 +382,7 @@ impl Closed {
             takers: Vec::new(),
             within: false,
             lists: false,
-            tells_all: kinds::tells_all(line),
+            tells_all: true,
         }
         .line(line)
     }
@@ -728,9 +728,11 @@ const MOST_ASKED: usize = 4_000;
 
 /// The most names that are read for one line to find what lies at any depth.
 const MOST_WALKED: usize = 40_000;
-/// The most that are read for one folder where the daemon's list says what lies there: the look then finds what was made
-/// since, near the folder.
-const MOST_BESIDE: usize = 5_000;
+/// The part of the names still left for the line that is read for one folder where the daemon's list says what lies
+/// there: the look then finds what was made since, near the folder.
+const BESIDE: usize = 8;
+/// The names that have to be left after such a look: a line with fewer has looked at too many folders to say.
+const LEAST_LEFT: usize = 4_000;
 
 /// Whose wildcards a path has.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -750,8 +752,8 @@ type Paths = Rc<[PathBuf]>;
 struct Disk {
     lacks: RefCell<HashMap<PathBuf, bool>>,
     filled: RefCell<HashMap<(String, Stars), Option<Paths>>>,
-    /// What lies below a folder, the nearest first, by how many names might be read, and whether it is all.
-    below: RefCell<HashMap<(PathBuf, usize), (Paths, bool)>>,
+    /// What lies below a folder, the nearest first, by whether the list has it too, and whether it is all.
+    below: RefCell<HashMap<(PathBuf, bool), (Paths, bool)>>,
     /// How many names were read for `below`, of all its folders.
     walked: Cell<usize>,
     /// The files that were seen: nothing lies below them.
@@ -812,6 +814,27 @@ impl Disk {
                     Err(e) => matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory),
                 }
         })
+    }
+
+    /// What stands in `folders`, but for hidden names. None where one does not read, or where that takes more than one
+    /// line may ask for.
+    fn names(&self, folders: &[PathBuf]) -> Option<Vec<PathBuf>> {
+        let (mut read, mut names) = (0, Vec::new());
+        for folder in folders {
+            let entries = match fs::read_dir(folder) {
+                Ok(entries) if self.answers() => entries,
+                Err(e) if e.kind() == io::ErrorKind::NotADirectory => continue,
+                _ => return None,
+            };
+            for entry in entries {
+                read += 1;
+                let entry = entry.ok().filter(|_| read <= MOST_NAMES)?;
+                if !entry.file_name().as_encoded_bytes().starts_with(b".") {
+                    names.push(entry.path());
+                }
+            }
+        }
+        Some(names)
     }
 
     /// The paths that a shell fills `path` in with, and `path` itself where it has no wildcard. None where that takes
@@ -900,15 +923,14 @@ impl Disk {
         let mut found = Vec::new();
         for folder in folders {
             let listed = self.places().and_then(|places| places.below(folder, rest));
-            let most = if listed.is_some() { MOST_BESIDE } else { MOST_WALKED };
-            let (below, all) = self.below(folder, most);
+            let (below, all) = self.below(folder, listed.is_some());
             let fits = |path: &&PathBuf| {
                 let path = path.strip_prefix(folder).unwrap_or(path);
                 ends.holds(&path.to_string_lossy().to_lowercase())
             };
             found.extend(below.iter().filter(fits).cloned());
             if !all {
-                let mut listed = listed.filter(|_| self.walked.get() <= MOST_WALKED)?;
+                let mut listed = listed.filter(|_| self.left() >= LEAST_LEFT)?;
                 listed.retain(|place| !self.lacks(place.clone()));
                 found.extend(listed);
             }
@@ -916,14 +938,21 @@ impl Disk {
         Some(found)
     }
 
-    /// What lies below `folder`, the nearest first, and whether it is all that is there: no more than `most` names are
-    /// read for it, and [`MOST_WALKED`] for one line. What a link leads to is no part of it.
-    fn below(&self, folder: &Path, most: usize) -> (Paths, bool) {
-        let asked = (folder.to_owned(), most);
+    /// How many names may still be read for this line.
+    fn left(&self) -> usize {
+        MOST_WALKED.saturating_sub(self.walked.get())
+    }
+
+    /// What lies below `folder`, the nearest first, and whether it is all that is there: no more than [`MOST_WALKED`]
+    /// names are read for one line, and one part in [`BESIDE`] of what is left of them for a `listed` folder. What a link
+    /// leads to is no part of it.
+    fn below(&self, folder: &Path, listed: bool) -> (Paths, bool) {
+        let asked = (folder.to_owned(), listed);
         if let Some((below, all)) = self.below.borrow().get(&asked) {
             return (Rc::clone(below), *all);
         }
-        let (below, all) = self.walk(folder, most);
+        let left = self.left();
+        let (below, all) = self.walk(folder, if listed { left / BESIDE } else { left });
         let below = Paths::from(below);
         self.below.borrow_mut().insert(asked, (Rc::clone(&below), all));
         (below, all)
@@ -936,7 +965,7 @@ impl Disk {
             // What doesn't read shows a search nothing either.
             for file in fs::read_dir(folder).into_iter().flatten().flatten() {
                 self.walked.set(self.walked.get() + 1);
-                if self.walked.get() > MOST_WALKED || self.walked.get() - before > most {
+                if self.walked.get() - before > most {
                     return (below, false);
                 }
                 if file.file_type().is_ok_and(|kind| kind.is_dir()) && self.is_open(&file.path()) {
@@ -953,7 +982,7 @@ impl Disk {
 struct Asks {
     /// As it is written.
     line: String,
-    /// With its variables in place.
+    /// With its variables in place, but for those that hold what a command prints.
     filled: String,
 }
 
@@ -988,7 +1017,7 @@ struct Look<'c> {
     asks: Option<Asks>,
     /// How many commands so far may have changed the folder.
     moves: usize,
-    /// Whether its next command surely runs in `folder`.
+    /// Whether its next command surely runs in `folder`, as each one but the `cd` that its line begins with did.
     settled: bool,
     /// Whether the command it reads matches wildcards itself.
     matches: bool,
@@ -1027,14 +1056,19 @@ impl Look<'_> {
         if self.depth == DEEPEST {
             return self.words(&filled);
         }
-        if self.depth == 0 && Ran::reads_whole(line) && !line.contains("<<") && !MOVES_HOME.is_match(line) {
+        // What a command prints into a variable is no path that the line writes a second time, and nobody knows it here.
+        let written = || Ran::with_known_variables(line, &home);
+        if self.depth == 0 && Ran::reads_whole(line) && !MOVES_HOME.is_match(line) {
             self.asks = Some(Asks {
-                line: line.to_owned(),
-                filled: filled.clone(),
+                line: Ran::without_heredocs(line),
+                filled: written(),
             });
         }
         self.depth += 1;
+        let around = self.tells_all;
+        self.tells_all = around && line.contains("--include") && kinds::tells_all(line, &written());
         let named = self.commands(line, &filled);
+        self.tells_all = around;
         self.depth -= 1;
         named
     }
@@ -1071,7 +1105,13 @@ impl Look<'_> {
         let named = named.or_else(|| self.inner(&Text::Line.inner(filled), &started));
         (self.hands_on, self.takers) = around;
         let script = Script::from(line);
-        let named = named.or_else(|| script.heredocs.iter().find_map(|heredoc| self.heredoc(heredoc)));
+        let named = named.or_else(|| {
+            // Its text stands in no word of the line.
+            let asks = self.asks.take();
+            let named = script.heredocs.iter().find_map(|heredoc| self.heredoc(heredoc));
+            self.asks = asks;
+            named
+        });
         if named.is_none() && script.unended {
             // What stands after the operator may be commands as well as text.
             let whole = Ran::with_variables(&line.replace("<<", " "), &self.home.to_string_lossy());
@@ -1095,9 +1135,11 @@ impl Look<'_> {
     fn inner(&mut self, lines: &[Inner<'_>], started: &Path) -> Option<Named> {
         let ended = self.folder.clone();
         let within = self.within;
+        // A line that begins with its one `cd` has left the folder it started in before anything else ran.
+        let started = Some(started).filter(|_| !self.settled);
         let named = lines.iter().find_map(|Inner { line, as_file }| {
             self.within = within || !as_file || self.hands_on;
-            let folders = [Some(started), (ended != started).then_some(&*ended)];
+            let folders = [started, Some(&*ended).filter(|ended| Some(*ended) != started)];
             folders.into_iter().flatten().find_map(|folder| {
                 self.folder = folder.to_owned();
                 self.line(line)
@@ -1440,8 +1482,9 @@ impl Look<'_> {
         })
     }
 
-    /// Whether the one wildcard of `path` can stand for a part of what `rule` closes, and the disk holds nothing there:
-    /// so the shell fills in other names alone. It is no where anything about the path is not plain.
+    /// Whether the first wildcard of `path` can stand for a part of what `rule` closes, and the disk holds nothing there:
+    /// so the shell fills in other names alone. It is no where anything about the path is not plain. Behind the first one
+    /// only a star of its own is looked at, never a part of a name: no line tells how a closed name begins.
     fn leads_nowhere(&self, rule: &Rule, path: &str) -> bool {
         let Some(asks) = self.asks.as_ref().filter(|_| !self.matches) else {
             return false;
@@ -1457,16 +1500,38 @@ impl Look<'_> {
         };
         let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
         let once = !part.contains("**") && part.chars().all(|c| plain(c) || matches!(c, '*' | '?'));
-        let leads = rest.split('/').any(|part| !part.is_empty() && part != ".");
-        let bare = rest.chars().all(|c| plain(c) || c == '/') && !path.split('/').any(|part| part == "..");
+        let leads = rest
+            .split('/')
+            .any(|part| !part.is_empty() && part.chars().all(plain) && part != ".");
+        let bare = !rest.contains("**") && !path.split('/').any(|part| part == "..");
         if !(known && once && leads && bare && asks.spells(end)) {
             return false;
         }
         let before = at(self.home, &self.folder, &path[..path.len() - end.len()]);
-        let Some(name) = rule.path.components().nth(before.components().count()) else {
+        let mut own = rule.path.components().skip(before.components().count());
+        let Some(name) = own.next() else {
             return false;
         };
-        self.disk.lacks(before.join(name).join(rest))
+        let mut found = vec![before.join(name)];
+        for part in rest.split('/').filter(|part| !matches!(*part, "" | ".")) {
+            let name = own.next();
+            if part.chars().all(plain) {
+                found.iter_mut().for_each(|path| path.push(part));
+                found.retain(|path| !self.disk.lacks(path.clone()));
+            } else if part != "*" {
+                return false;
+            } else if let Some(name) = name {
+                found.iter_mut().for_each(|path| path.push(name));
+            } else if let Some(below) = self.disk.names(&found) {
+                found = below;
+            } else {
+                return false;
+            }
+            if found.is_empty() {
+                return true;
+            }
+        }
+        false
     }
 
     /// The closed path that `word` is, or that stands in it after a sign such as `=`.

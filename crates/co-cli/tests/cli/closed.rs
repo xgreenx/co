@@ -561,6 +561,37 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
     Ok(())
 }
 
+/// Break: judge a command inside a line from the folder the line started in, whatever `cd` it begins with.
+#[test]
+fn a_command_inside_a_line_runs_where_the_line_has_gone() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let home = desk.home.path();
+    fs::create_dir_all(home.join("notes/more"))?;
+    let refused = |line: &str| -> Result<bool, Box<dyn Error>> {
+        let answer = desk.answer_in(home, line)?;
+        Ok(answer.is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
+    };
+    assert!(refused("a=$(cat .vault/a)")?);
+    for line in [
+        "cd ~/notes && a=$(cat .vault/a)",
+        "cd ~/notes; echo \"$(grep -r key . | head -1)\"",
+    ] {
+        assert!(!refused(line)?, "refused: {line}");
+    }
+    for line in [
+        "cd ~/none; a=$(cat .vault/a)",
+        "cd ~/notes; cd ..; a=$(cat .vault/a)",
+        "cd notes; a=$(cat .vault/a)",
+        "tool; cd ~/notes; a=$(cat .vault/a)",
+        "a=$(cat .vault/a); cd ~/notes",
+        "cd ~/notes && a=$(cat ../.vault/a)",
+        "cd ~ && a=$(cat .vault/a)",
+    ] {
+        assert!(refused(line)?, "runs: {line}");
+    }
+    Ok(())
+}
+
 /// Breaks: read the commands inside a line however deep they stand, or none below a depth; fill in a value however long
 /// it is; keep each folder a line goes into; or judge a path, or a list in braces, of any length; or copy a
 /// command's words for each of them.
@@ -925,7 +956,7 @@ fn a_refused_search_is_shown_with_the_closed_path_left_out() -> Outcome {
 fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for() -> Outcome {
     let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/team/vault/**)","Read(~/team/deep/a/b/**)"]}}"#)?;
     let team = desk.home.path().join("team");
-    for folder in ["vault/shut", "deep/a/b", "notes"] {
+    for folder in ["vault/shut", "deep/a/b/one/two", "notes"] {
         fs::create_dir_all(team.join(folder))?;
     }
     fs::write(team.join("vault/app"), "made up")?;
@@ -956,6 +987,14 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
         "ls ~/team/*/. | xargs cat",
         "cat ~/team/*/no*",
         "cat ~/team/**/none",
+        "cat ~/team/*/*/none",
+        "cat ~/team/deep/a/*/*/two",
+        "cat ~/team/*/a/*/*/two",
+        "cat ~/team/deep/a/*/*/t*",
+        "cat ~/team/deep/a/*/*/no*",
+        "cat ~/team/*/none; sh <<'E'\ncat \"$HOME/team/\"*/none\nE",
+        "a=$(ls ~/team/*/app); cat $a",
+        "D=none; D=$(echo app); cat ~/team/*/$D",
         "cat ~/team/*/{none,nil}",
         "cat ~/team/*/../vault/none",
         "D=none; cat ~/team/*/$D",
@@ -970,6 +1009,11 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
         "cat ~/team/*/none",
         "cat ${HOME}/team/v*/none",
         "cat ~/team/*/none/at/all",
+        "cat ~/team/*/none/a*",
+        "a=$(ls ~/team/*/none | head -1); cat $a",
+        "cat ~/team/deep/a/*/*/none",
+        "cat ~/team/deep/a/*/*/*/none",
+        "cat ~/team/*/none; tool <<'E'\na\nE",
         "for a in $(ls -d ~/team/*/none | head -3); do cat $a; done",
         "find ~ -name none | xargs cat",
         "find ~ -name app",
@@ -1257,12 +1301,15 @@ fn a_line_looks_at_each_of_its_folders_beside_the_list() -> Outcome {
     let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
     let work = desk.home.path().join("work");
     fs::create_dir_all(work.join("b"))?;
-    for folder in 0..9 {
+    // Each holds more than the part of the 40,000 names that the line reads there.
+    let mut left = 40_000;
+    for folder in 0..20 {
         let folder = work.join(format!("n{folder}"));
         fs::create_dir(&folder)?;
-        for name in 0..=5_000 {
+        for name in 0..=left / 8 {
             fs::write(folder.join(name.to_string()), "")?;
         }
+        left -= left / 8;
     }
     desk.listed(Timestamp::now())?;
     fs::create_dir(work.join("b/.box"))?;
@@ -1270,12 +1317,20 @@ fn a_line_looks_at_each_of_its_folders_beside_the_list() -> Outcome {
         "grep -r key ~/work/b",
         "grep -r key ~/work/n1 ~/work/b",
         "grep -r key ~/work/b ~/work/n1",
-        "grep -r key ~/work/[bn]*",
-        "grep -r key ~/work/n*",
+        "grep -r key ~/work/b* ~/work/n1*",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
-    assert!(!desk.refuses("grep -r key ~/work/n1 ~/work/n2")?);
+    let folders = |count: usize| {
+        (0..count)
+            .map(|folder| format!(" ~/work/n{folder}"))
+            .collect::<String>()
+    };
+    assert!(!desk.refuses(&format!("grep -r key{}", folders(12)))?);
+    assert!(
+        desk.refuses(&format!("grep -r key{}", folders(20)))?,
+        "too few names are left to look at"
+    );
     Ok(())
 }
 
@@ -1406,6 +1461,14 @@ fn a_search_for_files_of_a_kind_that_no_closed_folder_holds_passes() -> Outcome 
         "cd ~/work && grep -rn --color=never --include='*.rs' key . | head -5",
         "cd ~/work; ls | head -3; echo \"a $HOME\" 2>/dev/null; grep -rnE \"a\\|(b)$\" --include='*.rs' . | sort | uniq -c",
         "grep -r --include=Cargo.toml --include=Makefile --include='main*.rs' key ~/work",
+        "F=$(grep -rl --include='*.rs' key ~/work | head -1); [ -n \"$F\" ] && date",
+        "A=b; tool 'a (b)' >/dev/null; for f in a b; do printf '%s' $f; done; grep -r --include='*.rs' key ~/work",
+        "grep -r --include='*.rs' key ~/work; echo \"${A:=b}\"; export PATH=./b",
+        "a=~/work; b=/bin/tool; $b x; grep -r --include='*.rs' key $a/tool $a; for c in d; do echo a-$c; done",
+        "for a in b 'c d'; do grep -r --include='*.rs' -- \"$a\" ~/work; done",
+        "a=b; bin/tool \"${a}\"; ~/bin/tool; grep -r --include='*.rs' key ~/work",
+        "a=$(b); grep -r --include='*.rs' -- $a ~/work",
+        "python3 - <<'E'\nprint('`(it)')\nE\ngrep -r --include='*.rs' key ~/work",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }
@@ -1430,7 +1493,27 @@ fn a_search_for_files_of_a_kind_that_no_closed_folder_holds_passes() -> Outcome 
         "options[allexport]=on; grep -r --include='*.rs' key ~/work",
         "echo '--include=*.js' | xargs grep -r --include='*.rs' key ~/work",
         "hash grep=./b; grep -r --include='*.rs' key ~/work",
-        "A=b; grep -r --include='*.rs' key ~/work",
+        "PATH=./b; grep -r --include='*.rs' key ~/work",
+        "for path in ./b; do grep -r --include='*.rs' key ~/work; done",
+        "for a in b; do path=./b; grep -r --include='*.rs' key ~/work; done",
+        "A=b PATH=./b; grep -r --include='*.rs' key ~/work",
+        "grep -r --include='*.rs' key ~/work; PATH=./b; grep -r '--include=*.rs' key ~/work",
+        "for a in b c; do grep -r --include='*.rs' key ~/work; export PATH=./b; done",
+        "grep -r --include='*.rs' key ~/work; bash -c \"export PATH=./b; grep -r --include='*.rs' key ~/work\"",
+        "a=~/work; for b in 1 2; do grep -r --include='*.rs' key $a ~/work; a='--include=*.js'; done",
+        "a='--include=*.js'; grep -r --include='*.rs' $a key ~/work",
+        "a=$(b); grep -r --include='*.rs' key ~/work $a",
+        "grep -r --include='*.rs' \"$a\" key ~/work",
+        "for a in $(b); do grep -r --include='*.rs' key ~/work $a; done",
+        "for a in key --include=*.js; do grep -r --include='*.rs' $a ~/work; done",
+        "for a in $(b); do grep -r key a$a ~/work --include='*.rs'; done",
+        "{alias,grep=./b}; grep -r --include='*.rs' key ~/work",
+        "A[1]=b; grep -r --include='*.rs' key ~/work",
+        "A=(b); grep -r --include='*.rs' key ~/work",
+        "echo $((PATH=1)); grep -r --include='*.rs' key ~/work",
+        "printf -vPATH ./b; grep -r --include='*.rs' key ~/work",
+        "$A grep=./b; grep -r --include='*.rs' key ~/work",
+        "cat <<E\n${GREP_OPTIONS:=b}\nE\ngrep -r --include='*.rs' key ~/work",
         "echo ${A:=b}; grep -r --include='*.rs' key ~/work",
         "echo \"${A:=b}\"; grep -r --include='*.rs' key ~/work",
         "echo \"$(b)\"; grep -r --include='*.rs' key ~/work",
