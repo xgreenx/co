@@ -50,7 +50,7 @@ fn a_rewrite_that_leads_to_the_same_repository_passes() {
     let company = Origin::at("https://github.com/owner/company.git");
     let settings = "url.git@github.com:.pushinsteadof\nhttps://github.com/\0\
                     url./elsewhere/.pushinsteadof\nhttps://\0\
-                    url.ssh://git@github.com/.insteadof\nhttps://github.com/owner/\0";
+                    url.ssh://git@github.com/owner/.insteadof\nhttps://github.com/owner/\0";
     assert_eq!(
         company.unrewritten(settings).ok(),
         Some("https://github.com/owner/company.git")
