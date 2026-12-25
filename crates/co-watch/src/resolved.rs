@@ -204,7 +204,7 @@ impl Look {
                 What::Request(_) => "is merged",
                 What::Release(_) | What::Draft(_) => "is published",
                 What::Day(_) => "has begun",
-                What::Question { id, .. } if matches!(self.questions.answer(id), Some(Answer::TakenBack)) => {
+                What::Question { id, .. } if matches!(self.questions.answer(&id), Some(Answer::TakenBack)) => {
                     "was taken back"
                 }
                 What::Question { .. } => "is answered",
