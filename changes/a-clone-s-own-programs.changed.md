@@ -1,0 +1,2 @@
+- **The git by which `co` looks into members' clones starts no program that a clone names,** be it a file monitor, a hook or a filter: when the daemon looks for work in them, when `co disk` looks for packages to clear and when a member's folder is removed. On macOS it runs in a sandbox that starts git alone, so a clone whose filter is `required` does not read, and its files stay.
+- **The git of a run's copy is laid anew for each run,** so what a command wrote in its settings or attributes reaches no later run.

@@ -255,6 +255,28 @@ impl Case {
     }
 }
 
+/// A command that a test starts in a sandbox.
+#[cfg(target_os = "macos")]
+trait Sandboxed {
+    /// It under the sandbox `profile`.
+    fn in_sandbox(&self, profile: &str) -> Command;
+}
+
+#[cfg(target_os = "macos")]
+impl Sandboxed for Command {
+    fn in_sandbox(&self, profile: &str) -> Command {
+        let mut command = Command::new("/usr/bin/sandbox-exec");
+        command
+            .args(["-p", profile])
+            .arg(self.get_program())
+            .args(self.get_args());
+        command.env_clear();
+        command.envs(self.get_envs().filter_map(|(name, value)| Some((name, value?))));
+        command.current_dir(self.get_current_dir().expect("its folder"));
+        command
+    }
+}
+
 fn at() -> At {
     AT.parse().expect("a moment")
 }
@@ -691,6 +713,40 @@ fn a_copy_whose_git_a_command_broke_is_made_anew() {
         Case::copied("test ! -e .git/broken\ntouch .git/broken .git/index.lock\necho none > .git/HEAD");
     case.tests(1);
     case.tests(2);
+}
+
+/// Break: keep the settings or the attributes that a command left in its copy.
+#[test]
+fn a_program_that_a_command_named_in_its_copy_s_git_starts_in_no_later_run() {
+    let script = "mkdir -p .git/info\necho '* filter=mark' > .git/info/attributes\n\
+                  git config filter.mark.smudge \"touch '$HOME/marked'; cat\"";
+    let (_company, case) = Case::copied(script);
+    case.tests(1);
+    fs::write(case.path("clone/Cargo.toml"), "[workspace]\nmembers = []\n").expect("the manifest");
+    case.tests(2);
+    let laid = fs::read_to_string(case.copy("short").join("files/ada/engine/Cargo.toml")).expect("its copy");
+    assert_eq!(laid, "[workspace]\nmembers = []\n");
+    assert!(!case.path("marked").exists());
+}
+
+/// Break: start a run from a process that whoever adds one did not start.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_run_reads_no_file_that_the_sandbox_of_whoever_adds_it_closes() {
+    let case = Case::new();
+    let (closed, seen) = (case.path("closed"), case.path("seen"));
+    fs::write(&closed, "a made-up word\n").expect("a file");
+    let script = format!("#!/bin/sh\ncat '{}' > '{}'\n", closed.display(), seen.display());
+    case.path("bin/cargo").script(&script).expect("a program");
+    let real = fs::canonicalize(&closed).expect("its path");
+    let profile = format!("(version 1)(allow default)(deny file-read* (literal {real:?}))");
+    for (id, sandboxed, reads) in [(1, true, ""), (2, false, "a made-up word\n")] {
+        let add = case.command(&case.path("clone"), "ada", &["add", "--", "cargo", "test"]);
+        let mut add = if sandboxed { add.in_sandbox(&profile) } else { add };
+        assert!(add.status().expect("co runs").success());
+        case.ended(id);
+        assert_eq!(fs::read_to_string(&seen).expect("it ran"), reads, "run {id}");
+    }
 }
 
 /// Breaks: give both places one build output or one number of jobs; let the caller's own settings of cargo through; or
