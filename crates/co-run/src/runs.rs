@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File, TryLockError};
-use std::io::{self, Read as _, Seek as _, Write as _};
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::num::NonZeroUsize;
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
@@ -32,6 +32,8 @@ const ORDER: &str = "order";
 pub const GRACE: Duration = Duration::from_secs(10);
 /// How long the files of a run that is over stay.
 const KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
+/// The most of a run's output that is read, from its end, in bytes.
+const OUTPUT: u64 = 4 << 20;
 /// The queue's folder, among the members' clones.
 const FOLDER: &str = "runs";
 
@@ -154,6 +156,20 @@ impl Runs {
     /// Where a run's output stands.
     pub fn log(&self, id: u64) -> PathBuf {
         self.file(id, "log")
+    }
+
+    /// The end of a run's output; what is no text in it is replaced.
+    pub fn output(&self, id: u64) -> Result<String, RunsError> {
+        let path = self.log(id);
+        let mut bytes = Vec::new();
+        File::open(&path)
+            .and_then(|mut log| {
+                let length = log.metadata()?.len();
+                log.seek(SeekFrom::Start(length.saturating_sub(OUTPUT)))?;
+                log.take(OUTPUT).read_to_end(&mut bytes)
+            })
+            .map_err(RunsError::io(&path))?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     fn own(path: &Path) -> Result<File, RunsError> {

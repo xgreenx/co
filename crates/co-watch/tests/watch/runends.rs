@@ -40,7 +40,11 @@ impl Case {
     }
 
     fn add_command(&self, owner: &str, command: &[&str]) -> Place {
-        let what = What {
+        self.runs.add(Case::what(owner, command), now()).expect("a place")
+    }
+
+    fn what(owner: &str, command: &[&str]) -> What {
+        What {
             owner: owner.to_owned(),
             task: None,
             repo: None,
@@ -54,8 +58,7 @@ impl Case {
             alone: false,
             mac: None,
             part: None,
-        };
-        self.runs.add(what, now()).expect("a place")
+        }
     }
 
     /// Ends a run as its process does: its file says how, then its lock goes.
@@ -80,6 +83,16 @@ impl Case {
             .map(|id| self.desk.room.logged(id))
             .map(|sent| (sent.to.join(" "), sent.text))
             .collect()
+    }
+
+    /// The text of the one notice after a run of `command` with this output ended.
+    fn told_of(&self, command: What, output: &str, end: End) -> String {
+        let place = self.runs.add(command, now()).expect("a place");
+        self.told();
+        fs::write(self.runs.log(place.id()), output).expect("its output");
+        self.end(place, end);
+        let [(_, text)] = self.told().try_into().expect("one notice");
+        text
     }
 
     /// The notice of run `id`, which stands as `state`.
@@ -196,4 +209,93 @@ fn a_run_of_nobody_on_the_staff_is_told_to_nobody() {
     assert_eq!(case.told(), []);
     case.end(place, End::Passed);
     assert_eq!(case.told(), []);
+}
+
+/// Breaks: name every test; leave out how many ran; or name a page's test by its file alone.
+#[test]
+fn a_failed_run_names_its_tests() {
+    let case = Case::new();
+    let failed: String = (1..=6).map(|n| format!("test turns::t{n} ... FAILED\n")).collect();
+    let cargo =
+        format!("test turns::stops ... ok\n{failed}\ntest result: FAILED. 1 passed; 6 failed; 0 ignored; 0 measured\n");
+    let command = Case::what(ADA, &["cargo", "test"]);
+    assert_eq!(
+        case.told_of(command, &cargo, End::Failed(Some(101))),
+        format!(
+            "**Run 1 failed, exit code 101, 7 tests ran:** `cargo test`; failed: turns::t1, turns::t2, turns::t3, turns::t4, \
+             turns::t5 and 1 more; its output: {}",
+            case.runs.log(1).display()
+        )
+    );
+    let pages = "\n  1) [laptop] › tests/map.spec.ts:26:1 › tell @everyone \n\n    Error: no\n\n  1 failed\n    \
+                 [laptop] › tests/map.spec.ts:26:1 › tell @everyone \n  2 passed (5.2s)\n";
+    let command = Case::what(ADA, &["npx", "playwright", "test"]);
+    assert_eq!(
+        case.told_of(command, pages, End::Failed(Some(1))),
+        format!(
+            "**Run 2 failed, exit code 1, 3 tests ran:** `npx playwright test`; failed: tests/map.spec.ts:26 in laptop; its \
+             output: {}",
+            case.runs.log(2).display()
+        )
+    );
+}
+
+/// Break: leave out a count of nothing, and a name that no test has reads as a pass.
+#[test]
+fn a_passed_run_says_how_many_tests_ran() {
+    let case = Case::new();
+    let result =
+        |passed: u8| format!("test result: ok. {passed} passed; 0 failed; 0 ignored; 0 measured; 9 filtered out\n");
+    for (output, ran) in [
+        (result(0) + &result(0), ", no test ran"),
+        (result(1) + &result(0), ", 1 test ran"),
+        (result(1) + &result(3), ", 4 tests ran"),
+        (
+            "     Summary [   0.018s] 5 tests run: 5 passed, 0 skipped\n".to_owned(),
+            ", 5 tests ran",
+        ),
+        ("  1 flaky\n  49 passed (52.9s)\n".to_owned(), ", 50 tests ran"),
+        ("    Finished `dev` profile\n".to_owned(), ""),
+    ] {
+        let text = case.told_of(Case::what(ADA, &["cargo", "test"]), &output, End::Passed);
+        let (_, end) = text.split_once(" passed").expect("it passed");
+        assert!(
+            end.starts_with(&format!("{ran}:** `cargo test`; its output: ")),
+            "{text}"
+        );
+    }
+}
+
+/// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; or tell it of a run
+/// over what is private.
+#[test]
+fn a_run_that_does_not_compile_tells_its_first_error_unless_it_may_read_what_is_private() {
+    let case = Case::new();
+    let output = "\u{1b}[1m\u{1b}[91merror[E0063]\u{1b}[0m: missing\u{7} field `lid`\n  --> crates/box/src/lib.rs:64:5\n   |\n\
+                  error[E0004]: not covered\nerror: could not compile `box` (lib) due to 2 previous errors\n";
+    let told = |what: What, output: &str| {
+        let text = case.told_of(what, output, End::Failed(Some(101)));
+        let (_, end) = text.split_once("`cargo check`; ").expect("its command");
+        end.split_once("; its output: ").expect("its output").0.to_owned()
+    };
+    let what = || Case::what(ADA, &["cargo", "check"]);
+    assert_eq!(
+        told(what(), output),
+        "its first error: crates/box/src/lib.rs:64:5 error[E0063]: missing field `lid`"
+    );
+    let long = format!("error: {}\n", "é".repeat(300));
+    assert!(told(what(), &long).len() <= "its first error: ".len() + 200);
+    let reason = || Some("logs".to_owned());
+    for private in [
+        What {
+            front: reason(),
+            ..what()
+        },
+        What {
+            mac: reason(),
+            ..what()
+        },
+    ] {
+        assert_eq!(told(private, output), "failed: box does not compile");
+    }
 }
