@@ -81,9 +81,11 @@ fn one_run_of_the_main_lane_goes_at_once_unless_the_settings_name_more() {
 #[test]
 fn a_repository_s_runs_start_through_its_script() {
     let lanes = lanes();
-    let script = |repo: &str| lanes.script(&repo.parse().expect("a repository")).cloned();
-    assert_eq!(script("ada/engine"), Some(PathBuf::from("build/run.sh")));
-    assert_eq!(script("ada/other"), None);
+    let script = |repo: &str, lane: Lane| lanes.script(&repo.parse().expect("a repository"), lane).cloned();
+    assert_eq!(script("ada/engine", Lane::Short), Some(PathBuf::from("build/run.sh")));
+    assert_eq!(script("ada/engine", Lane::Main), Some(PathBuf::from("build/run.sh")));
+    assert_eq!(script("ada/engine", Lane::Away), Some(PathBuf::from("build/away.sh")));
+    assert_eq!(script("ada/other", Lane::Away), None);
 }
 
 #[test]

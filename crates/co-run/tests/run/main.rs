@@ -16,7 +16,7 @@ use std::time::Duration;
 use co_core::{At, Clock as _, Refusal, SystemClock};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo as _;
-use co_run::{End, Entry, Files, GRACE, Lane, Out, Places, Ran, Runs, State, Stop, Turn, What};
+use co_run::{End, Entry, Files, GRACE, Lane, Out, Places, Runs, State, Stop, Turn, What};
 use jiff::{SignedDuration, Timestamp};
 use nix::sys::signal::{Signal, kill};
 use nix::sys::stat::Mode;
@@ -75,10 +75,10 @@ fn a_run() {
         }
         let script = if turn.lane() == Lane::Away { AWAY } else { SCRIPT };
         let script = std::env::var_os(script).map(PathBuf::from);
-        match turn.run(script, &SystemClock).expect("an end") {
-            Ran::Ended(_) => break,
-            Ran::Back(back) => turn = back,
-        }
+        let Some(back) = turn.run(script, &SystemClock).expect("an end") else {
+            break;
+        };
+        turn = back;
     }
 }
 

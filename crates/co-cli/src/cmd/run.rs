@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use clap::{Args, Subcommand};
 use co_core::{At, Clock, MANAGER, Refusal, Repo, ShortSha as _, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
-use co_run::{End, Entry, Files, GRACE, Lane, Lanes, Out, Place, Places, Ran, Runs, Seen, State, Stop, Turn, What};
+use co_run::{End, Entry, Files, GRACE, Lane, Lanes, Out, Place, Places, Runs, Seen, State, Stop, Turn, What};
 use co_store::called::called;
 use co_store::roster::{Directory, FOLDER, Roster};
 use co_store::store::ReadStore;
@@ -472,10 +472,10 @@ impl TurnArgs {
                 Err(error) => tracing::warn!(%error, "co run: GitHub's answer did not read, so the command runs"),
             }
             let script = queue.script(what.repo.as_ref(), turn.lane())?;
-            match turn.run(script, &SystemClock)? {
-                Ran::Ended(_) => break,
-                Ran::Back(back) => turn = back,
-            }
+            let Some(back) = turn.run(script, &SystemClock)? else {
+                break;
+            };
+            turn = back;
         }
         Ok(ExitCode::SUCCESS)
     }

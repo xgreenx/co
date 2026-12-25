@@ -89,15 +89,6 @@ pub enum TurnError {
 
 impl Refuses for TurnError {}
 
-/// What came of a run's turn.
-#[derive(Debug)]
-pub enum Ran {
-    /// It ended so.
-    Ended(End),
-    /// The other machine did not take it: it waits for a turn here.
-    Back(Turn),
-}
-
 /// A run in its own process. Its file is written from here alone, so an edit of the file changes nothing it does.
 #[derive(Debug)]
 pub struct Turn {
@@ -164,9 +155,9 @@ impl Turn {
         }
     }
 
-    /// Runs the command, through `script` where its repository has one for the lane, and records how it ended. A run
-    /// that the other machine did not take waits in its lane here next, with its number.
-    pub fn run(mut self, script: Option<PathBuf>, clock: &impl Clock) -> Result<Ran, TurnError> {
+    /// Runs the command, through `script` where its repository has one for the lane, and records how it ended. Gives
+    /// back a run that the other machine did not take: it waits in its lane here next, with its number.
+    pub fn run(mut self, script: Option<PathBuf>, clock: &impl Clock) -> Result<Option<Turn>, TurnError> {
         let away = self.lane() == Lane::Away;
         let end = if self.entry.what.command.is_empty() {
             self.hold(clock)
@@ -176,9 +167,9 @@ impl Turn {
             self.command(script)
         };
         if away && matches!(end, End::Refused | End::Unstarted(_)) {
-            return self.back().map(Ran::Back);
+            return self.back().map(Some);
         }
-        self.end(end, clock).map(Ran::Ended)
+        self.end(end, clock).map(|_| None)
     }
 
     fn back(mut self) -> Result<Turn, TurnError> {
