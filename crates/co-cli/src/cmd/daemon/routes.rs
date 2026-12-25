@@ -511,6 +511,7 @@ impl<'d> Routes<'d> {
         let decisions = Arc::new(StoreDecisions::of(
             Arc::clone(self.daemon.store.reading()),
             self.staff.clone(),
+            self.daemon.build.clone(),
             self.room.clone(),
             self.clock.clone(),
         ));

@@ -107,6 +107,7 @@ use co_watch::selfmerge::Unmerged;
 use co_watch::stillneeded::StillNeeded;
 use co_watch::storelink::StoreLink;
 use co_watch::stuck::Stuck;
+use co_watch::toolless::Toolless;
 use co_watch::unbegun::{Clocks, Unbegun};
 use co_watch::unnamed::{LostEntries, StoreScreens};
 use co_watch::weekly::WeeklyRuns;
@@ -129,7 +130,7 @@ use present::{AtLimits, Present};
 use pressing::Tended;
 use routes::{Followed, Routes};
 use spent::TallySpending;
-use staffed::StoreStaffed;
+use staffed::{StoreStaffed, WakeGiven};
 
 use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::Print;
@@ -989,6 +990,11 @@ impl Daemon {
             due: None,
         };
         running.start(&duties, stuck).map_err(started)?;
+        let toolless = Toolless {
+            staff: StoreStaffed::of(&self.home, Arc::clone(&kept), Arc::clone(self.store.reading())),
+            given: WakeGiven(self.build.clone()),
+        };
+        running.start(&duties, toolless).map_err(started)?;
         let leads = LeadLast {
             staff: Arc::clone(&kept),
             sends: duties.sends.clone(),

@@ -17,7 +17,7 @@ pub struct Asker<'t, T: Tasks + ?Sized> {
 
 /// Tasks, the repositories of those and the projects of these.
 #[derive(Default)]
-pub(crate) struct Work {
+pub struct Work {
     tasks: BTreeSet<String>,
     repos: BTreeSet<Repo>,
     projects: BTreeSet<ProjectName>,
@@ -87,7 +87,7 @@ impl Standing {
 
 impl Work {
     /// The work of `tasks`, `projects` naming the project of each repository.
-    pub(crate) fn of<'k>(tasks: impl IntoIterator<Item = &'k Task>, projects: &Projects) -> Work {
+    pub fn of<'k>(tasks: impl IntoIterator<Item = &'k Task>, projects: &Projects) -> Work {
         let mut work = Work::default();
         for task in tasks {
             work.tasks.insert(task.id.clone());
