@@ -7,10 +7,10 @@ use std::{env, fs};
 
 use co_command::ghapp::{AppConfig, AppError, Mint as _};
 use co_command::git::GitValue;
-use co_core::{Acts, ActsError, Approvals, Build, Doer, Home, PullRequestRef, Repo, SystemClock};
+use co_core::{Acts, ActsError, Approvals, Build, Doer, Home, Repo, SystemClock};
 use co_github::{
     Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, FetchLogin, Gh, HeldBack, Mirrors, Programs, Seen,
-    Source,
+    Source, TakenBack,
 };
 
 /// The folder of the acts' locks in the daemon's state folder.
@@ -103,11 +103,11 @@ impl Acting for CompanyDoers {
         self.doers().before(act, doer, pressed)
     }
 
-    fn takes_back(&self, act: &Act, undone: &PullRequestRef) -> Result<(), ActError> {
+    fn takes_back(&self, act: &Act, back: &TakenBack<'_>) -> Result<(), ActError> {
         let Act::Merge { pr, head, base, .. } = act else {
             return Err(ActError::NoStart);
         };
-        match self.copies.takes_back(&self.github, (pr, head), base, undone)? {
+        match self.copies.takes_back(&self.github, (pr, head), base, *back)? {
             None => Ok(()),
             Some(why) => Err(ActError::Stands(why)),
         }
