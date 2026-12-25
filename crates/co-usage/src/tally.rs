@@ -394,17 +394,18 @@ impl Tally {
     fn apply(&self, path: &Path, held: &mut Held, grown: Grown, words: &mut Words) {
         held.log.cursor = grown.cursor;
         held.log.add(&grown.entries, words);
-        held.unsaved.extend(grown.entries);
-        match self.kept.save(path, &held.log, held.entries, &held.unsaved) {
-            Ok(entries) => {
-                held.entries = entries;
-                held.unsaved.clear();
+        let mut unsaved = mem::take(&mut held.unsaved);
+        unsaved.extend(grown.entries);
+        match self.kept.save(path, &held.log, held.entries, &unsaved) {
+            Ok(entries) => held.entries = entries,
+            Err(error) => {
+                held.unsaved = unsaved;
+                tracing::warn!(
+                    path = %self.places.kept.display(),
+                    %error,
+                    "co usage: kept at the next read that moves it"
+                );
             }
-            Err(error) => tracing::warn!(
-                path = %self.places.kept.display(),
-                %error,
-                "co usage: kept at the next read that moves it"
-            ),
         }
     }
 
