@@ -21,6 +21,7 @@ pub mod refused;
 pub mod repaired;
 pub mod settings;
 pub mod triggers;
+pub mod unlisted;
 pub mod workplace;
 pub mod write;
 
@@ -42,12 +43,13 @@ use crate::cmd::hook::lines::Lines;
 use crate::cmd::hook::post::{Conversation, GAP, PostHook};
 use crate::cmd::hook::settings::{ClonesHook, SettingsHook};
 use crate::cmd::hook::triggers::{Table, TriggersHook};
+use crate::cmd::hook::unlisted::Unlisted;
 use crate::cmd::hook::write::WriteHook;
 use crate::cmd::msg::Desk;
 use crate::{Checked, Command, Context, Open};
 
-/// How long each ask of the daemon waits: they answer at once or not at all, so the hook ends within the 15 s
-/// `.claude/settings.json` gives it, and a headless wake's 4 h limit holds it many times over.
+/// How long each ask of the daemon waits: they answer at once or not at all, so the hook, its judge included, ends in the
+/// 30 s `.claude/settings.json` gives it, and a headless wake's 4 h limit holds it many times over.
 const DEADLINE: Duration = Duration::from_secs(5);
 
 /// `hook`: Claude Code's hooks into co.
@@ -229,7 +231,8 @@ impl StopHook {
         // no ring wakes this one for a message the turn read. A daemon that cannot count it fails the queue's ask below
         // too, which says so.
         ask::<EndedRoute>(&daemon, &(), DEADLINE).ok();
-        if input.stop_hook_active {
+        let unlisted = self.unlisted(ctx, &input);
+        if input.stop_hook_active && unlisted.is_none() {
             return Ok(None);
         }
         // The owner's hold and a person's stop each say to end the turn: a block on unread lines would trap the member.
@@ -239,10 +242,14 @@ impl StopHook {
         {
             return Ok(None);
         }
+        let asked = unlisted.and_then(|unlisted| unlisted.asked(ctx, &daemon));
+        if input.stop_hook_active {
+            return Ok(asked);
+        }
         let open = ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
         // A notice or an offer alone waits for the next wake; once another item blocks, the block carries it too.
         if !open.iter().any(Item::holds_a_turn) {
-            return Ok(None);
+            return Ok(asked);
         }
         let mut room = HookRoom::hook();
         let carried = match open.iter().any(|item| matches!(item, Item::Unread { .. }))
@@ -266,8 +273,19 @@ impl StopHook {
             .collect();
         let list = (!left.is_empty()).then(|| Open(&left).to_string());
         let messages = (!carried.is_empty()).then(|| carried.to_string());
-        let parts: Vec<String> = messages.into_iter().chain(list).collect();
+        let parts: Vec<String> = messages.into_iter().chain(list).chain(asked).collect();
         Ok(Some(parts.join(GAP)))
+    }
+
+    /// The turn's last words, where they may hold it; none where nobody holds the caller's role or that did not read.
+    fn unlisted(&self, ctx: &Context<'_>, input: &StopInput) -> Option<Unlisted> {
+        let conversation = input.session_id.as_deref()?.parse::<Conversation>().ok()?;
+        let reply = input.last_assistant_message.clone()?;
+        let home = Home::of_env().ok()?;
+        Unlisted::of(ctx.company.build(), home, conversation, reply)
+            .inspect_err(|error| tracing::warn!(%error, "co hook stop: whose replies are judged was not read"))
+            .ok()
+            .flatten()
     }
 }
 
