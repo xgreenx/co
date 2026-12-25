@@ -7,6 +7,7 @@ pub mod again;
 pub mod ancestry;
 pub(crate) mod api;
 pub mod checkout;
+pub mod commit;
 pub mod error;
 pub mod gate;
 pub mod gh;
@@ -28,7 +29,7 @@ pub mod touched;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
+use co_core::{PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha};
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
 use crate::github::error::GitHubError;
@@ -129,6 +130,8 @@ pub trait GitHub: Sync {
     fn annotations(&self, repo: &Repo, check_run: u64) -> Result<Vec<Annotation>>;
     /// A file's text at a ref; None when the ref's commit has no such file.
     fn file_text(&self, repo: &Repo, path: &str, git_ref: &str) -> Result<Option<String>>;
+    /// Whether a release is out; an error where GitHub does not show its repository.
+    fn published(&self, release: &ReleaseRef) -> Result<bool>;
 
     /// The newest open issues with a label that one account opened, newest first.
     fn issues(&self, repo: &Repo, label: &str, creator: &str) -> Result<Vec<Issue>>;

@@ -19,8 +19,10 @@ use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers,
 use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute, WaitRoute,
 };
+use co_messages::files::Files;
 use co_messages::members::{KeptBlockers, KeptStaff, Walk};
 use co_messages::messages::room::Room;
+use co_messages::msg::answer_files::AnswerFiles;
 use co_messages::msg::awaited::Following;
 use co_messages::msg::begun::Begun;
 use co_messages::msg::buttons::KeptButtons;
@@ -35,6 +37,7 @@ use co_messages::msg::press::words_alone::WordsAlone;
 use co_messages::msg::prompt::Prompting;
 use co_messages::msg::question::{Deciding, Questioning};
 use co_messages::msg::reads::Reading;
+use co_messages::msg::resolve::Resolving;
 use co_messages::msg::stands::Standing;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::msg::traffic::Carried;
@@ -223,6 +226,11 @@ impl<'d> Routes<'d> {
             followed,
             daemon,
         })
+    }
+
+    /// The owner's words.
+    pub fn words(&self) -> Arc<Words> {
+        Arc::clone(&self.words)
     }
 
     /// The judgements of members' stops the handlers ask.
@@ -506,6 +514,16 @@ impl<'d> Routes<'d> {
             turn: Mutex::new(()),
         };
         let sending = self.sending();
+        let resolving = Resolving {
+            sending: sending.clone(),
+            files: AnswerFiles {
+                files: Files::beside(&self.daemon.home.words_dir(&self.daemon.id)),
+                judges: Judges {
+                    screens: self.screens.clone(),
+                    works: self.staff.clone(),
+                },
+            },
+        };
         let carried = Carried {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -565,7 +583,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<StandsRoute, _>::of(standing, identify.clone())),
             Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
             Arc::new(Served::<SendRoute, _>::of(sending.clone(), identify.clone())),
-            Arc::new(Served::<ResolveRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<SelfMergeSwitchRoute, _>::of(sending.clone(), identify.clone())),
@@ -588,6 +606,10 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
             Arc::new(carried),
             Arc::new(Served::<word::ShowRoute, _>::of(self.words.clone(), identify.clone())),
+            Arc::new(Served::<word::AnswerRoomRoute, _>::of(
+                self.words.clone(),
+                identify.clone(),
+            )),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),

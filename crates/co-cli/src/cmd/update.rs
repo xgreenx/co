@@ -26,7 +26,7 @@ use co_core::{
     Acts, ActsError, Build, Command, CommandRunner, Done, Env, Hex as _, IfThere as _, ORIGIN_MAIN, Refusal, Replace,
     RunError, Sha, System,
 };
-use co_github::{Ancestry, GitHub, Holds};
+use co_github::{Ancestry, Commit, GitHub, Holds};
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
 use co_sys::{Bytes, FileLock, FreeSpace as _};
@@ -39,7 +39,7 @@ use thiserror::Error;
 use crate::{Checked, Cli, Command as CliCommand, Context};
 use beside::{ACTS, APP, Folder, Listed, NoFile};
 use fetch::{FetchError, Program};
-use pin::{FOLDER, PIN, Pin, PinError, Source};
+use pin::{FOLDER, PIN, Pin, PinError};
 pub use web::Page;
 use web::WEB;
 
@@ -546,7 +546,7 @@ pub(crate) struct Sources {
     /// What stands beside its binary for the acts on GitHub.
     acts: Listed,
     /// The page that its binary serves; without one it serves none.
-    page: Option<Source>,
+    page: Option<Commit>,
 }
 
 /// The program an update installs.

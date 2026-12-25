@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner as _, Done, IfThere as _, Refusal, Replace as _, Repo, Sha, System};
+use co_github::Commit;
 use co_web::{Served, WebPage};
 use serde::Deserialize;
 
 use super::beside::{Folder, Listed};
-use super::pin::Source;
 use super::{CURRENT, Job, Sources, Step, Stop, Tree, Unfit, Update};
 
 /// The settings that name the page.
@@ -61,7 +61,7 @@ pub(crate) struct Laid {
 
 impl Update<'_> {
     /// The page that the settings of `commit` name; none without [`WEB`].
-    pub(crate) fn page(&self, commit: &Sha) -> Result<Option<Source>, Stop> {
+    pub(crate) fn page(&self, commit: &Sha) -> Result<Option<Commit>, Stop> {
         if self.printed(&["ls-tree", commit.as_str(), "--", WEB])?.is_empty() {
             return Ok(None);
         }
@@ -73,7 +73,7 @@ impl Update<'_> {
                 format!("{WEB} does not read: {e}; {CURRENT} still serves"),
             )
         })?;
-        Ok(Some(Source {
+        Ok(Some(Commit {
             repo: web.repository,
             rev: web.commit,
         }))
@@ -235,7 +235,7 @@ impl Update<'_> {
 
     /// The files of `page`, out of its repository. They come from the commit's own objects and never from a checkout,
     /// so no filter and no hook of that repository runs.
-    fn fetch_page(&self, page: &Source, tree: &Tree) -> Result<Folder, Stop> {
+    fn fetch_page(&self, page: &Commit, tree: &Tree) -> Result<Folder, Stop> {
         let stopped = |why: String| {
             let why = format!("the page {page} was not fetched: {why}; {CURRENT} still serves");
             Stop::new(Some(tree), Step::Page, why)

@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use co_core::{Config, Decision, GateName, Group, PrSettled, PrState, PullRequestRef, Refusal, Sha, ShortSha as _};
-use co_github::GitHub;
-use co_store::task::Task;
+use co_github::{GitHub, GitHubError, PullRequest};
+use co_store::task::{Judge, Task};
 
 /// A PR as GitHub has it while a record on it is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,8 +52,9 @@ impl Live {
                 Read::Commits(github.pr_commits(pr)?.into_iter().collect())
             } else {
                 let files = github.changed_files(&got)?;
+                let pinned = Live::pinned(github, config, &got, &files)?;
                 Read::Head(AtHead {
-                    required: config.required(&pr.repo, &files, GateName::Merge, &[]),
+                    required: pinned.unwrap_or_else(|| config.required(&pr.repo, &files, GateName::Merge, &[])),
                     base_sha: got.base_sha,
                     files,
                 })
@@ -65,10 +66,30 @@ impl Live {
             })
         };
         read()
-            .inspect_err(|error: &co_github::GitHubError| {
+            .inspect_err(|error: &GitHubError| {
                 tracing::warn!(pr = %url, %error, "co_review::live::Live::read: GitHub did not answer");
             })
             .ok()
+    }
+
+    /// The groups that `pr` needs in place of all others where `files` is one file whose pinned line alone moves.
+    fn pinned(
+        github: &impl GitHub,
+        config: &Config,
+        pr: &PullRequest,
+        files: &[String],
+    ) -> Result<Option<Vec<Group>>, GitHubError> {
+        let table = &config.approvals.merge;
+        let repo = &pr.reference.repo;
+        let ([path], Some(base)) = (files, &pr.base_sha) else {
+            return Ok(None);
+        };
+        if !table.pins.iter().any(|pin| pin.repo == *repo && pin.path == *path) {
+            return Ok(None);
+        }
+        // By its two commits: the PR's own list may be of a later head.
+        let change = github.compare(repo, base.as_str(), pr.head_sha.as_str())?;
+        Judge { table, github }.pinned(repo, &change.files)
     }
 
     /// The PR at its head, for a record at `sha`; none when that is another commit.

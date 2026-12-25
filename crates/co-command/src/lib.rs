@@ -14,5 +14,6 @@ mod args;
 pub mod ghapp;
 pub mod git;
 mod path;
+pub mod push;
 mod python;
 pub mod shim;

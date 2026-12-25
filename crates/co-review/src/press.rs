@@ -8,7 +8,7 @@ use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
 use co_messages::queue::HeldPr;
 use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks as _};
+use co_store::task::{Judge, Task, Tasks as _};
 
 use crate::company::{Company, CompanyError};
 use crate::merge::{MergeRequest, PartStop, Stop, StopKind};
@@ -249,7 +249,8 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             more.push(ShownPart::new("Approved by", approvers.join(", ")));
         }
         let table = &self.config.approvals.merge;
-        let mut needs = match state.approved.said.ruling(table, &pr.repo, files) {
+        let judge = Judge { table, github };
+        let mut needs = match judge.over(pr, &state.approved.said, Some(files))? {
             Ruling::Owner(why) => vec![Self::plain(why)],
             Ruling::Company => Vec::new(),
         };

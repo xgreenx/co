@@ -60,6 +60,9 @@ pub enum NotPressed {
     /// Its act runs, or nobody can tell what became of it.
     #[error("item {0} was pressed already")]
     Already(u32),
+    /// No press of it waits: it was taken back, or its act began or ended meanwhile.
+    #[error("no press of item {0} waits any more: its act began, or the press ended")]
+    WaitsNot(u32),
     /// It stands in a pressed list that has not ended.
     #[error("item {0} is part of the list that runs")]
     InList(u32),

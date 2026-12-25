@@ -790,6 +790,42 @@ fn a_press_that_waits_ends_after_seven_days_by_a_stop_of_all_work_and_with_its_s
     assert_eq!(page.started().len(), 1);
 }
 
+/// Breaks, each in turn: end it in the log alone or in memory alone, and it merges, or the card says that it waits; take
+/// back one whose act began, and the card says that nothing merged.
+#[test]
+fn a_press_that_waits_is_taken_back_and_one_whose_act_began_is_not() {
+    let page = Page::with(merge(false), vec![waits(WaitsOn::Conflict)]);
+    let begun = page
+        .pressing
+        .press(&page.read(), &laptop(), Grade::Full)
+        .expect("a press");
+    assert!(matches!(page.pressing.take_back(1), Err(NotPressed::WaitsNot(1))));
+    begun.finish();
+
+    let stand = page.pressing.take_back(1).expect("it waits");
+    assert!(
+        matches!(&stand, Stand::Failed { why, .. } if why == "It was taken back."),
+        "{stand:?}"
+    );
+    assert!(matches!(page.pressing.take_back(1), Err(NotPressed::WaitsNot(1))));
+    page.shows(None, vec![done()], vec![not_done("It is open.")]);
+    page.pressing.read_again(signed_in);
+    assert_eq!(page.started().len(), 1);
+
+    page.press();
+    assert_eq!(page.started().len(), 2, "the button is there again");
+}
+
+/// Break: say the same as of a press that approved nothing, and the card reads as if the approval were gone.
+#[test]
+fn a_merge_taken_back_after_its_approval_leaves_the_approval() {
+    let page = Page::with(merge(true), vec![done(), waits(WaitsOn::Conflict)]);
+    page.press();
+    let stand = page.pressing.take_back(1).expect("it waits");
+    let card = "The approval is given. It stays on GitHub. The merge was taken back.";
+    assert!(matches!(&stand, Stand::Failed { why, .. } if why == card), "{stand:?}");
+}
+
 /// Breaks, each in turn: look at the item only before the start, or only while the way is closed, and one of the two
 /// merges with no card that says so.
 #[test]

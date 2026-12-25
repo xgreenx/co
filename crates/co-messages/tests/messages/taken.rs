@@ -65,6 +65,7 @@ fn an_answer_is_marked_and_another_member_s_message_is_not() {
         text: "main".to_owned(),
         notice: false,
         ask: false,
+        files: Vec::new(),
     };
     let answer = desk.resolved(LEAD, answer).id;
     assert_eq!(desk.taken(OTHER, answer), Err(format!("{answer} is no message to you")));
@@ -152,6 +153,7 @@ fn a_mark_alone_ends_the_ask_of_a_chat() {
         text: "Which door?".to_owned(),
         notice: false,
         ask: false,
+        files: Vec::new(),
     };
     let whole = "S-0007 is a task from a chat, and nobody there reads a message: `co msg taken <id>` ends its ask.";
     for to in ["S-0007", "chat"] {
@@ -199,6 +201,7 @@ fn the_last_merge_line_of_a_member_takes_the_place_of_those_before_it() {
         text: "not today".to_owned(),
         notice: true,
         ask: false,
+        files: Vec::new(),
     };
     desk.resolved(ME, answer);
     assert_eq!(last(), []);
@@ -235,6 +238,7 @@ fn a_notice_leaves_a_merge_line_open_and_an_answer_ends_it() {
             text: text.to_owned(),
             notice,
             ask: false,
+            files: Vec::new(),
         };
         desk.resolved(ME, answer).line
     };
@@ -276,6 +280,7 @@ fn a_line_a_notice_answered_stays_a_person_s_to_merge_before_and_after_a_hand() 
                 text: "Wait, I look at it.".to_owned(),
                 notice: true,
                 ask: false,
+                files: Vec::new(),
             };
             desk.resolved(who, note);
         };

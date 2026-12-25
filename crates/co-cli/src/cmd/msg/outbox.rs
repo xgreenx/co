@@ -1,0 +1,65 @@
+//! The files a member sends with an answer to the owner: taken from the member's own work folder alone, and stored
+//! before the answer names them.
+
+use std::io::{self, Read as _};
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Component, Path, PathBuf};
+
+use co_core::Refusal;
+use co_messages::files::{Attached, Files, LARGEST};
+use co_sys::{Bytes, OpenedFile as _, PlainFile as _};
+use rustix::io::Errno;
+
+/// Where a member's files come from and where they go.
+pub struct Outbox {
+    /// The member's own work folder.
+    pub folder: PathBuf,
+    /// The files of the owner's page.
+    pub files: Files,
+}
+
+impl Outbox {
+    /// Stores the file at `path`. What is checked is the file as opened: a path may lead elsewhere a moment later.
+    /// Refused outside the member's folder, below a name that begins with a dot, where credentials lie, and for a file
+    /// with a second name, which may be one of those.
+    pub fn store(&self, path: &Path) -> Result<Attached, Refusal> {
+        let named = path.display();
+        let unread = |error: io::Error| match Errno::from_io_error(&error) {
+            Some(Errno::LOOP) => Refusal::new(format!("{named} is a link: name the file itself")),
+            _ => Refusal::new(format!("cannot read {named}: {error}")),
+        };
+        let file = path
+            .open_plain()
+            .map_err(unread)?
+            .ok_or_else(|| Refusal::new(format!("{named} is no regular file")))?;
+        let found = file.metadata().map_err(unread)?;
+        if found.nlink() > 1 {
+            return Err(Refusal::new(format!(
+                "{named} has a second name on this disk: send a copy of it"
+            )));
+        }
+        if found.len() > LARGEST {
+            return Err(Refusal::new(format!("{named} has more than {}", Bytes(LARGEST))));
+        }
+        let lies = file.real_path().map_err(unread)?;
+        let own = self.folder.canonicalize().map_err(unread)?;
+        let below = lies.strip_prefix(&own).map_err(|_| {
+            Refusal::new(format!(
+                "{named} is not in {}: a file goes out from there, so copy it",
+                self.folder.display()
+            ))
+        })?;
+        let dotted = |part: Component<'_>| part.as_os_str().as_encoded_bytes().starts_with(b".");
+        if below.components().any(dotted) {
+            return Err(Refusal::new(format!(
+                "{named} lies below a name that begins with a dot, and nothing there goes out"
+            )));
+        }
+        let name = below.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let mut incoming = self.files.receive().map_err(unread)?;
+        // A file that grows while it is read stops one byte past the limit, and the store refuses that byte.
+        io::copy(&mut file.take(LARGEST + 1), &mut incoming).map_err(unread)?;
+        let stored = incoming.keep().map_err(unread)?;
+        Ok(stored.named(name))
+    }
+}
