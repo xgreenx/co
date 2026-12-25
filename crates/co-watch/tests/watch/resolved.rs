@@ -2,7 +2,8 @@
 
 use std::fs;
 use std::slice;
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -274,6 +275,18 @@ fn a_row_is_offered_once_whenever_somebody_can_take_it_who_could_not_before() {
     assert_eq!(offers(&renamed), [free, "T-0001 Next is free"]);
 }
 
+/// Break: read who had the row from the last pass alone, and the member who lost it is offered it once at rest.
+#[test]
+fn an_offer_that_waits_keeps_who_had_the_row() {
+    let desk = Desk::waits(&["| New | dry-peer (took; was free (developer)) | | open |"]);
+    assert_eq!(desk.heard(), []);
+    desk.after(&["| New | free (developer) | | open |"]);
+    for _ in 0..2 {
+        assert_eq!(desk.duties.turn(&mut desk.duty(AtWork)), Passed::Told(Vec::new()));
+    }
+    assert_eq!(desk.heard(), [told(PEER, "T-0001 New is free, dry-peer had it")]);
+}
+
 /// Break: tell nobody, and a member whose own row was let go by the one who took it never hears that it is theirs.
 #[test]
 fn a_row_meant_for_a_member_is_told_to_them_when_another_lets_it_go() {
@@ -336,6 +349,8 @@ fn a_wait_that_began_before_an_offer_was_owed_ends_with_the_sessions() {
         says.send(()).unwrap();
     });
     heard.recv().unwrap();
+    let still = heard.recv_timeout(Duration::from_millis(200));
+    assert_eq!(still, Err(RecvTimeoutError::Timeout), "nothing ends the wait yet");
     assert_eq!(desk.duties.turn(&mut busy), Passed::Told(Vec::new()));
     desk.room.moved(Part::Staff);
     heard.recv_timeout(Duration::from_secs(10)).unwrap();

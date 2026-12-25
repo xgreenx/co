@@ -44,7 +44,7 @@ pub struct Vacancy<'l> {
     pub task: &'l Task,
     /// The row.
     pub row: &'l Row,
-    /// The member who had it at the last pass, by name.
+    /// The member who had it when it came free, by name.
     pub had: Option<&'l str>,
 }
 
@@ -80,6 +80,9 @@ pub struct ResolvedTold {
     /// The free rows of each open task whose offer nobody heard yet, by their ids.
     #[serde(default)]
     owed: Rows,
+    /// Who had each row of `owed` when it came free, by name, where somebody had it.
+    #[serde(default)]
+    had: Names,
     /// What rows waited for then and never comes.
     #[serde(default)]
     never: BTreeSet<Never>,
@@ -90,6 +93,17 @@ pub struct ResolvedTold {
 
 /// Rows of open tasks, by the task and their ids.
 type Rows = BTreeMap<String, BTreeSet<String>>;
+
+/// A member's name for rows of open tasks, by the task and their ids.
+type Names = BTreeMap<String, BTreeMap<String, String>>;
+
+/// The free rows whose takers are all at work.
+#[derive(Default)]
+struct Unheard {
+    rows: Rows,
+    /// Who had each when it came free.
+    had: Names,
+}
 
 /// How the rows of each open task stand, by the task and the row's id.
 type Marks = BTreeMap<String, BTreeMap<String, Mark>>;
@@ -338,14 +352,14 @@ impl Look {
     }
 
     /// Who hears of the rows that stand otherwise than `before` says, the free ones offered by `offers`; those of
-    /// `owed` are offered again. With them the free rows whose takers are all at work.
+    /// `told` that nobody heard are offered again. With them the free rows whose takers are all at work.
     fn turned(
         &self,
         marks: &Marks,
         before: &Marks,
-        owed: &Rows,
+        told: &ResolvedTold,
         offers: &impl Offering,
-    ) -> Result<(Vec<Tell>, Rows), Refusal> {
+    ) -> Result<(Vec<Tell>, Unheard), Refusal> {
         let (mut tells, mut free) = (Vec::new(), Vec::new());
         for task in self.open() {
             for row in self.rows(task) {
@@ -354,11 +368,13 @@ impl Look {
                     continue;
                 };
                 let was = before.get(&task.id).and_then(|rows| rows.get(id));
+                let unheard = told.owed.get(&task.id).is_some_and(|rows| rows.contains(id));
                 let had = match was {
-                    Some(Mark::Taken(by)) => Some(by.as_str()),
+                    Some(Mark::Taken(by)) => Some(by),
+                    _ if unheard => told.had.get(&task.id).and_then(|rows| rows.get(id)),
                     _ => None,
-                };
-                let unheard = owed.get(&task.id).is_some_and(|rows| rows.contains(id));
+                }
+                .map(String::as_str);
                 match (was, mark) {
                     _ if Look::newly_free(row, mark, was, unheard) => free.push(Vacancy { task, row, had }),
                     (Some(Mark::Waits), Mark::Held | Mark::Taken(_) | Mark::Ready(_)) => {
@@ -376,7 +392,7 @@ impl Look {
                 }
             }
         }
-        let mut unheard = Rows::new();
+        let mut unheard = Unheard::default();
         if free.is_empty() {
             return Ok((tells, unheard));
         }
@@ -385,7 +401,11 @@ impl Look {
             match offer {
                 Offer::Told(heard) => tells.extend(heard),
                 Offer::AtWork => {
-                    unheard.entry(task.id.clone()).or_default().insert(id.to_owned());
+                    unheard.rows.entry(task.id.clone()).or_default().insert(id.to_owned());
+                    if let Some(had) = one.had {
+                        let names = unheard.had.entry(task.id.clone()).or_default();
+                        names.insert(id.to_owned(), had.to_owned());
+                    }
                 }
                 Offer::Nobody(why) => {
                     let why = why.map(|why| format!("\n{why}")).unwrap_or_default();
@@ -526,20 +546,21 @@ impl<O: Offering> Duty for Resolved<O> {
         let look = Look::of(&self.store, &self.room, now)?;
         let (marks, never) = (look.marks(), look.never());
         let (tells, owed) = match told.before(&marks) {
-            None => (look.first(), Rows::new()),
+            None => (look.first(), Unheard::default()),
             Some(before) => {
-                let (mut tells, owed) = look.turned(&marks, &before, &told.owed, &self.offers)?;
+                let (mut tells, owed) = look.turned(&marks, &before, told, &self.offers)?;
                 tells.extend(look.in_vain(&never.difference(&told.never).cloned().collect()));
                 tells.extend(look.ended(&told.ended));
                 (tells, owed)
             }
         };
         let ends = look.open().map(|task| (task.id.clone(), Look::ends(task).count()));
-        self.owes.store(!owed.is_empty(), Ordering::SeqCst);
+        self.owes.store(!owed.rows.is_empty(), Ordering::SeqCst);
         *told = ResolvedTold {
             rows: Some(marks),
             waiting: None,
-            owed,
+            owed: owed.rows,
+            had: owed.had,
             never,
             ended: ends.collect(),
         };
