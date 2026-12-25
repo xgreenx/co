@@ -1051,7 +1051,7 @@ fn a_fresh_head_waits_for_its_first_workflow() {
     let ended_ago = |ago: Duration| {
         let ended = SystemClock.now() - ago;
         let script = ScriptedGh::new(&[Answer::ok(
-            &include_str!("../checks/signed-off-alone.json").replace("2026-12-25T05:08:16Z", &ended.to_string()),
+            include_str!("../checks/signed-off-alone.json").replace("2026-12-25T05:08:16Z", &ended.to_string()),
         )]);
         let checks = script.gh().checks(slice::from_ref(&pr)).expect("the checks");
         (checks[&pr].required_checks().to_string(), checks[&pr].outcome())
