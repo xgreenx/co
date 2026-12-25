@@ -364,10 +364,7 @@ fn a_file_is_packed_for_a_browser_that_takes_it_but_a_picture_never_is() {
 /// Break: look for the page before the route, and a company without a page gets no answers.
 #[test]
 fn without_a_page_the_routes_and_the_sign_in_answer_alone() {
-    let standing = Standing {
-        tasks: Vec::new(),
-        unread: 0,
-    };
+    let standing = Standing::default();
     let company = Company::default()
         .replies::<StartRoute>(&Reply::Answer(begun()))
         .replies::<TasksRoute>(&Reply::Answer(standing));

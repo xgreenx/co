@@ -300,7 +300,11 @@ fn a_task_whose_plan_cannot_be_read_comes_without_rows() {
     );
     page.shut("plan.md");
 
-    let Standing { tasks, unread } = page.whole();
+    let Standing {
+        tasks,
+        unread,
+        unread_in,
+    } = page.whole();
 
     let [task] = tasks.as_slice() else {
         panic!("one task: {tasks:?}");
@@ -309,6 +313,25 @@ fn a_task_whose_plan_cannot_be_read_comes_without_rows() {
         (texts([&task.goal]), task.filled, unread),
         (vec!["Sell cards."], None, 1)
     );
+    assert_eq!(unread_in.as_slice(), std::slice::from_ref(&task.id));
+}
+
+/// A task whose log does not read is missing, and only its id tells of it; a listed one leaves none. Break: name those
+/// alone that the answer holds.
+#[test]
+fn a_task_whose_log_does_not_read_is_named() {
+    let page = Page::open();
+    page.line("T-0003", "no event");
+    page.line("T-0008", "no event");
+
+    let Standing {
+        tasks,
+        unread,
+        unread_in,
+    } = page.whole();
+
+    assert_eq!((tasks.len(), unread), (1, 1));
+    assert_eq!(unread_in, ["T-0003".parse().expect("a task")]);
 }
 
 /// The projects say which repositories a decision's texts may name: without them each task lacks its decisions. Break:
@@ -319,7 +342,7 @@ fn tasks_come_without_decisions_when_the_projects_cannot_be_read() {
     page.decide("2026-12-17", "The cart is red.", held("T-0001", &[]));
     fs::remove_file(page.home.path().join("build").join("projects.toml")).expect("the projects");
 
-    let Standing { tasks, unread } = page.whole();
+    let Standing { tasks, unread, .. } = page.whole();
 
     assert_eq!((tasks.len(), unread), (1, 1));
     assert_eq!(tasks[0].decisions, []);
@@ -333,7 +356,7 @@ fn tasks_come_without_decisions_when_their_log_cannot_be_read() {
     fs::create_dir_all(&folder).expect("a folder");
     fs::write(folder.join(CURRENT), "{\"v\": 1, \"kind\": \"\n{}\n").expect("a log");
 
-    let Standing { tasks, unread } = page.whole();
+    let Standing { tasks, unread, .. } = page.whole();
 
     assert_eq!((tasks.len(), unread), (1, 1));
     assert_eq!(tasks[0].decisions, []);
