@@ -13,7 +13,7 @@ use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
     Assigned, At, Body, Build, Clock as _, Command, CommandRunner, CompanyRoles, Config, Decision, Done, Env, Home,
     Limit, MANAGER, MainRow, MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo,
-    Routing, RunError, RunRef, StaffLimits, Unassigned, Verdict,
+    Routing, RunError, RunRef, Sha, StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
