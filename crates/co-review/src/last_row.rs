@@ -229,6 +229,13 @@ impl<'r> Board<'r> {
         open.task.take_of(&one.row)
     }
 
+    /// The rows free for a role that wait for nothing, each with its task, but for those of a paused task.
+    pub(crate) fn vacant(&self) -> impl Iterator<Item = (&Arc<Task>, &Row)> {
+        let goes_on = self.tasks.iter().filter(|open| open.task.paused.is_none());
+        let rows = goes_on.flat_map(|open| open.rows.iter().map(|row| (&open.task, row)));
+        rows.filter(|(task, row)| row.free_for().is_some() && self.waits.state(&task.id, row).ready())
+    }
+
     /// What the logs of its tasks hold, each line with its task.
     pub(crate) fn events(&self) -> impl Iterator<Item = (&str, &Event)> {
         let tasks = self.tasks.iter().map(|open| &open.task);

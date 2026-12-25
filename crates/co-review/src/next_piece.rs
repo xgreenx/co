@@ -15,7 +15,7 @@ use crate::free::FreeRow;
 use crate::last_row::{Board, ENOUGH};
 
 /// So long a piece is not named to a member again.
-const NAMED: SignedDuration = SignedDuration::from_hours(24);
+pub(crate) const NAMED: SignedDuration = SignedDuration::from_hours(24);
 /// So long a free row that one member heard of is named to nobody else while another row is free.
 const OFFERED: SignedDuration = SignedDuration::from_mins(10);
 
@@ -113,11 +113,15 @@ impl fmt::Display for NextPiece {
 }
 
 /// A piece that somebody heard of.
-struct Named<'b> {
-    member: &'b str,
-    task: &'b str,
-    row: &'b str,
-    at: Timestamp,
+pub(crate) struct Named<'b> {
+    /// The member's session.
+    pub(crate) member: &'b str,
+    /// The id of its task.
+    pub(crate) task: &'b str,
+    /// The row's id.
+    pub(crate) row: &'b str,
+    /// When.
+    pub(crate) at: Timestamp,
 }
 
 impl Named<'_> {
@@ -128,7 +132,7 @@ impl Named<'_> {
 
 impl Board<'_> {
     /// The pieces named since `from`, oldest first.
-    fn named(&self, from: Timestamp) -> Vec<Named<'_>> {
+    pub(crate) fn named(&self, from: Timestamp) -> Vec<Named<'_>> {
         let mut named: Vec<Named<'_>> = self
             .events()
             .filter_map(|(task, event)| match &event.body {

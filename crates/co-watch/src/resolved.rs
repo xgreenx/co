@@ -31,7 +31,8 @@ const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Whom an offer of a free row reaches.
 pub enum Offer {
-    /// These hear it; none where each member who can take it is at work, and hears of its next piece as its turn ends.
+    /// These hear it; none where each member who can take it is at work or hears of another row now: it hears of its
+    /// next piece as its turn ends.
     Told(Vec<Tell>),
     /// No member of the staff can ever take it, with why, where there is more to say.
     Nobody(Option<String>),
@@ -45,11 +46,13 @@ pub struct Vacancy<'l> {
     pub row: &'l Row,
     /// The member who had it when it came free, by name.
     pub had: Option<&'l str>,
+    /// The sessions of the members who heard of it and did not take it: none of them hears of it again.
+    pub heard: BTreeSet<String>,
 }
 
 /// Offers free rows to the members who can take them.
 pub trait Offering: Send + 'static {
-    /// The offer of each of `rows` now, in their order.
+    /// The offer of each of `rows` now, in their order: each to one member, and no two to the same.
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal>;
 }
 
@@ -415,7 +418,12 @@ impl Look {
                     _ => None,
                 };
                 match (was, mark) {
-                    _ if Look::newly_free(row, mark, was) => free.push(Vacancy { task, row, had }),
+                    _ if Look::newly_free(row, mark, was) => free.push(Vacancy {
+                        task,
+                        row,
+                        had,
+                        heard: BTreeSet::new(),
+                    }),
                     (Some(Mark::Waits), Mark::Held | Mark::Taken(_) | Mark::Ready(_)) => {
                         tells.extend(self.opened(task, row));
                     }

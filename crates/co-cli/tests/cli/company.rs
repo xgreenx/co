@@ -47,12 +47,13 @@ use co_messages::word::AnswerRoomRoute;
 use co_review::at_rest::{GivenRest, RestRoute};
 use co_review::news::{GivenNews, NewsRoute};
 use co_review::next_piece::{GivenPiece, PieceAsk, PieceRoute};
+use co_review::passed_on::OverRoute;
 use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
-use co_store::roster::{Change, FOLDER};
+use co_store::roster::{Change, FOLDER, Roster};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, NoCarry, Step, TaskFile, Tasks};
-use co_watch::duty::Duty as _;
+use co_watch::duty::{Duty as _, Tell};
 use co_watch::event::ApprovedRoute;
 use co_watch::resolved::{Resolved as OpenRows, ResolvedTold};
 use jiff::{SignedDuration, Timestamp};
@@ -113,6 +114,8 @@ struct Queue {
     rest: Option<GivenRest>,
     /// The news of the tasks the caller runs.
     news: Option<GivenNews>,
+    /// How many turns of the caller were over.
+    over: usize,
 }
 
 /// The line of a next piece.
@@ -217,6 +220,18 @@ impl Offers {
     /// What the next pass tells, each with its member's key or its address.
     fn next(&mut self) -> Vec<(String, String)> {
         let tells = self.duty.pass(&mut self.told, Timestamp::now()).expect("a pass");
+        Offers::by_key(tells)
+    }
+
+    /// What the turn's end of the member `key` tells, each with its member's key.
+    fn over(&self, key: &str) -> Vec<(String, String)> {
+        let roster = Roster::of(&**self.duty.offers.store.reading()).expect("the roster");
+        let member = roster.by_session(&format!("local_{key}")).expect("a member");
+        Offers::by_key(self.duty.offers.pass_on(member, &roster).expect("the offers"))
+    }
+
+    /// `tells`, each with its member's key or its address.
+    fn by_key(tells: Vec<Tell>) -> Vec<(String, String)> {
         let key = |address: String| address.strip_prefix("local_").map(str::to_owned).unwrap_or(address);
         tells.into_iter().map(|tell| (key(tell.address), tell.text)).collect()
     }
@@ -306,7 +321,12 @@ impl Case {
                     Answer::of(&None::<String>)
                 }
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
+                (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),
                 (RestRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").rest),
+                (OverRoute::NAME, _, _) => {
+                    taken.1.lock().expect("the queue").over += 1;
+                    Answer::of(&())
+                }
                 (NewsRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").news),
                 (AskRoute::NAME, Some(Written::Question(question)), _) if question.what == "Which docs?" => {
                     Answer::of(&Placed {
@@ -784,6 +804,23 @@ fn a_turn_s_end_names_the_next_piece_behind_a_question_and_not_behind_a_row() {
     assert!(row.contains("What you left") && !row.contains(PIECE), "{row}");
 }
 
+/// Breaks: say it of a turn that a next piece keeps going, and the rows it names go on to somebody else at once; say it
+/// of none, and a free row stays with the first member who heard it.
+#[test]
+fn a_turn_is_over_once_nothing_keeps_it_going() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    let ends = |kept_going: bool| {
+        let input = format!(r#"{{"hook_event_name": "Stop", "stop_hook_active": {kept_going}}}"#);
+        let ran = case.co("dev-9", &["hook", "stop"], &input);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        (ran.out.contains(PIECE), post.1.lock().expect("the queue").over)
+    };
+    assert_eq!(ends(false), (true, 0), "its next piece keeps it going");
+    assert_eq!(ends(true), (false, 1), "nothing does");
+}
+
 /// Break: leave the news out of the turn's end, and the lead ends it without telling the owner.
 #[test]
 fn a_turn_s_end_names_the_news_of_the_tasks_its_member_runs() {
@@ -1080,10 +1117,11 @@ fn a_row_the_lead_ends_asks_its_owner_and_prints_the_leads_own() {
     assert_eq!(said, [last], "the lead who writes reads of dev-ring, and not of itself");
 }
 
-/// Breaks: offer a row in the command that writes it, and each developer hears it twice; offer a row to every member,
-/// and the architect or the one of another harness hears a developer's.
+/// Breaks: offer a row in the command that writes it, and a developer hears it twice; offer a row to every member,
+/// and the architect or the one of another harness hears a developer's; offer it to every developer, and dev-two is
+/// woken for the row that dev-ring takes.
 #[test]
-fn a_free_row_is_offered_by_the_daemon_alone_to_each_developer_who_can_take_it() {
+fn a_free_row_is_offered_by_the_daemon_alone_to_one_developer_who_can_take_it() {
     let case = Case::new();
     let post = case.daemon();
     case.hire("dev-ring", "developer");
@@ -1098,20 +1136,52 @@ fn a_free_row_is_offered_by_the_daemon_alone_to_each_developer_who_can_take_it()
         assert_eq!(post.inbox(key), Vec::<String>::new(), "the command offers nothing");
     }
     let offer = case.offer("", "C", row);
-    assert_eq!(
-        offers.next(),
-        [("dev-ring".to_owned(), offer.clone()), ("dev-two".to_owned(), offer)]
-    );
+    assert_eq!(offers.next(), [("dev-ring".to_owned(), offer)]);
     assert_eq!(offers.next(), []);
 }
 
+/// Breaks: keep each row with the member who heard it, and dev-b never hears row C; tell the next one again as another
+/// turn of the first ends, and dev-c hears it beside dev-b; pass on a row that was taken, and dev-c hears row D;
+/// record no offer, and row C goes back to dev-a.
+#[test]
+fn a_free_row_goes_to_the_next_member_as_the_turn_of_the_one_before_ends_without_a_take() {
+    let case = Case::new();
+    case.daemon();
+    for key in ["dev-a", "dev-b", "dev-c"] {
+        case.hire(key, "developer");
+    }
+    let mut offers = case.offers();
+    let rows = ["C", "D"].map(|id| format!("| {id}. ring | free (developer) | `build/co/{id}.py` |"));
+    let (c, d) = (case.offer("", "C", &rows[0]), case.offer("", "D", &rows[1]));
+    case.plan(&format!("{OWNED}{}\n", rows.join("\n")));
+    case.commit_plan();
+    assert_eq!(
+        offers.next(),
+        [("dev-a".to_owned(), c.clone()), ("dev-b".to_owned(), d)]
+    );
+    let ran = case.co("dev-b", &["take", &case.task, "D"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert_eq!(offers.over("dev-b"), [], "it took its row");
+    assert_eq!(offers.over("dev-c"), [], "it heard of nothing");
+    assert_eq!(
+        offers.over("dev-a"),
+        [("dev-c".to_owned(), c)],
+        "dev-b has a row to work on"
+    );
+    assert_eq!(offers.over("dev-a"), [], "the row is dev-c's to take");
+    assert_eq!(offers.over("dev-c"), [], "nobody else rests");
+}
+
 /// Breaks: drop the mark, and its offer reads like the rest; read every decision as recent, and row C,
-/// citing one from 30 h ago, is marked too; match an id as a prefix, and row D's P-00021 reads as P-0002.
+/// citing one from 30 h ago, is marked too; match an id as a prefix, and row D's P-00021 reads as P-0002; offer the
+/// rows as the plan has them, and the first at rest hears row C before the one the owner asked for.
 #[test]
 fn a_free_row_citing_a_decision_of_late_is_offered_with_a_mark() {
     let case = Case::new();
     case.daemon();
-    case.hire("dev-ring", "developer");
+    for key in ["dev-a", "dev-b", "dev-c"] {
+        case.hire(key, "developer");
+    }
     let mut offers = case.offers();
     let now = Timestamp::now();
     for (hours, source, settles, words) in [
@@ -1149,8 +1219,12 @@ fn a_free_row_citing_a_decision_of_late_is_offered_with_a_mark() {
     ];
     case.plan(&format!("{OWNED}{}\n", rows.join("\n")));
     let marked = format!("{OWNER}'s recent ask (P-0002): ");
-    let offered = [("", "C", rows[0]), ("", "D", rows[1]), (marked.as_str(), "E", rows[2])]
-        .map(|(mark, id, row)| ("dev-ring".to_owned(), case.offer(mark, id, row)));
+    let offered = [
+        ("dev-b", "", "C", rows[0]),
+        ("dev-c", "", "D", rows[1]),
+        ("dev-a", marked.as_str(), "E", rows[2]),
+    ]
+    .map(|(key, mark, id, row)| (key.to_owned(), case.offer(mark, id, row)));
     assert_eq!(offers.next(), offered);
 }
 
@@ -1226,8 +1300,8 @@ fn an_offer_ends_with_the_small_rows_for_the_same_pull_request() {
     assert_eq!(offers.next(), [("dev-ring".to_owned(), beside)]);
 }
 
-/// A freed row reaches every developer but the one at work with a row to work on; one whose request waits for its
-/// reviews hears it, and so does one at rest, with fewer than three rows to work on. Breaks: offer every developer, and dev-row hears row
+/// A freed row goes from one developer to the next, but for the one at work with a row to work on; one whose request
+/// waits for its reviews hears it, and so does one at rest, with fewer than three rows to work on. Breaks: offer every developer, and dev-row hears row
 /// D; count an open request as work, and dev-pr hears nothing; ask nobody who is at rest, and dev-rest hears nothing;
 /// count a session that is down as one at rest, and dev-down hears row D;
 /// ask one at rest whatever it has open, and dev-full, with three rows, hears row D.
@@ -1271,8 +1345,10 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     case.plan(&format!("{held}{row}\n"));
     case.commit_plan();
     let offer = case.offer("", "D", row);
-    let hearing = ["dev-pr", "dev-idle", "dev-rest"].map(|key| (key.to_owned(), offer.clone()));
-    assert_eq!(offers.next(), hearing);
+    assert_eq!(offers.next(), [("dev-pr".to_owned(), offer.clone())]);
+    assert_eq!(offers.over("dev-pr"), [("dev-idle".to_owned(), offer.clone())]);
+    assert_eq!(offers.over("dev-idle"), [("dev-rest".to_owned(), offer)]);
+    assert_eq!(offers.over("dev-rest"), []);
 }
 
 /// Break: offer the row to whoever had it, and the member just removed is offered its row back.
