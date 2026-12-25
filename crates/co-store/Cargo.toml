@@ -38,6 +38,9 @@ tracing.workspace = true
 [features]
 # test-helpers: what only the suites call: a log's lines as text, a damaged one among them.
 test-helpers = []
+# named-origin: the company's address from `CO_ORIGIN`, for suites whose repository is a folder. Only dev-dependencies
+# name it, so no build of a program holds it.
+named-origin = []
 
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }

@@ -246,7 +246,7 @@ impl<'l> Taken<'l> {
 }
 
 /// The rows of a task that `co` gave back.
-pub(crate) trait GivenBack {
+trait GivenBack {
     /// Those let-gos, oldest first.
     fn given_back(&self) -> impl Iterator<Item = &Left>;
 }

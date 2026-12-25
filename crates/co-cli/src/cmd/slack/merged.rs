@@ -6,8 +6,8 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Serves;
-use co_core::{Env, Refusal, SlackSettings, Whole as _};
-use co_slack::{RulesRoute, SettingsRoute};
+use co_core::{Env, Refusal, Whole as _};
+use co_slack::{RulesRoute, SettingsRoute, SlackSettings};
 
 use crate::main_head::MainHead;
 

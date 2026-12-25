@@ -102,8 +102,7 @@ impl Desk {
             .map(|at| format!("line {at} {} end-{at}\n", "x".repeat(400)))
             .collect();
         fs::write(clone.join("long.txt"), long).expect("a long file");
-        clone.run(&["add", "."]);
-        clone.run(&["commit", "-q", "-m", "run waits half a minute"]);
+        clone.commit_paths(&["."], "run waits half a minute");
         clone.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
         // The working tree is not what a member reads as main.
         fs::write(clone.join("src/run.rs"), "fn run() { wait(99) }\n").expect("an edit");
@@ -327,8 +326,7 @@ fn a_place_outside_and_an_answer_with_a_credential_are_refused() {
     let token = format!("ghp_{}", "a".repeat(36));
     let clone = desk.at("tool");
     fs::write(clone.join("key"), format!("{token}\n")).expect("a file");
-    clone.run(&["add", "."]);
-    clone.run(&["commit", "-q", "-m", "a key"]);
+    clone.commit_paths(&["."], "a key");
     clone.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let said = desk.refusal(r#"{"name": "read", "arguments": {"repository": "tool", "path": "key"}}"#);
     assert!(!said.contains(&token), "{said}");

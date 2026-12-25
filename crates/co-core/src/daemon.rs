@@ -161,6 +161,9 @@ pub trait Handler: Send + Sync {
     fn routes(&self) -> &'static [&'static str];
     /// Answers one request of `caller`'s; `ask` is parsed as the named route's [`Route::Ask`].
     fn handle(&self, caller: &Caller, route: &str, ask: &RawValue) -> Reply<Box<RawValue>>;
+    /// Its `answer` to an ask of `route` reached the caller while it still waited. What is true only of an answer that
+    /// somebody read is recorded here; the caller waits for none of it.
+    fn reached(&self, _route: &str, _answer: &RawValue) {}
 }
 
 /// One route's answer to any peer of the socket, in the route's own types; it is served as that route's [`Handler`].

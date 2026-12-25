@@ -6,7 +6,7 @@ use std::fmt;
 use co_core::daemon::Route;
 use co_core::{Body, DecisionId, PieceNamed, TaskId};
 use co_store::roster::Member;
-use co_store::task::Tasks as _;
+use co_store::task::{TaskFile, Tasks as _};
 use co_store::{Label, Row};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -26,7 +26,18 @@ pub struct PieceRoute;
 impl Route for PieceRoute {
     const NAME: &'static str = "piece.next";
     type Ask = PieceAsk;
-    type Answer = Option<String>;
+    type Answer = Option<GivenPiece>;
+}
+
+/// A piece on its way to its member.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GivenPiece {
+    /// The id of its task.
+    pub task: String,
+    /// What the task's log records once the member has it.
+    pub named: PieceNamed,
+    /// The line the member reads.
+    pub line: String,
 }
 
 /// When a member asks for its next piece.
@@ -61,6 +72,20 @@ pub struct NextPiece {
     pub task: String,
     /// The row.
     pub row: Row,
+}
+
+impl NextPiece {
+    /// It for `member`.
+    pub fn given(&self, member: &Member) -> GivenPiece {
+        GivenPiece {
+            task: self.task.clone(),
+            named: PieceNamed {
+                member: member.session.clone(),
+                row: self.row.id().to_owned(),
+            },
+            line: self.to_string(),
+        }
+    }
 }
 
 impl fmt::Display for NextPiece {
@@ -123,11 +148,12 @@ impl Board<'_> {
 }
 
 impl Company<'_> {
-    /// The next piece of the member that `looking` names, which the log of its task records first. Only for a member
-    /// the company names next pieces to, and none while the owner stops all work: its own rows that it can start, else
-    /// those that `co take` gives it, the free ones before those that name another member; of each, those citing a
-    /// recent ask first and then in the order of the company's list of tasks.
-    pub fn next_piece(&mut self, looking: &Looking<'_>) -> Result<Option<NextPiece>, CompanyError> {
+    /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
+    /// it. Only for a member the company names next pieces to, and none while the owner stops all work: its own rows
+    /// that it can start, else those that `co take` gives it, the free ones before those that name another member; of
+    /// each, those citing a recent ask first and then in the order of the company's list of tasks. The turn's end waits
+    /// for it, so it reads the store's index and files and starts no git: a take checks what is committed.
+    pub fn next_piece(&self, looking: &Looking<'_>) -> Result<Option<NextPiece>, CompanyError> {
         let Looking {
             member,
             ask,
@@ -142,10 +168,10 @@ impl Company<'_> {
         if roster.hold.is_some() {
             return Ok(None);
         }
-        let snapshot = self.store.as_ref().snapshot()?;
-        let listing = snapshot.tasks()?;
+        let listing = self.store.tasks()?;
         let told = self.questions_of(&listing.tasks)?;
-        let board = Board::of(roster.members(), listing, |id| snapshot.planned(id), now, &told)?;
+        let plan = |id: &str| self.store.text(id, TaskFile::Plan);
+        let board = Board::of(roster.members(), listing, plan, now, &told)?;
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
         let mine: Vec<&Named<'_>> = named.iter().filter(|one| one.member == member.session).collect();
         let mut own = board.to_start(member);
@@ -165,15 +191,15 @@ impl Company<'_> {
         let offered = |piece: &FreeRow| named.iter().any(|one| one.at >= lately && one.is(piece));
         let mut free: Vec<FreeRow> = free.into_iter().filter(new).collect();
         free.sort_by_key(|piece| (piece.meant_for().is_some(), offered(piece)));
-        let Some(FreeRow { task, row }) = own.into_iter().find(new).or_else(|| free.into_iter().next()) else {
-            return Ok(None);
-        };
-        let piece = PieceNamed {
-            member: member.session.clone(),
-            row: row.id().to_owned(),
-        };
+        let next = own.into_iter().find(new).or_else(|| free.into_iter().next());
+        Ok(next.map(|FreeRow { task, row }| NextPiece { task, row }))
+    }
+
+    /// Records that its member has `piece`, so it is named to that member no more today.
+    pub fn piece_reached(&mut self, piece: GivenPiece) -> Result<(), CompanyError> {
+        let GivenPiece { task, named, .. } = piece;
         let store = self.store;
-        store.write(|write| self.append(write, &task, piece.into(), None))?;
-        Ok(Some(NextPiece { task, row }))
+        store.write(|write| self.append(write, &task, named.into(), None))?;
+        Ok(())
     }
 }

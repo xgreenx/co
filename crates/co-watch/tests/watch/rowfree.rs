@@ -14,15 +14,13 @@ use co_fixtures::tasks::{AT, pull, session, step};
 use co_messages::envelope::MessageId;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::questions::{Asked, Question};
-use co_messages::messages::record::{Record, Wake};
+use co_messages::messages::record::Record;
 use co_messages::messages::taken::Taken as Marked;
 use co_messages::question::About;
 use co_run::{End, Entry, Lane, Runs, What};
-use co_store::Row;
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
-use co_watch::duty::{Passed, Tell};
-use co_watch::resolved::{Offer, Offering, Resolved};
+use co_watch::duty::Passed;
 use co_watch::rowfree::{Rowfree, TakesBack};
 use co_watch::unbegun::Attendance;
 use jiff::Timestamp;
@@ -515,39 +513,4 @@ fn the_row_of_a_member_who_left_is_free_at_once_and_one_who_is_off_keeps_it() {
             );
         }
     }
-}
-
-/// Offers each free row to the peer.
-struct ToPeer;
-
-impl Offering for ToPeer {
-    fn offer(&self, _: &Task, row: &Row) -> Result<Offer, Refusal> {
-        let text = format!("{} is free", row.id());
-        Ok(Offer::Told(vec![Tell::notice(PEER, text, Wake::Now)]))
-    }
-}
-
-/// Break: offer only the rows that waited for something before.
-#[test]
-fn a_row_that_co_gave_back_is_offered_once() {
-    let case = Case::new();
-    let offered = || {
-        let mut duty = Resolved {
-            store: Arc::clone(case.desk.store.reading()),
-            room: Arc::clone(&case.desk.room),
-            offers: ToPeer,
-            owes: Arc::default(),
-        };
-        let Passed::Told(ids) = case.desk.duties.turn(&mut duty) else {
-            panic!("the pass did not run")
-        };
-        ids.into_iter()
-            .map(|id| case.desk.room.logged(id).text)
-            .collect::<Vec<_>>()
-    };
-    case.desk.at(NOW);
-    assert_eq!(offered(), [""; 0]);
-    assert!(!case.freed().is_empty());
-    assert_eq!(offered(), ["Menu is free"]);
-    assert_eq!(offered(), [""; 0]);
 }

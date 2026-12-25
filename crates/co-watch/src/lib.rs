@@ -54,6 +54,7 @@ pub mod selfmerge;
 pub mod slots;
 pub mod state;
 pub mod storelink;
+pub mod stuck;
 pub mod tried;
 pub mod unbegun;
 pub mod unnamed;

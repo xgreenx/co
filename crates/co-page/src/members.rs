@@ -33,7 +33,7 @@ pub struct Member {
     pub role: Option<Line>,
     /// What it does.
     pub state: Presence,
-    /// Since when it works or idles; none in any other state, and where its session does not say.
+    /// Since when it works, is stuck or idles; none in any other state, and where its session does not say.
     pub since: Option<At>,
 }
 
