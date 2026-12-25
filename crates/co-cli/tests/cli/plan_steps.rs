@@ -245,3 +245,28 @@ fn a_step_with_a_credential_is_refused_and_kept_nowhere() {
         Ok("0 of 0 steps done\n")
     );
 }
+
+/// Breaks: lose the marks of a row that gets another name; say that its steps stayed behind though they went along; or
+/// take over the steps of a row that has none.
+#[test]
+fn a_row_that_gets_another_name_takes_its_steps_along() {
+    let desk = Rows::new();
+    desk.writes("developer", "Page", "draw it\nprint it\nsee it live")
+        .expect("steps");
+    desk.steps("developer", "Page", &["--done", "1"]).expect("a mark");
+    let renamed = PLAN.replace("Page:", "Sheet:");
+    let given = |from: &str| {
+        desk.0
+            .saved("steps.md", &format!("Sheet:\n- from {}/{from}\n", desk.0.task()))
+    };
+    let why = desk
+        .plans(&renamed, &["--steps-file", &given("Fee")])
+        .expect_err("a refusal");
+    assert!(why.contains("/Fee has no steps that "), "{why}");
+    assert_eq!(desk.0.plan(), PLAN);
+
+    let told = desk.plans(&renamed, &["--steps-file", &given("Page")]).expect("a plan");
+    assert!(!told.contains("stay behind"), "{told}");
+    let steps = "1 of 3 steps done\n1. done: draw it\n2. open: print it\n3. open: see it live\n";
+    assert_eq!(desk.steps("developer", "Sheet", &[]).as_deref(), Ok(steps));
+}

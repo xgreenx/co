@@ -3,7 +3,7 @@
 use co_core::{At, MANAGER, Refusal, TEAM_LEAD, TaskId};
 use co_store::called::called;
 use co_store::order::Subtask;
-use co_store::steps::{RowList, RowStep, RowSteps, StepList, StepRow, Steps};
+use co_store::steps::{GivenSteps, RowList, RowStep, RowSteps, StepList, StepRow, Steps};
 use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
 use co_store::{Plan, Points};
@@ -21,20 +21,19 @@ pub struct Stepped {
 }
 
 impl Company<'_> {
-    /// Writes `list` as the steps of `row`, for one of its owners or the task's team lead or manager. A step whose text
+    /// Writes `given` as the steps of `row`, for one of its owners or the task's team lead or manager. A step whose text
     /// stays keeps its mark.
-    pub fn write_steps(&mut self, row: &Subtask, list: StepList) -> Result<Stepped, CompanyError> {
+    pub fn write_steps(&mut self, row: &Subtask, given: &GivenSteps) -> Result<Stepped, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let points = self.stepped_row(write, row)?;
-            self.fits(row, points, &list)?;
+            let lines = self.step_lines(write, row, points, given)?;
             let before = RowSteps::written(&*write, row.task.as_str())?;
             let before = before.of_row(&row.row).cloned().unwrap_or_default();
-            let lost = before.undone_by(&list).cloned().collect();
-            let line = StepRow::written(At::from(write.now()), &self.session.id, &row.row, list);
+            let steps = self.add_steps(write, row, &lines)?;
             Ok(Stepped {
-                steps: self.add_step(write, row, line)?,
-                lost,
+                lost: before.undone_by(&steps).cloned().collect(),
+                steps,
             })
         })
     }
@@ -63,7 +62,7 @@ impl Company<'_> {
             }
             let line = StepRow::done(At::from(write.now()), &self.session.id, &row.row, &step.text);
             Ok(Stepped {
-                steps: self.add_step(write, row, line)?,
+                steps: self.add_steps(write, row, &[line])?,
                 lost: Vec::new(),
             })
         })
@@ -93,24 +92,52 @@ impl Company<'_> {
         list.iter().try_for_each(|step| self.clean(&step.to_string()))
     }
 
-    /// The lines that hold the steps `rewrite` gives with the plan `text`, written at `at`: each for a row that stands
-    /// there.
-    pub(crate) fn step_rows(&self, at: At, rewrite: &Rewrite<'_>, text: &str) -> Result<Vec<StepRow>, Refusal> {
+    /// The lines that hold `given` as the steps of `row`, a row of `points`.
+    fn step_lines(
+        &self,
+        write: &Write<'_>,
+        row: &Subtask,
+        points: Option<Points>,
+        given: &GivenSteps,
+    ) -> Result<Vec<StepRow>, CompanyError> {
+        let (at, session) = (At::from(write.now()), &self.session.id);
+        match given {
+            GivenSteps::List(list) => {
+                self.fits(row, points, list)?;
+                Ok(vec![StepRow::written(at, session, &row.row, list.clone())])
+            }
+            GivenSteps::From(from) => {
+                let held = RowSteps::written(write, from.task.as_str())?;
+                let steps = held
+                    .of_row(&from.row)
+                    .ok_or_else(|| Refusal::new(format!("{from} has no steps that {row} could take over")))?;
+                Ok(StepRow::moved(at, session, &row.row, from, steps))
+            }
+        }
+    }
+
+    /// The lines that hold the steps `rewrite` gives with the plan `text`, each for a row that stands there.
+    pub(crate) fn step_rows(
+        &self,
+        write: &Write<'_>,
+        rewrite: &Rewrite<'_>,
+        text: &str,
+    ) -> Result<Vec<StepRow>, CompanyError> {
         let plan = Plan::from(text);
-        let line = |RowList { row, steps }: &RowList| {
+        let mut lines = Vec::new();
+        for RowList { row, steps } in rewrite.steps {
             let stands = plan.one_row(row).map_err(Refusal::of)?;
             let named = Subtask {
                 task: rewrite.task_id.clone(),
                 row: row.clone(),
             };
-            self.fits(&named, stands.points, steps)?;
-            Ok(StepRow::written(at, &self.session.id, row, steps.clone()))
-        };
-        rewrite.steps.iter().map(line).collect()
+            lines.extend(self.step_lines(write, &named, stands.points, steps)?);
+        }
+        Ok(lines)
     }
 
-    /// The steps that the write `planned` of a plan of `task` left behind: those of each row that was open and whose name
-    /// the plan has no more.
+    /// The steps that the write `planned` of a plan of `task` left behind: those of each row that was open, whose name
+    /// the plan has no more and whose steps no other row of it took over.
     pub fn steps_left(&self, task: &TaskId, planned: &Planned) -> Result<Vec<(String, Steps)>, CompanyError> {
         if planned.file != HandFile::Plan {
             return Ok(Vec::new());
@@ -122,9 +149,17 @@ impl Company<'_> {
             return Ok(Vec::new());
         }
         let steps = RowSteps::of(&**self.store, task.as_str())?;
-        let left = gone
-            .iter()
-            .filter_map(|row| Some((row.id().to_owned(), steps.of_row(row.id())?.clone())));
+        let left = gone.iter().filter_map(|row| {
+            let from = Subtask {
+                task: task.clone(),
+                row: row.id().to_owned(),
+            };
+            let went = after
+                .iter()
+                .any(|stands| steps.of_row(stands.id()).is_some_and(|steps| steps.came_from(&from)));
+            let left = steps.of_row(row.id()).filter(|_| !went)?;
+            Some((from.row, left.clone()))
+        });
         Ok(left.collect())
     }
 
@@ -151,8 +186,8 @@ impl Company<'_> {
         Ok(row.points)
     }
 
-    fn add_step(&self, write: &mut Write<'_>, row: &Subtask, line: StepRow) -> Result<Steps, CompanyError> {
-        write.add_task_rows(row.task.as_str(), &[line], "steps")?;
+    fn add_steps(&self, write: &mut Write<'_>, row: &Subtask, lines: &[StepRow]) -> Result<Steps, CompanyError> {
+        write.add_task_rows(row.task.as_str(), lines, "steps")?;
         let steps = RowSteps::of(&*write, row.task.as_str())?;
         Ok(steps.of_row(&row.row).cloned().unwrap_or_default())
     }

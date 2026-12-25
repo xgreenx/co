@@ -3,7 +3,7 @@
 
 use co_core::{Refusal, TaskId};
 use co_store::Plan;
-use co_store::steps::{RowList, StepList};
+use co_store::steps::{GivenSteps, RowList};
 use co_store::task::Tasks as _;
 use co_store::{NewCell, RowError};
 
@@ -23,7 +23,7 @@ pub struct RowWrite<'a> {
     /// What comes behind the text of its first cell; of a new row, that text.
     pub more: Option<&'a str>,
     /// The steps in which it is built, where they come with it.
-    pub steps: Option<&'a StepList>,
+    pub steps: Option<&'a GivenSteps>,
 }
 
 impl RowWrite<'_> {
