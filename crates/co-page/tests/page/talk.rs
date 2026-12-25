@@ -776,7 +776,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
     let ids = |talk: &Talk| -> Vec<u32> {
         let word = |entry: &Entry| match &entry.what {
             What::Word { id, .. } => Some(id.number()),
-            What::Said { .. } | What::Answer { .. } => None,
+            What::Said { .. } | What::Answer { .. } | What::Question { .. } | What::Merged { .. } => None,
         };
         talk.entries.iter().filter_map(word).collect()
     };
