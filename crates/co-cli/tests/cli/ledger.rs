@@ -31,7 +31,7 @@ use co_fixtures::tasks::{TaskFolder, URL, pull, session, subject, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{Association, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach, Wanted};
-use co_ledger::notes::{self, Event, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
+use co_ledger::notes::{self, Event, Form, Move, Moving, Needed, Notes, On, Shown, Source, Topic, Without};
 use co_ledger::{Day, Signature};
 use co_messages::awaited::{Item, Link, ListRoute};
 use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
@@ -193,6 +193,7 @@ impl Desk {
 
     fn remind(&self, key: &str, command: RemindCommand) -> Result<String, Refusal> {
         self.by(key, |office| command.run(office))
+            .map(|reminded| reminded.to_string())
     }
 
     fn recall(&self, terms: &[&str], all: bool) -> Result<String, Refusal> {
@@ -865,6 +866,54 @@ fn a_decision_reads_its_words_from_a_file_and_a_refused_one_writes_nothing() -> 
     Ok(())
 }
 
+/// Breaks: let a stranger or another role end a look; let a row that no plan has in; or name the wrong lead for a finding.
+#[test]
+fn a_member_writes_a_later_look_and_its_role_ends_it() -> Outcome {
+    let desk = Desk::open();
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), ROWS)?;
+    let add = |row: &str| -> Result<RemindCommand, Box<dyn Error>> {
+        Ok(RemindCommand::Add(RemindAdd {
+            due: "2026-11-05".parse()?,
+            text: "loaves a day, 40 before".to_owned(),
+            link: None,
+            row: Some(format!("{}/{row}", desk.task).parse()?),
+        }))
+    };
+    let done = |fails: &str| -> Result<RemindCommand, Box<dyn Error>> {
+        Ok(RemindCommand::Done(RemindDone {
+            id: "R-0001".parse()?,
+            seen: None,
+            fails: Some(fails.to_owned()),
+        }))
+    };
+    assert!(
+        desk.remind("developer", add("Z")?)
+            .is_err_and(|why| why.reason().ends_with("is no row of its task's plan"))
+    );
+    assert!(desk.remind("nobody", add("A")?).is_err());
+    let task = &desk.task;
+    assert_eq!(
+        desk.remind("developer", add("A")?)?,
+        format!("R-0001 at {task}/A due 2026-11-05: loaves a day, 40 before\n")
+    );
+
+    let refused = desk
+        .remind("architect", done("30 loaves")?)
+        .map_err(|why| why.to_string());
+    assert!(refused.is_err_and(|why| why.contains("the later look R-0001 belongs to")));
+    let ended = desk.by("developer", |office| match done("30 loaves") {
+        Ok(command) => command.run(office),
+        Err(error) => Err(Refusal::new(error.to_string())),
+    })?;
+
+    assert_eq!(ended.to_string(), "R-0001 done\n");
+    assert_eq!(
+        ended.broken.map(|broken| broken.row.to_string()),
+        Some(format!("{task}/A"))
+    );
+    Ok(())
+}
+
 /// test_only_the_manager_writes_reminders, with the move between.
 #[test]
 fn only_the_manager_writes_reminders() -> Outcome {
@@ -874,6 +923,7 @@ fn only_the_manager_writes_reminders() -> Outcome {
             due: day("2026-11-05"),
             text: text.into(),
             link: None,
+            row: None,
         })
     };
     assert_eq!(
@@ -890,7 +940,11 @@ fn only_the_manager_writes_reminders() -> Outcome {
         due: day("2026-11-09"),
     });
     assert_eq!(desk.remind("manager", moved)?, "R-0001 due 2026-11-09, postponed 1\n");
-    let done = RemindCommand::Done(RemindDone { id: "R-0001".parse()? });
+    let done = RemindCommand::Done(RemindDone {
+        id: "R-0001".parse()?,
+        seen: None,
+        fails: None,
+    });
     assert_eq!(desk.remind("manager", done)?, "R-0001 done\n");
     assert_eq!(desk.log("reminders")?.lines().count(), 3);
     Ok(())
@@ -1242,6 +1296,7 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
         due: day("2026-10-07"),
         text: "Decide who opens the shop on Monday".into(),
         link: None,
+        row: None,
     });
     desk.remind("manager", reminder)?;
 
@@ -1341,13 +1396,18 @@ fn needs_tells_a_closed_tasks_blocker_by_its_number_to_who_is_no_member() -> Out
     Ok(())
 }
 
-/// The note `text` for `roles`, which answers `question` under `topic`.
-fn note(text: &str, topic: &str, question: &str, roles: &[&str]) -> Form {
+/// The note `text` for `roles`, which a call that holds `word` brings.
+fn note(text: &str, word: &str, roles: &[&str]) -> Form {
     Form {
         text: text.parse().expect("a note's text"),
-        needed: Needed::Topic(Topic {
-            topic: topic.to_owned(),
-            question: question.to_owned(),
+        needed: Needed::Event(Event {
+            on: On::Call,
+            has: vec![vec![word.to_owned()].try_into().expect("a word")],
+            lacks: Vec::new(),
+            command: Vec::new(),
+            seen: Shown::Unshown {
+                why: "made here".to_owned(),
+            },
         }),
         program: None,
         without: Without::Unshown {
@@ -1361,11 +1421,11 @@ fn note(text: &str, topic: &str, question: &str, roles: &[&str]) -> Form {
     }
 }
 
-/// A note on `text`, asked for by `question`, that rests on `source`.
-fn resting(text: &str, question: &str, source: Source) -> Form {
+/// A note on `text` that rests on `source`.
+fn resting(text: &str, source: Source) -> Form {
     Form {
         source,
-        ..note(text, "releases", question, &["developer"])
+        ..note(text, "df", &["developer"])
     }
 }
 
@@ -1420,15 +1480,10 @@ fn a_replacing_decision_brings_its_notes_back_and_names_the_nearest() -> Outcome
     desk.add("manager", decision("release on Fridays"))?;
     let back = desk.shown(resting(
         "Release on Fridays.",
-        "When is a release?",
         Source::Decision { id: "P-0001".parse()? },
     ))?;
-    let near = desk.shown(resting(
-        "A release waits for its checks.",
-        "What does a release need?",
-        flow(),
-    ))?;
-    let far = desk.shown(resting("Quote zsh globs.", "Why is a glob refused?", flow()))?;
+    let near = desk.shown(resting("A release waits for its checks.", flow()))?;
+    let far = desk.shown(resting("Quote zsh globs.", flow()))?;
     let printed = desk.add(
         "manager",
         DecisionAdd {
@@ -1469,13 +1524,19 @@ fn unasked(_: &Event) -> Result<Told, Refusal> {
     Err(Refusal::new("nobody looks for an event here"))
 }
 
-/// Breaks: record an event without `--save`, or without a word of where it would have come; keep a note in the list that has its reason; or let a reason
-/// stand beside an event.
+/// Breaks: record an event without `--save`, or without a word of where it would have come; or take a reason for one.
 #[test]
-fn a_note_is_given_what_brings_it_or_why_nothing_can() -> Outcome {
+fn a_note_is_given_the_event_that_brings_it() -> Outcome {
     let desk = Desk::open();
-    let glob = desk.shown(resting("Quote zsh globs.", "Why is a glob refused?", flow()))?;
-    let tone = desk.shown(resting("Keep the owner's tense.", "How close do I stay?", flow()))?;
+    let bare = |text: &str, question: &str| Form {
+        needed: Needed::Topic(Topic {
+            topic: "habits".to_owned(),
+            question: question.to_owned(),
+        }),
+        ..resting(text, flow())
+    };
+    let glob = desk.shown(bare("Quote zsh globs.", "Why is a glob refused?"))?;
+    let tone = desk.shown(bare("Keep the owner's tense.", "How close do I stay?"))?;
     let give = |id: Option<NoteId>, body: &str, save: bool| {
         let file = desk.folder.root().join("moment.txt");
         fs::write(&file, body).expect("the lines");
@@ -1509,20 +1570,15 @@ fn a_note_is_given_what_brings_it_or_why_nothing_can() -> Outcome {
         looked.starts_with(&format!("{places}Did these need N-0001?")),
         "{looked}"
     );
-    let bare = Notes::of(desk.folder.store())?;
-    assert_eq!(
-        bare.live().filter(|note| note.lacks_moment()).count(),
-        2,
-        "nothing is kept"
-    );
+    assert_eq!(Notes::of(desk.folder.store())?.shown().count(), 0, "nothing is kept");
     assert_eq!(
         give(Some(glob), event, true)?,
         format!("{places}N-0001 comes by itself at its answer\n")
     );
     let why = "unseen: it is a judgement while one writes";
-    assert!(give(Some(glob), why, false).is_err(), "an event brings it");
-    assert_eq!(give(Some(tone), why, false)?, "N-0002 says why nothing brings it\n");
-    assert_eq!(give(None, "", false)?, "");
+    let refused = give(Some(tone), why, true).expect_err("no event").to_string();
+    assert!(refused.contains("co gripe"), "{refused}");
+    assert_eq!(give(None, "", false)?, "N-0002 Keep the owner's tense.\n");
     let wrong = give(Some(tone), "on: answer", true).expect_err("no words").to_string();
     assert!(wrong.contains("an event needs the words that stand in it"), "{wrong}");
     Ok(())
@@ -1532,7 +1588,7 @@ fn a_note_is_given_what_brings_it_or_why_nothing_can() -> Outcome {
 #[test]
 fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
     let desk = Desk::open();
-    let id = desk.shown(resting("Quote zsh globs.", "Why is a glob refused?", flow()))?;
+    let id = desk.shown(resting("Quote zsh globs.", flow()))?;
     let recheck = NoteCommand::Recheck(NoteRecheck {
         id,
         because: "bash now".into(),
@@ -1566,45 +1622,37 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let desk = Desk::open();
     let now: At = NOW.parse()?;
     let disk = "Clean the build output of a clone nobody builds in.";
+    let topic = |topic: &str, question: &str| {
+        Some(Topic {
+            topic: topic.to_owned(),
+            question: question.to_owned(),
+        })
+    };
+    let parsers = Form {
+        learned_in: Some("acme-labs/parser".to_owned()),
+        ..note("The parser's disk holds its database.", "df", &["manager"])
+    };
     let forms = [
         (
-            note(disk, "disk", "What do I clean when the disk is full?", &["manager"]),
+            note(disk, "df", &["manager"]),
+            topic("disk", "What do I clean when the disk is full?"),
             true,
         ),
         (
-            note(
-                "A full disk stops every build.",
-                "builds",
-                "Why does no build start?",
-                &[],
-            ),
+            note("A full disk stops every build.", "df", &[]),
+            topic("builds", "Why does no build start?"),
             true,
         ),
         (
-            note(
-                "The lane's lock lives on the disk.",
-                "lane",
-                "Where is the lock?",
-                &["developer"],
-            ),
+            note("The lane's lock lives on the disk.", "df", &["developer"]),
+            topic("lane", "Where is the lock?"),
             true,
         ),
-        (note("The disk is new.", "hardware", "Which disk is it?", &[]), false),
-        (
-            Form {
-                learned_in: Some("acme-labs/parser".to_owned()),
-                ..note(
-                    "The parser's disk holds its database.",
-                    "parser",
-                    "Where is its database?",
-                    &["manager"],
-                )
-            },
-            true,
-        ),
+        (note("The disk is new.", "df", &[]), None, false),
+        (parsers, topic("parser", "Where is its database?"), true),
     ];
     desk.folder.store().write(|write| {
-        for (form, live) in forms {
+        for (form, found, live) in forms {
             let known = Notes::of(write)?;
             let (standing, line) = known.add(form.checked(&desk.config.approvals)?, "dev-1", None, now)?;
             write.add_rows(&[line], "note")?;
@@ -1615,7 +1663,7 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
                     Moving {
                         to: Move::Live {
                             topic: None,
-                            found: None,
+                            found,
                             text: None,
                         },
                         because: "read",

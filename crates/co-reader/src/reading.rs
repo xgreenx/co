@@ -66,15 +66,13 @@ pub struct Answer {
     pub decisions: Option<Check>,
     /// Whether it covers each note it replaces, or shows it wrong; asked only of a note that replaces one.
     pub replaces: Option<Check>,
-    /// Whether its event comes when it is needed, or its question is what a member would ask. A no turns that down and
-    /// not the note.
+    /// Whether its event comes when it is needed.
     pub moment: Option<Check>,
     /// Each shown place, useful or not.
     pub places: Vec<Hit>,
     /// The words that would make the event hit the act; empty when it does, or when none would.
     pub event: String,
-    /// What the note is found by once its event or question is turned down; asked of every note, since the shown places
-    /// can turn an event down where `moment` holds.
+    /// What a question finds the note by, beside its event.
     pub topic: Topic,
     /// What a program or a changed default could do in its place; empty when none could.
     pub program: String,
@@ -85,15 +83,6 @@ pub struct Answer {
     /// Whether the text put right tells members to do the same as before, with every condition and exception of its
     /// source; asked only with `changes`.
     pub same: Option<Check>,
-}
-
-/// An event or a question turned down.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Turned {
-    /// The topic and question the note is found by.
-    pub topic: Topic,
-    /// Why, and which words would make the event hit the act.
-    pub why: String,
 }
 
 /// A text put right.
@@ -110,8 +99,6 @@ pub struct Mended {
 pub enum Verdict {
     /// It does.
     Live {
-        /// What it is found by in place of its own event or question; none when its own stands.
-        turned: Option<Turned>,
         /// Its text put right; none when its own stands.
         mended: Option<Mended>,
     },
@@ -129,8 +116,6 @@ pub enum Verdict {
 pub struct Session<'s> {
     /// The note's text.
     pub text: &'s str,
-    /// Whether the note names an event.
-    pub event: bool,
     /// Whether it replaces other notes.
     pub replaces: bool,
     /// The look-ups that were answered, by number.
@@ -202,14 +187,12 @@ impl Answer {
             .any(|(name, check, _)| questions.contains(name) && check.is_some_and(|check| !check.holds))
     }
 
-    /// What the note is found by in place of its own event or question; none when its own stands. An event stands on a
-    /// yes and on at least half of the shown places.
-    fn turned(&self) -> Result<Option<Turned>, Unproved> {
+    /// Why the note's event is turned down, and which words would make it hit the act; none when it stands: on a yes and
+    /// on at least half of the shown places.
+    fn turned(&self) -> Option<String> {
         let useful = self.places.iter().filter(|hit| hit.useful).count();
         let noise = useful * 2 < self.places.len();
-        let Some(moment) = self.moment.as_ref().filter(|check| noise || !check.holds) else {
-            return Ok(None);
-        };
+        let moment = self.moment.as_ref().filter(|check| noise || !check.holds)?;
         let hits = match self.places.len() {
             0 => String::new(),
             shown => format!(" It helps at {useful} of {shown} places."),
@@ -218,13 +201,7 @@ impl Answer {
             "" => String::new(),
             words => format!(" Better: {words}"),
         };
-        if self.topic.topic.trim().is_empty() || self.topic.question.trim().is_empty() {
-            return Err(Unproved::Missing("topic"));
-        }
-        Ok(Some(Turned {
-            topic: self.topic.clone(),
-            why: format!("{}{hits}{words}", moment.why.trim()),
-        }))
+        Some(format!("{}{hits}{words}", moment.why.trim()))
     }
 
     /// `text` with its changes; none without one.
@@ -247,13 +224,11 @@ impl Answer {
 
     /// The verdict, once each look-up it rests on was answered in `session`.
     ///
-    /// A no on what the note is worth, or on what it replaces, turns it away. So does a no on whether it is new, unless
-    /// its own event brings it. A no on its source, on today or on the decisions turns it away too, unless changes the
-    /// look-ups show put its text right and it still tells members to do the same. A no on its moment turns down its
-    /// event or question alone.
+    /// A no on what the note is worth, on what it replaces or on its moment turns it away. A no on whether it is new does
+    /// not, since its event brings at the act what is said elsewhere. A no on its source, on today or on the decisions
+    /// turns it away too, unless changes the look-ups show put its text right and it still tells members to do the same.
     pub fn verdict(&self, session: Session<'_>) -> Result<Verdict, Unproved> {
-        let known = self.denied(&["new"]);
-        let lost = self.denied(&["worth", "replaces"]) || (known && !session.event);
+        let lost = self.denied(&["worth", "replaces"]);
         let wrong = self.denied(&["source", "today", "decisions"]);
         let refused = lost || (wrong && self.changes.is_empty());
         for (name, check, looked) in self.checks() {
@@ -274,26 +249,26 @@ impl Answer {
                 text: None,
             });
         }
-        let turned = self.turned()?;
-        if let Some(new) = self.new.as_ref().filter(|new| !new.holds && turned.is_some()) {
-            return Ok(Verdict::Refused {
-                why: format!(
-                    "We have it already, and its event does not bring it when it is needed: {}",
-                    new.why.trim()
-                ),
-                text: None,
-            });
-        }
-        let Some(text) = self.mended(session.text)? else {
-            return Ok(Verdict::Live { turned, mended: None });
-        };
+        let text = self.mended(session.text)?;
         if !self.changes.iter().all(|change| change.proved(session.answered)) {
             return Err(Unproved::Bare("a change"));
         }
+        if let Some(turned) = self.turned() {
+            let why = match self.new.as_ref().filter(|new| !new.holds) {
+                Some(new) => format!(
+                    "We have it already, and its event does not bring it when it is needed: {}",
+                    new.why.trim()
+                ),
+                None => format!("Its event does not bring it when it is needed: {turned}"),
+            };
+            return Ok(Verdict::Refused { why, text });
+        }
+        let Some(text) = text else {
+            return Ok(Verdict::Live { mended: None });
+        };
         let why = self.said()?;
         Ok(match self.same.as_ref().ok_or(Unproved::Missing("same"))?.holds {
             true => Verdict::Live {
-                turned,
                 mended: Some(Mended { text, why }),
             },
             false => Verdict::Refused { why, text: Some(text) },
