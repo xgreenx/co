@@ -15,7 +15,7 @@ use co_core::{
     At, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef, Refusal, Sha,
     ShortSha as _, StaffRow, TEAM_LEAD,
 };
-use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, Known};
+use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, KeptCarry};
 use co_messages::members::{KeptStaff, Members};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
@@ -54,8 +54,8 @@ pub struct Calls<G, A> {
     pub sends: WatcherSends,
     /// GitHub, which tells each request's newest commit and its files.
     pub github: Arc<G>,
-    /// The commits' parents, by which a merge of the base carries a verdict.
-    pub known: Known,
+    /// Which earlier verdicts count at a head, kept by the events that come.
+    pub carry: Arc<KeptCarry>,
     /// Which reviews a request needs.
     pub config: Config,
     /// Who is at work, at rest or off.
@@ -407,7 +407,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
 
     /// The open seats of each of `open`, which GitHub told as ready, and the requests of which that is not known.
     fn vacancies(&mut self, open: &[Open]) -> (HashMap<PullRequestRef, Vec<Vacant>>, BTreeSet<String>) {
-        let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
+        let reads = Arc::clone(&self.carry);
+        let mut carry = reads.carry();
         let (mut vacant, mut kept, mut unknown) = (HashMap::new(), HashMap::new(), BTreeSet::new());
         for one in open {
             let Some(live) = self.looked.live.get(&one.pr) else {
