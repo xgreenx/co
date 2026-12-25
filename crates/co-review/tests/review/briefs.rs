@@ -1,9 +1,9 @@
 //! What `co plan` tells the members a written row names, and to whom a row it frees goes.
 
 use std::collections::BTreeSet;
-use std::fs;
+use std::{fs, slice};
 
-use co_core::{Limit, Never, StaffLimits};
+use co_core::{Limit, Never, ReposAdded, StaffLimits};
 use co_fixtures::member_name;
 use co_review::plan::{Freed, HandFile, Planned};
 use co_review::take::{Taker, Takes};
@@ -11,7 +11,7 @@ use co_store::Plan;
 use co_store::roster::{Roster, Session};
 use co_store::task::{Task, Tasks};
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{Desk, Outcome, SECOND_REPO};
 
 /// A plan whose row A the developer owns.
 const OWNED: &str = "| task | owner | files it owns |\n|---|---|---|\n\
@@ -143,6 +143,44 @@ fn a_free_row_naming_no_repo_of_a_multi_repo_task_is_told_to_its_writer_and_offe
     assert_eq!(said(&written, &edited), Vec::<String>::new());
     let named = written.replace("`build", &format!("{}: `build", task.repos[0]));
     assert_eq!(said(OWNED, &named), Vec::<String>::new());
+    Ok(())
+}
+
+/// Breaks: take a repository of the task for a foreign one; compare no row before, and each later write says it again;
+/// name a task that is not the only one with it.
+#[test]
+fn a_row_that_names_a_repo_of_another_task_is_told_once() -> Outcome {
+    let desk = Desk::open()?;
+    let other = desk.open_task("Bus times")?;
+    let more = ReposAdded {
+        repos: vec![SECOND_REPO.to_owned()],
+    };
+    desk.write_to(&other, "manager", more.clone())?;
+    let task = desk.store().load(&desk.task)?;
+    let said = |before: &str, after: &str| -> Outcome<Vec<String>> {
+        Ok(planned(before, after).astray(&task, &desk.store().tasks()?.tasks))
+    };
+    let told = |holder: &str| {
+        format!(
+            "C names {SECOND_REPO}, which {0} does not have{holder}. Where the row changes it, the manager adds it: `co \
+             task repos {0} add {SECOND_REPO}`",
+            task.id
+        )
+    };
+    let alone = told(&format!("; {other} has it"));
+    let row = |files: &str| format!("{OWNED}| C. ring | free (developer) | {files} |\n");
+    let named = row(&format!("`src` of {SECOND_REPO}"));
+    let linked = row(&format!("https://github.com/{SECOND_REPO}/pull/7"));
+    for written in [&named, &linked] {
+        assert_eq!(said(OWNED, written)?, slice::from_ref(&alone));
+    }
+    assert_eq!(said(&named, &linked)?, Vec::<String>::new(), "it was told");
+    let own = row(&format!("`src` of {}", task.repos[0]));
+    assert_eq!(said(OWNED, &own)?, Vec::<String>::new());
+
+    let third = desk.open_task("Recipe book")?;
+    desk.write_to(&third, "manager", more)?;
+    assert_eq!(said(OWNED, &named)?, [told("")], "two tasks have it");
     Ok(())
 }
 

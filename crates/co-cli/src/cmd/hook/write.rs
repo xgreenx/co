@@ -5,7 +5,7 @@
 //! company's checkout and its worktrees.
 //!
 //! While `build/shell.toml` has `closed = true`, a Bash or Monitor line that names a path `.claude/settings.json` closes is
-//! refused too.
+//! refused too. With `refuse_crashed = true` so is a command whose check begins and crashes.
 //!
 //! It sees Write, Edit and MultiEdit, and in a Bash line `>`, `>>`, `tee`, `cp` and `mv`, past a `cd` and the variables
 //! the line sets. A script that opens a file itself is not seen.
@@ -13,6 +13,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{self, Read as _, Write as _};
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
@@ -33,6 +34,10 @@ use co_usage::shell::Ran;
 const PROJECTS: &str = ".claude/projects";
 /// What a refused call reads.
 pub const LINE: &str = "Notes go through `co memory propose`; this folder takes no new notes.";
+
+/// What a command reads whose check crashed.
+pub const CRASHED: &str = "co could not check this command: its own check crashed, so the command did not run. Nothing says \
+                           that the command is wrong. Write it more simply, or in parts, and tell your lead.";
 
 /// The tools whose command zsh runs. A hook that Claude Code runs for `Bash` alone gets a Monitor call as a Bash call and
 /// can't change it.
@@ -97,6 +102,47 @@ enum Decision {
 }
 
 impl PreInput {
+    /// What the call is answered, `text` being the input as it came: its refusal, itself put right, or none.
+    fn judged(&mut self, ctx: &Context<'_>, text: &str) -> Option<Decision> {
+        let changed = self.put_right(ctx, text).unwrap_or_else(|why| {
+            goes_on(&why);
+            None
+        });
+        let refused = self.is_refused(ctx).unwrap_or_else(|why| {
+            goes_on(&why);
+            None
+        });
+        let closed = self.closed(ctx);
+        let refusal = refused.or_else(|| closed.as_ref().ok()?.clone().map(Cow::Owned));
+        match (refusal, closed) {
+            (Some(why), _) => Some(Decision::Refused {
+                hook_event_name: Event::PreToolUse,
+                permission_decision: "deny",
+                permission_decision_reason: why,
+            }),
+            (None, Ok(_)) => changed,
+            (None, Err(why)) => {
+                goes_on(&why);
+                let told = format!("No command is checked for closed paths: {why}. Tell your lead.");
+                Some(match changed {
+                    Some(Decision::Changed {
+                        hook_event_name,
+                        updated_input,
+                        additional_context,
+                    }) => Decision::Changed {
+                        hook_event_name,
+                        updated_input,
+                        additional_context: format!("{additional_context} {told}"),
+                    },
+                    _ => Decision::Told {
+                        hook_event_name: Event::PreToolUse,
+                        additional_context: told,
+                    },
+                })
+            }
+        }
+    }
+
     /// Puts the Bash line right that zsh would misread, `text` being the input as it came: the call as it runs, or none
     /// when nothing changes.
     fn put_right(&mut self, ctx: &Context<'_>, text: &str) -> Result<Option<Decision>, Refusal> {
@@ -224,6 +270,12 @@ pub(crate) fn at(home: &Path, folder: &Path, path: &str) -> PathBuf {
     whole
 }
 
+/// Says on standard error why a call is not checked, or not in whole.
+fn goes_on(why: &Refusal) {
+    // Standard error may be closed; the call goes on either way.
+    writeln!(io::stderr(), "co hook write: {why}; the call goes on").ok();
+}
+
 impl WriteHook {
     /// Answers the PreToolUse input on standard input.
     pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
@@ -241,10 +293,8 @@ impl WriteHook {
 
     /// Prints the answer to the hook's input `text`: the refusal of the call, the call put right, or nothing. An input
     /// or a setting that does not read changes and refuses nothing, with one line on standard error; `memory.toml` alone
-    /// refuses a write into a memory folder then.
+    /// refuses a write into a memory folder then. A check that crashes refuses the command where the settings say so.
     pub fn answer(self, ctx: &mut Context<'_>, text: &str) -> Result<ExitCode, Refusal> {
-        // Standard error may be closed; the call goes on either way.
-        let goes_on = |why: &Refusal| writeln!(io::stderr(), "co hook write: {why}; the call goes on").ok();
         let mut input = match serde_json::from_str::<PreInput>(text) {
             Ok(input) => input,
             Err(e) => {
@@ -252,43 +302,16 @@ impl WriteHook {
                 return Ok(ExitCode::SUCCESS);
             }
         };
-        let changed = input.put_right(ctx, text).unwrap_or_else(|why| {
-            goes_on(&why);
-            None
-        });
-        let refused = input.is_refused(ctx).unwrap_or_else(|why| {
-            goes_on(&why);
-            None
-        });
-        let closed = input.closed(ctx);
-        let refusal = refused.or_else(|| closed.as_ref().ok()?.clone().map(Cow::Owned));
-        let decision = match (refusal, closed) {
-            (Some(why), _) => Some(Decision::Refused {
+        let judged = panic::catch_unwind(AssertUnwindSafe(|| input.judged(ctx, text)));
+        let decision = judged.unwrap_or_else(|_| {
+            let refuses = ShellToml::of(ctx.company.build()).is_ok_and(|shell| shell.refuse_crashed);
+            let refuses = refuses && input.call.tool_input.command.is_some();
+            refuses.then_some(Decision::Refused {
                 hook_event_name: Event::PreToolUse,
                 permission_decision: "deny",
-                permission_decision_reason: why,
-            }),
-            (None, Ok(_)) => changed,
-            (None, Err(why)) => {
-                goes_on(&why);
-                let told = format!("No command is checked for closed paths: {why}. Tell your lead.");
-                Some(match changed {
-                    Some(Decision::Changed {
-                        hook_event_name,
-                        updated_input,
-                        additional_context,
-                    }) => Decision::Changed {
-                        hook_event_name,
-                        updated_input,
-                        additional_context: format!("{additional_context} {told}"),
-                    },
-                    _ => Decision::Told {
-                        hook_event_name: Event::PreToolUse,
-                        additional_context: told,
-                    },
-                })
-            }
-        };
+                permission_decision_reason: CRASHED.into(),
+            })
+        });
         if let Some(hook_specific_output) = decision {
             let line = serde_json::to_string(&Answer { hook_specific_output })
                 .map_err(|e| Refusal::new(format!("the output: {e}")))?;

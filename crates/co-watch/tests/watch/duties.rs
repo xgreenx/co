@@ -16,10 +16,10 @@ use co_core::{At, Clock, Command, CommandRunner, Done, RunError};
 use co_fixtures::clock::Hands;
 use co_fixtures::tasks::TaskFolder;
 use co_messages::envelope::MessageId;
-use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Sent, Wake};
+use co_messages::messages::record::{Parked, Record, Sent, Wake};
 use co_messages::messages::room::Room;
+use co_messages::messages::{WATCHER, WatcherNotice};
 use co_messages::msg::notices::WatcherSends;
 use co_store::called::called;
 use co_store::log::LogRow as _;
@@ -55,6 +55,8 @@ const MORNING: &str = "2026-12-06T07:05:00Z";
 /// The staffed task's team lead and manager (co-fixtures' `TaskFolder::staffed`).
 const LEAD: &str = "local_team-lead";
 const MANAGER: &str = "local_manager";
+const DEVELOPER: &str = "local_developer";
+const PEER: &str = "local_peer";
 /// How long a test waits for a duty's thread before it fails.
 const BOUND: Duration = Duration::from_secs(10);
 
@@ -311,6 +313,40 @@ impl Desk {
     /// How many messages the mailroom logged since it started.
     pub(crate) fn messages(&self) -> u64 {
         self.room.read(|mailroom| mailroom.seq()).0 - self.started
+    }
+
+    /// The peer's ask `id` of the developer, who parked it until `need`.
+    pub(crate) fn parks(&self, id: &str, need: &str) -> MessageId {
+        let (id, at): (MessageId, At) = (id.parse().unwrap(), self.now.now().into());
+        let ask = WatcherNotice {
+            address: DEVELOPER.to_owned(),
+            to: vec![DEVELOPER.to_owned()],
+            text: "Which menu?".to_owned(),
+            at,
+            wake: Wake::Now,
+        };
+        let sent = Sent {
+            sender: PEER.to_owned(),
+            name: "dry-peer".to_owned(),
+            notice: false,
+            ..ask.sent(id)
+        };
+        let parked = Parked {
+            id,
+            by: DEVELOPER.to_owned(),
+            at,
+            until: need.parse().unwrap(),
+            reason: "The menu says it.".to_owned(),
+        };
+        self.room.add(vec![Record::Sent(sent), parked.into()]).unwrap();
+        id
+    }
+
+    /// The asks that wait in the developer's queue now.
+    pub(crate) fn queue(&self) -> Vec<MessageId> {
+        let now = self.now.now().into();
+        self.room
+            .read(|mailroom| mailroom.inbox(DEVELOPER).queue(now).map(|ask| ask.id).collect())
     }
 
     /// The id of the message logged next.
