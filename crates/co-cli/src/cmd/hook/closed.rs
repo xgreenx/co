@@ -1150,7 +1150,7 @@ impl Look<'_> {
         let reach = all
             .iter()
             .any(|ran| deletes(ran) || started_on_names(ran).iter().any(deletes))
-            .then(|| Reach::of(filled, &all, read));
+            .then(|| Reach::of(line, filled, &all, read));
         let around = (self.hands_on, self.takers.clone(), self.deletes);
         self.hands_on = all.iter().any(opens_named);
         let reads = all.iter().any(|ran| ran.program == "read");

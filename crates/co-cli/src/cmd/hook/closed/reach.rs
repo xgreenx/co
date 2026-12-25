@@ -1,5 +1,5 @@
-//! Which commands of a line hand the names they print to one that deletes them: those of its own pipe or loop, and those
-//! that fill a variable it deletes by.
+//! Which commands of a line hand the names they print to one that deletes them: those of its own pipe or loop, and
+//! those that fill a variable it deletes by.
 
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -20,6 +20,9 @@ const UNREAD: [&str; 3] = ["case", "coproc", "function"];
 /// A variable read, by its name.
 static READ: LazyLock<Regex> = pattern!(r"\$\{?[#!=^~]*(\w+|[@*])");
 
+/// A loop's own variables: that of a `for` with the list it goes through, and those that a `read` fills.
+static BINDS: LazyLock<Regex> = pattern!(r"\b(?:(?:for|select)\s+(\w+)\s+in\b([^;\n]*)|read\s+([^;&|<>\n]*))");
+
 /// A statement of a line.
 #[derive(Debug)]
 pub(crate) struct Statement {
@@ -37,9 +40,9 @@ pub(crate) struct Statement {
 pub(crate) struct Reach(Vec<Statement>);
 
 impl Reach {
-    /// The statements of `filled`, whose commands `all` are, as `read` gives them. A line that is not told apart for
-    /// sure is one.
-    pub(crate) fn of(filled: &str, all: &[Ran], read: impl Fn(&str) -> Vec<Ran>) -> Reach {
+    /// The statements of `filled`, which is `whole_line` without its heredocs. `all` are its commands, as `read` gives
+    /// them. A line that is not told apart for sure is one statement.
+    pub(crate) fn of(whole_line: &str, filled: &str, all: &[Ran], read: impl Fn(&str) -> Vec<Ran>) -> Reach {
         let line = Ran::without_heredocs(filled);
         let apart = statements(&line).map(|parts| parts.into_iter().map(|part| (part, read(part))).collect::<Vec<_>>());
         let alike = |(one, other): (&Ran, &Ran)| one.program == other.program && one.args == other.args;
@@ -54,6 +57,8 @@ impl Reach {
         for (text, commands) in parts.iter().rev() {
             let filled_here = wanted.iter().any(|name: &String| mentions(text, name));
             let mut inner = filled_here;
+            let own = bound_in(text);
+            let from_before = |name: &&str| !own.contains(name);
             for arg in commands.iter().filter(|ran| deletes(ran)).flat_map(|ran| &ran.args) {
                 // The numbers of a process name no file that another command printed.
                 let arg = arg.replace("$$", "").replace("$!", "");
@@ -61,15 +66,15 @@ impl Reach {
                 // A sign without a name opens a command.
                 inner |= arg.contains('`') || arg.matches('$').count() > names.len();
                 inner |= names.iter().any(|name| is_given(name) || mentions(text, name));
-                wanted.extend(names.into_iter().map(str::to_owned));
+                wanted.extend(names.into_iter().filter(from_before).map(str::to_owned));
             }
             let loops = commands.iter().any(|ran| ran.program == "read");
             let handed =
                 filled_here || loops && inner || commands.iter().flat_map(started_on_names).any(|ran| deletes(&ran));
             if inner || handed {
                 // A heredoc's text stands in no statement.
-                let from = if filled.contains("<<") { filled } else { text };
-                wanted.extend(read_in(from).map(str::to_owned));
+                let from = if whole_line.contains("<<") { whole_line } else { text };
+                wanted.extend(read_in(from).filter(from_before).map(str::to_owned));
             }
             // The command that sets those that have no name of their own.
             if wanted.iter().any(|name| is_given(name)) {
@@ -112,6 +117,23 @@ impl Reach {
 /// The variables that `text` reads.
 fn read_in(text: &str) -> impl Iterator<Item = &str> {
     READ.captures_iter(text).map(|name| name.extract::<1>().1[0])
+}
+
+/// The variables that a loop of `text` sets anew, so that none keeps what an earlier statement put there.
+fn bound_in(text: &str) -> BTreeSet<&str> {
+    let mut bound = BTreeSet::new();
+    for loops in BINDS.captures_iter(text) {
+        let list = loops.get(2).map_or("", |list| list.as_str());
+        let name = loops.get(1).map(|name| name.as_str());
+        bound.extend(name.filter(|name| read_in(list).all(|read| read != *name)));
+        bound.extend(
+            loops
+                .get(3)
+                .into_iter()
+                .flat_map(|names| names.as_str().split_whitespace()),
+        );
+    }
+    bound
 }
 
 /// Whether the shell sets `name` by itself, as `$1`, `$@` and `$REPLY`.
