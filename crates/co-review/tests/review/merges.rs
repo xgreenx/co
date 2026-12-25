@@ -8,7 +8,7 @@ use co_store::task::Tasks;
 use crate::fixture::{Desk, Outcome, Refused};
 
 const TODAY: &str = "2026-12-17";
-const DAY: &str = "2026-11-26T09:00:00+00:00";
+pub(crate) const DAY: &str = "2026-11-26T09:00:00+00:00";
 
 impl Desk {
     /// The id of a decision for `level` until `ends`, said on `day` and written to the ledger.

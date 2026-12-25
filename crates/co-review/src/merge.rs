@@ -14,7 +14,7 @@ use co_core::{
 };
 use co_github::{
     Act, ActError, Acting, AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Note,
-    RequiredChecks, RollupState, Seen,
+    RequiredChecks, RollupState, Seen, TakenBack,
 };
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -296,7 +296,10 @@ impl Mergeable<'_> {
         let doer = by.acts.of_member(act.kind(), act.repo());
         let refused = |why: ActError| Refusal::new(format!("{pr} is not merged: {why}."));
         if let Some(undone) = reverts {
-            by.acting.takes_back(&act, undone).map_err(refused)?;
+            let said = self.yes.as_ref().filter(|yes| !yes.links).map(|yes| yes.at);
+            by.acting
+                .takes_back(&act, &TakenBack { undone, said })
+                .map_err(refused)?;
         }
         // The owner's word for a revert passes what their press does.
         let before = by.acting.before(&act, doer, reverts.is_some()).map_err(refused)?;

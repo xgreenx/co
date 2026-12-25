@@ -70,6 +70,24 @@ fn the_rows_that_can_start_are_listed_for_their_role_alone() -> Outcome {
     Ok(())
 }
 
+/// Breaks: list a row that names the reader, who has it already; or leave out whom a row names.
+#[test]
+fn a_row_that_names_another_is_listed_last_with_that_member() -> Outcome {
+    let desk = desk()?.sharing();
+    desk.hire("dev-b", "developer", "claude")?;
+    let task = &desk.task;
+    let plan = format!("{HEAD}| A. one | dev-b | a.rs | | open |\n| B. two | free (developer) | b.rs | | open |\n");
+    fs::write(desk.store().root().join(task).join("plan.md"), plan)?;
+    let first = "Free for you, the one to take first at the top:";
+    let free = format!("- `co take {task} B`: Two");
+    assert_eq!(desk.free_to("dev-b", &[])?, format!("{first}\n{free}"));
+    assert_eq!(
+        desk.free_to("dev-a", &[])?,
+        format!("{first}\n{free}\n- `co take {task} A`: One (It names dev-b, who has not begun it.)")
+    );
+    Ok(())
+}
+
 /// Breaks: list the tasks by their ids, and the one done now comes behind the older; leave the decisions out, and the
 /// row that cites one of them comes last.
 #[test]

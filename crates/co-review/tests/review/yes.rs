@@ -14,6 +14,7 @@ use co_review::merge::{MergeRequest, Reading};
 
 use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told};
 use crate::merge::{Merges as _, OLD, github, joining, with};
+use crate::merges::DAY;
 
 const TODAY: &str = "2026-12-17";
 
@@ -246,19 +247,24 @@ fn a_yes_for_one_act_merges_only_the_request_it_links() -> Outcome {
 }
 
 /// Breaks, each in turn: pass the check without the owner's word, or by a word on something else; take the yes to the
-/// merge itself, unread, for one to its revert; or ask git nothing of what the request changes.
+/// merge itself for one to its revert, unread or recorded before that merge; or ask git nothing of what the request changes.
 #[test]
 fn a_revert_passes_a_red_check_by_the_owners_word_alone() -> Outcome {
     let undone = format!("{URL}0");
     let desk = Desk::open()?.approved(URL)?.later();
-    let red = |reverts: bool| {
+    let since = |merged: &str| {
         let mut github = with(|ci, merge, _| {
             ci.state = Some(RollupState::Failure);
             ci.required = vec!["ci".to_owned()];
             ci.failing = vec!["ci".to_owned()];
             merge.status = MergeStatus::Blocked;
         })?;
-        github.reverts = reverts.then(|| (URL.to_owned(), undone.clone())).into_iter().collect();
+        github.reverts = [(URL.to_owned(), (undone.clone(), merged.parse()?))].into();
+        Outcome::Ok(github)
+    };
+    let red = |reverts: bool| {
+        let mut github = since(DAY)?;
+        github.reverts.retain(|_, _| reverts);
         Outcome::Ok(github)
     };
     let level = || Level::Task {
@@ -292,6 +298,8 @@ fn a_revert_passes_a_red_check_by_the_owners_word_alone() -> Outcome {
     let why = refused(&red(true)?, &unread)?;
     assert!(why.contains(&format!("It settles: {undone} is taken back")), "{why}");
     let why = refused(&red(false)?, &asked(Some(takes_back))?)?;
+    assert!(why.contains("more than a revert"), "{why}");
+    let why = refused(&since(LATER)?, &asked(Some(takes_back))?)?;
     assert!(why.contains("more than a revert"), "{why}");
     let lead = desk.merge_with("team-lead", &red(true)?, &asked(Some(takes_back))?)?;
     assert!(lead.unwrap_err().starts_with("this belongs to manager"));
