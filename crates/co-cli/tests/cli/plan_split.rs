@@ -13,7 +13,9 @@ const ROWS: [&str; 4] = [
 ];
 /// A row that the plan has not yet.
 const MENU: &str = "| Menu: its part | free (developer) |  | `docs.md` | 1 | open |\n";
-const ANSWER: &str = "Core comes first; Fee and Docs then run side by side, and the peer tests Fee as it is written.";
+const ANSWER: &str = "first = \"Core\"\nbeside = \"Fee and Docs\"\ntests = \"the peer, as Fee is written\"\n";
+/// Another one.
+const SECOND: &str = "first = \"Core\"\nbeside = \"Docs, then Menu\"\ntests = \"dev-1\"\n";
 
 /// A desk whose task has [`ROWS`] as its plan, with the question on.
 struct Split(Desk);
@@ -103,13 +105,19 @@ fn each_change_of_how_the_work_is_split_asks() {
     }
 }
 
-/// Breaks: take an answer of blanks; take the one of the write before, also with other blanks round it; or hold it against
+/// Breaks: take an answer of blanks, one that leaves a part out, or a word in place of the three; take the one of the write before, also with other blanks round it; or hold it against
 /// the write that follows a refused one.
 #[test]
 fn an_empty_answer_and_the_one_of_the_last_write_are_refused() {
     let split = Split::new();
     let more = plan(&[&ROWS[..], &[MENU]].concat());
-    split.refused(&more, Some(" \n"));
+    for part in ["\"Core\"", "\"Fee and Docs\"", "\"the peer, as Fee is written\""] {
+        split.refused(&more, Some(&ANSWER.replace(part, "\" \"")));
+    }
+    split.refused(&more, Some("first = \"Core\"\nbeside = \"Fee and Docs\"\n"));
+    for answer in [" \n", "ok"] {
+        split.refused(&more, Some(answer));
+    }
     split.writes(&more, Some(ANSWER));
 
     let less = more.replace("| `fee.rs` | 3 |", "| `fee.rs` | 2 |");
@@ -119,7 +127,7 @@ fn an_empty_answer_and_the_one_of_the_last_write_are_refused() {
     let words = more.replace("Docs: its part", "Docs: its other part");
     split.writes(&words, None);
     split.refused(&words.replace("| `fee.rs` | 3 |", "| `fee.rs` | 2 |"), Some(ANSWER));
-    split.writes(&less, Some("Fee is smaller now, so Page may begin sooner."));
+    split.writes(&less, Some(SECOND));
 }
 
 /// Breaks: keep the answer in no log; or show the first one, or none once a write that asks nothing came after.
@@ -128,11 +136,25 @@ fn the_last_answer_stands_on_the_task_s_screen() {
     let split = Split::new();
     let more = plan(&[&ROWS[..], &[MENU]].concat());
     split.writes(&more, Some(ANSWER));
-    assert!(split.0.shown().contains(ANSWER), "{}", split.0.shown());
-    let second = "Menu waits for Docs now, since both own one file.";
+    let first = "- First: Core\n- Side by side: Fee and Docs\n- Tests: the peer, as Fee is written\n";
+    assert!(split.0.shown().contains(first), "{}", split.0.shown());
     let waits = more.replace(MENU, &MENU.replace("(developer) |  |", "(developer) | Docs |"));
-    split.writes(&waits, Some(second));
+    split.writes(&waits, Some(SECOND));
     split.writes(&waits.replace("Fee: its part", "Fee: its other part"), None);
     let shown = split.0.shown();
-    assert!(shown.contains(second) && !shown.contains(ANSWER), "{shown}");
+    let second = "- First: Core\n- Side by side: Docs, then Menu\n- Tests: dev-1\n";
+    assert!(shown.contains(second) && !shown.contains(first), "{shown}");
+}
+
+/// Break: hold the plan's text alone against the patterns of a credential, and the answer carries one into the log.
+#[test]
+fn an_answer_with_a_credential_is_refused_and_kept_nowhere() {
+    let split = Split::new();
+    let before = (split.0.plan(), split.0.shown());
+    let secret = format!("AKIA{}", "B".repeat(16));
+    let more = plan(&[&ROWS[..], &[MENU]].concat());
+    let why = split.plan(&more, Some(&ANSWER.replace("Core", &secret)));
+    let why = why.expect("a refusal");
+    assert!(why.contains("a credential") && !why.contains(&secret), "{why}");
+    assert_eq!((split.0.plan(), split.0.shown()), before);
 }

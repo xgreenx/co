@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use co_core::TEAM_LEAD;
 use co_store::Row;
 use co_store::task::Task;
 
@@ -28,8 +29,8 @@ impl fmt::Display for HandOn<'_> {
         let HandOn { task, points } = self;
         writeln!(
             f,
-            "This row is {points} points, more than {} points. Can part of it go to somebody else now? Then give that part \
-             a row of its own, with `co plan {} plan.md`, before you begin.",
+            "This row is {points} points, more than {} points. Can part of it go to somebody else now? Then name that part \
+             to the lead before you begin, with `co msg send {TEAM_LEAD} --body-file -`: the lead gives it a row of {}.",
             HandOn::WHOLE,
             task.id
         )
