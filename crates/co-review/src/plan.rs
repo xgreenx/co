@@ -7,6 +7,7 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use co_core::company::{OWNER, OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
     CompanyRoles, DecisionId, MANAGER, PassedOver, Refusal, Repo, RoleNames, StaffLimits, TEAM_LEAD, TaskId, Work,
 };
@@ -454,7 +455,7 @@ impl Planned {
     }
 
     /// What the write leaves undone in the open rows it added or changed, once for each cause: a state that holds more
-    /// than `done` or `dropped`, a free row that names none of the task's repositories, a member of `roster` it newly
+    /// than `dropped`, a hold whose words name nothing that `co` can see end, a free row that names none of the task's repositories, a member of `roster` it newly
     /// gives as an owner who is not on `task`, whom no brief reaches, and a name it gives to a further row, whose free
     /// rows are then offered to nobody.
     pub fn undone(&self, task: &Task, roster: &Roster) -> Vec<String> {
@@ -479,10 +480,31 @@ impl Planned {
             }
             let id = row.id();
             let held = |same: &dyn Fn(&Row) -> bool| before.iter().any(|old| old.id() == id && same(old));
-            if row.half_closed() && !held(&|old| old.state == row.state) {
+            let restated = !held(&|old| old.state == row.state);
+            if row.half_closed() && !row.half_done() && restated {
                 said.push(format!(
-                    "{id} stays open: write its state as `done` or `dropped` alone, and the rest into its text"
+                    "{id} stays open: write its state as `dropped` alone, and the rest into its text"
                 ));
+            }
+            let endless = restated && !row.half_closed() && row.held_for().is_empty();
+            if let Some(hold) = row.on_hold().filter(|_| endless) {
+                let mut words = hold.split(|c: char| !c.is_alphanumeric());
+                let owner = |word: &str| {
+                    [OWNER_WORD, &*OWNER_NAME_WORD]
+                        .iter()
+                        .any(|one| word.eq_ignore_ascii_case(one))
+                };
+                said.push(match words.any(owner) {
+                    true => format!(
+                        "{id} is held for {OWNER} without a question, so no answer lets it go on: ask it with `co ask \
+                         {}`, and write `held (until Q-0001)` with its number",
+                        task.id
+                    ),
+                    false => format!(
+                        "{id} is held for nothing that `co` can see end, so nobody hears when it may go on: name the \
+                         request, release, day or question, as in `held (until 2026-12-24)`"
+                    ),
+                });
             }
             let nowhere = |row: &Row| row.free_for().is_some() && row.names_none_of(&task.repos);
             if task.repos.len() > 1 && nowhere(&row) && !held(&nowhere) {

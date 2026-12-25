@@ -504,8 +504,6 @@ impl Command for ForwardArgs {
                     out.print(astray.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                     let mut post = Post { place, out };
                     post.brief_changed(&co, &id, &planned)?;
-                    let ended = post.rows_ended(&mut co, &id, &planned);
-                    Post::landed(ended, format!("the messages that rows of {id} are done"));
                     if co.config.routing.ask_waits {
                         out.print(
                             planned
