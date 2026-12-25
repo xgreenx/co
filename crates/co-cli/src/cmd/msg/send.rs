@@ -174,10 +174,10 @@ impl Send {
             let head = landing.checks.head().cloned().or_else(|| merge.sha.parse().ok());
             Places::asked(merge, head, &text)
         });
-        let mut told = (merge.is_some() && What::said(&text).is_none()).then_some(Told::Aimless);
+        let aimless = merge.is_some() && What::said(&text).is_none();
         let held = !self.notice && (self.ask || self.re.is_none());
         let unheld = !held && self.to != OWNER_WORD && asks(&text);
-        let sent = match self.re {
+        let (sent, told) = match self.re {
             Some(item) => {
                 let answer = Resolve::Re {
                     item,
@@ -188,12 +188,12 @@ impl Send {
                     files: files.iter().cloned().map(Picked::from).collect(),
                 };
                 let resolved = ask::<ResolveRoute>(mail.daemon, &answer, ANSWER)?;
-                told = match &resolved {
+                let told = match &resolved {
                     Resolved::Plain(_) => Some(Told::New { item, to: &self.to }),
                     Resolved::Sent(_) if unheld => Some(Told::Unheld { notice: self.notice }),
                     Resolved::Sent(_) | Resolved::Parked(_) => None,
                 };
-                resolved.sent().map_err(Unexpected::Parked)?
+                (resolved.sent().map_err(Unexpected::Parked)?, told)
             }
             None => {
                 let text = match merge.as_ref().zip(landing.as_ref()) {
@@ -207,8 +207,12 @@ impl Send {
                     no_deadline: self.no_deadline,
                     merge,
                 };
-                told = unheld.then_some(Told::Unheld { notice: true });
-                ask::<SendRoute>(mail.daemon, &outgoing, ANSWER)?
+                let told = match (aimless, unheld) {
+                    (true, _) => Some(Told::Aimless),
+                    (false, true) => Some(Told::Unheld { notice: true }),
+                    (false, false) => None,
+                };
+                (ask::<SendRoute>(mail.daemon, &outgoing, ANSWER)?, told)
             }
         };
         mail.out.print(Sent {
