@@ -119,7 +119,11 @@ struct Between<'c>(HashMap<&'c str, &'c FileDiff>);
 impl<'c> Between<'c> {
     fn of(between: Option<&'c Compare>) -> Between<'c> {
         let files = between.into_iter().flat_map(|between| &between.files);
-        Between(files.flat_map(|file| file.paths().map(move |path| (path, file))).collect())
+        Between(
+            files
+                .flat_map(|file| file.paths().map(move |path| (path, file)))
+                .collect(),
+        )
     }
 
     /// Whether `now` makes the edits of `file`, each at its place: as it was, or moved by what the base changed above
@@ -174,7 +178,11 @@ impl Compare {
             let paths = file.paths().chain(later.into_iter().flat_map(|now| now.paths()));
             step.changed.extend(paths.map(str::to_owned));
         }
-        for file in later.files.iter().filter(|file| !before.contains(file.filename.as_str())) {
+        for file in later
+            .files
+            .iter()
+            .filter(|file| !before.contains(file.filename.as_str()))
+        {
             let files = match file.status.as_str() {
                 "modified" | "removed" | "changed" => &mut step.changed,
                 _ => &mut step.new,

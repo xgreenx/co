@@ -799,12 +799,7 @@ impl<'a> Carry<'a> {
 
     /// The two compares, each of a base tip and a head, and what the base changed between their starts; none where the
     /// later one starts from a commit that lacks the start of the earlier one.
-    fn told_apart(
-        &mut self,
-        repo: &Repo,
-        then: (&Sha, &Sha),
-        now: (&Sha, &Sha),
-    ) -> Result<Option<[Arc<Compare>; 3]>> {
+    fn told_apart(&mut self, repo: &Repo, then: (&Sha, &Sha), now: (&Sha, &Sha)) -> Result<Option<[Arc<Compare>; 3]>> {
         let (then, now) = (self.compare(repo, then.0, then.1)?, self.compare(repo, now.0, now.1)?);
         let (Ok(from), Ok(to)) = (then.merge_base.parse::<Sha>(), now.merge_base.parse::<Sha>()) else {
             return Ok(None);
@@ -1028,12 +1023,7 @@ pub trait Carries {
     fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, Self::Error>;
     /// What `pr` changes otherwise at `sha` than where `verdict` was given, where that tells who reads it again; none
     /// where every reviewer does.
-    fn step(
-        &mut self,
-        _pr: &PullRequestRef,
-        _sha: &Sha,
-        _verdict: &Verdict,
-    ) -> Result<Option<Step>, Self::Error> {
+    fn step(&mut self, _pr: &PullRequestRef, _sha: &Sha, _verdict: &Verdict) -> Result<Option<Step>, Self::Error> {
         Ok(None)
     }
     /// Whether the base `verdict` was given on is in the base branch `pr` has now. An approve given on
