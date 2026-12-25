@@ -293,12 +293,12 @@ fn a_command_whose_check_crashes_is_refused() -> Outcome {
     Ok(())
 }
 
-/// Breaks: read the line's first command alone; judge a session that is no member's; let a list that does not read refuse.
+/// Breaks: read the line's first command alone; leave a `$(…)` in quotes unread; judge a session that is no member's; let a list that does not read refuse.
 #[test]
 fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_queues_it() -> Outcome {
     let mut desk = Desk::open("")?;
     let lanes = desk.build.path().join("lanes.toml");
-    let settings = "programs = [\"cargo test\", \"cargo fmt\"]\n";
+    let settings = "programs = [\"cargo test\", \"cargo fmt\", \"pnpm test\", \"pnpm -C ts test\"]\n";
     fs::write(&lanes, settings)?;
     assert_eq!(desk.answer("cargo test")?, None, "no list, no refusal");
     fs::write(&lanes, format!("{settings}by_hand = [\"cargo fmt\"]\n"))?;
@@ -317,6 +317,19 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         ("ls crates | xargs -n 1 cargo test -p", "cargo test -p"),
         ("rustup run nightly cargo test", "cargo test"),
         ("zsh -lc 'cd engine && cargo test'", "cargo test"),
+        ("bash -eo pipefail -c 'cargo test'", "cargo test"),
+        ("bash --norc -c -e 'cargo test'", "cargo test"),
+        ("timeout --signal KILL 10 cargo test", "cargo test"),
+        ("pnpm --dir ts test", "pnpm -C ts test"),
+        ("pnpm --dir=ts run test", "pnpm -C ts test"),
+        ("pnpm run test", "pnpm test"),
+        ("\"$(command -v cargo)\" test", "cargo test"),
+        ("`which cargo` test engine", "cargo test engine"),
+        ("echo \"$(which cargo) of today\"; cargo test", "cargo test"),
+        ("out=\"$(cargo test 2>&1)\"", "cargo test"),
+        ("python3 - <<'END'\nprint(1)\nEND\ncargo test", "cargo test"),
+        ("echo \"$(cat <<'END'\nnotes\nEND\ncargo test)\"", "cargo test"),
+        ("echo \"$(cd engine; cargo test)\"", "cargo test"),
     ] {
         let decision = desk.answer(line)?.ok_or_else(|| format!("{line}: a refusal"))?;
         assert_eq!(decision.permission_decision.as_deref(), Some("deny"), "{line}");
@@ -335,6 +348,11 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         "bash build/run.sh engine 'cargo test'",
         "echo 'cargo test'",
         "git commit -m 'cargo test'",
+        "bash -o pipefail build/run.sh cargo test",
+        "echo '$(cargo test)'",
+        "which cargo",
+        "git commit -m \"$(cat <<'END'\nran:\ncargo test\nEND\n)\"",
+        "grep \"\\$(\" notes; cat > case.txt <<'END'\n(cd engine; cargo test)\nEND",
     ] {
         assert_eq!(desk.answer(line)?, None, "{line}");
     }
