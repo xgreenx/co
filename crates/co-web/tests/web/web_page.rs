@@ -9,7 +9,9 @@ use co_core::daemon::Reply;
 use co_web::{WebPage, WebPageError};
 use tempfile::TempDir;
 
-use super::{Company, OWNER, Page, SAFARI, Standing, StartRoute, TasksRoute, begun, cookie};
+use super::{
+    Company, FollowRoute, Followed, OWNER, Page, SAFARI, Standing, StartRoute, TasksRoute, begun, cookie, marks,
+};
 
 /// The list of the small page.
 const LIST: &str = r#"{"version": 1, "owner": "start.html", "stranger": "hello.html", "open": ["hello.js"]}"#;
@@ -78,6 +80,29 @@ fn a_laid_page_is_served_as_its_list_says() {
     ] {
         assert_eq!(inside(path), text, "a stranger: {path}");
     }
+}
+
+/// Breaks: leave the paths, or what stands in the files, out of the sum; give it to a stranger.
+#[test]
+fn an_answer_names_the_sum_of_the_pages_files() {
+    let sum = |laid: &Laid| {
+        let company = Company::default().replies::<FollowRoute>(&Reply::Answer(Followed::Marks(marks(1))));
+        let door = company.door.clone();
+        let page = Page::laid(Way::Inside, Some(laid.read().expect("a page")), company);
+        let sum = page.get("/answers/page.follow").headers["Page-Sum"].clone();
+        door.shut();
+        assert!(!page.get("/answers/page.follow").headers.contains_key("Page-Sum"));
+        sum
+    };
+    let laid = Laid::small();
+    let first = sum(&laid);
+    assert_eq!(sum(&laid), first, "a server that starts again");
+    laid.put("deep/er/look.css", "farther down");
+    let changed = sum(&laid);
+    assert_ne!(changed, first, "a file with another text");
+    laid.put("deep/look.css", "farther down");
+    fs::remove_file(laid.0.path().join("deep/er/look.css")).expect("the file goes");
+    assert_ne!(sum(&laid), changed, "a file at another path");
 }
 
 /// Break: take a file of the folder for what it isn't, or read past one.

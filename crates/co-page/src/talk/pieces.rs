@@ -3,12 +3,14 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 
-use co_core::{At, PullRequestRef, TaskId, WordId};
+use co_core::{At, PullRequestRef, TaskId, Told, WordId};
 use co_ledger::decisions::{Decision, Said as Moment, Saying};
 use co_messages::messages::record::{Awaited, Sent};
 use co_messages::word::Said;
+use co_store::task::Task;
 
 use crate::place::{Number, Place};
+use crate::reader::Links as _;
 
 /// A decision and the one that replaced it.
 pub(crate) type Recorded<'p> = (&'p Decision, Option<&'p Decision>);
@@ -32,6 +34,8 @@ pub(crate) enum Piece<'p> {
     },
     /// An answer to a word.
     Answer { to: &'p Said, message: Box<Sent> },
+    /// A note of a member that works on the task.
+    Note { by: String, told: Told },
     /// A question of the task that waits on the owner, as the item of their list.
     Question(Box<Awaited>),
     /// The pull requests of the task that merged on one day, those the page may name.
@@ -46,6 +50,7 @@ impl<'p> Piece<'p> {
             Piece::Saying { .. }
             | Piece::Decided { .. }
             | Piece::Answer { .. }
+            | Piece::Note { .. }
             | Piece::Question(_)
             | Piece::Merged(_) => None,
         }
@@ -56,7 +61,7 @@ impl<'p> Piece<'p> {
             Piece::Word { recorded, .. } | Piece::Saying { recorded, .. } | Piece::Decided { recorded, .. } => {
                 Some(recorded)
             }
-            Piece::Answer { .. } | Piece::Question(_) | Piece::Merged(_) => None,
+            Piece::Answer { .. } | Piece::Note { .. } | Piece::Question(_) | Piece::Merged(_) => None,
         }
     }
 
@@ -82,6 +87,32 @@ impl<'p> Piece<'p> {
         let recorded = Vec::new();
         let place = Place::logged(said.at, Number::Word(said.id));
         (place, Piece::Word { said, recorded })
+    }
+}
+
+/// What a task's own log has for its talk.
+pub(crate) struct Logged<'p> {
+    pub(crate) title: String,
+    /// Each pull request that merged, with when.
+    pub(crate) merges: Vec<(PullRequestRef, At)>,
+    /// The members' notes to the owner.
+    pub(crate) notes: Vec<(Place, Piece<'p>)>,
+}
+
+impl Logged<'_> {
+    pub(crate) fn of(task: &Task) -> Self {
+        let notes = task.notes().map(|note| {
+            let (by, told) = (note.by.to_owned(), note.told.clone());
+            (
+                Place::logged(note.at, Number::Note(note.line)),
+                Piece::Note { by, told },
+            )
+        });
+        Logged {
+            title: task.title.clone(),
+            merges: task.merges(),
+            notes: notes.collect(),
+        }
     }
 }
 

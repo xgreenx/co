@@ -10,10 +10,9 @@ use co_core::daemon::ask;
 use co_core::{AskedMethod, Group, LONGEST_TEXT, MANAGER, MergeTable, PullRequestRef, Refusal, Repo, Sha};
 use co_github::{FileDiff, GitHubError, RequiredChecks};
 use co_messages::envelope::{ByItself, Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
-use co_messages::files::{Attached, FileKind, MOST, Picked};
+use co_messages::files::{Attached, Described, FileKind, Picked};
 use co_messages::messages::record::What;
 use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
-use co_messages::word::AnswerRoomRoute;
 use co_store::called::called;
 use co_store::task::Turn;
 use jiff::Timestamp;
@@ -215,8 +214,10 @@ impl Send {
             sent: &sent,
         })?;
         for file in files.iter().filter(|file| file.kind != FileKind::Text) {
-            mail.out
-                .print(format_args!("with {file}: nobody looked in it for a key or a name\n"))?;
+            mail.out.print(format_args!(
+                "with {}: nobody looked in it for a key or a name\n",
+                Described(file)
+            ))?;
         }
         if let Some(told) = told {
             mail.out.print(told)?;
@@ -245,17 +246,7 @@ impl Send {
                 self.to
             )));
         }
-        if self.file.len() > MOST {
-            return Err(Refusal::new(format!("an answer carries at most {MOST} files")));
-        }
-        let outbox = (mail.outbox)()?;
-        let store = |path: &PathBuf| match ask::<AnswerRoomRoute>(mail.daemon, &(), ANSWER)? {
-            true => outbox.store(path),
-            false => Err(Refusal::new(
-                "no room for a file now: files that no word or answer names go after a day, or the disk is full",
-            )),
-        };
-        self.file.iter().map(store).collect()
+        (mail.outbox)()?.store_all(&self.file, mail.daemon)
     }
 
     /// The merge line `--merge` and `--sha` ask, with the main commit its head was tested on: the merge base of the
