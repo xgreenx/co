@@ -75,6 +75,7 @@ use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{
     GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable, WorkerReads,
 };
+use co_watch::leadless::Leadless;
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::offers::{OfferNews, Offers};
@@ -979,6 +980,11 @@ impl Daemon {
             owes: Arc::default(),
         };
         running.start(&duties, resolved).map_err(started)?;
+        let leadless = Leadless {
+            store: Arc::clone(self.store.reading()),
+            room: Arc::clone(room),
+        };
+        running.start(&duties, leadless).map_err(started)?;
         running
             .start(
                 &duties,
