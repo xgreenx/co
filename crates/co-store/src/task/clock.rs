@@ -83,6 +83,8 @@ pub struct Beside {
 pub struct Ended<'t> {
     /// Its short name.
     pub row: &'t str,
+    /// When somebody first took it.
+    pub took: Timestamp,
     /// When its last request merged.
     pub merged: Timestamp,
     /// When its member ended it.
@@ -128,6 +130,7 @@ impl Task {
                 let merged = requests.map(|(_, settled)| Timestamp::from(settled.at)).max()?;
                 Some(Ended {
                     row: &finished.row,
+                    took: self.first_take(&finished.row).filter(|took| *took < merged)?,
                     merged,
                     at: event.at.into(),
                 })
@@ -137,9 +140,17 @@ impl Task {
         ended.collect()
     }
 
-    /// The time of `row` until `until`; `beside` holds the waits that the log does not tell. None for a row nobody took before.
-    pub fn clock(&self, row: &str, until: Timestamp, beside: &Beside) -> Option<Clock> {
-        let mut took = None;
+    /// When somebody first took `row`; none for one that nobody did.
+    fn first_take(&self, row: &str) -> Option<Timestamp> {
+        self.events.iter().find_map(|event| match &event.body {
+            Body::Taken(taken) if taken.row == row => Some(event.at.into()),
+            _ => None,
+        })
+    }
+
+    /// What the time `whole` of `row` went to; `beside` holds the waits that the log does not tell.
+    pub fn clock(&self, row: &str, whole: &Range<Timestamp>, beside: &Beside) -> Clock {
+        let until = whole.end;
         let mut let_go = None;
         let turns = beside.turns.iter().map(|turn| (turn.clone(), Goes::InQueue));
         let held = beside.held.iter().map(|held| (held.clone(), Goes::Waiting));
@@ -147,17 +158,14 @@ impl Task {
         for event in &self.events {
             match &event.body {
                 Body::Taken(taken) if taken.row == row => {
-                    let at = Timestamp::from(event.at);
-                    took.get_or_insert(at);
                     if let Some(since) = let_go.take() {
-                        stretches.push((since..at, Goes::Waiting));
+                        stretches.push((since..Timestamp::from(event.at), Goes::Waiting));
                     }
                 }
                 Body::Left(left) if left.row == row => let_go = Some(Timestamp::from(event.at)),
                 _ => {}
             }
         }
-        let took = took.filter(|took| *took < until)?;
         stretches.extend(let_go.map(|since| (since..until, Goes::Waiting)));
         for (pr, _) in self
             .prs
@@ -167,7 +175,7 @@ impl Task {
             stretches.extend(self.waited(pr, until));
         }
 
-        Some(Clock::over(&(took..until), &stretches))
+        Clock::over(whole, &stretches)
     }
 
     /// The rows of the take that gave `row` last: one member's takes that stand side by side in the log, itself among them.

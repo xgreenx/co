@@ -52,7 +52,7 @@ enum Gone {
 /// What the duty keeps between passes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OvertimeTold {
-    /// The rows in work whose member was asked, by task and row, each with how much of the time was gone. None before the
+    /// The rows in work whose member was asked, by task, row and take, each with how much of the time was gone. None before the
     /// first pass, which asks nobody about the time that went before it.
     #[serde(default)]
     asked: Option<BTreeMap<String, Gone>>,
@@ -167,7 +167,8 @@ impl Duty for Overtime {
                     task: id.clone(),
                     row: row.id().to_owned(),
                 };
-                let key = name.to_string();
+                // Whoever takes it next has a time of their own.
+                let key = format!("{name} {}", take.at);
                 let last = told.asked.as_ref().and_then(|asked| asked.get(&key)).copied();
                 asked.extend(last.map(|gone| (key.clone(), gone)));
                 if !look.in_hands(task, row) {
@@ -181,12 +182,12 @@ impl Duty for Overtime {
                     turns: Vec::new(),
                     held: look.roster.held_times(&task.id, row.id()),
                 };
-                let Some(clock) = task.clock(row.id(), now, &beside).filter(|_| given.0 > 0) else {
-                    continue;
-                };
+                let own = take.at.into()..now;
                 let whole = SignedDuration::from_mins(i64::from(given.0));
-                let used = clock.used();
-                let gone = if used >= whole {
+                let used = task.clock(row.id(), &own, &beside).used();
+                let gone = if given == Minutes::default() {
+                    continue;
+                } else if used >= whole {
                     Gone::All
                 } else if used + used >= whole && !Look::open_request(task, row) {
                     Gone::Half
@@ -202,11 +203,10 @@ impl Duty for Overtime {
                 }
                 // It reads the files of the runs, so only for a row to ask about.
                 beside.turns = self.runs.turns(task, row.id())?;
-                let clock = task.clock(row.id(), now, &beside).unwrap_or(clock);
                 let used = Used {
                     row: &name,
                     given,
-                    clock,
+                    clock: task.clock(row.id(), &own, &beside),
                     gone,
                 };
                 tells.push(Tell::notice(take.name.clone(), used.to_string(), Wake::Ride));

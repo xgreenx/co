@@ -122,6 +122,22 @@ fn an_open_request_is_an_answer_at_half_and_none_at_the_end() {
     assert_eq!(desk.asks("10:45").len(), 1);
 }
 
+/// Breaks: count the time of the member before for the one that took the row after; or pass over the second because the first
+/// was asked.
+#[test]
+fn whoever_takes_a_row_that_was_let_go_has_the_whole_time() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    assert_eq!(desk.asks("10:38").len(), 1);
+    let left = r#""name":"cook","row":"Oven","waits":[],"done":"","left":"","tried":"","known":"","changes":"""#;
+    desk.logs("10:38", "left", left);
+    desk.takes("10:50", "Oven");
+
+    assert_eq!(desk.asks("11:09"), [""; 0]);
+    assert!(desk.asks("11:10")[0].starts_with("T-0001/Oven has used 20 min of its 40 min"));
+    assert!(desk.asks("11:30")[0].starts_with("The time of T-0001/Oven is over: 40 min used of 40 min."));
+}
+
 /// Break: give each row of one take its own time alone.
 #[test]
 fn rows_taken_together_have_their_times_together() {

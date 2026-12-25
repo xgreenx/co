@@ -109,9 +109,7 @@ impl RowTimes {
                     turns: entries.iter().filter_map(|entry| entry.turn(task, row.row)).collect(),
                     held: roster.held_times(&task.id, row.row),
                 };
-                let Some(clock) = task.clock(row.row, row.merged, &beside) else {
-                    continue;
-                };
+                let clock = task.clock(row.row, &(row.took..row.merged), &beside);
                 let points = plan.iter().find(|one| one.id() == row.row).and_then(|one| one.points);
                 rows.entry(points).or_default().push(Took {
                     clock,
