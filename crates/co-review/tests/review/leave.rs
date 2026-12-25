@@ -132,7 +132,7 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     let roster = Roster::of(desk.store())?;
     let co = desk.co("dev-10");
     let free = co.free_rows(co.standing(&roster)?, &BTreeSet::new())?.to_string();
-    assert!(free.contains("the gate"), "{free}");
+    assert!(free.contains("`co take T-0001 A`"), "{free}");
     let busy = || -> Outcome<bool> {
         Ok(desk
             .co("manager")
