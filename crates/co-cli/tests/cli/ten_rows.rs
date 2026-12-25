@@ -400,8 +400,8 @@ fn answer(room: &Room, answering: Answering) -> Answered {
 }
 
 /// Breaks: offer a row that waits; keep a row for the member who is gone; hold a row past the answer or the merge it waits
-/// for; name nothing to a member that ends a row; let `co plan` take a state that a command writes; or let `co finish` tell
-/// nobody.
+/// for; end a row that nobody saw live; name nothing to a member that ends one; let `co plan` take a state that a command
+/// writes; or let `co finish` tell nobody.
 #[test]
 fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
     let mut case = Case::new();
@@ -530,7 +530,14 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
     );
     case.then(&["Page is taken by dev-2", "Wire is ready for free (developer)"]);
 
-    case.ends("dev-2", "Page", &[]);
+    let unseen = case.run("dev-2", &["finish", &task, "Page"], "");
+    assert!(
+        unseen.code == Some(1) && unseen.err.contains("--seen"),
+        "{}",
+        unseen.err
+    );
+    let seen = "opened the page in the sample shop, and it lists the ten goods";
+    case.ends("dev-2", "Page", &["--seen", seen]);
     case.then(&[
         "Page is done",
         "Names is ready for only dev-1",
