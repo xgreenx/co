@@ -221,8 +221,7 @@ impl Desk {
     fn plans(&self, id: &str, rows: &[(&str, &str)]) {
         let folder = self.folder.path().join("store").join(id);
         fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
-        let opened =
-            format!(r#"{{"at": "2026-12-17T09:00:00+00:00", "kind": "opened", "id": "{id}", "title": "A task"}}"#);
+        let opened = r#"{"v": 1, "at": "2026-12-17T09:00:00+00:00", "kind": "created", "session": "local_mgr", "title": "A task", "repos": ["ada/company"]}"#;
         fs::write(folder.join("events.jsonl"), format!("{opened}\n")).unwrap_or_else(|e| panic!("{e}"));
         let rows = rows
             .iter()
