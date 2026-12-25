@@ -677,7 +677,11 @@ impl Task {
     /// The notes to the owner, the oldest first.
     pub fn notes(&self) -> impl Iterator<Item = Note<'_>> {
         self.told.iter().filter_map(|&line| match self.events.get(line) {
-            Some(Event { at, session, body: Body::Told(told) }) => Some(Note {
+            Some(Event {
+                at,
+                session,
+                body: Body::Told(told),
+            }) => Some(Note {
                 line,
                 at: *at,
                 by: self.member_id(session),

@@ -12,6 +12,7 @@ use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, step};
 use co_ledger::decisions::{self, Ends, Ledger, Level, Reach, RowName};
 use co_messages::awaited::{Add, AddRoute, DoneRoute, Edit, EditRoute, Item, Link};
 use co_messages::button::Act;
+use co_messages::files::Sum;
 use co_messages::messages::questions::{Asked, Question};
 use co_messages::messages::record::{Awaited, Record, Sent, Wake};
 use co_messages::messages::room::Room;

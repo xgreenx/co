@@ -10,6 +10,7 @@ use co_core::{At, Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, 
 use co_fixtures::tasks::{AT, Stopped, TaskFolder, session, step};
 use co_messages::awaited::Item;
 use co_messages::envelope::SentTo;
+use co_messages::files::Sum;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record};
 use co_messages::messages::room::Room;

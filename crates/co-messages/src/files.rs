@@ -7,8 +7,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::str;
 
-pub use co_core::attached::{Attached, FileKind, FileName, NotASum, Picked, Sum};
 use co_core::IfThere as _;
+pub use co_core::attached::{Attached, FileKind, FileName, NotASum, Picked, Sum};
 use co_sys::{FreeSpace as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};

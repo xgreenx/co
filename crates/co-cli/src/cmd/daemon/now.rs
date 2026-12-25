@@ -66,7 +66,10 @@ impl Company for Now {
     fn carried(&self) -> Result<BTreeSet<Sum>, Refusal> {
         self.staff.read(|index, _| {
             let notes = index.tasks().flat_map(Task::notes);
-            notes.flat_map(|note| &note.told.files).map(|file| file.sum.clone()).collect()
+            notes
+                .flat_map(|note| &note.told.files)
+                .map(|file| file.sum.clone())
+                .collect()
         })
     }
 }

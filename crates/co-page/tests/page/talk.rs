@@ -1,5 +1,6 @@
 //! `page.talk`: what stands in the talk of a task, in which order and parts, and what it keeps off the page.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
@@ -12,6 +13,7 @@ use co_ledger::decisions::{Draft, Spoken};
 use co_messages::awaited::Item;
 use co_messages::button::Mark;
 use co_messages::doubles::{OpenPrs, Unasked};
+use co_messages::files::Sum;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::questions::{Asked, PutToOwner, Question};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, Sent, Until};
@@ -780,7 +782,11 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
     let ids = |talk: &Talk| -> Vec<u32> {
         let word = |entry: &Entry| match &entry.what {
             What::Word { id, .. } => Some(id.number()),
-            What::Said { .. } | What::Answer { .. } | What::Question { .. } | What::Merged { .. } => None,
+            What::Said { .. }
+            | What::Answer { .. }
+            | What::Note { .. }
+            | What::Question { .. }
+            | What::Merged { .. } => None,
         };
         talk.entries.iter().filter_map(word).collect()
     };
