@@ -12,7 +12,7 @@ use std::{fs, thread};
 
 use crate::traffic::Screened;
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::details::{Details, Draft};
+use co_core::details::{Belongs, Details, Draft};
 use co_core::{At, Build, Clock, LONGEST_TEXT, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::nothing_before;
@@ -196,7 +196,7 @@ pub(crate) struct Desk {
 fn whole() -> Draft {
     let choices = ["yes: it goes live", "no: it waits"].map(|choice| choice.parse().expect("a choice"));
     Draft {
-        task: Some("T-0001".parse().expect("a task")),
+        task: Some(Belongs::Task("T-0001".parse().expect("a task"))),
         step: Some("Drawn.".to_owned()),
         why: Some("The printer waits.".to_owned()),
         act: Some(vec!["Open it.".to_owned(), "Press it.".to_owned()]),
