@@ -115,6 +115,11 @@ impl Rule {
         its_tool && self.when.iter().any(|trigger| trigger.fires_on(event))
     }
 
+    /// Whether a member of `role` reads it: one for every role, or one that names it.
+    pub(crate) fn is_for(&self, role: Option<&str>) -> bool {
+        self.roles.is_empty() || role.is_some_and(|role| self.roles.iter().any(|named| named == role))
+    }
+
     /// The file it says, under the home folder.
     pub(crate) fn file(&self) -> Option<&Path> {
         Some(&self.say.as_ref()?.file.as_ref()?.0)

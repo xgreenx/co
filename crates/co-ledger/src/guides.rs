@@ -32,6 +32,17 @@ impl Guide {
         let listed: RecallFile = build.read_if_there(FILE)?.unwrap_or_default();
         Ok(listed.read(&build.checkout()))
     }
+
+    /// The places of `recall.toml` in `build` that hold no text.
+    pub fn missing(build: &Build) -> Result<Vec<String>, ConfigError> {
+        let listed: RecallFile = build.read_if_there(FILE)?.unwrap_or_default();
+        let checkout = build.checkout();
+        let empty = |place: &String| {
+            let files = markdown(&checkout, place).unwrap_or_default();
+            !files.iter().any(|file| checkout.join(file).is_file())
+        };
+        Ok(listed.guides.into_iter().filter(empty).collect())
+    }
 }
 
 impl RecallFile {

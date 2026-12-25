@@ -194,7 +194,8 @@ pub struct Settings {
     sample: bool,
     repository: String,
     program_repository: String,
-    public_repositories: Vec<&'static str>,
+    /// The repositories that strangers read.
+    pub public_repositories: Vec<&'static str>,
     owner: String,
     owner_name_word: String,
     panel: String,
@@ -202,10 +203,12 @@ pub struct Settings {
     app_login: String,
     bot_login: String,
     app_since: String,
-    checkout: String,
+    /// The main checkout, below the home.
+    pub checkout: String,
     work: String,
     claude_program: String,
-    claude_env: BTreeMap<String, String>,
+    /// The variables of `env` under `[claude]`, as written.
+    pub claude_env: BTreeMap<String, String>,
     launchd_prefix: String,
     blocking_label: String,
     daily_alert: String,
@@ -233,7 +236,7 @@ impl Settings {
     }
 
     /// The settings in `text`, which `file` holds.
-    fn read(file: &Path, text: &str) -> Result<Settings, SettingsError> {
+    pub fn read(file: &Path, text: &str) -> Result<Settings, SettingsError> {
         let document: Document = toml::from_str(text).map_err(|source| SettingsError::Unparsed {
             file: file.to_owned(),
             source: Box::new(source),
