@@ -30,7 +30,7 @@ use thiserror::Error;
 
 use crate::duty::{Duty, News, Tell};
 
-/// How often the requests are read with no change of a task: a hold ends without one.
+/// How often the requests are read with no change of a task, at least: a hold ends without one.
 const EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// How long changes stand before their lead is asked to decide them.
@@ -57,6 +57,8 @@ pub struct Looked {
     waits: HashMap<PullRequestRef, (usize, Option<Wait>)>,
     /// The commits judged that GitHub has a newer one after, or whose request is open no more.
     passed: HashSet<(PullRequestRef, Sha)>,
+    /// When the first of the waits that were still too young may be asked about.
+    next: Option<Timestamp>,
 }
 
 /// The asks that are out, by the link of their request.
@@ -126,9 +128,15 @@ impl Wait {
         let reviews = turns.reviews(pr, Some(&sha))?;
         let subject = pr.into();
         let mut contested = turns.ballots(&subject, Some(&sha), None)?;
-        contested.retain(|(_, role), verdict| {
-            verdict.decision == Decision::Changes && turn.decide.iter().any(|position| position == role)
-        });
+        // A position may hold changes that the lead decided already beside those it has still to.
+        let fresh = match reviews.get(task.judge(pr)) {
+            Some(lead) if !turn.decide.is_empty() => {
+                let objectors = turns.objectors(pr, Some(&sha), None)?;
+                turns.fresh(pr, Some(&sha), lead, &objectors)?
+            }
+            _ => Default::default(),
+        };
+        contested.retain(|seat, _| fresh.contains(seat));
         let thread = task.thread(&subject);
         let asked = thread
             .iter()
@@ -280,8 +288,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
     type Told = LeadLastTold;
     type Error = LeadLastError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
+    fn every(&self, now: Timestamp) -> Duration {
+        let next = self.looked.next.map(|next| next.duration_since(now));
+        // One that came due since the pass is asked about at once.
+        next.map_or(EVERY, |ahead| Duration::try_from(ahead).unwrap_or_default().min(EVERY))
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -299,6 +309,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
             .staff
             .read(|index, roster| Open::all(index, roster, &questions, &self.looked))?;
         let (mut wanted, unknown) = self.wanted(open);
+        let waits = self.looked.waits.values().filter_map(|(_, wait)| wait.as_ref());
+        self.looked.next = waits.map(|wait| wait.due).filter(|due| *due > now).min();
         let directory = self.staff.reach()?.directory;
         wanted.retain(|_, (pr, _)| self.sends.room.held(&directory, slice::from_ref(pr)).is_empty());
 

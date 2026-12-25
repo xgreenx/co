@@ -2,6 +2,7 @@
 //! back.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use co_core::company::APP_LOGIN;
 use co_core::{Body, Decision, Fix, Group, PrSettled, PrState, Sha, Tags, Trigger, Verdict};
@@ -11,7 +12,7 @@ use co_fixtures::tasks::{HEAD, URL, assigned, blocker, commit_id, linked, pull, 
 use co_github::{Head, Known, Login};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{PrHold, Record, Wake};
-use co_watch::duty::Passed;
+use co_watch::duty::{Duty as _, Passed};
 use co_watch::leadlast::{LeadLast, Looked};
 
 use crate::duties::Desk;
@@ -86,19 +87,28 @@ impl Asks {
     fn contested() -> Asks {
         let asks = Asks::waiting();
         asks.verdict("team-lead", "team-lead", Decision::Approve);
+        asks.changes(
+            "architect",
+            "architect",
+            "The count leaves out the last one.\nThe page shows it.",
+        );
+        asks
+    }
+
+    /// `by`'s `changes` on PR 9 in `role`, for `text`.
+    fn changes(&self, by: &str, role: &str, text: &str) {
         let verdict = Verdict {
-            name: "dry-architect".into(),
+            name: format!("dry-{by}"),
             findings: vec![Tags {
                 place: "src/count.rs:12".into(),
                 trigger: Trigger::Realistic,
                 fix: Fix::Small,
                 rule: "RC-01".into(),
-                text: "The count leaves out the last one.\nThe page shows it.".into(),
+                text: text.into(),
             }],
-            ..verdict_of("architect", Decision::Changes)
+            ..verdict_of(role, Decision::Changes)
         };
-        asks.write("architect", verdict);
-        asks
+        self.write(by, verdict);
     }
 
     /// Whom this turn asked about which request.
@@ -302,6 +312,48 @@ fn changes_that_stand_after_the_leads_approve_ask_for_the_leads_call() {
         assert!(text.contains(says), "{says}: {text}");
     }
     assert_eq!(asks.told(), [], "once");
+}
+
+/// Break: name what anybody in the position found, and the lead reads again what its approve decided.
+#[test]
+fn the_ask_leaves_out_what_the_lead_decided_already() {
+    let mut asks = Asks::waiting();
+    asks.changes("security-auditor", "architect", "The name is too long.");
+    asks.verdict("team-lead", "team-lead", Decision::Approve);
+    asks.changes("architect", "architect", "The count leaves out the last one.");
+    asks.desk.at(STOOD);
+    let told = asks.told();
+    let [(_, text)] = told.as_slice() else {
+        panic!("one ask: {told:?}")
+    };
+    assert!(text.contains("The count leaves out the last one."), "{text}");
+    assert!(!text.contains("The name is too long."), "{text}");
+}
+
+/// Break: count from the first of them, and the lead is asked while the author may still answer the last.
+#[test]
+fn the_time_runs_from_the_last_changes() {
+    let mut asks = Asks::contested();
+    asks.desk.tasks.clock().set("2026-12-17T10:10:00Z".parse().unwrap());
+    asks.changes("security-auditor", "security-auditor", "The name is not checked.");
+    asks.desk.at(STOOD);
+    assert_eq!(asks.told(), []);
+    asks.desk.at("2026-12-17T10:40:00Z");
+    assert_eq!(asks.told().len(), 1);
+}
+
+/// Break: look again after an hour alone, and changes in a quiet store reach the lead half an hour late.
+#[test]
+fn the_next_pass_comes_when_the_changes_have_stood() {
+    let mut asks = Asks::contested();
+    asks.desk.at(STILL_FRESH);
+    asks.told();
+    let after = |asks: &Asks, now: &str| asks.duty.every(now.parse().unwrap());
+    assert_eq!(after(&asks, STILL_FRESH), Duration::from_secs(60));
+    assert_eq!(after(&asks, STOOD), Duration::ZERO, "it came due while the pass ran");
+    asks.desk.at(STOOD);
+    asks.told();
+    assert_eq!(after(&asks, STOOD), Duration::from_secs(60 * 60));
 }
 
 /// Break: go by the time alone, and the lead is asked about a commit that the author has mended.

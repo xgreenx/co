@@ -1,5 +1,5 @@
-//! A plain folder of tasks for the suites that act on one: the build's templates and routing, a clock stopped at
-//! [`AT`], and a task staffed and in execution.
+//! A plain folder of tasks for the suites that act on one: the build's templates and routing, a clock that stands
+//! at [`AT`] until the test moves it, and a task staffed and in execution.
 
 use std::fs;
 use std::path::Path;
@@ -16,6 +16,7 @@ use indexmap::IndexMap;
 use jiff::Timestamp;
 
 use crate::Suite;
+use crate::clock::Hands;
 
 /// The account of [`REPO`], as a literal `concat!` takes.
 #[macro_export]
@@ -56,7 +57,7 @@ pub const URL: &str = pr!(9);
 pub const BASE_TIP: &str = "babababababababababababababababababababa";
 /// The head [`verdict_of`] names.
 pub const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-/// The moment every event here records.
+/// The moment every event here records, unless the test moves the folder's clock.
 pub const AT: &str = "2026-12-17T10:00:00+00:00";
 
 /// A clock stopped at [`AT`].
@@ -74,13 +75,15 @@ pub struct TaskFolder {
     store: Arc<Store>,
     build: Build,
     routing: Routing,
+    clock: Hands,
 }
 
 impl TaskFolder {
-    /// A new empty folder under a temporary suite, its clock stopped at [`AT`].
+    /// A new empty folder under a temporary suite, its clock at [`AT`].
     pub fn open() -> TaskFolder {
         let suite = Suite::open().expect("a temporary folder");
-        let store = Store::folder(suite.root().join("tasks")).with_clock(Stopped);
+        let clock = Hands::at(Stopped.now());
+        let store = Store::folder(suite.root().join("tasks")).with_clock(clock.clone());
         let build = Build::compiled();
         let routing = Config::load(&build).expect("the build's config").routing;
         TaskFolder {
@@ -88,7 +91,13 @@ impl TaskFolder {
             store: Arc::new(store),
             build,
             routing,
+            clock,
         }
+    }
+
+    /// The clock whose moment each event records.
+    pub fn clock(&self) -> &Hands {
+        &self.clock
     }
 
     /// The folder's own path.
