@@ -22,11 +22,13 @@ co-reader.workspace = true
 co-sys.workspace = true
 jiff.workspace = true
 percent-encoding.workspace = true
+regex.workspace = true
 # rustls: the connection to Slack, with the cryptography of ring.
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 tracing.workspace = true
 # tungstenite: the WebSocket Slack pushes its events through.
 tungstenite.workspace = true

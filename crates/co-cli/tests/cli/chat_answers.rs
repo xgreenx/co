@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use co_cli::cmd::slack::application::Answers;
 use co_cli::cmd::slack::key::SlackKeys;
-use co_core::{Build, CommandRunner, Config, Done, Env, Refusal, RunError, SlackLevel, SlackSettings, Whole as _};
-use co_reader::{ApiKey, Ask, Shelf};
-use co_slack::{ChatQuestion, Mind as _};
+use co_core::{Build, CommandRunner, Config, Done, Env, Refusal, RunError, Whole as _};
+use co_reader::{ApiKey, Ask, Shelf, SlackLevel};
+use co_slack::{ChatQuestion, Mind as _, SlackSettings};
 
 use crate::shelf::LIMITS;
 
