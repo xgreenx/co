@@ -1172,7 +1172,7 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
         !said.contains(differs) && said.contains("the lock: ~/gone is not there"),
         "{said}"
     );
-    std::os::unix::fs::symlink("/", home.path().join("shut/out"))?;
+    symlink("/", home.path().join("shut/out"))?;
     let laid = Command::new(installed.program()?)
         .args(["settings", "lay", "--lock"])
         .args(root)
