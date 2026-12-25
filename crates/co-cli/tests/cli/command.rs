@@ -505,6 +505,9 @@ fn a_command_says_which_request_and_row_it_is_about() {
     );
     assert_eq!(about("take T-0001 Oven"), Some(About::default().rows([&oven])));
     assert_eq!(about("take"), None);
+    let row = Some(About::default().rows([&oven]));
+    assert_eq!(about("plan row T-0001/Oven --set points=3"), row);
+    assert_eq!(about("plan T-0001 plan.md --body-file -"), None);
     assert_eq!(about("remind add 2026-12-30 bake"), Some(About::default()));
     assert_eq!(about("step T-0001 execution"), None);
 }
