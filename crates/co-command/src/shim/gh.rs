@@ -67,6 +67,10 @@ static REPO_ROUTE: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"repos/([\w.
 /// The host and API prefix of a full `gh api` URL.
 static API_PREFIX: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"^https?://[^/]+/(?:api/v3/)?").plain(false));
 
+/// The routes that merge a pull request, or a branch without one, whatever names the repository.
+static MERGE_ROUTE: LazyLock<Regex> =
+    pattern!(r"^(?:repos/([^/]+/[^/]+)|repositories/[^/]+)/(?:pulls/[^/]+/merge|merges)/?(?:\?.*)?$");
+
 /// The flags of `gh pr merge` that take no value; `-d`, `-m`, `-r` and `-s` are the short ones.
 const MERGE_BARE: [&str; 7] = [
     "--admin",
@@ -366,6 +370,15 @@ impl<'a> GhCall<'a> {
         self.command() == Some("pr") && self.verb() == Some("merge")
     }
 
+    /// Whether the call only takes back an automatic merge. With any other flag than the repository's it may merge, since
+    /// `--disable-auto` can be that flag's value.
+    pub(crate) fn stops_auto_merge(self) -> bool {
+        let mut flags = self.args.iter().filter(|word| word.starts_with('-'));
+        self.merges()
+            && self.args.iter().any(|word| word == "--disable-auto")
+            && flags.all(|flag| ["--disable-auto", "-R", "--repo"].contains(&flag.as_str()))
+    }
+
     /// Each repository the words of the call may name, beside the one it is taken to write to; one of a `-R` as it
     /// stands there, and an address read as no repository whole. A `gh api` call names it in its route alone.
     pub(crate) fn may_name(self) -> Vec<String> {
@@ -414,18 +427,38 @@ impl<'a> GhCall<'a> {
         if let Some(repo) = repo.filter(|r| !api && !r.is_empty()).or_else(|| env.set("GH_REPO")) {
             return Some(repo.to_lowercase());
         }
-        if api && let Some(route) = ApiArgs(self.after_command()).route() {
-            let route = API_PREFIX.replace(&route, "");
-            let route = route.trim_matches('/');
-            if route == "graphql" {
-                return None;
-            }
-            return Some(match REPO_ROUTE.captures(route) {
+        if self.graphql() {
+            return None;
+        }
+        if let Some(route) = self.api_route() {
+            return Some(match REPO_ROUTE.captures(&route) {
                 Some(found) => found[1].to_lowercase(),
-                None => route.to_owned(),
+                None => route,
             });
         }
         GhCall::linked_repo(&args)
+    }
+
+    /// The route of a `gh api` call, without the API's address and the slashes at its ends.
+    fn api_route(self) -> Option<String> {
+        if self.command() != Some("api") {
+            return None;
+        }
+        let route = ApiArgs(self.after_command()).route()?;
+        Some(API_PREFIX.replace(&route, "").trim_matches('/').to_owned())
+    }
+
+    /// The repository in the route of a `gh api` call that merges, as it is written there: gh fills in `{owner}/{repo}`,
+    /// and a route that gives the repository's number names none.
+    pub(crate) fn merge_route(self) -> Option<String> {
+        let route = self.api_route().filter(|_| ApiArgs(self.after_command()).writes())?;
+        let found = MERGE_ROUTE.captures(&route)?;
+        Some(found.get(1).map_or("", |name| name.as_str()).to_owned())
+    }
+
+    /// Whether the call is a `gh api graphql`, which names no repository.
+    pub(crate) fn graphql(self) -> bool {
+        self.api_route().as_deref() == Some("graphql")
     }
 
     /// The repository a `-R`, `GH_REPO` or a link names, with github.com before it or without.
