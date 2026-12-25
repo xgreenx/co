@@ -22,10 +22,10 @@ use crate::runs::{GRACE, Over, Runs, RunsError, Standing};
 use crate::tree::Files;
 
 /// The exit code by which a repository's script says that it ran nothing: sysexits' `EX_TEMPFAIL`.
-const NOT_NOW: i32 = 75;
+pub(crate) const NOT_NOW: i32 = 75;
 
 /// The exit code by which the script of another machine says that this run may never go there: sysexits' `EX_NOPERM`.
-const NEVER: i32 = 77;
+pub(crate) const NEVER: i32 = 77;
 
 /// The variable that tells a repository's script which of its lane's places the run has.
 const PLACE: &str = "CO_RUN_PLACE";
