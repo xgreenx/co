@@ -4,6 +4,7 @@
 mod agent;
 mod card;
 mod doorbell;
+mod judge;
 mod launcher;
 mod list;
 mod profile;
