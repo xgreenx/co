@@ -1,1 +1,0 @@
-- **`env` under `[claude]` in `company.toml` takes a proxy's variables alone:** `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`, and `CLAUDE_CODE_OAUTH_TOKEN` with the word `placeholder`, which such a proxy replaces. Any other name, an address with a sign-in and a value that looks like a credential are refused by the variable's name.
