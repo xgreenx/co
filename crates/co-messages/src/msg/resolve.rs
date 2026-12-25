@@ -13,7 +13,7 @@ use crate::files::Attached;
 use crate::members::Reach;
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Line, Mailroom};
-use crate::messages::record::{Parked, Record, Sent, Until, Wake};
+use crate::messages::record::{Parked, Record, Sent, Until, UntilError, Wake};
 use crate::msg::answer_files::AnswerFiles;
 use crate::queue::{Resolve, ResolveRoute, Resolved};
 use crate::send::{Resolves, Sending};
@@ -232,8 +232,8 @@ impl Sending {
         self.send(asking, handed, Some(resolves)).map(|logged| logged.sent)
     }
 
-    /// The caller's ask `item` parked until `until`, for `reason`: out of its queue until the event comes. A moment
-    /// that has passed parks nothing, nor an answer that has come, nor the answer to a message that asks none or to the
+    /// The caller's ask `item` parked until `until`, for `reason`: out of its queue until the event comes. A time
+    /// parks nothing, nor an answer that has come, nor the answer to a message that asks none or to the
     /// ask itself. A pull request is read again once the park stands, so one that settled meanwhile returns the ask.
     /// What a plan's row can wait for beside these, the daemon judges once the park stands. A member that asked it hears
     /// the reason and until when, so that it goes on with something else.
@@ -243,12 +243,8 @@ impl Sending {
         }
         self.check(&reason)?;
         let at = self.now();
-        if let Until::Time(moment) = until
-            && moment <= at
-        {
-            return Err(Refusal::new(format!(
-                "{moment} has passed: park {item} until a later moment"
-            )));
+        if let Until::Past(time) = until {
+            return Err(Refusal::from(UntilError(time)));
         }
         // Read before the park logs, outside the room's lock: a webhook after the park returns the ask, and the
         // daemon's start reads every PR an ask waits on.
@@ -262,8 +258,8 @@ impl Sending {
                 }
                 Err(e) => {
                     return Err(Refusal::new(format!(
-                        "{pr} did not read on GitHub, so a park until it might never return: {e}; park {item} \
-                         until a moment instead"
+                        "{pr} did not read on GitHub, so a park until it might never return: {e}; try \
+                         again, or park {item} until what waits behind it"
                     )));
                 }
             }
@@ -280,7 +276,7 @@ impl Sending {
                 }
                 if mailroom.awaited(answered) == item {
                     return Err(Refusal::new(format!(
-                        "{item} would wait for its own answer: park it until another ask's answer, a PR or a moment"
+                        "{item} would wait for its own answer: park it until another ask's answer or a PR"
                     )));
                 }
                 if !mailroom.asks_answer(answered) {

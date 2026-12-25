@@ -175,10 +175,9 @@ impl Post {
 
     /// The asks that wait for `who`'s answer.
     fn asked(&self, who: &str) -> Vec<MessageId> {
-        let now = self.desk.sending.clock.now().into();
         self.desk
             .room
-            .read(|mailroom| mailroom.inbox(who).queue(now).map(|sent| sent.id).collect())
+            .read(|mailroom| mailroom.inbox(who).queue().map(|sent| sent.id).collect())
     }
 }
 

@@ -268,7 +268,7 @@ fn an_open_ask_shows_who_waits_for_whom() {
             id: parked,
             by: PEER.to_owned(),
             at: ago(Duration::ZERO),
-            until: Until::Time(At::from(Noon.now()) + MINUTE),
+            until: "run 128".parse().expect("a run"),
             reason: "the shop is shut".to_owned(),
         })]
     });
@@ -301,7 +301,7 @@ fn an_answer_that_follows_another_counts_the_old_asks_and_lists_the_others() {
                 id: parked,
                 by: PEER.to_owned(),
                 at: ago(MINUTE * 6),
-                until: Until::Time(At::from(Noon.now()) + MINUTE),
+                until: "run 128".parse().expect("a run"),
                 reason: "the shop is shut".to_owned(),
             }),
         ]

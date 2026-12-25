@@ -10,10 +10,11 @@ use std::ops::Not;
 use std::str::FromStr;
 
 use co_core::details::{Details, Say};
-use co_core::{At, Lenient, OneLine as _, PullRequestRef, RunRef, Sha, StoreJson, TooLong, WordId};
+use co_core::{At, Lenient, OneLine as _, PullRequestRef, Refuses, RunRef, Sha, StoreJson, TooLong, WordId};
 use co_github::{Act, Before, Seen};
-use co_store::{Need, Stands};
+use co_store::{Need, Stands, What as Cause};
 use jiff::Timestamp;
+use jiff::civil::Date;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -243,7 +244,7 @@ pub struct Imported {
 }
 
 /// What returns a parked ask to its member's queue, written as `co msg park --until` reads it: a message's id, a pull
-/// request's link, a moment, or what a plan's row can wait for beside these.
+/// request's link, or what a plan's row can wait for beside these.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Until {
@@ -251,21 +252,23 @@ pub enum Until {
     Answer(MessageId),
     /// This pull request merged or closed, so a pull request closed unmerged never parks an ask for good.
     Settled(PullRequestRef),
-    /// This moment.
-    Time(At),
-    /// A row of a named task done, a question of a task answered, a release out, a run of the queue over or a day begun, or
-    /// that it never comes.
+    /// A moment or a day, as a line of the log has it: no park takes one, and an ask with it stands in the queue.
+    Past(String),
+    /// A row of a named task done, a question of a task answered, a release out or a run of the queue over, or that it
+    /// never comes.
     Need(Need),
 }
 
 /// A text that names no event a park waits for.
 #[derive(Debug, Error)]
 #[error(
-    "{0:?} names nothing a park waits for: give a message (M-0001), a pull request's link, a time \
-         (2026-12-17T18:00:00+00:00), a day (2026-12-31), a row with its task (T-0001 Name), a question (Q-0001), a \
-         release (release:<owner>/<repo>@<tag>) or a run (run 128)"
+    "{0:?} names nothing a park waits for: an ask waits for what `co` sees come, never for a time. Give a message \
+         (M-0001), a pull request's link, a row with its task (T-0001 Name), a question (Q-0001), a \
+         release (release:<owner>/<repo>@<tag>) or a run (run 128); with none of these, do it now, or hand it on with `co msg hand`"
 )]
-pub struct UntilError(String);
+pub struct UntilError(pub(crate) String);
+
+impl Refuses for UntilError {}
 
 impl FromStr for Until {
     type Err = UntilError;
@@ -277,12 +280,8 @@ impl FromStr for Until {
         if let Ok(pr) = text.parse() {
             return Ok(Until::Settled(pr));
         }
-        // A member types any full RFC 3339 time, such as one that ends in Z; the log holds co's own form of it.
-        if let Ok(at) = text.parse().or_else(|_| text.parse::<Timestamp>().map(At::from)) {
-            return Ok(Until::Time(at));
-        }
         let need = Need::of(text.trim());
-        match need.is_whole() {
+        match need.is_whole() && !matches!(need.what, Cause::Day(_)) {
             true => Ok(Until::Need(need)),
             false => Err(UntilError(text.to_owned())),
         }
@@ -294,13 +293,30 @@ impl fmt::Display for Until {
         match self {
             Until::Answer(id) => id.fmt(f),
             Until::Settled(pr) => pr.fmt(f),
-            Until::Time(at) => at.fmt(f),
+            Until::Past(text) => f.write_str(text),
             Until::Need(need) => f.write_str(&need.text),
         }
     }
 }
 
-co_core::as_text!(Until);
+impl TryFrom<String> for Until {
+    type Error = UntilError;
+
+    /// What a line of the log has: a moment or a day too, which `co msg park` refuses.
+    fn try_from(text: String) -> Result<Until, UntilError> {
+        let time = text.parse::<Timestamp>().is_ok() || text.parse::<Date>().is_ok();
+        match time {
+            true => Ok(Until::Past(text)),
+            false => text.parse(),
+        }
+    }
+}
+
+impl From<Until> for String {
+    fn from(until: Until) -> String {
+        until.to_string()
+    }
+}
 
 /// A member's park of an ask in its queue: out of the queue until an event, for a reason it gives.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -322,7 +338,7 @@ impl From<Parked> for Record {
     fn from(parked: Parked) -> Record {
         match parked.until {
             Until::Need(_) => Record::ParkedNeed(parked),
-            Until::Answer(_) | Until::Settled(_) | Until::Time(_) => Record::Parked(parked),
+            Until::Answer(_) | Until::Settled(_) | Until::Past(_) => Record::Parked(parked),
         }
     }
 }
@@ -340,7 +356,7 @@ pub struct Settled {
     pub closed: bool,
 }
 
-/// The daemon's word that what an ask waits for beside a message, a pull request and a moment has come, or never does:
+/// The daemon's word that what an ask waits for beside a message and a pull request has come, or never does:
 /// each ask parked until it returns to its member's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Met {

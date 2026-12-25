@@ -488,7 +488,7 @@ fn a_backlog_read_in_one_call_marks_every_message_read_in_log_order_and_reopens_
     assert_eq!(room.unread(DEV), Vec::<MessageId>::new());
     assert_eq!(room.unread(LEAD), vec![id(3), id(405)]);
     let read = room.inbox(DEV);
-    assert_eq!(read.load(at()), read.queue(at()).count());
+    assert_eq!(read.load(), read.queue().count());
     assert_eq!(log.lines().len(), before + 401);
     room.add(vec![sent(406, LEAD, DEV)]).expect("an append");
     assert_eq!(room.unread(DEV), vec![id(406)]);
@@ -757,7 +757,7 @@ fn a_moved_ask_leaves_the_first_queue_and_its_answer_reaches_who_asked() {
     const NEXT: &str = "local_next";
     let queues = |room: &Room| {
         room.read(|mailroom| {
-            [DEV, NEXT, LEAD].map(|member| mailroom.inbox(member).queue(at()).map(|ask| ask.id).collect::<Vec<_>>())
+            [DEV, NEXT, LEAD].map(|member| mailroom.inbox(member).queue().map(|ask| ask.id).collect::<Vec<_>>())
         })
     };
     let log = Log::started();
