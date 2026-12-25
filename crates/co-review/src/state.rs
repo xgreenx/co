@@ -299,7 +299,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 },
             )) => Ok(Some(why)),
             Ok(_) => Ok(None),
-            Err(error) => Err(Refusal::new(error.to_string())),
+            Err(error) => Err(Refusal::new(format!(
+                "a path may wait for a check, its files were not read: {error}"
+            ))),
         };
         Ok(state)
     }
@@ -414,7 +416,7 @@ impl fmt::Display for State {
         if self.reviews.is_some() && merge.state == PrState::Open {
             let waits = match &self.waits {
                 Ok(path) => path.as_ref().map(Critical::to_string),
-                Err(why) => Some(format!("a path may wait for a check, its files were not read: {why}")),
+                Err(why) => Some(why.reason().to_owned()),
             };
             let missing: Vec<String> = self.approved.lacks().into_iter().chain(waits).collect();
             if !missing.is_empty() {
