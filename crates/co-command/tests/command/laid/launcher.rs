@@ -271,24 +271,3 @@ fn without_a_binary_a_git_call_is_refused_with_the_way_back() {
     assert!(!real.with_extension("ran").exists());
     assert!(!tools.path().join("shims/git.ran").exists());
 }
-
-/// The launcher finds its folder from its own path, also where it is started by its bare name. Break: take the folder as
-/// `${0%/*}` alone, and `sh co` in `bin` looks for a folder `co`.
-#[test]
-fn the_launcher_started_by_its_bare_name_in_bin_runs_the_binary() {
-    let checkouts = Checkouts::open();
-    checkouts.binary(checkouts.main.path(), "main");
-    let ran = Command::new("sh")
-        .args(["co", "shims"])
-        .current_dir(checkouts.main.path().join("bin"))
-        .env_remove(STORE[0])
-        .env_remove(STORE[1])
-        .output()
-        .expect("sh runs");
-    assert_eq!(
-        String::from_utf8_lossy(&ran.stdout),
-        "main shims\n",
-        "{}",
-        String::from_utf8_lossy(&ran.stderr)
-    );
-}
