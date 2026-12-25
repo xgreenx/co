@@ -114,6 +114,23 @@ impl Press for Words {
     }
 }
 
+/// Files that arrive for a word.
+pub(crate) trait Arrive {
+    /// A file of `bytes` that arrived, by the name `name`.
+    fn picked(&self, name: &str, bytes: &[u8]) -> Picked;
+}
+
+impl Arrive for Files {
+    fn picked(&self, name: &str, bytes: &[u8]) -> Picked {
+        let mut incoming = self.receive().expect("a new file");
+        incoming.write_all(bytes).expect("its bytes");
+        Picked {
+            sum: incoming.keep().expect("it is kept").sum,
+            name: name.to_owned().into(),
+        }
+    }
+}
+
 /// `word` with the form `n`, read as `mark` says.
 pub(crate) fn sent(n: u8, mark: Mark, word: Word) -> Form {
     Form {
@@ -618,13 +635,7 @@ impl Desk {
 
     /// A file of `bytes` that arrived, by the name `name`.
     fn picked(&self, name: &str, bytes: &[u8]) -> Picked {
-        let files = self.files();
-        let mut incoming = files.receive().expect("a new file");
-        incoming.write_all(bytes).expect("its bytes");
-        Picked {
-            sum: incoming.keep().expect("it is kept").sum,
-            name: name.to_owned().into(),
-        }
+        self.files().picked(name, bytes)
     }
 }
 

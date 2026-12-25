@@ -43,7 +43,8 @@ pub(crate) struct Kitchen {
     pub(crate) questioning: Questioning,
     /// The owner's words.
     pub(crate) words: Arc<Words>,
-    _said: TempDir,
+    /// The folder they stand in, removed with the kitchen.
+    pub(crate) said: TempDir,
     /// Removed with the kitchen.
     pub(crate) folder: TaskFolder,
 }
@@ -62,7 +63,7 @@ impl Kitchen {
         Kitchen {
             questioning: questioning(sending, &folder, Arc::<Book>::default(), Arc::clone(&words)),
             words,
-            _said: said,
+            said,
             task: task.parse().expect("a task"),
             desk,
             folder,

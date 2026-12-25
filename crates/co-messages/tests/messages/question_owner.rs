@@ -11,19 +11,20 @@ use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, step};
 use co_ledger::decisions::{self, Ends, Ledger, Level, Reach, RowName};
 use co_messages::awaited::{Add, AddRoute, DoneRoute, Edit, EditRoute, Item, Link};
 use co_messages::button::Act;
+use co_messages::files::Files;
 use co_messages::messages::questions::{Asked, Question};
 use co_messages::messages::record::{Awaited, Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::question::{Answered, Asking, Reply};
 use co_messages::send::Sending;
-use co_messages::word::{Company, PauseNotices, Said, Word, WordMail, Worded, Words};
+use co_messages::word::{Company, Form, PauseNotices, Said, Word, WordMail, Worded, Words};
 use co_store::task::{Step, Tasks as _};
 use jiff::SignedDuration;
 
 use crate::question::{ARCHITECT, DEVELOPER, Kitchen, LEAD, MANAGER, PEER, answer, up, whom};
 use crate::resolve::Desk;
-use crate::word::{Press as _, inside, sent};
+use crate::word::{Arrive as _, Press as _, inside, sent};
 
 const SAFARI: &str = "this Mac, Safari";
 /// Another question than the developer's.
@@ -174,6 +175,24 @@ impl Office {
                 text,
             },
         )
+    }
+
+    /// Answers `item` with a file and no text.
+    fn sends_a_file(&self, form: u8, item: &Item) -> Said {
+        let files = vec![Files::beside(self.kitchen.said.path()).picked("menu.txt", b"Drinks")];
+        let word = Word::Answer {
+            item: item.n,
+            mark: item.mark().expect("a mark"),
+            text: String::new(),
+        };
+        let mark = self.mail.words.ask(word.clone(), &files).expect("a sentence").mark;
+        let sent = Form {
+            files,
+            ..sent(form, mark, word)
+        };
+        let said = self.mail.words.say(inside(SAFARI), sent).expect("the word is written");
+        self.mail.deliver().expect("it goes");
+        said
     }
 
     /// The item `n` with its question turned round, as a manager writes it anew.
@@ -792,7 +811,7 @@ fn its_asker_ends_a_question_with_what_the_owner_wrote_to_it() {
     let settles = format!("{} {OWNER}: Only the drinks.", item.what);
     assert_eq!(office.kept(), [(said.id, settles, None)]);
 
-    let files = office.answers(3, &other.1, "");
+    let files = office.sends_a_file(3, &other.1);
     office
         .kitchen
         .act(DEVELOPER, other.0, Reply::Word { word: files.id })
