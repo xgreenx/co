@@ -1338,8 +1338,10 @@ fn a_note_is_given_what_brings_it_or_why_nothing_can() -> Outcome {
             body_file: id.map(|_| BodyFile::Path(file)),
             save,
         });
+        let projects = desk.folder.root().join("transcripts");
+        fs::create_dir_all(&projects).expect("a folder");
         let transcripts = Transcripts {
-            projects: desk.folder.root().join("no transcripts"),
+            projects,
             members: BTreeSet::new(),
         };
         let closed = Build::compiled().closed_tasks().expect("the closed tasks");
