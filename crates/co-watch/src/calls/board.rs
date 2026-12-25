@@ -2,6 +2,8 @@
 //! ask by hand is refused; and what it hears of GitHub.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
+use std::fmt;
 use std::io;
 use std::mem;
 use std::slice;
@@ -9,12 +11,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use co_core::daemon::{Route, Serves};
 use co_core::{At, Group, PullRequestRef, Refusal, Repo, Sha, Whole as _};
 use co_messages::answer::Answer;
 use co_messages::envelope::{Asking, Kind, Outgoing, SendRoute, SentTo};
 use co_messages::messages::room::{Part, Room};
 use co_messages::send::Sending;
 use co_store::task::Turn;
+use serde::{Deserialize, Serialize};
 
 use super::EVERY;
 use crate::duty::News;
@@ -23,18 +27,20 @@ use crate::hook::Kind as EventKind;
 use crate::prs::Hears;
 
 /// A review seat of a request that no verdict fills at its newest commit.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenSeat {
     /// The positions that fill it.
     pub group: Group,
-    /// The sessions of the members that can fill it.
+    /// The sessions of the members that can fill it; kept in the daemon.
+    #[serde(skip)]
     pub readers: BTreeSet<String>,
     /// How its call stands.
     pub call: Standing,
 }
 
 /// How the call of a seat stands.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Standing {
     /// It is out.
     Called {
@@ -72,6 +78,35 @@ impl CallBoard {
     }
 }
 
+/// `calls.read`: the open seats of a request whose reviewers are called; none of any other request.
+pub struct CallsRoute;
+
+impl Route for CallsRoute {
+    const NAME: &'static str = "calls.read";
+    type Ask = PullRequestRef;
+    type Answer = Vec<OpenSeat>;
+    const WRITES: bool = false;
+}
+
+impl Serves for CallBoard {
+    type Route = CallsRoute;
+    type Error = Infallible;
+
+    fn serve(&self, pr: PullRequestRef) -> Result<Vec<OpenSeat>, Infallible> {
+        Ok(self.seats(&pr).map(|followed| followed.seats).unwrap_or_default())
+    }
+}
+
+impl fmt::Display for OpenSeat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let positions = Turn::positions(slice::from_ref(&self.group));
+        match &self.call {
+            Standing::Called { name, since } => write!(f, "{positions}: {name}, called at {since}"),
+            Standing::Waits => write!(f, "{positions}: called once the checks pass"),
+        }
+    }
+}
+
 /// `msg.send` where the duty calls the reviewers: an author's own new ask of a member of an open seat is refused.
 pub struct CalledSends {
     /// What sends.
@@ -85,7 +120,7 @@ impl Answer<SendRoute> for CalledSends {
         if let Some(refusal) = self.refused(asking, &ask)? {
             return Err(refusal);
         }
-        self.sending.answer(asking, ask)
+        Answer::<SendRoute>::answer(&self.sending, asking, ask)
     }
 }
 

@@ -46,6 +46,7 @@ impl Asks {
             sends: desk.duties.sends.clone(),
             github: Arc::new(at(HEAD, PrState::Open)),
             known: Known::new(desk.tasks.root().join("known")),
+            routing: desk.tasks.routing().clone(),
             looked: Looked::default(),
         };
         Asks { desk, duty }

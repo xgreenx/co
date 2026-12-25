@@ -53,6 +53,7 @@ use co_store::roster::{Directory, Roster};
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Carries, CarryError, Step, Task, Tasks, Who};
 use co_store::{Became, Given, Row};
+use co_watch::calls::CallsRoute;
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{ApprovedRoute, GitHubEvent, GitHubRoute};
 use co_watch::leftapprovals::LeftApprovals;
@@ -1392,6 +1393,14 @@ impl PrArgs {
             PrArgs::State { url } => {
                 let mut co = post.place.reviewing(github.as_ref())?;
                 post.out.print(co.stands(github.as_ref(), &url)?)?;
+                // Without the daemon nobody is called.
+                let seats = post
+                    .place
+                    .daemon()
+                    .and_then(|daemon| ask::<CallsRoute>(daemon, &url, ANSWER));
+                for seat in seats.unwrap_or_default() {
+                    post.out.print(format_args!("{seat}\n"))?;
+                }
             }
             PrArgs::Halves => post.out.print(post.place.looking()?.halves()?)?,
             PrArgs::Merge(merge) => merge.act(&mut acting()?, post, github)?,

@@ -29,7 +29,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use board::{CallBoard, CallNews, CalledSends, Followed, OpenSeat, Standing};
+pub use board::{CallBoard, CallNews, CalledSends, CallsRoute, Followed, OpenSeat, Standing};
 
 use self::board::Moved;
 use crate::duty::{Duty, News, Tell};
