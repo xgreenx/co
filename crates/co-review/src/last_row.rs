@@ -1,7 +1,7 @@
 //! Which members have a row to work on now, and the line the leads of one with none left hear once, before it stands
 //! idle.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -15,6 +15,9 @@ use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
+
+/// So many rows to work on now are enough: a member with them hears of no free one.
+pub const ENOUGH: usize = 3;
 
 /// A member whose open rows are all in open pull requests or wait for other rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,6 +177,13 @@ impl<'r> Board<'r> {
         self.tasks.iter().flat_map(of).collect()
     }
 
+    /// How many rows of its own `member` can work on now, none of a paused task: one with an open pull request, a held one
+    /// and one that waits don't count.
+    pub(crate) fn to_work(&self, member: &Member) -> usize {
+        let going = self.tasks.iter().filter(|open| open.task.paused.is_none());
+        going.map(|open| open.share(member, self).to_start()).sum()
+    }
+
     /// The rows of its own that `member` can work on now, none of a paused task. Where some of its open pull requests
     /// name no row, those of a task with more ready rows than such requests are all here: nothing tells which of them
     /// the requests are for. Those of each task go as [`Task::by_row_orbit`] has them.
@@ -227,8 +237,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The sessions of `roster` that a freed row is not offered to: each with a row to work on now, counted as
-    /// [`Company::last_row`] counts them.
-    pub fn busy(&self, roster: &Roster) -> Result<BTreeSet<String>, CompanyError> {
+    /// [`Company::last_row`] counts them, and how many of them no pause holds.
+    pub fn busy(&self, roster: &Roster) -> Result<BTreeMap<String, usize>, CompanyError> {
         let board = self.board(roster, self.store.as_ref().now())?;
         let at_work = |member: &&Member| {
             board
@@ -237,7 +247,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .any(|planned| planned.share(member, &board).to_start() > 0)
         };
         let busy = roster.members().iter().filter(at_work);
-        Ok(busy.map(|member| member.session.clone()).collect())
+        Ok(busy
+            .map(|member| (member.session.clone(), board.to_work(member)))
+            .collect())
     }
 }
 

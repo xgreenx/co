@@ -2017,7 +2017,7 @@ impl Post<'_, '_> {
         let busy = co.busy(&roster)?;
         for ended in ended {
             let text = format!("{id} {ended}");
-            match (busy.contains(&ended.member), ended.member == co.session.id) {
+            match (busy.contains_key(&ended.member), ended.member == co.session.id) {
                 (false, _) => self.tell_free(co, &ended.member, text)?,
                 (true, true) => self.out.print(format_args!("{text}\n"))?,
                 (true, false) => self.tell(&ended.member, text, Kind::Notice)?,
