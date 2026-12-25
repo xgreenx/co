@@ -1,7 +1,7 @@
 //! Notes: what a member learned, with the moment another member needs it.
 //!
 //! One log outside every task, `notes/events.jsonl` on the tasks branch. A new note waits for a reader; a live one is
-//! shown for the one thing it is needed for; an ended one stays in the log and is over for good. A note that replaces
+//! shown at its event, and one without an event to nobody; an ended one stays in the log and is over for good. A note that replaces
 //! another ends it by going live.
 
 mod form;
@@ -58,7 +58,7 @@ pub struct Standing {
     instead: Option<Needed>,
     /// The topic its reader gave it beside its event, for a question to find it by.
     found: Option<Topic>,
-    /// What brings it by itself, or why nothing can, as a member said it later.
+    /// What a member said later of its moment.
     moment: Option<NoteMoment>,
     /// Its last move; none for a note nobody judged yet, or one another note replaced.
     pub moved: Option<Moved>,
@@ -80,7 +80,7 @@ pub struct Moved {
 pub enum State {
     /// It waits for a reader and is shown to no one.
     Waiting,
-    /// It is shown for what it is needed for.
+    /// Its reader let it in: it is shown, once an event brings it.
     Live,
     /// It is over.
     Ended(End),
@@ -128,7 +128,7 @@ pub enum Move {
     Waiting,
     /// To those who need it.
     Live {
-        /// What it is needed for in place of what its writer named, such as an event that turned out poor.
+        /// The topic that took the place of an event its reader turned down: only in the log of before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         topic: Option<Topic>,
         /// What a question finds it by beside its event, which stands.
@@ -184,7 +184,7 @@ enum Row {
         to: Move,
         because: String,
     },
-    /// A note given what brings it by itself, or the reason why nothing can.
+    /// What a member said later of a note's moment.
     Moment {
         id: NoteId,
         at: At,
@@ -230,11 +230,6 @@ impl Standing {
         }
     }
 
-    /// Whether nothing brings it by itself and nobody said why.
-    pub fn lacks_moment(&self) -> bool {
-        self.moment.is_none() && self.event().is_none()
-    }
-
     /// The question it is found by: the one it is needed for, else the one its reader gave it beside its event.
     pub fn topic(&self) -> Option<&Topic> {
         match self.needed() {
@@ -248,8 +243,7 @@ impl State {
     /// Whether a member may move a note that stands here `to`. The reader alone refuses, so only a waiting one.
     fn allows(self, to: &Move) -> bool {
         match (self, to) {
-            (State::Waiting, Move::Live { .. }) | (State::Live, Move::Live { topic: Some(_), .. }) => true,
-            (State::Live, Move::Waiting) => true,
+            (State::Waiting, Move::Live { .. }) | (State::Live, Move::Waiting) => true,
             (State::Live, Move::Ended { why }) => *why != Ending::Refused,
             (State::Waiting, Move::Ended { .. }) => true,
             _ => false,
@@ -296,9 +290,14 @@ impl Notes {
         standing.ok_or_else(|| Refusal::new(format!("there is no note {id}")))
     }
 
-    /// The notes that are shown, in the order they were written.
+    /// The notes their reader let in, in the order they were written.
     pub fn live(&self) -> impl Iterator<Item = &Standing> {
         self.held.values().filter(|standing| standing.state == State::Live)
+    }
+
+    /// The live notes that an event brings: the only ones a member is shown, also where a question finds them.
+    pub fn shown(&self) -> impl Iterator<Item = &Standing> {
+        self.live().filter(|standing| standing.event().is_some())
     }
 
     /// The notes that wait for a reader, in the order they were written.
@@ -400,13 +399,12 @@ impl Notes {
         self.with(id, row)
     }
 
-    /// The note `id` with what brings it by itself, or why nothing can, signed `signature`, and the line that records it.
-    /// Refused for a note that is over, for a reason beside an event that stands, and for a moment that holds an empty text
-    /// or a credential `approvals` names.
+    /// The note `id` with the `event` that brings it, signed `signature`, and the line that records it. Refused for a note
+    /// that is over, and for an event that holds an empty text or a credential `approvals` names.
     pub fn give_moment(
         &self,
         id: NoteId,
-        moment: NoteMoment,
+        event: Event,
         signature: Signature<'_>,
         approvals: &Approvals,
     ) -> Result<(Standing, Line), Refusal> {
@@ -417,15 +415,12 @@ impl Notes {
                 standing.state
             )));
         }
-        if matches!((&moment, standing.event()), (NoteMoment::Unseen { .. }, Some(_))) {
-            return Err(Refusal::new(format!("an event brings {id} already")));
-        }
-        moment.check(approvals)?;
+        event.check(approvals)?;
         let row = Row::Moment {
             id,
             at: signature.at,
             by: signature.by.to_owned(),
-            moment,
+            moment: NoteMoment::Event(event),
         };
         self.with(id, row)
     }
@@ -477,8 +472,8 @@ impl Notes {
                     standing.found = found.or_else(|| standing.found.take());
                     if let Some(topic) = topic {
                         standing.instead = Some(Needed::Topic(topic));
-                        // Its reader turned down the event that stood; a reason why there is none holds on.
-                        standing.moment.take_if(|moment| matches!(moment, NoteMoment::Event(_)));
+                        // Its reader turned down the event that stood.
+                        standing.moment = None;
                     }
                     if let Some(text) = text {
                         standing.note.form.text = text;

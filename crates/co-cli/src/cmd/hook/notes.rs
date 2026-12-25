@@ -131,7 +131,7 @@ impl Showable<'_> {
             tracing::warn!(%error, "co hook: a line of the notes did not read");
         }
         let mut needed = notes
-            .live()
+            .shown()
             .filter(|standing| steps.iter().any(|step| step.needs(standing, self.home)))
             .map(|standing| &standing.note)
             .peekable();

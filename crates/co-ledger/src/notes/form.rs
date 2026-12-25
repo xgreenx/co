@@ -79,7 +79,7 @@ pub struct Program {
 pub enum Needed {
     /// At an event a program sees.
     Event(Event),
-    /// When a member asks, or starts a task.
+    /// When a member asks: only in notes of before, which nobody is shown until an event brings them.
     Topic(Topic),
 }
 
@@ -161,13 +161,13 @@ pub struct Topic {
     pub question: String,
 }
 
-/// What brings a note by itself, or why nothing can: said after the note was written.
+/// What a member said later of a note's moment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum NoteMoment {
     /// This event brings it.
     Event(Event),
-    /// No program can see its moment, so a member asks for it.
+    /// Why no program sees it: only in notes of before, which nobody is shown.
     Unseen {
         /// Why.
         why: String,
@@ -337,28 +337,23 @@ impl Needed {
     }
 }
 
-impl NoteMoment {
-    /// Refuses an event without words, a command beside another event than an answer, an empty reason and a credential
-    /// that `approvals` names.
+impl Event {
+    /// Refuses one without words, a command beside another event than an answer, an empty text and a credential that
+    /// `approvals` names.
     pub(crate) fn check(&self, approvals: &Approvals) -> Result<(), Refusal> {
-        let texts = match self {
-            NoteMoment::Event(event) if event.has.is_empty() => {
-                return Err(Refusal::new("an event needs the words that stand in it"));
-            }
-            NoteMoment::Event(event) if event.on != On::Answer && !event.command.is_empty() => {
-                return Err(Refusal::new("`command` goes with `on: answer` alone"));
-            }
-            NoteMoment::Event(event) => event.texts(),
-            NoteMoment::Unseen { why } => vec![why.as_str()],
-        };
+        if self.has.is_empty() {
+            return Err(Refusal::new("an event needs the words that stand in it"));
+        }
+        if self.on != On::Answer && !self.command.is_empty() {
+            return Err(Refusal::new("`command` goes with `on: answer` alone"));
+        }
+        let texts = self.texts();
         if texts.iter().any(|text| text.trim().is_empty()) {
             return Err(Refusal::new("a note's moment holds no empty text"));
         }
         refuse_secret(texts, approvals)
     }
-}
 
-impl Event {
     fn texts(&self) -> Vec<&str> {
         let forms = self.has.iter().chain(&self.command).flat_map(AnyOf::forms);
         let words = forms.chain(&self.lacks).map(String::as_str);

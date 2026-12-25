@@ -31,7 +31,7 @@ pub use asks::{Answerer, Ask, AskError};
 pub use config::{FILE, ReaderToml};
 pub use leaving::{Leaving, Proof, Stays};
 pub use look::{Call, LookError, World};
-pub use reading::{Answer, Change, Check, Hit, Judged, Mended, Session, Turned, Unproved, Verdict};
+pub use reading::{Answer, Change, Check, Hit, Judged, Mended, Session, Unproved, Verdict};
 pub use reply::{Asking, Earlier, Replied, Reply, ReplyError};
 pub use report::{FieldList, NOT_SAID, ReportError, ReportReader, Summary, Told};
 pub use screen::Screen;
