@@ -15,7 +15,7 @@ use super::memory::propose::Told;
 use super::msg::ANSWER;
 use super::note::NoteCommand;
 use clap::{Args, Subcommand};
-use co_core::company::{BOARD_ACCOUNTS, OWNER};
+use co_core::company::BOARD_ACCOUNTS;
 use co_core::daemon::{Daemon, ask};
 use co_core::{
     At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, MergeTable, Refusal, ReminderId, Repo, Ruling,

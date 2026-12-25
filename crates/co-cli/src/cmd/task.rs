@@ -249,7 +249,7 @@ impl ShowArgs {
             }
             None => String::new(),
         };
-        let reminders = Reminders::of(store).map_err(|e| refused(&e))?;
+        let reminders = Reminders::of(&**store).map_err(|e| refused(&e))?;
         let mut looks = String::new();
         for (reminder, look) in reminders.looks() {
             if look.row.task.as_str() == id {
