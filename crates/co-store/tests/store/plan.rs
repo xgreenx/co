@@ -700,6 +700,37 @@ fn a_note_on_open_keeps_its_state_for_the_lead_to_tell() {
     );
 }
 
+/// Break: decide the state of a waiting row before the order its lead gave it.
+#[test]
+fn a_wait_its_lead_gives_an_order_opens_its_row() {
+    let before = Plan::from(
+        "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n| Core | dev-1 | – | open |\n\
+         | Lamp | dev-1 | – | waiting |\n| Kiln | dev-1 | – | waiting |\n",
+    );
+    let given = |row: &str, after: &str| Given {
+        task: "T-0001".to_owned(),
+        row: row.to_owned(),
+        after: Some(after.to_owned()),
+        state: None,
+    };
+    let rows = [given("Lamp", "Core"), given("Kiln", "any")];
+    let Ok(Some((_, rows))) = before.ordered(date(2026, 12, 25), &rows) else {
+        panic!("a plan without after is left as it was");
+    };
+    let cells: Vec<(&str, &str, &Became)> = rows
+        .iter()
+        .map(|row| (row.id.as_str(), row.after.as_str(), &row.state))
+        .collect();
+    assert_eq!(
+        cells,
+        [
+            ("Core", "any", &Became::Kept),
+            ("Lamp", "Core", &Became::Now("open".to_owned())),
+            ("Kiln", "any", &Became::Unsaid),
+        ]
+    );
+}
+
 /// Breaks: let a row's own cells win over what its lead gave, or write a plan that lacks a given row.
 #[test]
 fn a_row_given_by_hand_has_its_cells_and_a_given_row_the_plan_lacks_leaves_it_alone() {

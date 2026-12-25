@@ -65,7 +65,7 @@ impl Plan {
     /// rows became; none where every such table has it. A row that has not ended has its state read as a hand write's
     /// is, but where its state names what `co` can watch, which goes to `after` and opens it, and `waiting` or `waits`:
     /// open with something named, else held, since nothing would end that wait. A day counts from `today` on. A row of
-    /// `given` has its cells as given; one the plan lacks refuses it all.
+    /// `given` has its cells as given, what its `after` names waited for; one the plan lacks refuses it all.
     pub fn ordered(&self, today: Date, given: &[Given]) -> Result<Option<(String, Vec<Ordered>)>, Ungiven> {
         let rows = self.rows();
         let outside = Outside::default();
@@ -92,6 +92,12 @@ impl Plan {
                     .map(|one| one.need.text)
                     .collect();
                 add(&mut named, watched(&row.beside, today, true));
+                let by_hand = given.iter().find(|one| one.row == row.id());
+                // What its lead gives the row to wait for is named as much as what its cells say.
+                let handed = by_hand
+                    .and_then(|one| one.after.as_deref())
+                    .filter(|after| *after != NOTHING);
+                add(&mut named, handed.map(str::to_owned).into_iter().collect());
                 let was = row.state.as_deref().map(str::trim);
                 let became = match was.filter(|_| RowState::ended(row).is_none()) {
                     None => Became::Kept,
@@ -121,7 +127,6 @@ impl Plan {
                         }
                     },
                 };
-                let by_hand = given.iter().find(|one| one.row == row.id());
                 let after = match (by_hand.and_then(|one| one.after.clone()), named.is_empty()) {
                     (Some(after), _) => after,
                     (None, true) => NOTHING.to_owned(),
