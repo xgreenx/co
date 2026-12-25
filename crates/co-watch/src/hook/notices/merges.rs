@@ -10,7 +10,7 @@ use co_core::{At, PrState, PullRequestRef, Ruling};
 use co_github::{GitHub, Settlement};
 use co_messages::messages::WATCHER;
 use co_messages::messages::record::Ending;
-use co_store::task::{Judge, NoReviews, Said, Task};
+use co_store::task::{Judge, MergedAlready, Said, Task};
 use std::collections::BTreeMap;
 
 impl<G: GitHub> Teller<G> {
@@ -217,7 +217,7 @@ impl<G: GitHub> Teller<G> {
             table: &self.reads.config.approvals.merge,
             github: &*self.github,
         };
-        let ruling = judge.ruling(pr, &said, &NoReviews).map_err(|e| {
+        let ruling = judge.ruling(pr, &said, &MergedAlready).map_err(|e| {
             tracing::warn!(url = %pr, error = %e, "co watch.github: the files of a merged PR were not read");
             Untold
         })?;

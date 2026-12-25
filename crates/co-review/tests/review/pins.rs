@@ -27,9 +27,8 @@ const NEW: &str = "2222222222222222222222222222222222222222";
 const BASE: &str = "3333333333333333333333333333333333333333";
 /// A commit on the line's main between the one it named and the one it names now.
 const BETWEEN: &str = "4444444444444444444444444444444444444444";
-/// Requests merged into the line's main.
+/// A request merged into the line's main.
 const MERGED: &str = "https://github.com/acme/site/pull/5";
-const ALSO: &str = "https://github.com/acme/site/pull/6";
 const PINS: &str = r#"
 [[gate.merge.pins]]
 repo = "ada/company"
@@ -472,15 +471,15 @@ fn a_pinned_line_needs_its_approvals_while_github_is_silent_on_its_commit() -> O
     Ok(())
 }
 
-/// Breaks: leave out `Judge::unreviewed`, and each of these needs no approval; take a push for a merge, and the second
-/// does too.
+/// Breaks: leave out `Judge::unreviewed`, and each of these needs no approval; skip a merge on the owner's account, and
+/// the second does too.
 #[test]
 fn a_pinned_line_needs_its_approvals_over_a_merge_without_its_reviews_and_names_it() -> Outcome {
     let desk = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &[])?;
     let after = || format!("{} merged without the reviews it needed", pull(MERGED));
     for (merges, fact) in [
         (vec![(Some(MERGED), "dev")], after()),
-        (vec![(Some(ALSO), &*OWNER_LOGIN), (Some(MERGED), "dev")], after()),
+        (vec![(Some(MERGED), &*OWNER_LOGIN)], after()),
         (
             vec![(None, "")],
             format!("{} came to main through no pull request", commit_id(NEW)),
@@ -495,14 +494,10 @@ fn a_pinned_line_needs_its_approvals_over_a_merge_without_its_reviews_and_names_
     Ok(())
 }
 
-/// Breaks: ask the store of a merge the owner made, or judge the pin in `Company::state` with `NoReviews`, and these
-/// need an approval.
+/// Break: judge the pin in `Company::state` with `NoReviews`, and it needs an approval.
 #[test]
-fn a_pinned_line_moves_on_no_review_over_merges_the_owner_made_or_the_company_approved() -> Outcome {
+fn a_pinned_line_moves_on_no_review_over_merges_the_company_approved() -> Outcome {
     let desk = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &[])?;
-    let owners = Case::over(vec![(Some(MERGED), &*OWNER_LOGIN)]);
-    assert_eq!(owners.unreviewed(&desk)?, None);
-
     let linked = PrLinked {
         url: pull(MERGED),
         author: String::new(),

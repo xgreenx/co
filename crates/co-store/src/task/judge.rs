@@ -5,7 +5,6 @@ use std::fmt;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use co_core::company::OWNER_LOGIN;
 use co_core::{
     Changed, Critical, Decision, Group, HeldBy, MergeTable, PullRequestRef, Repo, Ruling, Sha, Verdict, Whole as _,
 };
@@ -88,6 +87,17 @@ pub struct NoReviews;
 impl Approvals for NoReviews {
     fn approved(&self, _: &PullRequestRef, _: &Sha) -> Result<bool, String> {
         Err("the company's reviews are not read here".to_owned())
+    }
+}
+
+/// Approvals taken as given, for telling of a merge already made: whose merge it was by the four facts GitHub proves.
+/// Never for a merge to come.
+#[derive(Clone, Copy, Debug)]
+pub struct MergedAlready;
+
+impl Approvals for MergedAlready {
+    fn approved(&self, _: &PullRequestRef, _: &Sha) -> Result<bool, String> {
+        Ok(true)
     }
 }
 
@@ -212,9 +222,8 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         }))
     }
 
-    /// The merge into `commit`'s main after `from` that lacked its reviews, in words; none where each had them. A merge
-    /// the owner's account made counts, since it rests on the owner's word; a commit that came through no request
-    /// counts as one without them.
+    /// The merge into `commit`'s main after `from` that lacked its reviews, in words; none where each had them. A commit
+    /// that came through no request counts as one without them.
     fn unreviewed(
         &self,
         commit: &Commit,
@@ -241,9 +250,6 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
             let Some(merge) = settled.get(pr) else {
                 return Ok(Some(format!("GitHub did not say how {pr} merged")));
             };
-            if merge.by == *OWNER_LOGIN {
-                continue;
-            }
             match approvals.approved(pr, &merge.head) {
                 Ok(true) => {}
                 Ok(false) => return Ok(Some(format!("{pr} merged without the reviews it needed"))),
