@@ -286,7 +286,8 @@ fn a_filter_that_a_clone_names_does_not_start() -> Outcome {
     program.script(&format!("#!/bin/sh\ntouch '{}'\ncat\n", ran.display()))?;
     clone.run(&["config", "filter.mark.clean", &program.arg()]);
     fs::write(clone.join(".gitattributes"), "* filter=mark\n")?;
-    fs::write(clone.join("file"), "edited")?;
+    // As long as the committed content: git asks a filter only where the lengths agree.
+    fs::write(clone.join("file"), "edit")?;
     b.refused(&["  filtered: 2 changed or untracked:  M file"])?;
     assert!(!ran.exists());
     Ok(())
