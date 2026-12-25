@@ -15,7 +15,7 @@ use crate::messages::WatcherNotice;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{MessageId, Record, Sent, Wake};
 use crate::messages::room::{Part, Room};
-use crate::msg::question::{Heard, Questioning, StaysOpen};
+use crate::msg::question::{Heard, Questioning};
 
 /// Carries out the owner's words and sends them to who reads them. A word that has its message is done, or was refused
 /// for good.
