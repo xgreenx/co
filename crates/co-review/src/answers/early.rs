@@ -1,7 +1,7 @@
 //! What an author answers before a pull request is open to its reviewers.
 
 use co_github::GitHub;
-use co_github::github::PullRequest;
+use co_github::github::pull_request::PullRequest;
 use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
 
