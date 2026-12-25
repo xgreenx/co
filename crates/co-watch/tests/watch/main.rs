@@ -58,6 +58,7 @@ mod runqueue;
 mod runs;
 mod safeguards;
 mod selfmerge;
+mod stages;
 mod state;
 mod stillneeded;
 mod storelink;

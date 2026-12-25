@@ -568,6 +568,32 @@ pub struct Ci {
     pub checks: Vec<HeadCheck>,
 }
 
+/// How a head's checks stand together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Checks {
+    /// Every check passed.
+    Passing,
+    /// One failed.
+    Failing,
+    /// None failed and one has not ended.
+    Pending,
+    /// No check ran.
+    #[default]
+    None,
+}
+
+impl From<&Ci> for Checks {
+    fn from(ci: &Ci) -> Checks {
+        match ci.outcome() {
+            Some(Outcome::Passed) => Checks::Passing,
+            Some(Outcome::Failed) => Checks::Failing,
+            None if ci.state.is_some() => Checks::Pending,
+            None => Checks::None,
+        }
+    }
+}
+
 /// A check of a head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeadCheck {

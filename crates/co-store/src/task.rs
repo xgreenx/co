@@ -37,7 +37,7 @@ pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
 pub use judge::{Approvals, FilesAt, Judge, KeptFiles, MergedAlready, NoReviews, Pin, Proven, Said};
 pub(crate) use judged::Judged;
-pub use missing::{MissingError, OwnChecks};
+pub use missing::{ChangedPaths, MissingError, OwnChecks};
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};
 pub use read::{Listing, LoadError, Tasks};
 pub use turn::{Cast, Entry, Round, Seat, Seated, SinceSize, Turn, Turns, Who};
