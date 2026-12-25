@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
@@ -190,6 +190,7 @@ impl Case {
             kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
+            work: PathBuf::new(),
         }
         .read()
         .held()

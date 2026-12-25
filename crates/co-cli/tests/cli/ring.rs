@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{BufRead as _, BufReader, Read, Write as _};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::LazyLock;
@@ -59,6 +59,7 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
         kept,
         limits,
         fresh_start: ForWhom::Every(Every::All),
+        work: PathBuf::new(),
     };
     (git, company)
 }

@@ -1,10 +1,14 @@
 //! Whose memory still holds a row they ended, until they begin an empty conversation.
 
-use std::fs;
+use std::error::Error;
+use std::fs::{self, File};
+use std::path::Path;
+use std::time::{Duration, SystemTime};
 
-use co_core::{Every, Finished, ForWhom, MANAGER, TEAM_LEAD};
-use co_review::fresh::EndedRow;
+use co_core::{At, Every, Finished, ForWhom, MANAGER, TEAM_LEAD};
+use co_review::fresh::{EndedRow, HandOver};
 use co_store::roster::{Began, Change, Roster};
+use jiff::Timestamp;
 
 use crate::fixture::{Desk, LATER, Outcome};
 
@@ -114,16 +118,33 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
     )?;
     let begins = || -> Outcome<Vec<String>> {
         let roster = Roster::of(desk.store())?;
-        Ok(desk
-            .co("dev-row")
-            .free_to_begin(&roster)?
-            .into_values()
-            .map(|ended| ended.row)
-            .collect())
+        let due = desk.co("dev-row").due_fresh(&roster, Path::new("/work"))?;
+        Ok(due.into_values().map(|due| due.ended.row).collect())
     };
     assert_eq!(desk.awaiting()?.len(), 1, "it takes nothing new");
     assert_eq!(begins()?, [""; 0], "it writes B");
     desk.linked_to(&desk.task, "https://github.com/acme/shop/pull/12")?;
     assert_eq!(begins()?, ["A"], "B is in review");
+    Ok(())
+}
+
+/// Break: take any note for this end's, and the member begins anew with what it wrote days ago.
+#[test]
+fn a_note_counts_once_it_says_something_after_the_end() -> Outcome {
+    let work = tempfile::tempdir()?;
+    let HandOver(path) = HandOver::of(work.path(), "dev-row");
+    let ended: SystemTime = Timestamp::from(LATER.parse::<At>()?).into();
+    let noted = || Ok::<_, Box<dyn Error>>(HandOver::of(work.path(), "dev-row").written_since(LATER.parse()?));
+    assert!(!noted()?, "there is none");
+    fs::create_dir(path.parent().ok_or("a folder")?)?;
+    for (text, written, counts) in [
+        ("", ended + Duration::from_secs(1), false),
+        ("Go on with B", ended - Duration::from_secs(1), false),
+        ("Go on with B", ended + Duration::from_secs(1), true),
+    ] {
+        fs::write(&path, text)?;
+        File::options().write(true).open(&path)?.set_modified(written)?;
+        assert_eq!(noted()?, counts, "{text:?}");
+    }
     Ok(())
 }

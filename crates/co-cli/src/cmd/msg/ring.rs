@@ -92,6 +92,7 @@ impl Ring {
             kept: kept.clone(),
             limits,
             fresh_start,
+            work: home.work(),
         };
         // The owner's hold is appended to the staff log and sends the daemon nothing, so the loop hears that file
         // itself.
@@ -146,6 +147,8 @@ pub struct Company {
     pub limits: StaffLimits,
     /// Whose sessions begin an empty conversation once a row of their own has ended.
     pub fresh_start: ForWhom,
+    /// The folder that holds the members' folders.
+    pub work: PathBuf,
 }
 
 impl Company {
@@ -195,11 +198,12 @@ impl Read<'_> {
             return BTreeSet::new();
         };
         let served = &self.company.fresh_start;
-        let awaiting = FreshStart { served, roster }.free_to_begin(&self.company.store, &TaskQuestions::default());
-        awaiting
-            .inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))
+        let Company { store, work, .. } = self.company;
+        let due = FreshStart { served, roster }.due(store, &TaskQuestions::default(), work);
+        due.inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))
             .unwrap_or_default()
-            .into_keys()
+            .into_iter()
+            .filter_map(|(session, due)| due.noted().then_some(session))
             .collect()
     }
 }

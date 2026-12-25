@@ -1,12 +1,16 @@
 //! Members whose memory still holds a row they ended: each begins an empty conversation before it takes the next one.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use co_core::{At, Body, Event, ForWhom, MANAGER, TEAM_LEAD};
 use co_store::raised::TaskQuestions;
 use co_store::roster::Roster;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{TaskFile, Tasks as _};
+use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError};
 use crate::last_row::Board;
@@ -35,6 +39,42 @@ impl EndedRow {
             row: row.clone(),
             at: event.at,
         })
+    }
+}
+
+/// The file in a member's work folder where it writes what its next conversation has to know.
+const NOTE: &str = "next.md";
+
+/// A member's note for its next conversation, which knows nothing but that and its card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandOver(pub PathBuf);
+
+impl HandOver {
+    /// The note of `member`, whose folder is one of `work`.
+    pub fn of(work: &Path, member: &str) -> HandOver {
+        HandOver(work.join(member).join(NOTE))
+    }
+
+    /// Whether it says something and was written after `at`.
+    pub fn written_since(&self, at: At) -> bool {
+        let written = fs::metadata(&self.0).and_then(|note| Ok((note.len(), note.modified()?)));
+        written.is_ok_and(|(size, written)| size > 0 && written > SystemTime::from(Timestamp::from(at)))
+    }
+}
+
+/// A member whose memory nothing needs any more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Due {
+    /// The row it ended last.
+    pub ended: EndedRow,
+    /// Its note.
+    pub note: HandOver,
+}
+
+impl Due {
+    /// Whether it wrote its note since that end, so that it can begin anew.
+    pub fn noted(&self) -> bool {
+        self.note.written_since(self.ended.at)
     }
 }
 
@@ -88,30 +128,30 @@ impl FreshStart<'_> {
 
     /// Those of [`FreshStart::awaiting`] whose memory nothing needs any more: none that still writes a row it took in
     /// the same conversation, which it can work on now and has no open request for. `told` are the questions that rows
-    /// wait for.
-    pub fn free_to_begin(
+    /// wait for, and `work` holds the members' folders.
+    pub fn due(
         &self,
         store: &ReadStore,
         told: &TaskQuestions,
-    ) -> Result<BTreeMap<String, EndedRow>, StoreError> {
-        let mut free = self.awaiting(store)?;
-        if free.is_empty() {
-            return Ok(free);
+        work: &Path,
+    ) -> Result<BTreeMap<String, Due>, StoreError> {
+        let awaiting = self.awaiting(store)?;
+        if awaiting.is_empty() {
+            return Ok(BTreeMap::new());
         }
         let roster = self.roster;
         let plan = |id: &str| store.text(id, TaskFile::Plan);
         let board = Board::of(roster.members(), store.tasks()?, plan, store.now(), told)?;
-        free.retain(|session, _| {
-            let (Some(member), Some(running)) = (roster.by_session(session), roster.running.get(session)) else {
-                return false;
-            };
-            let mut begun = board.to_start(member).into_iter();
-            !begun.any(|row| {
-                let take = board.take(&row).filter(|take| take.name == member.name);
+        let due = awaiting.into_iter().filter_map(|(session, ended)| {
+            let (member, running) = (roster.by_session(&session)?, roster.running.get(&session)?);
+            let writes = board.to_start(member).iter().any(|row| {
+                let take = board.take(row).filter(|take| take.name == member.name);
                 take.is_some_and(|take| take.at > running.since)
-            })
+            });
+            let note = HandOver::of(work, &member.name);
+            (!writes).then(|| (session, Due { ended, note }))
         });
-        Ok(free)
+        Ok(due.collect())
     }
 }
 
@@ -123,10 +163,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(FreshStart { served, roster }.awaiting(self.store.as_ref())?)
     }
 
-    /// Those of [`Company::awaiting_fresh`] that can begin it now, as [`FreshStart::free_to_begin`] finds them.
-    pub fn free_to_begin(&self, roster: &Roster) -> Result<BTreeMap<String, EndedRow>, CompanyError> {
+    /// Those of [`Company::awaiting_fresh`] whose memory nothing needs any more, as [`FreshStart::due`] finds them;
+    /// `work` holds the members' folders.
+    pub fn due_fresh(&self, roster: &Roster, work: &Path) -> Result<BTreeMap<String, Due>, CompanyError> {
         let (served, store) = (&self.config.routing.fresh_start, self.store.as_ref());
         let told = self.questions_of(&store.tasks()?.tasks)?;
-        Ok(FreshStart { served, roster }.free_to_begin(store, &told)?)
+        Ok(FreshStart { served, roster }.due(store, &told, work)?)
     }
 }
