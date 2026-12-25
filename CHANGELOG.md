@@ -10,7 +10,7 @@ What `main` has and no version yet.
 
 **What you have to do**
 
-- **Write your sessions' settings anew if you have an App:** `bin/co hook settings`, for `env` in `.claude/settings.json`, and `bin/co hook clones > build/git-hooks/public.config`. A clone of `co`'s own repository takes its git settings from `build/git-hooks/program/config` through that file, and `co shims` says at a session's start when it isn't right.
+- **Write your sessions' settings anew if you have an App:** `bin/co hook settings`, for `env` in `.claude/settings.json`, and `bin/co hook clones > build/git-hooks/public.config`. A clone of `co`'s own repository takes its git settings from `build/git-hooks/program/config` through that file, and `co shims` says at a session's start when it isn't right. A push to one of `public` gets the App's login only in a clone whose `core.hooksPath` is `build/git-hooks/program`, with a `pre-push` there.
 
 - **Name your page if you use the owner's page:** the program holds none any more. Write `build/web.toml` with the `repository` of your page and `commit`, the full id of a commit on its `main`, and `co update` lays it beside the program. Without the file `co page` gives answers and no page.
 
@@ -42,6 +42,7 @@ What `main` has and no version yet.
 - **A member whose limit keeps it from reviews fills no review seat.** Its verdict on another's pull request is recorded and shown as one beside the seats: its approve leaves the place open and its `changes` holds no merge. Its card says so. What was recorded before stays as it is.
 - A row that turns free is offered to a member at rest too, whatever rows it has open. Before, one open row kept the offer from it, also one that waited for a review.
 - The hook for closed paths no longer takes a bare `/**`, the end of many a pattern, for a path. A search of `/**` is still refused.
+- **A push to a public repository needs its search.** git's helper gives no login where the clone runs other hooks than the company's, or none.
 
 ## 0.2.0
 

@@ -2,7 +2,7 @@
 
 use std::env;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use clap::Subcommand;
 use co_command::ghapp::{App, AppConfig, GhApp, Operation};
 use co_command::git::{GitSettings, PublicClones};
+use co_command::push::PushSearch;
 use co_command::shim::{Advice, Public, Shim};
 use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::{Acts, Build, Env, Home, Refusal};
@@ -153,15 +154,11 @@ impl GhAppArgs {
     /// Answers the call with the App `build`'s `app.toml` names, git's request read from standard input: exit 0,
     /// or 1 with `gh-app: <why>` on standard error, as `bin/gh-app` answers.
     fn run(self, env: &Env, build: &Build) -> ExitCode {
-        let call = match self {
-            GhAppArgs::Token { repo } => GhApp::Token(repo),
-            GhAppArgs::GitCredential { operation } => GhApp::Credential(operation),
+        let answered = match self {
+            GhAppArgs::Token { repo } => Self::answer(&GhApp::Token(repo), build, &mut io::stdin()),
+            GhAppArgs::GitCredential { operation } => Self::credential(operation, env, build),
             GhAppArgs::Gh { args } => return RealGh { args, env, build }.run(),
         };
-        let answered = AppConfig::load(build).and_then(|config| {
-            let app = App::new(config);
-            call.answer(&app, &Acts::installed(build), &mut io::stdin(), &mut io::stdout())
-        });
         match answered {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -170,6 +167,27 @@ impl GhAppArgs {
                 ExitCode::FAILURE
             }
         }
+    }
+
+    /// Answers `call` with the App `build`'s `app.toml` names.
+    fn answer(call: &GhApp, build: &Build, input: &mut dyn Read) -> Result<(), Refusal> {
+        let app = App::new(AppConfig::load(build)?);
+        Ok(call.answer(&app, &Acts::installed(build), input, &mut io::stdout())?)
+    }
+
+    /// Answers git's helper call. A push to a repository strangers read gets a login only from a clone that searches
+    /// it: `git push` runs no hook, and says nothing, where its settings name none.
+    fn credential(operation: Operation, env: &Env, build: &Build) -> Result<(), Refusal> {
+        let mut request = String::new();
+        io::stdin()
+            .read_to_string(&mut request)
+            .map_err(|e| Refusal::new(format!("git's request: {e}")))?;
+        if operation == Operation::Get {
+            let search = PushSearch::of(build)?;
+            let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
+            search.check(&request, &cwd, env)?;
+        }
+        Self::answer(&GhApp::Credential(operation), build, &mut request.as_bytes())
     }
 }
 
