@@ -137,8 +137,8 @@ fn a_closed_path_is_refused_where_the_approvals_do_not_read() -> Outcome {
     Ok(())
 }
 
-/// Breaks: fill the whole line with a value, not what stands behind it alone; or look for values in a heredoc's text; or
-/// leave the bound on the text out.
+/// Breaks: fill the whole line with a value, not what stands behind it alone; look for values in a heredoc's text; leave the
+/// bound on the text out; read the names in step, the first values of all together; or hold a value as it is written.
 #[test]
 fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
@@ -147,6 +147,10 @@ fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
         format!("a=(x {}); D=~; echo ' D=/y'; cat $D/.vault/a", made_up(100)),
         format!("a=(x {}); D=~; a=(x D=/y); cat $D/.vault/a", made_up(2)),
         format!("D=~; echo ' D=/y'; echo {}; cat $D/.vault/a", "$D ".repeat(200_000)),
+        "A=~; B=/x; y=(A=/tmp); B=.vault; cat $A/$B/a".to_owned(),
+        "E=x; D=~; echo ' D=/tmp'; E=.vault; cat $D/$E/a".to_owned(),
+        "D=~; D=$D/.vault; echo ' D=/x'; cat $D/a".to_owned(),
+        "H=~; echo ' H=/tmp'; D=$H/.vault; echo ' D=/tmp'; cat $D/a".to_owned(),
     ] {
         assert!(desk.refuses(&line)?, "{line:.60}");
     }
@@ -155,6 +159,8 @@ fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
     for line in [
         "D=~/work; grep -rn key $D; D=~; ls $D".to_owned(),
         "D=~/work; cp -R $D /tmp/there; D=~; cd $D".to_owned(),
+        "D=~/work; D=$D/notes; cat $D/a".to_owned(),
+        "A=~; B=a; A=/tmp; B=b; cat $A/$B".to_owned(),
         format!("cat > /tmp/page.html <<'E'\n{marks}${{x}}\nE\nls /tmp"),
         calls,
     ] {
@@ -438,6 +444,12 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "xargs cat < <(find /open -type f)",
         "xargs -a <(find /open -type f) cat",
         "cat $(du -a /open | cut -f2)",
+        "grep -rn key $(git ls-files) /open",
+        "cp -R $(echo /tmp/x) /open /tmp/there",
+        "a=$(echo /open); cat $a/safe/a",
+        "tar czf $(date +%F).tgz /open",
+        "a=(/open/safe/a); cat \"${a[@]}\"",
+        "a=(/tmp/x /open/safe/a); cat ${a[1]}",
         "xargs cat < <(du -a /open)",
         "find /open -type f > >(xargs cat)",
         "find /open -type f 1>> >(xargs cat)",
@@ -596,6 +608,8 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "rsync -a --include='*.md' --exclude='*' /open /tmp/x",
         "cd /open; rg -g '!safe/*' key",
         "rm -r ~/notes",
+        "grep -rn key $(git ls-files) ~/notes",
+        "a=(~/notes/a /tmp/x); cat \"${a[@]}\"",
         "rm /open",
         "cd /; rg -g '!open/safe' key open",
         "rg -g '!**/safe/**' key /open",
@@ -649,6 +663,9 @@ fn a_command_inside_a_line_runs_where_the_line_has_gone() -> Outcome {
         "tool; cd ~/notes; a=$(cat .vault/a)",
         "cd ~/notes <<E\n$(cat .vault/a)\nE",
         "cd ~/notes; builtin cd ..; a=$(cat .vault/a)",
+        "cd ~/notes; function f { cd ..; }; f; a=$(cat .vault/a)",
+        "cd ~/notes; ${x:-cd} ..; a=$(cat .vault/a)",
+        "cd ~/notes; 2>/dev/null cd ..; a=$(cat .vault/a)",
         "cd ~/notes; chdir ..; a=$(cat .vault/a)",
         "cd ~/notes; - cd ..; a=$(cat .vault/a)",
         "cd ~/notes; f() { cd ..; }; f; a=$(cat .vault/a)",
@@ -1275,6 +1292,51 @@ fn a_rule_with_a_star_holds_for_what_find_hands_on_too() -> Outcome {
         "find ~/work -name a.rs | xargs cat",
         "grep -r key ~/work/open",
         "cp -R ~/work/open /tmp/there",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    Ok(())
+}
+
+/// Breaks: judge a `find` that deletes as one that only prints; look at the paths closed to reading alone; or leave out what
+/// a `find` hands on to be deleted.
+#[test]
+fn a_find_that_deletes_a_folder_is_judged_as_its_removal() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Edit(~/work/**/.box/**)","Edit(~/notes/kept/**)"]}}"#)?;
+    let home = desk.home.path();
+    for folder in ["work/shut/.box", "work/open/src", "notes/kept", "notes/old"] {
+        fs::create_dir_all(home.join(folder))?;
+        fs::write(home.join(folder).join("a.md"), "made up")?;
+    }
+    for line in [
+        "rm -r ~/work",
+        "find ~/work -delete",
+        "find ~/work -type f -delete",
+        "find ~/work -type d -exec ls {} + -delete",
+        "find ~/work -exec rm -rf {} +",
+        "find ~/work -type f -execdir rm {} \\;",
+        "cd ~/work; find . -delete",
+        "find ~/notes -delete",
+        "find ~/notes -name '*.md' -delete",
+        "find ~/notes/kept -delete",
+        "find ~/work -type f | xargs rm",
+        "find ~/work -name shut | xargs rm -r",
+        "find ~/work -type f | while read a; do rm $a; done",
+        "rm $(find ~/work -type f)",
+        "rm ~/work/*/.box/a.md",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "find ~/work/open -delete",
+        "find ~/work/open -type f -exec rm {} +",
+        "find ~/notes/old -name '*.md' -delete",
+        "find ~/notes -name __pycache__ -delete",
+        "find ~/work -type d",
+        "find ~/notes -name '*.md'",
+        "rm /tmp/x; find ~/work -type f | xargs cat",
+        "rm /tmp/x; cat $(find ~/work -type f)",
+        "find ~/work/open -type f | xargs rm",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }
