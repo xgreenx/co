@@ -11,7 +11,7 @@ use co_core::{At, Build, Config, MemberName, Orbit, Refusal, TaskId, Way, WordId
 use co_fixtures::clock::Hands;
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
-use co_messages::files::{FileKind, Files, MOST, Picked, Sum};
+use co_messages::files::{FileKind, Files, LARGEST, MOST, Picked, Sum};
 use co_messages::word::{Came, Company, Form, FormId, NotSaid, Said, Word, Words};
 use co_store::called::called;
 use jiff::{SignedDuration, Timestamp};
@@ -729,6 +729,22 @@ fn a_file_of_a_later_co_s_kind_keeps_its_word_and_stays() {
     assert_eq!((said.files[0].kind, &said.files[0].sum), (FileKind::Other, &sent.sum));
     words.room().expect("the files read");
     assert_eq!(desk.files().path(&sent.sum).expect("the folder reads"), Some(named));
+}
+
+/// Break: count the disk alone, and refused answers fill it.
+#[test]
+fn a_file_has_room_while_fewer_than_ten_of_the_largest_wait() {
+    let desk = Desk::open();
+    let room = || desk.words.room().expect("the files read");
+    let folder = desk.folder.path().join("files");
+    assert!(room());
+    for n in 0..10 {
+        assert!(room(), "{n} wait");
+        let file = File::create(folder.join(format!("{n:064}.bin"))).expect("a file");
+        file.set_len(LARGEST).expect("its length");
+        file.set_modified(Timestamp::from(at(NOW)).into()).expect("its time");
+    }
+    assert!(!room(), "ten wait");
 }
 
 /// Break: delete by age alone, or by the words alone, and a file of the talk is gone a day later.

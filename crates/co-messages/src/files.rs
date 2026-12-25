@@ -285,7 +285,7 @@ impl Files {
     }
 
     /// Whether the disk has room for one more file.
-    pub fn fits(&self) -> io::Result<bool> {
+    fn fits(&self) -> io::Result<bool> {
         self.make()?;
         Ok(self.folder.free_space()? >= LARGEST + SPARE)
     }

@@ -1728,7 +1728,7 @@ fn an_answer_to_the_owner_names_no_member_and_no_flag() {
 }
 
 /// Breaks: check the path as it is spelled, and a link in the folder leads out; take a file with a second name; look for
-/// the dot at the last name alone; or store before the checks.
+/// the dot at the last name alone; store before the checks; or store without asking for room.
 #[test]
 fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
     let root = tempfile::tempdir().expect("a folder");
@@ -1787,7 +1787,13 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
                 files: kept.clone(),
             })
         }),
-        ..Member::with(Scripted::new().then(&Resolved::Sent(sent)))
+        ..Member::with(
+            Scripted::new()
+                .then(&false)
+                .then(&true)
+                .then(&true)
+                .then(&Resolved::Sent(sent)),
+        )
     };
     let send = |to: &str, file: Vec<PathBuf>| {
         member.run(Msg::Send(Send {
@@ -1813,12 +1819,15 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
         let refused = send(to, files).err().expect(why).to_string();
         assert!(refused.contains(why), "{refused}");
     }
+    let refused = send("owner", vec![note.clone()]).err().expect("no room").to_string();
+    assert!(refused.contains("no room for a file"), "{refused}");
+    assert!(!path("files").exists(), "stored without room");
     let ran = send("owner", vec![path("own/oven.png"), note]).expect("the answer goes out");
     assert_eq!(
         ran.out,
         "sent M-0002 to owner\nwith a picture (oven.png, 8 bytes): nobody looked in it for a key or a name\n"
     );
-    let (asked, _) = member.daemon.asked::<ResolveRoute>(0);
+    let (asked, _) = member.daemon.asked::<ResolveRoute>(3);
     let Resolve::Re { files: picked, .. } = asked else {
         panic!("an answer: {asked:?}")
     };

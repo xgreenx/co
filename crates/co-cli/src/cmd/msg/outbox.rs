@@ -56,9 +56,6 @@ impl Outbox {
             )));
         }
         let name = below.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if !self.files.fits().map_err(unread)? {
-            return Err(Refusal::new("the disk has no room for a file: free some first"));
-        }
         let mut incoming = self.files.receive().map_err(unread)?;
         // A file that grows while it is read stops one byte past the limit, and the store refuses that byte.
         io::copy(&mut file.take(LARGEST + 1), &mut incoming).map_err(unread)?;

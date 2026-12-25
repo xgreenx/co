@@ -13,6 +13,7 @@ use co_messages::envelope::{ByItself, Kind, MergeAsk, MessageId, Outgoing, SendR
 use co_messages::files::{Attached, FileKind, MOST, Picked};
 use co_messages::messages::record::What;
 use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
+use co_messages::word::AnswerRoomRoute;
 use co_store::called::called;
 use co_store::task::Turn;
 use jiff::Timestamp;
@@ -248,7 +249,13 @@ impl Send {
             return Err(Refusal::new(format!("an answer carries at most {MOST} files")));
         }
         let outbox = (mail.outbox)()?;
-        self.file.iter().map(|path| outbox.store(path)).collect()
+        let store = |path: &PathBuf| match ask::<AnswerRoomRoute>(mail.daemon, &(), ANSWER)? {
+            true => outbox.store(path),
+            false => Err(Refusal::new(
+                "no room for a file now: files that no word or answer names go after a day, or the disk is full",
+            )),
+        };
+        self.file.iter().map(store).collect()
     }
 
     /// The merge line `--merge` and `--sha` ask, with the main commit its head was tested on: the merge base of the

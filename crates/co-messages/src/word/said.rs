@@ -12,7 +12,7 @@ use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use super::log::{Log, LogError};
-use super::{Asked, FileRoom, FileRoomRoute, Form, Said, ShowRoute, Word, Written};
+use super::{AnswerRoomRoute, Asked, FileRoom, FileRoomRoute, Form, Said, ShowRoute, Word, Written};
 use crate::answer::{Answer, Asking};
 use crate::awaited::{Item, NotListed};
 use crate::button::Mark;
@@ -421,6 +421,12 @@ impl Words {
 impl Answer<ShowRoute> for Arc<Words> {
     fn answer(&self, _: &Asking, id: WordId) -> Result<Said, Refusal> {
         self.get(id).map_err(Refusal::from)
+    }
+}
+
+impl Answer<AnswerRoomRoute> for Arc<Words> {
+    fn answer(&self, _: &Asking, (): ()) -> Result<bool, Refusal> {
+        self.room().map_err(Refusal::from)
     }
 }
 
