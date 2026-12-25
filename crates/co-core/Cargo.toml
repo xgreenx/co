@@ -32,8 +32,6 @@ rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-# signal-hook: the handlers that unwind a block on SIGTERM or SIGHUP (`process::Unwound`).
-signal-hook.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true
