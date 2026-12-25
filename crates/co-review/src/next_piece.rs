@@ -143,7 +143,9 @@ impl Company<'_> {
             return Ok(None);
         }
         let snapshot = self.store.as_ref().snapshot()?;
-        let board = Board::of(roster.members(), snapshot.tasks()?, |id| snapshot.planned(id), now)?;
+        let listing = snapshot.tasks()?;
+        let told = self.questions_of(&listing.tasks)?;
+        let board = Board::of(roster.members(), listing, |id| snapshot.planned(id), now, &told)?;
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
         let mine: Vec<&Named<'_>> = named.iter().filter(|one| one.member == member.session).collect();
         let mut own = board.to_start(member);

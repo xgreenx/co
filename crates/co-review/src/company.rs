@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use co_core::company::OWNER;
 use co_core::{
@@ -16,11 +17,11 @@ use co_ledger::LogError;
 use co_ledger::decisions::{Ledger, Moment};
 use co_messages::button::fixed::FixedError;
 use co_store::called::called;
-use co_store::raised::TellsQuestions;
+use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, DirectoryError, Member, Roster, RosterError, Session};
 use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
-use co_store::{Plan, Row, Wait, Waits};
+use co_store::{Need, Plan, Row, Stands, Wait, Waits, What};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
@@ -185,6 +186,28 @@ pub struct Company<'a, S = Store> {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// How the questions stand that the open ones of `tasks` wait for, which every wait of a row reads. Asked before a
+    /// write, which holds the store while it lasts, and only where one of them has a row that names a question.
+    pub fn questions_of(&self, tasks: &[Arc<Task>]) -> Result<TaskQuestions, CompanyError> {
+        let store = self.store.as_ref();
+        let open: Vec<&Arc<Task>> = tasks.iter().filter(|task| task.open()).collect();
+        let mut named = false;
+        for task in &open {
+            let question = |need: &Need| matches!(need.what, What::Question { .. });
+            let rows = Plan::from(store.text(&task.id, TaskFile::Plan)?.as_str()).rows();
+            named = !task.row_lefts.is_empty() || rows.iter().flat_map(|row| &row.needs).any(question);
+            if named {
+                break;
+            }
+        }
+        if !named {
+            return Ok(TaskQuestions::default());
+        }
+        // A question's id does not say which task it was asked in.
+        let open: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
+        Ok(self.questions.of(&open)?)
+    }
+
     /// The member of `roster` this session is, refused to one that is none.
     pub fn standing<'r>(&self, roster: &'r Roster) -> Result<&'r Member, Refusal> {
         roster.by_session(&self.session.id).ok_or_else(|| {
@@ -507,15 +530,42 @@ impl Company<'_> {
         let roster = self.staff()?;
         let (member, limits) = (self.standing(&roster)?, self.build.limits()?);
         let store = self.store;
+        let told = self.questions_of(&store.tasks()?.tasks)?;
         store.write(|write| {
-            let waits = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), write.now())?;
+            let waits = Waits::of(
+                &write.tasks()?.tasks,
+                |id| write.text(id, TaskFile::Plan),
+                write.now(),
+                &told,
+            )?;
             let taking = Taking {
                 member,
                 limits: &limits,
                 named,
-                waits: Some(&waits),
+                waits: &waits,
+                begun: false,
             };
             self.take_in(write, task_id, &taking)
+        })
+    }
+
+    /// Why nobody takes `row` of `task` yet: a question it waits for since its member let it go is open.
+    fn awaits_answer(waits: &Waits, task: &Task, row: &Row) -> Option<Refusal> {
+        let left = task.row_lefts.get(row.id())?;
+        let needed = waits.needed(&task.id, row);
+        let open: Vec<String> = needed
+            .iter()
+            .filter(|one| one.stands == Stands::Open && left.waits.contains(&one.need.text))
+            .map(ToString::to_string)
+            .collect();
+        (!open.is_empty()).then(|| {
+            Refusal::new(format!(
+                "row {} of {} waits for {} since {} let it go: it is offered once that is answered.",
+                row.id(),
+                task.id,
+                open.join(", "),
+                left.name
+            ))
         })
     }
 
@@ -531,6 +581,7 @@ impl Company<'_> {
             limits,
             named,
             waits,
+            begun,
         } = *taking;
         let words: Vec<&str> = named.split_whitespace().collect();
         let rows_named = |plan: &Plan| plan.named(&words);
@@ -555,8 +606,14 @@ impl Company<'_> {
             if let Some(refusal) = task.take_refusal(&taker, &row) {
                 return Err(task.refused_take(refusal, &plan, &taker));
             }
-            let held = || row.on_hold().map(|state| Wait::State(Row::cut(state)));
-            if let Some(wait) = waits.map_or_else(held, |waits| waits.wait(&task.id, &row)) {
+            if let Some(refusal) = Company::awaits_answer(waits, &task, &row) {
+                return Err(refusal);
+            }
+            let wait = match begun {
+                true => row.on_hold().map(|state| Wait::State(Row::cut(state))),
+                false => waits.wait(&task.id, &row),
+            };
+            if let Some(wait) = wait {
                 return Err(Refusal::new(format!("row {} of {task_id} {wait}.", row.id())));
             }
             Ok(plan.with_owners(&HashMap::from([(row.line.clone(), row.taken_by(&name))])))

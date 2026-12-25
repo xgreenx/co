@@ -6,6 +6,7 @@ use std::os::unix::net::UnixStream;
 
 use co_cli::cmd::listening::Listening;
 use co_core::daemon::SOCKET_PATH_MAX;
+use co_fixtures::daemon::Played;
 
 /// Breaks, each in turn: bind where others can enter, and anybody on this machine names itself the owner; bind over a
 /// live server, and its callers reach another one; leave a stopped server's file, and none starts again.
@@ -29,6 +30,8 @@ fn a_private_socket_listens_alone_in_a_folder_only_its_user_enters() {
     );
 
     drop(listener);
+    fs::remove_file(&listening.socket).expect("its file");
+    Played::ended(&listening.socket);
     drop(listening.bind_private().expect("the stopped one's file is replaced"));
 
     fs::set_permissions(&folder, Permissions::from_mode(0o750)).expect("the mode");

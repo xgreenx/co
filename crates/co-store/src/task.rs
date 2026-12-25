@@ -19,7 +19,7 @@ use std::str::FromStr;
 use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
-    At, Blocker, Body, Chatted, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
+    At, Blocker, Body, Chatted, Event, Group, Left, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
     Refusal, Refuses, ReleaseRef, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Told, Verdict,
     WordId,
 };
@@ -260,6 +260,8 @@ pub struct Task {
     pub scopes: IndexMap<String, Vec<String>>,
     /// Each plan row's last take, by row id.
     pub row_takes: IndexMap<String, Take>,
+    /// How far its member came with each plan row it last let go, by row id.
+    pub row_lefts: IndexMap<String, Left>,
     /// The member each joined Claude session runs as, by that session.
     pub aliases: IndexMap<String, String>,
     /// Each bound peer reviewer, with the author whose PRs it reviews.
@@ -422,6 +424,11 @@ impl Task {
                     repos: taken.repos.clone(),
                 };
                 self.row_takes.insert(Row::id_of(&taken.row).to_owned(), take);
+            }
+            Body::Left(left) => {
+                let row = Row::id_of(&left.row).to_owned();
+                self.row_takes.shift_remove(&row);
+                self.row_lefts.insert(row, left.clone());
             }
             Body::Unassigned(unassigned) => {
                 let member = &unassigned.member;

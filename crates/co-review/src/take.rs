@@ -27,9 +27,10 @@ pub(crate) struct Taking<'a> {
     pub(crate) limits: &'a StaffLimits,
     /// The row, by its id or more of its label's first words.
     pub(crate) named: &'a str,
-    /// What the open rows wait for, which keeps a member from one; none for a take of work that has begun, which a person's
-    /// hold alone stops.
-    pub(crate) waits: Option<&'a Waits>,
+    /// What the open rows wait for, which keeps a member from one.
+    pub(crate) waits: &'a Waits,
+    /// Whether it takes work that has begun, which only a person's hold and the question of a let-go stop.
+    pub(crate) begun: bool,
 }
 
 /// A task's answer to a take of one of its plan rows.
