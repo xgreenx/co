@@ -18,7 +18,7 @@ use crate::envelope::{Kind, MergeAsk, Outgoing, Recipient, SendRoute, SentTo};
 use crate::files::Attached;
 use crate::members::{Reach, Staff};
 use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Wake, What};
+use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Settling, Wake, What};
 use crate::messages::room::Room;
 use crate::msg::wait::Hearing;
 use crate::msg::window::Window;
@@ -28,6 +28,9 @@ use crate::msg::window::Window;
 pub trait Settlements: Send + Sync {
     /// How `pr` merged or closed, as GitHub reads it now; none while it is open.
     fn settled(&self, pr: &PullRequestRef) -> Result<Option<Ending>, Refusal>;
+
+    /// How `pr` settled, a merge with its head and its commit, as GitHub reads it now; none while it is open.
+    fn settling(&self, pr: &PullRequestRef) -> Result<Option<Settling>, Refusal>;
 
     /// How `run` stands, as GitHub reads it now.
     fn run(&self, run: &RunRef) -> Result<RunNow, Refusal>;
@@ -197,6 +200,7 @@ impl Sending {
             Kind::Ask | Kind::Answer | Kind::Notice | Kind::Offer => None,
         };
         let merge = ask.merge;
+        let asked = merge.as_ref().map(|merge| merge.pr.clone());
         let files = resolves
             .as_mut()
             .map(|resolves| mem::take(&mut resolves.files))
@@ -294,6 +298,9 @@ impl Sending {
         );
         let (sent, sessions, passed_over, parked) =
             sent.map_err(|e| e.or(|e| Refusal::new(format!("the message did not log: {e}"))))?;
+        if let Some(pr) = &asked {
+            self.settled_meanwhile(pr);
+        }
         // Judged with no lock held, and only for a parked wait: a stop is read from the members' transcripts.
         let company = parked.contains(&true).then(|| self.hearing.look());
         // When `member`'s parked wait has the message due; none where something but a quiet window keeps it back.

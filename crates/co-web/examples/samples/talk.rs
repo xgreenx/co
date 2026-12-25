@@ -16,7 +16,7 @@ use co_messages::awaited::Item;
 use co_messages::files::Sum;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::questions::{Asked, PutToOwner, Question};
-use co_messages::messages::record::{Awaited, Ending, MessageId, Read, Record, RunNow, Sent};
+use co_messages::messages::record::{Awaited, Ending, MessageId, Read, Record, RunNow, Sent, Settling};
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::question::About;
@@ -69,6 +69,10 @@ struct Unasked;
 
 impl Settlements for Unasked {
     fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
+        Ok(None)
+    }
+
+    fn settling(&self, _: &PullRequestRef) -> Result<Option<Settling>, Refusal> {
         Ok(None)
     }
 
