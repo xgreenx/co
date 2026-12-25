@@ -621,12 +621,18 @@ fn a_question_belongs_to_a_row_of_a_task_that_has_some() {
         };
         Desk::ask::<EditRoute, _>(office.kitchen.questioning.clone(), MANAGER, &edit)
     };
+    let own = office.kitchen.question();
     let add = Add {
         what: "Choose a colour".to_owned(),
         recommend: "no".parse().expect("an answer"),
         link: None,
         details: Draft {
             task: Some(Belongs::Task(task.clone())),
+            why: Some(own.why),
+            act: Some(vec!["Look at the wall.".to_owned()]),
+            because: own.because,
+            choices: Some(own.choices),
+            takes: Some("a minute".to_owned()),
             ..beside()
         },
         row: None,
@@ -635,6 +641,7 @@ fn a_question_belongs_to_a_row_of_a_task_that_has_some() {
     };
     let older = puts(&add).expect("an item of a task without rows").n;
     let mut loose = add.clone();
+    loose.what = "Order the printer".to_owned();
     loose.details.task = Some(Belongs::None);
     let loose = puts(&loose).expect("an item of no task").n;
     office.kitchen.plans();
