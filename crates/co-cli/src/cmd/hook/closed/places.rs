@@ -1,5 +1,6 @@
 //! Where the rules with a `**` close a path now, listed ahead: one line has no time to look at every depth.
 
+use std::ffi::OsString;
 use std::fs::{self, File, Metadata};
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
@@ -10,6 +11,7 @@ use co_core::{Globs, IfThere as _, Refusal, Replace as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use super::folders::{Course, Folders, Last, Walk};
 use super::kinds::Kinds;
 use super::{Closed, Disk, Rule, WILDCARDS, is_deep};
 
@@ -26,7 +28,7 @@ const NUMBERS: bool = cfg!(target_os = "macos");
 
 /// What a rule closes at any depth.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Deep {
+pub(crate) struct Deep {
     /// The folder that its `**` stands in.
     start: PathBuf,
     /// The end of each closed path, in small letters.
@@ -134,9 +136,24 @@ pub struct Places {
 impl Places {
     /// The list in the daemon's folder `state`; none where there is none, it doesn't read or it is too old at `now`.
     pub fn read(state: &Path, now: Timestamp) -> Option<Places> {
-        let places: Places = serde_json::from_slice(&fs::read(state.join(FILE)).ok()?).ok()?;
+        let places = Places::left(state)?;
         let age = now.duration_since(places.began);
         (!age.is_negative() && age <= OLD).then_some(places)
+    }
+
+    /// The list in the daemon's folder `state`, however old; none where there is none or it doesn't read.
+    pub(crate) fn left(state: &Path) -> Option<Places> {
+        serde_json::from_slice(&fs::read(state.join(FILE)).ok()?).ok()
+    }
+
+    /// Whether the walk that found them began at `began`.
+    pub(crate) fn is_of(&self, began: Timestamp) -> bool {
+        self.began == began
+    }
+
+    /// Where each of them is.
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.places.iter().map(|place| place.path.as_path())
     }
 
     /// The age of the list at `now`; none where `settings`, the file that its rules stand in, changed since the walk
@@ -216,8 +233,9 @@ impl Places {
 }
 
 impl Closed {
-    /// Where these rules close a path at any depth, by a walk that begins `now`.
-    pub fn places(&self, now: Timestamp) -> Result<Places, Refusal> {
+    /// Where these rules close a path at any depth, by a walk that begins `now`. It asks each folder when it changed,
+    /// and opens those alone that did since the last walk, which left its list and its tree in the daemon's folder.
+    pub fn places(&self, now: Timestamp) -> Result<Walk, Refusal> {
         let state = self.state.as_deref().filter(|_| NUMBERS);
         let mark = state.map(Mark::make).transpose().map_err(Refusal::of)?;
         let mut rules: Vec<Deep> = Vec::new();
@@ -233,35 +251,59 @@ impl Closed {
             let mut others = rules.iter().map(|rule| &rule.start);
             others.any(|other| other != start && start.starts_with(other))
         };
-        let mut left: Vec<PathBuf> = starts.filter(|start| !within(start)).cloned().collect();
-        left.sort();
-        left.dedup();
-        let (mut unread, mut places) = (Vec::new(), Vec::new());
-        while let Some(folder) = left.pop() {
-            let files = match fs::read_dir(&folder).if_there() {
-                Ok(Some(files)) => files,
-                // A search reads nothing there either.
-                Ok(None) => continue,
-                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => continue,
-                Err(_) => {
-                    unread.push(folder);
-                    continue;
+        let mut starts: Vec<PathBuf> = starts.filter(|start| !within(start)).cloned().collect();
+        starts.sort();
+        starts.dedup();
+        let course = Course {
+            rules: rules.clone(),
+            shut: disk.shut.clone(),
+            passed: PASSED.map(str::to_owned).to_vec(),
+        };
+        let last = self.state.as_deref().and_then(|state| Last::read(state, &course));
+        let mut folders = Folders::begun(now, course, &starts);
+        let before = last.as_ref().map(Last::starts).unwrap_or_default();
+        // Each folder left to go into, with its place in this tree and in the last one.
+        let mut left: Vec<(PathBuf, u32, Option<u32>)> = (1..)
+            .zip(starts)
+            .map(|(at, start)| {
+                let then = before.get(&*start.to_string_lossy()).copied();
+                (start, at, then)
+            })
+            .collect();
+        let (mut unread, mut places, mut opened) = (Vec::new(), Vec::new(), 0);
+        while let Some((folder, at, then)) = left.pop() {
+            // Read before the names: one that comes meanwhile gives the folder another time.
+            let stands = fs::metadata(&folder).ok();
+            let known = last
+                .as_ref()
+                .zip(then)
+                .zip(stands.as_ref())
+                .map(|((last, then), stands)| last.known(&folder, then, stands));
+            let (kept, before) = known.map(|known| (known.names, known.below)).unwrap_or_default();
+            let (names, whole) = match kept {
+                Some(names) => (names, true),
+                None => {
+                    opened += 1;
+                    match Closed::names(&folder) {
+                        Ok(Some(names)) => names,
+                        // A search reads nothing there either.
+                        Ok(None) => continue,
+                        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => continue,
+                        Err(_) => {
+                            unread.push(folder);
+                            continue;
+                        }
+                    }
                 }
             };
-            for file in files {
-                let Ok(file) = file else {
-                    unread.push(folder);
-                    break;
-                };
-                let (path, name) = (file.path(), file.file_name());
+            let mut below = Vec::new();
+            for (name, is_folder) in names {
+                let path = folder.join(&name);
                 let small = name.to_string_lossy().to_lowercase();
                 let mut closing = sought.iter().filter(|sought| sought.closes(&path, &small)).peekable();
                 let closed = closing.peek().is_some();
                 let shut = closing.any(|sought| sought.deep.folder);
-                let goes_in = file.file_type().is_ok_and(|kind| kind.is_dir())
-                    && !shut
-                    && !PASSED.iter().any(|passed| name == *passed)
-                    && disk.is_open(&path);
+                let goes_in = is_folder && !shut && !PASSED.iter().any(|passed| name == *passed) && disk.is_open(&path);
                 if closed {
                     let kinds = if shut { Kinds::of(&path) } else { None };
                     places.push(Place {
@@ -270,16 +312,53 @@ impl Closed {
                     });
                 }
                 if goes_in {
-                    left.push(path);
+                    below.push((path, name));
                 }
             }
+            // A name that is no text has none in the tree: its folder is opened each time.
+            let texts: Option<Vec<String>> = below.iter().map(|(_, name)| name.to_str().map(str::to_owned)).collect();
+            let stands = stands.as_ref().filter(|_| whole && texts.is_some());
+            let lossy = || {
+                below
+                    .iter()
+                    .map(|(_, name)| name.to_string_lossy().into_owned())
+                    .collect()
+            };
+            let lie = folders.put(at, stands, texts.unwrap_or_else(lossy));
+            left.extend(lie.zip(below).map(|(at, (path, name))| {
+                let then = name.to_str().and_then(|name| before.get(name)).copied();
+                (path, at, then)
+            }));
+            if !whole {
+                unread.push(folder);
+            }
         }
-        Ok(Places {
-            began: now,
-            mark,
-            rules,
-            unread,
-            places,
+        Ok(Walk {
+            places: Places {
+                began: now,
+                mark,
+                rules,
+                unread,
+                places,
+            },
+            folders,
+            opened,
         })
+    }
+
+    /// The names in `folder`, and whether they are all; none where there is no such folder.
+    fn names(folder: &Path) -> io::Result<Option<(Vec<(OsString, bool)>, bool)>> {
+        let Some(files) = fs::read_dir(folder).if_there()? else {
+            return Ok(None);
+        };
+        let mut names = Vec::new();
+        for file in files {
+            let Ok(file) = file else {
+                return Ok(Some((names, false)));
+            };
+            let is_folder = file.file_type().is_ok_and(|kind| kind.is_dir());
+            names.push((file.file_name(), is_folder));
+        }
+        Ok(Some((names, true)))
     }
 }

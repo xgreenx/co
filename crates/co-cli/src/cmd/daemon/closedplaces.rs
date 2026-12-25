@@ -1,5 +1,6 @@
 //! The list of the places that the settings close at any depth: a walk makes it anew each hour, and once the settings
-//! change. The list that a daemon left serves the next one until then.
+//! change. The list that a daemon left serves the next one until then. A walk opens the folders that changed since the
+//! last one alone.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -46,8 +47,10 @@ impl ClosedPlaces {
         loop {
             let (began, read) = (Timestamp::now(), settings()?);
             let closed = Closed::of(main, home.path())?.listed_in(Some(state.to_owned()));
-            closed.places(began)?.save(state)?;
-            tracing::info!(took = %Timestamp::now().duration_since(began), "the closed places are listed");
+            let walk = closed.places(began)?;
+            walk.save(state)?;
+            let (folders, opened) = walk.counts();
+            tracing::info!(took = %Timestamp::now().duration_since(began), folders, opened, "the closed places are listed");
             if settings()? == read {
                 return Ok(());
             }
