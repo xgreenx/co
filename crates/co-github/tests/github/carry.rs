@@ -17,7 +17,7 @@ use co_fixtures::tasks::{URL, commit_id, pull, subject};
 use co_github::carry::{FRESH, KEPT_COMPARES, STANDS};
 use co_github::{
     Base, COMPARE_FILES, Carries, Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, KeptCarry, Known,
-    Lines, Merged, News, Step, Tips,
+    Lines, Merged, News, SecondLook, Step, Tips,
 };
 use tempfile::TempDir;
 

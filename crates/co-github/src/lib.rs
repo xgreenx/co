@@ -22,7 +22,7 @@ pub use act::{
     Act, ActError, Acting, Before, HeldBack, NotAWorkflowFile, Rules, RunApproval, Seen, TakenBack, WaitsOn,
     WorkflowFile,
 };
-pub use carry::{Carries, Carry, CarryError, KeptCarry, Known, Lines, Measured, News, NoCarry, Step};
+pub use carry::{Carries, Carry, CarryError, KeptCarry, Known, Lines, Measured, News, NoCarry, SecondLook, Step};
 pub use co_core::Conclusion;
 pub use github::actions::{
     ActionsRun, Annotation, AnnotationLevel, Issue, IssueText, JobAttempt, Landed, RunEvent, RunStand, RunStatus,

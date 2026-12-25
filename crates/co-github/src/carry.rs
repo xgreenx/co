@@ -14,18 +14,18 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::{
-    Home, NotASha, PullRequestRef, Refuses, Replace as _, Repo, ScopedAnswer, SecondLook, Sha, Verdict, Whole as _,
-};
+use co_core::{Home, NotASha, PullRequestRef, Refuses, Replace as _, Repo, ScopedAnswer, Sha, Verdict, Whole as _};
 use lru::LruCache;
 use thiserror::Error;
 
 mod announced;
 mod edits;
+mod second_look;
 
 use announced::Announced;
 pub use announced::{News, STANDS};
 pub use edits::Step;
+pub use second_look::SecondLook;
 
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{Base, Compare, Tips};
@@ -362,6 +362,11 @@ impl KeptCarry {
             ahead: Mutex::default(),
             second_look: SecondLook::default(),
         }
+    }
+
+    /// Who reads a request again after a push.
+    pub fn second_look(&self) -> &SecondLook {
+        &self.second_look
     }
 
     /// The same, whose carries call a reviewer again as `second_look` says.

@@ -44,7 +44,7 @@ use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
     SettingsReader, StaffLimits, System, SystemClock, WATCHER, Wakes,
 };
-use co_github::{Carry, Gh, KeptCarry, Known, Mirrors};
+use co_github::{Carry, Gh, KeptCarry, Known, Mirrors, SecondLook};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
@@ -519,8 +519,8 @@ impl Daemon {
             store
         });
         let known = Known::home(&home);
-        let carry = KeptCarry::new(serves.github(&main), known.clone(), Carry::monotonic())
-            .looking(config.routing.second_look.clone());
+        let second_look = SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        let carry = KeptCarry::new(serves.github(&main), known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {
             known,
             carry: Arc::new(carry),

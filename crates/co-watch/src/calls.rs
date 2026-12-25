@@ -472,7 +472,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 task: open.task.clone(),
                 head: live.sha.clone(),
                 base,
-                enforced: self.config.routing.second_look.enforce_reviews,
+                enforced: self.carry.second_look().enforce_reviews,
                 readers: looks
                     .iter()
                     .map(|look| PushReader::of(look, task.reviewer(look.member, look.verdict)))
