@@ -85,7 +85,7 @@ impl fmt::Display for Work {
 pub struct RowStages {
     /// How many rows are at each stage.
     pub sum: String,
-    /// How old this is, in words, where it is older than a minute.
+    /// How old this is, in words, where that is worth a word.
     pub old: Option<String>,
     /// Why some rows are missing.
     pub untold: Option<String>,

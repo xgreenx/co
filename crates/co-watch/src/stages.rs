@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Clock, Config, PrState, PullRequestRef, Refusal, StaffLimits, TaskId, Whole as _};
+use co_core::{
+    At, Clock, Config, PrState, PullRequestRef, Refusal, ScopedAnswer as _, Sha, StaffLimits, TaskId, Whole as _,
+};
 use co_github::{Checks, GitHub, GitHubError};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
@@ -28,6 +30,10 @@ use serde::{Deserialize, Serialize};
 use crate::hook::left::{Left, Reviewed};
 use crate::standings::{OpenRequests, Told as Kept};
 
+/// From how many minutes on an answer says how old it is: without an event the daemon looks at GitHub each five.
+const OLD: i64 = 6;
+/// How many merges GitHub is asked about side by side.
+const AT_ONCE: usize = 8;
 /// How long a merge that GitHub did not tell of waits to be asked for again.
 const PERIOD: Duration = Duration::from_secs(5 * 60);
 
@@ -137,10 +143,10 @@ impl fmt::Display for Standing {
 pub struct Counted(BTreeMap<Stage, usize>);
 
 impl Stages {
-    /// How old they are at `now`, in words; none up to a minute.
+    /// How old they are at `now`, in words; none before [`OLD`].
     pub fn old(&self, now: Timestamp) -> Option<String> {
         let minutes = now.duration_since(self.at.into()).as_mins();
-        (minutes >= 1).then(|| format!("as GitHub stood {minutes} min ago"))
+        (minutes >= OLD).then(|| format!("as GitHub stood {minutes} min ago"))
     }
 
     /// The rows of `task` by their stage.
@@ -323,15 +329,32 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         if new.is_empty() {
             return Ok(());
         }
+        let mut merges = self
+            .github
+            .settlements(&new)?
+            .into_iter()
+            .filter_map(|(pr, settlement)| {
+                let commit = settlement.commit?;
+                Some((pr, commit))
+            });
+        let ask = |(pr, commit): (PullRequestRef, Sha)| -> Result<(), GitHubError> {
+            let holds = self.github.contains(&pr.repo, &commit, built)?;
+            self.held.lock().whole().insert(pr, holds);
+            Ok(())
+        };
         let mut last = Ok(());
-        for (pr, settlement) in self.github.settlements(&new)? {
-            let Some(commit) = settlement.commit else { continue };
-            match self.github.contains(&pr.repo, &commit, built) {
-                Ok(holds) => drop(self.held.lock().whole().insert(pr, holds)),
-                Err(error) => last = Err(error.into()),
+        loop {
+            let some: Vec<_> = merges.by_ref().take(AT_ONCE).collect();
+            if some.is_empty() {
+                return last;
             }
+            thread::scope(|scope| {
+                let asked: Vec<_> = some.into_iter().map(|merge| scope.spawn(|| ask(merge))).collect();
+                for error in asked.into_iter().filter_map(|one| one.joined().err()) {
+                    last = Err(error.into());
+                }
+            });
         }
-        last
     }
 }
 
@@ -392,6 +415,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                     pr: (*pr).clone(),
                     stands: stands.clone(),
                 }),
+                None if kept.of(pr).is_some() => Err(format!("GitHub tells nothing of the checks of {pr}")),
                 None => Err(format!("{pr} is not read yet")),
             };
             let requests = match prs.iter().map(known).collect::<Result<Vec<_>, String>>() {

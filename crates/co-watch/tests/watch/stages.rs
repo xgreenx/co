@@ -230,7 +230,8 @@ fn a_row_nobody_told_of_is_left_out() {
     let stages = stages.expect("the store reads");
     assert_eq!(stage(&stages, "Oven"), None);
     assert_eq!(stage(&stages, "Door"), Some(Stage::NotStarted));
-    assert!(stages.failed.is_some());
+    let why = stages.failed.expect("why Oven is left out");
+    assert_eq!(why, format!("GitHub tells nothing of the checks of {URL}"));
 }
 
 /// An ask reads nothing of GitHub: the stage follows a verdict once a look read it, and the counts of what GitHub was
@@ -264,13 +265,13 @@ fn an_ask_reads_nothing_of_github() {
     assert_eq!(asked(), before);
 }
 
-/// An answer says how old it is from a minute on. Break: say it at once, or never.
+/// An answer says how old it is from six minutes on, one more than the daemon lets pass without a look. Break: say it at once, or never.
 #[test]
 fn an_answer_says_how_old_it_is() {
     let stages = Epic::open().reads(github()).serve(Ask::default());
     let stages = stages.expect("the store reads");
     let read: Timestamp = stages.at.into();
-    assert_eq!(stages.old(read + Duration::from_secs(59)), None);
-    let old = stages.old(read + Duration::from_secs(180)).expect("its age");
-    assert_eq!(old, "as GitHub stood 3 min ago");
+    assert_eq!(stages.old(read + Duration::from_secs(359)), None);
+    let old = stages.old(read + Duration::from_secs(360)).expect("its age");
+    assert_eq!(old, "as GitHub stood 6 min ago");
 }
