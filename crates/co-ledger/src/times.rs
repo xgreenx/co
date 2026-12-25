@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use co_core::{Build, ConfigError};
-use co_ledger::gripes::Minutes;
 use co_store::{Points, Row};
 use serde::Deserialize;
 use thiserror::Error;
+
+use crate::gripes::Minutes;
 
 /// The settings' name in the build folder.
 const TIMES: &str = "times.toml";
@@ -56,12 +57,17 @@ impl Times {
         build.read_if_there(TIMES)
     }
 
+    /// The time of a row of `points`.
+    pub fn time(&self, points: Points) -> Option<Minutes> {
+        self.0.get(&points).copied()
+    }
+
     /// The time for `rows` together.
     pub fn given<'r>(&self, rows: impl IntoIterator<Item = &'r Row>) -> TimeGiven {
         let mut given = TimeGiven::default();
         for row in rows {
-            match row.points.and_then(|points| self.0.get(&points)) {
-                Some(Minutes(minutes)) => given.minutes.0 = given.minutes.0.saturating_add(*minutes),
+            match row.points.and_then(|points| self.time(points)) {
+                Some(Minutes(minutes)) => given.minutes.0 = given.minutes.0.saturating_add(minutes),
                 None => given.without.push(row.id().to_owned()),
             }
         }

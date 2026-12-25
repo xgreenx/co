@@ -2,28 +2,22 @@
 
 use clap::Subcommand;
 use co_core::{Refusal, daemon};
-use co_github::NoCarry;
 use co_ledger::decisions::Ledger;
 use co_messages::queue::QueueCheck;
 use co_store::raised::TaskQuestions;
 use co_store::roster::Standing;
-use co_store::task::KeptFiles;
 use co_watch::conflicts::ConflictsTold;
 use co_watch::hook::{Deadlines, Listener, PORT, Secret};
 use co_watch::next::{Next, NextRoute, Reads};
 use std::io::Write;
 use std::process::ExitCode;
-use std::time::Duration;
 
-use crate::cmd::msg::Print;
+use crate::cmd::msg::{ANSWER, Print};
 use crate::cmd::update::Job;
 use crate::{Checked, Command, Company, Context};
 
 /// The file the owner writes the App's webhook secret to, in the watcher's folder: mode 600, 64 hex characters.
 const WEBHOOK_SECRET: &str = "github-webhook-secret";
-
-/// How long `co next` waits for the daemon: it folds every task's log and asks GitHub how the caller's PRs stand.
-const NEXT: Duration = Duration::from_secs(50);
 
 /// `next` and `webhook`.
 #[derive(Debug, Subcommand)]
@@ -78,19 +72,17 @@ impl Company<'_> {
     fn next(&self) -> Result<Next, Refusal> {
         let refused = |error: String| Refusal::new(format!("co next: {error}"));
         if self.copy_folder().is_none() {
-            return daemon::ask::<NextRoute>(self.daemon()?, &(), NEXT).map_err(|error| refused(error.to_string()));
+            return daemon::ask::<NextRoute>(self.daemon()?, &(), ANSWER).map_err(|error| refused(error.to_string()));
         }
         let ledger = Ledger::of(&**self.reader()?).map_err(|error| refused(error.to_string()))?;
         let reads = Reads {
             ledger: Some(&ledger),
             store: self.reader()?,
-            merge: &self.config()?.approvals.merge,
-            github: None,
-            files: &KeptFiles::default(),
+            told: None,
             conflicts: Some(&ConflictsTold::default()),
             holds: &|_| Ok(Vec::new()),
             questions: &|_| Ok(TaskQuestions::default()),
         };
-        Next::of(&self.session()?.id, &reads, &mut NoCarry, self.queue()?).map_err(|error| refused(error.to_string()))
+        Next::of(&self.session()?.id, &reads, self.queue()?).map_err(|error| refused(error.to_string()))
     }
 }

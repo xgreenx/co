@@ -4,7 +4,7 @@ use std::env;
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead as _, BufReader};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -39,6 +39,7 @@ public = ["ada/co"]
 [owner]
 name = "Lin"
 login = "lin"
+email = "lin@users.noreply.github.com"
 
 [app]
 login = "lin-app"
@@ -164,6 +165,14 @@ impl Checkout {
         Ok(self)
     }
 
+    /// A `build/co/Cargo.toml` that pins a version of co.
+    fn pin(&self) -> Result<(), Box<dyn Error>> {
+        let folder = self.0.path().join("build/co");
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("Cargo.toml"), "")?;
+        Ok(())
+    }
+
     /// What `co settings check` prints of it.
     fn said(&self) -> Result<String, Box<dyn Error>> {
         let installed = Installed::with(&settings("office"))?;
@@ -186,6 +195,25 @@ impl Checkout {
             String::from_utf8_lossy(&ran.stderr)
         );
         Ok(said)
+    }
+
+    /// `co settings lay` of it with `args`: what it printed.
+    fn lay(&self, args: &[&str]) -> Result<String, Box<dyn Error>> {
+        let installed = Installed::with(&settings("office"))?;
+        let ran = Command::new(installed.program()?)
+            .args(["settings", "lay"])
+            .args(args)
+            .arg(self.0.path())
+            .output()?;
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        Ok(String::from_utf8(ran.stdout)?)
+    }
+
+    /// Makes it a git repository.
+    fn git(&self) -> Result<&Checkout, Box<dyn Error>> {
+        let made = Command::new("git").args(["init", "-q"]).arg(self.0.path()).status()?;
+        assert!(made.success());
+        Ok(self)
     }
 
     /// The faults among it.
@@ -308,9 +336,9 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
         ),
         (
             "build/git-hooks/public.config",
-            "[cC][oO]",
-            "co",
-            "it is not what `co hook clones` prints",
+            "# Written",
+            "# Changed",
+            "build/git-hooks/public.config: it is not the text co lays; `co settings lay` lays it",
         ),
         ("build/limits.toml", "", "limit = 1\n", "build/limits.toml: "),
         (
@@ -353,6 +381,56 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
     Ok(())
 }
 
+/// A file co lays that is missing or another is laid again, each by its new text, and one that stands stays. Break:
+/// lay only where none stands, or lay over each.
+#[test]
+fn co_lays_each_of_its_files_that_is_missing_or_another() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    fs::remove_file(root.join("bin/co"))?;
+    fs::write(root.join("build/slack/sandbox"), "(version 1)\n")?;
+    assert_eq!(checkout.faults()?.len(), 2);
+
+    assert_eq!(checkout.lay(&[])?, "bin/co\nbuild/slack/sandbox\n");
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    assert_eq!(checkout.lay(&[])?, "");
+    Ok(())
+}
+
+/// A company set up before co laid its launcher has its only program at `bin/co`. Break: lay over whatever stands
+/// there.
+#[test]
+fn co_never_lays_over_a_program_at_the_launchers_path() -> Outcome {
+    let checkout = Checkout::open()?;
+    let launcher = checkout.0.path().join("bin/co");
+    launcher.copy_of(Path::new("/usr/bin/true"))?;
+    let program = fs::read(&launcher)?;
+
+    assert_eq!(checkout.lay(&[])?, "");
+    assert_eq!(fs::read(&launcher)?, program);
+    assert!(!checkout.0.path().join("bin/co-current").exists());
+    let faults = checkout.faults()?;
+    assert_eq!(faults.len(), 1, "{faults:#?}");
+    assert!(
+        faults[0].starts_with("- bin/co: it is a program, which co never lays over"),
+        "{faults:#?}"
+    );
+    Ok(())
+}
+
+/// Break: compare the text alone.
+#[test]
+fn a_launcher_that_can_t_be_run_is_a_fault() -> Outcome {
+    let checkout = Checkout::open()?;
+    let launcher = checkout.0.path().join("bin/co");
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o644))?;
+    assert_eq!(
+        checkout.faults()?,
+        ["- bin/co: it can't be run; `co settings lay` lays it"]
+    );
+    Ok(())
+}
+
 /// Each `co` command and option that a text `build/expected.toml` names holds in code is one of this program's, else it
 /// is a fault at its file and line; a folder named `co`, a placeholder and the words `co claude` hands on are no command.
 /// Breaks: leave `Texts::unknown` out of `Found::commands`; or walk on past a command that passes its words on.
@@ -373,6 +451,47 @@ fn a_command_that_a_text_names_is_one_of_this_program_s() -> Outcome {
             "- build/templates/card/stop.md:1: `order --al`: co order has no option --al".to_owned(),
         ]
     );
+    Ok(())
+}
+
+/// The hooks git runs in the checkout's repository are co's: one missing and somebody's own are faults, and `co
+/// settings lay --hooks` lays the missing ones beside somebody's. Break: leave the hooks out of `Found::laid`, or lay
+/// over somebody's hook.
+#[test]
+fn the_hooks_git_runs_are_cos_and_somebody_s_own_stays() -> Outcome {
+    let checkout = Checkout::open()?;
+    checkout.git()?;
+    checkout.pin()?;
+    let hooks = checkout.0.path().join(".git/hooks");
+    let own = "#!/bin/sh\nmake check\n";
+    hooks.join("pre-push").script(own)?;
+    let faults = checkout.faults()?;
+    assert_eq!(faults.len(), 3, "{faults:#?}");
+    assert!(
+        faults[2].ends_with("pre-push: it is somebody's own, which co leaves; `co settings lay --hooks` lays co's"),
+        "{faults:#?}"
+    );
+
+    let laid = checkout.lay(&["--hooks"])?;
+    assert_eq!(laid.lines().count(), 2, "{laid}");
+    assert_eq!(fs::read_to_string(hooks.join("pre-push"))?, own);
+    assert_eq!(checkout.faults()?.len(), 1);
+    Ok(())
+}
+
+/// A company without `build/co/Cargo.toml` has no pin for the hooks after a merge or a rebase to update to: only the
+/// pre-push hook is asked for and laid. Break: ask for every hook whatever the checkout holds.
+#[test]
+fn a_company_without_a_pin_needs_the_pre_push_hook_alone() -> Outcome {
+    let checkout = Checkout::open()?;
+    checkout.git()?;
+    let faults = checkout.faults()?;
+    assert_eq!(faults.len(), 1, "{faults:#?}");
+    assert!(faults[0].contains("pre-push: it is missing"), "{faults:#?}");
+
+    let laid = checkout.lay(&["--hooks"])?;
+    assert!(laid.ends_with("pre-push\n") && laid.lines().count() == 1, "{laid}");
+    assert!(checkout.faults()?.is_empty());
     Ok(())
 }
 
@@ -1044,6 +1163,58 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
         assert!(ran.err.contains("approvals.toml"), "{stopped:?}: {}", ran.err);
     }
     assert!(!company.tasks().join("T-0001").exists());
+    Ok(())
+}
+
+/// Break: lay the lock without its switch, compare nothing in `settings check`, or lay a place that is not there.
+#[test]
+fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Outcome {
+    let checkout = Checkout::open()?;
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\", \"~/gone\"]\n";
+    fs::write(checkout.0.path().join("build/shell.toml"), table)?;
+    let home = tempfile::tempdir()?;
+    fs::create_dir(home.path().join("shut"))?;
+    let installed = Installed::with(&settings("office"))?;
+    let co = |args: &[&str], root: Option<&Path>| -> Result<(String, String), Box<dyn Error>> {
+        let ran = Command::new(installed.program()?)
+            .args(args)
+            .args(root)
+            .env("HOME", home.path())
+            .output()?;
+        Ok((String::from_utf8(ran.stdout)?, String::from_utf8(ran.stderr)?))
+    };
+    let root = Some(checkout.0.path());
+    let parts = home.path().canonicalize()?.join(".local/state/co/lock");
+    let differs = "it is not as co lays it";
+    assert_eq!(co(&["settings", "check"], root)?.0.matches(differs).count(), 3);
+
+    let (script, open) = co(&["settings", "lay", "--lock"], root)?;
+
+    assert_eq!(script, format!("{}\n", parts.join("run").display()), "{open}");
+    assert_eq!(
+        open,
+        "co settings lay: ~/gone is not there\nco settings lay: no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute\n"
+    );
+    let said = co(&["settings", "check"], root)?.0;
+    assert!(
+        !said.contains(differs) && said.contains("the lock: ~/gone is not there"),
+        "{said}"
+    );
+    symlink("/", home.path().join("shut/out"))?;
+    let laid = Command::new(installed.program()?)
+        .args(["settings", "lay", "--lock"])
+        .args(root)
+        .env("HOME", home.path())
+        .output()?;
+    assert_eq!(laid.status.code(), Some(1), "a link leads out");
+    assert!(co(&["settings", "check"], root)?.0.contains("- the lock: ~/shut: "));
+    let profile = fs::read_to_string(parts.join("profile.sb"))?;
+    assert!(profile.contains("/shut\")") && !profile.contains("/gone"), "{profile}");
+    for (turn, off) in [("off", true), ("on", false)] {
+        co(&["lock", turn], None)?;
+        assert_eq!(parts.join("off").exists(), off, "co lock {turn}");
+        assert_eq!(co(&["settings", "check"], root)?.0.contains("switched off"), off);
+    }
     Ok(())
 }
 

@@ -10,7 +10,7 @@
     clippy::unwrap_used
 )]
 
-mod ask;
+mod away;
 mod copies;
 mod entry;
 mod lanes;
@@ -23,7 +23,7 @@ mod runs;
 mod tree;
 mod turn;
 
-pub use ask::Goes;
+pub use away::{Away, GITHUB, Goes, Job, Leaves, Search, Stays};
 pub use copies::{Copies, CopyError};
 pub use entry::{End, Entry, Out, Shut, State, What};
 pub use lanes::{Ci, Front, Lane, Lanes, NamedTests, Places, ProgramRun};

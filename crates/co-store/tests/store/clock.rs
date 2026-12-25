@@ -1,0 +1,159 @@
+//! How long a row took, and what that time went to, from the log of its task.
+
+use std::error::Error;
+use std::ops::Range;
+
+use co_core::Event;
+use co_store::task::{Clock, Ended, Task};
+use jiff::{SignedDuration, Timestamp};
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+const URL: &str = "https://github.com/acme/shop/pull/12";
+
+/// A moment of the day, as `10:05`.
+fn at(clock: &str) -> Outcome<Timestamp> {
+    Ok(format!("2026-12-17T{clock}:00Z").parse()?)
+}
+
+/// A line of the log: its moment, its kind, its session and its other fields.
+fn line(clock: &str, kind: &str, who: &str, rest: &str) -> String {
+    format!(r#"{{"v":1,"at":"2026-12-17T{clock}:00+00:00","kind":"{kind}","session":"local_{who}",{rest}}}"#)
+}
+
+fn takes(clock: &str) -> String {
+    let rest = r#""role":"developer","member":"local_ada","name":"ada","row":"Oven","repos":[]"#;
+    line(clock, "taken", "ada", rest)
+}
+
+fn links(clock: &str) -> [String; 2] {
+    [
+        line(clock, "pr", "ada", &format!(r#""url":"{URL}","author":"""#)),
+        line(clock, "pr-row", "ada", &format!(r#""url":"{URL}","row":"Oven""#)),
+    ]
+}
+
+/// `who` judges the commit of `letter`s, which a developer and an architect have to approve.
+fn judges(clock: &str, who: &str, role: &str, decision: &str, letter: &str) -> String {
+    let sha = letter.repeat(40);
+    let rest = format!(
+        r#""subject":"{URL}","sha":"{sha}","role":"{role}","decision":"{decision}","checks":[],"note":"","required":[["developer"],["architect"]],"name":"{who}""#
+    );
+    line(clock, "verdict", who, &rest)
+}
+
+fn merges(clock: &str) -> String {
+    line(clock, "settled", "watch", &format!(r#""url":"{URL}","state":"merged""#))
+}
+
+fn ends(clock: &str) -> String {
+    line(clock, "finished", "ada", r#""row":"Oven","results":[]"#)
+}
+
+/// The task whose log holds `lines` behind its first.
+fn task(lines: impl IntoIterator<Item = String>) -> Outcome<Task> {
+    let created = line("09:00", "created", "lead", r#""title":"shop","repos":["acme/shop"]"#);
+    let mut events = Vec::new();
+    for line in [created].into_iter().chain(lines) {
+        events.push(Event::from_json(&line)?.ok_or("a kind nobody knows")?);
+    }
+    Ok(Task::fold("T-0001", events)?)
+}
+
+/// The minutes of `clock`: work, reviews, queue, parked.
+fn minutes(clock: &Clock) -> [i64; 4] {
+    [clock.work, clock.reviews, clock.queue, clock.parked].map(|part: SignedDuration| part.as_mins())
+}
+
+/// Two rounds of reviews: the first ends in changes.
+fn rounds() -> Vec<String> {
+    let mut lines = vec![takes("10:00")];
+    lines.extend(links("10:10"));
+    lines.extend([
+        judges("10:20", "ada", "developer", "approve", "a"),
+        judges("10:25", "bob", "developer", "approve", "a"),
+        judges("10:30", "cid", "architect", "changes", "a"),
+        judges("10:35", "eve", "team-lead", "approve", "a"),
+        judges("10:50", "ada", "developer", "approve", "b"),
+        judges("10:55", "cid", "architect", "approve", "b"),
+        judges("11:00", "bob", "developer", "approve", "b"),
+        merges("11:07"),
+        ends("11:30"),
+    ]);
+    lines
+}
+
+/// Breaks: count the author's own approve as a review; keep the first round's approves for the second; let a review that
+/// asks for changes go on as a wait, or a later approve of another bring the wait back; or count the time behind the merge.
+#[test]
+fn a_rows_time_is_told_apart_by_what_it_waited_for() -> Outcome {
+    let task = task(rounds())?;
+
+    let clock = task.clock("Oven", at("11:07")?, &[]).ok_or("no clock")?;
+
+    assert_eq!(minutes(&clock), [40, 20, 7, 0]);
+    assert_eq!(clock.used().as_mins(), 67);
+    assert_eq!(task.clock("Door", at("11:07")?, &[]), None);
+    let week = at("11:00")?..at("12:00")?;
+    let ended = Ended {
+        row: "Oven",
+        merged: at("11:07")?,
+        at: at("11:30")?,
+    };
+    assert_eq!(task.ended_in(&week), [ended]);
+    assert_eq!(task.ended_in(&(at("10:00")?..at("11:30")?)), [], "it ended later");
+    Ok(())
+}
+
+/// Breaks: let a wait begin at the approve of a reviewer who came before the author called; or count no wait at a commit that
+/// its author never approved.
+#[test]
+fn a_review_begins_when_its_author_calls_for_it() -> Outcome {
+    let mut lines = vec![takes("10:00")];
+    lines.extend(links("10:05"));
+    lines.extend([
+        judges("10:10", "cid", "architect", "approve", "a"),
+        judges("10:20", "ada", "developer", "approve", "a"),
+        judges("10:30", "bob", "developer", "changes", "a"),
+        judges("10:40", "bob", "developer", "approve", "b"),
+        judges("10:50", "cid", "architect", "approve", "b"),
+        merges("10:55"),
+    ]);
+
+    let clock = task(lines)?.clock("Oven", at("10:55")?, &[]).ok_or("no clock")?;
+
+    assert_eq!(minutes(&clock), [30, 20, 5, 0]);
+    Ok(())
+}
+
+/// Breaks: add up two runs that waited side by side; count a run's wait that falls into a review twice; or count what lies
+/// before the take.
+#[test]
+fn the_waits_of_runs_count_once_and_behind_the_reviews() -> Outcome {
+    let task = task(rounds())?;
+    let turn = |from, to| -> Outcome<Range<Timestamp>> { Ok(at(from)?..at(to)?) };
+    let turns = [
+        turn("09:50", "10:02")?,
+        turn("10:35", "10:40")?,
+        turn("10:38", "10:45")?,
+        turn("10:52", "10:58")?,
+    ];
+
+    let clock = task.clock("Oven", at("11:07")?, &turns).ok_or("no clock")?;
+
+    assert_eq!(minutes(&clock), [28, 20, 19, 0]);
+    Ok(())
+}
+
+/// Break: let the time run on while nobody holds the row.
+#[test]
+fn a_row_that_was_let_go_stands_still_until_the_next_take() -> Outcome {
+    let left = r#""name":"ada","row":"Oven","waits":["Q-0001"],"done":"","left":"","tried":"","known":"","changes":"""#;
+    let task = task([takes("10:00"), line("10:15", "left", "ada", left), takes("11:00")])?;
+
+    let clock = |until| -> Outcome<Clock> { Ok(task.clock("Oven", at(until)?, &[]).ok_or("no clock")?) };
+
+    assert_eq!(minutes(&clock("11:20")?), [35, 0, 0, 45]);
+    assert_eq!(minutes(&clock("10:45")?), [15, 0, 0, 30], "still nobody's");
+    Ok(())
+}
