@@ -49,7 +49,10 @@ fn a_given_row_the_plan_lacks_leaves_the_plan_and_is_named() -> Outcome {
         after: None,
         state: Some("open".to_owned()),
     };
-    let rows = [given(desk.id().as_str(), "Gone"), given("a task no longer open", "Mark")];
+    let rows = [
+        given(desk.id().as_str(), "Gone"),
+        given("a task no longer open", "Mark"),
+    ];
     let orders = desk.co("manager").order(&rows, true)?;
     assert!(orders.ordered.is_empty());
     let named = |task: &str, row: &str| Ungiven {
@@ -58,7 +61,10 @@ fn a_given_row_the_plan_lacks_leaves_the_plan_and_is_named() -> Outcome {
     };
     assert_eq!(
         orders.left,
-        [named(desk.id().as_str(), "Gone"), named("a task no longer open", "Mark")]
+        [
+            named(desk.id().as_str(), "Gone"),
+            named("a task no longer open", "Mark")
+        ]
     );
     assert_eq!(desk.file("plan.md"), BEFORE);
     Ok(())
