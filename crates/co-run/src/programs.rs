@@ -2,7 +2,7 @@
 //! run's output.
 
 use std::fs;
-use std::io::{self, BufReader, Read, Write as _};
+use std::io::{self, BufReader, ErrorKind, Read, Write as _};
 use std::path::{Path, PathBuf};
 
 use cargo_metadata::Message;
@@ -16,7 +16,7 @@ use crate::runs::{Runs, RunsError};
 pub(crate) const NAMED: &str = "--message-format=json-render-diagnostics";
 /// The ending of the folder that holds a run's programs.
 const KIND: &str = "programs";
-/// How long a run's programs stay after it ended.
+/// How long a run's programs stay once it is over.
 const STAY: SignedDuration = SignedDuration::from_hours(24);
 
 impl Runs {
@@ -44,10 +44,16 @@ impl Runs {
                     writeln!(io::stdout(), "{line}").map_err(RunsError::io(&self.log(entry.id)))
                 }
                 Ok(_) => Ok(()),
-                Err(source) => return tracing::warn!(id = entry.id, %source, "co run: cargo's words do not read"),
+                // A line that is no text. Cargo ends with its reader, so the rest is read all the same.
+                Err(source) if source.kind() == ErrorKind::InvalidData => {
+                    Err(RunsError::io(&self.log(entry.id))(source))
+                }
+                Err(source) => {
+                    return tracing::warn!(id = entry.id, %source, "co run: cargo's words do not read");
+                }
             };
             if let Err(error) = told {
-                tracing::warn!(id = entry.id, %error, "co run: a program that was built is not kept");
+                tracing::warn!(id = entry.id, %error, "co run: what cargo said of a build is lost");
             }
         }
     }
@@ -83,7 +89,8 @@ impl Runs {
                 }
             };
             let since = |at: At| Timestamp::from(now).duration_since(Timestamp::from(at));
-            if other.ended.is_some_and(|ended| since(ended) >= STAY) {
+            // One that died has no end.
+            if since(other.ended.or(other.started).unwrap_or(other.added)) >= STAY {
                 self.drop_programs(id)?;
             } else if other.what.clone == entry.what.clone {
                 let before = path.join(name);
