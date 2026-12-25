@@ -1,5 +1,6 @@
 //! `page.roles`: how each role of the company is set up, its prompt whole.
 
+mod commits;
 mod parts;
 
 use std::collections::BTreeMap;
@@ -13,11 +14,14 @@ use co_core::{
     Routing,
 };
 use co_messages::members::KeptStaff;
-use co_roles::roles::{Catalog, Change, Checkout, Committed, Read, Role, TaskPin};
+use co_roles::roles::{Checkout, Committed, Read, Role, TaskPin};
 use co_shown::{Line, Screens};
 use serde::{Deserialize, Serialize};
 
+pub use commits::Commits;
 pub use parts::PromptPart;
+
+use commits::RolesAt;
 
 use crate::link::PrLink;
 use crate::reader::Reader;
@@ -136,6 +140,8 @@ pub struct RoleSetups {
     pub staff: Arc<KeptStaff>,
     /// The judge of what the page never shows.
     pub screens: Arc<dyn Screens>,
+    /// What was read of git.
+    pub commits: Commits,
 }
 
 impl Serves for RoleSetups {
@@ -149,8 +155,8 @@ impl Serves for RoleSetups {
             roles: Vec::new(),
             unread: 0,
         };
-        for role in source.catalog.roles.values() {
-            match source.prompts.get(&file(&role.key)) {
+        for role in source.main.catalog.roles.values() {
+            match source.main.prompts.get(&file(&role.key)) {
                 Some(prompt) => answer.roles.extend(self.setup(role, prompt, &source)),
                 None => answer.unread += 1,
             }
@@ -169,20 +175,17 @@ struct Source {
     reader: Reader,
     /// The company's repository: a bare `#7` in a prompt or a commit is a pull request of it.
     repos: Vec<Repo>,
-    catalog: Catalog,
+    main: Arc<RolesAt>,
     /// The settings of each role, by its key.
     settings: BTreeMap<String, RoleSettings>,
-    /// Each prompt, by file name.
-    prompts: BTreeMap<String, String>,
-    changes: BTreeMap<String, Change>,
     /// The names of the account's skills.
     skills: Vec<String>,
     /// Each standing member's name and role, in the order hired.
     holders: Vec<(String, String)>,
     /// What `main` commits; none where it cannot be read as a pin.
-    committed: Option<Committed>,
+    committed: Option<Arc<Committed>>,
     /// What each member's own pin commits, by the member's name.
-    pinned: BTreeMap<String, Committed>,
+    pinned: BTreeMap<String, Arc<Committed>>,
 }
 
 impl RoleSetups {
@@ -207,10 +210,8 @@ impl RoleSetups {
         Ok(Source {
             reader: Reader::of(&self.staff, &*self.screens)?,
             repos: git.origin().into_iter().collect(),
-            catalog: main.catalog().map_err(refused)?,
+            main: self.commits.roles(&main).map_err(refused)?,
             settings: self.build.role_settings()?,
-            prompts: main.roles().map_err(refused)?,
-            changes: main.changes().map_err(refused)?,
             skills: self.skills(),
             holders,
             committed,
@@ -219,19 +220,18 @@ impl RoleSetups {
     }
 
     /// What `main` commits, and what the pin of each member the checkout keeps one for does.
-    fn pinned(&self, main: &TaskPin) -> Result<(Option<Committed>, BTreeMap<String, Committed>), Refusal> {
+    fn pinned(&self, main: &TaskPin) -> Result<(Option<Arc<Committed>>, BTreeMap<String, Arc<Committed>>), Refusal> {
         let kept = Checkout(self.main.clone()).kept()?;
         let pins = kept.keys().map(|commit| TaskPin::new(&self.main, commit));
         let pins: Vec<TaskPin> = [main.clone()].into_iter().chain(pins).collect();
-        let mut read = TaskPin::committed(&self.main, &pins)?.into_iter();
-        let committed = read.next().and_then(Result::ok);
+        let read = self.commits.committed(&self.main, &pins)?;
         let mut pinned = BTreeMap::new();
-        for (names, committed) in kept.into_values().zip(read) {
+        for (commit, names) in kept {
             // A pin this checkout no longer has says nothing of its members' prompts.
-            let Ok(committed) = committed else { continue };
-            pinned.extend(names.into_iter().map(|name| (name, committed.clone())));
+            let Some(committed) = read.get(&commit) else { continue };
+            pinned.extend(names.into_iter().map(|name| (name, Arc::clone(committed))));
         }
-        Ok((committed, pinned))
+        Ok((read.get(&main.commit).cloned(), pinned))
     }
 
     /// The names of the account's skills, sorted; none where it has no folder of them.
@@ -255,7 +255,7 @@ impl RoleSetups {
         let line = |text: &str| source.reader.line(text, &source.repos);
         let lines = |texts: &[String]| texts.iter().filter_map(|text| line(text)).collect();
         let named = source.skills.iter().filter(|skill| names(prompt, skill));
-        let reads = source.catalog.common_read.iter().chain(&role.read);
+        let reads = source.main.catalog.common_read.iter().chain(&role.read);
         let setup = RoleSetup {
             id: line(&role.key)?,
             title: line(&role.title)?,
@@ -335,7 +335,7 @@ impl Source {
 
     /// The members that hold role `key`, and whether each last read the prompt `main` has.
     fn holders(&self, key: &str) -> Vec<RoleHolder> {
-        let prompt = |committed: &Committed| committed.prompts.get(&file(key)).cloned();
+        let prompt = |committed: &Arc<Committed>| committed.prompts.get(&file(key)).cloned();
         let main = self.committed.as_ref().and_then(prompt);
         let holding = self.holders.iter().filter(|(_, role)| role == key);
         holding
@@ -352,7 +352,7 @@ impl Source {
 
     /// The last change of the prompt in `file`: its time alone where the rest names what the page never shows.
     fn changed(&self, file: &str) -> Option<Changed> {
-        let change = self.changes.get(file)?;
+        let change = self.main.changes.get(file)?;
         let repo = self.repos.first();
         let pr = repo.zip(change.number).map(|(repo, number)| PullRequestRef {
             repo: repo.clone(),

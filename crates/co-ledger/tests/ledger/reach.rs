@@ -276,6 +276,37 @@ fn a_task_that_cannot_be_read_ends_nothing() -> Outcome {
     Ok(())
 }
 
+/// Break: load a task whose state the caller keeps, or its plan for a decision that no row ends.
+#[test]
+fn a_moment_that_knows_the_tasks_opens_no_log_of_theirs() -> Outcome {
+    let mut office = Office::open()?;
+    let task = office.add("s", "w", Some(office.reach(&[], Ends::Task)?))?;
+    let rows = office.add("s", "w", Some(office.reach(&["B", "C"], Ends::Rows)?))?;
+    let ledger = office.ledger()?;
+    let own = office.folder.root().join(&office.task.id);
+    let hold = |decision: &Decision, open| -> Result<Hold, Box<dyn Error>> {
+        let known = [(office.task.id.clone(), open)];
+        let moment = Moment::at(office.folder.store(), TODAY.parse()?).knowing(known);
+        Ok(ledger.hold(ledger.recorded(decision.id).ok_or("no such decision")?, &moment))
+    };
+    let (held, log) = Warnings::during(|| -> Outcome {
+        fs::write(own.join(CURRENT), "no event\n")?;
+        assert_eq!(hold(&task, true)?, Hold::Holds);
+        assert_eq!(hold(&task, false)?, Hold::Over(Over::Task));
+        assert_eq!(hold(&rows, true)?, Hold::Over(Over::Rows));
+        fs::remove_file(own.join("plan.md"))?;
+        fs::create_dir(own.join("plan.md"))?;
+        assert_eq!(hold(&task, true)?, Hold::Holds);
+        Ok(())
+    });
+    held?;
+    assert_eq!(log, "", "neither the log nor the plan was asked for");
+    let (held, log) = Warnings::during(|| hold(&rows, true));
+    assert_eq!(held?, Hold::Holds, "a plan that cannot be read ends nothing");
+    assert!(log.contains("the plan cannot be read"), "{log}");
+    Ok(())
+}
+
 /// Break: end a task's decision with its rows, or compare the last day with `<=`.
 #[test]
 fn the_task_the_day_and_the_one_act_end_a_decision() -> Outcome {

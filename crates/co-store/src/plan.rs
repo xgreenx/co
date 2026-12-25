@@ -138,8 +138,9 @@ pub struct Row {
     pub state: Option<String>,
     /// The `files it owns` or `files` cell, empty in a table with neither.
     pub files: String,
-    /// The `runs in parallel with` cell: the rows it runs beside, or those it waits for. Empty in a table without one.
-    pub beside: String,
+    /// The `runs in parallel with` cell without its notes in parentheses, the rows it goes before and the one it cannot
+    /// run beside: the rows it runs beside, or those it waits for. Empty in a table without one.
+    beside: String,
     /// What its cells, but for the first and the files, say it comes after.
     pub after: Vec<After>,
     /// What its `after` column lists; empty in a table without one.
@@ -188,11 +189,9 @@ impl Row {
         !name.is_empty() && whole(&self.owner, name, name_char).is_some()
     }
 
-    /// Whether its `runs in parallel with` cell names `other`, by its id, as more than a note in parentheses, a row it
-    /// goes before or the one row it cannot run beside.
+    /// Whether its `runs in parallel with` cell names `other`, by its id.
     fn beside_names(&self, other: &Row) -> bool {
-        let cell = PARENS.replace_all(&self.beside, "");
-        other.named_in(&NOT_FIRST.replace_all(&cell, ""))
+        other.named_in(&self.beside)
     }
 
     /// Whether it says that it comes after `other`, another row of its plan.
@@ -543,7 +542,9 @@ impl Plan {
                         .any(|h| h == "state")
                         .then(|| get("state").unwrap_or_default()),
                     files: first(&FILES),
-                    beside: first(&BESIDE),
+                    beside: NOT_FIRST
+                        .replace_all(&PARENS.replace_all(&first(&BESIDE), ""), "")
+                        .into_owned(),
                     after: table
                         .header
                         .iter()

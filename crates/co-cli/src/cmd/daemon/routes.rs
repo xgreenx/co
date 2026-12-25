@@ -65,7 +65,7 @@ use co_page::mail::Unread;
 use co_page::members::Crews;
 use co_page::merges::{ListedTitles, RequestMerges, Titles};
 use co_page::notes::LiveNotes;
-use co_page::roles::RoleSetups;
+use co_page::roles::{Commits, RoleSetups};
 use co_page::rows::TaskPlan;
 use co_page::runs::{KnownChecks, RecentRuns, RunQueue, ToldChecks};
 use co_page::seen::Seen;
@@ -757,6 +757,7 @@ impl<'d> Routes<'d> {
             skills: home.claude_skills(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
+            commits: Commits::default(),
         };
         let build = self.daemon.build.clone();
         let boards = Boards {
