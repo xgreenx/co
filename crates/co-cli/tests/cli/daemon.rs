@@ -45,6 +45,8 @@ use co_messages::word::{FileRoom, FileRoomRoute, Said, Word};
 use co_session::conversation::Reads;
 use co_session::session::SessionId;
 use co_staff::wake::CLAUDE_CHILD;
+use co_store::log::LogRow as _;
+use co_store::roster::{Began, Change};
 use co_usage::document::{Ask, Live};
 use co_usage::{Document, document::VERSION};
 use co_watch::prs;
@@ -1598,6 +1600,7 @@ fn a_developer_s_conversation_reads_a_rule_s_file_at_its_first_rust_call() {
     let card = |session: &str, conversation: &str| {
         let input = StartInput {
             session_id: Some(conversation.to_owned()),
+            ..StartInput::default()
         };
         let input = serde_json::to_string(&input).unwrap_or_else(|e| panic!("{e}"));
         let ran = co(session, &input, &["staff", "card", "--hook"]);
@@ -1659,6 +1662,52 @@ fn a_standing_member_s_shell_passes_on_a_pattern_that_matches_no_file() -> Resul
     }
     for other in ["local_stranger", "local_boss"] {
         assert!(!card(other, &hook).exists(), "{other}");
+    }
+    serving.crash();
+    Ok(())
+}
+
+/// `co staff card --hook` writes to the staff log that a member's session began an empty conversation, once, and the
+/// card by hand writes nothing. The sample's settings name dev-2 for a fresh start, and not dev-1.
+/// Break: write it without `--hook`, for every member, or again for the conversation that runs.
+#[test]
+fn a_cleared_session_s_start_is_in_the_staff_log() -> Result<(), Box<dyn Error>> {
+    let lab = Lab::open();
+    let log = lab.store.root().join("staff").join("events.jsonl");
+    let heard = |session: &str| {
+        Change::Began(Began {
+            at: At::from(Timestamp::UNIX_EPOCH),
+            session: session.to_owned(),
+            conversation: "c-1".to_owned(),
+            empty: false,
+        })
+    };
+    let known = [heard("local_peer").line()?, heard("local_dev").line()?];
+    fs::write(&log, format!("{}{}\n", &*STAFF, known.join("\n")))?;
+    lab.store.git(&["commit", "-q", "-a", "-m", "conversations"]);
+    let serving = lab.serving_by_home();
+    let start = |session: &str, args: &[&str]| -> Result<Vec<Began>, Box<dyn Error>> {
+        let ran = Ran::of(&mut lab.co(session, r#"{"session_id": "c-2", "source": "clear"}"#, args));
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        let lines = fs::read_to_string(&log)?;
+        let changes = lines.lines().map(serde_json::from_str::<Change>);
+        let began = changes.filter_map(|change| match change {
+            Ok(Change::Began(began)) if began.empty => Some(Ok(began)),
+            Ok(_) => None,
+            Err(error) => Some(Err(error)),
+        });
+        Ok(began.collect::<Result<_, _>>()?)
+    };
+    let hook = ["staff", "card", "--hook"];
+    assert_eq!(start("local_peer", &["staff", "card"])?, [], "by hand");
+    assert_eq!(start("local_dev", &hook)?, [], "not named");
+    for time in ["the clear", "the same conversation again"] {
+        let began = start("local_peer", &hook)?;
+        let said: Vec<_> = began
+            .iter()
+            .map(|one| (one.session.as_str(), one.conversation.as_str()))
+            .collect();
+        assert_eq!(said, [("local_peer", "c-2")], "{time}");
     }
     serving.crash();
     Ok(())

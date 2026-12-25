@@ -15,6 +15,7 @@ use co_messages::envelope::{Delivery, HeldRoute, Kind, Outgoing, PromptRoute, Se
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::queue::{Item, QueueCheck, Stop};
 use co_messages::word::{NoQuote, Said, ShowRoute};
+use co_review::fresh::{FreshStart, HandOver};
 use co_session::prompt::Prompted;
 use co_staff::card::Card;
 use co_staff::doorbell::Doorbell;
@@ -24,7 +25,7 @@ use co_staff::wakes::Wakes;
 use co_store::Plan;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions as _};
-use co_store::roster::{Change, Directory, Hire, Proof, Quieted, Roster, Session};
+use co_store::roster::{Began, Change, Directory, Hire, Proof, Quieted, Roster, Session};
 use co_store::store::{ReadStore, Store};
 use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;
@@ -142,6 +143,8 @@ impl CliCommand for StaffArgs {
     fn queue(&self) -> QueueCheck {
         match self {
             // Every member reads its card at session start, whatever waits in its queue.
+            // At a session's start it writes which conversation began.
+            StaffArgs::Staff(StaffCommand::Card(card)) if card.hook => QueueCheck::Resolve,
             StaffArgs::Staff(StaffCommand::Card(_)) => QueueCheck::Read,
             StaffArgs::Staff(StaffCommand::List(_)) => QueueCheck::Read,
             StaffArgs::Staff(StaffCommand::Hire(_) | StaffCommand::Fire(_) | StaffCommand::Quiet(_)) => {
@@ -182,6 +185,11 @@ impl CliCommand for StaffArgs {
                 // Under `$HOME`, where `co hook post` reads the marks; the records home can be the user database's.
                 let lines = Lines::of(company.home()?);
                 let main = company.main_checkout()?;
+                let input = card.hook.then(StartInput::read).flatten().unwrap_or_default();
+                let start = match card.hook {
+                    true => input.start(company, &checked)?,
+                    false => Start::Same,
+                };
                 let desk = Desk {
                     store: company.reader()?,
                     session: company.session()?,
@@ -189,6 +197,7 @@ impl CliCommand for StaffArgs {
                     home: &home,
                     in_wake: company.env().0.contains_key(OsStr::new(WAKE)),
                     stands: company,
+                    start,
                 };
                 let co = card
                     .co
@@ -205,7 +214,7 @@ impl CliCommand for StaffArgs {
                     tracing::warn!(%error, "co staff card: the session's shell keeps zsh's nomatch");
                 }
                 if card.hook
-                    && let Some(conversation) = StartInput::read().and_then(|input| input.session_id)
+                    && let Some(conversation) = input.session_id
                     && let Err(error) = lines.renew(&conversation, read.role.as_deref())
                 {
                     tracing::warn!(%error, "co staff card: the conversation keeps the marks of its lines");
@@ -265,6 +274,8 @@ const FIRE: &str = "fire";
 /// The staff log's kind of a hold's line, and of a lift's.
 const HOLD: &str = "hold";
 const LIFT: &str = "lift";
+/// The staff log's kind of a conversation that began.
+const BEGAN: &str = "began";
 /// The staff log's kind of a line on how the builds go.
 const QUIET: &str = "quiet";
 /// The list of its open work a member keeps in its folder of [`Home::work`].
@@ -731,16 +742,110 @@ impl Mail for DaemonMail<'_> {
     }
 }
 
-/// Claude Code's SessionStart hook input, the field the card reads: the conversation that starts, resumes, clears or
-/// compacts, named as `co hook post`'s input names it.
+/// Claude Code's SessionStart hook input, the fields the card reads: the conversation that starts, resumes, clears or
+/// compacts, named as `co hook post`'s input names it, and which of these it does.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartInput {
     /// The Claude conversation.
     #[serde(default)]
     pub session_id: Option<String>,
+    /// What started it.
+    #[serde(default)]
+    pub source: Source,
+}
+
+/// What starts a conversation, as Claude Code's SessionStart hook says it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    /// A new session.
+    Startup,
+    /// `/clear`: an empty conversation in the same session.
+    Clear,
+    /// A conversation that goes on.
+    Resume,
+    /// A copy of a conversation, with all that was said in it.
+    Fork,
+    /// A compaction of the conversation that runs.
+    Compact,
+    /// One this version does not know, or none.
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+impl Source {
+    /// Whether nothing is said yet in the conversation it starts; none where it starts no other one.
+    fn empty(self) -> Option<bool> {
+        match self {
+            Source::Startup | Source::Clear => Some(true),
+            Source::Resume | Source::Fork => Some(false),
+            Source::Compact | Source::Other => None,
+        }
+    }
+}
+
+/// What a session's start changed for its member.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// Nothing `co` keeps: the same conversation goes on, or `co` tells this session of none.
+    Same,
+    /// Another conversation began that remembers what the member did.
+    Other,
+    /// An empty one began; its member's last one ran since the time given.
+    Empty(At),
+    /// Another one began, and the staff log does not say so, for the reason given.
+    Unwritten(String),
 }
 
 impl StartInput {
+    /// The conversation that `session` began at `at` with this input; none where nothing changed for it, where the
+    /// company does not name its member for a fresh start, and where `co` knows no conversation of it yet.
+    pub fn began(&self, fresh: &FreshStart<'_>, session: &str, at: At) -> Option<Began> {
+        let (conversation, empty) = (self.session_id.as_ref()?, self.source.empty()?);
+        let member = fresh.roster.by_session(session)?;
+        let running = fresh.roster.running.get(session)?;
+        let another = running.conversation != *conversation && fresh.served.serves(&member.name);
+        another.then(|| Began {
+            at,
+            session: session.to_owned(),
+            conversation: conversation.clone(),
+            empty,
+        })
+    }
+
+    /// Writes to the staff log which conversation the caller's session began. A claude started inside the member's own
+    /// carries the member's session, and its start writes nothing.
+    fn start(&self, company: &Company<'_>, checked: &Checked<StaffArgs>) -> Result<Start, Refusal> {
+        let roster = Roster::of(&**company.reader()?)?;
+        let session = &company.session()?.id;
+        let Some(running) = roster.running.get(session) else {
+            return Ok(Start::Same);
+        };
+        let written = || -> Result<Option<Began>, Refusal> {
+            let served = &company.config()?.routing.fresh_start;
+            let fresh = FreshStart {
+                served,
+                roster: &roster,
+            };
+            let Some(began) = self.began(&fresh, session, company.now().into()) else {
+                return Ok(None);
+            };
+            if company.nested()? {
+                return Ok(None);
+            }
+            let store = company.store(checked)?;
+            store.write(|write| write.add_rows(&[Change::Began(began.clone())], BEGAN))?;
+            Ok(Some(began))
+        };
+        Ok(match written() {
+            Ok(None) => Start::Same,
+            Ok(Some(began)) if began.empty => Start::Empty(running.since),
+            Ok(Some(_)) => Start::Other,
+            Err(why) => Start::Unwritten(why.to_string()),
+        })
+    }
+
     /// The input on standard input; none from a terminal or an empty input, and none, logged, from one that does not
     /// read or parse.
     fn read() -> Option<StartInput> {
@@ -800,6 +905,8 @@ pub struct Desk<'d> {
     pub in_wake: bool,
     /// What the daemon tells of the session.
     pub stands: &'d dyn Stands,
+    /// What this start of the session changed.
+    pub start: Start,
 }
 
 /// What the daemon tells of the session a card is for: a person's stop of it, and its open items.
@@ -879,7 +986,19 @@ impl CardArgs {
                 if desk.waking(&member.session) {
                     text.push_str(BESIDE);
                 }
+                if let Start::Unwritten(why) = &desk.start {
+                    text.push_str(&format!(
+                        "`co` could not write that this conversation began: {why}. Until it does, no new row reaches \
+                         you: tell your team lead now.\n\n"
+                    ));
+                }
                 text.push_str(&Card::of(member, desk.build)?.text(&pin, co, desk.in_wake));
+                if let Some(note) = desk.note(&member.name) {
+                    text.push_str(&format!(
+                        "\n\nThis conversation is empty. Your last one left you a note: read `{}` first.\n",
+                        note.display()
+                    ));
+                }
                 if let Some(open) = desk.open_work(&member.name) {
                     text.push_str(&format!(
                         "\n\nYour own list of open work: read `{}` next, before anything new.\n",
@@ -947,6 +1066,15 @@ impl Desk<'_> {
                 "the daemon did not say whether a stop of yours stands: {why}; wait for {OWNER}"
             ))
         })
+    }
+
+    /// The note `member` wrote in its last conversation for this one, which began empty; none for any other start.
+    fn note(&self, member: &str) -> Option<PathBuf> {
+        let Start::Empty(since) = self.start else {
+            return None;
+        };
+        let note = HandOver::of(&self.home.work(), member);
+        note.written_since(since).then_some(note.0)
     }
 
     /// The list of open work that `member` keeps in its work folder; none when it keeps none, or an empty one.
