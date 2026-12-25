@@ -761,28 +761,6 @@ impl Plan {
             .collect()
     }
 
-    /// The open rows here that read `free (<role>)` where the same row in `before` was not free for that role. A row
-    /// is matched by its id, so editing a free row's text frees nothing. A row whose id another row here shares is left
-    /// out, and one whose id `before` held twice was left out until now, so it counts as freed.
-    pub fn freed_since(&self, before: &Plan) -> Vec<Row> {
-        let old = before.rows();
-        let twice = old.iter().map(Row::id).collect::<Counts<'_>>().twice();
-        let was: HashMap<&str, Option<&str>> = old
-            .iter()
-            .filter(|r| !twice.contains(r.id()))
-            .map(|r| (r.id(), r.free_for()))
-            .collect();
-        let rows = self.rows();
-        let Counts(ids) = rows.iter().map(Row::id).collect();
-        self.open_rows()
-            .into_iter()
-            .filter(|r| {
-                r.free_for()
-                    .is_some_and(|role| ids.get(r.id()) == Some(&1) && was.get(r.id()).copied().flatten() != Some(role))
-            })
-            .collect()
-    }
-
     /// The open rows here that `before` did not hold open and that come after other open rows here, each with those
     /// rows' ids; without a release or a report, which has nothing to start with before the others end. A row is
     /// matched as [`Plan::new_to`] matches one.
