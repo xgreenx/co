@@ -3040,6 +3040,28 @@ fn a_page_goes_live_once_its_request_has_its_approvals() {
     assert_eq!(origin.requests.lock().whole().len(), 1);
 }
 
+/// A request that waits when a newer commit's checks pass goes in first, and the newer one gets its own after it. Break:
+/// look for the newest commit's request alone.
+#[test]
+fn a_newer_page_waits_until_the_request_before_it_is_merged() {
+    let mut origin = Origin::open();
+    let [two, three] = [1, 2].map(|page| origin.pages[page].clone());
+    origin.live().expect("a request");
+    origin.passed.push(2);
+    origin.approved = true;
+
+    let first = origin.live().expect("live");
+    let second = origin.live().expect("a request");
+
+    let done = format!("live: example/page@{two}\nexample/page@{three} is newer: run `co page live` again\n");
+    assert!(first.ends_with(&done), "{first}");
+    let link = Origin::link(2);
+    assert!(
+        second.contains(&format!("{link} names example/page@{three}\n")),
+        "{second}"
+    );
+}
+
 /// A pull that brings settings beside the page is refused with the main checkout as it was, since it restarts every
 /// service. Break: pull without a look at the other files.
 #[test]

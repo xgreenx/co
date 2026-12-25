@@ -13,7 +13,7 @@ use co_core::{
     Command, CommandRunner as _, Done, Env, GitDir, ORIGIN_MAIN, PrState, PullRequestRef, Refusal, Repo, Sha,
     ShortSha as _, System,
 };
-use co_github::{Commit, CommitError, GitHub, Landed};
+use co_github::{Commit, CommitError, GitHub, Landed, PullRequest};
 use co_store::store::Store;
 use co_web::Served;
 
@@ -29,6 +29,9 @@ const CALL: Duration = Duration::from_secs(60);
 const MERGE: Duration = Duration::from_secs(5 * 60);
 /// How long the page's server has until it serves what was pulled: the update fetches the page and restarts it.
 const SERVES: Duration = Duration::from_secs(5 * 60);
+
+/// How the branch of each request begins.
+const BRANCH: &str = "page-";
 
 /// `co page live`.
 #[derive(Debug, Args)]
@@ -131,32 +134,56 @@ impl Live<'_> {
         let newest = &next.newest;
         let ours = GitDir::of(&self.main).and_then(|git| git.origin());
         let ours = ours.ok_or_else(|| Refusal::new("the main checkout's origin is no repository on GitHub"))?;
-        let branch = next.branch();
-        if self.tip("origin", &branch)?.is_none() {
-            self.push(&head, &next)?;
-        }
-        let request = match self.github.pull_request(Some(&branch), Some(&ours), &self.main) {
-            Ok(request) if request.state == PrState::Open => request,
-            Ok(request) => {
-                let why = format!(
-                    "{} is no longer open, and main does not name {newest}",
-                    request.reference
-                );
-                return Err(Refusal::new(why));
+        let Some(request) = self.asked(&ours, &next)? else {
+            let branch = next.branch();
+            if self.tip("origin", &branch)?.is_none() {
+                self.push(&head, &next)?;
             }
-            // None yet: this run pushed the branch, or one before ended right after that.
-            Err(_) => {
-                let link = self.requests.open(&ours, &branch, &next.title(), &next.body())?;
-                return out.print(format_args!(
-                    "{link} names {newest}\nonce the approvals that `co pr state {link}` asks for are in, run `co page \
-                     live` again: it merges the request and brings the page live\n"
-                ));
-            }
+            let link = self.requests.open(&ours, &branch, &next.title(), &next.body())?;
+            return out.print(format_args!(
+                "{link} names {newest}\nonce the approvals that `co pr state {link}` asks for are in, run `co page \
+                 live` again: it merges the request and brings the page live\n"
+            ));
         };
         self.requests.merge(&request.reference, &request.head_sha)?;
         out.print(format_args!("merged {}\n", request.reference))?;
         let (head, named) = self.fetched()?;
-        self.pull(&head, &named, out)
+        self.pull(&head, &named, out)?;
+        if named.rev != newest.rev {
+            out.print(format_args!("{newest} is newer: run `co page live` again\n"))?;
+        }
+        Ok(())
+    }
+
+    /// The open request that a run before made for one of the commits of `next`, the newest first: it goes in before a
+    /// newer commit gets its own. Refused where the newest commit's was closed.
+    fn asked(&self, ours: &Repo, next: &Next) -> Result<Option<PullRequest>, Refusal> {
+        let pushed = self.git(&["ls-remote", "origin", &format!("refs/heads/{BRANCH}*")])?;
+        let mut closed = None;
+        for one in &next.brings {
+            let branch = branch(&one.commit);
+            if !pushed
+                .lines()
+                .any(|line| line.ends_with(&format!("refs/heads/{branch}")))
+            {
+                continue;
+            }
+            // Without a request, a run before ended right after it pushed the branch.
+            if let Ok(request) = self.github.pull_request(Some(&branch), Some(ours), &self.main) {
+                if request.state == PrState::Open {
+                    return Ok(Some(request));
+                }
+                if one.commit == next.newest.rev {
+                    closed = Some(request.reference);
+                }
+            }
+        }
+        closed.map_or(Ok(None), |request| {
+            let newest = &next.newest;
+            Err(Refusal::new(format!(
+                "{request} is no longer open, and main does not name {newest}"
+            )))
+        })
     }
 
     /// The commit of origin's main after a fetch now, and the page that it names.
@@ -323,6 +350,11 @@ fn more_than_page(file: &str) -> bool {
     file != WEB && (settings || holds(FOLDER) || holds(ACTS))
 }
 
+/// The branch of the request that names `page`.
+fn branch(page: &Sha) -> String {
+    format!("{BRANCH}{}", page.short_sha())
+}
+
 /// The page's next step: from the commit that main names to the newest one whose checks passed.
 struct Next {
     named: Commit,
@@ -334,7 +366,7 @@ struct Next {
 impl Next {
     /// The branch of the request, one for each commit: two runs at once meet there.
     fn branch(&self) -> String {
-        format!("page-{}", self.newest.rev.short_sha())
+        branch(&self.newest.rev)
     }
 
     fn title(&self) -> String {
