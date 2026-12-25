@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::{ChatTaskId, DecisionId, Home, MANAGER, Refusal, TaskId, daemon};
-use co_github::github::GitHub;
 use co_ledger::Projects;
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
@@ -220,8 +219,6 @@ impl ShowArgs {
         if !staff.shows(&task, company.session()?, &closed) {
             return Err(refused(&format!("{id} stays with its members")));
         }
-        let github = company.pr_states()?;
-        let github = github.as_ref().map(|github| github as &dyn GitHub);
         let questions = task
             .id
             .parse()
@@ -240,7 +237,7 @@ impl ShowArgs {
                 .map(|(key, row)| (key.row.clone(), row.to_string()))
                 .collect(),
         });
-        let page = Page::of(store, &task, github, questions.as_ref().ok(), stages.as_ref()).map_err(|e| refused(&e))?;
+        let page = Page::of(store, &task, questions.as_ref().ok(), stages.as_ref()).map_err(|e| refused(&e))?;
         let projects = Projects::of(company.build()).map_err(|e| refused(&e))?;
         let decided = store.whole_task(&task, &projects).map_err(|e| refused(&e))?;
         let split = match task.last_split() {
