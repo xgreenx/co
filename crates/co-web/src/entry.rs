@@ -4,9 +4,9 @@
 use std::fmt;
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use co_core::{Command, CommandRunner, Env};
+use co_core::{Command, CommandRunner, Deadline as _, Env};
 use co_shown::{ProxyHeaders, Site};
 
 use crate::served::PageSocket;
@@ -15,12 +15,12 @@ const STRANGER: &str = "a-stranger";
 const DATA: &str = "/answers/page.tasks";
 const IN: u16 = 200;
 const REFUSED: u16 = 403;
-/// How long an answer may take.
+/// How long a whole answer may take.
 const DEADLINE: Duration = Duration::from_secs(10);
 /// How much longer `curl` has to say that none came.
 const SLACK: Duration = Duration::from_secs(2);
 /// More than a status line.
-const MOST: u64 = 64;
+const MOST: usize = 64;
 
 /// One request, and the status it has to get.
 struct Entry {
@@ -135,12 +135,19 @@ impl PageSocket {
     /// The status that `entry` gets.
     fn status(&self, entry: &Entry) -> io::Result<u16> {
         let mut stream = UnixStream::connect(&self.0)?;
-        stream.set_read_timeout(Some(DEADLINE))?;
+        let until = Instant::now() + DEADLINE;
         stream.set_write_timeout(Some(DEADLINE))?;
         let (path, headers) = (entry.path, entry.lines());
         write!(stream, "GET {path} HTTP/1.1\r\n{headers}Connection: close\r\n\r\n")?;
-        let mut answer = Vec::new();
-        stream.take(MOST).read_to_end(&mut answer)?;
+        // The first line has the status, and all of it has to come before the deadline.
+        let (mut answer, mut part) = (Vec::new(), [0; MOST]);
+        while answer.len() < MOST && !answer.contains(&b'\n') {
+            stream.set_read_timeout(Some(until.left().ok_or(io::ErrorKind::TimedOut)?))?;
+            match stream.read(&mut part)? {
+                0 => break,
+                read => answer.extend(part.iter().take(read)),
+            }
+        }
         let answer = String::from_utf8_lossy(&answer);
         let status = answer.split(' ').nth(1).and_then(|status| status.parse().ok());
         status.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "it is no answer of a page"))
