@@ -1,0 +1,1 @@
+- **On another machine the runs of one clone go side by side.** Only this machine's runs share a clone's build folder, so only here do they wait for each other. A free place there goes to the member with the fewest runs going, then to the run added first, and `co run list` shows the waiting ones in that order. There is nothing to set.

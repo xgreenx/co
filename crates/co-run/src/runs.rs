@@ -114,6 +114,31 @@ pub enum Standing {
     First(usize),
 }
 
+impl Standing {
+    /// Where `mine` stands on another machine, beside `others` and the runs whose files do not read.
+    fn apart(mine: &Entry, others: &[Seen], parts: &Parts, places: NonZeroUsize, unread: Vec<(u64, Lane)>) -> Standing {
+        let there = others.iter().filter(|seen| seen.alive).map(|seen| &seen.entry);
+        let there = there.filter(|entry| entry.what.lane == Lane::Away && entry.shut.is_none());
+        let (going, mut waiting): (Vec<_>, Vec<_>) = there.partition(|entry| entry.started.is_some());
+        waiting.push(mine);
+        let free = places.get().saturating_sub(going.len());
+        let turns = parts.fair(going.iter().copied(), waiting);
+        let next = turns.iter().take(free);
+        let taken: BTreeSet<_> = going.iter().map(|entry| entry.place.unwrap_or(1)).collect();
+        if unread.is_empty()
+            && next.clone().any(|entry| entry.id == mine.id)
+            && let Some(place) = (1..=places.get()).find(|place| !taken.contains(place))
+        {
+            return Standing::First(place);
+        }
+        // Those that go too: with one of them gone a member has fewer, so the order may be another.
+        let before = going.iter().chain(next).filter(|entry| entry.id != mine.id);
+        let mut behind = unread;
+        behind.extend(before.map(|entry| (entry.id, entry.what.lane)));
+        Standing::Behind(behind)
+    }
+}
+
 /// The runs somebody found over, which never come back: it reads none of them again. One that went alone is kept, for
 /// the order of the runs asks when it ended.
 #[derive(Debug, Default)]
@@ -428,8 +453,9 @@ impl Runs {
         Ok(read.collect())
     }
 
-    /// Where `mine` stands in a lane of `places`. Two runs of one clone never go at once, so each clone that runs or goes
-    /// first in the lane takes one place, however many runs it has. `over` is what `mine` found over before.
+    /// Where `mine` stands in a lane of `places`. Two runs of one clone never go at once on this machine, so each clone
+    /// that runs or goes first in the lane takes one place, however many runs it has. On another machine each run has a
+    /// place apart, and [`Parts::fair`] says whose turn is next. `over` is what `mine` found over before.
     pub fn standing(&self, mine: &Entry, places: NonZeroUsize, over: &mut Over) -> Result<Standing, RunsError> {
         let (mut ahead, mut unread) = (Vec::new(), Vec::new());
         let mut taken = BTreeSet::new();
@@ -447,10 +473,12 @@ impl Runs {
             }
         }
         let parts = Parts::beside(mine, &others);
+        if mine.what.lane == Lane::Away {
+            return Ok(Standing::apart(mine, &others, &parts, places, unread));
+        }
         for Seen { entry, alive, .. } in others {
             let same_lane = entry.what.lane == mine.what.lane;
-            let away = [entry.what.lane, mine.what.lane].contains(&Lane::Away);
-            let alone = (entry.what.alone || mine.what.alone) && !away;
+            let alone = (entry.what.alone || mine.what.alone) && entry.what.lane != Lane::Away;
             if !alive
                 || entry.shut.is_some()
                 || !(same_lane || alone)

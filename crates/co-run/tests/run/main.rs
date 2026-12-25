@@ -649,6 +649,70 @@ fn a_run_on_another_machine_takes_no_turn_here() {
     assert_eq!(machine.ended(away), State::Ended(End::Passed));
 }
 
+/// Breaks: let two runs of a clone bar each other in `Runs::standing` there too; or leave the runs a member has going out
+/// of `Parts::fair`, and the third of Ada's goes before Ben's.
+#[test]
+fn on_another_machine_runs_of_a_clone_go_together_and_a_free_place_goes_to_who_has_the_fewest() {
+    let machine = Machine::new();
+    let script = machine.path("away");
+    script.script("#!/bin/sh\nshift 4\nexec \"$@\"\n").expect("a script");
+    let add = |owner: &str, name: &str| {
+        let what = What {
+            owner: owner.to_owned(),
+            lane: Lane::Away,
+            ..machine.talking(name)
+        };
+        machine.add_with(what, &[(AWAY, &script), (AWAY_PLACES, Path::new("2"))])
+    };
+    let [first, second] = ["first", "second"].map(|name| add("Ada", name));
+    machine.started("first");
+    machine.started("second");
+    let third = add("Ada", "third");
+    let other = add("Ben", "other");
+    machine.go("first");
+    machine.started("other");
+    assert_eq!(machine.state(third), State::Waiting);
+    machine.go("second");
+    machine.started("third");
+    machine.go("third");
+    machine.go("other");
+    for id in [first, second, third, other] {
+        assert_eq!(machine.ended(id), State::Ended(End::Passed));
+    }
+}
+
+/// Break: leave those that go next out of what `Standing::apart` waits for, and a run never hears that one was taken out.
+#[test]
+fn on_another_machine_a_run_waits_for_those_that_go_next_too() {
+    let machine = Machine::new();
+    let add = |owner: &str, front: Option<&str>| {
+        let what = What {
+            owner: owner.to_owned(),
+            lane: Lane::Away,
+            front: front.map(str::to_owned),
+            ..machine.what(&["true"])
+        };
+        machine.runs.add(what, SystemClock.now().into()).expect("a place")
+    };
+    let waiting = [
+        add("Ada", None),
+        add("Ada", None),
+        add("Ben", None),
+        add("Cem", Some("logs")),
+    ];
+    let [ada, again, ben, front] = &waiting;
+    let behind = |place: &Place, places| {
+        let places = NonZeroUsize::new(places).expect("not zero");
+        match machine.runs.standing(place.entry(), places, &mut Over::default()) {
+            Ok(Standing::Behind(ahead)) => ahead.into_iter().map(|(id, _)| id).collect(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(behind(ada, 1), [front.id()]);
+    assert_eq!(behind(ben, 2), [front.id(), ada.id()]);
+    assert_eq!(behind(again, 3), [front.id(), ada.id(), ben.id()]);
+}
+
 /// Breaks: end a run that the other machine did not take; or keep its lock, so that those behind it wait for its end.
 #[test]
 fn a_run_that_another_machine_does_not_take_waits_for_its_turn_here() {
