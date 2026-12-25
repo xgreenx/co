@@ -1,17 +1,19 @@
 //! The rows their member works on no more. One whose member left the staff is free again at once. Where nothing shows
-//! work on a row for a day, its member is asked, and the row is free again once the question stood open for a day. The
-//! log says what `co` knows of the work, the member and the task's lead hear it, and the duty over the rows that wait no
+//! work on a row for a day, its member is asked, and the row is free again once the question stood open for a day. A day
+//! is 24 hours in which the member could work: none counts in which nobody did, the owner held all work, or the member
+//! was off, at its plan's limit or stuck at a question in its window. The log says what `co` knows of the work, the member and the task's lead hear it, and the duty over the rows that wait no
 //! more offers it.
 
 mod clones;
+mod still;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{At, Body, CommandRunner, Event, Left, MANAGER, Refusal, StaffRow, TaskId};
+use co_core::{At, Body, CommandRunner, Event, Left, MANAGER, Presence, Refusal, StaffRow, TaskId, WATCHER};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
 use co_run::{Entry, Runs, RunsError};
@@ -27,12 +29,20 @@ use thiserror::Error;
 
 use crate::duty::{Duty, Tell};
 use crate::rowfree::clones::{Clones, Worked};
+use crate::rowfree::still::Still;
 use crate::unbegun::Attendance;
 
-/// How long nothing shows work on a row until its member is asked, and how long the question stands until the row is free.
+/// How long a member could work and nothing shows work on its row until it is asked, and how long the question stands
+/// until the row is free.
 const QUIET: SignedDuration = SignedDuration::from_hours(24);
 /// How often the duty looks.
 const PACE: Duration = Duration::from_secs(60 * 60);
+
+/// Where the duty reads which members their plan keeps from work.
+pub trait Limits: Attendance {
+    /// Whether the last turn of `member`, which waits now, ended on its plan's usage limit.
+    fn limited(&self, member: &StaffRow) -> bool;
+}
 
 /// Gives a row back that its member works on no more.
 pub trait TakesBack: Send + 'static {
@@ -71,6 +81,12 @@ pub struct RowfreeTold {
     /// The members asked about their rows, by task and row.
     #[serde(default)]
     asked: BTreeMap<String, BTreeMap<String, Asked>>,
+    /// When the last pass looked.
+    #[serde(default)]
+    looked: Option<Timestamp>,
+    /// When each member with a taken row could not work, by its name, as the passes found it.
+    #[serde(default)]
+    still: BTreeMap<String, Still>,
 }
 
 /// A member asked whether it still works on its row.
@@ -122,6 +138,10 @@ struct Look {
     questions: TaskQuestions,
     waits: Waits,
     runs: Vec<Entry>,
+    /// When nobody worked.
+    still: Still,
+    /// When each member with a taken row could not work, by its name.
+    members: BTreeMap<String, Still>,
     now: Timestamp,
 }
 
@@ -134,6 +154,10 @@ struct Taken<'l> {
     by: &'l str,
     /// Its session on the task; none where the task names it no more.
     session: Option<&'l str>,
+    /// When it could not work.
+    still: Still,
+    /// Whether it can't work now.
+    stopped: bool,
 }
 
 impl<'l> Taken<'l> {
@@ -142,12 +166,15 @@ impl<'l> Taken<'l> {
             return None;
         };
         let named = task.names.iter().find(|(_, name)| *name == by);
+        let own = look.members.get(by);
         Some(Taken {
             look,
             task,
             row,
             by,
             session: named.map(|(session, _)| session.as_str()),
+            still: look.still.and(own),
+            stopped: own.is_some_and(|own| own.end() == Some(look.now)),
         })
     }
 
@@ -210,9 +237,9 @@ impl<'l> Taken<'l> {
             .map(Timestamp::from)
     }
 
-    /// Whether nothing at `last` or later counts as work now.
+    /// Whether the taker could work for [`QUIET`] since `last`.
     fn quiet(&self, last: Timestamp) -> bool {
-        self.look.now.duration_since(last) >= QUIET
+        self.still.outside(last, self.look.now) >= QUIET
     }
 
     /// What `co` knows of the work, with the clone that `clones` changed last, for the one who goes on with it.
@@ -260,17 +287,64 @@ impl GivenBack for Task {
     }
 }
 
-impl<A: Attendance, B: TakesBack> Rowfree<A, B> {
-    fn look(&self, open: &[Arc<Task>], all: &[Arc<Task>], now: Timestamp) -> Result<Look, RowfreeError> {
+impl<A: Limits, B: TakesBack> Rowfree<A, B> {
+    fn look(
+        &self,
+        open: &[Arc<Task>],
+        all: &[Arc<Task>],
+        told: &RowfreeTold,
+        now: Timestamp,
+    ) -> Result<Look, RowfreeError> {
         let ids: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
         let questions = self.sends.room.of(&ids)?;
+        let steps = all.iter().flat_map(|task| &task.events);
+        let steps = steps.filter(|step| step.session != WATCHER).map(|step| step.at.into());
+        let staff = self.attendance.rows()?;
+        let waits = Waits::of(all, |id| self.store.text(id, TaskFile::Plan), now, &questions)?;
+        let rows = open.iter().flat_map(|task| waits.rows(&task.id));
+        let takers = rows.filter(|row| row.unfinished()).filter_map(|row| match row.cell() {
+            Some(OwnerCell::Took { by, .. }) => Some(by),
+            _ => None,
+        });
         Ok(Look {
-            staff: self.attendance.rows()?,
-            waits: Waits::of(all, |id| self.store.text(id, TaskFile::Plan), now, &questions)?,
+            still: Still::between(steps, now),
+            members: self.members(&takers.collect(), &staff, told, now)?,
+            staff,
+            waits,
             questions,
             runs: self.runs.all()?.into_iter().map(|seen| seen.entry).collect(),
             now,
         })
+    }
+
+    /// When each of `takers` could not work: what the passes before found, and up to now for one that can't now.
+    fn members(
+        &self,
+        takers: &BTreeSet<&str>,
+        staff: &[StaffRow],
+        told: &RowfreeTold,
+        now: Timestamp,
+    ) -> Result<BTreeMap<String, Still>, RowfreeError> {
+        let held = Roster::of(&*self.store)?.hold.map(|hold| hold.at);
+        let mut members = told.still.clone();
+        members.retain(|name, _| takers.contains(name.as_str()));
+        for member in staff.iter().filter(|member| takers.contains(member.name.as_str())) {
+            let stops = match member.state {
+                Presence::Off | Presence::Stuck => true,
+                Presence::Idle => self.attendance.limited(member),
+                Presence::Working | Presence::Headless | Presence::Down => false,
+            };
+            if held.is_none() && !stops {
+                continue;
+            }
+            let still = members.entry(member.name.clone()).or_default();
+            // One that the last pass found stopped as well was so all the while.
+            let before = told.looked.filter(|looked| still.end() == Some(*looked));
+            let own = member.since.filter(|_| stops);
+            let since = held.into_iter().chain(own).map(Timestamp::from).chain(before).min();
+            still.add(since.unwrap_or(now), now);
+        }
+        Ok(members)
     }
 
     /// Whether the taker of `taken` still works on it, `asked` being what an earlier pass asked it. A clone that does
@@ -293,6 +367,12 @@ impl<A: Attendance, B: TakesBack> Rowfree<A, B> {
             asked.answered = Some(now);
         }
         let answered = asked.as_ref().and_then(|asked| asked.answered);
+        if taken.stopped {
+            return Ok(match asked {
+                Some(asked) if answered.is_none() => Found::Quiet(asked, None),
+                asked => Found::Worked(asked),
+            });
+        }
         let Some(seen) = taken
             .seen()
             .filter(|seen| taken.quiet(answered.map_or(*seen, |at| at.max(*seen))))
@@ -311,7 +391,7 @@ impl<A: Attendance, B: TakesBack> Rowfree<A, B> {
             return Ok(Found::Worked(asked));
         }
         match asked.filter(|asked| asked.answered.is_none()) {
-            Some(asked) if now.duration_since(asked.at) >= QUIET => {
+            Some(asked) if taken.quiet(asked.at) => {
                 let because = format!("shows no work on it since {} and did not answer", At::from(last));
                 Ok(Found::Over(taken.left(because, &clones, &worked)))
             }
@@ -368,7 +448,7 @@ impl<A: Attendance, B: TakesBack> Rowfree<A, B> {
     }
 }
 
-impl<A: Attendance, B: TakesBack> Duty for Rowfree<A, B> {
+impl<A: Limits, B: TakesBack> Duty for Rowfree<A, B> {
     const NAME: &'static str = "rowfree";
     type Told = RowfreeTold;
     type Error = RowfreeError;
@@ -385,7 +465,7 @@ impl<A: Attendance, B: TakesBack> Duty for Rowfree<A, B> {
         let all = self.store.tasks()?.tasks;
         let heard = told.heard.take().unwrap_or_else(|| counts(&all));
         let open: Vec<Arc<Task>> = all.iter().filter(|task| task.open()).cloned().collect();
-        let look = self.look(&open, &all, now)?;
+        let look = self.look(&open, &all, told, now)?;
         let mut before = mem::take(&mut told.asked);
         let mut tells = Vec::new();
         for task in open.iter().filter(|task| task.paused.is_none()) {
@@ -443,6 +523,8 @@ impl<A: Attendance, B: TakesBack> Duty for Rowfree<A, B> {
             }
         }
         told.heard = Some(counts(&after));
+        told.looked = Some(now);
+        told.still = look.members;
         Ok(tells)
     }
 }
