@@ -1044,12 +1044,11 @@ fn every_lifted_hold_keeps_its_hours_and_the_rows_it_excepted() {
 #[test]
 fn a_request_merges_through_a_hold_only_for_excepted_rows() {
     let roster = [held_but("2026-12-17T14:24:00+00:00", "u-1", &["T-0001/Row"])].roster();
-    let standing = Standing::Held(roster.hold.expect("the hold stands"));
+    let hold = roster.hold.expect("the hold stands");
 
-    assert!(!standing.holds_request("T-0001", &["Row".to_owned()]));
-    assert!(standing.holds_request("T-0001", &["Row".to_owned(), "Other".to_owned()]));
-    assert!(standing.holds_request("T-0001", &[]));
-    assert!(!Standing::Going.holds_request("T-0001", &[]));
+    assert!(!hold.holds_request("T-0001", &["Row".to_owned()]));
+    assert!(hold.holds_request("T-0001", &["Row".to_owned(), "Other".to_owned()]));
+    assert!(hold.holds_request("T-0001", &[]));
 }
 
 /// Break: read a staff log that does not read as no hold, and every row is offered while nobody knows.

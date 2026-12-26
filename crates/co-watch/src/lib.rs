@@ -46,6 +46,7 @@ pub mod moves;
 pub mod next;
 pub mod notesources;
 pub mod offers;
+pub mod openers;
 pub mod overtime;
 pub mod ownlogin;
 pub mod ownmerges;

@@ -438,7 +438,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             if stood.next == Next::Write && resting.holds(task, row) {
                 stood.next = Next::Place;
             }
-            if hold.as_ref().is_some_and(|hold| hold.holds(&task.id, row.id())) {
+            if hold.as_ref().is_some_and(|hold| hold.stops(task, row)) {
                 stood.next = Next::stopped(stood.next);
             }
             if let Ok(id) = task.id.parse() {

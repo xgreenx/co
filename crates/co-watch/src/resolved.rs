@@ -786,8 +786,8 @@ struct Seen {
     /// Each open task's plan file, and whether the owner paused the task.
     plans: BTreeMap<String, (Option<FileStamp>, bool)>,
     /// How many pull requests the tasks link, how many of these are settled, how many merged, how many
-    /// releases are out, and how many runs are over.
-    outside: [usize; 5],
+    /// releases are out, how many runs are over, and how many requests someone outside the company opened.
+    outside: [usize; 6],
     /// The owner's hold.
     hold: Option<Hold>,
 }
@@ -801,7 +801,8 @@ struct Followed {
 }
 
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
-/// request linked, settled or opened again, a release published, a run over, a question ended, the owner's hold began or ended, or an
+/// request linked, settled or opened again, a release published, a run over, a request known to
+/// be from outside, a question ended, the owner's hold began or ended, or an
 /// ask parked until another thing than before.
 struct PlanNews {
     store: Arc<ReadStore>,
@@ -832,6 +833,7 @@ impl PlanNews {
                 merged.count(),
                 tasks.iter().map(|task| task.published.len()).sum(),
                 tasks.iter().map(|task| task.runs_over.len()).sum(),
+                tasks.iter().map(|task| task.outside.len()).sum(),
             ],
             hold: self.store.roster().ok().and_then(|roster| roster.hold.clone()),
         })

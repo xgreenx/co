@@ -205,6 +205,18 @@ const LINES: &[Line] = &[
         again: &[STAMP],
     },
     Line {
+        of: "openers",
+        first: &[
+            Grows {
+                what: What::Files,
+                each: 2,
+                why: "a start reads each task's log and plan once",
+            },
+            STAMP,
+        ],
+        again: &[STAMP],
+    },
+    Line {
         of: "published",
         first: &[
             Grows {

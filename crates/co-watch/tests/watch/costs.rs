@@ -44,6 +44,7 @@ use co_watch::leadless::Leadless;
 use co_watch::leftapprovals::LeftApprovalsDuty;
 use co_watch::leftrows::LeftRows;
 use co_watch::offers::{Judges, OfferNews, Offers};
+use co_watch::openers::Openers;
 use co_watch::overtime::Overtime;
 use co_watch::published::Releases;
 use co_watch::recalls::Pushes;
@@ -401,6 +402,15 @@ impl Company {
         }
     }
 
+    fn openers(&self) -> Openers<FakeGitHub> {
+        Openers {
+            store: Arc::clone(&self.desk.store),
+            github: Arc::clone(&self.github),
+            settings: settings(StaffLimits::default()),
+            ours: Default::default(),
+        }
+    }
+
     fn published(&self) -> Releases<FakeGitHub> {
         Releases {
             store: Arc::clone(&self.desk.store),
@@ -690,6 +700,11 @@ fn the_calls_duty_asks_nothing_again() {
 #[test]
 fn the_overtime_duty_reads_each_task_once() {
     holds(Company::overtime);
+}
+
+#[test]
+fn the_openers_duty_asks_of_no_request_that_no_row_reviews() {
+    holds(Company::openers);
 }
 
 #[test]

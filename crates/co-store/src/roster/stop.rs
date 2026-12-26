@@ -10,6 +10,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{Hold, Roster, RosterError};
+use crate::plan::Row;
 use crate::task::{Task, Tasks};
 
 /// What goes on while the owner's hold stands: rows, each `T-0001/Row`, and whole tasks, each `T-0001`, whose rows
@@ -161,6 +162,18 @@ impl Hold {
         !self.except.whole(task) && (rows.is_empty() || rows.iter().any(|row| self.holds(task, row)))
     }
 
+    /// Whether it stops the work of `row` of `task`: as [`Hold::holds`] says, but for the review of a request that someone
+    /// outside the company opened, which only a stop of every turn holds.
+    pub fn stops(&self, task: &Task, row: &Row) -> bool {
+        self.holds(&task.id, row.id()) && (self.of_every_turn() || !task.reviews_outside(row))
+    }
+
+    /// Whether it stops the reviews of a pull request of `task` linked for `rows`: as [`Hold::holds_request`] says, but
+    /// for one opened `outside` the company, whose reviews only a stop of every turn holds.
+    pub fn stops_reviews(&self, task: &str, rows: &[String], outside: bool) -> bool {
+        self.holds_request(task, rows) && (self.of_every_turn() || !outside)
+    }
+
     /// The rows of `task` it names one by one to go on.
     pub fn going<'h>(&'h self, task: &'h str) -> impl Iterator<Item = &'h str> {
         self.except.rows_of(task)
@@ -190,15 +203,6 @@ impl Standing {
         match Roster::of(tasks) {
             Ok(roster) => roster.hold.map_or(Standing::Going, Standing::Held),
             Err(error) => Standing::Unread(error),
-        }
-    }
-
-    /// Whether a hold stops a pull request of `task` linked for `rows` ([`Hold::holds_request`]).
-    pub fn holds_request(&self, task: &str, rows: &[String]) -> bool {
-        match self {
-            Standing::Going => false,
-            Standing::Held(hold) => hold.holds_request(task, rows),
-            Standing::Unread(_) => true,
         }
     }
 

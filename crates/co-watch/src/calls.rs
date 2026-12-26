@@ -24,7 +24,7 @@ use co_messages::msg::notices::WatcherSends;
 use co_store::OwnerCell;
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
-use co_store::roster::{Roster, Standing};
+use co_store::roster::Roster;
 use co_store::settings::{Settings, SettingsSet};
 use co_store::store::ReadStore;
 use co_store::task::{Asking, Cast, OwnChecks, Task, Tasks as _, Turn};
@@ -195,6 +195,8 @@ struct Open {
     wrote: BTreeSet<String>,
     /// The session of its task's lead; none where the task has none or the lead wrote it.
     lead: Option<String>,
+    /// Whether someone outside the company opened it.
+    outside: bool,
     /// Whether its author may stand for the reviews every request needs.
     own: bool,
     events: usize,
@@ -232,6 +234,7 @@ impl Open {
                     rows: task.rows_of(pr).to_vec(),
                     mends: task.mends.get(pr).cloned(),
                     author: author.to_owned(),
+                    outside: task.outside.contains_key(pr),
                     wrote: task.wrote.get(pr).cloned().unwrap_or_default(),
                     lead: task
                         .standing_lead(roster)
@@ -893,7 +896,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         self.look(&open, now)?;
         let (vacant, unknown) = self.vacancies(&open, &set);
 
-        let stop = members.roster.hold.clone().map_or(Standing::Going, Standing::Held);
+        let stop = members.roster.hold.clone();
         let mut rows = None;
         let (mut calls, mut shown, mut tells) = (BTreeMap::new(), BTreeMap::new(), Vec::new());
         // No seat is taken between the look at the asks and what the board shows.
@@ -905,7 +908,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             let url = one.pr.to_string();
             let before = told.0.get(&url).cloned().unwrap_or_default();
             // A stop of the work sends no call and takes none back: its end lets them go.
-            let stopped = stop.holds_request(&one.task, &one.rows);
+            let stopped = stop
+                .as_ref()
+                .is_some_and(|hold| hold.stops_reviews(&one.task, &one.rows, one.outside));
             if stopped || unknown.contains(&url) {
                 stand.extend(before.iter().map(|call| call.text.clone()));
                 if let Some(mut followed) = self.board.seats(&one.pr) {
