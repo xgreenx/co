@@ -77,6 +77,11 @@ impl How {
         }
     }
 
+    /// Its place among several calls of one caller: the surest first.
+    pub(crate) fn rank(self) -> (u32, bool) {
+        (self.steps(), self.unsure())
+    }
+
     /// Whether another code may be meant.
     pub(crate) fn unsure(self) -> bool {
         self != How::Named

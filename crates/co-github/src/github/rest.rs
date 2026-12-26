@@ -314,6 +314,7 @@ impl Run {
         WorkflowRun {
             id: self.id,
             workflow: workflow.to_owned(),
+            head_repo: self.head_repo(),
             head: self.head_sha,
             url: self.html_url,
             started: self.run_started_at.0,
@@ -350,6 +351,12 @@ pub(crate) enum ApprovalState {
 }
 
 impl Run {
+    /// The repo it came from, lowercase; empty once that is gone.
+    fn head_repo(&self) -> String {
+        let from = self.head_repository.as_ref();
+        from.map(|repo| repo.full_name.to_lowercase()).unwrap_or_default()
+    }
+
     /// How it ended; none while its latest attempt goes on.
     pub(crate) fn ended(&self) -> Option<Conclusion> {
         (self.status == RunStatus::Completed).then(|| self.conclusion.clone())?
@@ -380,11 +387,8 @@ impl RunStand {
 impl From<Run> for ActionsRun {
     fn from(run: Run) -> Self {
         Self {
+            head_repo: run.head_repo(),
             path: run.path,
-            head_repo: run
-                .head_repository
-                .map(|repo| repo.full_name.to_lowercase())
-                .unwrap_or_default(),
             head_branch: run.head_branch.unwrap_or_default(),
             head_sha: run.head_sha,
             status: run.status,

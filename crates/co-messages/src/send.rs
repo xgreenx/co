@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    Approvals, At, ChatTaskId, Clock, CompanyRoles, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver,
-    PullRequestRef, REVIEWER, Refusal, RunRef, Sha, StaffLimits, WATCHER, WordId, Work,
+    At, ChatTaskId, Clock, CompanyRoles, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef,
+    REVIEWER, Refusal, RunRef, Sha, StaffLimits, WATCHER, WordId, Work,
 };
 use co_github::Seen;
 use co_store::called::called;
@@ -70,12 +70,6 @@ pub trait Secrets: Send + Sync {
 impl Secrets for Settings {
     fn secret(&self, text: &str) -> Option<String> {
         self.now().config.approvals.secret(text)
-    }
-}
-
-impl Secrets for Approvals {
-    fn secret(&self, text: &str) -> Option<String> {
-        Approvals::secret(self, text)
     }
 }
 
