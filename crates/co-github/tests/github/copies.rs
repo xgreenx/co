@@ -222,23 +222,32 @@ impl ReadTokens for App {
     }
 }
 
-/// GitHub's word on where the ends of a request stand, and how many files it counts between them.
-fn ends(base: &Sha, head: &Sha, files: usize) -> Answer {
-    Answer::ok(format!(
-        r#"{{"data": {{"p0": {{"pullRequest": {{"baseRefOid": "{base}", "headRefOid": "{head}", "changedFiles": {files}}}}}}}}}"#
-    ))
+/// An answer of GitHub on a request.
+trait OnRequest {
+    /// GitHub's word on where the ends of a request stand, and how many files it counts between them.
+    fn ends(base: &Sha, head: &Sha, files: usize) -> Answer;
 }
 
-/// A repository whose request of two commits moves one file and writes another, with the base, the first commit and the head.
-fn requested(shelf: &Shelf) -> [Sha; 3] {
-    let at = shelf.origin();
-    shelf.write("old.txt", numbered("line", 20));
-    let base = shelf.commit("start");
-    at.run(&["checkout", "-q", "-b", "feature"]);
-    fs::rename(at.join("old.txt"), at.join("new.txt")).expect("it moves");
-    let first = shelf.commit("it moves");
-    shelf.write("more.txt", "more\n");
-    [base, first, shelf.commit("one more")]
+impl OnRequest for Answer {
+    fn ends(base: &Sha, head: &Sha, files: usize) -> Answer {
+        Answer::ok(format!(
+            r#"{{"data": {{"p0": {{"pullRequest": {{"baseRefOid": "{base}", "headRefOid": "{head}", "changedFiles": {files}}}}}}}}}"#
+        ))
+    }
+}
+
+impl Shelf {
+    /// Commits a request that moves one file and writes another: the base, the first commit and the head.
+    fn requested(&self) -> [Sha; 3] {
+        let at = self.origin();
+        self.write("old.txt", numbered("line", 20));
+        let base = self.commit("start");
+        at.run(&["checkout", "-q", "-b", "feature"]);
+        fs::rename(at.join("old.txt"), at.join("new.txt")).expect("it moves");
+        let first = self.commit("it moves");
+        self.write("more.txt", "more\n");
+        [base, first, self.commit("one more")]
+    }
 }
 
 /// Breaks: read any of these from GitHub's own routes though a copy holds it; or name a rename by its new path alone, and
@@ -246,8 +255,8 @@ fn requested(shelf: &Shelf) -> [Sha; 3] {
 #[test]
 fn what_git_holds_comes_from_the_copy_and_github_says_where_the_ends_stand() {
     let shelf = Shelf::open();
-    let [base, first, head] = requested(&shelf);
-    let script = ScriptedGh::new(&[ends(&base, &head, 2)]);
+    let [base, first, head] = shelf.requested();
+    let script = ScriptedGh::new(&[Answer::ends(&base, &head, 2)]);
     let github = script
         .gh()
         .reading_with(App(true))
@@ -301,7 +310,7 @@ fn what_git_holds_comes_from_the_copy_and_github_says_where_the_ends_stand() {
 #[test]
 fn github_tells_what_no_copy_does() {
     let shelf = Shelf::open();
-    let [base, _, head] = requested(&shelf);
+    let [base, _, head] = shelf.requested();
     let listed = r#"[{"filename": "of-github.txt", "status": "added", "patch": null, "changes": 0}]"#;
     let answers = |answers: &[Answer], app: bool| {
         let script = ScriptedGh::new(answers);
@@ -311,7 +320,7 @@ fn github_tells_what_no_copy_does() {
             .copied_in(Arc::new(shelf.copies()));
         (script, github)
     };
-    let more = [ends(&base, &head, 3), Answer::ok(listed)];
+    let more = [Answer::ends(&base, &head, 3), Answer::ok(listed)];
     for (told, app) in [(&more[..], true), (&more[1..], false)] {
         let (script, github) = answers(told, app);
         let files = github.pr_files(&pull(URL)).expect("GitHub's list");
@@ -332,7 +341,7 @@ fn github_tells_what_no_copy_does() {
 #[test]
 fn a_copy_heeds_no_other_parents_than_a_commit_has() {
     let shelf = Shelf::open();
-    let [base, first, head] = requested(&shelf);
+    let [base, first, head] = shelf.requested();
     let whole = shelf.compared(&base, &head).expect("the copy tells");
     let parents = |commit: &Sha| shelf.copies().parents(&repo(REPO), commit);
     let copy = shelf.copy();
