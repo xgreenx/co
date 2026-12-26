@@ -333,18 +333,20 @@ impl WatcherSends {
     /// Logs `text` to `address` from the watcher, a notice when `notice` and otherwise a message that waits on an
     /// answer, reaching its recipients as `wake` says, and answers its id.
     pub fn send(&self, address: &str, text: &str, notice: bool, wake: Wake) -> Result<MessageId, NoticeError> {
-        self.log(address, text, wake, |sent| Sent { notice, ..sent }, |_| None)
+        self.log(address, text, wake, |sent| (Sent { notice, ..sent }, None))
     }
 
     /// As [`WatcherSends::send`], an ask that stays in its recipient's queue until they answer it or the watcher takes it
     /// back.
     pub fn ask(&self, address: &str, text: &str, wake: Wake) -> Result<MessageId, NoticeError> {
-        let asks = |sent| Sent {
-            notice: false,
-            asks_back: true,
-            ..sent
-        };
-        self.log(address, text, wake, asks, |_| None)
+        self.log(address, text, wake, |sent| {
+            let ask = Sent {
+                notice: false,
+                asks_back: true,
+                ..sent
+            };
+            (ask, None)
+        })
     }
 
     /// Logs the watcher's own merge line `merge`, which `text` tells a team lead of as a notice. One that stands on the
@@ -357,7 +359,7 @@ impl WatcherSends {
         if self.room.read(stands) {
             return Ok(());
         }
-        let line = |sent: &Sent| {
+        let line = |sent: Sent| {
             let MergeAsk {
                 pr,
                 sha,
@@ -366,7 +368,7 @@ impl WatcherSends {
                 unnamed,
                 by_itself,
             } = merge.clone();
-            Some(Record::MergeLine(MergeLine {
+            let line = Record::MergeLine(MergeLine {
                 id: sent.id,
                 by: sent.sender.clone(),
                 pr,
@@ -376,22 +378,22 @@ impl WatcherSends {
                 unnamed,
                 by_itself,
                 what: What::said(&sent.text),
-            }))
+            });
+            (sent, Some(line))
         };
         // A manager who has not read a text yet is not sent the same again, and the line would go with it.
         let text = format!("{text}\nIts head: {}", merge.sha);
-        self.log(TEAM_LEAD, &text, Wake::Ride, |sent| sent, line).map(drop)
+        self.log(TEAM_LEAD, &text, Wake::Ride, line).map(drop)
     }
 
-    /// Logs what `shaped` makes of the watcher's notice, and the record that `with` makes of that. The staff is read before the mailroom's lock; under it, only
+    /// Logs what `shaped` makes of the watcher's notice, with the record that goes with it. The staff is read before the mailroom's lock; under it, only
     /// the choice of recipient and the append run.
     fn log(
         &self,
         address: &str,
         text: &str,
         wake: Wake,
-        shaped: impl Fn(Sent) -> Sent,
-        with: impl Fn(&Sent) -> Option<Record>,
+        shaped: impl Fn(Sent) -> (Sent, Option<Record>),
     ) -> Result<MessageId, NoticeError> {
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
@@ -428,10 +430,10 @@ impl WatcherSends {
                 at,
                 wake,
             };
-            let draft = shaped(notice.sent(mailroom.next_id()));
+            let (draft, more) = shaped(notice.sent(mailroom.next_id()));
             let Dispatched { to, .. } = reach.recipients(&draft, to.clone(), mailroom, &self.limits)?;
             let sent = Sent { to, ..draft };
-            let records = [Record::Sent(sent.clone())].into_iter().chain(with(&sent)).collect();
+            let records = [Record::Sent(sent.clone())].into_iter().chain(more).collect();
             Ok::<_, NoticeError>((records, sent.id))
         };
         self.room
