@@ -24,9 +24,6 @@ use co_lints::{
     Sides,
 };
 
-/// A file as the process is handed it: its path and its text before and after.
-type Texts = (String, Option<String>, Option<String>);
-
 /// A text at which the scripted process ends by a signal.
 const DEEP: &str = "deep";
 /// One at which it never ends.
@@ -52,6 +49,9 @@ impl Scripted {
         (reader, runner)
     }
 }
+
+/// A file's path, and its text before and after a change.
+type Texts = (String, Option<String>, Option<String>);
 
 impl Answers for Scripted {
     fn answer(&self, given: Vec<u8>) -> Result<Done, RunError> {

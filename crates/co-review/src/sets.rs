@@ -330,6 +330,11 @@ impl Questions {
         }
     }
 
+    /// Whether a question is told by the files of a change.
+    pub(crate) fn by_files(&self) -> bool {
+        self.calls.is_some() || self.sets.is_some()
+    }
+
     /// Whether the file at `path` is read for a question.
     pub(crate) fn reads(&self, path: &str) -> bool {
         self.calls.as_ref().is_some_and(|calls| calls.reads(path))
