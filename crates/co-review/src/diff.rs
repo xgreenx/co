@@ -29,6 +29,8 @@ pub struct DiffAsk<'a> {
 /// The whole change of a PR, read once for all that is said of it.
 #[derive(Clone, Debug)]
 pub struct Whole {
+    /// The commit of its base that GitHub named.
+    pub(crate) base: Sha,
     /// Its head, in full.
     pub(crate) head: String,
     /// Where the head left the base's branch.
@@ -66,6 +68,7 @@ impl Whole {
         })?;
         let files = clone.files(&start, &head).map_err(Refusal::from)?;
         Ok(Whole {
+            base: base_sha.clone(),
             head,
             start,
             files,
@@ -86,6 +89,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             clone,
             whole:
                 Whole {
+                    base: base_sha,
                     head,
                     start,
                     files,
@@ -94,9 +98,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             since,
             on_behalf,
         } = *asked;
-        let Some(base_sha) = &pr.base_sha else {
-            return Err(Refusal::new(format!("GitHub named no base commit of {}: ask again", pr.reference)).into());
-        };
         let mut lines = vec![
             format!("base: {} {}", pr.base, base_sha),
             format!("head: {head}"),
