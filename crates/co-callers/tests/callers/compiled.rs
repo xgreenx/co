@@ -1067,6 +1067,18 @@ fn each_workspace_of_a_repository_is_read_wherever_it_lies() -> Outcome {
     Ok(())
 }
 
+/// Break: write an index of nothing where the outermost workspace does not compile.
+#[test]
+fn the_outermost_workspace_has_to_compile() -> Outcome {
+    let program = Program::new()?;
+    program.write("shop/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
+    let done = program.compile(&program.clone.path().commit_all("a fault"))?;
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert!(!done.status.success() && said.contains("E0425"), "{said}");
+    assert!(!program.index().exists());
+    Ok(())
+}
+
 /// Break: let git take the repository from the names that a hook hands on.
 #[test]
 fn started_from_a_hook_it_writes_nothing_to_the_clone() -> Outcome {

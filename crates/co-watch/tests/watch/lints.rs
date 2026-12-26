@@ -7,10 +7,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Serves as _;
-use co_core::{Repo, Sha};
+use co_core::{PrState, Repo, Sha};
 use co_fixtures::github::{FakeGitHub, Repo as _, TRUNK};
 use co_fixtures::tasks::{REPO, URL, commit_id};
-use co_github::{Copies, FetchLogin, Mirrors, Source};
+use co_github::{Copies, FetchLogin, Mirrors, PullRequest, Source};
 use co_messages::members::KeptStaff;
 use co_watch::callersindex::{Reviewed, UnderReview};
 use co_watch::duty::{Duty as _, Tell};
@@ -201,4 +201,25 @@ fn a_head_that_can_not_be_read_is_read_later() {
     assert_eq!(case.pass(&head), (Vec::new(), true));
     fs::rename(&aside, &origin).expect("it moves back");
     assert_eq!(case.pass(&head).0.len(), 1);
+}
+
+/// Break: read a stranger's request too, whose text can end the process that parses it.
+#[test]
+fn a_stranger_s_request_is_not_read() {
+    let of = |login: &str, bot| {
+        LintAsk::of(&PullRequest {
+            reference: URL.parse().expect("a pull request"),
+            head_sha: commit_id("a"),
+            base: TRUNK.to_owned(),
+            author: login.into(),
+            bot,
+            changed_count: 1,
+            state: PrState::Open,
+            head_branch: "topic".to_owned(),
+            base_sha: Some(commit_id("b")),
+            draft: true,
+        })
+    };
+    assert_eq!(of("stranger", false), None);
+    assert_eq!(of("the-app", true).expect("it is read").head, commit_id("a"));
 }
