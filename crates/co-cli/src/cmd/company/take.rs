@@ -1,0 +1,302 @@
+//! `co take`: a free row taken, or the list of those that are free.
+
+use std::fmt;
+use std::process::ExitCode;
+use std::slice;
+
+use clap::Args;
+use co_core::company::OWNER;
+use co_core::daemon::ask;
+use co_core::{Left, MANAGER, PushRef, QuestionId, Refusal, Routing, TakeSaid, TaskId};
+use co_ledger::needs::Question;
+use co_ledger::times::Times;
+use co_messages::envelope::StandsRoute;
+use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
+use co_messages::queue::QueueCheck;
+use co_review::company::Took;
+use co_review::decided::WholeTask;
+use co_review::wanted::Wanted;
+use co_store::Row;
+use co_store::called::{self, called};
+use co_store::order::Subtask;
+use co_store::raised::{Answer, TaskQuestions, TellsQuestions};
+use co_store::roster::Roster;
+use co_store::task::Task;
+
+use super::Post;
+use crate::about::About;
+use crate::cmd::msg::{ANSWER, Print};
+use crate::cmd::plan_row::StepsTold;
+use crate::{Checked, Command, Context};
+
+/// Take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
+/// you can take now and the merged pull requests that nobody has read since.
+#[derive(Debug, Args)]
+pub struct TakeArgs {
+    /// The task.
+    #[arg(requires = "row")]
+    id: Option<TaskId>,
+    /// The row's short name, the first word of its first cell; where rows share it, more of the cell's first words.
+    row: Vec<String>,
+    /// Another row to take with it, once for each. One that is gone meanwhile is left out.
+    #[arg(long, requires = "row")]
+    with: Vec<String>,
+    /// Why no other free row goes with it, where co names some that fit: it gives the rows you name alone then.
+    #[arg(long, requires = "row")]
+    alone: Option<String>,
+    /// Why you take several rows that go past the points you should have in work.
+    #[arg(long, requires = "row")]
+    because: Option<String>,
+    /// Why nobody else can do a part of a row of more than three points now.
+    #[arg(long, requires = "row")]
+    whole: Option<String>,
+    /// Why you leave the free row to others, which the task's team lead reads where nobody takes it: takes nothing.
+    #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole"])]
+    not: Option<String>,
+}
+
+impl Command for TakeArgs {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Forward
+    }
+
+    /// The rows it takes; the list of the free ones is about none.
+    fn about(&self) -> Option<About> {
+        let id = self.id.as_ref().filter(|_| !self.row.is_empty())?;
+        let rows = self.row.first().into_iter().chain(&self.with);
+        Some(About::default().rows(rows).within(id))
+    }
+
+    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let TakeArgs {
+            id,
+            row,
+            with,
+            alone,
+            because,
+            whole,
+            not,
+        } = self;
+        let place = &ctx.company;
+        let store = place.store(&checked)?;
+        let mut co = place.acting(store)?;
+        let out = &mut *ctx.out;
+        let Some(id) = id else {
+            let roster = Roster::of(&**store)?;
+            let member = co.standing(&roster)?;
+            out.print(format_args!("{}\n", co.free_rows(member)?))?;
+            let unread = co.unread_merges(member)?;
+            if !unread.0.is_empty() {
+                out.print(format_args!("{unread}\n"))?;
+            }
+            return Ok(ExitCode::SUCCESS);
+        };
+        if let Some(why) = not {
+            let words = row.join(" ");
+            let row = co.pass(&id, &words.split_whitespace().collect::<Vec<_>>(), &why)?;
+            out.print(format_args!("{id} {}: left to others.\n", row.id()))?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        if let Some(stands) = ask::<StandsRoute>(place.daemon()?, &(), ANSWER)? {
+            return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
+        }
+        let roster = Roster::of(&**store)?;
+        let wanted = Wanted {
+            rows: [row.join(" ")].into_iter().chain(with).collect(),
+            said: TakeSaid { alone, because, whole },
+        };
+        let took = co.take(&id, wanted)?;
+        for gone in &took.gone {
+            out.print(format_args!("Left out: {}\n", gone.reason()))?;
+        }
+        let Took { task, row, .. } = &took;
+        let questions = Question::open(store, &[task])?;
+        let asked = TellsQuestions::of(place, slice::from_ref(&id)).ok();
+        let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
+        out.print(BeforeCode {
+            taker,
+            task,
+            row,
+            roster: &roster,
+            routing: &co.config.routing,
+            questions: &questions,
+            asked: asked.as_ref(),
+            decided: &co.decided_for_all(task),
+        })?;
+        for row in [row].into_iter().chain(&took.joined) {
+            let row = Subtask {
+                task: id.clone(),
+                row: row.id().to_owned(),
+            };
+            match co.steps_of(&row) {
+                Ok(steps) if steps.all() == 0 => out.print(format_args!(
+                    "{row} has no steps yet. Write how it is built: `co plan steps {row} --body-file -`, a line \
+                     each. `co` marks those that begin with `request:`, `merged:` or `live:` itself.\n"
+                ))?,
+                Ok(steps) => out.print(StepsTold {
+                    row: &row,
+                    steps: &steps,
+                })?,
+                // The row is taken, whatever its steps are.
+                Err(why) => out.print(format_args!("{row}: its steps are not known: {why}\n"))?,
+            }
+        }
+        match Times::of(co.build) {
+            Ok(times) => {
+                if let Some(times) = times {
+                    out.print(times.given([row].into_iter().chain(&took.joined)))?;
+                }
+            }
+            // The rows are taken, whatever their time is.
+            Err(why) => out.print(format_args!("The time for this is not known: {why}\n"))?,
+        }
+        if let Some(with) = took.with() {
+            out.print(format_args!(
+                "With it you took {with}: one branch, one pull request, one commit for each row.\n"
+            ))?;
+            for row in &took.joined {
+                out.print(format_args!("{}\n", called::row(&row.line)))?;
+            }
+        }
+        // They come as a message.
+        if let Err(why) = ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER) {
+            out.print(format_args!(
+                "{OWNER}'s decisions were not read ({why}): `co decision list {} --row {}`\n",
+                task.id,
+                row.id()
+            ))?;
+        }
+        let what = format!("the message that {} row {} is taken", task.id, row.id());
+        Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// What a member that took a row reads before code: the row and its repos, who agrees the task's route and who
+/// reviews the files the row names in those repos, by role with the members holding it, and the task's questions to
+/// the owner still open.
+struct BeforeCode<'a> {
+    task: &'a Task,
+    row: &'a Row,
+    roster: &'a Roster,
+    routing: &'a Routing,
+    /// The taker's member id on the task.
+    taker: &'a str,
+    /// The task's open questions to the owner.
+    questions: &'a [Question],
+    /// The task's questions as the mailroom tells them, with their answers; none where it did not answer.
+    asked: Option<&'a TaskQuestions>,
+    /// What the owner decided for the whole task.
+    decided: &'a WholeTask,
+}
+
+impl BeforeCode<'_> {
+    /// How far `left`'s member came with the row, where the work stands and how each question it waited for ended.
+    fn left(&self, f: &mut fmt::Formatter<'_>, left: &Left) -> fmt::Result {
+        let Left {
+            done,
+            left: rest,
+            tried,
+            known,
+            changes,
+            because,
+            ..
+        } = left;
+        match because {
+            Some(why) => writeln!(f, "{} had it and {why}. What `co` knows of the work:", left.name)?,
+            None => writeln!(f, "{} let it go:", left.name)?,
+        }
+        let parts = [
+            ("Done", done),
+            ("Left", rest),
+            ("Tried and failed", tried),
+            ("Known from the work", known),
+            ("What each answer changes", changes),
+        ];
+        for (what, said) in parts.iter().filter(|(_, said)| !said.is_empty()) {
+            writeln!(f, "  {what}: {said}")?;
+        }
+        if let Some(PushRef { repo, branch }) = &left.branch {
+            writeln!(f, "  Branch: {branch} of {repo}")?;
+        }
+        for waits in &left.waits {
+            let id = waits
+                .split_whitespace()
+                .next()
+                .and_then(|id| id.parse::<QuestionId>().ok());
+            let answer = id.and_then(|id| self.asked?.answer(&id));
+            match (answer, self.asked) {
+                (Some(Answer::Words(words)), _) => writeln!(f, "  {waits}, answered: {words}")?,
+                (Some(Answer::Wordless), _) => writeln!(f, "  {waits}: answered, with no words kept")?,
+                (Some(Answer::TakenBack), _) => writeln!(f, "  {waits}: taken back")?,
+                (None, Some(_)) => writeln!(f, "  {waits}: not answered")?,
+                (None, None) => writeln!(f, "  {waits}: its answer was not read")?,
+            }
+        }
+        Ok(())
+    }
+
+    /// `role` with the task's members holding it, else the staff's, else `nobody yet`.
+    fn holders(&self, role: &str) -> String {
+        let task = self.task;
+        let mut names: Vec<&str> = task
+            .members
+            .iter()
+            .filter(|(_, held)| *held == role)
+            .map(|(member, _)| task.names.get(member).map_or(member.as_str(), String::as_str))
+            .collect();
+        if names.is_empty() {
+            let staff = self.roster.members().iter().filter(|member| member.role == role);
+            names = staff.map(|member| member.name.as_str()).collect();
+        }
+        match names.is_empty() {
+            true => format!("{} (nobody yet)", called(role)),
+            false => format!("{} ({})", called(role), names.join(", ")),
+        }
+    }
+}
+
+impl fmt::Display for BeforeCode<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let task = self.task;
+        let repos = task.scopes.get(self.taker).unwrap_or(&task.repos);
+        let working = match repos.is_empty() {
+            true => "no repo: ask the lead to name it".to_owned(),
+            false => repos.join(", "),
+        };
+        writeln!(f, "{}: you took row {}, working in {working}.", task.id, self.row.id())?;
+        writeln!(f, "{}", called::row(&self.row.line))?;
+        for role in task.route.iter().flat_map(|route| &route.agree) {
+            writeln!(f, "Agrees the route: {}", self.holders(role))?;
+        }
+        let mut groups: Vec<Vec<String>> = Vec::new();
+        for group in repos
+            .iter()
+            .flat_map(|repo| self.routing.review_groups(repo, &self.row.paths()))
+        {
+            if !groups.contains(&group) {
+                groups.push(group);
+            }
+        }
+        for group in groups {
+            let held: Vec<String> = group.iter().map(|role| self.holders(role)).collect();
+            writeln!(f, "Reviews: {}", held.join(" and "))?;
+        }
+        if let Some(left) = task.row_lefts.get(self.row.id()) {
+            self.left(f, left)?;
+        }
+        let requests = task.unsettled_links().map(|(request, _)| request);
+        for request in requests.filter(|request| task.rows_of(request).iter().any(|row| row == self.row.id())) {
+            writeln!(f, "Open request: {request}")?;
+        }
+        for question in self.questions {
+            writeln!(f, "Open question: {}", question.what)?;
+        }
+        write!(f, "{}", self.decided)?;
+        writeln!(
+            f,
+            "Ask whoever the row needs before code; {OWNER}'s questions go through the {}.",
+            called(MANAGER)
+        )
+    }
+}

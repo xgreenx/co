@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "co-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cargo_metadata",
  "clap",
@@ -536,6 +536,7 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "co-docker",
+ "co-fixtures",
  "co-sys",
  "rustix",
  "serde",
@@ -655,6 +656,7 @@ dependencies = [
  "hex",
  "hmac",
  "jiff",
+ "memchr",
  "nix",
  "p256",
  "rand 0.10.5",

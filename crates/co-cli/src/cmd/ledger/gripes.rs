@@ -11,7 +11,7 @@ use co_ledger::gripes::{End, Gripe, GripeId, Gripes, Mend, Minutes, Named, Namin
 use co_messages::envelope::{Kind, Outgoing, SendRoute};
 use co_store::order::Subtask;
 
-use super::{Office, Pen, Staffed};
+use super::{Office, Pen};
 use crate::cmd::msg::ANSWER;
 
 /// How many near gripes are shown.
@@ -76,7 +76,6 @@ impl GripeArgs {
     /// Records under the store lock what the caller names. Refused with the near ones where there are any and the caller
     /// has not said which one it is.
     pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
-        let staffed = Staffed::of(office.office.store, office.build)?;
         office.store.write(|write| {
             if let Some(row) = &self.row
                 && Mend::of(write, row)? == Mend::Dropped
@@ -95,7 +94,9 @@ impl GripeArgs {
                 text: self.text,
                 minutes: self.lost,
             };
-            let gripes = Gripes::of(write)?.shown(|task| staffed.shows(task, office.session));
+            let gripes = Gripes::of(write)?;
+            let hidden = office.hidden(gripes.tasks())?;
+            let gripes = gripes.shown(|task| !hidden.contains(task));
             match gripes.name(which, naming, &office.config.approvals, |subtask| {
                 Mend::of(write, subtask)
             })? {
@@ -125,8 +126,9 @@ impl GripeArgs {
 impl GripesArgs {
     /// The gripes that nobody has ended, with `all` each other one too.
     pub fn list(all: bool, office: &Office<'_>) -> Result<String, Refusal> {
-        let staffed = Staffed::of(office.store, office.build)?;
-        let gripes = Gripes::of(office.store)?.shown(|task| staffed.shows(task, office.session));
+        let gripes = Gripes::of(office.store)?;
+        let hidden = office.hidden(gripes.tasks())?;
+        let gripes = gripes.shown(|task| !hidden.contains(task));
         let mut listed = String::new();
         for gripe in gripes.by_cost() {
             let standing = gripe.standing(|subtask| Mend::of(office.store, subtask))?;

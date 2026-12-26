@@ -377,21 +377,15 @@ impl Words {
                 }
             }
             Word::Line { to, .. } => self.member(to)?,
-            Word::About { task, .. } if !self.company.known(task)? => return Err(NotSaid::NoTask(task.clone())),
-            Word::Assign { member, task } => {
-                self.member(member)?;
-                self.task(task)?;
+            // A sentence may be about a task that ended.
+            Word::About { task, .. } => {
+                return match self.company.known(task)? {
+                    true => Ok(String::new()),
+                    false => Err(NotSaid::NoTask(task.clone())),
+                };
             }
+            Word::Assign { member, .. } => self.member(member)?,
             Word::Staff { role, .. } if !self.company.role(role)? => return Err(NotSaid::NoRole(role.clone())),
-            Word::Free { task, .. }
-            | Word::Orbit { task, .. }
-            | Word::RowOrbit { task, .. }
-            | Word::Cancel { task, .. }
-            | Word::PlaceTask { task, .. }
-            | Word::PlaceRow { task, .. }
-            | Word::SetRow { task, .. }
-            | Word::UnsetRow { task, .. }
-            | Word::Pause { task, .. } => self.task(task)?,
             Word::Undo { word } => {
                 let said = log.get(*word)?;
                 return match said.word.as_ref().is_some_and(Word::undoable) {
@@ -399,12 +393,10 @@ impl Words {
                     false => Err(NotSaid::Fixed(*word)),
                 };
             }
-            Word::About { .. }
-            | Word::Staff { .. }
-            | Word::Task { .. }
-            | Word::Stop
-            | Word::GoOn
-            | Word::Quiet { .. } => {}
+            _ => {}
+        }
+        if let Some(task) = word.task() {
+            self.task(task)?;
         }
         Ok(String::new())
     }
@@ -513,8 +505,19 @@ impl Word {
         if files.len() > MOST_FILES {
             return Err(NotSaid::Many(files.len()));
         }
-        if !files.is_empty() && self.text().is_none() {
-            return Err(NotSaid::Bare);
+        let Some(text) = self.text() else {
+            return if files.is_empty() { Ok(self) } else { Err(NotSaid::Bare) };
+        };
+        let kept = text.trim().replace("\r\n", "\n");
+        if kept.is_empty() && files.is_empty() {
+            return Err(NotSaid::Empty);
+        }
+        let long = kept.chars().count();
+        if long > LONGEST {
+            return Err(NotSaid::Long(long));
+        }
+        if kept.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
+            return Err(NotSaid::Control);
         }
         if let Word::Answer { text, .. }
         | Word::AskBack { text, .. }
@@ -522,17 +525,7 @@ impl Word {
         | Word::Line { text, .. }
         | Word::About { text, .. } = &mut self
         {
-            *text = text.trim().replace("\r\n", "\n");
-            if text.is_empty() && files.is_empty() {
-                return Err(NotSaid::Empty);
-            }
-            let long = text.chars().count();
-            if long > LONGEST {
-                return Err(NotSaid::Long(long));
-            }
-            if text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
-                return Err(NotSaid::Control);
-            }
+            *text = kept;
         }
         Ok(self)
     }

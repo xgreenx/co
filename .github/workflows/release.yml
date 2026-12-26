@@ -20,17 +20,17 @@ env:
   # which a person publishes.
   VERSIONS_PUBLISH: 'yes'
   # `yes`: each state of main is built and publishes itself. `no`: a push that changes no number builds nothing.
-  MAIN_PUBLISHES: 'no'
+  MAIN_PUBLISHES: 'yes'
   CARGO_TERM_COLOR: always
 
 jobs:
-  # A newer push stops it for a state of main, and never for a version.
+  # A run that goes on is finished. Of the states of main that wait for it GitHub keeps the newest alone.
   ci:
     name: ci
     needs: number
     concurrency:
       group: release-ci-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
-      cancel-in-progress: ${{ needs.number.outputs.version != 'yes' }}
+      cancel-in-progress: false
     if: needs.number.outputs.build == 'yes'
     uses: ./.github/workflows/ci.yml
 
@@ -74,14 +74,16 @@ jobs:
           { echo version=yes; echo build=yes; echo "tag=$now"; } >> "$GITHUB_OUTPUT"
 
   # GitHub gives a job up when no macOS machine takes it within 15 minutes: it ends `abandoned` or `cancelled` and hands
-  # on no output. A state of main is tried once, and a newer push stops it. A version is tried twelve times, one after
-  # the other, and nothing stops it. A try that had a machine is the last, whatever its result.
+  # on no output. A state of main is tried once. A version is tried twelve times, one after the other. No newer push stops
+  # a build that goes on; of the states of main that wait for it the newest alone stays. A try that had a machine is the
+  # last, whatever its result. The build waits for `ci`: in queues of their own the two would keep different states.
   build:
     name: Build
     needs: [ci, number]
+    if: needs.number.outputs.build == 'yes'
     concurrency:
       group: release-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
-      cancel-in-progress: ${{ needs.number.outputs.version != 'yes' }}
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 45
     outputs: &outputs
@@ -143,7 +145,7 @@ jobs:
               # The newest part of the changes, without its heading.
               awk '/^## / { part++; next } part == 1' "$GITHUB_WORKSPACE/CHANGELOG.md"
             else
-              echo "The state of \`main\` at $GITHUB_SHA. It has no number, and is deleted once five newer ones are out."
+              echo "The state of \`main\` at $GITHUB_SHA. It has no number, and is deleted after a day."
             fi
           } > "$RUNNER_TEMP/notes.md"
           mv "$RUNNER_TEMP/notes.md" .
@@ -369,11 +371,13 @@ jobs:
             echo "$TAG stays a draft until a person publishes it" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Delete the states of main but the last five
+      # One that a company serves has lost its mark as a pre-release, and stays.
+      - name: Delete the states of main that are older than a day
         if: needs.number.outputs.version == 'no'
         run: |
-          gh release list --limit 100 --json tagName,isDraft,createdAt --jq '
-              [.[] | select(.tagName | test("^main-[0-9a-f]{8}$"))] | sort_by(.createdAt) | reverse | .[5:][]
+          gh release list --limit 200 --json tagName,isDraft,isPrerelease,createdAt --jq '
+              .[] | select(.tagName | test("^main-[0-9a-f]{8}$"))
+              | select(.isPrerelease and (.createdAt | fromdate) < now - 86400)
               | "\(.tagName) \(.isDraft)"' |
             while read -r tag draft; do
               # A draft has no tag yet.

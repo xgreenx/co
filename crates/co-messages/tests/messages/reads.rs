@@ -239,7 +239,7 @@ fn the_inbox_holds_the_caller_s_unread_messages_and_all_of_them_with_its_own() {
 }
 
 /// Breaks: drop one condition of `FindAsk::describes`; leave the words as they are typed; pop the newest message past
-/// the limit.
+/// the limit; say that there is more at exactly the limit.
 #[test]
 fn a_search_finds_the_newest_of_the_caller_s_messages_that_meet_every_condition() {
     let late = Sent {
@@ -273,17 +273,17 @@ fn a_search_finds_the_newest_of_the_caller_s_messages_that_meet_every_condition(
         since: Some(at.parse().unwrap_or_else(|e| panic!("{e}"))),
         ..any.clone()
     };
-    for (ask, all, newest) in [
-        (any.clone(), 4, &[1, 3, 4, 5][..]),
-        (words(&["SHAPE"]), 2, &[1, 5]),
-        (words(&["door", "shape"]), 1, &[5]),
-        (words(&["window"]), 0, &[]),
+    for (ask, more, newest) in [
+        (any.clone(), false, &[1, 3, 4, 5][..]),
+        (words(&["SHAPE"]), false, &[1, 5]),
+        (words(&["door", "shape"]), false, &[5]),
+        (words(&["window"]), false, &[]),
         (
             FindAsk {
                 with: lead(),
                 ..any.clone()
             },
-            3,
+            false,
             &[1, 3, 5],
         ),
         (
@@ -291,7 +291,7 @@ fn a_search_finds_the_newest_of_the_caller_s_messages_that_meet_every_condition(
                 from: lead(),
                 ..any.clone()
             },
-            1,
+            false,
             &[1],
         ),
         (
@@ -299,17 +299,17 @@ fn a_search_finds_the_newest_of_the_caller_s_messages_that_meet_every_condition(
                 to: lead(),
                 ..any.clone()
             },
-            2,
+            false,
             &[3, 5],
         ),
-        (since("2026-12-17T20:00:00Z"), 4, &[1, 3, 4, 5]),
-        (since("2026-12-18T09:00:00Z"), 1, &[5]),
+        (since("2026-12-17T20:00:00Z"), false, &[1, 3, 4, 5]),
+        (since("2026-12-18T09:00:00Z"), false, &[5]),
         (
             FindAsk {
                 limit: 2,
                 ..any.clone()
             },
-            4,
+            true,
             &[4, 5],
         ),
         (
@@ -317,17 +317,52 @@ fn a_search_finds_the_newest_of_the_caller_s_messages_that_meet_every_condition(
                 limit: 0,
                 ..any.clone()
             },
-            4,
+            true,
             &[],
+        ),
+        (
+            FindAsk {
+                limit: 4,
+                ..any.clone()
+            },
+            false,
+            &[1, 3, 4, 5],
         ),
     ] {
         let found = desk.ask::<FindRoute>(&ask).unwrap_or_else(|e| panic!("{e}"));
         let numbers: Vec<MessageId> = found.newest.iter().map(|r| r.message.envelope.id).collect();
         let expected: Vec<MessageId> = newest.iter().copied().map(id).collect();
-        assert_eq!((found.all, numbers), (all, expected), "{ask:?}");
+        assert_eq!((found.more, numbers), (more, expected), "{ask:?}");
     }
     let unread = desk.room.read(|mailroom| mailroom.inbox(ME).unread().count());
     assert_eq!(unread, 3, "a search marks nothing read");
+}
+
+/// The log stands in the order of time but for a message that waited for its place. Break: read on past the moment asked
+/// for, or stop at the first message just before it.
+#[test]
+fn a_search_since_a_moment_ends_at_a_message_an_hour_older() {
+    let at = |n: u32, time: &str| Sent {
+        at: format!("2026-12-18T{time}:00+00:00")
+            .parse()
+            .unwrap_or_else(|e| panic!("{e}")),
+        ..sent(n, LEAD, &[ME], "a word")
+    };
+    let ask = FindAsk {
+        words: Vec::new(),
+        with: None,
+        from: None,
+        to: None,
+        since: Some("2026-12-18T09:00:00Z".parse().unwrap_or_else(|e| panic!("{e}"))),
+        limit: 20,
+    };
+    for (second, newest) in [("08:00", &[1, 3][..]), ("07:59", &[3])] {
+        let desk = Desk::new(&[at(1, "09:10"), at(2, second), at(3, "09:20")]);
+        let found = desk.ask::<FindRoute>(&ask).unwrap_or_else(|e| panic!("{e}"));
+        let numbers: Vec<MessageId> = found.newest.iter().map(|r| r.message.envelope.id).collect();
+        let expected: Vec<MessageId> = newest.iter().copied().map(id).collect();
+        assert_eq!((found.more, numbers), (false, expected), "{second}");
+    }
 }
 
 #[test]

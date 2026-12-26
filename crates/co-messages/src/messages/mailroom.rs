@@ -22,6 +22,7 @@ use co_store::by_id::ById;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
 use jiff::civil::Date;
+use memchr::memmem::Finder;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -59,6 +60,8 @@ const CHAIN_KEY: &str = ", \"chain\": \"";
 const CHAIN_HEX: usize = 64;
 /// How long the chain's part of a line is, from its key to the line's closing brace.
 const CHAIN_PART: usize = CHAIN_KEY.len() + CHAIN_HEX + "\"}".len();
+/// How much of a file a read from its end holds at a time, in bytes.
+const BLOCK: u64 = 1 << 20;
 
 /// The messages log and every member's part of it.
 #[derive(Debug)]
@@ -594,9 +597,14 @@ impl Mailroom {
         self.index.self_merges.open()
     }
 
-    /// Whether the daemon ever started the merge of `pr` at `head` by itself, however that ended.
+    /// Whether the daemon started the merge of `pr` at `head` by itself and starts it there no more.
     pub fn was_self_merged(&self, pr: &PullRequestRef, head: &Sha) -> bool {
         self.index.self_merges.was_started(pr, head)
+    }
+
+    /// Whether GitHub refused the first one of `pr` at `head`, so that the next is the last.
+    pub fn self_merges_again(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        self.index.self_merges.goes_again(pr, head)
     }
 
     /// Whether one of those in `repo` has not ended.
@@ -1100,17 +1108,37 @@ impl Written {
     /// since the fold keeps only each member's unread messages.
     pub fn messages(&self, member: &str) -> Result<Vec<Sent>, MailroomError> {
         let mut found = Vec::new();
-        self.each_of(member, |sent| found.push(sent))?;
+        self.each(|sent| {
+            if sent.opens_to(member) {
+                found.push(sent);
+            }
+        })?;
         Ok(found)
     }
 
-    /// Runs `each` on every message to or from `member`, oldest first, one held at a time.
-    pub fn each_of(&self, member: &str, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
-        self.each(|sent| {
-            if sent.opens_to(member) {
-                each(sent);
+    /// Runs `each` on the messages to or from `member`, the newest first, one held at a time, until it returns false. It
+    /// reads no older part of the log than it needs and checks no line: [`Mailroom::line`] reads one as the fold did.
+    pub fn newest_of(&self, member: &str, mut each: impl FnMut(Sent) -> bool) -> Result<(), MailroomError> {
+        let name = Finder::new(member);
+        for (file, end) in [(&self.own, Some(self.end)), (&self.history, None)] {
+            let whole = file.back(end, |line| {
+                // Most lines are other members', and reading a record costs far more than finding the name.
+                if name.find(line).is_none() {
+                    return Ok(true);
+                }
+                Ok(match file.logged(line, 0)? {
+                    Record::Sent(sent) if sent.opens_to(member) => each(sent),
+                    _ => true,
+                })
+            });
+            match whole {
+                Ok(true) => {}
+                Ok(false) => break,
+                // A read from the start says which line it is.
+                Err(error) => return self.each(|_| {}).and(Err(error)),
             }
-        })
+        }
+        Ok(())
     }
 
     /// Who heard each text the watcher ever sent, from the whole log; [`Mailroom::watcher_lines`] has those of late.
@@ -1962,6 +1990,42 @@ impl LogFile {
                 return Ok(found);
             }
         }
+    }
+
+    /// Runs `each` on every line of the file's first `end` bytes, or of all of it with no end, without its end, from the
+    /// last to the first, until it returns false. Whether it ran on all.
+    fn back(
+        &self,
+        end: Option<u64>,
+        mut each: impl FnMut(&[u8]) -> Result<bool, MailroomError>,
+    ) -> Result<bool, MailroomError> {
+        let file = File::open(&self.path).map_err(self.error())?;
+        let mut start = match end {
+            Some(end) => end,
+            None => file.metadata().map_err(self.error())?.len(),
+        };
+        // The lines' part after `start` that begins before it.
+        let mut rest = Vec::new();
+        while start > 0 {
+            let length = start.min(BLOCK);
+            start -= length;
+            let mut block = vec![0; length as usize];
+            file.read_exact_at(&mut block, start).map_err(self.error())?;
+            block.append(&mut rest);
+            let first = match block.iter().position(|byte| *byte == b'\n') {
+                _ if start == 0 => 0,
+                Some(end) => end + 1,
+                None => block.len(),
+            };
+            for line in block[first..].rsplit(|byte| *byte == b'\n') {
+                if !line.trim_ascii().is_empty() && !each(line)? {
+                    return Ok(false);
+                }
+            }
+            block.truncate(first);
+            rest = block;
+        }
+        Ok(true)
     }
 
     /// Moves `tail`, a last line without its end, aside beside the file, and cuts the file back to `end`.

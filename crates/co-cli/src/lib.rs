@@ -152,6 +152,24 @@ pub trait Command: Sized {
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal>;
 }
 
+impl<C: Command> Command for Box<C> {
+    fn queue(&self) -> QueueCheck {
+        (**self).queue()
+    }
+
+    fn passes(&self, item: &Item) -> bool {
+        (**self).passes(item)
+    }
+
+    fn about(&self) -> Option<About> {
+        (**self).about()
+    }
+
+    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        checked.hand(ctx, *self)
+    }
+}
+
 /// What a command reads and where it prints. Two fields, so a command holds the store while it writes its output.
 pub struct Context<'a> {
     /// The company the command runs in: its store, session and config, each read on first use, and the clock.

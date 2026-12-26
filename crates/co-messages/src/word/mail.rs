@@ -7,13 +7,14 @@ use std::sync::mpsc::SyncSender;
 use co_core::company::OWNER_WORD;
 use co_core::{At, Clock, MANAGER, MemberName, Refusal, Routing, StaffLimits};
 use co_store::store::Store;
+use jiff::SignedDuration;
 
 use super::{Applied, Came, Changes, Form, NotChanged, Said, Word, Worded, Words, WorkNotices};
 use crate::awaited::NotListed;
 use crate::files::Picked;
 use crate::members::Staff;
 use crate::messages::WatcherNotice;
-use crate::messages::mailroom::Mailroom;
+use crate::messages::mailroom::{Mailroom, MailroomError};
 use crate::messages::record::{MessageId, Record, Sent, Wake};
 use crate::messages::room::{Part, Room};
 use crate::msg::question::{Heard, Questioning};
@@ -42,6 +43,11 @@ pub struct WordMail {
     /// Wakes what calls [`WordMail::tend`]: putting an answer on record waits for the store, and the owner does not.
     pub wakes: SyncSender<()>,
 }
+
+/// So long a comment at a row waits for its answer before the managers hear of it again.
+const ANSWERED_IN: SignedDuration = SignedDuration::from_mins(10);
+/// So long after it was said they can hear so, as when the daemon was down meanwhile.
+const TOLD_IN: SignedDuration = SignedDuration::from_hours(1);
 
 /// A message of a word: whom it is addressed to, whom that names, whether it asks for an answer, and what co adds above
 /// and below the word.
@@ -112,11 +118,53 @@ impl WordMail {
         }
     }
 
-    /// [`WordMail::deliver`], with what fails in the log.
+    /// [`WordMail::deliver`] and [`WordMail::remind`], with what fails in the log.
     pub fn tend(&self) {
         if let Err(error) = self.deliver() {
             tracing::error!(%error, "a word of the owner's waits: it did not go out as a message");
         }
+        if let Err(error) = self.remind() {
+            tracing::error!(%error, "no manager hears that a comment of the owner's waits for its answer");
+        }
+    }
+
+    /// Tells the managers once of each comment at a row that nobody answered in [`ANSWERED_IN`], whoever has it: one
+    /// at work in a long turn hears it there. One that waits longer than [`TOLD_IN`] is told of no more.
+    fn remind(&self) -> Result<(), Refusal> {
+        let now = self.clock.now();
+        let said = self.words.all()?;
+        let due = said.iter().filter(|said| {
+            let waits = now.duration_since(said.at.into());
+            said.word.as_ref().is_some_and(|word| word.at_row().is_some()) && (ANSWERED_IN..TOLD_IN).contains(&waits)
+        });
+        for said in due {
+            let (sent, answers) = self.room.read(|mailroom| mailroom.word_lines(said.id));
+            let (Some(ask), true) = (sent.first(), answers.is_empty()) else {
+                continue;
+            };
+            let read = |error: MailroomError| Refusal::new(format!("the log does not read: {error}"));
+            let ask = ask.message().map_err(read)?.id;
+            let text = format!(
+                "{} waits {} minutes for its answer: {}\nAnswer it with `co msg send owner --re {ask}`.",
+                said.id,
+                ANSWERED_IN.as_mins(),
+                said.sentence
+            );
+            let lines = self.room.read(|mailroom| mailroom.watcher_lines(said.at));
+            if lines.heard().map_err(read)?.contains_key(&text) {
+                continue;
+            }
+            let directory = self.staff.reach()?.directory;
+            let notice = WatcherNotice {
+                address: MANAGER.to_owned(),
+                to: directory.resolve(MANAGER)?,
+                text,
+                at: now.into(),
+                wake: Wake::Now,
+            };
+            notice.post(&self.room, &directory)?;
+        }
+        Ok(())
     }
 
     /// Carries out each word that has no message, such as one written down as the daemon ended, and logs its messages.

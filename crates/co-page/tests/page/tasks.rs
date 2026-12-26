@@ -59,7 +59,7 @@ impl Page {
     }
 
     /// The log of the orders, a line for each of `lines`, which leave out who wrote it and when.
-    fn orders(&self, lines: &[&str]) {
+    pub(crate) fn orders(&self, lines: &[&str]) {
         let folder = self.home.path().join("tasks/order");
         fs::create_dir_all(&folder).expect("a folder");
         let line =

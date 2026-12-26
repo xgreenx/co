@@ -20,6 +20,13 @@ pub enum Proof<'p> {
         /// What a person typed into that session, oldest first.
         typed: &'p [Prompted],
     },
+    /// Words of a prompt a person typed into the manager's own session, as a decision of the owner's quotes them.
+    Quoted {
+        /// The decision's words.
+        words: &'p str,
+        /// What a person typed into that session, oldest first.
+        typed: &'p [Prompted],
+    },
     /// A word from the owner's page, read from the log of this Mac.
     Word {
         /// Its number.
@@ -64,7 +71,7 @@ impl Proof<'_> {
     /// The words, whenever they were said.
     pub(crate) fn any(&self) -> Result<Proven, Refusal> {
         match self {
-            Proof::Prompt { words, typed } => Proof::newest(words, typed.iter(), ""),
+            Proof::Prompt { typed, .. } | Proof::Quoted { typed, .. } => self.newest(typed.iter(), ""),
             Proof::Word { id, at, typed } => Ok(Proof::word(*id, *at, typed)),
         }
     }
@@ -95,12 +102,12 @@ impl Proof<'_> {
     pub(crate) fn after(&self, since: Timestamp, what: &str, lifts: &BTreeSet<String>) -> Result<Proven, Refusal> {
         let began = since.strftime("%Y-%m-%d %H:%M:%S");
         match self {
-            Proof::Prompt { words, typed } => {
+            Proof::Prompt { typed, .. } | Proof::Quoted { typed, .. } => {
                 let start = SystemTime::from(since);
                 let left = typed
                     .iter()
                     .filter(|prompt| prompt.at > start && !lifts.contains(&prompt.uuid));
-                Proof::newest(words, left, &format!(" after {began} UTC that lifted no {what}"))
+                self.newest(left, &format!(" after {began} UTC that lifted no {what}"))
             }
             Proof::Word { id, at, .. } if Timestamp::from(*at) <= since => Err(Refusal::new(format!(
                 "{id} was said at {at}, and the {what} began at {began} UTC: a word lifts only what began before it"
@@ -128,24 +135,34 @@ impl Proof<'_> {
         }
     }
 
-    /// The newest prompt of `typed`, oldest first, whose words are `words` whole; `which` narrows the refusal's "your
-    /// session".
-    fn newest<'t>(
-        words: &str,
-        typed: impl DoubleEndedIterator<Item = &'t Prompted>,
-        which: &str,
-    ) -> Result<Proven, Refusal> {
-        let prompt = typed.rev().find(|prompt| prompt.says(words)).ok_or_else(|| {
-            Refusal::new(format!(
-                "no prompt a person typed into your session{which} holds exactly these words: give the whole of \
-                 {OWNER}'s message, without what the app put around it"
-            ))
+    /// The newest prompt of `typed`, oldest first, that says the words: whole, or a decision's among others; `which` narrows
+    /// the refusal's "your session".
+    fn newest<'t>(&self, typed: impl DoubleEndedIterator<Item = &'t Prompted>, which: &str) -> Result<Proven, Refusal> {
+        let says = |prompt: &&Prompted| match self {
+            Proof::Prompt { words, .. } => prompt.says(words),
+            Proof::Quoted { words, .. } => prompt.quotes(words),
+            Proof::Word { .. } => false,
+        };
+        let prompt = typed.rev().find(says).ok_or_else(|| {
+            Refusal::new(match self {
+                Proof::Quoted { .. } => {
+                    format!("no prompt a person typed into your session{which} holds the words of that decision")
+                }
+                Proof::Prompt { .. } | Proof::Word { .. } => format!(
+                    "no prompt a person typed into your session{which} holds exactly these words: give the whole of \
+                     {OWNER}'s message, without what the app put around it"
+                ),
+            })
         })?;
         let at = Timestamp::try_from(prompt.at)
             .map_err(|error| Refusal::new(format!("the prompt's time does not read: {error}")))?;
+        let words = match self {
+            Proof::Quoted { words, .. } => words.one_line(),
+            Proof::Prompt { .. } | Proof::Word { .. } => prompt.words.clone(),
+        };
         Ok(Proven {
             entry: prompt.uuid.clone(),
-            words: prompt.words.clone(),
+            words,
             at: At::exact(at),
         })
     }

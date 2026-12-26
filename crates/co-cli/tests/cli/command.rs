@@ -1014,6 +1014,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "self-merge list",
                 "roles hook",
                 "roles sync",
+                "roles card",
                 "roles release --task T-0001",
                 "roles gen",
                 "roles check",
@@ -1100,6 +1101,7 @@ fn each_command_meets_the_queue_as_it_says() {
             QueueCheck::Stop(Stop::Hold),
             &[
                 "staff hold --body-file -",
+                "staff let T-0001/Row --decision P-0001",
                 "staff lift --body-file -",
                 "pr hold https://github.com/ada/company/pull/9 --reason r",
                 "self-merge off",

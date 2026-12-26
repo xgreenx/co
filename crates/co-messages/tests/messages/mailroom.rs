@@ -666,6 +666,44 @@ fn a_line_rewritten_in_place_at_the_same_length_refuses_the_read() {
     assert!(matches!(written.messages(DEV), Err(MailroomError::Broken { .. })));
 }
 
+/// Breaks: read the lines a block cuts in two as two; read on once enough is found; read what another hand appended.
+#[test]
+fn the_newest_messages_are_read_from_the_end_and_no_further_than_asked() {
+    let log = Log::started();
+    let room = log.opened();
+    let text = "é".repeat(400_000);
+    let long = |n| match sent(n, LEAD, DEV) {
+        Record::Sent(sent) => Record::Sent(Sent {
+            text: text.clone(),
+            ..sent
+        }),
+        other => other,
+    };
+    room.add(vec![long(7), sent(8, LEAD, "local_other"), long(9)])
+        .expect("an append");
+    let line = sent(10, LEAD, DEV).line().expect("a line");
+    OpenOptions::new()
+        .append(true)
+        .open(log.current())
+        .and_then(|mut file| writeln!(file, "{line}"))
+        .expect("an append by another hand");
+    let newest = |most: usize| {
+        let mut found = Vec::new();
+        let read = room.written().newest_of(DEV, |sent| {
+            found.push(sent);
+            found.len() < most
+        });
+        read.map(|()| found)
+    };
+    let all = newest(9).expect("a read");
+    assert_eq!(ids(&all), [id(9), id(7), id(4), id(3), id(2), id(1)]);
+    assert!(all[..2].iter().all(|sent| sent.text == text), "a text cut short");
+    let history = log.path.join("0001.jsonl");
+    fs::write(&history, format!("no record of {DEV}\n")).expect("a write");
+    assert_eq!(ids(&newest(1).expect("a read")), [id(9)]);
+    assert!(newest(9).is_err());
+}
+
 #[test]
 fn a_history_rewritten_after_the_start_refuses_the_read() {
     let log = Log::started();

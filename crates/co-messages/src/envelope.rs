@@ -16,6 +16,7 @@ use co_core::{
 };
 use co_session::session::SessionId;
 use co_store::publish::Stall;
+use co_store::roster::Directory;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -149,33 +150,34 @@ pub struct Received {
     pub moved_from: Option<String>,
 }
 
-/// Each message and its recipient by no session that the log was told of: each read of one meets it again.
-static NAMED: Mutex<BTreeSet<(MessageId, String)>> = Mutex::new(BTreeSet::new());
+/// The recipients nobody has the name of that the log was told of: each read of a message to one meets it again.
+static NAMED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 impl Received {
-    /// `sent` as a session receives it, each recipient labelled by `label`; the owner, whom an answer goes to, is none.
-    /// A recipient the log names by no session, an old task row keyed by a name, is left out of `to` and the labels,
-    /// with a warning naming it, told once in a process.
-    pub fn of(sent: &Sent, label: impl Fn(&str) -> String) -> Result<Received, SenderError> {
+    /// `sent` as a session receives it, each recipient named by `directory`; the owner, whom an answer goes to, is none.
+    /// A recipient that is no session, and whose name nobody on the staff has, is left out of `to` and the labels, with a
+    /// warning told once in a process.
+    pub fn of(sent: &Sent, directory: &Directory) -> Result<Received, SenderError> {
         let sender: Sender = sent.sender.parse()?;
         let (to, labels) = sent
             .to
             .iter()
             .filter(|member| member.parse::<WordId>().is_err())
-            .filter_map(|member| match member.parse::<CompanySession>() {
-                Ok(session) => Some((session, label(member))),
-                Err(e) => {
+            .filter_map(|member| {
+                let Some(session) = directory.recipient(member) else {
                     let mut named = NAMED.lock().whole();
-                    if named.insert((sent.id, member.clone())) {
+                    if named.insert(member.clone()) {
                         tracing::warn!(
                             id = %sent.id,
                             member,
-                            error = %e,
-                            "co daemon: a message names a recipient by no session"
+                            "co daemon: a message went to a name that nobody on the staff has, so nobody reads it by \
+                             that name: send it again to a member with `co msg send`"
                         );
                     }
-                    None
-                }
+                    return None;
+                };
+                let label = directory.label(session.as_str()).to_owned();
+                Some((session, label))
             })
             .unzip();
         let kind = if sent.notice {
@@ -188,7 +190,10 @@ impl Received {
             Kind::Ask
         };
         Ok(Received {
-            moved_from: sent.moved_from.as_deref().map(&label),
+            moved_from: sent
+                .moved_from
+                .as_deref()
+                .map(|member| directory.label(member).to_owned()),
             at: sent.at,
             message: Message {
                 envelope: Envelope {
@@ -383,7 +388,7 @@ impl Route for ReadRoute {
 }
 
 /// `msg.find`: the newest of the caller's messages, read or not, that an ask describes. The daemon looks through its log
-/// and keeps no more of it than it answers. It marks nothing read.
+/// from its end, no further than it needs, and keeps no more of it than it answers. It marks nothing read.
 pub struct FindRoute;
 
 impl Route for FindRoute {
@@ -414,8 +419,8 @@ pub struct FindAsk {
 /// What `msg.find` answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FoundMail {
-    /// How many messages the ask describes.
-    pub all: usize,
+    /// Whether the ask describes older ones too.
+    pub more: bool,
     /// The newest of them, oldest first, no more than the ask's limit.
     pub newest: VecDeque<Received>,
 }
