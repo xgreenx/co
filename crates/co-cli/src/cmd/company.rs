@@ -6,7 +6,6 @@ mod handed;
 mod assign;
 mod diff;
 mod finish;
-mod halves;
 mod handover;
 mod hold;
 mod join;
@@ -37,10 +36,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Subcommand;
+use co_command::ghapp::AppConfig;
 use co_command::ghapp::handed::ByDaemon;
+use co_command::shim::ShimEnv as _;
 use co_core::daemon::{Socket, ask};
 use co_core::{Build, Config, Decision, MANAGER, PullRequestRef, Refusal, TEAM_LEAD, TaskId, Verdict, WATCHER};
-use co_github::{Carry, Gh, Git, Lent, MainRow};
+use co_github::{Carry, DaemonReads, Gh, Git, Lent, MainRow};
 use co_ledger::ConsentError;
 use co_ledger::stages::{self, Stages, StagesRoute};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
@@ -67,7 +68,6 @@ use co_watch::ownlogin::Refused;
 pub use assign::AssignArgs;
 pub use diff::DiffArgs;
 pub use finish::FinishArgs;
-pub use halves::HalvesArgs;
 pub use handover::HandoverArgs;
 pub use hold::HoldArgs;
 pub use join::JoinArgs;
@@ -149,7 +149,6 @@ handed! {
         Diff(DiffArgs),
         #[command(visible_alias = "check")]
         State(StateArgs),
-        Halves(HalvesArgs),
         Merge(MergeArgs),
         Push(PushArgs),
         Link(LinkArgs),
@@ -272,8 +271,24 @@ impl crate::Company<'_> {
         }
     }
 
-    /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed.
-    pub(crate) fn github(&self) -> Result<Gh, Refusal> {
+    /// GitHub for a member's command: read as the App where that shows all, else by the daemon, which holds the owner's
+    /// login.
+    pub(crate) fn github(&self) -> Result<DaemonReads<Socket, Gh>, Refusal> {
+        let named = AppConfig::named(self.build());
+        let daemon = self
+            .socket()
+            .inspect_err(|error| tracing::debug!(%error, "co: no daemon to read GitHub"));
+        Ok(DaemonReads {
+            app: self.owners_github()?.app_alone(),
+            // A company without an App has no accounts whose repositories the daemon could read for a member.
+            daemon: daemon.ok().filter(|_| named).cloned(),
+            open: (!self.env().login_closed()).then(|| self.owners_github()).transpose()?,
+        })
+    }
+
+    /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed and on
+    /// the owner's login for the rest: for what acts on that login, and for what no member's session starts.
+    pub(crate) fn owners_github(&self) -> Result<Gh, Refusal> {
         let reads = AppReads {
             build: self.build().clone(),
             app: Arc::new(self.app()),
@@ -293,7 +308,7 @@ impl crate::Company<'_> {
     }
 
     /// The GitHub a read of PR states asks: none on a `CO_STORE` folder, whose PRs GitHub does not hold.
-    pub(crate) fn pr_states(&self) -> Result<Option<Gh>, Refusal> {
+    pub(crate) fn pr_states(&self) -> Result<Option<DaemonReads<Socket, Gh>>, Refusal> {
         match self.copy_folder() {
             Some(_) => Ok(None),
             None => self.github().map(Some),

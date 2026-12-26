@@ -997,7 +997,7 @@ fn a_head_is_tested_by_the_jobs_the_settings_name_for_its_base() {
     let script = ScriptedGh::new(&[Answer::ok(CANCELLED), annotated(&[])]);
     let checks = script
         .gh()
-        .testing_by(mains)
+        .testing_by(move || mains.clone())
         .checks(slice::from_ref(&pr))
         .and_then(Answers::whole);
     assert_eq!(checks.expect("the checks")[&pr].tests, ["whole"]);
