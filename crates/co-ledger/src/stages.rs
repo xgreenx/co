@@ -20,7 +20,11 @@ use co_store::{
     Stood,
     order::Subtask,
     steps::Steps,
-    task::Clock,
+    task::{
+        Clock,
+        Goes,
+        Turned,
+    },
 };
 use jiff::Timestamp;
 use serde::{
@@ -74,10 +78,22 @@ pub struct Shown<'s> {
     pub last_known: bool,
 }
 
-impl Shown<'_> {
+/// How far a row is, as it reads at a moment: its time counted to then.
+#[derive(Clone, Copy, Debug)]
+pub struct ShownAt<'s> {
+    shown: Shown<'s>,
+    now: Timestamp,
+}
+
+impl<'s> Shown<'s> {
     /// Its stage alone: `in review`, or `as last known: in review`.
     pub fn stage(&self) -> String {
         format!("{}{}", self.mark(), self.standing.stage)
+    }
+
+    /// How it reads at `now`.
+    pub fn at(self, now: Timestamp) -> ShownAt<'s> {
+        ShownAt { shown: self, now }
     }
 
     fn mark(&self) -> &'static str {
@@ -89,9 +105,35 @@ impl Shown<'_> {
     }
 }
 
-impl fmt::Display for Shown<'_> {
+impl fmt::Display for ShownAt<'_> {
+    /// `in review, 3 of 5 steps done, 40 min of 55 min used: 25 min of work, 10 min for reviews, 5 min in queues; 15 min left: waits for the approval of an architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}{}", self.mark(), self.standing)
+        let ShownAt { shown, now } = *self;
+        let standing = shown.standing;
+        write!(f, "{}{}", shown.mark(), standing.stage)?;
+        if let Some(StepsDone { done, all }) = standing.steps {
+            write!(f, ", {done} of {all} steps done")?;
+        }
+        if let Some(time) = &standing.time {
+            write!(f, ", {}", time.at(now))?;
+        }
+        if let Some(late) = &standing.late {
+            write!(f, ", {late}")?;
+        }
+        write!(f, ": {}", standing.next)?;
+        let all = standing.requests.len();
+        if standing.merged > 0 && standing.merged < all {
+            write!(f, "; {} of {all} requests merged", standing.merged)?;
+        }
+        if let Some(moved) = &standing.moved {
+            write!(f, "; last change {moved}")?;
+        }
+        if all > 0 {
+            let links: Vec<String> =
+                standing.requests.iter().map(ToString::to_string).collect();
+            write!(f, "; {}", links.join(" "))?;
+        }
+        Ok(())
     }
 }
 
@@ -177,36 +219,6 @@ impl Standing {
     }
 }
 
-impl fmt::Display for Standing {
-    /// `in review, 3 of 5 steps done, 40 min of 55 min used: 25 min of work, 10 min for reviews, 5 min in queues; 15 min left: waits for the approval of an architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.stage)?;
-        if let Some(StepsDone { done, all }) = self.steps {
-            write!(f, ", {done} of {all} steps done")?;
-        }
-        if let Some(time) = &self.time {
-            write!(f, ", {time}")?;
-        }
-        if let Some(late) = &self.late {
-            write!(f, ", {late}")?;
-        }
-        write!(f, ": {}", self.next)?;
-        let all = self.requests.len();
-        if self.merged > 0 && self.merged < all {
-            write!(f, "; {} of {all} requests merged", self.merged)?;
-        }
-        if let Some(moved) = &self.moved {
-            write!(f, "; last change {moved}")?;
-        }
-        if all > 0 {
-            let links: Vec<String> =
-                self.requests.iter().map(ToString::to_string).collect();
-            write!(f, "; {}", links.join(" "))?;
-        }
-        Ok(())
-    }
-}
-
 /// How many rows are at each stage, for an epic's own line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Counted(BTreeMap<Stage, usize>);
@@ -288,22 +300,26 @@ impl fmt::Display for LateAnswer {
     }
 }
 
-/// The time a row has and what it used of it, from its take to its last merge. It reads as `40 min of 55 min used: 25 min
-/// of work, 10 min for reviews, 5 min in queues; 15 min left`, and goes on with `; merged 30 min ago` for one whose
+/// The time a row has and what it used of it, from its take to its last merge, as moments: an answer stays the same
+/// while nothing turns, and a reader counts the minutes at its own now. At a now it reads as `40 min of 55 min used: 25
+/// min of work, 10 min for reviews, 5 min in queues; 15 min left`, and goes on with `; merged 30 min ago` for one whose
 /// requests all merged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimeUsed {
     /// The time that it has together with the rows taken with it.
     pub given: Minutes,
-    /// What it used.
-    pub used: Minutes,
-    /// What it went to; none in the answer of an older daemon.
-    #[serde(default)]
-    pub parts: Option<TimeParts>,
+    /// What it went to until `at`.
+    pub parts: TimeParts,
+    /// When it last turned to another part, or its last merge.
+    pub at: At,
+    /// The part that grows since `at`; none while nothing does: it is held, let go or merged.
+    pub runs: Option<TimePart>,
+    /// When its requests all merged; none before.
+    pub merged: Option<At>,
 }
 
-/// What the time a row used went to, and the wait after it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What the time a row used went to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimeParts {
     /// Its member's own part: until the request is ready, and each mend after a review.
     pub work: Minutes,
@@ -311,20 +327,21 @@ pub struct TimeParts {
     pub reviews: Minutes,
     /// The wait for a run's turn and for the merge.
     pub queue: Minutes,
-    /// Since its last merge, for one whose requests all merged: the wait for a version and a look, which is none of its
-    /// time.
-    pub since_merge: Option<Minutes>,
 }
 
 impl TimeParts {
-    /// What the time on `clock` went to, merged `since_merge` ago.
-    pub fn of(clock: &Clock, since_merge: Option<Minutes>) -> TimeParts {
+    /// What the time on `clock` went to.
+    pub fn of(clock: &Clock) -> TimeParts {
         TimeParts {
             work: clock.work.into(),
             reviews: clock.reviews.into(),
             queue: clock.queue.into(),
-            since_merge,
         }
+    }
+
+    /// The time used.
+    pub fn used(&self) -> Minutes {
+        Minutes(self.work.0 + self.reviews.0 + self.queue.0)
     }
 
     /// The part that took the most of the time used.
@@ -337,32 +354,97 @@ impl TimeParts {
         let longest = parts.iter().max_by_key(|(minutes, _)| *minutes);
         longest.map_or(TimePart::Work, |(_, part)| *part)
     }
+
+    fn part(&mut self, part: TimePart) -> &mut Minutes {
+        match part {
+            TimePart::Work => &mut self.work,
+            TimePart::Reviews => &mut self.reviews,
+            TimePart::Queues => &mut self.queue,
+        }
+    }
 }
 
-impl fmt::Display for TimeUsed {
+impl TimeUsed {
+    /// The time `given`, as `turned` tells it until `until`: the row's last merge where it has one, else now.
+    pub fn of(
+        given: Minutes,
+        turned: &Turned,
+        merged: Option<Timestamp>,
+        until: Timestamp,
+    ) -> TimeUsed {
+        let (parts, at, runs) = match merged {
+            Some(_) => (TimeParts::of(&turned.until(until)), until, None),
+            None => (
+                TimeParts::of(&turned.before),
+                turned.at,
+                TimeUsed::part_of(turned.since),
+            ),
+        };
+        TimeUsed {
+            given,
+            parts,
+            at: at.into(),
+            runs,
+            merged: merged.map(At::from),
+        }
+    }
+
+    /// What it went to until `now`.
+    pub fn parts_at(&self, now: Timestamp) -> TimeParts {
+        let mut parts = self.parts;
+        if let Some(runs) = self.runs {
+            let since: Minutes = now.duration_since(self.at.into()).into();
+            parts.part(runs).0 += since.0;
+        }
+        parts
+    }
+
+    /// How it reads at `now`.
+    pub fn at(&self, now: Timestamp) -> TimeAt<'_> {
+        TimeAt { time: self, now }
+    }
+
+    /// The part of a row's time that what it goes to counts to; none for a wait that counts to nobody.
+    fn part_of(goes: Option<Goes>) -> Option<TimePart> {
+        match goes {
+            None => Some(TimePart::Work),
+            Some(Goes::InReview) => Some(TimePart::Reviews),
+            Some(Goes::InQueue | Goes::ReadyToMerge) => Some(TimePart::Queues),
+            Some(Goes::Waiting) => None,
+        }
+    }
+}
+
+/// A row's time as it reads at a moment.
+#[derive(Clone, Copy, Debug)]
+pub struct TimeAt<'t> {
+    time: &'t TimeUsed,
+    now: Timestamp,
+}
+
+impl fmt::Display for TimeAt<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let TimeUsed { given, used, parts } = self;
-        write!(f, "{used} of {given} used")?;
-        if let Some(TimeParts {
+        let TimeAt { time, now } = *self;
+        let parts = time.parts_at(now);
+        let (given, used) = (time.given, parts.used());
+        let TimeParts {
             work,
             reviews,
             queue,
-            ..
-        }) = parts
-        {
-            write!(
-                f,
-                ": {work} of work, {reviews} for reviews, {queue} in queues;"
-            )?;
-        } else {
-            f.write_str(",")?;
-        }
+        } = parts;
+        write!(
+            f,
+            "{used} of {given} used: {work} of work, {reviews} for reviews, {queue} in queues;"
+        )?;
         match given.0.checked_sub(used.0) {
             Some(left) => write!(f, " {} left", Minutes(left))?,
             None => write!(f, " {} over", Minutes(used.0.abs_diff(given.0)))?,
         }
-        match parts.and_then(|parts| parts.since_merge) {
-            Some(since) => write!(f, "; merged {since} ago"),
+        match time.merged {
+            Some(merged) => {
+                let since: Minutes = now.duration_since(merged.into()).into();
+                write!(f, "; merged {since} ago")
+            }
             None => Ok(()),
         }
     }

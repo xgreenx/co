@@ -47,7 +47,6 @@ use co_ledger::{
         Stages,
         StagesRoute,
         Standing,
-        TimeParts,
         TimeUsed,
     },
     times::Times,
@@ -315,15 +314,10 @@ impl OpenRow<'_> {
         });
         let merges: Option<Vec<Timestamp>> = merges.collect();
         let last = merges.and_then(|merges| merges.into_iter().max());
+        // A row taken again after its merge counts nothing until a new request opens.
         let until = last.map_or(now, |last| last.max(since));
-        let clock = taken.clock(self.row, roster, Vec::new(), until);
-        let since_merge = last.map(|last| now.duration_since(last).into());
-        let parts = TimeParts::of(&clock, since_merge);
-        Some(TimeUsed {
-            given,
-            used: clock.used().into(),
-            parts: Some(parts),
-        })
+        let turned = taken.turned(self.row, roster, Vec::new(), until);
+        Some(TimeUsed::of(given, &turned, last, until))
     }
 }
 

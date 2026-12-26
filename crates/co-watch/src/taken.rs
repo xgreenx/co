@@ -14,6 +14,7 @@ use co_store::{
         Clock,
         Take,
         Task,
+        Turned,
     },
 };
 use jiff::Timestamp;
@@ -52,8 +53,19 @@ impl<'t> Taken<'t> {
         turns: Vec<Range<Timestamp>>,
         until: Timestamp,
     ) -> Clock {
+        self.turned(row, roster, turns, until).until(until)
+    }
+
+    /// The same as of its last turn before `until`.
+    pub(crate) fn turned(
+        &self,
+        row: &Row,
+        roster: &Roster,
+        turns: Vec<Range<Timestamp>>,
+        until: Timestamp,
+    ) -> Turned {
         let held = roster.held_times(&self.task.id, row.id());
         let since = self.take.at.into()..until;
-        self.task.clock(row.id(), &since, &Beside { turns, held })
+        self.task.turned(row.id(), &since, &Beside { turns, held })
     }
 }
