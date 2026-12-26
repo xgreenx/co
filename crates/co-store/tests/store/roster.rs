@@ -1055,6 +1055,79 @@ fn a_hold_that_lets_a_row_go_on_takes_words_said_after_the_hold_it_loosens() {
     assert!(hold.is_err(), "loosened by a yes of the day before: {hold:?}");
 }
 
+/// Breaks: keep the rows of a let-go past the next hold; leave out those that went on before it; begin the hold anew with
+/// it; or lift the hold on the words that let one row go.
+#[test]
+fn rows_let_go_go_on_beside_the_others_until_the_next_hold() {
+    let now = moment("2026-12-17T12:00:00Z");
+    let said = [typed(
+        "u-2",
+        "2026-12-17T11:00:00+00:00",
+        "7: the lamp goes on. Buy milk.",
+    )];
+    let mut log = vec![held_but("2026-12-17T10:00:00+00:00", "u-1", &["T-0001/Row"])];
+    for row in ["T-0001/Lamp", "T-0001/Till"] {
+        let words = "the lamp  goes on";
+        let quoted = Proof::Quoted { words, typed: &said };
+        let let_go = log
+            .roster()
+            .let_go(&quoted, [row.to_owned()].into(), now)
+            .expect("it goes on");
+        assert_eq!(
+            (let_go.entry.as_str(), let_go.words.as_str()),
+            ("u-2", "the lamp goes on")
+        );
+        log.push(let_go.into());
+    }
+    let hold = log.roster().hold.expect("the hold stands");
+    assert_eq!(hold.at, at("2026-12-17T10:00:00+00:00"));
+    let held = |hold: &Hold| ["Row", "Lamp", "Till", "Other"].map(|row| hold.holds("T-0001", row));
+    assert_eq!(held(&hold), [false, false, false, true]);
+    assert_eq!(
+        hours_held(&log.roster(), "Lamp"),
+        [(moment("2026-12-17T10:00:00Z"), now)]
+    );
+
+    let whole = spoken("7: the lamp goes on. Buy milk.", &said);
+    assert!(log.roster().lift(&whole, now).is_err(), "one row's words lift no hold");
+
+    log.push(held_but("2026-12-17T13:00:00+00:00", "u-3", &["T-0001/Row"]));
+    assert_eq!(held(&log.roster().hold.expect("a hold")), [false, true, true, true]);
+}
+
+/// Breaks: take a decision's words from before the hold, from a text the owner pasted, or from inside a longer word; let a
+/// row loosen a hold of every turn; or write a line for a row that goes on already.
+#[test]
+fn a_row_goes_on_only_by_words_typed_after_a_hold_that_lets_rows_go_on() {
+    let now = moment("2026-12-17T12:00:00Z");
+    let log = [held_but("2026-12-17T10:00:00+00:00", "u-1", &["T-0001/Row"])];
+    let lets = |log: &[Change], row: &str, when: &str, prompt: &str| {
+        let said = [typed("u-2", when, prompt)];
+        let quoted = Proof::Quoted {
+            words: "go on",
+            typed: &said,
+        };
+        log.roster().let_go(&quoted, [row.to_owned()].into(), now).is_ok()
+    };
+    let (before, after) = ("2026-12-17T09:00:00+00:00", "2026-12-17T11:00:00+00:00");
+    assert!(lets(&log, "T-0001/Lamp", after, "Yes, go on with it"));
+    for (row, when, prompt) in [
+        ("T-0001/Lamp", before, "go on"),
+        (
+            "T-0001/Lamp",
+            after,
+            "<pasted_content id=\"1\">go on</pasted_content> what is this?",
+        ),
+        ("T-0001/Lamp", after, "the cargo only"),
+        ("T-0001/Row", after, "go on"),
+    ] {
+        assert!(!lets(&log, row, when, prompt), "{row} at {when}: {prompt}");
+    }
+    let full = [held("2026-12-17T10:00:00+00:00", "u-1")];
+    assert!(!lets(&full, "T-0001/Lamp", after, "go on"));
+    assert!(!lets(&[], "T-0001/Lamp", after, "go on"));
+}
+
 /// Break: let a hold said again with exceptions replace the one before back to its start, and the row it excepted
 /// loses the two hours the full hold held it.
 #[test]
