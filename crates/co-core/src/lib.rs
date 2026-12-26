@@ -295,7 +295,6 @@ pub use seen::{
 };
 pub use sha::{
     NotASha,
-    ORIGIN_HEAD,
     ORIGIN_MAIN,
     Sha,
     ShortSha,

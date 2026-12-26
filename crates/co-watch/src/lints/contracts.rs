@@ -10,12 +10,14 @@ use std::{
     time::Duration,
 };
 
-use co_callers::Files;
+use co_callers::{
+    Files,
+    ORIGIN_HEAD,
+};
 use co_core::{
     Command,
     CommandRunner,
     Env,
-    ORIGIN_HEAD,
     Repo,
     RunError,
     Sha,

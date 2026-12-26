@@ -453,7 +453,7 @@ impl Task {
         }
         let mut called = self.events.iter().filter(|event| match &event.body {
             Body::PrTagged(tagged) => {
-                tagged.url == *pr && Designs::is_seat(&tagged.importance)
+                pr.is(&tagged.url) && Designs::is_seat(&tagged.importance)
             }
             _ => false,
         });

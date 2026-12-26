@@ -15,9 +15,6 @@ pub const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
 /// The main branch of a checkout, by its full name.
 pub(crate) const LOCAL_MAIN: &str = "refs/heads/main";
 
-/// The branch that origin calls its main one, as the clone was told.
-pub const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
-
 /// The full sha of a commit or a tree: 40 hex digits. Any case reads, and it is kept in lowercase, as git prints it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]

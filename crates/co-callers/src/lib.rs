@@ -38,6 +38,9 @@ mod traces;
 mod uses;
 mod walk;
 
+/// The branch that origin calls its main one, as the clone was told.
+pub const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
+
 pub use build::BuildError;
 pub use compiled::{
     Build,

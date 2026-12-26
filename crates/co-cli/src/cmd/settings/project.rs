@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use co_callers::ORIGIN_HEAD;
 use co_command::ghapp::{
     AppConfig,
     AppError,
@@ -21,7 +22,6 @@ use co_core::{
     CommandRunner,
     GitDir,
     IfThere as _,
-    ORIGIN_HEAD,
     Repo,
     RunError,
     company::PROGRAM_REPOSITORY,
