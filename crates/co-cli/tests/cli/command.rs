@@ -577,6 +577,7 @@ fn a_command_says_which_request_and_row_it_is_about() {
     let sha = "a".repeat(40);
     let line: MessageId = "M-0001".parse().expect("an id");
     let oven = "Oven".to_owned();
+    let task: TaskId = "T-0001".parse().expect("a task");
     assert_eq!(
         about(&format!("verdict T-0001 {URL} approve --sha {sha}")),
         Some(one.clone())
@@ -589,11 +590,11 @@ fn a_command_says_which_request_and_row_it_is_about() {
     assert_eq!(about("pr merge --re M-0001"), Some(merge));
     assert_eq!(
         about(&format!("pr link T-0001 {URL} --row Oven")),
-        Some(one.rows([&oven]))
+        Some(one.rows([&oven]).within(&task))
     );
-    assert_eq!(about("take T-0001 Oven"), Some(About::default().rows([&oven])));
+    let row = Some(About::default().rows([&oven]).within(&task));
+    assert_eq!(about("take T-0001 Oven"), row);
     assert_eq!(about("take"), None);
-    let row = Some(About::default().rows([&oven]));
     assert_eq!(about("plan row T-0001/Oven --set points=3"), row);
     assert_eq!(about("plan steps T-0001/Oven --done 1"), row);
     assert_eq!(about("plan T-0001 plan.md --body-file - --base-file plan.md"), None);
