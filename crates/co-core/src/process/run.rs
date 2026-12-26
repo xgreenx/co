@@ -355,11 +355,10 @@ impl CommandRunner for System {
 /// Hears of each command that ended, by its pid, which is still its own.
 static ENDED: OnceLock<fn(u32)> = OnceLock::new();
 
-/// Does the work it is given, on a thread beside the one that made it, and counts it for whoever made it.
-pub type Meter = Box<dyn FnOnce(&mut dyn FnMut()) + Send>;
+/// Asked on the thread that runs a command: what does the work of a thread beside it, and counts it for this one.
+type Meter = fn() -> Box<dyn FnOnce(&mut dyn FnMut()) + Send>;
 
-/// Asked on the thread that runs a command, for each thread that waits on the command or reads it.
-static BESIDE: OnceLock<fn() -> Meter> = OnceLock::new();
+static BESIDE: OnceLock<Meter> = OnceLock::new();
 
 impl System {
     /// Has `hear` told of each command that ends from now on; the first one given stays.
@@ -368,7 +367,7 @@ impl System {
     }
 
     /// Has `meter` count the threads that wait on a command or read it, from now on; the first one given stays.
-    pub fn count_beside(meter: fn() -> Meter) {
+    pub fn count_beside(meter: Meter) {
         BESIDE.get_or_init(|| meter);
     }
 
@@ -376,17 +375,16 @@ impl System {
     fn beside<T: Send + 'static>(
         work: impl FnOnce() -> T + Send + 'static,
     ) -> mpsc::Receiver<T> {
-        let meter = BESIDE.get().map(|meter| meter());
+        let counts = BESIDE.get().map(|meter| meter());
         let (send, answer) = mpsc::channel();
         thread::spawn(move || {
-            let Some(meter) = meter else {
-                return drop(send.send(work()));
-            };
             let (mut work, mut said) = (Some(work), None);
-            meter(&mut || said = work.take().map(|work| work()));
-            if let Some(said) = said {
-                drop(send.send(said));
+            let mut works = || said = work.take().map(|work| work());
+            match counts {
+                Some(counts) => counts(&mut works),
+                None => works(),
             }
+            said.map(|said| send.send(said))
         });
         answer
     }

@@ -75,7 +75,6 @@ pub use run::{
     CommandRunner,
     Done,
     Exited,
-    Meter,
     RunError,
     System,
 };

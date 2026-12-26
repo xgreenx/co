@@ -12,10 +12,7 @@ use std::{
     thread,
 };
 
-use co_core::{
-    Meter,
-    Whole as _,
-};
+use co_core::Whole as _;
 use serde::{
     Deserialize,
     Serialize,
@@ -127,7 +124,7 @@ impl Part {
     }
 
     /// What counts, for the part that runs here, the work of a thread beside this one.
-    pub fn counts_beside() -> Meter {
+    pub fn counts_beside() -> Box<dyn FnOnce(&mut dyn FnMut()) + Send> {
         let part = Part::here();
         Box::new(move |work| part.goes_on(work))
     }
