@@ -387,7 +387,7 @@ fn a_test_that_starts_a_sandbox_runs_from_a_branch_that_ends_with_it() -> Outcom
         server: Some("it starts a sandbox".to_owned()),
         ..bench.run(&BOXED)?
     };
-    let id = sent(&queue, &bench, what, "exit 255")?;
+    let id = queue.sent_by(&bench, what, "exit 255")?;
     assert_eq!(
         queue.ended(id),
         State::Ended(End::Passed),
@@ -406,7 +406,7 @@ fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
     let (queue, bench) = (Queue::new(), sandboxes()?);
     let line = bench.folder().join("pushed");
     mkfifo(&line, Mode::S_IRWXU)?;
-    let id = sent(&queue, &bench, bench.run(&BOXED)?, "exit 255")?;
+    let id = queue.sent_by(&bench, bench.run(&BOXED)?, "exit 255")?;
     let mut told = String::new();
     fs::File::open(&line)?.read_to_string(&mut told)?;
     // One that goes on keeps its branch.
@@ -431,7 +431,7 @@ fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
 #[test]
 fn the_branch_of_a_run_that_is_over_goes_and_every_other_stays() -> Outcome {
     let (queue, bench) = (Queue::new(), sandboxes()?);
-    let id = sent(&queue, &bench, bench.run(&TEST)?, "exit 255")?;
+    let id = queue.sent_by(&bench, bench.run(&TEST)?, "exit 255")?;
     queue.ended(id);
     for branch in [
         format!("macos/run-{id}"),
