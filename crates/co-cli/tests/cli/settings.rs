@@ -1301,6 +1301,9 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
             && said.contains("the lock: ~/gone is not there"),
         "{said}"
     );
+    let rules = checkout.0.path().join(".claude/settings.json");
+    let ruled = r#"{"permissions": {"deny": ["Read(~/shut/**)", "Read(~/gone)"]},"#;
+    fs::write(&rules, fs::read_to_string(&rules)?.replacen('{', ruled, 1))?;
     symlink("/", home.path().join("shut/out"))?;
     let run = |args: &[&str], root: Option<&Path>| {
         let mut run = Command::new(installed.program()?);
