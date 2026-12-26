@@ -154,11 +154,7 @@ impl Prompting {
                 .collect()
         });
         if let Err(error) = self.deliveries.record(delivered, &unread, roster) {
-            tracing::warn!(
-                session = %asking.session,
-                %error,
-                "co daemon: the delivered record did not save; the daemon keeps it until a save lands"
-            );
+            error.warn(&asking.session);
         }
     }
 }
