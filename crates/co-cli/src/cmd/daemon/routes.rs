@@ -29,7 +29,6 @@ use co_messages::msg::press::words_alone::WordsAlone;
 use co_messages::server::{Limits, Server};
 use co_messages::word::{WordMail, WorkNotices};
 use co_page::disk::{DiskLooker, DiskLooks};
-use co_page::stream::Source;
 use co_page::tasks::OpenTasks;
 use co_watch::hook::Misses;
 
@@ -160,8 +159,12 @@ impl Common<'_> {
         };
         let buttons = takes.as_ref().and_then(Takes::buttons);
         let waits = Arc::new(self.waits(buttons.clone()));
-        let beside: Vec<Arc<dyn Source>> = vec![waits.clone(), Arc::new(disk.clone())];
-        let mut handlers = self.events(arrived, Arc::new(news), buttons, beside)?;
+        let mut handlers = self.events(
+            arrived,
+            Arc::new(news),
+            buttons,
+            vec![waits.clone(), Arc::new(disk.clone())],
+        )?;
         handlers.extend(desk.map(|desk| desk.handlers(&self.identify)).unwrap_or_default());
         handlers.extend(challenges);
         handlers.extend(chat.map(|chat| chat.handlers(&self.identify)).unwrap_or_default());
