@@ -39,6 +39,8 @@ pub struct Reaches {
     pub behind: u32,
     /// The changed names.
     pub changed: Vec<Changed>,
+    /// What is missing from the index, a sentence each.
+    pub gaps: Vec<String>,
 }
 
 /// A changed name that reaches more entry points than this has no trace of its own: it tells nothing of any one.
@@ -78,7 +80,7 @@ pub struct Trace<'r> {
 
 impl Trace<'_> {
     /// Its place among others: the smaller, the more it tells.
-    fn order(&self) -> (usize, bool, usize) {
+    pub fn order(&self) -> (usize, bool, usize) {
         (self.to.ways.len(), self.to.new, self.way.through.len())
     }
 }
@@ -133,6 +135,9 @@ pub struct Changed {
     pub name: String,
     /// Whether the change adds it.
     pub new: bool,
+    /// Whether it is for another system or under a feature that was off where the index was made, so that who calls it is
+    /// not known.
+    pub off: bool,
     /// Where it stands at the change's head.
     pub at: Place,
     /// Its lines there, its comment and attributes included.

@@ -3728,6 +3728,8 @@ struct Versions {
     told: bool,
     /// How many days after now the calls are made.
     later: i64,
+    /// Whether the open requests are drafts, as nobody made them ready.
+    drafts: bool,
     /// The branch and the text of each request that a number was cut for, in co's repository.
     numbers: Mutex<Vec<(String, String)>>,
 }
@@ -3847,6 +3849,7 @@ impl Versions {
             by_itself: false,
             told: true,
             later: 0,
+            drafts: false,
             numbers: Mutex::default(),
         }
     }
@@ -3922,6 +3925,7 @@ impl Versions {
                 let link = Origin::link(at + 1);
                 let mut request = opened(link.clone(), self.origin.run(&["rev-parse", branch]));
                 request.head_branch = branch.clone();
+                request.draft = self.drafts;
                 if self.closed {
                     request.state = PrState::Closed;
                     if self.told {
@@ -3935,6 +3939,7 @@ impl Versions {
             let link = Versions::numbered(at + 1);
             let mut request = opened(link.clone(), self.program().run(&["rev-parse", branch]));
             request.head_branch = branch.clone();
+            request.draft = self.drafts;
             github.prs.insert(link.to_string(), request);
         }
         let origin = self.origin.display().to_string();
@@ -4156,6 +4161,25 @@ fn a_version_finds_cargo_where_rustup_puts_it() {
 
     let opened = versions.go("0.3.0").expect("a request");
 
+    assert!(opened.contains(&Origin::link(1).to_string()), "{opened}");
+}
+
+/// Another program of the company fetches main at the same push, so git gives the ref up. Break: end at a fetch that
+/// failed though the ref moved.
+#[test]
+fn a_version_goes_on_where_another_fetch_moved_main_under_its_own() {
+    let versions = Versions::open("trial = []\n");
+    let git = versions.checkout._folder.path().join("tools/git");
+    // The first fetch of main finds the ref changed under it.
+    git.script(
+        "#!/bin/sh\nmet=\"${0%/*}/met\"\ncase \"$*\" in\n*fetch*:refs/remotes/origin/main)\n  if [ ! -e \"$met\" ]; then\n    : > \"$met\"\n    \
+         /usr/bin/git update-ref -d refs/remotes/origin/main\n    echo 'cannot lock ref' >&2\n    exit 1\n  fi ;;\nesac\nexec /usr/bin/git \"$@\"\n",
+    )
+    .expect("a git");
+
+    let opened = versions.go("0.3.0").expect("a request");
+
+    assert!(git.with_file_name("met").exists());
     assert!(opened.contains(&Origin::link(1).to_string()), "{opened}");
 }
 
@@ -5075,4 +5099,48 @@ fn a_number_that_fails_is_told_and_waits_for_the_next_day() {
         );
     }
     assert_eq!(after, End::Newest);
+}
+
+/// A call may end between the opening of a request and its word to the daemon. Break: say that a draft waits to merge.
+#[test]
+fn a_request_that_nobody_was_told_of_is_offered_at_the_next_call() {
+    let mut versions = Versions::open("trial = [[\"/bin/sh\", \"-c\", \"exit 0\"]]\n");
+    versions.by_itself = true;
+    let opened = versions.end();
+    versions.drafts = true;
+
+    assert!(
+        matches!(&opened, End::Opened(told) if told.passed == ["/bin/sh -c exit 0"]),
+        "{opened:?}"
+    );
+    assert_eq!(versions.end(), opened);
+    versions.drafts = false;
+    assert_eq!(versions.end(), End::Waits);
+}
+
+/// The same for the request of a day's number. Break: pass over a number whose request is open.
+#[test]
+fn a_number_that_nobody_was_told_of_is_offered_at_the_next_call() {
+    let mut versions = Versions::live_with("a.changed.md", true);
+    versions.later = 1;
+    let cut = versions.end();
+    versions.drafts = true;
+
+    assert!(matches!(cut, End::Numbered(_)), "{cut:?}");
+    assert_eq!(versions.end(), cut);
+    versions.drafts = false;
+    assert_eq!(versions.end(), End::Newest);
+}
+
+/// A version before this one kept the day of its number alone. Break: refuse a record without a branch.
+#[test]
+fn a_number_s_record_without_its_branch_reads_and_the_next_number_comes() {
+    let mut versions = Versions::live_with("a.changed.md", true);
+    let folder = versions.checkout._folder.path().join("co-update/versions");
+    fs::create_dir_all(&folder).expect("the folder");
+    fs::write(folder.join("number.json"), r#"{"day":"2026-01-01"}"#).expect("the record");
+    versions.later = 1;
+
+    let cut = versions.end();
+    assert!(matches!(cut, End::Numbered(_)), "{cut:?}");
 }

@@ -3,16 +3,21 @@
 use std::env;
 use std::fmt::{self, Write as _};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
 use co_callers::{Answer, Asked, Caller, Changed, Index, Kind, Reaches, Shelf, Step, Trace, Way};
-use co_core::{Command as Run, CommandRunner as _, GitDir, ORIGIN_MAIN, Refusal, Repo, Sha, ShortSha as _, System};
+use co_core::{
+    Command as Run, CommandRunner as _, GitDir, ORIGIN_MAIN, PullRequestRef, Refusal, Repo, Sha, ShortSha as _, System,
+};
+use co_github::PullRequest;
 use co_messages::queue::QueueCheck;
+use co_review::answers::Callers;
+use co_review::change::Checkout;
 
-use crate::{Checked, Command, Context};
+use crate::{Checked, Command, Company, Context};
 
 mod traces;
 
@@ -64,7 +69,72 @@ pub struct KeepArgs {
     commit: Sha,
 }
 
+/// Follows the change of a pull request in the clone that the caller stands in.
+#[derive(Debug)]
+pub struct InClone {
+    here: Here,
+    shelf: Shelf,
+    /// The request's base; without one the change starts where it left origin's main.
+    base: Option<Sha>,
+}
+
+impl InClone {
+    /// The working folder's clone; none where that is no clone of a repository.
+    pub fn now(company: &Company<'_>) -> Option<InClone> {
+        InClone::at(company, &env::current_dir().ok()?)
+    }
+
+    /// The clone that holds `folder`; none where it is in no clone of a repository.
+    pub fn at(company: &Company<'_>, folder: &Path) -> Option<InClone> {
+        let here = Here::of(folder).ok()?;
+        let state = company.state_dir().ok()?;
+        let shelf = Shelf::of(&state, &here.repo);
+        Some(InClone {
+            here,
+            shelf,
+            base: None,
+        })
+    }
+
+    /// It where `pull` is read, `checkout`, which holds the head and the base that the clone itself may lack.
+    pub fn over(self, checkout: &Checkout, pull: &PullRequest) -> InClone {
+        InClone {
+            here: Here {
+                clone: checkout.path().to_owned(),
+                ..self.here
+            },
+            base: pull.base_sha.clone(),
+            ..self
+        }
+    }
+
+    fn follow(&self, head: &Sha) -> Result<Answer, Refusal> {
+        let asked = Asked {
+            clone: &self.here.clone,
+            base: match &self.base {
+                Some(base) => self.here.commit(&["merge-base", base.as_str(), head.as_str()])?,
+                None => self.here.base(head)?,
+            },
+            head: head.clone(),
+        };
+        Ok(self.shelf.reaches(&asked, &System::default())?)
+    }
+}
+
+impl Callers for InClone {
+    /// A change that git or the index can't follow is asked nothing about its callers, and the log says why.
+    fn reaches(&self, pr: &PullRequestRef, head: &Sha) -> Option<Answer> {
+        if pr.repo != self.here.repo {
+            return None;
+        }
+        self.follow(head)
+            .inspect_err(|error| tracing::warn!(%pr, %error, "co callers: the change is not followed"))
+            .ok()
+    }
+}
+
 /// The clone that the caller stands in.
+#[derive(Debug)]
 struct Here {
     clone: PathBuf,
     repo: Repo,
@@ -72,8 +142,11 @@ struct Here {
 
 impl Here {
     fn now() -> Result<Here, Refusal> {
-        let folder = env::current_dir().map_err(|error| Refusal::new(format!("co callers: {error}")))?;
-        let git = GitDir::of(&folder).ok_or_else(|| Refusal::new("co callers: run it in a clone"))?;
+        Here::of(&env::current_dir().map_err(|error| Refusal::new(format!("co callers: {error}")))?)
+    }
+
+    fn of(folder: &Path) -> Result<Here, Refusal> {
+        let git = GitDir::of(folder).ok_or_else(|| Refusal::new("co callers: run it in a clone"))?;
         let repo = git
             .origin()
             .ok_or_else(|| Refusal::new("co callers: this clone's origin is no repository of GitHub"))?;
@@ -87,6 +160,11 @@ impl Here {
         Ok(Shelf::of(&ctx.company.state_dir()?, &self.repo))
     }
 
+    /// Where the change that ends at `head` left origin's main.
+    fn base(&self, head: &Sha) -> Result<Sha, Refusal> {
+        self.commit(&["merge-base", ORIGIN_MAIN, head.as_str()])
+    }
+
     /// The first and the last commit of the change that ends at `head`: from `since`, else from where it left origin's
     /// main.
     fn ends(&self, head: &str, since: Option<&str>) -> Result<(Sha, Sha), Refusal> {
@@ -97,7 +175,7 @@ impl Here {
         let head = named(head)?;
         let base = match since {
             Some(since) => named(since)?,
-            None => self.commit(&["merge-base", ORIGIN_MAIN, head.as_str()])?,
+            None => self.base(&head)?,
         };
         Ok((base, head))
     }
@@ -198,17 +276,29 @@ impl fmt::Display for Told<'_> {
         } else {
             self.entries(f)?;
         }
-        By(&self.reaches.index, self.reaches.behind).fmt(f)
+        By {
+            index: &self.reaches.index,
+            behind: self.reaches.behind,
+            gaps: &self.reaches.gaps,
+        }
+        .fmt(f)
     }
 }
 
-/// The commit whose index served, and how many commits before the change's base it is.
-struct By<'i>(&'i Sha, u32);
+/// What an answer rests on.
+struct By<'i> {
+    /// The commit whose index served.
+    index: &'i Sha,
+    /// How many commits before the change's base it is.
+    behind: u32,
+    /// What is missing from it, a sentence each.
+    gaps: &'i [String],
+}
 
 impl fmt::Display for By<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let index = self.0.short_sha();
-        match self.1 {
+        let index = self.index.short_sha();
+        match self.behind {
             0 => writeln!(f, "By the index of {index}."),
             1 => writeln!(
                 f,
@@ -218,7 +308,8 @@ impl fmt::Display for By<'_> {
                 f,
                 "By the index of {index}, {behind} commits before its base: calls added since are missing."
             ),
-        }
+        }?;
+        self.gaps.iter().try_for_each(|gap| writeln!(f, "{gap}"))
     }
 }
 
@@ -264,14 +355,18 @@ impl Told<'_> {
             writeln!(f, "{left} more entry points.")?;
         }
         let unreached = self.reaches.changed.iter().filter(|changed| changed.ways.is_empty());
-        let unreached: Vec<&str> = unreached.map(|changed| changed.name.as_str()).collect();
-        if !unreached.is_empty() {
-            writeln!(
-                f,
-                "No entry point known for {}: {}.",
-                unreached.len(),
-                unreached.join(", ")
-            )?;
+        let (off, unreached): (Vec<&Changed>, Vec<&Changed>) = unreached.partition(|changed| changed.off);
+        for (what, changed) in [
+            ("No entry point known for", unreached),
+            (
+                "Not compiled where the index was made, so their callers are not known,",
+                off,
+            ),
+        ] {
+            let names: Vec<&str> = changed.iter().map(|changed| changed.name.as_str()).collect();
+            if !names.is_empty() {
+                writeln!(f, "{what} {}: {}.", names.len(), names.join(", "))?;
+            }
         }
         Ok(())
     }
@@ -298,6 +393,12 @@ impl Told<'_> {
 
     /// The ways of `changed` as a tree: what two of them share stands once.
     fn ways(&self, changed: &Changed, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if changed.ways.is_empty() && changed.off {
+            return writeln!(
+                f,
+                "  not compiled where the index was made, so its callers are not known"
+            );
+        }
         if changed.ways.is_empty() {
             let what = if changed.callers.is_empty() {
                 "caller"
