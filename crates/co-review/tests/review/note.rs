@@ -106,9 +106,9 @@ fn a_closed_task_takes_no_note() -> Outcome {
     Ok(())
 }
 
-/// An answer about a row's time stands as that row's newest, and is no note of the day; one for a row that nobody took is
-/// refused, and another member's answer stands for none. Breaks: take the answer for the day's second note; write one
-/// for a row nobody took; or let somebody who never took the row answer for it.
+/// An answer about a row's time stands as that row's newest, and is no note of the day; one for a row that nobody took,
+/// or by a member who never took it, is refused. Breaks: take the answer for the day's second note; write one for a row
+/// nobody took; or let somebody who never took the row answer for it.
 #[test]
 fn an_answer_about_a_row_s_time_stands_at_the_row() -> Outcome {
     let desk = Desk::open()?;
@@ -154,13 +154,11 @@ fn an_answer_about_a_row_s_time_stands_at_the_row() -> Outcome {
         late(TimePart::Queues),
         bare
     )?);
-    let mut other = desk.co("architect");
-    assert!(!other.tell_owner(
-        &desk.task,
-        "Not my row.".into(),
-        late(TimePart::Work),
-        bare
-    )?);
+    let refusal = desk
+        .co("architect")
+        .tell_owner(&desk.task, "Not my row.".into(), late(TimePart::Work), bare)
+        .refused();
+    assert!(refusal.contains("never took `Oven`"), "{refusal}");
     let task = desk.store().load(&desk.task)?;
     let newest = task.late_answer("Oven").ok_or("no answer")?;
     assert_eq!(newest.told.text, "A run waited.");

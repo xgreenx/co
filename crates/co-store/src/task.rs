@@ -1214,12 +1214,18 @@ impl Task {
     /// The newest note by a member who took `row` that answers why it took longer than its time; another member's answer
     /// is none.
     pub fn late_answer(&self, row: &str) -> Option<Note<'_>> {
-        let holders = self.row_holders.get(row)?;
         let answers = self.notes().filter(|note| {
-            holders.contains(note.by)
+            self.held(row, note.by)
                 && note.told.late.as_ref().is_some_and(|late| late.row == row)
         });
         answers.last()
+    }
+
+    /// Whether `member` ever took `row`, and so answers for its time.
+    pub fn held(&self, row: &str, member: &str) -> bool {
+        self.row_holders
+            .get(row)
+            .is_some_and(|holders| holders.contains(member))
     }
 
     /// The assigned session id `session` runs as.

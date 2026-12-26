@@ -74,16 +74,22 @@ impl Company<'_> {
                 Refusal::new("the note is empty: say what the owner is to know.").into(),
             );
         }
-        if let Some(late) = told
-            .late
-            .as_ref()
-            .filter(|late| !task.row_takes.contains_key(&late.row))
-        {
-            let why = format!(
-                "{} has no row `{}` that somebody took: its time ran out for nobody.",
-                task.id, late.row
-            );
-            return Err(Refusal::new(why).into());
+        if let Some(late) = &told.late {
+            if !task.row_takes.contains_key(&late.row) {
+                let why = format!(
+                    "{} has no row `{}` that somebody took: its time ran out for nobody.",
+                    task.id, late.row
+                );
+                return Err(Refusal::new(why).into());
+            }
+            let member = task.member_id(&self.session.id);
+            if !task.held(&late.row, member) {
+                let why = format!(
+                    "{member} never took `{}` of {}: only a member who took it answers for its time.",
+                    late.row, task.id
+                );
+                return Err(Refusal::new(why).into());
+            }
         }
         let names = told.files.iter().map(|file| file.name.to_string());
         let mut texts = names.chain([told.text.clone()]);
