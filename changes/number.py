@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Gives `co` its next number: opens the request that changes it, whose merge has `release.yml` publish the version.
 
-    python3 -I changes/number.py    opens the draft and prints its link
-    co pr link <task> <its link>    links it to the task that it is for
-    gh pr ready <its link>          has it tested and reviewed
+    python3 -I changes/number.py due    prints the number that is due, or why none is on standard error
+    python3 -I changes/number.py        opens the draft and prints its link
+    git fetch origin <its branch> && git switch <its branch>
+    co pr link <task> <its link>        links it to the task that it is for, from its branch
+    gh pr ready <its link>              has it tested and reviewed
 
 It cuts the number from the newest state of `main` whose release is no pre-release, for a state loses that mark once it
 served and passed its look. A note that ends with `.do.md` grows the middle number, any other the last one. It opens
@@ -154,8 +156,18 @@ def pushed(number: Number) -> Number:
     return number
 
 
-def main() -> None:
-    number = pushed(due())
+def main(asked: list[str]) -> None:
+    if asked not in ([], ["due"]):
+        raise Failed("changes/number.py [due]")
+    try:
+        number = due()
+    except NotDue as why:
+        print(why, file=sys.stderr)
+        return
+    if asked:
+        print(f"co {number.next} is due, from main at {number.commit[:8]}")
+        return
+    number = pushed(number)
     opened = ran("gh", "pr", "create", "--draft", "--base", "main", "--head", number.branch, "--title", number.title,
                  "--body", number.body)
     print(opened.strip())
@@ -163,8 +175,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     try:
-        main()
-    except NotDue as why:
-        print(why)
+        main(sys.argv[1:])
     except Failed as why:
         sys.exit(str(why))

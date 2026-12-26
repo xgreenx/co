@@ -90,15 +90,21 @@ class Numbers(unittest.TestCase):
     def cut(self) -> str:
         """What the script prints."""
         with contextlib.redirect_stdout(io.StringIO()) as said:
-            number.main()
+            number.main([])
         return said.getvalue().strip()
 
+    def looked(self) -> tuple[str, str]:
+        """What a look alone prints, on standard output and on standard error."""
+        with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()) as why:
+            number.main(["due"])
+        return said.getvalue(), why.getvalue()
+
     def not_due(self) -> str:
-        with self.assertRaises(number.NotDue) as why:
-            number.main()
+        with contextlib.redirect_stderr(io.StringIO()) as why:
+            number.main([])
         self.assertEqual(self.git("branch", "--list", "version-*", at=self.origin), "")
         self.assertFalse(self.gh.with_name("gh.opened").exists())
-        return str(why.exception)
+        return why.getvalue()
 
     def test_a_note_brings_the_next_number(self) -> None:
         """Breaks: grow the last number for a note that asks something; move the number of another package too."""
@@ -137,13 +143,23 @@ class Numbers(unittest.TestCase):
 
         self.assertEqual(self.git("rev-parse", "version-0.3.1^", at=self.origin), served)
 
+    def test_a_look_alone_opens_nothing(self) -> None:
+        """Breaks: cut what it names; print why no number is due where a caller reads the number."""
+        served = self.noted("a.changed.md")
+        self.assertEqual(self.looked(), (f"co 0.3.1 is due, from main at {served[:8]}\n", ""))
+        self.assertEqual(self.git("branch", "--list", "version-*", at=self.origin), "")
+        self.assertFalse(self.gh.with_name("gh.opened").exists())
+
+        self.answers("open", [{"url": "https://github.com/acme/co/pull/7", "headRefName": "version-0.3.1"}])
+        self.assertEqual(self.looked(), ("", "https://github.com/acme/co/pull/7 is open\n"))
+
     def test_a_request_that_was_refused_is_opened_by_the_next_call(self) -> None:
         """Break: cut the number again, and its push is refused, for the branch is there with another commit."""
         served = self.noted("a.changed.md")
         refuses = self.gh.with_name("gh.refuses")
         refuses.touch()
         with self.assertRaisesRegex(number.Failed, "no place is free"):
-            number.main()
+            number.main([])
         left = self.git("rev-parse", "version-0.3.1", at=self.origin)
         self.noted("b.changed.md")
         refuses.unlink()
