@@ -2,6 +2,7 @@
 
 use std::error::Error;
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::process::{Command, Output};
 
 use co_callers::lists::{COMPILER, ENDING, FOLDER, FORM};
@@ -88,7 +89,7 @@ fn check(folder: &TempDir, incremental: &str) -> Outcome<Output> {
     Ok(cargo.output()?)
 }
 
-/// The list of the crate `name`.
+/// The list of the crate `name`, this user's alone to read.
 fn list(folder: &TempDir, name: &str) -> Outcome<Option<String>> {
     for file in fs::read_dir(folder.path().join("lists"))? {
         let path = file?.path();
@@ -97,6 +98,12 @@ fn list(folder: &TempDir, name: &str) -> Outcome<Option<String>> {
             .map(|file| file.to_string_lossy().into_owned())
             .unwrap_or_default();
         if of.starts_with(name) && of.ends_with(ENDING) {
+            assert_eq!(
+                fs::metadata(&path)?.permissions().mode() & 0o777,
+                0o600,
+                "{}",
+                path.display()
+            );
             return Ok(Some(fs::read_to_string(path)?));
         }
     }
