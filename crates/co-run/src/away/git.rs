@@ -305,8 +305,11 @@ impl<'a> Objects<'a> {
     pub(crate) fn of(git: &'a Git<'a>) -> Result<Objects<'a>, Stays> {
         let unmade = |error: &dyn Display| Stays::Here(format!("the commit is not packed: {error}"));
         let shared = GitDir::shared(git.clone, git.runner).map_err(|error| unmade(&error))?;
-        let lent = LentRepo::of(&shared.join("objects"), git.runner, DEADLINE).map_err(|error| unmade(&error))?;
-        Ok(Objects { git, lent })
+        let empty = LentRepo::empty(git.runner, DEADLINE).map_err(|error| unmade(&error))?;
+        Ok(Objects {
+            git,
+            lent: empty.borrows(&shared.join("objects")),
+        })
     }
 
     fn run(&self, words: &[&str]) -> Result<Done, Stays> {

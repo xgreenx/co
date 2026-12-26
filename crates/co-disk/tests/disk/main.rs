@@ -7,8 +7,9 @@ use std::fs::{self, File};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use co_core::System;
+use co_core::{Clock as _, Command as Asked, CommandRunner, Done, RunError, System, SystemClock};
 use co_disk::{Cache, Disk, DiskRules, Kind, KindName, Look, Open, Stay, Users, UsersError};
 use co_fixtures::Program as _;
 use rustix::fs::{FlockOperation, flock};
@@ -353,6 +354,69 @@ fn a_clone_whose_index_does_not_read_is_listed_with_why() {
         "{:?}",
         packages.stays
     );
+}
+
+/// Break: ask one question with other switches.
+#[test]
+fn each_question_to_a_clone_goes_with_the_same_switches() {
+    let home = Home::new();
+    let (program, mark) = (home.path("program"), home.path("mark"));
+    let script = format!("#!/bin/sh\ntouch '{}'\n", mark.display());
+    program.script(&script).expect("a program");
+    let (program, late) = (program.to_string_lossy(), home.path("late.git"));
+    home.git(&["init", "-q", "--bare", &late.to_string_lossy()]);
+    for (name, value) in [
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "late"),
+        ("remote.late.url", &late.to_string_lossy()),
+        ("remote.late.promisor", "true"),
+        ("remote.late.uploadpack", &program),
+    ] {
+        home.git(&["config", name, value]);
+    }
+    let objects = home.path("work/ada/engine/.git/objects");
+    fs::rename(&objects, home.path("elsewhere")).expect("they move");
+    fs::create_dir(&objects).expect("a folder");
+    home.kind(KindName::Packages);
+    assert!(!mark.exists());
+}
+
+/// A system that counts what it starts.
+#[derive(Default)]
+struct Counts(AtomicUsize);
+
+impl CommandRunner for Counts {
+    fn run(&self, command: &Asked) -> Result<Done, RunError> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        System::default().run(command)
+    }
+}
+
+/// Break: read the clone again for each folder, or each lockfile by itself.
+#[test]
+fn a_look_starts_one_program_more_for_each_folder_of_packages() {
+    let home = Home::new();
+    home.write("work/ada/engine/.gitignore", "target\nnode_modules\n");
+    let started = |folders: usize| {
+        for n in 0..folders {
+            home.write(&format!("work/ada/engine/web{n}/node_modules/left/index.js"), "x");
+            home.write(&format!("work/ada/engine/web{n}/package-lock.json"), "{}");
+        }
+        home.git(&["add", "."]);
+        home.commit();
+        let counts = Counts::default();
+        let disk = Disk {
+            rules: &home.rules,
+            home: home.folder.path(),
+            runner: &counts,
+        };
+        let look = disk
+            .look(SystemClock.now().into(), &Ok(Users::default()))
+            .expect("a look");
+        assert_eq!(look.kinds[2].goes.len(), folders);
+        counts.0.into_inner()
+    };
+    assert_eq!(started(1) + 4, started(5));
 }
 
 /// Breaks: ask the clone with a git that follows its settings; or in a sandbox, which a caller that runs in one gets

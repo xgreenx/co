@@ -10,7 +10,7 @@ use co_sys::{FreeSpace as _, Size};
 use serde::{Deserialize, Serialize};
 
 use crate::builds::{BuildFolder, Found, Held};
-use crate::clone::{Clone, CloneError};
+use crate::clone::{CloneError, Clones};
 use crate::images::Images;
 use crate::rules::{Cache, DiskRules};
 use crate::run::ASIDE;
@@ -122,18 +122,19 @@ impl Kind {
 impl Disk<'_> {
     /// What would go now. Where nobody knows who uses what, everything stays.
     pub fn look(&self, now: At, users: &Result<Users, UsersError>) -> io::Result<Look> {
+        let clones = Clones::of(self.runner);
         let mut builds = Kind::new(KindName::Builds);
         for folder in self.build_folders() {
-            self.sort(&mut builds, &folder, users);
+            self.sort(&mut builds, &folder, users, &clones);
         }
         let mut caches = Kind::new(KindName::Caches);
         for cache in &self.rules.caches {
             let folder = self.home.join(&cache.path);
-            self.sort(&mut caches, &folder, users);
+            self.sort(&mut caches, &folder, users, &clones);
         }
         let mut packages = Kind::new(KindName::Packages);
-        for folder in self.package_folders(&mut packages) {
-            self.sort(&mut packages, &folder, users);
+        for folder in self.package_folders(&mut packages, &clones) {
+            self.sort(&mut packages, &folder, users, &clones);
         }
         let mut images = Kind::new(KindName::Images);
         self.images().sort(&mut images, users);
@@ -167,20 +168,16 @@ impl Disk<'_> {
     }
 
     /// The folders that a lockfile of a clone installs into. A clone that did not read stays in `packages`, with why.
-    fn package_folders(&self, packages: &mut Kind) -> Vec<PathBuf> {
+    fn package_folders(&self, packages: &mut Kind, clones: &Clones<'_>) -> Vec<PathBuf> {
         let mut folders = Vec::new();
         for top in self.clones() {
             // git names a clone by its path without links.
             let Ok(real) = fs::canonicalize(&top) else { continue };
-            let clone = Clone {
-                top: &real,
-                runner: self.runner,
-            };
-            if !clone.origin().is_some_and(|origin| self.rules.repos.contains(&origin)) {
+            if !Clones::origin(&real).is_some_and(|origin| self.rules.repos.contains(&origin)) {
                 continue;
             }
-            match clone.kept().and_then(|kept| kept.installs()) {
-                Ok(installs) => folders.extend(installs.iter().map(|folder| top.join(folder).join(PACKAGES))),
+            match clones.kept(&real) {
+                Ok(kept) => folders.extend(kept.installs().iter().map(|folder| top.join(folder).join(PACKAGES))),
                 Err(error) => packages.stays.push(Stay {
                     name: self.name(&top),
                     why: format!("it does not read: {error}"),
@@ -215,8 +212,8 @@ impl Disk<'_> {
         folder.ancestors().skip(1).find(beside)
     }
 
-    fn sort(&self, kind: &mut Kind, folder: &Path, users: &Result<Users, UsersError>) {
-        let examined = self.examine(kind.kind, folder, &|folder| Disk::used(folder, users));
+    fn sort(&self, kind: &mut Kind, folder: &Path, users: &Result<Users, UsersError>, clones: &Clones<'_>) {
+        let examined = self.examine(kind.kind, folder, &|folder| Disk::used(folder, users), clones);
         let stays = |why| Stay {
             name: self.name(folder),
             why,
@@ -246,12 +243,13 @@ impl Disk<'_> {
         path.strip_prefix(self.home).unwrap_or(path).display().to_string()
     }
 
-    /// What `folder` is now. `used` says who uses it, asked once its locks are held.
+    /// What `folder` is now, by what `clones` read. `used` says who uses it, asked once its locks are held.
     pub(crate) fn examine(
         &self,
         kind: KindName,
         folder: &Path,
         used: &dyn Fn(&Path) -> Option<String>,
+        clones: &Clones<'_>,
     ) -> io::Result<Examined> {
         if let Ok(None) = fs::symlink_metadata(folder).if_there() {
             return Ok(Examined::Nothing);
@@ -260,9 +258,9 @@ impl Disk<'_> {
             return Ok(Examined::Stays(why));
         }
         let goods = match kind {
-            KindName::Builds => self.build(folder)?,
+            KindName::Builds => self.build(folder, clones)?,
             KindName::Caches => self.cache(folder)?,
-            KindName::Packages => self.packages(folder)?,
+            KindName::Packages => self.packages(folder, clones)?,
             KindName::Images => return Ok(Examined::Stays("an image is no folder".to_owned())),
         };
         // Who works in a clone reads its packages at any moment.
@@ -276,7 +274,7 @@ impl Disk<'_> {
         })
     }
 
-    fn build(&self, folder: &Path) -> io::Result<Examined> {
+    fn build(&self, folder: &Path, clones: &Clones<'_>) -> io::Result<Examined> {
         let build = BuildFolder(folder);
         if !build.is_cargos() {
             return Ok(Examined::Stays("it is no build folder of cargo's".to_owned()));
@@ -286,7 +284,7 @@ impl Disk<'_> {
             let Some(top) = self.clone_around(folder).filter(|top| folder.parent() == Some(top)) else {
                 return Ok(Examined::Stays("we don't know what it is, so it stays".to_owned()));
             };
-            if let Some(why) = self.clone_keeps(top, folder)? {
+            if let Some(why) = self.clone_keeps(top, folder, clones)? {
                 return Ok(Examined::Stays(why));
             }
         }
@@ -319,19 +317,15 @@ impl Disk<'_> {
     }
 
     /// Packages go only where the same ones are installed again.
-    fn packages(&self, folder: &Path) -> io::Result<Examined> {
+    fn packages(&self, folder: &Path, clones: &Clones<'_>) -> io::Result<Examined> {
         let (Some(top), Some(beside)) = (self.clone_around(folder), folder.parent()) else {
             return Ok(Examined::Stays("we don't know what it is, so it stays".to_owned()));
         };
-        if let Some(why) = self.clone_keeps(top, folder)? {
+        if let Some(why) = self.clone_keeps(top, folder, clones)? {
             return Ok(Examined::Stays(why));
         }
-        let clone = Clone {
-            top: &fs::canonicalize(top)?,
-            runner: self.runner,
-        };
-        let beside = fs::canonicalize(beside)?;
-        let again = clone.kept().and_then(|kept| kept.installs_again(&beside));
+        let (top, beside) = (fs::canonicalize(top)?, fs::canonicalize(beside)?);
+        let again = clones.kept(&top).and_then(|kept| kept.installs_again(&beside));
         match again.map_err(Disk::unanswered)? {
             true => Disk::whole(folder, Held::default()),
             false => Ok(Examined::Stays("we couldn't install exactly the same again".to_owned())),
@@ -397,19 +391,16 @@ impl Disk<'_> {
 
     /// Why the clone at `top` keeps `folder`; none for a clone of a named repository. What its owner changed there does
     /// not count: only what a program writes again goes.
-    fn clone_keeps(&self, top: &Path, folder: &Path) -> io::Result<Option<String>> {
-        let clone = Clone {
-            top: &fs::canonicalize(top)?,
-            runner: self.runner,
-        };
-        let Some(origin) = clone.origin() else {
+    fn clone_keeps(&self, top: &Path, folder: &Path, clones: &Clones<'_>) -> io::Result<Option<String>> {
+        let top = fs::canonicalize(top)?;
+        let Some(origin) = Clones::origin(&top) else {
             return Ok(Some("it belongs to no repository".to_owned()));
         };
         if !self.rules.repos.contains(&origin) {
             return Ok(Some(format!("we don't know its repository {origin}, so it stays")));
         }
         let folder = fs::canonicalize(folder)?;
-        let tracks = clone.kept().and_then(|kept| kept.tracks(&folder));
+        let tracks = clones.kept(&top).and_then(|kept| kept.tracks(&folder));
         if tracks.map_err(Disk::unanswered)? {
             return Ok(Some("it has a file that is part of the code".to_owned()));
         }
