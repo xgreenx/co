@@ -9,6 +9,8 @@ use co_core::{
     LookOpened,
     LookTaken,
     PANEL,
+    PrTagged,
+    PrUntagged,
     PushLetGo,
     PushRef,
     Verdict,
@@ -22,9 +24,11 @@ use co_core::{
 };
 use co_fixtures::tasks::{
     AT,
+    URL,
     assigned,
     blocker,
     commit_id,
+    pull,
     verdict_of,
 };
 use co_messages::answer::Asking;
@@ -403,6 +407,54 @@ fn a_line_that_its_log_cannot_read_is_taken_from_nobody() -> Outcome {
         assert!(
             matches!(taken, Err(NotHanded::Unread { .. })),
             "{folder}, {line}: {taken:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: let a member hand in a tag for what a change holds; let anybody take such a tag back, or the author one of a
+/// team lead; or refuse the author's.
+#[test]
+fn a_tag_for_what_a_change_holds_is_the_daemon_s_and_its_author_takes_it_back() -> Outcome
+{
+    let case = Case::open()?;
+    let tag = |importance: &str, holds: Option<&str>| PrTagged {
+        url: pull(URL),
+        importance: importance.to_owned(),
+        groups: Vec::new(),
+        holds: holds.map(str::to_owned),
+    };
+    let untag = |importance: &str| PrUntagged {
+        url: pull(URL),
+        importance: importance.to_owned(),
+        reason: Some("a test's own row".to_owned()),
+    };
+    let held = tag("design", Some("stored-shape: src/net.rs:1"));
+    for key in ["developer", "team-lead", "manager"] {
+        let line = case.event(key, held.clone())?;
+        let handed = case.adds(key, &case.log(), &line)?;
+        assert!(
+            matches!(handed, Err(NotHanded::Kind { .. })),
+            "{key}: {handed:?}"
+        );
+    }
+    case.desk.write_as("manager", held)?;
+    case.desk.write_as("manager", tag("security", None))?;
+    for (key, importance, may) in [
+        ("developer", "design", true),
+        ("team-lead", "design", true),
+        ("aud-9", "design", false),
+        ("developer", "security", false),
+        ("team-lead", "security", true),
+    ] {
+        let line = case.event(key, untag(importance))?;
+        let handed = case.adds(key, &case.log(), &line)?;
+        assert!(
+            match may {
+                true => handed.is_ok(),
+                false => matches!(handed, Err(NotHanded::Theirs { .. })),
+            },
+            "{key}, {importance}: {handed:?}"
         );
     }
     Ok(())

@@ -458,8 +458,7 @@ impl Company<'_> {
             let task = self.of_open_pr(write, pr)?;
             let note = task.tag_notes.get(pr).and_then(|notes| notes.get(importance));
             let by_content = matches!(note, Some(TagNote::Holds(_)));
-            let own = task.self_reviewer(pr) == Some(task.member_id(&self.session.id));
-            if !(by_content && own) {
+            if !task.takes_back(pr, importance, &self.session.id) {
                 self.member(&task, &[self.config.roles.holder(TEAM_LEAD)])?;
             }
             let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());

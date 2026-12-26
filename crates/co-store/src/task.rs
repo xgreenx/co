@@ -1482,6 +1482,24 @@ impl Task {
         self.prs.get(pr).map(String::as_str)
     }
 
+    /// Whether `member` may take the tag `importance` of `pr` back as its author: the tag is there for what the change
+    /// holds.
+    pub fn takes_back(
+        &self,
+        pr: &PullRequestRef,
+        importance: &str,
+        member: &str,
+    ) -> bool {
+        let note = self
+            .tag_notes
+            .get(pr)
+            .and_then(|notes| notes.get(importance));
+        matches!(note, Some(TagNote::Holds(_)))
+            && self
+                .self_reviewer(pr)
+                .is_some_and(|author| self.member_id(author) == self.member_id(member))
+    }
+
     /// Whether the work of `row` is the review of a request that someone outside the company opened.
     pub fn reviews_outside(&self, row: &Row) -> bool {
         row.review_of()
