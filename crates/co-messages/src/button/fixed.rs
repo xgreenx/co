@@ -253,6 +253,22 @@ impl Fixed<'_> {
                     stops,
                 })
             }
+            Act::Cancel { run, attempt, head } => {
+                let now = self.github.run(run)?;
+                let origin = Origin::of(&now, &run.repo);
+                let mut stops = now.moved(*attempt, head);
+                if now.completed() {
+                    stops.push(format!("The run has ended already, as {}.", now.state()));
+                }
+                let mut more = origin.facts(&now);
+                more.push(ShownPart::new("Stands", now.state()));
+                Ok(Found {
+                    more,
+                    says: None,
+                    doubts: Vec::new(),
+                    stops,
+                })
+            }
             Act::ApproveRun {
                 run,
                 attempt,

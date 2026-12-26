@@ -26,7 +26,7 @@ use co_command::ghapp::{
 };
 use co_command::git::GitSettings;
 use co_core::company::{CHECKOUT, OWNER};
-use co_core::{Acts, ActsError, Build, Command, CommandRunner, Env, System};
+use co_core::{Acts, ActsError, Build, Command, CommandRunner, Env, Kind, System};
 use co_fixtures::Program;
 use co_fixtures::clock::StoppedAt;
 use jiff::{SignedDuration, Timestamp};
@@ -372,8 +372,12 @@ fn a_token_may_do_what_its_call_needs_alone() {
     let github = FakeGitHub::new();
     let app = key.app(&github);
     let minted = |scope: Scope| app.token(REPO, scope).expect("a token");
-    assert_eq!(Scope::ALL.map(minted), [token(1), token(2), token(3)]);
-    assert_eq!(Scope::ALL.map(minted), [token(1), token(2), token(3)], "each is kept");
+    assert_eq!(Scope::ALL.map(minted), [token(1), token(2), token(3), token(4)]);
+    assert_eq!(
+        Scope::ALL.map(minted),
+        [token(1), token(2), token(3), token(4)],
+        "each is kept"
+    );
     let asked = github
         .calls()
         .into_iter()
@@ -384,13 +388,14 @@ fn a_token_may_do_what_its_call_needs_alone() {
             Permissions::of(&[("contents", "write")]),
             Permissions::of(&[("contents", "read"), ("issues", "write"), ("pull_requests", "write")]),
             Permissions::of(&[("contents", "write"), ("issues", "write"), ("pull_requests", "write")]),
+            Permissions::of(&[("actions", "write")]),
         ]
     );
     let request = "protocol=https\nhost=github.com\npath=ada/company\n";
     let login = app.credential(&pushes(""), request).expect("a login");
     assert!(login.contains(&token(1)), "git's is the one that pushes");
     app.forget(REPO, &token(1)).expect("it is forgotten");
-    assert_eq!(Scope::ALL.map(minted), [token(4), token(2), token(3)]);
+    assert_eq!(Scope::ALL.map(minted), [token(5), token(2), token(3), token(4)]);
 }
 
 /// The reading token and the writing one stand apart in the cache. Break: keep the reading one under a repository's
@@ -1385,4 +1390,16 @@ fn a_lists_next_page_is_read_from_its_link_and_only_on_githubs_api() {
         assert_eq!(linked(&format!("<{elsewhere}>; rel=\"next\"")).next, None);
     }
     assert_eq!(linked(&format!("<{DELIVERIES}?cursor=v1_9>; rel=\"prev\"")).next, None);
+}
+
+/// A run's start, its start again and its end go with a token that may do those alone; every other act keeps the
+/// token that writes code, issues and pull requests.
+///
+/// Break: give a rerun the token of a merge, and GitHub refuses it for want of `actions: write`.
+#[test]
+fn an_act_on_a_run_goes_with_a_token_that_may_write_actions_alone() {
+    assert_eq!(Scope::of(Kind::Apply).asks(), Permissions::of(&[("actions", "write")]));
+    for kind in [Kind::Merge, Kind::Approve, Kind::Release] {
+        assert_eq!(Scope::of(kind), Scope::Everything, "{kind:?}");
+    }
 }

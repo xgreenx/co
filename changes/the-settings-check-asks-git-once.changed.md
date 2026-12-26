@@ -1,0 +1,1 @@
+- **`co settings check` and `co update` read a page's files with one start of git,** not one for each file.

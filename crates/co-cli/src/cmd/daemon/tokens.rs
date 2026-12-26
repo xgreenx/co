@@ -31,6 +31,12 @@ impl Tokens {
                 if *scope == Scope::Push && !self.pushes(repo)? {
                     return Ok(Handed::None(format!("the App does not push to {repo}")));
                 }
+                // The daemon's own acts mint it: a manager's `co run again` or `co run stop`.
+                if *scope == Scope::Runs {
+                    return Ok(Handed::None(format!(
+                        "the App acts on runs of {repo} by a manager's order alone"
+                    )));
+                }
                 self.mint.token(repo, *scope).into()
             }
             Wanted::Account { account, age } => self.mint.reading(account, *age).into(),

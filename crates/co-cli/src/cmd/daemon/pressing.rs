@@ -8,7 +8,7 @@ use std::{io, slice, thread};
 
 use co_core::company::REPOSITORY;
 use co_core::daemon::{Handler, Serves as _};
-use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock};
+use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
 use co_github::{Act, AskAgain, Carry, FileDiff, Gh, Known, Mirrors, SecondLook};
 use co_ledger::stages::{Ask, Stages};
 use co_messages::button::Buttons;
@@ -33,6 +33,7 @@ use co_review::holds::{Holds, TellsStages};
 use co_review::state::Kept;
 use co_store::roster::Session;
 use co_store::store::Store;
+use co_store::task::Tasks as _;
 use co_watch::event::GitHubEvent;
 use co_watch::leftapprovals::LeftApprovalsDuty;
 use co_watch::offers::{Judges, OfferNews};
@@ -45,6 +46,9 @@ use super::Daemon;
 use super::serves::Serves;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::settings::head::HeadCheck;
+use crate::cmd::update::BUILDS;
+use crate::cmd::update::proofs::Proofs;
+use crate::cmd::update::version::Trials;
 use crate::main_head::MainHead;
 
 /// The folder in the daemon's state of the copies that a press on a mended pull request is judged in.
@@ -159,6 +163,19 @@ pub struct LiveLines {
     looks: LiveLooks,
 }
 
+impl LiveLines {
+    /// Whether the daemon itself linked `pr` as the request of a version, and brings the versions still, as `newest` of
+    /// the main branch says.
+    fn brings(&self, pr: &PullRequestRef, main: &MainHead<'_>, newest: &str) -> Result<bool, Refusal> {
+        let listing = self.looks.store.tasks()?;
+        let task = listing.task_of(&pr.into());
+        if task.and_then(|task| task.prs.get(pr)).is_none_or(|by| by != WATCHER) {
+            return Ok(false);
+        }
+        Ok(Trials::read(&main.file(newest, Trials::FILE)?)?.next.is_some())
+    }
+}
+
 /// The merge lines in the daemon's own mailroom.
 struct RoomLines<'l>(&'l Room);
 
@@ -174,7 +191,8 @@ impl LineJudges for LiveLines {
         let main = MainHead::of(&env, &self.looks.main);
         let head = main.newest()?;
         let config = main.gated_at(&head, &self.looks.config)?;
-        if !config.approvals.merge.by_itself().contains(&pr.repo) {
+        let brings = self.brings(pr, &main, &head)?;
+        if !brings && !config.approvals.merge.by_itself().contains(&pr.repo) {
             return Ok(Standing::ByHand);
         }
         let mains = main.mains(&head)?;
@@ -192,6 +210,7 @@ impl LineJudges for LiveLines {
             lines: &RoomLines(&self.looks.room),
             mains: &mains,
             files: &files,
+            own: brings,
         };
         let found = company.by_itself(&*self.looks.github, &by, pr)?;
         Ok(found.standing())
@@ -199,6 +218,11 @@ impl LineJudges for LiveLines {
 
     fn unstopped(&self, complete: &Complete) -> Result<(), Refusal> {
         let company = self.looks.company();
+        if complete.line.by == WATCHER {
+            let env = Env::current();
+            let LiveLooks { main, home, github, .. } = &self.looks;
+            Proofs::of(main, &env, &**github, &home.work().join(BUILDS)).merges(complete.act.head())?;
+        }
         Ok(company.unstopped_by_itself(&*self.looks.github, complete)?)
     }
 }
@@ -218,6 +242,7 @@ impl Looks for LiveLooks {
             Act::Approve { .. }
             | Act::StartWorkflow { .. }
             | Act::Rerun { .. }
+            | Act::Cancel { .. }
             | Act::ApproveRun { .. }
             | Act::PublishRelease { .. } => Ok(None),
         }

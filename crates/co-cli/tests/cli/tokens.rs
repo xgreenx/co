@@ -126,6 +126,18 @@ fn a_member_s_co_gets_the_token_it_asks_for() {
     assert_eq!(forgot, [("ada/company".to_owned(), "old".to_owned())]);
 }
 
+/// Break: hand out a token that starts, starts again and ends workflow runs.
+#[test]
+fn no_member_s_co_gets_a_token_that_acts_on_runs() {
+    let desk = Desk::new(Roster::Member);
+    let runs = Wanted::Repo {
+        repo: "ada/company".to_owned(),
+        scope: Scope::Runs,
+    };
+    let handed = desk.ask::<TokenRoute>(process::id(), &runs).expect("an answer");
+    assert!(matches!(handed, Handed::None(why) if why.contains("a manager's order alone")));
+}
+
 /// A run's own process has no session above it any more. Break: end at the walk's refusal.
 #[test]
 fn a_co_that_outlived_its_session_gets_one() {

@@ -845,6 +845,7 @@ fn a_call_is_taken_back_once_its_request_waits_for_no_review() {
             by: ARCHITECT.into(),
             at: "2026-12-17T10:00:00+00:00".parse().unwrap(),
             reason: "The index is missing.".into(),
+            finder: None,
         };
         seats.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
     };
