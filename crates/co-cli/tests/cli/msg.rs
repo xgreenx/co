@@ -1964,7 +1964,8 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
     let long = File::create(path("own/long.bin")).expect("a file");
     long.set_len(LARGEST + 1).expect("its length");
 
-    let handing = Handing::of(root.path());
+    let (home, store) = (Home::at(root.path()), StoreId::of(root.path()).expect("the store"));
+    let handing = Handing::of(&home, &store);
     let outbox = || Outbox {
         folder: path("own"),
         handing: handing.clone(),
@@ -1984,7 +1985,8 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
         let refused = outbox().store(&path(name), &asked_nothing).expect_err(why).to_string();
         assert!(refused.contains(why), "{name}: {refused}");
     }
-    assert!(!path("files").exists(), "a refused file is laid");
+    let files = home.members_dir(&store).join("files");
+    assert!(!files.exists(), "a refused file is laid");
 
     let sent = SentTo {
         id: id("M-0002"),
@@ -2062,7 +2064,7 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
             ("note.txt".to_owned(), "b".repeat(64))
         ]
     );
-    let left = fs::read_dir(path("files")).expect("the folder of what is handed over");
+    let left = fs::read_dir(&files).expect("the folder of what is handed over");
     assert_eq!(left.count(), 0, "what was laid stays");
 }
 
