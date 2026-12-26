@@ -22,6 +22,6 @@ impl Answer<FreeRoute> for Free {
             claude: None,
         };
         let roster = company.store.roster()?;
-        Ok(company.offered(company.standing(&roster)?)?)
+        Ok(company.can_take(company.standing(&roster)?)?)
     }
 }

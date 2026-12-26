@@ -140,7 +140,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// What `member` can take now.
-    pub fn offered(&self, member: &Member) -> Result<Offered, CompanyError> {
+    pub fn can_take(&self, member: &Member) -> Result<Offered, CompanyError> {
         Ok(Offered {
             free: self.free_rows(member)?.to_string(),
             unread: self.unread_merges(member)?.to_string(),
