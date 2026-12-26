@@ -93,16 +93,6 @@ impl Proofs<'_> {
         builds.join("versions")
     }
 
-    /// The program of the version of `commit` that lies for its trial, in the update's folder `builds`.
-    pub(crate) fn program(builds: &Path, commit: &Sha) -> Result<PathBuf, Refusal> {
-        let checkout = Proofs::folder_in(builds).join(commit.as_str()).join(CHECKOUT);
-        let program = checkout.join("bin").join(Tree::in_files(&checkout)?.binary());
-        match program.is_file() {
-            true => Ok(program),
-            false => Err(Refusal::new(format!("no program lies tried at {}", program.display()))),
-        }
-    }
-
     /// The folder of the trial of `version`.
     pub(crate) fn own(&self, version: &Commit) -> PathBuf {
         self.folder.join(version.rev.as_str())

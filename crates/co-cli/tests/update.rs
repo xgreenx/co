@@ -21,10 +21,8 @@ use std::time::Duration;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 use co_cli::cmd::daemon::Daemon;
-use co_cli::cmd::daemon::managers::{Leads, Managers};
-use co_cli::cmd::daemon::rehearsals::Rehearsals;
+use co_cli::cmd::daemon::managers::Managers;
 use co_cli::cmd::settings::Setting;
-use co_cli::cmd::update::duties::{Fault, Rehearse, Rehearsed, Rehearses};
 use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
 use co_cli::cmd::update::proofs::Proofs;
@@ -3098,12 +3096,11 @@ struct Office {
     store: Arc<Store>,
 }
 
-/// Two managers, a team lead and a developer.
+/// Two managers and a developer.
 static STAFF: LazyLock<String> = LazyLock::new(|| {
     [
         hired("2026-12-17T10:00:00+00:00", "local_m1", "manager-1", "manager"),
         hired("2026-12-17T10:00:00+00:00", "local_m2", "manager-2", "manager"),
-        hired("2026-12-17T10:00:00+00:00", "local_lead", "lead-1", "team-lead"),
         hired("2026-12-17T10:00:00+00:00", "local_dev", "dev-1", "developer"),
     ]
     .map(|line| line + "\n")
@@ -3210,57 +3207,6 @@ fn a_failure_tells_each_manager_once_until_its_tree_or_step_changes() {
         );
     }
     assert_eq!(office.inbox("local_dev"), []);
-}
-
-/// Breaks: send it to the managers; name no report; take a rehearsal that did not run through for a bad version.
-#[test]
-fn a_team_lead_hears_what_the_rehearsal_of_a_version_found() {
-    let office = Office::open();
-    let leads = Leads(Arc::new(office.managers()));
-    let commit = "a".repeat(40);
-    let rehearsed = Rehearsed {
-        version: "0.3.0".parse().expect("a version"),
-        commit: commit.parse().expect("a commit"),
-        faults: vec![Fault::Flood(11), Fault::Restless(6)],
-        midnight: true,
-    };
-    let unrehearsed = Rehearsed {
-        faults: vec![Fault::Unrehearsed],
-        ..rehearsed.clone()
-    };
-
-    leads.serve(rehearsed).expect("it is told");
-    leads.serve(unrehearsed).expect("it is told");
-
-    let inbox = office.inbox("local_lead");
-    let [sent, unknown] = inbox.as_slice() else {
-        panic!("two messages: {inbox:?}");
-    };
-    let report = office
-        .home
-        .work()
-        .join("co-update/versions")
-        .join(&commit)
-        .join("duties.log");
-    for told in [sent, unknown] {
-        assert!(told.text.contains(&report.display().to_string()), "{}", told.text);
-    }
-    assert!(
-        unknown.text.contains("co 0.3.0 was not rehearsed") && !unknown.text.contains("go back"),
-        "{}",
-        unknown.text
-    );
-    assert!(sent.sender == WATCHER && !sent.notice, "{sent:?}");
-    for words in [
-        "co 0.3.0 failed",
-        "sent 11 messages",
-        "took 6 % of a core",
-        "A day began meanwhile",
-        &commit,
-    ] {
-        assert!(sent.text.contains(words), "{words}: {}", sent.text);
-    }
-    assert_eq!(office.inbox("local_m1"), []);
 }
 
 /// The failure told last is answered before the log is read, as each merge on main repeats it. Break: `Managers::tell`
@@ -3633,10 +3579,6 @@ struct Versions {
     gone: bool,
     /// The programs that were tried.
     tried: Mutex<Vec<PathBuf>>,
-    /// Each commit whose duties were rehearsed, with its program.
-    rehearsed: Mutex<Vec<String>>,
-    /// Whether GitHub gives no answer as a rehearsal is to start.
-    unanswered: bool,
     /// Whether a trial fails.
     faulty: bool,
     /// Whether no link succeeds.
@@ -3733,8 +3675,6 @@ impl Versions {
             squashes: false,
             gone: false,
             tried: Mutex::default(),
-            rehearsed: Mutex::default(),
-            unanswered: false,
             faulty: false,
             unlinked: false,
             row: None,
@@ -3861,7 +3801,6 @@ impl Versions {
             },
             requests: self,
             trial: self,
-            rehearses: self,
             work,
             up_within: Duration::from_secs(3),
         };
@@ -3911,17 +3850,6 @@ impl Tries for Versions {
             true => Err(Refusal::new("gate: a take is not refused")),
             false => Ok(()),
         }
-    }
-}
-
-impl Rehearses for Versions {
-    /// Notes the version whose duties are rehearsed.
-    fn rehearse(&self, asked: &Rehearse) -> Result<(), Refusal> {
-        if self.unanswered {
-            return Err(Refusal::new("GitHub gave no answer"));
-        }
-        self.rehearsed.lock().whole().push(asked.commit.to_string());
-        Ok(())
     }
 }
 
@@ -3985,56 +3913,6 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     // The version before is not tried again: it has served.
     let tried = versions.tried.lock().whole().clone();
     assert_eq!(tried.len(), 1);
-    let rehearsed = versions.rehearsed.lock().whole().clone();
-    assert_eq!(rehearsed, [versions.commits[1].clone()]);
-}
-
-/// The daemon starts the rehearsal of a version that lies tried, by the program that it finds from the commit. Breaks: start
-/// one beside another of the same version; keep one that did not start for one under way; take a commit that was never
-/// tried; start a program without a signed record.
-#[test]
-fn the_daemon_rehearses_a_version_that_lies_tried_once_at_a_time() {
-    let versions = Versions::open("");
-    versions.go("next").expect("a request");
-    let work = versions.checkout._folder.path();
-    let (says, co) = (work.join("says"), work.join("rehearses"));
-    assert!(Command::new("mkfifo").arg(&says).status().expect("mkfifo").success());
-    fs::write(&co, format!("#!/bin/sh\necho \"$@\" > '{}'\n", says.display())).expect("a program");
-    fs::set_permissions(&co, Permissions::from_mode(0o755)).expect("its mode");
-    let by = |co: &Path| Rehearsals {
-        github: Arc::new(versions.world().0),
-        co: co.to_owned(),
-        main: versions.checkout.root.clone(),
-        builds: work.join("co-update"),
-        under_way: Arc::default(),
-    };
-    let asked = Rehearse {
-        version: "0.3.0".parse().expect("a version"),
-        commit: versions.commits[1].parse().expect("a commit"),
-    };
-
-    by(&co).serve(asked.clone()).expect("it starts");
-    let said = fs::read_to_string(&says).expect("its words");
-    let program = versions.tried.lock().whole()[0].clone();
-    assert_eq!(
-        said.trim_end(),
-        format!("update duties 0.3.0 {} {}", asked.commit, program.display())
-    );
-
-    let broken = by(&work.join("missing"));
-    broken.serve(asked.clone()).expect_err("no such program");
-    assert!(broken.under_way.lock().whole().is_empty());
-    broken.under_way.lock().whole().insert(asked.commit.clone());
-    broken.serve(asked.clone()).expect("one is under way");
-
-    let untried = Rehearse {
-        commit: "a".repeat(40).parse().expect("a commit"),
-        ..asked.clone()
-    };
-    by(&co).serve(untried).expect_err("it was never tried");
-    fs::write(&program, "another").expect("a program in its place");
-    let another = by(&co).serve(asked).expect_err("no record of it").to_string();
-    assert!(another.contains("no record"), "{another}");
 }
 
 /// Breaks: take the newest version before the open request; take a draft for a release.
@@ -4102,20 +3980,6 @@ fn next_waits_for_an_answer_after_a_trial_that_failed() {
     assert!(done.starts_with("nothing newer than "), "{done}");
     assert!(unasked.contains("nothing waits for --done"), "{unasked}");
     assert_eq!(versions.tried.lock().whole().len(), 1);
-}
-
-/// Break: take a rehearsal that did not start for a failed trial.
-#[test]
-fn next_tries_a_version_again_whose_rehearsal_did_not_start() {
-    let mut versions = Versions::open("");
-    versions.unanswered = true;
-    let stopped = versions.go("next").expect_err("no rehearsal").to_string();
-    assert!(stopped.contains("GitHub gave no answer"), "{stopped}");
-    assert_eq!(versions.branches(), "");
-
-    versions.unanswered = false;
-    versions.go("next").expect("a request");
-    assert_eq!(versions.branches(), "co-0.3.0");
 }
 
 /// Break: wait for an answer about the version that serves.

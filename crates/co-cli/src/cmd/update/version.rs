@@ -29,7 +29,6 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::beside::ACTS;
-use super::duties::{Rehearse, Rehearses};
 use super::faults::Faults;
 use super::fetch::{Release, Version};
 use super::live::{CompanyRequests, Offer, Offered, Requests};
@@ -45,8 +44,6 @@ use crate::{Checked, Command as CliCommand, Context};
 const FILE: &str = "version.toml";
 /// The link of its request, in the folder of its trial.
 pub(crate) const REQUEST: &str = "request.json";
-/// What the rehearsal of its duties said, beside it.
-const REHEARSED: &str = "duties.log";
 /// The new faults that its looks named, beside it.
 const FAULTS: &str = "faults.json";
 /// Where a way that is under way is to.
@@ -143,8 +140,6 @@ pub(crate) enum Stage {
     Fetch,
     Pin,
     Trial,
-    /// It did not start, which says nothing of the version.
-    Rehearsal,
     Request,
     Merge,
     Install,
@@ -158,7 +153,6 @@ impl fmt::Display for Stage {
             Stage::Fetch => "fetch",
             Stage::Pin => "pin",
             Stage::Trial => "trial",
-            Stage::Rehearsal => "rehearsal",
             Stage::Request => "request",
             Stage::Merge => "merge",
             Stage::Install => "install",
@@ -288,8 +282,6 @@ pub struct Way<'a> {
     pub requests: &'a dyn Requests,
     /// Who tries its program.
     pub trial: &'a dyn Tries,
-    /// Who rehearses its duties.
-    pub rehearses: &'a dyn Rehearses,
     /// The members' work folder, which holds the log.
     pub work: &'a Path,
     /// How long the restarted services may take to pass a look.
@@ -329,7 +321,6 @@ impl CliCommand for VersionArgs {
             },
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,
-            rehearses: &tell,
             work: &work,
             up_within: UP_WITHIN,
         };
@@ -479,12 +470,6 @@ impl Way<'_> {
     /// The folder of the trials, one for each commit.
     pub(crate) fn folder(&self) -> PathBuf {
         Proofs::folder_in(&self.update.builds)
-    }
-
-    /// The report of the last rehearsal that `co version` began of the version of `commit`, in the update's folder
-    /// `builds`.
-    pub(crate) fn report(builds: &Path, commit: &Sha) -> PathBuf {
-        Proofs::folder_in(builds).join(commit.as_str()).join(REHEARSED)
     }
 
     /// What this machine kept of the versions.
@@ -659,18 +644,6 @@ impl Way<'_> {
             back: matches!(next.made, Made::Merge(_)),
         };
         self.proofs().passed(&next.commit, &record).at(Stage::Trial)?;
-        if let Made::Release(version) = &next.made {
-            let asked = Rehearse {
-                version: version.clone(),
-                commit: next.commit.rev.clone(),
-            };
-            self.rehearses.rehearse(&asked).at(Stage::Rehearsal)?;
-            let log = Way::report(&self.update.builds, &asked.commit);
-            let log = log.display();
-            out.print(format_args!(
-                "its duties are rehearsed beside it, for about 13 minutes: {log}\n"
-            ))?;
-        }
         main.git(&["fetch", "--quiet", "--no-write-fetch-head", &shown, "HEAD"])
             .at(Stage::Request)?;
         let to = format!("+{tried}:refs/heads/{}", next.branch);

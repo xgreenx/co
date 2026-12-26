@@ -1,6 +1,5 @@
 //! The messages members send and what ends them.
 
-use std::env;
 use std::sync::Arc;
 
 use co_core::Refusal;
@@ -20,13 +19,11 @@ use co_watch::calls::CalledSends;
 use super::Handlers;
 use crate::cmd::daemon::Daemon;
 use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::managers::{Leads, Managers};
-use crate::cmd::daemon::rehearsals::Rehearsals;
-use crate::cmd::update::BUILDS;
+use crate::cmd::daemon::managers::Managers;
 
 impl Common<'_> {
-    /// The handlers of a message sent, taken or resolved, of the lists of what is waited for, and of the notices
-    /// of a failed update and of a rehearsal, which it starts too.
+    /// The handlers of a message sent, taken or resolved, of the lists of what is waited for, and of the notice
+    /// of a failed update.
     pub fn sends(&self) -> Result<Handlers, Refusal> {
         let Daemon { home, .. } = self.daemon;
         let state = home.state_dir(&self.daemon.id);
@@ -58,19 +55,9 @@ impl Common<'_> {
             sending: sending.clone(),
             board: self.board.clone(),
         };
-        let managers = Arc::new(Managers::of(&sending, home, &state));
-        let co = env::current_exe().map_err(|e| Refusal::new(format!("the program of co: {e}")))?;
-        let rehearsals = Rehearsals {
-            github: self.github.clone(),
-            co,
-            main: self.daemon.main.clone(),
-            builds: home.work().join(BUILDS),
-            under_way: Arc::default(),
-        };
+        let managers = Managers::of(&sending, home, &state);
         Ok(vec![
-            Arc::new(rehearsals),
-            Arc::new(Leads(Arc::clone(&managers))),
-            managers,
+            Arc::new(managers),
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(self.board.clone()),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
