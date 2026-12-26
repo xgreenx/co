@@ -32,13 +32,10 @@ use co_page::{
     gripes::GripesRoute,
     history::HistoryRoute,
     look::LookRoute,
-    mail::MailRoute,
-    members::MembersRoute,
     merges::MergeTitlesRoute,
     notes::NotesRoute,
     roles::RolesRoute,
     rows::RowsRoute,
-    steps::StepsRoute,
     stream::{
         Held,
         Stream,
@@ -46,10 +43,7 @@ use co_page::{
         Topic,
     },
     switches::SwitchesRoute,
-    table::TableRoute,
     talk::TalkRoute,
-    tasks::TasksRoute,
-    waits::WaitsRoute,
     wishes::WishesRoute,
 };
 use co_watch::versions::VersionsRoute;
@@ -141,24 +135,8 @@ pub(crate) struct Question {
 }
 
 /// Every one a page may ask.
-pub(crate) const QUESTIONS: [Question; 24] = [
-    Question::whole::<TasksRoute>(
-        Holds::Nothing,
-        include_str!("../answers/page.tasks.json"),
-    ),
-    Question::whole::<TableRoute>(
-        Holds::Nothing,
-        include_str!("../answers/page.table.json"),
-    ),
+pub(crate) const QUESTIONS: [Question; 18] = [
     Question::of::<RowsRoute>(Holds::Nothing, include_str!("../answers/page.rows.json")),
-    Question::whole::<WaitsRoute>(
-        Holds::Secret,
-        include_str!("../answers/page.waits.json"),
-    ),
-    Question::whole::<MembersRoute>(
-        Holds::Nothing,
-        include_str!("../answers/page.members.json"),
-    ),
     Question::whole::<MergeTitlesRoute>(
         Holds::Nothing,
         include_str!("../answers/page.merge_titles.json"),
@@ -178,10 +156,6 @@ pub(crate) const QUESTIONS: [Question; 24] = [
         include_str!("../answers/disk.look.json"),
     ),
     Question::of::<TalkRoute>(Holds::Nothing, include_str!("../answers/page.talk.json")),
-    Question::whole::<MailRoute>(
-        Holds::Nothing,
-        include_str!("../answers/page.mail.json"),
-    ),
     Question::of::<HistoryRoute>(
         Holds::Nothing,
         include_str!("../answers/page.history.json"),
@@ -205,10 +179,6 @@ pub(crate) const QUESTIONS: [Question; 24] = [
     Question::of::<DeploysRoute>(
         Holds::Nothing,
         include_str!("../answers/page.deploys.json"),
-    ),
-    Question::of::<StepsRoute>(
-        Holds::Nothing,
-        include_str!("../answers/page.steps.json"),
     ),
     Question::whole::<VersionsRoute>(
         Holds::Nothing,

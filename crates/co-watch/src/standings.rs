@@ -496,6 +496,16 @@ impl Told {
         Some(told.collect())
     }
 
+    /// The head of each open request that an open task links, a draft's too.
+    pub fn linked_heads(&self) -> BTreeMap<PullRequestRef, Sha> {
+        let open = self
+            .requests
+            .iter()
+            .filter(|(pr, one)| one.open() && self.links(pr));
+        open.filter_map(|(pr, one)| Some((pr.clone(), one.ci.as_ref()?.head.clone())))
+            .collect()
+    }
+
     /// Whether an open task links `pr`, so that [`Told::carried`] tells of its verdicts.
     pub fn links(&self, pr: &PullRequestRef) -> bool {
         self.tasks

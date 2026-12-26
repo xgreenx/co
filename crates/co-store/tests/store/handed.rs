@@ -15,6 +15,7 @@ use std::{
 use co_core::{
     Blocker,
     Body,
+    Created,
 };
 use co_fixtures::{
     store::GitStore,
@@ -259,8 +260,18 @@ fn two_new_tasks_never_get_one_number() -> Outcome {
         routing: folder.routing(),
         carry: &mut NoCarry,
     };
-    let task =
-        store.write(|write| write.create("ours", &[], writer.again(), folder.build()))?;
+    let task = store.write(|write| {
+        write.create(
+            Created {
+                title: "ours".into(),
+                repos: vec![],
+                differs: None,
+            },
+            "",
+            writer.again(),
+            folder.build(),
+        )
+    })?;
     assert_eq!(task.id, "T-0002");
     assert_eq!(folder.store().load("T-0001")?.title, "theirs");
     assert_eq!(folder.store().load("T-0002")?.title, "ours");
@@ -281,6 +292,35 @@ fn a_refusal_and_an_empty_write_are_handed_to_nobody() -> Outcome {
     assert_eq!(store.write(|_| Ok::<_, StoreError>(7))?, 7);
     assert_eq!(applier.made(), []);
     assert_eq!(folder.store().read_log("gripes")?, "");
+    Ok(())
+}
+
+/// A write lands its log before its plan, so a decision beside it may find the plan new and the log old. Breaks: let a
+/// refusal stand that was decided so; or decide a refusal anew that no write was beside.
+#[test]
+fn a_refusal_from_half_a_write_is_decided_anew() -> Outcome {
+    let folder = TaskFolder::open();
+    let task = folder.create("a task", &session("local_a")).id;
+    let theirs = Store::folder(folder.root());
+    let applier = Applier::of(Store::folder(folder.root()), []);
+    let store = Store::folder(folder.root()).handing(applier);
+    let mut asked = Vec::new();
+    let refused = store.write(|write| {
+        let events = write.load(&task)?.events.len();
+        if asked.is_empty() {
+            let writer = Writer {
+                session: &session("local_b"),
+                routing: folder.routing(),
+                carry: &mut NoCarry,
+            };
+            theirs.append(&task, |_| Ok::<_, LoadError>(body("B1")), writer, None)?;
+        }
+        asked.push(events);
+        Err::<Infallible, LoadError>(StoreError::NotTaken(events.to_string()).into())
+    });
+    assert_eq!(asked, [asked[0], asked[0] + 1]);
+    let refused = refused.expect_err("a refusal").to_string();
+    assert!(refused.contains(&asked[1].to_string()), "{refused}");
     Ok(())
 }
 

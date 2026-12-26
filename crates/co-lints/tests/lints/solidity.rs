@@ -3,15 +3,18 @@
 use std::{
     fs,
     path::Path,
+    sync::LazyLock,
 };
 
 use co_core::{
+    Build,
     Command,
     CommandRunner,
     Done,
     RunError,
 };
 use co_lints::{
+    LintRules,
     Linted,
     Solidity,
     Texts,
@@ -22,6 +25,22 @@ const HOLES: &str = include_str!("contracts/Holes.sol");
 const TREES: &str = include_str!("contracts/trees.json");
 pub(crate) const FORGE: &str =
     r#"{"src":"src","remappings":[],"solc":"0.8.33","evm_version":"osaka"}"#;
+
+/// The sha256 of the empty file that stands for a compiler.
+const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+/// Rules that let it start.
+static RULES: LazyLock<LintRules> = LazyLock::new(|| rules(&solc(EMPTY)));
+
+/// The settings that let the file with `sum` start as solc 0.8.33.
+fn solc(sum: &str) -> String {
+    format!("[solc]\n\"0.8.33\" = [\"{sum}\"]\n")
+}
+
+fn rules(settings: &str) -> LintRules {
+    let build = tempfile::tempdir().expect("a folder");
+    fs::write(build.path().join("lints.toml"), settings).expect("the settings");
+    LintRules::of(&Build::at(build.path())).expect("they read")
+}
 
 /// Stands in for forge, which prints its first text, and for solc, which prints its second whatever it is asked.
 pub(crate) struct Printed(pub(crate) &'static str, pub(crate) &'static str);
@@ -52,6 +71,7 @@ impl Printed {
             clone: home,
             home,
             runner: self,
+            rules: &RULES,
         }
     }
 
@@ -175,4 +195,28 @@ fn a_side_before_that_does_not_read_is_named_as_that() {
             "the contracts below ./chain/: as they stood before the change, with the settings and the libraries of now: solc refuses them: Error: the old pragma"
         ]
     );
+}
+
+/// Breaks: start a compiler whose file is another than the settings name, or one of a version that they do not name; or
+/// call its contracts read.
+#[test]
+fn a_compiler_starts_only_with_a_sum_that_the_settings_name() {
+    let other = "0".repeat(64);
+    for settings in [String::new(), solc(&other)] {
+        let rules = rules(&settings);
+        // What it would print is no answer of solc.
+        let printed = Printed(FORGE, "it started");
+        let contracts = Solidity {
+            rules: &rules,
+            ..printed.contracts()
+        };
+        let after = Printed::texts(&[("src/Holes.sol", HOLES)]);
+        let all = contracts.read(&Printed::texts(&[]), &after).linted;
+        assert!(all.read.is_empty() && all.finds.is_empty());
+        let [why] = &all.unread[..] else {
+            panic!("one project: {:?}", all.unread)
+        };
+        assert!(why.contains("names no sum of solc 0.8.33"), "{why}");
+        assert!(why.contains(EMPTY), "{why}");
+    }
 }

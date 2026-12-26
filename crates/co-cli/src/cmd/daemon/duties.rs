@@ -8,6 +8,7 @@ mod calls;
 mod checks;
 mod closed_places;
 mod conflicts;
+mod content_seats;
 mod costs;
 mod crowded;
 mod days;
@@ -120,6 +121,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["conflicts"],
         start: |starting| starting.conflicts(),
+    },
+    Timed {
+        names: &["content-seats"],
+        start: |starting| starting.content_seats(),
     },
     Timed {
         names: &["costs"],

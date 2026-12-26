@@ -82,6 +82,14 @@ pub enum LintMode {
 }
 
 impl Lint {
+    /// What a change adds or leaves behind without a caller outside tests. Whoever holds an index of who calls whom finds it.
+    pub const NO_CALLER: Lint = Lint {
+        name: "no-caller",
+        question: "Who calls it? Else take it out.",
+        starts: LintMode::Told,
+        reads: &[".rs"],
+        finds: Finds::InChange,
+    };
     /// Every lint.
     pub const ALL: &[Lint] = &[
         Lint {
@@ -191,6 +199,7 @@ impl Lint {
             reads: &[".sol"],
             finds: Finds::InChange,
         },
+        Lint::NO_CALLER,
     ];
 
     /// The lint called `name`; none where there is none, as of a later version.
@@ -229,7 +238,7 @@ impl Lint {
     }
 
     /// Whether it reads the file at `path`.
-    pub(crate) fn reads(&self, path: &str) -> bool {
+    pub fn reads(&self, path: &str) -> bool {
         self.reads.iter().any(|end| path.ends_with(end))
     }
 
@@ -267,6 +276,9 @@ struct Settings {
     /// By the lint's name. One that is not named does what it starts with.
     #[serde(default)]
     lint: BTreeMap<LintName, OfLint>,
+    /// By the version of solc, the sha256 of each file that may be it, in hex: one for each kind of machine.
+    #[serde(default)]
+    solc: BTreeMap<String, Vec<String>>,
 }
 
 impl Settings {
@@ -335,6 +347,15 @@ impl LintRules {
             Some(name) => Err(LintsError::NoLint(name.clone())),
             None => Ok(LintRules(settings.filter(|settings| settings.asked))),
         }
+    }
+
+    /// The sha256 of each file that may be solc `version`; empty where the settings name none.
+    pub(crate) fn solc(&self, version: &str) -> &[String] {
+        let sums = self
+            .0
+            .as_ref()
+            .and_then(|settings| settings.solc.get(version));
+        sums.map_or(&[], Vec::as_slice)
     }
 
     /// Whether the author of a change is asked about what they find.

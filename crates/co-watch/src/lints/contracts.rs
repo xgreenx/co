@@ -112,7 +112,7 @@ impl Contracts<'_> {
             .map_err(|_| NoClone)?;
         let clone = PathBuf::from(top.trim_end());
         let start = self.start(change).ok_or(NoClone)?;
-        let given = self.read(&clone, &start, change);
+        let given = self.read(&clone, &start, change, rules);
         Ok(given.unwrap_or_else(|why| Some(Given::unread(&clone, why))))
     }
 
@@ -128,6 +128,7 @@ impl Contracts<'_> {
         clone: &Path,
         start: &Sha,
         change: &LintAsk,
+        rules: &LintRules,
     ) -> Result<Option<Given>, RunError> {
         let head = &change.head;
         let (from, to) = (start.to_string(), head.to_string());
@@ -143,6 +144,7 @@ impl Contracts<'_> {
             clone,
             home: self.home,
             runner: self.runner,
+            rules,
         };
         let (before, after) = (self.texts(clone, start)?, self.texts(clone, head)?);
         Ok(Some(Given {
@@ -190,7 +192,12 @@ impl Contracts<'_> {
             runner: self.runner,
         };
         let paths = files.paths()?;
-        files.texts(paths.lines().filter(|path| Solidity::reads(path)))
+        files.texts(
+            paths
+                .iter()
+                .map(String::as_str)
+                .filter(|path| Solidity::reads(path)),
+        )
     }
 
     fn git(&self, args: &[&str]) -> Result<String, RunError> {

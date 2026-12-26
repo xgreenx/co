@@ -69,6 +69,7 @@ use super::{
     duties::{
         Handover,
         Left,
+        Sandbox,
     },
     version::Tail,
 };
@@ -103,7 +104,8 @@ const THREAD: &str = "threads/trial-trial-1.md";
 
 /// Who tries the program of a version.
 pub trait Tries {
-    /// Tries `program`, which reads its settings beside it. Refused at the first step that fails, by its name.
+    /// Tries `program`, which reads its settings beside it. Refused at the first step that fails, by its name, and where
+    /// a step could not be tried.
     fn run(&self, program: &Path) -> Result<Passed, Refusal>;
 }
 
@@ -114,7 +116,7 @@ pub enum Passed {
     Read(usize),
     /// None: no version serves here.
     NoneServes,
-    /// None: no sandbox to run the duties in starts here.
+    /// None: this system has no sandbox to run the duties in.
     NoSandbox,
 }
 
@@ -127,9 +129,9 @@ impl fmt::Display for Passed {
             Passed::NoneServes => {
                 f.write_str("read no record, for no version serves here")
             }
-            Passed::NoSandbox => {
-                f.write_str("read no record, for no sandbox for the duties starts here")
-            }
+            Passed::NoSandbox => f.write_str(
+                "read no record, for this system has no sandbox for the duties",
+            ),
         }
     }
 }
@@ -157,15 +159,17 @@ impl Trial {
         }
     }
 
-    /// What the program of `place` reads of the one that serves.
-    fn reads(&self, place: &Place) -> Result<Passed, Refusal> {
+    /// What the program of `place` reads of the one that serves; none where that could not be tried.
+    fn reads(&self, place: &Place) -> Result<Option<Passed>, Refusal> {
         if !self.before.exists() {
-            return Ok(Passed::NoneServes);
+            return Ok(Some(Passed::NoneServes));
         }
-        if !Handover::has_sandbox()
-            .map_err(|why| Refusal::new(format!("records: the sandbox: {why}")))?
-        {
-            return Ok(Passed::NoSandbox);
+        let sandbox = Handover::sandbox()
+            .map_err(|why| Refusal::new(format!("records: the sandbox: {why}")))?;
+        match sandbox {
+            Sandbox::Starts => {}
+            Sandbox::Within => return Ok(None),
+            Sandbox::Unknown => return Ok(Some(Passed::NoSandbox)),
         }
         let handover = Handover {
             home: &self.home,
@@ -175,7 +179,7 @@ impl Trial {
         let left =
             handover.left_by(&self.before, &place.program, &place.folder.join("r"));
         left.and_then(Left::read)
-            .map(Passed::Read)
+            .map(|records| Some(Passed::Read(records)))
             .map_err(|why| Refusal::new(format!("records: {why}")))
     }
 }
@@ -213,7 +217,13 @@ impl Tries for Trial {
         let passed = self.reads(&place).map_err(stays)?;
         place.steps().map_err(stays)?;
         fs::remove_dir_all(&folder).map_err(at)?;
-        Ok(passed)
+        passed.ok_or_else(|| {
+            Refusal::new(
+                "not tried: the records that the version before left. Their duties run in a sandbox, and none starts \
+                 inside another one, such as the lock on this session's commands. Each other step passed. Run it from a \
+                 session or a terminal outside the lock, or leave it to the daemon, which tries each version it brings",
+            )
+        })
     }
 }
 
@@ -466,6 +476,8 @@ impl Place<'_> {
             "Trial",
             "--repo",
             "trial/trial",
+            "--goal",
+            "The new version keeps the flow of a task.",
             "--pin",
             base,
         ];

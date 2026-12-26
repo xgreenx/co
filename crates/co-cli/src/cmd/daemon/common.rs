@@ -90,6 +90,7 @@ use co_watch::{
         Built,
         Program,
     },
+    rowruns::RowRuns,
     standings::OpenRequests,
     train::TrainNews,
     unnamed::StoreScreens,
@@ -192,6 +193,8 @@ pub struct Common<'d> {
     pub board: CallBoard,
     /// The judge of how many requests are open, for who opens one more and for the duty.
     pub crowd: Arc<Crowd<Gh>>,
+    /// When the runs of each row waited and went.
+    pub row_runs: Arc<RowRuns>,
     /// Where members ask for Docker's machine; none where no settings describe one.
     pub docker: Option<DockerDesk>,
     /// What is heard of Docker; none without its keeper.
@@ -287,6 +290,9 @@ impl<'d> Common<'d> {
             clock: clock.clone(),
             runs: queue,
         };
+        let row_runs = Runs::home(&daemon.home)
+            .inspect_err(|error| tracing::error!(%error, "co daemon: the time of no row tells of its runs"))
+            .ok();
         let built = Provenance::here().commit().map(
             |commit| -> Result<Arc<dyn Program>, Refusal> {
                 let copies = daemon.mirrors(CopyUse::Programs);
@@ -332,6 +338,7 @@ impl<'d> Common<'d> {
             calls: CallNews::of(Arc::clone(&room)),
             board,
             crowd: Arc::new(crowd),
+            row_runs: Arc::new(RowRuns::of(row_runs)),
             docker: docker.map(DockerKeep::desk),
             docker_heard: docker.map(DockerKeep::heard),
             room,

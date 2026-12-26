@@ -470,6 +470,7 @@ dependencies = [
  "co-messages",
  "co-page",
  "co-reader",
+ "co-research",
  "co-review",
  "co-roles",
  "co-run",
@@ -666,9 +667,11 @@ dependencies = [
  "cargo_metadata",
  "co-core",
  "cpd-core",
+ "hex",
  "proc-macro2",
  "serde",
  "serde_json",
+ "sha2",
  "similar",
  "syn 3.0.10",
  "tempfile",
@@ -769,6 +772,24 @@ dependencies = [
  "toml",
  "tracing",
  "unicode-normalization",
+]
+
+[[package]]
+name = "co-research"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "co-fixtures",
+ "co-review",
+ "co-staff",
+ "co-sys",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]

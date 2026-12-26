@@ -93,8 +93,8 @@ use crate::github::{
 pub const FRESH: Duration = Duration::from_secs(60);
 /// The compares of commit pairs a [`Known`] keeps: they never change, and each pass asks for the same few.
 pub const KEPT_COMPARES: NonZeroUsize = NonZeroUsize::new(256).expect("not zero");
-/// How many bytes of patches those hold at most where nobody says otherwise ([`Known::holding`]): past it the ones asked for
-/// longest ago go.
+/// How many bytes of patches those hold at most where nobody says otherwise ([`Copies::holding`]): past it the ones asked
+/// for longest ago go.
 pub const KEPT_PATCHES: usize = 32 << 20;
 
 /// Each merge of a base commit already judged, by repository, base branch and merge commit: the earlier head it
@@ -131,9 +131,9 @@ pub type SharedClock = Box<dyn Fn() -> Duration + Send + Sync>;
 #[derive(Debug, Clone)]
 pub struct Known {
     root: PathBuf,
-    /// Each compare of two commits, or why GitHub's list of its files is no whole one.
+    /// Each compare of two commits by the GitHub at hand, or why its list of the files is no whole one.
     compares: Arc<Mutex<Compares>>,
-    /// Who makes them; none where the GitHub at hand does.
+    /// Who makes them in its place, and keeps them.
     by: Option<Arc<dyn TellsCompares>>,
     /// Whether the GitHub at hand is asked which commit holds which, whoever makes the compares.
     merges: bool,
@@ -147,19 +147,6 @@ impl Known {
             compares: Arc::new(Mutex::new(Compares::default())),
             by: None,
             merges: false,
-        }
-    }
-
-    /// The same with compares that hold up to `patches` bytes of patches: whoever asks for the same pairs again and again
-    /// needs room for all of them, or each look reads every pair anew.
-    pub fn holding(self, patches: usize) -> Self {
-        let compares = Compares {
-            most: patches,
-            ..Compares::default()
-        };
-        Self {
-            compares: Arc::new(Mutex::new(compares)),
-            ..self
         }
     }
 
@@ -219,23 +206,22 @@ impl Known {
             .ok()
     }
 
-    /// The compare of `pair`, a base and a head: one between two commits never changes, so it is kept, and so is the
-    /// answer that its list of files is cut short.
+    /// The compare of `pair`, a base and a head: one between two commits never changes, so GitHub's is kept, and so is its
+    /// answer that the list of files is cut short.
     fn compare(
         &self,
         github: &dyn GitHub,
         repo: &Repo,
         (base, head): (&Sha, &Sha),
     ) -> Result<Compared> {
-        let key = (repo.clone(), base.clone(), head.clone());
-        if let Some(kept) = self.compares.enter().kept.get(&key) {
-            return Ok(kept.clone());
+        if let Some(by) = &self.by {
+            return by.compare(repo, (base, head)).map(Ok);
         }
-        let compared = match &self.by {
-            Some(by) => by.compare(repo, (base, head)),
-            None => github.compare(repo, base.as_str(), head.as_str()),
-        };
-        let compared = match compared {
+        let key = (repo.clone(), base.clone(), head.clone());
+        if let Some(kept) = self.compares.enter().get(&key) {
+            return Ok(kept);
+        }
+        let compared = match github.compare(repo, base.as_str(), head.as_str()) {
             Ok(compare) => Ok(Arc::new(compare)),
             Err(cut @ GitHubError::Capped { .. }) => Err(Arc::new(cut)),
             Err(error) => return Err(error),
@@ -458,15 +444,25 @@ struct Compares {
 
 impl Default for Compares {
     fn default() -> Compares {
-        Compares {
-            kept: LruCache::new(KEPT_COMPARES),
-            patches: 0,
-            most: KEPT_PATCHES,
-        }
+        Compares::of(KEPT_COMPARES, KEPT_PATCHES)
     }
 }
 
 impl Compares {
+    /// Room for `pairs` compares whose patches hold `most` bytes.
+    fn of(pairs: NonZeroUsize, most: usize) -> Compares {
+        Compares {
+            kept: LruCache::new(pairs),
+            patches: 0,
+            most,
+        }
+    }
+
+    /// The one kept for `pair`.
+    fn get(&mut self, pair: &(Repo, Sha, Sha)) -> Option<Compared> {
+        self.kept.get(pair).cloned()
+    }
+
     /// How many bytes the patches of `compared` hold.
     fn weight(compared: &Compared) -> usize {
         let files = compared.iter().flat_map(|compare| &compare.files);
@@ -476,7 +472,7 @@ impl Compares {
             .sum()
     }
 
-    /// Keeps `compared` for `pair`, and lets go of what goes past [`KEPT_COMPARES`] or the most bytes.
+    /// Keeps `compared` for `pair`, and lets go of what goes past the most pairs or bytes.
     fn put(&mut self, pair: (Repo, Sha, Sha), compared: Compared) {
         self.patches += Compares::weight(&compared);
         if let Some((_, left)) = self.kept.push(pair, compared) {

@@ -21,6 +21,7 @@ use co_core::{
     Command,
     CommandRunner,
     Config,
+    Created,
     Done,
     Routing,
     RunError,
@@ -103,7 +104,16 @@ impl Branch {
         Ok(self
             .store
             .write(|write| {
-                write.create(title, &["ada/company".into()], writer.again(), &self.build)
+                write.create(
+                    Created {
+                        title: title.to_owned(),
+                        repos: vec!["ada/company".into()],
+                        differs: None,
+                    },
+                    "",
+                    writer.again(),
+                    &self.build,
+                )
             })?
             .id)
     }

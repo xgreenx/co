@@ -35,6 +35,7 @@ use co_core::{
     Assigned,
     Body,
     Build,
+    Created,
     PrLinked,
     PrRow,
     PrSettled,
@@ -604,8 +605,12 @@ fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
         .store()
         .write(|write| {
             write.create(
-                "The shop",
-                &["ada/shop".into()],
+                Created {
+                    title: "The shop".into(),
+                    repos: vec!["ada/shop".into()],
+                    differs: None,
+                },
+                "",
                 writer.again(),
                 &Build::compiled(),
             )
