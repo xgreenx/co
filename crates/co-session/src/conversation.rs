@@ -248,7 +248,7 @@ impl Reads {
     /// The name of what a transcript is read to: saved reads are read back only by a build that has the same. A change
     /// of what they take of a line, or of the form they are saved in, takes a new name, and every transcript is read
     /// again.
-    pub const NAME: &str = "2c81edd7581e7f87be2c82436dd859fc2f9f88ef0138487ffef679e03bb9ad01";
+    const NAME: &str = "2c81edd7581e7f87be2c82436dd859fc2f9f88ef0138487ffef679e03bb9ad01";
 
     /// The reads [`Reads::save`] wrote at `path`; none when there is no file there, or a build that reads
     /// transcripts otherwise wrote it.
@@ -266,7 +266,7 @@ impl Reads {
         Ok(serde_json::from_slice(&reads[1..])?)
     }
 
-    /// Writes the reads to `path`, after a line with [`Reads::NAME`], and replaces the file whole. A
+    /// Writes the reads to `path`, after a line with the name of what they hold, and replaces the file whole. A
     /// transcript under a read now is left out, so the next daemon reads it from its start.
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let mut text = format!("{}\n", Self::NAME).into_bytes();

@@ -6,11 +6,12 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 
 use co_session::conversation::Reads;
+use co_session::summon::Summon;
 
-use crate::asked::{Fields, Shape};
-use crate::company::{Company, LATER, T, instant};
+use crate::asked::{CO, Fields, Shape};
+use crate::company::{Company, LATER, T, at, instant};
 
-/// Two conversations of a member and one of another, with a line of each kind that a read takes something of.
+/// Two conversations of a member and one of another, with a line for each rule by which a read judges one.
 struct Read {
     company: Company,
 }
@@ -18,22 +19,83 @@ struct Read {
 impl Read {
     fn open() -> Read {
         let mut company = Company::new();
-        company.say(
-            "dev-1",
-            &[
-                Fields::typed("words", "go on", T - 60.0),
-                Fields::cut("a", T),
-                Fields::queued_at("queued", "and then", T + 1.0, Some("human")),
-                Fields::said("nobody", Shape::text("whose"), T + 2.0, None),
-            ],
-        );
+        company.say("dev-1", &Read::lines());
         Company::touch(&company.path("dev-1"), T + 3.0);
         company.restart("dev-1", &[Fields::peer("later", T + 60.0), Fields::cut("b", T + 61.0)]);
         company.raw("dev-1", &Fields::typed("tail", "not ended", T + 62.0).written());
         Company::touch(&company.path("dev-1"), T + 63.0);
+        let no_entry = Fields {
+            origin: Shape::text("human"),
+            ..Fields::cut("no entry", T + 61.0)
+        };
+        company.say("dev-4", &[no_entry]);
         company.raw("dev-4", "{\"type\":\"user\",\"x\":\"[Request interrupted by user]\"\n");
         Company::touch(&company.path("dev-4"), T + 64.0);
         Read { company }
+    }
+
+    /// A line for each rule, a second apart, each in a folder.
+    fn lines() -> Vec<Fields> {
+        let wake = Summon {
+            ids: vec!["M-1"],
+            co: CO,
+        };
+        let flag = || Shape::Flag(true);
+        let typed = |name: &str| Fields::typed(name, name, T);
+        let said = |name: &str, kind| Fields::said(name, Shape::text(name), T, kind);
+        let blocks = Shape::List(vec![
+            Shape::block("text", Shape::text("one")),
+            Shape::block("image", Shape::Absent),
+            Shape::block("text", Shape::text(" and\n two")),
+        ]);
+        let lines = vec![
+            typed("go on"),
+            Fields::typed("reminder", "look <system-reminder>aside</system-reminder> here", T),
+            Fields::typed("pasted", "<pasted_content id=\"1\">theirs</pasted_content> mine", T),
+            Fields::said("blocks", blocks, T, Some("human")),
+            Fields::typed("command", "<command-name>/clear</command-name>", T),
+            said("nobody", None),
+            said("peer", Some("peer")),
+            said("plugin", Some("plugin")),
+            said("task", Some("task-notification")),
+            Fields {
+                is_meta: flag(),
+                ..typed("meta")
+            },
+            Fields {
+                is_compact_summary: flag(),
+                ..typed("summary")
+            },
+            Fields {
+                is_sidechain: flag(),
+                ..typed("sidechain")
+            },
+            Fields::said("wake", Shape::text(&wake.to_string()), T, None),
+            Fields::said(
+                "result",
+                Shape::List(vec![Shape::block("tool_result", Shape::Absent)]),
+                T,
+                None,
+            ),
+            Fields::queued_at("queued", "and then", T, Some("human")),
+            Fields::queued_at("queued by a peer", "and then", T, Some("peer")),
+            Fields::typed("quoted", "[Request interrupted by user]", T),
+            Fields {
+                prompt_source: Shape::text("typed"),
+                ..Fields::cut("sourced", T)
+            },
+            Fields::marker("tool use", T, "[Request interrupted by user for tool use]"),
+            Fields::cut("a", T),
+        ];
+        let dated = lines.into_iter().enumerate().map(|(second, line)| Fields {
+            timestamp: Shape::text(&at(T - 60.0 + second as f64)),
+            cwd: Shape::text("/work"),
+            ..line
+        });
+        [Fields::cut("before any counts", 0.0)]
+            .into_iter()
+            .chain(dated)
+            .collect()
     }
 
     /// What a daemon that reads them now saves at `file`.
@@ -73,7 +135,7 @@ impl Read {
 
 /// `data/kept-reads.txt` holds the name and what the transcripts are read to, as the build that gave the name saved them.
 /// This build has to hold the same once it has read them back, so a change of its other code keeps the name. Breaks: take
-/// another time for a cut; leave out the words of a queued prompt.
+/// one of the company's prompts for a person's; leave out the words of a queued prompt, or the folder of any.
 #[test]
 fn transcripts_are_read_to_what_the_name_says() {
     let read = Read::open();
@@ -88,7 +150,7 @@ fn transcripts_are_read_to_what_the_name_says() {
 
     assert_eq!(
         again, fresh,
-        "daemons hold reads this build would not make: first give Reads::NAME a new name, then data/kept-reads.txt \
+        "daemons hold reads this build would not make: first give NAME of conversation.rs a new value, then data/kept-reads.txt \
          is\n{fresh}"
     );
 }
