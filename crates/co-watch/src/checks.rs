@@ -50,6 +50,7 @@ use serde::{
 
 use crate::{
     day::DAY,
+    diskspace::Room,
     dockerkeep::DockerHeard,
     duty::{
         Duty,
@@ -253,12 +254,14 @@ impl TryFrom<String> for Every {
     }
 }
 
-/// `build/checks.toml`: its rows.
+/// `build/checks.toml`: its rows, and how much free disk co asks for.
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChecksFile {
     #[serde(default)]
     check: Vec<Check>,
+    #[serde(default)]
+    room: Room,
 }
 
 /// Why `build/checks.toml` gave no checks.
@@ -281,6 +284,26 @@ impl Check {
             Some(check) => Err(ChecksFileError::Twice(check.name.clone())),
             None => Ok(file.check),
         }
+    }
+}
+
+impl Room {
+    /// `[room]` of `checks.toml` in `build`; the defaults where there is no such file or table.
+    pub fn in_build(build: &Build) -> Result<Room, ConfigError> {
+        Ok(build
+            .read_if_there::<ChecksFile>(FILE)?
+            .unwrap_or_default()
+            .room)
+    }
+
+    /// `[room]` of `checks.toml` in `build`; the defaults, said on `told`, where the file does not read. The file may be
+    /// written for the version that is about to serve.
+    pub fn for_update(build: &Build, told: &mut dyn io::Write) -> Room {
+        Room::in_build(build).unwrap_or_else(|unread| {
+            // An update goes on without its words too.
+            writeln!(told, "the free disk asked for is the default: {unread}").ok();
+            Room::default()
+        })
     }
 }
 

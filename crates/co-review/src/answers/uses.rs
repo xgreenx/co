@@ -4,6 +4,7 @@
 use std::fmt;
 
 use co_callers::{
+    FileNames,
     Found,
     NameKind,
     Used,
@@ -21,7 +22,19 @@ pub(crate) struct ToldUses {
 
 impl fmt::Display for ToldUses {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Found { used, too_many } = &self.found;
+        let Found {
+            used,
+            too_many,
+            unread,
+            ..
+        } = &self.found;
+        if !unread.is_empty() {
+            writeln!(
+                f,
+                "nobody can tell who uses the names of {}: co reads those of Rust alone.",
+                FileNames(unread)
+            )?;
+        }
         if let Some(names) = too_many {
             writeln!(
                 f,

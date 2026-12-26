@@ -45,6 +45,7 @@ use co_ledger::{
         Stages,
         StagesRoute,
         Standing,
+        TimeParts,
         TimeUsed,
     },
     times::Times,
@@ -283,8 +284,9 @@ impl OpenRow<'_> {
             && self.task.rows_of(pr).iter().any(theirs)
     }
 
-    /// Its time by `times` and what it used of it at `now`, `plan` being its task's; one whose requests all merged used it
-    /// until the last merge since its take.
+    /// Its time by `times` and what it used of it at `now`, `plan` being its task's. One whose requests all merged used it
+    /// until the last merge, and none at all where it was taken after that: the wait for a version and a look is nobody's
+    /// work. A request opened after the take starts the time again.
     fn time(
         &self,
         times: &Times,
@@ -294,23 +296,22 @@ impl OpenRow<'_> {
     ) -> Option<TimeUsed> {
         let taken = Taken::of(self.task, self.row.id())?;
         let given = taken.given(times, plan)?;
-        // A merge from before the take ended somebody's time before.
         let since: Timestamp = taken.take.at.into();
         let merges = self.requests.iter().map(|pr| {
             let settled = self.task.settled.get(*pr)?;
             Some(Timestamp::from(settled.at))
         });
         let merges: Option<Vec<Timestamp>> = merges.collect();
-        let own = merges
-            .into_iter()
-            .flatten()
-            .filter(|merged| *merged >= since);
-        let until = own.max().unwrap_or(now);
-        let used = taken
-            .clock(self.row, rests, Vec::new(), until)
-            .used()
-            .into();
-        Some(TimeUsed { given, used })
+        let last = merges.and_then(|merges| merges.into_iter().max());
+        let until = last.map_or(now, |last| last.max(since));
+        let clock = taken.clock(self.row, rests, Vec::new(), until);
+        let since_merge = last.map(|last| now.duration_since(last).into());
+        let parts = TimeParts::of(&clock, since_merge);
+        Some(TimeUsed {
+            given,
+            used: clock.used().into(),
+            parts: Some(parts),
+        })
     }
 }
 

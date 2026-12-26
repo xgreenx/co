@@ -130,7 +130,7 @@ impl Common<'_> {
             home, store, id, ..
         } = self.daemon;
         let staff = self.staff.clone();
-        let checks = Arc::new(HeadChecks::of(self.github.clone(), self.room.clone()));
+        let checks = self.checks.clone();
         self.follow_requests(checks.clone(), presses.clone())?;
         self.follow_waiting()?;
         let route = self.daemon.notices(

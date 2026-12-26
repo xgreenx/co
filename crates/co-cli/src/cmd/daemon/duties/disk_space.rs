@@ -13,6 +13,7 @@ impl Starting<'_> {
         let Common { daemon, .. } = self.common;
         let work = daemon.home.work();
         let disk = DiskOf(work.clone());
-        self.start(DiskSpace { disk, work })
+        let room = daemon.parts.room;
+        self.start(DiskSpace { disk, work, room })
     }
 }
