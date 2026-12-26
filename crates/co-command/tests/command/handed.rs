@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use co_command::ghapp::handed::{ByDaemon, ForgetRoute, Handed, Refused, Secret, TokenRoute, Wanted};
-use co_command::ghapp::{Age, AppError, Mint, Scope};
+use co_command::ghapp::{Age, AppError, Elsewhere, Mint, Scope};
 use co_core::daemon::{Daemon, Reply, Route as _, Unanswered};
 use serde_json::value::{RawValue, to_raw_value};
 
@@ -122,7 +122,10 @@ fn the_daemon_s_no_stands_and_keeps_its_kind() {
             daemon: Some(&daemon),
             own: &own,
         };
-        let answered = (app.reads("ada", Age::Kept), app.token("ada/company", Scope::Talk));
+        let answered = (
+            app.reads("ada", Age::Kept, Elsewhere::Nothing),
+            app.token("ada/company", Scope::Talk),
+        );
         assert_eq!(own.asked.get(), 0);
         (answered.0, answered.1.expect_err("no token"))
     };

@@ -12,7 +12,7 @@ use co_github::LoginFile as _;
 
 use super::gh::Doing;
 use super::{Expanded, GhCall, MOST_NESTED, Shim, ShimEnv, ShimError};
-use crate::ghapp::{Age, Mint, Scope};
+use crate::ghapp::{Age, Elsewhere, Mint, Scope};
 use crate::reads::{NoRead, Read as OwnersRead};
 
 /// What GraphQL calls the merge of a pull request, now or once it can, and of a branch without one.
@@ -27,7 +27,8 @@ const MERGES: [&str; 4] = [
 enum Login {
     /// The owner's: a read, or a shell alias.
     Owner,
-    /// The App's reading token of that age for this account, or the owner's login where it gives none.
+    /// The App's reading token of that age for this account, or the owner's login where it gives none. Where that login is
+    /// closed, a token of another account reads what everybody may.
     Read(String, Age),
     /// That of the write's account.
     Write(Write),
@@ -68,7 +69,14 @@ impl Login {
             Login::Write(write) if write.account == Account::App => {
                 env.clone().for_gh(Some(&mint.token(&write.repo, write.scope()?)?))
             }
-            Login::Read(account, age) => env.clone().for_gh(mint.reads(account, *age).ok().flatten().as_deref()),
+            Login::Read(account, age) => {
+                let elsewhere = match env.login_closed() {
+                    true => Elsewhere::Public,
+                    false => Elsewhere::Nothing,
+                };
+                let token = mint.reads(account, *age, elsewhere).ok().flatten();
+                env.clone().for_gh(token.as_deref())
+            }
             _ => env.clone().for_gh(None),
         })
     }
@@ -92,12 +100,14 @@ impl Shim<'_> {
     /// once the shim runs [`MOST_NESTED`] deep inside itself.
     ///
     /// A read the App sees whole gets its reading token, where it is installed on the repository's account. Every other
-    /// read runs on the owner's login, and with that token too where the login is closed to this process. A shell alias does too, as its own gh calls meet the shim. Every other call, an
-    /// extension's included, writes: it runs on the login acts.toml names for it, and where that is the App's it gets
-    /// the token for the repository it names, else the folder's. A merge a program does is refused. A call that prints,
-    /// writes or drops the owner's credential is refused: a `gh auth` form but `gh auth status` without a token flag,
-    /// and a `gh config` call but `list` and `get` of a key gh documents, which refuses a host's `oauth_token` wherever
-    /// `-h` stands and every `set`. So is a call with a flag before its verb, but for those [`GhCall::of`] takes there.
+    /// read runs on the owner's login, and with that token too where the login is closed to this process: on an account
+    /// where the App is not installed, with that of another one. A shell alias does too, as its own gh calls meet the
+    /// shim. Every other call, an extension's included, writes: it runs on the login acts.toml names for it, and where
+    /// that is the App's it gets the token for the repository it names, else the folder's. A merge a program does is
+    /// refused. A call that prints, writes or drops the owner's credential is refused: a `gh auth` form but
+    /// `gh auth status` without a token flag, and a `gh config` call but `list` and `get` of a key gh documents, which
+    /// refuses a host's `oauth_token` wherever `-h` stands and every `set`. So is a call with a flag before its verb, but
+    /// for those [`GhCall::of`] takes there.
     fn login(&self, args: &[String]) -> Result<Login, ShimError> {
         let nested = self.env.nested();
         if nested >= MOST_NESTED {
