@@ -381,6 +381,7 @@ fn a_comment_s_bare_number_is_named_on_standard_error() -> Result<(), Box<dyn Er
 #[test]
 fn a_read_waits_for_a_place_and_shows_the_daemon_s_answer() -> Result<(), Box<dyn Error>> {
     let folder = TaskFolder::open();
+    fs::create_dir_all(folder.root().join("T-0001"))?;
     let company = Copied::new()?;
     company.asks()?;
     let home = short_home();
