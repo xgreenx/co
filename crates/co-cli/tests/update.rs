@@ -3755,7 +3755,7 @@ impl Versions {
         let checkout = Checkout::open();
         let folder = checkout._folder.path().to_owned();
         let program = folder.join("program");
-        fs::create_dir(&program).expect("a folder");
+        fs::create_dir_all(program.join("changes")).expect("a folder, and that of the notes");
         program.init("main");
         for (file, text) in [
             (
@@ -4429,7 +4429,6 @@ fn next_waits_until_the_company_did_what_a_note_says() {
     let mut versions = Versions::open("");
     let program = versions.checkout._folder.path().join("program");
     let note = program.join("changes").join("a-key.do.md");
-    fs::create_dir(program.join("changes")).expect("the folder of the notes");
     fs::write(&note, "- **Name a key** in `x.toml`.\n").expect("a note");
     program.commit_all("a change");
     fs::remove_file(&note).expect("no note");
