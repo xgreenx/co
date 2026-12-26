@@ -10,7 +10,7 @@ use crate::cmd::msg::ring::Machine;
 
 impl Starting<'_> {
     /// Starts [`Rowfree`].
-    pub fn row_free(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn row_free(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon, room, staff, ..
         } = self.common;

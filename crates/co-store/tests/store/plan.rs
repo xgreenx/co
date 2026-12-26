@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
+use std::thread;
 
 use co_fixtures::tasks::TaskFolder;
 use co_store::store::ReadStore;
@@ -891,4 +892,39 @@ fn a_store_reads_a_plan_again_only_once_its_file_changed() {
     assert!(Arc::ptr_eq(&first, &store.plan("T-0001").expect("the same plan")));
     fs::write(&file, plan("| Till | dev-1 | open |\n| Menu | dev-2 | open |\n")).expect("the plan");
     assert_eq!(ids(&store.plan("T-0001").expect("the plan")), ["Till", "Menu"]);
+}
+
+/// Break: let go of the kept plans between the look and the read, and two threads each read a plan of their own.
+#[test]
+fn threads_that_ask_for_a_plan_at_once_share_one_read() {
+    const ASKERS: usize = 8;
+    let folder = TaskFolder::open();
+    let text = format!(
+        "| task | owner | state |\n|---|---|---|\n{}",
+        "| Till | dev-1 | open |\n".repeat(500)
+    );
+    let ids: Vec<String> = (1..=50).map(|number| format!("T-{number:04}")).collect();
+    for id in &ids {
+        fs::create_dir_all(folder.root().join(id)).expect("the task's folder");
+        fs::write(folder.root().join(id).join(TaskFile::Plan.to_string()), &text).expect("the plan");
+    }
+    let store = ReadStore::folder(folder.root());
+    let together = Barrier::new(ASKERS);
+    let ask = || -> Vec<Arc<Plan>> {
+        let plan = |id: &String| {
+            together.wait();
+            store.plan(id).expect("the plan")
+        };
+        ids.iter().map(plan).collect()
+    };
+    let asked: Vec<Vec<Arc<Plan>>> = thread::scope(|scope| {
+        let askers: Vec<_> = (0..ASKERS).map(|_| scope.spawn(ask)).collect();
+        askers
+            .into_iter()
+            .map(|asker| asker.join().expect("a thread"))
+            .collect()
+    });
+    for plans in &asked[1..] {
+        assert!(plans.iter().zip(&asked[0]).all(|(one, other)| Arc::ptr_eq(one, other)));
+    }
 }

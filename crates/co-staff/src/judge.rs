@@ -13,13 +13,15 @@ use crate::wake::KEPT;
 
 /// What opens each line that names a sentence.
 const ASK: &str = "ASK: ";
+/// What opens each line that names a sentence an open item covers; the item's number follows, then `: `.
+const ON: &str = "ON ";
 
 /// A reply, and what stands on the owner's list as its turn ends.
 #[derive(Clone, Copy, Debug)]
 pub struct Judged<'r> {
     /// The reply's own words.
     pub reply: &'r str,
-    /// Each open item, its number or id in front.
+    /// Each open item on a line of its own, its number or id in front.
     pub open: &'r [String],
 }
 
@@ -28,6 +30,8 @@ pub struct Judged<'r> {
 pub struct Verdict {
     /// The sentences that need the owner, each word for word from the reply; none where the reply asks nothing new.
     pub asked: Vec<String>,
+    /// Those that an open item covers, each behind its number or id.
+    pub listed: Vec<(String, String)>,
     /// What the judge spent.
     pub spent: Spent,
 }
@@ -61,6 +65,7 @@ impl Judged<'_> {
         let Answer { text, spent } = Model::Opus.answer(runner, &command)?;
         Ok(Verdict {
             asked: self.asked(&text),
+            listed: self.listed(&text),
             spent,
         })
     }
@@ -77,11 +82,25 @@ impl Judged<'_> {
     /// The sentences that `answer` names and that stand in the reply word for word, line breaks aside: words of the
     /// judge's own hold no turn.
     fn asked(&self, answer: &str) -> Vec<String> {
-        let reply = self.reply.one_line();
         let named = answer.lines().filter_map(|line| line.strip_prefix(ASK));
+        named.filter_map(|sentence| self.said(sentence)).collect()
+    }
+
+    /// The sentences that `answer` gives to an open item, each behind what that item has in front.
+    fn listed(&self, answer: &str) -> Vec<(String, String)> {
+        let named = answer
+            .lines()
+            .filter_map(|line| line.strip_prefix(ON)?.split_once(": "));
+        let open = |item: &str| self.open.iter().any(|one| one.split(": ").next() == Some(item));
         named
-            .map(|sentence| sentence.one_line())
-            .filter(|sentence| !sentence.is_empty() && reply.contains(sentence.as_str()))
+            .filter(|(item, _)| open(item))
+            .filter_map(|(item, sentence)| Some((item.to_owned(), self.said(sentence)?)))
             .collect()
+    }
+
+    /// `sentence` on one line; none where the reply does not hold it.
+    fn said(&self, sentence: &str) -> Option<String> {
+        let sentence = sentence.one_line();
+        (!sentence.is_empty() && self.reply.one_line().contains(sentence.as_str())).then_some(sentence)
     }
 }

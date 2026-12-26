@@ -60,8 +60,221 @@ use co_watch::tried::Starts;
 use super::common::Common;
 use super::present::Present;
 
+/// What one start function starts.
+struct Timed {
+    /// The names of the duties it may start.
+    names: &'static [&'static str],
+    start: fn(&mut Starting<'_>) -> Result<(), Refusal>,
+}
+
+/// Every duty but [`Starts`], which tells of those that did not start.
+const TIMED: &[Timed] = &[
+    Timed {
+        names: &["alerts", "daily"],
+        start: |starting| starting.alerts(),
+    },
+    Timed {
+        names: &["approved"],
+        start: |starting| starting.approved(),
+    },
+    Timed {
+        names: &["authorless"],
+        start: |starting| starting.authorless(),
+    },
+    Timed {
+        names: &["crowded"],
+        start: |starting| starting.crowded(),
+    },
+    Timed {
+        names: &["callers-index"],
+        start: |starting| starting.callers_index(),
+    },
+    Timed {
+        names: &["calls"],
+        start: |starting| starting.calls(),
+    },
+    Timed {
+        names: &["company-checks"],
+        start: |starting| starting.checks(),
+    },
+    Timed {
+        names: &["closed places"],
+        start: |starting| starting.closed_places(),
+    },
+    Timed {
+        names: &["conflicts"],
+        start: |starting| starting.conflicts(),
+    },
+    Timed {
+        names: &["costs"],
+        start: |starting| starting.costs(),
+    },
+    Timed {
+        names: &["dayreader"],
+        start: |starting| starting.days(),
+    },
+    Timed {
+        names: &["deploys"],
+        start: |starting| starting.deploys(),
+    },
+    Timed {
+        names: &["disk-space"],
+        start: |starting| starting.disk_space(),
+    },
+    Timed {
+        names: &["follow-main"],
+        start: |starting| starting.follow_main(),
+    },
+    Timed {
+        names: &["github-calls"],
+        start: |starting| starting.github_calls(),
+    },
+    Timed {
+        names: &["gripes"],
+        start: |starting| starting.gripes(),
+    },
+    Timed {
+        names: &["last-merge"],
+        start: |starting| starting.last_merge(),
+    },
+    Timed {
+        names: &["lead-last"],
+        start: |starting| starting.lead_last(),
+    },
+    Timed {
+        names: &["leadless"],
+        start: |starting| starting.leadless(),
+    },
+    Timed {
+        names: &["left-approvals"],
+        start: |starting| starting.left_approvals(),
+    },
+    Timed {
+        names: &["left-free"],
+        start: |starting| starting.left_free(),
+    },
+    Timed {
+        names: &["left-rows"],
+        start: |starting| starting.left_rows(),
+    },
+    Timed {
+        names: &["locked sessions"],
+        start: |starting| starting.locked(),
+    },
+    Timed {
+        names: &["lost-page-entries"],
+        start: |starting| starting.lost_entries(),
+    },
+    Timed {
+        names: &["note-sources"],
+        start: |starting| starting.note_sources(),
+    },
+    Timed {
+        names: &["offers"],
+        start: |starting| starting.offers(),
+    },
+    Timed {
+        names: &["old-rehearsals"],
+        start: |starting| starting.old_rehearsals(),
+    },
+    Timed {
+        names: &["overtime"],
+        start: |starting| starting.overtime(),
+    },
+    Timed {
+        names: &["own-login"],
+        start: |starting| starting.own_login(),
+    },
+    Timed {
+        names: &["weekly-pace"],
+        start: |starting| starting.pace(),
+    },
+    Timed {
+        names: &["passed-keys"],
+        start: |starting| starting.passed_keys(),
+    },
+    Timed {
+        names: &["power"],
+        start: |starting| starting.power(),
+    },
+    Timed {
+        names: &["published"],
+        start: |starting| starting.releases(),
+    },
+    Timed {
+        names: &["reminders"],
+        start: |starting| starting.reminders(),
+    },
+    Timed {
+        names: &["resolved"],
+        start: |starting| starting.resolved(),
+    },
+    Timed {
+        names: &["rowfree"],
+        start: |starting| starting.row_free(),
+    },
+    Timed {
+        names: &["run-ends", "runs-over"],
+        start: |starting| starting.run_ends(),
+    },
+    Timed {
+        names: &["runs"],
+        start: |starting| starting.runs(),
+    },
+    Timed {
+        names: &["safeguards"],
+        start: |starting| starting.safeguards(),
+    },
+    Timed {
+        names: &["selfmerge", "unmerged"],
+        start: |starting| starting.self_merge(),
+    },
+    Timed {
+        names: &["slow-builds"],
+        start: |starting| starting.slow_builds(),
+    },
+    Timed {
+        names: &["still-needed"],
+        start: |starting| starting.still_needed(),
+    },
+    Timed {
+        names: &["store-link"],
+        start: |starting| starting.store_link(),
+    },
+    Timed {
+        names: &["stuck"],
+        start: |starting| starting.stuck(),
+    },
+    Timed {
+        names: &["toolless"],
+        start: |starting| starting.toolless(),
+    },
+    Timed {
+        names: &["train"],
+        start: |starting| starting.train(),
+    },
+    Timed {
+        names: &["unbegun"],
+        start: |starting| starting.unbegun(),
+    },
+    Timed {
+        names: &["unjudged-notes"],
+        start: |starting| starting.unjudged(),
+    },
+    Timed {
+        names: &["weekly"],
+        start: |starting| starting.weekly(),
+    },
+];
+
+/// The name of every duty the daemon may run.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    let timed = TIMED.iter().flat_map(|timed| timed.names);
+    timed.copied().chain([Starts::NAME])
+}
+
 /// The duties as they start.
-pub struct Starting<'c> {
+pub(crate) struct Starting<'c> {
     /// What they have in common with the routes, such as the members and their plans.
     common: &'c Common<'c>,
     /// What each turn reads and writes.
@@ -75,7 +288,7 @@ impl<'c> Starting<'c> {
     /// Starts the duties, for the company's daemon and a rehearsal alone: a test's copy of a store must reach no
     /// cluster. A message waits for the room's log to open. A duty whose settings do not read does not start: the log
     /// says why, and a team lead hears of it.
-    pub fn over(common: &'c Common<'c>) -> Result<Option<Running>, Refusal> {
+    pub(crate) fn over(common: &'c Common<'c>) -> Result<Option<Running>, Refusal> {
         let Common {
             daemon, room, staff, ..
         } = common;
@@ -95,55 +308,9 @@ impl<'c> Starting<'c> {
             running: Running::default(),
             starts: daemon.parts.starts.clone(),
         };
-        starting.alerts()?;
-        starting.approved()?;
-        starting.authorless()?;
-        starting.crowded()?;
-        starting.callers_index()?;
-        starting.calls()?;
-        starting.checks()?;
-        starting.closed_places()?;
-        starting.conflicts()?;
-        starting.costs()?;
-        starting.days()?;
-        starting.deploys()?;
-        starting.disk_space()?;
-        starting.follow_main()?;
-        starting.github_calls()?;
-        starting.gripes()?;
-        starting.last_merge()?;
-        starting.lead_last()?;
-        starting.leadless()?;
-        starting.left_approvals()?;
-        starting.left_free()?;
-        starting.left_rows()?;
-        starting.locked()?;
-        starting.lost_entries()?;
-        starting.note_sources()?;
-        starting.offers()?;
-        starting.old_rehearsals()?;
-        starting.overtime()?;
-        starting.own_login()?;
-        starting.pace()?;
-        starting.passed_keys()?;
-        starting.power()?;
-        starting.releases()?;
-        starting.reminders()?;
-        starting.resolved()?;
-        starting.row_free()?;
-        starting.run_ends()?;
-        starting.runs()?;
-        starting.safeguards()?;
-        starting.self_merge()?;
-        starting.slow_builds()?;
-        starting.still_needed()?;
-        starting.store_link()?;
-        starting.stuck()?;
-        starting.toolless()?;
-        starting.train()?;
-        starting.unbegun()?;
-        starting.unjudged()?;
-        starting.weekly()?;
+        for timed in TIMED {
+            (timed.start)(&mut starting)?;
+        }
         let starts = starting.starts.clone();
         starting.start(starts)?;
         Ok(Some(starting.running))
@@ -161,8 +328,11 @@ impl<'c> Starting<'c> {
         queue.map_err(|error| Refusal::new(format!("co daemon: {error}")))
     }
 
-    /// Starts `duty` on its thread.
-    fn start(&mut self, duty: impl Duty) -> Result<(), Refusal> {
+    /// Starts `duty` on its thread; one that [`names`] does not name is refused.
+    fn start<D: Duty>(&mut self, duty: D) -> Result<(), Refusal> {
+        if !names().any(|name| name == D::NAME) {
+            return Err(Refusal::new(format!("co daemon: no list names the duty `{}`", D::NAME)));
+        }
         let started = self.running.start(&self.duties, duty);
         started.map_err(|e| Refusal::new(format!("co daemon: a duty's thread: {e}")))
     }

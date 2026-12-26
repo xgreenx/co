@@ -90,6 +90,16 @@ fn only_a_sentence_of_the_reply_counts() {
     assert_eq!(verdict.spent.tokens.usd, 0.0108);
 }
 
+/// Breaks: take a number that no open item has, or a sentence that the reply does not hold.
+#[test]
+fn a_sentence_that_an_open_item_covers_is_given_with_its_number() {
+    let sentence = "Which of the two should deliver from Monday, the mill or the farm?";
+    let answer = format!("ON 14: {sentence}\\nON 15: {sentence}\\nON 12: Should the shop close?");
+    let verdict = Room::answering(&answer, false).verdict().expect("a verdict");
+    assert_eq!(verdict.asked, Vec::<String>::new());
+    assert_eq!(verdict.listed, [("14".to_owned(), sentence.to_owned())]);
+}
+
 #[test]
 fn a_judge_that_fails_says_so_with_what_it_spent() {
     let failed = Room::answering("the limit is reached", true).verdict();
