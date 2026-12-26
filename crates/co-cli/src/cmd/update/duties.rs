@@ -84,7 +84,7 @@ use co_watch::{
     },
     lastmerge::{
         ASKS_OF_A_ROW,
-        LOOK_IS_FREE,
+        LOOKS_ARE_FREE,
     },
     state::StateError,
 };
@@ -873,9 +873,9 @@ impl Said {
         Said(sent.collect())
     }
 
-    /// What is wrong with them, where `asked` is the ask that nobody began. A first pass asks each row whose requests are
-    /// all merged whether more is to come, and each free row and each last look goes to members until one takes it: both
-    /// grow with the plans, so they count apart. So do [`NOT_OF_THE_VERSION`].
+    /// What is wrong with them, where `asked` is the ask that nobody began. A first pass asks the builders of
+    /// merged rows whether more is to come, and each free row and the last looks go to members until one takes them: both
+    /// grow with the plans, so they count apart, a question by its first row. So do [`NOT_OF_THE_VERSION`].
     pub fn faults(&self, asked: MessageId) -> Vec<Fault> {
         let asked = asked.to_string();
         let mut rows: BTreeMap<&str, usize> = BTreeMap::new();
@@ -893,7 +893,7 @@ impl Said {
                 *rows.entry(row).or_default() += 1;
             } else if let Some((row, _)) = sent
                 .text
-                .strip_prefix(LOOK_IS_FREE)
+                .strip_prefix(LOOKS_ARE_FREE)
                 .and_then(|rest| rest.split_once(".**"))
                 .or_else(|| sent.text.split_once(FREE))
             {

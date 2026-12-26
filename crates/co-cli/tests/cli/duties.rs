@@ -36,7 +36,7 @@ use co_watch::{
     duty::Duty as _,
     lastmerge::{
         ASKS_OF_A_ROW,
-        LOOK_IS_FREE,
+        LOOKS_ARE_FREE,
     },
 };
 use jiff::Timestamp;
@@ -131,7 +131,7 @@ fn a_free_row_is_offered_to_a_member_at_most_twice() {
     let offer = |member: &str| {
         // A free row, and the look at a merged one.
         let text = match member {
-            "b" => format!("{LOOK_IS_FREE}row `Menu` of T-0001.** dev-1 built it."),
+            "b" => format!("{LOOKS_ARE_FREE}1.** What serves holds it."),
             _ => format!("T-0001 row Menu{FREE}developer: run it."),
         };
         let mut offer = sent(WATCHER, text);

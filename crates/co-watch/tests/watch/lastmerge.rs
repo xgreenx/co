@@ -74,6 +74,7 @@ use co_watch::{
     duty::Passed,
     lastmerge::{
         LastMerge,
+        LastMergeTold,
         Looks,
     },
     program::Program,
@@ -239,11 +240,16 @@ impl Case {
     }
 
     fn takes(&self) {
+        self.takes_row("Menu", PEER, "dry-peer");
+    }
+
+    /// `name`, whose session is `member`, takes `row`.
+    fn takes_row(&self, row: &str, member: &str, name: &str) {
         self.log(Taken {
             role: "developer".to_owned(),
-            member: PEER.to_owned(),
-            name: "dry-peer".to_owned(),
-            row: "Menu".to_owned(),
+            member: member.to_owned(),
+            name: name.to_owned(),
+            row: row.to_owned(),
             repos: vec!["acme/company".to_owned()],
             said: TakeSaid::default(),
         });
@@ -251,10 +257,14 @@ impl Case {
 
     /// The peer links `url` for its row.
     fn links(&self, url: &str) {
+        self.links_row(url, "Menu");
+    }
+
+    fn links_row(&self, url: &str, row: &str) {
         self.log(linked(url));
         self.log(PrRow {
             url: pull(url),
-            row: "Menu".to_owned(),
+            row: row.to_owned(),
             beside: Vec::new(),
         });
     }
@@ -333,6 +343,9 @@ impl Case {
     }
 }
 
+/// Three rows, each with its request.
+const ROWS: [(&str, &str); 3] = [("Menu", URL), ("Fee", pr!(10)), ("Till", pr!(11))];
+
 /// A request of co's own code.
 fn program() -> String {
     format!("https://github.com/{PROGRAM_REPOSITORY}/pull/7")
@@ -347,6 +360,23 @@ impl Case {
         case.links(url);
         case.settles(url, PrState::Merged);
         case.serves("bb", url, Some("cc"), true);
+        case
+    }
+
+    /// The rows `ROWS`, each with its one request merged, the last one built by `last`.
+    fn three(last: (&str, &str)) -> Case {
+        let case = Case::new();
+        let peer = (PEER, "dry-peer");
+        let built: Vec<_> = ROWS.into_iter().zip([peer, peer, last]).collect();
+        let rows = built.iter().map(|((row, _), (_, name))| {
+            format!("| {row}: the page | {name} (took; was free (developer)) | | open |")
+        });
+        case.plan(&rows.collect::<Vec<_>>().join("\n"));
+        for ((row, url), (member, name)) in built {
+            case.takes_row(row, member, name);
+            case.links_row(url, row);
+            case.settles(url, PrState::Merged);
+        }
         case
     }
 
@@ -372,25 +402,30 @@ impl Case {
 
     /// The row's steps are `list`, the first `done` of them marked.
     fn steps(&self, list: &[&str], done: usize) {
+        self.steps_of(&["Menu"], list, done);
+    }
+
+    /// The steps of each of `rows` are `list`, the first `done` of them marked.
+    fn steps_of(&self, rows: &[&str], list: &[&str], done: usize) {
+        let lines: String = rows
+            .iter()
+            .flat_map(|row| Case::step_lines(row, list, done))
+            .map(|line| serde_json::to_string(&line).unwrap() + "\n")
+            .collect();
+        fs::write(self.desk.store.root().join(TASK).join("steps.jsonl"), lines).unwrap();
+    }
+
+    fn step_lines(row: &str, list: &[&str], done: usize) -> Vec<StepRow> {
         let at = AT.parse().unwrap();
         let steps: Vec<StepText> =
             list.iter().map(|step| step.parse().unwrap()).collect();
         let marks = steps
             .iter()
             .take(done)
-            .map(|step| StepRow::done(at, PEER, "Menu", step));
+            .map(|step| StepRow::done(at, PEER, row, step));
         let marks: Vec<StepRow> = marks.collect();
-        let lines = [StepRow::written(
-            at,
-            PEER,
-            "Menu",
-            steps.try_into().unwrap(),
-        )];
-        let lines = lines.into_iter().chain(marks);
-        let lines: String = lines
-            .map(|line| serde_json::to_string(&line).unwrap() + "\n")
-            .collect();
-        fs::write(self.desk.store.root().join(TASK).join("steps.jsonl"), lines).unwrap();
+        let written = StepRow::written(at, PEER, row, steps.try_into().unwrap());
+        [written].into_iter().chain(marks).collect()
     }
 }
 
@@ -462,8 +497,8 @@ fn a_builder_with_an_open_step_is_asked_once_and_ten_minutes_are_a_no() {
     case.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
     let text = format!(
         "Each request linked for your row `Menu` of T-0001 is merged:\n- {URL}\nIs more to come there? This step is open: \
-         Print it\nYes: `bin/co look later T-0001 Menu \"<what comes>\"`, and the row stays yours. No answer in ten \
-         minutes is a no: you are done with it, and somebody else looks whether it works."
+         Print it\nYes: `bin/co look later T-0001 Menu \"<what comes>\"`, and the row stays yours.\nNo answer for a \
+         row in ten minutes is a no: you are done with it, and somebody else looks whether it works."
     );
     assert_eq!(case.told(), [(PEER.to_owned(), text)]);
     case.desk.at("2026-12-17T10:14:00Z");
@@ -538,11 +573,9 @@ fn a_ripe_look_goes_to_those_who_help_first_and_never_to_its_builder() {
     assert_eq!(to, ["local_rel-1", "local_aide-1"]);
     assert_eq!(
         told[0].1,
-        format!(
-            "**A last look is free: row `Menu` of T-0001.** dry-peer built it, and what serves holds it:\n- {url}\nWhat to \
-             see: live: the page is seen\n`bin/co look take T-0001 Menu` makes the look yours: see live, in some 15 \
-             minutes, whether it works. Everybody at rest hears of it, and the first take gets it."
-        )
+        "**Last looks are free: 1.** What serves holds these merged rows. A row's command makes its look yours: see live, in \
+         some 15 minutes, whether it works. Everybody at rest hears of them, and the first take gets it.\n- `Menu` of \
+         T-0001, built by dry-peer: `bin/co look take T-0001 Menu`\n  What to see: live: the page is seen\n"
     );
     assert_eq!(case.hearers(), Vec::<String>::new());
     case.desk.at("2026-12-17T10:08:00Z");
@@ -565,6 +598,112 @@ fn developers_hear_of_a_look_at_once_where_nobody_helps() {
     assert_eq!(case.hearers(), ["local_dev-2"]);
 }
 
+/// Breaks: write a message for each look; or name a look to its own builder.
+#[test]
+fn three_free_looks_are_one_message_for_each_member_at_rest() {
+    let mut case = Case::three(("local_dev-3", "dev-3"));
+    case.rest(&[("dev-2", "developer"), ("dev-3", "developer")]);
+    case.told();
+    let told = case.told();
+    let named = |text: &str| {
+        let looks = ROWS.iter().map(|(row, _)| *row);
+        let named =
+            looks.filter(|row| text.contains(&format!("look take T-0001 {row}`")));
+        named.collect::<Vec<_>>()
+    };
+    let told: Vec<(&str, Vec<&str>)> = told
+        .iter()
+        .map(|(to, text)| (to.as_str(), named(text)))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("local_dev-2", vec!["Menu", "Fee", "Till"]),
+            ("local_dev-3", vec!["Menu", "Fee"]),
+        ]
+    );
+}
+
+/// Breaks: offer a new look within the hour of the last offer; leave it out of the next one; or let it wait where the looks
+/// that were offered are gone.
+#[test]
+fn a_look_that_becomes_free_within_the_hour_goes_with_the_next_offer() {
+    let news = |looks: &[&str]| {
+        let mut case = Case::new();
+        case.rest(&[("dev-2", "developer")]);
+        let row = |row: &str| {
+            format!(
+                "| {row}: the page | dry-peer (took; was free (developer)) | | open |"
+            )
+        };
+        case.links(URL);
+        case.settles(URL, PrState::Merged);
+        case.told();
+        assert_eq!(case.hearers(), ["local_dev-2"]);
+        let rows: Vec<String> = looks.iter().map(|one| row(one)).collect();
+        case.plan(&rows.join("\n"));
+        case.takes_row("Fee", PEER, "dry-peer");
+        case.links_row(OTHER, "Fee");
+        case.settles(OTHER, PrState::Merged);
+        case.desk.at("2026-12-17T10:20:00Z");
+        case.told();
+        case
+    };
+    let mut case = news(&["Menu", "Fee"]);
+    assert_eq!(case.told(), []);
+    case.desk.at("2026-12-17T11:05:00Z");
+    let told = case.told();
+    assert_eq!(told.len(), 1);
+    assert!(
+        told[0].1.starts_with("**Last looks are free: 2.**"),
+        "{told:?}"
+    );
+    let told = news(&["Fee"]).told();
+    assert_eq!(told.len(), 1, "nobody heard of any that is free");
+    assert!(
+        told[0].1.starts_with("**Last looks are free: 1.**"),
+        "{told:?}"
+    );
+}
+
+/// Breaks: ask a builder once for each row; or take the question back while one of its rows waits for the answer.
+#[test]
+fn the_rows_of_one_builder_are_one_question() {
+    let mut case = Case::three((PEER, "dry-peer"));
+    let rows = ROWS.map(|(row, _)| row);
+    case.steps_of(&rows, &["Write the page", "live: the page is seen"], 0);
+    let told = case.told();
+    assert_eq!(told.len(), 1);
+    for row in rows {
+        let answer = format!("`bin/co look later T-0001 {row} ");
+        assert!(told[0].1.contains(&answer), "{told:?}");
+    }
+    let clock = case.desk.tasks.clock();
+    clock.set("2026-12-17T10:06:00Z".parse().unwrap());
+    case.log(LookLater {
+        row: "Menu".to_owned(),
+        requests: BTreeSet::from([pull(URL)]),
+        comes: "the printer".to_owned(),
+    });
+    case.desk.at("2026-12-17T10:07:00Z");
+    assert_eq!((case.told(), case.open()), (vec![], 1));
+    case.desk.at("2026-12-17T10:15:00Z");
+    assert_eq!((case.told(), case.open()), (vec![], 0));
+    let open = rows.map(|row| case.task().open_look(row).is_some());
+    assert_eq!(open, [false, true, true]);
+}
+
+/// Break: forget the asks that stand open since an earlier version.
+#[test]
+fn what_an_earlier_version_said_of_a_row_is_read() {
+    let line =
+        r#"{"T-0001":{"Menu":{"member":"dry-peer","merged":[],"text":"Is it live?"}}}"#;
+    let told: LastMergeTold = serde_json::from_str(line).unwrap();
+    let kept = serde_json::to_string(&told).unwrap();
+    assert_eq!(serde_json::from_str::<LastMergeTold>(&kept).unwrap(), told);
+    assert!(kept.contains("Is it live?"), "{kept}");
+}
+
 /// Break: show the row's last step where its builder said how to see it live.
 #[test]
 fn an_offer_says_how_to_see_it_in_the_builders_words() {
@@ -580,7 +719,7 @@ fn an_offer_says_how_to_see_it_in_the_builders_words() {
     case.told();
     let told = case.told();
     assert_eq!(told.len(), 1);
-    let words = "How to see it: open /menu\nIt has to show: both dishes\n";
+    let words = "  How to see it: open /menu\n  It has to show: both dishes\n";
     assert!(told[0].1.contains(words), "{told:?}");
     assert!(!told[0].1.contains("live: the page"), "{told:?}");
 }
