@@ -573,8 +573,8 @@ fn a_hook_of_the_company_s_own_is_told_and_no_fault() -> Outcome {
     Ok(())
 }
 
-/// The page is fetched from its repository, read and asked its samples. Breaks: read no page; or take one that has no
-/// samples.
+/// The page is fetched from its repository, read and asked its samples, and one git gives the content of all its files.
+/// Breaks: read no page; take one that has no samples; or start a git for each file.
 #[test]
 fn the_page_that_the_company_names_answers_this_program() -> Outcome {
     let answers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-web/answers");
@@ -602,10 +602,17 @@ fn the_page_that_the_company_names_answers_this_program() -> Outcome {
         fs::create_dir(checkout.0.path().join("tools"))?;
         let here = checkout.0.path().display();
         checkout.0.path().join("tools/git").script(&format!(
-            "#!/bin/sh\nPATH=\"${{PATH#*:}}\"\nfor arg; do\n  shift\n  case \"$arg\" in https://github.com/*) \
+            "#!/bin/sh\nPATH=\"${{PATH#*:}}\"\necho \"$*\" >> \"{here}/tools/asked\"\nfor arg; do\n  shift\n  case \"$arg\" in https://github.com/*) \
              arg=\"{here}/${{arg#https://github.com/}}\" ;; esac\n  set -- \"$@\" \"$arg\"\ndone\nexec git \"$@\"\n"
         ))?;
-        checkout.faults()
+        let faults = checkout.faults()?;
+        let asked = fs::read_to_string(checkout.0.path().join("tools/asked"))?;
+        assert_eq!(
+            asked.lines().filter(|line| line.contains("cat-file")).count(),
+            1,
+            "{asked}"
+        );
+        Ok(faults)
     };
     let list = r#"{"version": 1, "owner": "start.html", "stranger": "hello.html", "open": []}"#;
     let faults = with(list, true)?;

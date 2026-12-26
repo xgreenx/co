@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{Checked, Cli, Command as CliCommand, Context};
-use beside::{ACTS, APP, Folder, Listed, NoFile};
+use beside::{ACTS, APP, CONTENT, Listed, NoFile};
 use checked::Unfit;
 use fetch::{Release, Version};
 pub use noted::{Found, Noted, Source};
@@ -462,6 +462,12 @@ impl Update<'_> {
         answered
     }
 
+    /// git with `args` in the main checkout.
+    fn command(&self, args: &[&str]) -> Command<'_> {
+        let command = Command::git(args, GIT).cwd(&self.checkout);
+        command.env(self.env.clone().real().for_repo())
+    }
+
     /// Runs git with `args` in the main checkout.
     fn git(&self, args: &[&str]) -> Result<Done, Stop> {
         self.ran(args)
@@ -619,11 +625,21 @@ impl Update<'_> {
         let folder = Acts::beside(binary);
         let staged = Acts::beside(&binary.with_file_name(tree.staged()));
         let unwritten = Stop::file(Some(tree), &folder);
-        let files = sources.acts.0.iter().map(|(name, held)| {
-            let content = self.printed(&["cat-file", "blob", &held.id])?;
-            Ok((name.clone(), (held.clone(), content)))
-        });
-        let files = Folder(files.collect::<Result<_, Stop>>()?);
+        let unread = |why: String| {
+            Stop::new(
+                Some(tree),
+                Step::Other,
+                format!("{ACTS}: {why}; {CURRENT} still serves"),
+            )
+        };
+        let command = self.command(&CONTENT).input(sources.acts.ids());
+        let content = System::default().run(&command).and_then(Done::checked);
+        let content = content.map_err(|e| unread(e.to_string()))?.stdout;
+        let files = sources
+            .acts
+            .clone()
+            .holding(&content)
+            .map_err(|e| unread(e.to_string()))?;
         if files.stands(&folder).map_err(unwritten)? {
             return Ok(());
         }
@@ -641,9 +657,6 @@ impl Update<'_> {
 
 impl Ancestry for Update<'_> {
     fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
-        let command = Command::git(args, GIT)
-            .cwd(&self.checkout)
-            .env(self.env.clone().real().for_repo());
-        System::default().run(&command)
+        System::default().run(&self.command(args))
     }
 }
