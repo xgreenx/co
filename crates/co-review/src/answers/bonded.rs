@@ -243,7 +243,8 @@ impl AnswerLog {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The other sides of the bonds of the rows that `pr` is for, each with `question`: a place for each request of the
-    /// other row that is open or merged, or the row alone where it has none.
+    /// other row that is open or merged, or the row alone where it has none. A row that no plan has any more is none of
+    /// them, and one of another task whose texts stay with its members is not told of.
     pub(crate) fn sides_of(
         &self,
         github: &impl GitHub,
@@ -251,6 +252,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         question: &QuestionName,
     ) -> Result<Vec<AskedPoint>, CompanyError> {
         let tasks = self.store.as_ref().tasks()?.tasks;
+        let closed = self.build.closed_tasks()?;
         let mut bonds: Vec<Bond> = Vec::new();
         for task in tasks.iter().filter(|task| !task.rows_of(pr).is_empty()) {
             let Ok(id) = task.id.parse::<TaskId>() else {
@@ -258,7 +260,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             };
             let of_task = self.bonds_of(&id)?;
             for bond in task.rows_of(pr).iter().flat_map(|row| of_task.of(row)) {
-                if !bonds.contains(bond) {
+                let other = &bond.with.task;
+                let is_told = *other == id || closed.named(other.as_str()).is_none();
+                if !bond.gone && is_told && !bonds.contains(bond) {
                     bonds.push(bond.clone());
                 }
             }

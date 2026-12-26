@@ -6,6 +6,7 @@ use co_core::{
     PrSettled,
     PrState,
     ReposAdded,
+    TaskId,
 };
 use co_fixtures::tasks::{
     REPO,
@@ -185,6 +186,39 @@ fn a_request_waits_until_its_author_said_what_it_compared() -> Outcome {
     std::fs::write(case.desk.path("plan.md"), plan)?;
     assert_eq!(case.compare(None)?, "");
     assert_eq!(case.kept_back()?, "");
+    Ok(())
+}
+
+/// Breaks: name the request of a row whose task stays with its members; or ask of a row that no plan has any more.
+#[test]
+fn a_row_that_its_author_may_not_read_or_nobody_has_is_not_asked_about() -> Outcome {
+    let mut case = Case::of_bond()?;
+    let kept: TaskId = case.desk.open_task("The marks")?.parse()?;
+    let other = "| task | owner | files | state |\n|---|---|---|---|\n";
+    let row = format!("| Marks: they show | dry-developer | {SECOND_REPO} | open |\n");
+    let folder = case.desk.path("plan.md");
+    let folder = folder.ancestors().nth(2).ok_or("the store")?;
+    let plan = folder.join(kept.as_str()).join("plan.md");
+    std::fs::write(&plan, format!("{other}{row}"))?;
+    let own = format!(
+        "| task | owner | files | shares | state |\n|---|---|---|---|---|\n\
+         | Stream: it runs [no build] | dry-developer | {REPO} | {kept}/Marks: the marks | open |\n"
+    );
+    std::fs::write(case.desk.path("plan.md"), own)?;
+    case.other(PrState::Open, &commit("c"), None);
+    assert_eq!(
+        sides(&case.compare(None)?).len(),
+        1,
+        "anybody reads its task"
+    );
+    std::fs::write(&plan, other)?;
+    assert_eq!(case.compare(None)?, "", "no plan has it");
+    std::fs::write(&plan, format!("{other}{row}"))?;
+    case.set(
+        "notes.toml",
+        &format!("task = \"\"\nclosed = [\"{kept}\"]\n"),
+    )?;
+    assert_eq!(case.compare(None)?, "", "its texts stay with its members");
     Ok(())
 }
 
