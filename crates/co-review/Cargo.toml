@@ -20,6 +20,7 @@ co-github.workspace = true
 co-ledger.workspace = true
 co-messages.workspace = true
 co-store.workspace = true
+co-sys.workspace = true
 # hex: the mark of a function that a reviewer answered for.
 hex.workspace = true
 indexmap.workspace = true
@@ -45,8 +46,6 @@ toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-# co-sys: the lock a doer in the tests hands out.
-co-sys.workspace = true
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 
 [lints]

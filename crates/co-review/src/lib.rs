@@ -57,6 +57,7 @@ pub mod press;
 pub mod program;
 pub mod scope;
 pub mod sets;
+pub mod settled;
 pub mod split;
 pub mod state;
 pub mod step;

@@ -10,9 +10,12 @@ use co_core::{At, Decision, PrLinked, PrState, PullRequestRef, Sha, Verdict};
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together, app, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
-use co_github::{Activity, Carries, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState, Tips};
+use co_github::{
+    Activity, Carries, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState, Settlement, Tips, Title,
+};
 use co_messages::queue::HeldPr;
 use co_review::company::CompanyError;
+use co_review::settled::SettledStates;
 use co_review::state::Kept;
 use co_store::task::NoCarry;
 
@@ -286,6 +289,58 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
     assert_eq!(remembered(&desk, &working, &url, NoCarry)?, None);
     let desk = desk.with_a_line_pinned(SECOND_REPO, "live/pin.yaml", "acme/web", &["team-lead"])?;
     assert_eq!(remembered(&desk, &open, &url, NoCarry)?, None);
+    Ok(())
+}
+
+/// A merged request prints as GitHub's own answer, and as the store has its verdicts now. Breaks: ask GitHub at the second
+/// look; keep one that merged just now, whose checks go on; keep a closed one, which may be opened again; or keep the
+/// verdicts with the rest.
+#[test]
+fn a_merged_request_is_asked_about_once_from_an_hour_after_its_merge() -> Outcome {
+    let desk = Desk::open()?;
+    let folder = tempfile::tempdir()?;
+    let kept = SettledStates(folder.path().join("merged"));
+    let pr: PullRequestRef = URL.parse()?;
+    let github = |state: PrState, minutes: u64| -> Outcome<FakeGitHub> {
+        let mut answers = Answers::passing();
+        answers.merge.state = state;
+        answers.notes = vec![note("2026-12-17T13:00:00+00:00", "Which shop?")?];
+        let mut github = answers.github(URL)?;
+        let settlement = Settlement {
+            state,
+            title: Title {
+                text: "One".to_owned(),
+                outside: false,
+            },
+            at: Some((desk.store().now() - Duration::from_secs(minutes * 60)).into()),
+            by: String::new(),
+            branch: "feature".to_owned(),
+            fork: false,
+            head: HEAD.parse()?,
+            commit: None,
+        };
+        github.settled.insert(URL.to_owned(), settlement);
+        Ok(github)
+    };
+    let told = |github: &FakeGitHub| -> Outcome<Option<String>> {
+        let settled = desk.co("developer").once_merged(github, &kept, &pr)?;
+        Ok(settled.map(|settled| settled.text))
+    };
+    let silent = FakeGitHub::default();
+
+    for (state, minutes) in [(PrState::Closed, 90), (PrState::Merged, 30)] {
+        let answer = told(&github(state, minutes)?)?;
+        assert_eq!(answer.is_some(), state == PrState::Merged);
+        assert_eq!(told(&silent)?, None, "{state}, {minutes} minutes ago");
+    }
+    let merged = github(PrState::Merged, 90)?;
+    let own = |desk: &Desk| -> Outcome<_> { Ok(Some(desk.co("developer").state(&merged, &pr)?.to_string())) };
+    assert_eq!(told(&merged)?, own(&desk)?);
+    assert_eq!(told(&silent)?, own(&desk)?);
+    desk.write_as("peer", verdict_of("developer", Decision::Approve))?;
+    let after = told(&silent)?;
+    assert_eq!(after, own(&desk)?);
+    assert!(after.is_some_and(|text| text.contains("- developer dry-peer: approve at this head")));
     Ok(())
 }
 
