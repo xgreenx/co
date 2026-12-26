@@ -1,5 +1,6 @@
 # What the daemon checks on a timer and who hears of it: your own programs, what Docker keeps on its disk, the
-# containers that tests of closed tasks left, and what the daemon itself costs.
+# containers that tests of closed tasks left, what the daemon itself costs, and whether a copy of files still holds what
+# they hold.
 
 # The company's own checks. The co daemon runs each `run`, the name of a program in `build/checks/`, in the main
 # checkout, at its pace `every` ("10m", "1d"), with HOME, PATH and the locale for its environment. What a check prints,
@@ -17,6 +18,9 @@
 #   over `percent` of one processor core, and once more when it is under that bar again. Its memory is the smallest of three
 #   readings half a minute apart. Its processor time counts since it was last judged, or since its start where that is
 #   later; a young daemon also has to use so much while its memory is read. Under ten minutes of either it is judged later.
+# - `same_copy = { folder = "settings", run = ["bash", "sync.sh", "--dry-run"], same = "Nothing changed", mend = "<how the
+#   two are joined>" }` runs your program in a folder below the home and tells what it prints, and `mend`, where that does
+#   not hold the words of `same`. Of a program that fails it tells that alone: what it printed may hold a key.
 # - `role_pin = { branch = "main", mend = "<how it is moved>" }` tells by how many commits the pin of `[personality]` in
 #   `roles.toml` trails that branch, and ends with `mend`.
 # - `[check.mcp_server]` tells what keeps a session that starts now from an MCP server of this machine: `entry`, its name
