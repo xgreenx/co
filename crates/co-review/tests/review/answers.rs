@@ -1291,6 +1291,40 @@ fn a_patch_that_github_leaves_out_comes_from_the_copy() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take a compare that lacks more patches in place of the list; or ask for one because of a file that only moved.
+#[test]
+fn the_copy_only_fills_what_the_list_lacks() -> Outcome {
+    let mut case = Case::open("told")?;
+    let whole = case.link("developer", None)?;
+    let github = &mut case.github;
+    github.add(URL, HEAD, &["src/net.rs", "src/moved.rs"]);
+    let old = "src/old.rs".to_owned();
+    github.renamed.insert("src/moved.rs".to_owned(), old);
+    github.take_calls();
+    assert_eq!(case.link("developer", None)?, whole);
+    assert!(!case.github.take_calls().contains_key("compare"));
+
+    let github = &mut case.github;
+    github.add(URL, HEAD, &["src/net.rs", "src/far.rs"]);
+    let bare = ["src/net.rs", "src/far.rs"].map(|name| FileDiff {
+        filename: name.to_owned(),
+        status: "modified".to_owned(),
+        previous_filename: None,
+        blob: None,
+        changes: 0,
+        patch: None,
+    });
+    let compare = Compare {
+        files: bare.into(),
+        merge_base: BASE_TIP.to_owned(),
+    };
+    let ends = (commit_id(BASE_TIP).to_string(), case.head.to_string());
+    case.github.compares.insert(ends, compare);
+    let said = case.weigh("peer", &[], &[])?.said;
+    assert!(said.contains("src/net.rs:2 `http.get(first);`"), "{said}");
+    Ok(())
+}
+
 /// Breaks: ask about a call that a formatter only broke anew; or pass over a call whose code changed.
 #[test]
 fn a_file_that_is_only_laid_out_anew_is_asked_nothing() -> Outcome {
@@ -1316,6 +1350,13 @@ fn a_file_that_is_only_laid_out_anew_is_asked_nothing() -> Outcome {
             false,
         ),
         ("http.get('\"', a );", &["http.get('\"', a);"], true),
+        ("http.get(' ');", &["http.get('\u{a0}');"], false),
+        (
+            "http.get('\\n',' ', a );",
+            &["http.get('\\n', ' ', a);"],
+            true,
+        ),
+        ("http.get::<'a, 'b>(c );", &["http.get::<'a, 'b>(c);"], true),
         (
             "http.get('\\\"', \"a b\");",
             &["http.get('\\\"', \"a  b\");"],

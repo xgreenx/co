@@ -299,11 +299,14 @@ impl Code {
                 self.text.extend(left.next());
                 self.within = Within::Comment(1);
             }
-            // A quote as a character opens no text, and neither does one after a `\`.
+            // A character in single quotes is taken whole, white space and a quote too. A lifetime has no quote behind it.
             '\'' if left.peek() == Some(&'\\') => {
                 self.text.extend(left.by_ref().take(2));
+                let ends = left.clone().position(|c| c == '\'');
+                self.text
+                    .extend(left.by_ref().take(ends.map_or(0, |ends| ends + 1)));
             }
-            '\'' if left.clone().take(2).eq(['"', '\'']) => {
+            '\'' if left.clone().nth(1) == Some('\'') => {
                 self.text.extend(left.by_ref().take(2));
             }
             _ => {}

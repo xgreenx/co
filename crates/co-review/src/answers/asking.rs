@@ -148,9 +148,18 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         }
         let mut files = self.github.whole_files(self.at.pr)?;
         // GitHub leaves patches out of a long answer, and says of such a file that no line of it changes.
-        let lacks = |files: &Vec<FileDiff>| files.iter().any(|file| file.patch.is_none());
-        if files.as_ref().is_none_or(lacks) {
-            files = self.compared().or(files);
+        let lacks = |file: &FileDiff| file.patch.is_none() && file.moved().is_none();
+        match &mut files {
+            None => files = self.compared(),
+            Some(listed) if listed.iter().any(lacks) => {
+                let compared = self.compared().unwrap_or_default().into_iter();
+                let mut patches: HashMap<String, Option<String>> =
+                    compared.map(|file| (file.filename, file.patch)).collect();
+                for file in listed.iter_mut().filter(|file| lacks(file)) {
+                    file.patch = patches.remove(&file.filename).flatten();
+                }
+            }
+            Some(_) => {}
         }
         Ok(self.files.insert(files.map(Rc::from)).clone())
     }
