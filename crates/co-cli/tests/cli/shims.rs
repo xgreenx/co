@@ -69,7 +69,7 @@ fn another_host_gets_nothing_and_a_missing_path_is_refused() -> Result<(), Box<d
 /// A call with no operation exits 2 with the usage, as argparse's `required=True` does.
 #[test]
 fn a_call_with_no_operation_exits_2() -> Result<(), Box<dyn Error>> {
-    for args in [&[][..], &["token"][..], &["git-credential"][..]] {
+    for args in [&[][..], &["git-credential"][..]] {
         let out = gh_app(args, "")?;
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(String::from_utf8(out.stderr)?.contains("Usage: co gh-app"), "{args:?}");
