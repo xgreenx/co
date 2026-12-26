@@ -1629,6 +1629,80 @@ fn what_goes_together_has_eight_points_at_most() {
     }
 }
 
+/// Breaks: leave out the length of a draft as it waits in line; or as it asks for its place.
+#[test]
+fn a_long_draft_without_points_goes_in_by_itself() {
+    let large = "with it one request would have more than 8 points";
+    for (lines, group) in [(1500, Some("change-9")), (1501, None)] {
+        let mut crowding = Crowding::full(vec![
+            waits(None, "change-9"),
+            changes("peer", "door", &["d.rs"]),
+        ]);
+        let draft = OpenPull {
+            draft: true,
+            lines,
+            ..open(9, "c.rs")
+        };
+        crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), draft.clone()]);
+        crowding.told();
+        assert_eq!(
+            crowding.groups(),
+            [into("change-9", group), into("door", group)],
+            "{lines}"
+        );
+        let own = draft.pr.to_string();
+        let asks = crowding.judge.refused(Some(&own), &["c.rs"], "");
+        let why = asks.expect("both places are taken");
+        assert_eq!(why.contains(large), lines == 1501, "{lines}: {why}");
+    }
+}
+
+/// Break: leave out the length that its author names as a branch without a request comes into the line.
+#[test]
+fn a_long_branch_without_points_waits_by_itself() {
+    for (lines, group) in [(1500, Some("oven")), (1501, None)] {
+        let mut crowding = Crowding::full(Vec::new());
+        let ask = CrowdAsk {
+            repo: REPO.parse().expect("a repository"),
+            own: None,
+            files: vec!["c.rs".to_owned()],
+            lines: Some(lines),
+            text: LAST.to_owned(),
+            tip: tip("oven", "a"),
+            draft: false,
+        };
+        let why = crowding.judge.answers("local_developer", ask);
+        assert!(
+            why.is_some_and(|why| why.contains("0 before it")),
+            "{lines}"
+        );
+        crowding
+            .judge
+            .0
+            .line
+            .join(changes("peer", "door", &["d.rs"]));
+        crowding.told();
+        assert_eq!(
+            crowding.groups(),
+            [into("oven", group), into("door", group)],
+            "{lines}"
+        );
+    }
+}
+
+/// Break: leave out the length of an open request without points.
+#[test]
+fn no_change_is_sent_into_a_long_request() {
+    for (lines, nearest) in [(1500, Some(5)), (1501, None)] {
+        let long = |n: u64, file: &str| OpenPull {
+            lines,
+            ..open(n, file)
+        };
+        let crowding = Crowding::new(vec![long(5, "a.rs"), long(12, "b.rs")]);
+        assert_eq!(crowding.judge.nearest(&["a.rs"]), nearest, "{lines}");
+    }
+}
+
 /// Break: put a change of a workflow into another's request, where its author can't push it.
 #[test]
 fn a_change_of_a_workflow_goes_in_by_itself() {
