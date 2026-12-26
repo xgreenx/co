@@ -198,7 +198,8 @@ impl fmt::Display for Told<'_> {
         } else {
             self.entries(f)?;
         }
-        By(&self.reaches.index, self.reaches.behind).fmt(f)
+        By(&self.reaches.index, self.reaches.behind).fmt(f)?;
+        self.reaches.gaps.iter().try_for_each(|gap| writeln!(f, "{gap}"))
     }
 }
 
@@ -264,14 +265,18 @@ impl Told<'_> {
             writeln!(f, "{left} more entry points.")?;
         }
         let unreached = self.reaches.changed.iter().filter(|changed| changed.ways.is_empty());
-        let unreached: Vec<&str> = unreached.map(|changed| changed.name.as_str()).collect();
-        if !unreached.is_empty() {
-            writeln!(
-                f,
-                "No entry point known for {}: {}.",
-                unreached.len(),
-                unreached.join(", ")
-            )?;
+        let (off, unreached): (Vec<&Changed>, Vec<&Changed>) = unreached.partition(|changed| changed.off);
+        for (what, changed) in [
+            ("No entry point known for", unreached),
+            (
+                "Not compiled where the index was made, so their callers are not known,",
+                off,
+            ),
+        ] {
+            let names: Vec<&str> = changed.iter().map(|changed| changed.name.as_str()).collect();
+            if !names.is_empty() {
+                writeln!(f, "{what} {}: {}.", names.len(), names.join(", "))?;
+            }
         }
         Ok(())
     }
@@ -298,6 +303,12 @@ impl Told<'_> {
 
     /// The ways of `changed` as a tree: what two of them share stands once.
     fn ways(&self, changed: &Changed, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if changed.ways.is_empty() && changed.off {
+            return writeln!(
+                f,
+                "  not compiled where the index was made, so its callers are not known"
+            );
+        }
         if changed.ways.is_empty() {
             let what = if changed.callers.is_empty() {
                 "caller"

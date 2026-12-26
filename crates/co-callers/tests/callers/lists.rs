@@ -104,9 +104,12 @@ fn list(folder: &TempDir, name: &str) -> Outcome<Option<String>> {
 fn below<'l>(list: &'l str, name: &str) -> Vec<&'l str> {
     let lines = list
         .lines()
-        .skip_while(|line| !line.starts_with(&format!("F\t{name}\t")))
+        .skip_while(|line| {
+            line.get(1..)
+                .is_none_or(|line| !line.starts_with(&format!("\t{name}\t")))
+        })
         .skip(1);
-    let own = lines.take_while(|line| !line.starts_with("F\t"));
+    let own = lines.take_while(|line| !line.starts_with("F\t") && !line.starts_with("V\t"));
     own.filter(|line| !line.starts_with("C\t<std::") || line.contains("lend::"))
         .collect()
 }
@@ -170,8 +173,8 @@ fn a_constant_and_a_static_are_listed_where_they_are_read() -> Outcome {
     ] {
         assert_eq!(below(&list, by), expected, "{by}: {list}");
     }
-    assert!(list.contains("F\tSIZE\tkinds/src/lib.rs:12\n"), "{list}");
-    assert!(list.contains("F\tTABLE\tkinds/src/lib.rs:13\n"), "{list}");
+    assert!(list.contains("V\tSIZE\tkinds/src/lib.rs:12\n"), "{list}");
+    assert!(list.contains("V\tTABLE\tkinds/src/lib.rs:13\n"), "{list}");
     Ok(())
 }
 

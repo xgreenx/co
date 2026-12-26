@@ -11,6 +11,13 @@ const GIT: Duration = Duration::from_secs(60);
 /// The text of each file of a commit, by its path.
 pub(crate) type Texts = BTreeMap<String, String>;
 
+/// The path of each file of `commit` in `clone`, one a line; a path with a line's end in it is in quotes.
+pub(crate) fn files(clone: &Path, commit: &Sha, runner: &dyn CommandRunner) -> Result<String, RunError> {
+    let command = Command::git(["ls-tree", "-r", "--name-only", &commit.to_string()], GIT).cwd(clone);
+    let listed = runner.run(&command)?.checked()?.stdout;
+    Ok(String::from_utf8_lossy(&listed).into_owned())
+}
+
 /// Reads the files of `commit` in `clone`.
 pub(crate) fn read<'f>(
     clone: &Path,

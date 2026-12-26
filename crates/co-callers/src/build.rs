@@ -1,7 +1,10 @@
 //! Makes an index out of a SCIP file and the text of the code it was made from.
 
 use crate::commands::Commands;
+use crate::compiled::Compiled;
 use crate::index::{Call, How, Index, Item};
+use crate::join::Joined;
+use crate::lists::List;
 use crate::rules::Rules;
 use crate::scip::{self, Document, NotScip};
 use crate::symbol::Symbol;
@@ -67,6 +70,38 @@ impl Index {
         Ok(Index::build(commit, documents, &texts, &rules))
     }
 
+    /// The index of `commit` in `clone`, where `compiled` are the lists of its calls.
+    pub fn of_compiled(
+        clone: &Path,
+        commit: Sha,
+        compiled: &Compiled,
+        runner: &dyn CommandRunner,
+    ) -> Result<Index, BuildError> {
+        let files = texts::files(clone, &commit, runner)?;
+        let code = files.lines().filter(|file| file.ends_with(".rs") || *file == RULES);
+        let texts = texts::read(clone, &commit, code, runner)?;
+        let rules = match texts.get(RULES) {
+            Some(rules) => toml::from_str(rules)?,
+            None => Rules::default(),
+        };
+        let crates = compiled.lists.iter().map(|(target, lists)| {
+            let lists = lists.iter().filter_map(|list| List::read(list));
+            (target.clone(), lists.collect())
+        });
+        let joined = Joined::of(&crates.collect::<Vec<_>>(), &compiled.packages, &texts);
+        let mut index = Index::build(commit, joined.documents(), &texts, &rules);
+        for item in &mut index.items {
+            item.off = joined.not_compiled.contains(&(item.at.file.clone(), item.at.line));
+        }
+        index.gaps = joined.gaps;
+        if !compiled.tests {
+            index
+                .gaps
+                .push("The tests did not compile, so none of them was read.".to_owned());
+        }
+        Ok(index)
+    }
+
     fn build(commit: Sha, documents: Vec<Document<'_>>, texts: &Texts, rules: &Rules) -> Index {
         let code = Code::of(documents, texts);
         Index {
@@ -74,6 +109,7 @@ impl Index {
             items: Items::of(&code).with_entries(rules).items,
             traits: rules.traits().map(|(name, kind)| (name.to_owned(), kind)).collect(),
             test_modules: code.tests.modules,
+            gaps: Vec::new(),
         }
     }
 }
@@ -247,6 +283,7 @@ impl<'c, 's> Items<'c, 's> {
                 is_type: code.symbols.get(symbol).is_some_and(Symbol::is_type),
                 test: code.tests.holds(defined.file, defined.line),
                 entry: None,
+                off: false,
                 tested: false,
                 callers: Vec::new(),
             });
@@ -293,7 +330,11 @@ impl<'c, 's> Items<'c, 's> {
                     continue;
                 };
                 if let Some(item) = self.by_symbol.get(name.symbol).copied() {
-                    let how = if symbol.is_type() { How::Type } else { How::Named };
+                    let how = match (symbol.is_type(), name.sure) {
+                        (true, _) => How::Type,
+                        (false, true) => How::Named,
+                        (false, false) => How::Word,
+                    };
                     self.call(item, by, name.line, how);
                 }
                 if symbol.is_type() {

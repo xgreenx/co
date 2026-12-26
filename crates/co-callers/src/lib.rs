@@ -15,13 +15,16 @@ mod added;
 mod build;
 mod change;
 mod commands;
+mod compiled;
 mod graph;
 mod index;
+mod join;
 pub mod lists;
 mod reaches;
 mod rules;
 mod scip;
 mod shelf;
+mod source;
 mod symbol;
 mod testcode;
 mod texts;
@@ -29,6 +32,7 @@ mod traces;
 mod walk;
 
 pub use build::BuildError;
+pub use compiled::{Build, CompileError, Compiled};
 pub use index::Index;
 pub use reaches::{
     Answer, Asked, Caller, Changed, Entries, Entry, EntryTraces, Kind, Place, Reaches, Step, Trace, WIDE, Way,

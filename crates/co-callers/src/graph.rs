@@ -95,6 +95,11 @@ impl<'i> Graph<'i> {
         }
     }
 
+    /// Whether the compiler left the item out, so that who calls it is not known.
+    pub(crate) fn is_off(&self, number: u32) -> bool {
+        self.item(number).is_some_and(|item| item.off)
+    }
+
     /// Whether the change adds the item: all its lines are new ones.
     pub(crate) fn is_new(&self, number: u32) -> bool {
         let (place, body) = (self.place(number), self.body(number));

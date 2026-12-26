@@ -2,7 +2,7 @@
 //! compiler (`RUSTC_WORKSPACE_WRAPPER`) and has it write down each function as it first lowers it.
 //!
 //! A list begins with `<form>\t<crate>\t<the compiler's commit>`. Then comes `F\t<function>\t<file>:<line>` for each
-//! function, constant and static. Below it stand `T\t<type>\t<file>:<line>` for each type that it holds, written or not,
+//! function, and `V\t<name>\t<file>:<line>` for each constant and static. Below it stand `T\t<type>\t<file>:<line>` for each type that it holds, written or not,
 //! and `C\t<name>\t<file>:<line>` for each function, constant and static that it names. A constant in a pattern is in no
 //! list: the compiler has put its value there.
 
@@ -17,6 +17,8 @@ use std::process::{self, ExitStatus};
 
 /// The number of the form above, raised with each change of it.
 pub const FORM: u32 = 1;
+/// The commit of the compiler whose way of writing functions the tests here have read.
+pub const TRIED: &str = "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf";
 /// The folder that the lists go into.
 pub const FOLDER: &str = "CO_CALLERS_LISTS";
 /// The commit of the compiler, which each list names.
@@ -199,10 +201,15 @@ impl<'t> Lowered<'t> {
                 calls.extend(Constants(code).map(|name| (Cow::from(name), at)));
             }
         }
+        let kind = if head.starts_with("fn ") || head.starts_with("const fn ") {
+            "F"
+        } else {
+            "V"
+        };
         let types = types.iter().map(|(name, at)| format!("T\t{name}\t{at}\n"));
         let calls = calls.iter().map(|(name, at)| format!("C\t{name}\t{at}\n"));
         Some(format!(
-            "F\t{name}\t{place}\n{}",
+            "{kind}\t{name}\t{place}\n{}",
             types.chain(calls).collect::<String>()
         ))
     }
@@ -239,13 +246,85 @@ impl<'t> Lowered<'t> {
     }
 }
 
+/// A place in the code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct At<'l> {
+    /// The file, by its path in the repository, or from the root of the system for one of a dependency.
+    pub(crate) file: &'l str,
+    /// The line, from 1.
+    pub(crate) line: u32,
+}
+
+impl<'l> At<'l> {
+    /// The place `<file>:<line>`.
+    pub(crate) fn read(place: &'l str) -> Option<At<'l>> {
+        let (file, line) = place.rsplit_once(':')?;
+        Some(At {
+            file,
+            line: line.parse().ok()?,
+        })
+    }
+}
+
+/// A function, constant or static in a list.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Body<'l> {
+    /// Its name.
+    pub(crate) name: &'l str,
+    /// Whether it is a function.
+    pub(crate) is_function: bool,
+    /// Where what it gives back stands.
+    pub(crate) at: At<'l>,
+    /// The types that it holds.
+    pub(crate) types: Vec<(&'l str, At<'l>)>,
+    /// What it calls or reads.
+    pub(crate) calls: Vec<(&'l str, At<'l>)>,
+}
+
+/// The list of one compiled crate.
+#[derive(Debug)]
+pub(crate) struct List<'l> {
+    /// The commit of the compiler that wrote it.
+    pub(crate) compiler: &'l str,
+    /// What the crate holds.
+    pub(crate) bodies: Vec<Body<'l>>,
+}
+
+impl<'l> List<'l> {
+    /// The list that `text` holds; none where it is of another form.
+    pub(crate) fn read(text: &'l str) -> Option<List<'l>> {
+        let mut lines = text.lines();
+        let mut head = lines.next()?.split('\t');
+        let form = head.next()?.parse::<u32>().ok()?;
+        let compiler = head.nth(1).filter(|_| form == FORM)?;
+        let mut bodies: Vec<Body<'l>> = Vec::new();
+        for line in lines {
+            let mut fields = line.split('\t');
+            let (kind, name, at) = (fields.next()?, fields.next()?, At::read(fields.next()?)?);
+            match (kind, bodies.last_mut()) {
+                ("F" | "V", _) => bodies.push(Body {
+                    name,
+                    is_function: kind == "F",
+                    at,
+                    types: Vec::new(),
+                    calls: Vec::new(),
+                }),
+                ("T", Some(body)) => body.types.push((name, at)),
+                ("C", Some(body)) => body.calls.push((name, at)),
+                _ => return None,
+            }
+        }
+        Some(List { compiler, bodies })
+    }
+}
+
 /// Whether the standard library holds `name`.
 fn is_standard(name: &str) -> bool {
     STANDARD.iter().any(|library| name.starts_with(library))
 }
 
 /// `<file>:<line>` of a place `<file>:<line>:<column>: <line>:<column>`.
-fn line_of(place: &str) -> &str {
+pub(crate) fn line_of(place: &str) -> &str {
     let from = place.rsplit_once(": ").map_or(place, |(from, _)| from);
     from.rsplit_once(':').map_or(from, |(line, _)| line)
 }

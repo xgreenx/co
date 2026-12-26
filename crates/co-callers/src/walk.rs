@@ -65,6 +65,7 @@ impl Index {
             Changed {
                 name: graph.name(start).to_owned(),
                 new: graph.is_new(start),
+                off: graph.is_off(start),
                 at: graph.place(start),
                 body: graph.body(start),
                 callers: above.direct(start, &nearest),
@@ -76,6 +77,7 @@ impl Index {
             index: self.commit.clone(),
             behind,
             changed: changed.collect(),
+            gaps: self.gaps.clone(),
         }
     }
 }
