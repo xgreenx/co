@@ -43,6 +43,14 @@ struct UniqueIds {
     reserved: [u64; 2],
 }
 
+/// The program that tells the open files and ports of each process. macOS keeps it where the search path of a program that
+/// launchd starts does not look.
+pub const LSOF: &str = if cfg!(target_os = "macos") {
+    "/usr/sbin/lsof"
+} else {
+    "lsof"
+};
+
 /// A process by its pid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Process(pub i32);

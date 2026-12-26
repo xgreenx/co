@@ -13,6 +13,7 @@ use co_core::{
     PrSettled,
     PrState,
     Sha,
+    ShapeAsked,
     Subject,
     Verdict,
 };
@@ -29,6 +30,7 @@ use co_fixtures::{
         Asked,
         FakeGitHub,
     },
+    pr,
     tasks::{
         BASE_TIP,
         HEAD,
@@ -1767,6 +1769,77 @@ fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
 
     let none = Case::with_sets("told")?;
     assert_eq!(none.before("peer")?, None, "no set is for a reviewer");
+    Ok(())
+}
+
+/// The architect of a request asks one question first, and reads the answer where one came. Breaks: put it to another
+/// role; or take the answer about the shape in words for one about the code, or the other way round; take that about
+/// another request's code for one about this, or say nothing of it; tell this one's twice; ask again for a second row of
+/// the request; or tell the answers in words of the first row alone.
+#[test]
+fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
+    let case = Case::by_role()?;
+    case.link("developer", None)?;
+    let is_for = |url: &str, row: &str, beside: &[&str]| -> Outcome {
+        let named = PrRow {
+            url: pull(url),
+            row: row.to_owned(),
+            beside: beside.iter().map(|&row| row.to_owned()).collect(),
+        };
+        case.desk.write_as("developer", named)
+    };
+    is_for(URL, "Net", &[])?;
+    let read = |key: &str| -> Outcome<String> {
+        let pr = case.github.prs.get(URL).ok_or("the request")?;
+        let co = case.desk.co(key);
+        let put = co.ask_reader(&case.github, pr, &NoCallers, None)?;
+        Ok(put.unwrap_or_default())
+    };
+    let answers = |row: &str, pr: Option<&str>, object: &str| -> Outcome {
+        let asked = ShapeAsked {
+            row: row.to_owned(),
+            pr: pr.map(pull),
+            answer: Some(format!("Another main object: {object}")),
+            seconds: 90,
+        };
+        case.desk.write_as("developer", asked)
+    };
+    let ask = format!("`co shape ask T-0001 Net --code {URL}`");
+    assert!(read("architect")?.contains(&ask));
+    assert!(!read("peer")?.contains("co shape"), "a developer");
+
+    answers("Net", None, "the line")?;
+    let told = read("architect")?;
+    assert!(
+        told.contains(":** the line\n") && told.contains(&ask),
+        "{told}"
+    );
+    let earlier = pr!(3);
+    is_for(earlier, "Net", &[])?;
+    answers("Net", Some(earlier), "the net")?;
+    is_for(URL, "Net", &["Rope"])?;
+    answers("Rope", None, "the knot")?;
+    let told = read("architect")?;
+    let named = format!("The code of another request, {earlier}, had this answer:\n");
+    let ask = format!("--code {URL}`");
+    assert!(
+        [
+            ":** the line\n",
+            ":** the knot\n",
+            &named,
+            ":** the net\n",
+            &ask
+        ]
+        .iter()
+        .all(|said| told.contains(said)),
+        "{told}"
+    );
+    answers("Rope", Some(URL), "the mast")?;
+    let told = read("architect")?;
+    assert!(
+        told.matches(":** the mast\n").count() == 1 && !told.contains("co shape ask"),
+        "{told}"
+    );
     Ok(())
 }
 

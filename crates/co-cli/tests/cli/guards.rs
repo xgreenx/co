@@ -7,6 +7,7 @@ use std::{
 
 use co_core::{
     At,
+    Build,
     Command,
     CommandRunner,
     Done,
@@ -26,6 +27,7 @@ use co_fixtures::{
     tasks::REPO,
 };
 use co_lints::{
+    LintRules,
     Linted,
     Solidity,
     Switched,
@@ -41,6 +43,10 @@ use co_run::{
 use co_watch::lints::LintRoute;
 use jiff::Timestamp;
 use serde_json::value::RawValue;
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
 use crate::{
     pr::{
@@ -87,7 +93,6 @@ impl CommandRunner for Printed {
 #[test]
 fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     let company = Renamed::open().expect("a company");
-    fs::write(company.at("build/lints.toml"), "\n").expect("the settings");
     company.at("").init("main");
     company
         .at("bin/co")
@@ -114,6 +119,11 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     for (tool, text) in &tools {
         tool.script(&prints(text)).expect("a program");
     }
+    let solc = fs::read(&tools[1].0).expect("the compiler");
+    let sum = hex::encode(Sha256::digest(solc));
+    let settings = format!("[solc]\n\"0.8.33\" = [\"{sum}\"]\n");
+    fs::write(company.at("build/lints.toml"), settings).expect("the settings");
+    let rules = LintRules::of(&Build::at(company.at("build"))).expect("they read");
 
     let clone = tempfile::tempdir().expect("a clone");
     let clone = &clone.path().canonicalize().expect("its folder");
@@ -152,7 +162,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         "{said}"
     );
 
-    let switched = switched(clone, case.home.path());
+    let switched = switched(clone, case.home.path(), &rules);
     let commit = head.parse().expect("a commit");
     let (tree, laid) = InTurn::trees(&System::default(), clone, &commit, &switched.files)
         .expect("the trees");
@@ -229,7 +239,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
 }
 
 /// The project of `clone` with its switches, as `co` lays them.
-fn switched(clone: &Path, home: &Path) -> Switched {
+fn switched(clone: &Path, home: &Path, rules: &LintRules) -> Switched {
     let settings = ("chain/foundry.toml".to_owned(), "\n".to_owned());
     let library = ("chain/lib/Own.sol".to_owned(), OWN.to_owned());
     let before = Texts::from([settings, library]);
@@ -239,6 +249,7 @@ fn switched(clone: &Path, home: &Path) -> Switched {
         clone,
         home,
         runner: &Printed,
+        rules,
     };
     let mut read = contracts.read(&before, &after);
     read.switched.pop().expect("a project")

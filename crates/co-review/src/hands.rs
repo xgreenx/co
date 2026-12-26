@@ -9,6 +9,7 @@ use std::{
 };
 
 use co_core::{
+    ARCHITECT,
     Body,
     CompanyRoles,
     Event,
@@ -267,6 +268,8 @@ impl Hands {
             | Body::LookWaits(_)
             | Body::LookEnded(_)
             | Body::PrHelped(_)
+            | Body::ShapeAsked(_)
+            | Body::ShapeSettled(_)
             | Body::Left(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
@@ -387,6 +390,12 @@ impl Giver<'_> {
             Body::LookWaits(look) => self.may_end(task, path, &look.row)?,
             Body::Resolved(resolved) => {
                 self.may_resolve(task, path, &resolved.blocker)?;
+            }
+            Body::ShapeAsked(asked) if !self.has(ARCHITECT) => {
+                self.may_end(task, path, &asked.row)?;
+            }
+            Body::ShapeSettled(settled) if !self.has(ARCHITECT) => {
+                self.may_end(task, path, &settled.row)?;
             }
             Body::PrUntagged(untagged) if untagged.reason.is_some() => {
                 self.may_untag(task, path, untagged)?;

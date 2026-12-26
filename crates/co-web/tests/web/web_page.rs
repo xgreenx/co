@@ -41,14 +41,14 @@ use super::{
     Company,
     FollowRoute,
     Followed,
+    GripesRoute,
     OWNER,
     Page,
     SAFARI,
-    Standing,
     StartRoute,
-    TasksRoute,
     begun,
     cookie,
+    griped,
     marks,
 };
 
@@ -62,7 +62,7 @@ const FILES: [(&str, &str); 7] = [
     ("hello.js", "open"),
     ("main.js", "shut"),
     ("deep/er/look.css", "far down"),
-    ("answers/page.tasks.json", "{}"),
+    ("answers/page.gripes.json", "{}"),
 ];
 
 /// A folder that holds the small page.
@@ -207,7 +207,7 @@ fn a_laid_page_is_served_as_its_list_says() {
         ("/door/new", "a stranger's"),
         ("/start.html", ""),
         ("/page.json", ""),
-        ("/answers/page.tasks.json", ""),
+        ("/answers/page.gripes.json", ""),
         ("/look.css", ""),
     ] {
         assert_eq!(inside(path), text, "signed in: {path}");
@@ -451,10 +451,9 @@ fn a_file_is_packed_for_a_browser_that_takes_it_but_a_picture_never_is() {
 /// Break: look for the page before the route, and a company without a page gets no answers.
 #[test]
 fn without_a_page_the_routes_and_the_sign_in_answer_alone() {
-    let standing = Standing::default();
     let company = Company::default()
         .replies::<StartRoute>(&Reply::Answer(begun()))
-        .replies::<TasksRoute>(&Reply::Answer(standing));
+        .replies::<GripesRoute>(&Reply::Answer(griped()));
     let door = company.door.clone();
     let page = Page::laid(Way::Inside, None, company);
     let nothing = |state: &str| {
@@ -465,11 +464,11 @@ fn without_a_page_the_routes_and_the_sign_in_answer_alone() {
         }
     };
     nothing("signed in");
-    assert_eq!(page.get("/answers/page.tasks").status, "HTTP/1.1 200 OK");
+    assert_eq!(page.get("/answers/page.gripes").status, "HTTP/1.1 200 OK");
     door.shut();
     nothing("a stranger");
     assert_eq!(
-        page.get("/answers/page.tasks").status,
+        page.get("/answers/page.gripes").status,
         "HTTP/1.1 403 Forbidden"
     );
     assert_eq!(

@@ -1,35 +1,26 @@
 //! What two commits differ by, as the daemon's copy of their repository tells it, and which reviews count by that.
 
 use std::{
-    collections::HashMap,
     fs::{
         self,
         File,
         Permissions,
     },
+    io::Write as _,
     os::unix::fs::{
         PermissionsExt as _,
         symlink,
     },
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::PathBuf,
+    process::Stdio,
     slice,
-    sync::{
-        Arc,
-        atomic::{
-            AtomicUsize,
-            Ordering,
-        },
-    },
+    sync::Arc,
 };
 
 use co_core::{
     Decision,
     IfThere as _,
     PrState,
-    Repo as Name,
     Sha,
     Verdict,
 };
@@ -43,6 +34,7 @@ use co_fixtures::{
         TRUNK,
         opened,
     },
+    store::command,
     tasks::{
         URL,
         commit_id,
@@ -64,7 +56,6 @@ use co_github::{
     ReadTokens,
     Source,
     TellsCompares,
-    carry::KEPT_PATCHES,
 };
 use tempfile::TempDir;
 
@@ -115,7 +106,7 @@ impl Shelf {
         })
     }
 
-    fn compared(&self, base: &Sha, head: &Sha) -> Result<Compare, GitHubError> {
+    fn compared(&self, base: &Sha, head: &Sha) -> Result<Arc<Compare>, GitHubError> {
         self.copies().compared(&repo(REPO), (base, head))
     }
 }
@@ -248,6 +239,60 @@ impl Shelf {
         self.write("more.txt", "more\n");
         [base, first, self.commit("one more")]
     }
+}
+
+impl Shelf {
+    /// `count` empty commits in a row on a branch of their own, on top of `base`: the last two.
+    fn empty_commits(&self, base: &Sha, count: usize) -> [Sha; 2] {
+        let mut stream = String::new();
+        for n in 0..count {
+            stream
+                .push_str("commit refs/heads/long\ncommitter t <t@t> 1700000000 +0000\n");
+            stream.push_str("data 0\n");
+            if n == 0 {
+                stream.push_str(&format!("from {base}\n"));
+            }
+        }
+        let mut import = command(&self.origin())
+            .args(["fast-import", "--quiet"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("git runs");
+        let mut input = import.stdin.take().expect("its input");
+        input.write_all(stream.as_bytes()).expect("the commits");
+        drop(input);
+        assert!(import.wait().expect("git ends").success());
+        ["long~1", "long"].map(|at| commit_id(&self.origin().run(&["rev-parse", at])))
+    }
+}
+
+/// Whoever pushes says how many commits there are. Breaks: read a list of any length, and one push fills the daemon's memory;
+/// refuse one that GitHub gives whole; tell the 250 newest, or GitHub's own cut list, as if they were all; or count no further
+/// than a list goes.
+#[test]
+fn more_commits_than_a_list_holds_are_an_error_and_counted_all_the_same() {
+    let shelf = Shelf::open();
+    shelf.write("a.txt", "one\n");
+    let base = shelf.commit("start");
+    let [most, over] = shelf.empty_commits(&base, 251);
+    let script = ScriptedGh::new(&[Answer::ends(&base, &over, 0)]);
+    let github = script
+        .gh()
+        .reading_with(App(true))
+        .copied_in(Arc::new(shelf.copies()));
+    let name = repo(REPO);
+
+    let whole = shelf.copies().commits(&name, (&base, &most));
+    let whole = whole.expect("as many as a list holds");
+    assert_eq!((whole.len(), whole.last()), (250, Some(&most)));
+    let cut = github.pr_commits(&pull(URL));
+    assert!(
+        matches!(cut, Err(GitHubError::TooMany { most: 250, .. })),
+        "{cut:?}"
+    );
+    assert_eq!(script.calls().len(), 1, "where the ends stand alone");
+    let ahead = github.ahead(&name, &base, over.as_str());
+    assert_eq!(ahead.expect("a number"), 251);
 }
 
 /// Breaks: read any of these from GitHub's own routes though a copy holds it; or name a rename by its new path alone, and
@@ -491,7 +536,7 @@ fn a_copy_tells_each_kind_of_change() {
     assert_eq!(told("new.sh"), ("added as 100755", None, 1, true));
 
     let listed = shelf.copies().listed(&repo(REPO), (&base, &head));
-    let listed = listed.expect("the copy tells").files;
+    let listed = listed.expect("the copy tells").files.clone();
     let bare = compare.files.iter().map(|file| FileDiff {
         patch: None,
         changes: 0,
@@ -681,7 +726,7 @@ fn a_review_of_more_files_than_github_lists_counts_at_the_next_commit() {
     let known = || Known::new(cache.path());
     let whole = shelf.compared(&moved, &merged).expect("the copy tells");
     assert!(
-        !kept(&served(Some(whole)), known(), &merged),
+        !kept(&served(Some(Arc::unwrap_or_clone(whole))), known(), &merged),
         "GitHub's list is cut short"
     );
     let by_copy = |sha: &Sha| {
@@ -695,98 +740,112 @@ fn a_review_of_more_files_than_github_lists_counts_at_the_next_commit() {
     assert!(!by_copy(&edited));
 }
 
-/// Tells of each pair one file whose patch is `0` bytes long, and counts the questions.
-#[derive(Debug)]
-struct Long(usize, AtomicUsize);
+impl Shelf {
+    /// Takes the repository and its copy away: what is told from now on was kept.
+    fn gone(&self) {
+        for folder in [self.origin(), self.copy()] {
+            fs::remove_dir_all(folder).expect("it stood");
+        }
+    }
 
-impl TellsCompares for Long {
-    fn compare(&self, _: &Name, (base, _): (&Sha, &Sha)) -> Result<Compare, GitHubError> {
-        self.1.fetch_add(1, Ordering::Relaxed);
-        let file = FileDiff {
-            filename: "a.txt".to_owned(),
-            status: "modified".to_owned(),
-            previous_filename: None,
-            blob: None,
-            patch: Some(" ".repeat(self.0)),
-            changes: 0,
-        };
-        Ok(Compare {
-            files: vec![file],
-            merge_base: base.to_string(),
+    /// Two changes in a row, of one file each: the commits before, between and after them.
+    fn two_changes(&self) -> [Sha; 3] {
+        ["one", "two", "three"].map(|text| {
+            self.write("a.txt", numbered(text, 40));
+            self.commit(text)
         })
     }
+}
 
-    fn listed(&self, repo: &Name, pair: (&Sha, &Sha)) -> Result<Compare, GitHubError> {
-        self.compare(repo, pair)
-    }
+/// What git told of two commits is told again without git, the same for each question. Break: keep one of the five answers
+/// no more, or keep an answer by one of the two commits alone.
+#[test]
+fn what_git_told_of_two_commits_is_told_again_without_it() {
+    let shelf = Shelf::open();
+    let [before, between, after] = shelf.two_changes();
+    let copies = shelf.copies();
+    let name = repo(REPO);
+    let told = || {
+        let pairs = [[&before, &between], [&before, &after], [&between, &after]];
+        pairs.map(|[base, head]| {
+            let pair = (base, head);
+            Ok::<_, GitHubError>((
+                copies.compare(&name, pair)?,
+                copies.fork(&name, pair)?,
+                copies.commits(&name, pair)?,
+                [
+                    copies.holds(&name, head, base)?,
+                    copies.holds(&name, base, head)?,
+                ],
+            ))
+        })
+    };
+    let first = told().map(|one| one.expect("git tells it"));
+    let commits: Vec<usize> = first
+        .iter()
+        .map(|(_, _, commits, _)| commits.len())
+        .collect();
+    assert_eq!(commits, [1, 2, 1]);
+    assert_eq!(first[1].3, [true, false]);
+    assert_ne!(first[0].0, first[1].0);
+    shelf.gone();
+    assert_eq!(told().map(|one| one.expect("it is kept")), first);
+    let listed = copies.listed(&name, (&before, &after));
+    assert_eq!(listed.expect("the compare tells it"), first[1].0);
+    let unasked = copies.compare(&name, (&after, &before));
+    assert!(unasked.is_err(), "nobody asked for this pair: {unasked:?}");
+}
 
-    fn holds(&self, _: &Name, _: &Sha, _: &Sha) -> Result<bool, GitHubError> {
-        Ok(false)
-    }
+/// A list asked without its lines is kept too, and never told as a compare with them. Break: keep both in one place.
+#[test]
+fn a_list_that_is_kept_is_no_compare() {
+    let shelf = Shelf::open();
+    let [before, _, after] = shelf.two_changes();
+    let copies = shelf.copies();
+    let name = repo(REPO);
+    let list = || copies.listed(&name, (&before, &after));
+    let first = list().expect("git tells it");
+    assert_eq!(first.files[0].patch, None);
+    let compare = copies.compare(&name, (&before, &after));
+    assert!(compare.expect("git tells it").files[0].patch.is_some());
 
-    fn fork(&self, _: &Name, (base, _): (&Sha, &Sha)) -> Result<Sha, GitHubError> {
-        Ok(base.clone())
-    }
-
-    fn parents(&self, _: &Name, _: &Sha) -> Result<Vec<Sha>, GitHubError> {
-        Ok(Vec::new())
-    }
-
-    fn commits(&self, _: &Name, _: (&Sha, &Sha)) -> Result<Vec<Sha>, GitHubError> {
-        Ok(Vec::new())
-    }
-
-    fn texts(
-        &self,
-        _: &Name,
-        _: &Sha,
-        _: &[&str],
-    ) -> Result<HashMap<String, Option<String>>, GitHubError> {
-        Ok(HashMap::new())
-    }
+    let copies = shelf.copies();
+    let list = || copies.listed(&name, (&before, &after));
+    list().expect("git tells it");
+    shelf.gone();
+    assert_eq!(list().expect("it is kept"), first);
+    assert!(copies.compare(&name, (&before, &after)).is_err());
 }
 
 /// Breaks: count no bytes, and long patches fill the memory of a program that runs for days; or let go of a pair while there
 /// is room for all, and each look reads every one of them again.
 #[test]
 fn the_kept_compares_hold_so_many_bytes_at_most() {
-    let github = FakeGitHub::cloned(Path::new("."));
-    let cache = TempDir::new().expect("a folder");
-    let ids: Vec<Sha> = ["a", "b", "c", "d"]
-        .map(|one| commit_id(&one.repeat(40)))
-        .to_vec();
-    let long = KEPT_PATCHES * 2 / 3;
-    for (bytes, most, asked) in [
-        (KEPT_PATCHES / 8, None, 2),
-        (long, None, 4),
-        (long, Some(2 * long), 2),
+    for (most, kept) in [
+        (Some(1), [false, false]),
+        (Some(1100), [false, true]),
+        (None, [true, true]),
     ] {
-        let long = Arc::new(Long(bytes, AtomicUsize::new(0)));
-        let known = Known::new(cache.path()).compared_by(long.clone());
-        let known = match most {
-            Some(most) => known.holding(most),
-            None => known,
+        let shelf = Shelf::open();
+        let [before, between, after] = shelf.two_changes();
+        let copies = shelf.copies();
+        let copies = match most {
+            Some(most) => copies.holding(most),
+            None => copies,
         };
-        let mut carry = Carry::new(&github, known, Carry::monotonic());
-        for _ in 0..2 {
-            for [base, head] in [[&ids[0], &ids[1]], [&ids[2], &ids[3]]] {
-                let verdict = Verdict {
-                    sha: Some(head.clone()),
-                    base_sha: Some(base.clone()),
-                    ..verdict_of("reviewer", Decision::Approve)
-                };
-                assert!(
-                    carry
-                        .same(&repo(REPO), base, head, &verdict)
-                        .expect("the same pair twice")
-                );
-            }
+        let name = repo(REPO);
+        let pairs = [(&before, &between), (&between, &after)];
+        for pair in pairs {
+            let compare = copies.compare(&name, pair).expect("git tells it");
+            let length = compare.files[0].patch.as_ref().map(String::len);
+            assert!(
+                length.is_some_and(|bytes| (550..1100).contains(&bytes)),
+                "{length:?}"
+            );
         }
-        assert_eq!(
-            long.1.load(Ordering::Relaxed),
-            asked,
-            "{bytes} bytes a compare, {most:?} at most"
-        );
+        shelf.gone();
+        let told = pairs.map(|pair| copies.compare(&name, pair).is_ok());
+        assert_eq!(told, kept, "{most:?} bytes at most");
     }
 }
 

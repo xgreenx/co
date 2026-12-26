@@ -353,7 +353,7 @@ It lays `.github/workflows/callers.yml` where none stands, and says what is stil
 |---|---|
 | **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left | nothing to set up |
 | **Traces:** who reviews or writes a change sees the ways from the commands, routes, handlers and tasks that lead to it | the workflow makes an index at each ready pull request and each push to the main branch, on the project's own minutes of GitHub Actions, with a token that only reads; it runs `callers.yml` and builds `co-callers`, both from `co`'s `main` |
-| **Questions:** what an author and a reviewer answer about a change, its traces included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |
+| **Questions:** what an author and a reviewer answer about a change, its traces and the other sides of its bonds included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |
 
 - **An entry point of the project's own kind** goes into a `callers.toml` at its top, as [this repository's](callers.toml) does for hooks and duties. Commands of clap, handlers of axum, actix-web, tonic and jsonrpsee, spawned tasks and a library's public functions are found without it.
 - **A test that a piece of code asks once for many** takes the crate [`co-growth`](crates/co-growth/src/lib.rs) as a dev-dependency. It counts queries, calls, files and started programs at two sizes.
@@ -413,7 +413,7 @@ Each folder in `crates` is one crate; its `Cargo.toml` says in a line what it do
 
 - **The folder** holds `.html`, `.css`, `.js` and `.webp` files, at most 16 MB in all; `.ts` files and `answers/*.json` may stand beside them and are not served. `co settings web <folder>` says whether it reads.
 - **Its list, `page.json`:** `version`, which is 1; `owner`, the document at `/` for the owner; `stranger`, the document that every other browser gets at each address; `open`, the files that load without a sign-in.
-- **The answers:** `GET /answers/<route>`, such as `/answers/page.tasks`, for a signed-in browser alone. `crates/co-web/answers` has a sample of each one, written by `cargo run -p co-web --example samples`.
+- **The answers:** `GET /answers/<route>`, such as `/answers/page.rows?task=T-0001`, for a signed-in browser alone. `crates/co-web/answers` has a sample of each one, written by `cargo run -p co-web --example samples`.
 - **The headers:** every answer has a `Content-Security-Policy` with which a page loads its scripts, its styles and its answers from its own address alone, shows pictures as `blob:` and stands in no frame. A script or a style inside a document doesn't run.
 - **A new commit goes live** with `co page live`. It takes the newest commit after the one in `web.toml` whose checks passed, opens the draft pull request that names it and says which approvals to wait for; `--row T-0001/Menu` links it to that row and prints the questions its author answers first. Run again, it merges, pulls and answers once the page's server serves that commit. A pull that brings another version of `co`, its acts or settings that a service reads only at its start is refused, since it starts every service again.
 - **Without a page** the answers and the sign-in work as before, every other address gives 404, and `co page` says so in its log as it starts.
