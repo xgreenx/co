@@ -1314,9 +1314,16 @@ fn a_post_stalled_on_its_hearing_holds_no_other_sessions_post() {
         .unwrap_or_else(|e| panic!("{e}"));
 }
 
-/// What the model reads of a delivery: the text of the messages posted.
-fn said(posted: &Posted) -> String {
-    posted.shown.to_string()
+/// A delivery as the model reads it.
+trait AsRead {
+    /// The text of the messages posted.
+    fn said(&self) -> String;
+}
+
+impl AsRead for Posted {
+    fn said(&self) -> String {
+        self.shown.to_string()
+    }
 }
 
 /// Break: mark nothing in the post, or every ask whatever its text names.
@@ -1381,7 +1388,7 @@ fn a_delivery_the_transcript_holds_is_read_and_its_ask_stays_open() {
         matches!(desk.open().as_slice(), [Item::Unread { landed: None, .. }]),
         "its text is not in the transcript"
     );
-    desk.transcribe(&[Line::user("the tool's result"), Line::added(said(&posted))]);
+    desk.transcribe(&[Line::user("the tool's result"), Line::added(posted.said())]);
     let open = desk.open();
     assert!(
         matches!(open.as_slice(), [Item::Unread { landed: Some(held), .. }] if *held == desk.transcript()),
@@ -1437,13 +1444,13 @@ fn messages_over_the_limit_arrive_in_two_deliveries() {
     desk.transcribe(&[Line::user("go")]);
     let first = desk.posted_now();
     assert_eq!(first.shown.ids().collect::<Vec<_>>(), [id(1)]);
-    assert!(HookRoom::hook().take(&said(&first)));
+    assert!(HookRoom::hook().take(&first.said()));
     assert!(first.pending, "the second waits for the next call");
     let second = desk.posted_now();
     assert_eq!(second.shown.ids().collect::<Vec<_>>(), [id(2)]);
     desk.transcribe(&[
-        Line::added(said(&first)),
-        Line::added(said(&second)),
+        Line::added(first.said()),
+        Line::added(second.said()),
         Line::answer("msg_1"),
     ]);
     desk.open();
@@ -1462,8 +1469,8 @@ fn a_message_too_long_for_any_delivery_is_named_once_and_stays_unread() {
     let posted = desk.posted_now();
     assert_eq!(posted.shown.named.len(), 1);
     assert_eq!(posted.shown.whole.len(), 1);
-    assert!(said(&posted).contains("`co msg show M-0001` prints it"));
-    desk.transcribe(&[Line::added(said(&posted)), Line::answer("msg_2")]);
+    assert!(posted.said().contains("`co msg show M-0001` prints it"));
+    desk.transcribe(&[Line::added(posted.said()), Line::answer("msg_2")]);
     desk.open();
     assert_eq!(desk.unread(), [id(1)]);
     let after = desk.posted_now();
@@ -1481,7 +1488,7 @@ fn a_name_the_model_answered_without_goes_again() {
     desk.transcribe(&[Line::user("the tool's result"), Line::answer("msg_2")]);
     let again = desk.posted_now();
     assert_eq!(again.shown.named.len(), 1);
-    desk.transcribe(&[Line::added(said(&again)), Line::answer("msg_3")]);
+    desk.transcribe(&[Line::added(again.said()), Line::answer("msg_3")]);
     let after = desk.posted_now();
     assert!(after.shown.is_empty() && !after.pending, "{after:?}");
     assert_eq!(desk.unread(), [id(1)], "only `co msg show` reads it");
@@ -1539,7 +1546,7 @@ fn a_message_the_transcript_holds_ends_no_wait() {
     let posted = desk.posted_now();
     desk.transcribe(&[
         Line::user("1 company messages for you"),
-        Line::added(said(&posted)),
+        Line::added(posted.said()),
     ]);
     assert_eq!(
         desk.waits(now()),
@@ -1563,7 +1570,7 @@ fn a_message_whose_request_the_api_refused_stays_unread_and_goes_again() {
         let posted = desk.posted_now();
         desk.transcribe(&[
             Line::user("1 company messages for you"),
-            Line::added(said(&posted)),
+            Line::added(posted.said()),
             Line::refused(),
         ]);
         desk
@@ -1584,7 +1591,7 @@ fn a_turns_end_reads_what_the_turn_took() {
     let posted = desk.posted_now();
     desk.end();
     assert_eq!(desk.unread(), [id(1)], "the transcript does not hold it");
-    desk.transcribe(&[Line::user("the tool's result"), Line::added(said(&posted))]);
+    desk.transcribe(&[Line::user("the tool's result"), Line::added(posted.said())]);
     desk.end();
     assert_eq!(desk.unread(), []);
 }
@@ -1607,8 +1614,8 @@ fn deliveries_before_the_transcript_was_written_are_read_once_it_is() {
     assert_eq!(second.shown.ids().collect::<Vec<_>>(), [MessageId::DAEMON]);
     desk.transcribe(&[
         Line::user("go"),
-        Line::added(said(&first)),
-        Line::added(said(&second)),
+        Line::added(first.said()),
+        Line::added(second.said()),
         Line::answer("msg_1"),
     ]);
     let past = now()

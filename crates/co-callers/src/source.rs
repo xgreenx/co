@@ -322,7 +322,7 @@ impl Walk<'_> {
             }
             Item::Type(other) => {
                 self.own(&other.ident, "#", other, false);
-                if let Some(path) = path_of(&other.ty) {
+                if let Some(path) = other.ty.spelled_path() {
                     self.mean(&other.ident, Meant::Other(path));
                 }
                 self.write(|paths| paths.visit_type(&other.ty));
@@ -431,7 +431,7 @@ impl Walk<'_> {
             }
             items.insert(ident.to_string(), symbol);
         }
-        let of = path_of(&whole.self_ty);
+        let of = whole.self_ty.spelled_path();
         for written in self.source.written.iter_mut().skip(known) {
             if let (Some("Self"), Some(of)) =
                 (written.path.first().map(String::as_str), &of)
@@ -452,7 +452,7 @@ impl Walk<'_> {
                 };
                 let over = over.args.iter().filter_map(|over| match over {
                     syn::GenericArgument::Type(of) => {
-                        let name = path_of(of).and_then(|mut path| path.pop());
+                        let name = of.spelled_path().and_then(|mut path| path.pop());
                         Some(name.filter(|name| !own(name)).unwrap_or_default())
                     }
                     _ => None,
@@ -539,7 +539,7 @@ impl Walk<'_> {
             inner.folder = own;
             return inner.items(items);
         }
-        let told = module.attrs.iter().find_map(told_path);
+        let told = module.attrs.iter().find_map(Attribute::told_path);
         let files = match &told {
             Some(told) => vec![below(folder(&self.file), told)],
             None => vec![format!("{own}.rs"), format!("{own}/mod.rs")],
@@ -564,17 +564,24 @@ impl Walk<'_> {
     }
 }
 
-/// The file that `#[path = "…"]` names.
-fn told_path(attr: &Attribute) -> Option<String> {
-    match &attr.meta {
-        Meta::NameValue(told) if told.path.is_ident("path") => match &told.value {
-            syn::Expr::Lit(syn::ExprLit {
-                lit: syn::Lit::Str(text),
-                ..
-            }) => Some(text.value()),
+/// An attribute that may say where a module stands.
+trait ToldPath {
+    /// The file that `#[path = "…"]` names.
+    fn told_path(&self) -> Option<String>;
+}
+
+impl ToldPath for Attribute {
+    fn told_path(&self) -> Option<String> {
+        match &self.meta {
+            Meta::NameValue(told) if told.path.is_ident("path") => match &told.value {
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(text),
+                    ..
+                }) => Some(text.value()),
+                _ => None,
+            },
             _ => None,
-        },
-        _ => None,
+        }
     }
 }
 
@@ -595,14 +602,21 @@ fn parts(path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The path of a type, behind its borrows; none for one that is no path.
-fn path_of(of: &Type) -> Option<Vec<String>> {
-    match of {
-        Type::Path(path) => Some(parts(&path.path)),
-        Type::Reference(to) => path_of(&to.elem),
-        Type::Paren(inner) => path_of(&inner.elem),
-        Type::Group(inner) => path_of(&inner.elem),
-        _ => None,
+/// A type that may be written as a path.
+trait SpelledPath {
+    /// Its path, behind its borrows; none for one that is no path.
+    fn spelled_path(&self) -> Option<Vec<String>>;
+}
+
+impl SpelledPath for Type {
+    fn spelled_path(&self) -> Option<Vec<String>> {
+        match self {
+            Type::Path(path) => Some(parts(&path.path)),
+            Type::Reference(to) => to.elem.spelled_path(),
+            Type::Paren(inner) => inner.elem.spelled_path(),
+            Type::Group(inner) => inner.elem.spelled_path(),
+            _ => None,
+        }
     }
 }
 

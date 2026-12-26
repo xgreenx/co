@@ -31,7 +31,6 @@ use co_core::{
     SessionRecords,
     Sessions,
     SessionsError,
-    company::OWNER,
 };
 use co_messages::{
     door::Chats,
@@ -231,9 +230,7 @@ impl StoreHearing {
     pub fn stop_line(&self, member: &CompanySession) -> Option<String> {
         match self.stop(member) {
             Stop::Free => None,
-            Stop::Unread(why) => Some(format!(
-                "cannot tell whether a stop of yours stands: {why}; wait for {OWNER}"
-            )),
+            Stop::Unread(why) => Some(Stopped::unread(why)),
             Stop::Stands(stopped, company) => {
                 Some(stopped.line(|one| company.directory.label(one).to_owned()))
             }

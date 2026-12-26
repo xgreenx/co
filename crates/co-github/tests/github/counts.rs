@@ -36,15 +36,22 @@ impl ReadTokens for Installed {
     }
 }
 
-/// What was counted, as lines of the payer, the route, the calls and those refused.
-fn taken(counts: &Counts) -> Vec<String> {
-    let lines = counts.take().into_iter();
-    let lines = lines.map(|(Counted { payer, route, .. }, times)| {
-        format!("{payer}: {route} {} {}", times.calls, times.refused)
-    });
-    let mut lines: Vec<String> = lines.collect();
-    lines.sort();
-    lines
+/// The counts as lines.
+trait TakenLines {
+    /// What was counted, as lines of the payer, the route, the calls and those refused.
+    fn taken_lines(&self) -> Vec<String>;
+}
+
+impl TakenLines for Counts {
+    fn taken_lines(&self) -> Vec<String> {
+        let lines = self.take().into_iter();
+        let lines = lines.map(|(Counted { payer, route, .. }, times)| {
+            format!("{payer}: {route} {} {}", times.calls, times.refused)
+        });
+        let mut lines: Vec<String> = lines.collect();
+        lines.sort();
+        lines
+    }
 }
 
 /// Break: keep a number, a commit or a repository in the route, and each item is a line of its own.
@@ -70,7 +77,7 @@ fn calls_of_one_kind_are_one_route_whatever_they_ask_for() {
         gh.file_text(&repo, "a.txt", "main").expect_err("no answer");
     }
     assert_eq!(
-        taken(&counts),
+        counts.taken_lines(),
         [
             "the login gh holds: actions/jobs/N/logs 2 0",
             "the login gh holds: commits/heads 2 0",
@@ -82,7 +89,7 @@ fn calls_of_one_kind_are_one_route_whatever_they_ask_for() {
         ]
     );
     assert_eq!(
-        taken(&counts),
+        counts.taken_lines(),
         Vec::<String>::new(),
         "the count begins again"
     );
@@ -106,7 +113,7 @@ fn a_refusal_is_counted_and_what_its_pause_holds_back_is_not() {
     gh.repo_default_branch(&repo("else/r"))
         .expect("the other login's answer");
     assert_eq!(
-        taken(&counts),
+        counts.taken_lines(),
         [
             "the App on acme: repository 1 1",
             "the login gh holds: repository 1 0"
@@ -142,7 +149,7 @@ fn the_head_of_an_answer_that_gh_carries_tells_the_limit() {
     assert_eq!(gh.told(&Payer::Holder), [].into());
 
     assert_eq!(script.calls()[0], ["api", "repos/acme/r", "--include"]);
-    assert_eq!(taken(&counts), ["the login gh holds: repository 2 0"]);
+    assert_eq!(counts.taken_lines(), ["the login gh holds: repository 2 0"]);
 }
 
 /// Break: let the pause hold the question of the limits, or count it.
@@ -174,7 +181,7 @@ fn the_limits_are_read_while_a_pause_holds_every_other_call() {
         None
     );
     assert_eq!(script.tokens(), ["reads-acme", "reads-acme"]);
-    assert_eq!(taken(&counts), Vec::<String>::new());
+    assert_eq!(counts.taken_lines(), Vec::<String>::new());
 }
 
 /// Break: start the threads that ask beside each other without their part, or keep the part once its work is done.

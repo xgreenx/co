@@ -1,0 +1,1 @@
+- **The publisher says which address `origin` should have where it has none,** in place of git's exit code.

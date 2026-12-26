@@ -285,16 +285,18 @@ fn a_key_is_found_by_its_shape_and_line_however_it_is_broken() {
     }
 }
 
-fn read(claude: &Caught, said: &str) -> Read {
-    let reader = DayReader {
-        runner: Arc::new(System::default()),
-        program: claude.program(),
-        env: claude.env(),
-        folder: PathBuf::from("/"),
-        settings: settings(StaffLimits::default()),
-    };
-    let text = day(vec![row("06:00", Voice::Owner, said)], &[]).text(DOLLARS);
-    reader.read(&text, "a-model", 2.0).expect("claude runs")
+impl Caught {
+    fn read(&self, said: &str) -> Read {
+        let reader = DayReader {
+            runner: Arc::new(System::default()),
+            program: self.program(),
+            env: self.env(),
+            folder: PathBuf::from("/"),
+            settings: settings(StaffLimits::default()),
+        };
+        let text = day(vec![row("06:00", Voice::Owner, said)], &[]).text(DOLLARS);
+        reader.read(&text, "a-model", 2.0).expect("claude runs")
+    }
 }
 
 /// Breaks: start the session before the text is searched; give it a tool; or put the text on its command line, which
@@ -304,7 +306,7 @@ fn a_session_without_a_tool_reads_a_day_and_none_starts_over_a_key() -> io::Resu
     let listing =
         Caught::printing(r#"{"result":" 1. Merge it. ","total_cost_usd":0.5}"#)?;
     assert!(
-        matches!(read(&listing, "Merge it."), Read::Listed { ideas, dollars: 0.5, .. } if ideas == "1. Merge it.")
+        matches!(listing.read("Merge it."), Read::Listed { ideas, dollars: 0.5, .. } if ideas == "1. Merge it.")
     );
     let argv = listing.argv()?;
     let after = |flag: &str| {
@@ -331,12 +333,12 @@ fn a_session_without_a_tool_reads_a_day_and_none_starts_over_a_key() -> io::Resu
 
     let idle = Caught::printing("")?;
     let shape = SHAPE.to_owned();
-    assert_eq!(read(&idle, KEY), Read::Key(Key { shape, line: 2 }));
+    assert_eq!(idle.read(KEY), Read::Key(Key { shape, line: 2 }));
     assert_eq!(idle.given(), None);
 
     for answer in ["no answer", r#"{"is_error":true,"result":"x"}"#] {
         assert_eq!(
-            read(&Caught::printing(answer)?, "Hi."),
+            Caught::printing(answer)?.read("Hi."),
             Read::Unanswered(Some(0))
         );
     }

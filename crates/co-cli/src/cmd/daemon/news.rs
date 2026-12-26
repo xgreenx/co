@@ -16,7 +16,7 @@ use co_messages::{
     answer::Identify,
     members::KeptStaff,
 };
-use co_page::hidden_tasks;
+use co_page::HiddenTasks as _;
 use co_review::news::{
     GivenNews,
     Looking,
@@ -65,7 +65,7 @@ impl News {
         {
             return Ok(None);
         }
-        let hidden = hidden_tasks(&self.staff, &*self.screens, &self.build)?;
+        let hidden = self.staff.hidden_tasks(&*self.screens, &self.build)?;
         let looking = Looking {
             member,
             hidden: &hidden,

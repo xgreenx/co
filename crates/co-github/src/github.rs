@@ -159,6 +159,10 @@ pub trait GitHub: Sync {
     fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>>;
     /// GitHub's compare of `base...head`; a file list at GitHub's cap is an error.
     fn compare(&self, repo: &Repo, base: &str, head: &str) -> Result<Compare>;
+    /// The same with every file and every patch, where a copy of the repository can be asked; else GitHub's own.
+    fn whole_compare(&self, repo: &Repo, base: &Sha, head: &Sha) -> Result<Compare> {
+        self.compare(repo, base.as_str(), head.as_str())
+    }
     /// Whether `head`'s history holds commit `ancestor`.
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool>;
     /// How many commits `head` has that `base` lacks.

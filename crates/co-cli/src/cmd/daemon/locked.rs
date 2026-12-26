@@ -89,8 +89,15 @@ impl Duty for LockedSessions {
     type Told = ();
     type Error = Refusal;
 
+    /// A company without the table has its folder followed, so that the table is read as soon as it is there.
     fn follows(&self) -> Vec<PathBuf> {
-        vec![self.build.join(FILE), self.home.claude_sessions()]
+        let table = self.build.join(FILE);
+        let table = if table.exists() {
+            table
+        } else {
+            self.build.clone()
+        };
+        vec![table, self.home.claude_sessions()]
     }
 
     /// Writes the list whole. Where a source does not read, the last one stands: nobody's lock comes off by a fault.

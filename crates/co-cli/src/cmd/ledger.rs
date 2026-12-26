@@ -86,6 +86,7 @@ use co_store::{
         Roster,
         Session,
     },
+    stamp::UtcDay as _,
     store::{
         ReadStore,
         Store,
@@ -97,7 +98,6 @@ use co_store::{
         Tasks,
     },
 };
-use co_usage::stamp::UtcDay as _;
 use co_watch::waiting::Waiting;
 use jiff::{
     Timestamp,

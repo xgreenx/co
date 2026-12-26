@@ -46,10 +46,10 @@ use co_shown::{
 };
 use co_store::{
     roster::Directory,
+    stamp::UtcDay as _,
     store::ReadStore,
 };
 use co_sys::OwnFolder as _;
-use co_usage::stamp::UtcDay as _;
 use jiff::{
     SignedDuration,
     Timestamp,

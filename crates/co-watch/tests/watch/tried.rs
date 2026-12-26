@@ -23,14 +23,21 @@ fn tried(what: &str, to: &str, failed: Option<&str>) -> Tried {
     }
 }
 
-/// The texts after `tried` at `now`, each with its address and when it reaches it.
-fn told(failing: &mut Failing, one: &[Tried], now: &str) -> Vec<Tell> {
-    let now = now.parse::<Timestamp>().expect("a time");
-    let addresses: BTreeSet<&str> = one.iter().map(|one| &*one.to).collect();
-    addresses
-        .into_iter()
-        .filter_map(|address| failing.after(address, one, now))
-        .collect()
+/// What each address is told.
+trait ToldEach {
+    /// The texts after `tried` at `now`, each with its address and when it reaches it.
+    fn told_each(&mut self, one: &[Tried], now: &str) -> Vec<Tell>;
+}
+
+impl ToldEach for Failing {
+    fn told_each(&mut self, one: &[Tried], now: &str) -> Vec<Tell> {
+        let now = now.parse::<Timestamp>().expect("a time");
+        let addresses: BTreeSet<&str> = one.iter().map(|one| &*one.to).collect();
+        addresses
+            .into_iter()
+            .filter_map(|address| self.after(address, one, now))
+            .collect()
+    }
 }
 
 /// Break: count from the last failure, and nobody ever hears; leave `told` as it was, and each turn after the hour
@@ -42,16 +49,16 @@ fn a_failure_is_told_once_after_an_hour_and_once_when_it_ends() {
         [tried("the read", "team-lead", Some("no answer"))],
         [tried("the read", "team-lead", None)],
     );
-    assert_eq!(told(&mut failing, &down, START), []);
+    assert_eq!(failing.told_each(&down, START), []);
     assert_eq!(
-        told(&mut failing, &up, "2026-12-08T12:30:00Z"),
+        failing.told_each(&up, "2026-12-08T12:30:00Z"),
         [],
         "it failed for less"
     );
-    assert_eq!(told(&mut failing, &down, "2026-12-08T13:00:00Z"), []);
-    assert_eq!(told(&mut failing, &down, "2026-12-08T13:59:59Z"), []);
+    assert_eq!(failing.told_each(&down, "2026-12-08T13:00:00Z"), []);
+    assert_eq!(failing.told_each(&down, "2026-12-08T13:59:59Z"), []);
     assert_eq!(
-        told(&mut failing, &down, "2026-12-08T14:00:00Z"),
+        failing.told_each(&down, "2026-12-08T14:00:00Z"),
         [Tell::notice(
             "team-lead",
             "**Failing for an hour.** You hear once when it works.\n\
@@ -59,14 +66,14 @@ fn a_failure_is_told_once_after_an_hour_and_once_when_it_ends() {
             Wake::Now
         )]
     );
-    assert_eq!(told(&mut failing, &down, "2026-12-09T14:00:00Z"), []);
+    assert_eq!(failing.told_each(&down, "2026-12-09T14:00:00Z"), []);
     assert_eq!(
-        told(&mut failing, &[], "2026-12-09T14:10:00Z"),
+        failing.told_each(&[], "2026-12-09T14:10:00Z"),
         [],
         "a turn that didn't try it"
     );
     assert_eq!(
-        told(&mut failing, &up, "2026-12-09T14:20:00Z"),
+        failing.told_each(&up, "2026-12-09T14:20:00Z"),
         [Tell::notice(
             "team-lead",
             "**Works again:**\n- the read, which failed from 2026-12-08 13:00 UTC",
@@ -85,8 +92,8 @@ fn what_fails_together_is_one_message_for_each_address() {
         tried("two", "on-call", Some("y")),
         tried("three", "team-lead", Some("z")),
     ];
-    assert_eq!(told(&mut failing, &down, START), []);
-    let tells = told(&mut failing, &down, "2026-12-08T13:00:00Z");
+    assert_eq!(failing.told_each(&down, START), []);
+    let tells = failing.told_each(&down, "2026-12-08T13:00:00Z");
     let named: Vec<(&str, Vec<&str>)> = tells
         .iter()
         .map(|tell| {

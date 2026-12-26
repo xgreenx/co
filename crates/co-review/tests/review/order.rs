@@ -29,13 +29,19 @@ use crate::fixture::{
     Refused,
 };
 
-/// The keys of an order, each with ` new` where no list names it.
-fn keys(order: &Sequence) -> Vec<String> {
-    order
-        .lines
-        .iter()
-        .map(|(key, by, _)| format!("{key}{by}"))
-        .collect()
+/// What an order goes by.
+trait Keys {
+    /// The keys of an order, each with ` new` where no list names it.
+    fn keys(&self) -> Vec<String>;
+}
+
+impl Keys for Sequence {
+    fn keys(&self) -> Vec<String> {
+        self.lines
+            .iter()
+            .map(|(key, by, _)| format!("{key}{by}"))
+            .collect()
+    }
 }
 
 /// Breaks: put a task at the other end; or name a new task when another goes first.
@@ -43,7 +49,7 @@ fn keys(order: &Sequence) -> Vec<String> {
 fn a_task_goes_first_or_last_and_a_new_one_stays_new() -> Outcome {
     let desk = Desk::open()?;
     let second = desk.open_task("Another")?;
-    let board = || desk.co("manager").board_order().map(|order| keys(&order));
+    let board = || desk.co("manager").board_order().map(|order| order.keys());
     let (first, second) = (desk.id().clone(), second.parse::<TaskId>()?);
     desk.co("manager").place(&second, End::First)?;
     assert_eq!(board()?, [second.to_string(), first.to_string()]);
@@ -106,7 +112,7 @@ fn the_manager_alone_places_an_open_row() -> Outcome {
     let plan = menu("| Oven. bake | free (developer) | done |\n");
     fs::write(desk.path("plan.md"), &plan)?;
     let place =
-        |key: &str, row: &str| desk.co(key).place_row(&menu_row(&desk, row), End::Last);
+        |key: &str, row: &str| desk.co(key).place_row(&desk.menu_row(row), End::Last);
 
     assert_eq!(
         place("team-lead", "Menu").refused(),
@@ -123,17 +129,19 @@ fn the_manager_alone_places_an_open_row() -> Outcome {
 
     place("manager", "Menu")?;
     assert_eq!(
-        keys(&desk.co("manager").row_order(desk.id())?),
+        desk.co("manager").row_order(desk.id())?.keys(),
         [format!("{}/Menu", desk.task)]
     );
     Ok(())
 }
 
-/// The row `row` of the desk's task.
-fn menu_row(desk: &Desk, row: &str) -> Subtask {
-    Subtask {
-        task: desk.id().clone(),
-        row: row.to_owned(),
+impl Desk {
+    /// The row `row` of the desk's task.
+    fn menu_row(&self, row: &str) -> Subtask {
+        Subtask {
+            task: self.id().clone(),
+            row: row.to_owned(),
+        }
     }
 }
 
@@ -158,7 +166,7 @@ fn a_move_and_an_edit_of_the_plan_at_once_both_stand() -> Outcome {
     let moves = || {
         (0..TIMES).try_for_each(|n| {
             let to = if n % 2 == 0 { End::First } else { End::Last };
-            let moved = desk.co("manager").place_row(&menu_row(&desk, "Menu"), to);
+            let moved = desk.co("manager").place_row(&desk.menu_row("Menu"), to);
             moved.map_err(|error| error.to_string())
         })
     };

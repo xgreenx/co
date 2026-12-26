@@ -1221,6 +1221,7 @@ impl Daemon {
                 .serves
                 .github(&self.main, &self.parts.watched, &self.refused, &self.asked)
                 .with_reserve(),
+            compares: Arc::clone(&self.linter.copies) as Arc<dyn TellsCompares>,
             build: Build::at(self.main.join(BUILD)),
             installed: Installed { identify },
         }
