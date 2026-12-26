@@ -4,14 +4,12 @@ use std::collections::BTreeSet;
 use std::ops::Not;
 use std::sync::Arc;
 
-use co_core::TaskId;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::json::Raw;
 use crate::refs::{MESSAGE, Sorted, VERDICT, Words, reads_inbox, refs};
-use crate::shell::Ran;
 use crate::tokens::Tokens;
 
 /// The tools that launch a subagent.
@@ -62,9 +60,6 @@ pub struct Turn {
     /// tasks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<Vec<Arc<str>>>,
-    /// The tasks it gave a verdict on.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub verdicts: Vec<Arc<str>>,
     /// Its requests' tokens once it closed.
     #[serde(default, skip_serializing_if = "Tokens::is_zero")]
     pub tokens: Tokens,
@@ -159,7 +154,6 @@ impl Turn {
             }
             let verdicts: Vec<String> = VERDICT.captures_iter(&command).map(|c| c[1].to_owned()).collect();
             if !verdicts.is_empty() {
-                self.verdicts.merge(command.verdicts());
                 self.ask(verdicts);
             }
         }
@@ -236,7 +230,6 @@ pub struct ClosedTurn {
 struct Rare {
     named: Vec<Arc<str>>,
     agents: Vec<String>,
-    verdicts: Vec<Arc<str>>,
     unpriced: BTreeSet<String>,
 }
 
@@ -249,11 +242,6 @@ impl ClosedTurn {
     /// The tool calls that launched its subagents.
     pub fn agents(&self) -> &[String] {
         self.rare.as_deref().map_or(&[], |rare| &rare.agents)
-    }
-
-    /// The tasks it gave a verdict on.
-    pub fn verdicts(&self) -> &[Arc<str>] {
-        self.rare.as_deref().map_or(&[], |rare| &rare.verdicts)
     }
 
     /// Its requests' tokens.
@@ -277,7 +265,6 @@ impl ClosedTurn {
         words.share(self.asked.as_deref_mut().unwrap_or_default());
         if let Some(rare) = &mut self.rare {
             words.share(&mut rare.named);
-            words.share(&mut rare.verdicts);
         }
     }
 }
@@ -295,7 +282,6 @@ impl From<&Turn> for ClosedTurn {
         let rare = Rare {
             named: turn.named.clone(),
             agents: turn.agents.clone(),
-            verdicts: turn.verdicts.clone(),
             unpriced,
         };
         ClosedTurn {
@@ -334,28 +320,8 @@ impl From<ClosedTurn> for Turn {
             acted: closed.acted,
             agents: rare.agents,
             asked: closed.asked.map(Vec::from),
-            verdicts: rare.verdicts,
             tokens,
             open: Open::default(),
         }
-    }
-}
-
-/// What a Bash command does in the company.
-trait Judges {
-    /// The tasks it runs `co verdict` on: a verdict in a message's text or another argument is none.
-    fn verdicts(&self) -> Vec<String>;
-}
-
-impl Judges for str {
-    fn verdicts(&self) -> Vec<String> {
-        // `$HOME` stands before a program's folder at most, which `Ran` drops.
-        let line = Ran::with_variables(self, "");
-        let judging = Ran::all(&line)
-            .into_iter()
-            .filter(|ran| ran.program == "co" && ran.verb() == Some("verdict"));
-        judging
-            .filter_map(|ran| ran.args.into_iter().find(|arg| arg.parse::<TaskId>().is_ok()))
-            .collect()
     }
 }

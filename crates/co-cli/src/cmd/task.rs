@@ -66,6 +66,8 @@ pub enum TaskCommand {
     Quiet,
     /// say whether an open task that nothing moves is still needed (its team lead or manager)
     Needed(NeededArgs),
+    /// give an open task another title, in plain words (its manager or team lead)
+    Title(TitleArgs),
     /// put an open task first or last among the tasks, or an open row of one first or last in it (manager)
     Move(MoveArgs),
     /// let a task be told of in the chat (its manager or team lead)
@@ -324,6 +326,28 @@ impl TellArgs {
     }
 }
 
+/// `co task title <id> <title>`.
+#[derive(Debug, Args)]
+pub struct TitleArgs {
+    /// the task
+    pub id: TaskId,
+    /// its new title: what it is for, in words a reader outside it knows
+    pub title: String,
+}
+
+impl TitleArgs {
+    /// Writes the title through `ctx`'s store as the caller's.
+    fn run(self, ctx: &mut Context<'_>, checked: &Checked<TaskArgs>) -> Result<ExitCode, Refusal> {
+        let company = &ctx.company;
+        let mut co = company.acting(company.store(checked)?)?;
+        let task = co.retitle(self.id.as_str(), &self.title)?;
+        ctx.out
+            .write_all(format!("{}: {}\n", task.id, task.title).as_bytes())
+            .map_err(|e| Refusal::new(format!("co task title: {e}")))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
 /// `co task needed`.
 #[derive(Debug, Args)]
 pub struct NeededArgs {
@@ -413,6 +437,7 @@ impl Command for TaskArgs {
             TaskArgs::Queue(_) => QueueCheck::Read,
             TaskArgs::Order(order) => order.queue(),
             TaskArgs::Task(TaskCommand::Move(_)) => QueueCheck::Forward,
+            TaskArgs::Task(TaskCommand::Title(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Repos(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::KeepBack(_)) => QueueCheck::Stop(Stop::Hold),
             TaskArgs::Task(TaskCommand::Release(_)) => QueueCheck::Forward,
@@ -453,6 +478,7 @@ impl Command for TaskArgs {
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Task(TaskCommand::Needed(needed)) => needed.run(ctx, &checked),
+            TaskArgs::Task(TaskCommand::Title(title)) => title.run(ctx, &checked),
             TaskArgs::Queue(args) => {
                 let printed = args.printed(&args.read(&ctx.company)?)?;
                 ctx.out

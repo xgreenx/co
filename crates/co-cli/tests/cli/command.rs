@@ -1047,6 +1047,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "version 0.3.0",
                 "tell T-0001 --body-file -",
                 "task move T-0001 now",
+                "task title T-0001 Postcards",
                 "order set --file - --base none",
                 "order unset T-0001/Menu --base 1",
                 "task release T-0001",
