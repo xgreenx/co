@@ -354,7 +354,7 @@ impl RunEnd {
     fn of(entry: &Entry, state: &State) -> Option<RunEnd> {
         let how = match state {
             State::Ended(End::Passed | End::Released) => How::Passed,
-            State::Ended(End::Failed(_) | End::Over(_)) => How::Failed,
+            State::Ended(End::Failed(_) | End::Over(_) | End::Silent(_)) => How::Failed,
             State::Ended(End::Answered(_)) => How::Answered,
             State::Ended(End::Moved | End::Unstarted(_) | End::Refused) | State::Out { .. } => How::NotRun,
             State::Waiting | State::AtLock | State::Running | State::Died { .. } => return None,
