@@ -820,7 +820,7 @@ fn a_row_that_is_not_open_is_not_moved() {
         let refused = desk
             .press(form, desk.row_orbit(row, Orbit::Now))
             .expect_err("a refusal");
-        assert_eq!(refused.to_string(), format!("{}/{row} is no open row", desk.task));
+        assert_eq!(refused.to_string(), format!("{} has no open row {row}", desk.task));
     }
     assert!(desk.stands().row_places.is_empty());
 }
