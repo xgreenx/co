@@ -51,9 +51,10 @@ pub enum Part {
     Staff,
     /// The pull requests, as GitHub tells of them.
     Prs,
-    /// What the daemon keeps of the pull requests: a look at GitHub renewed it, or whether this program holds a merge was
-    /// learned.
+    /// What the daemon keeps of the open requests, which each look at GitHub renews.
     Looks,
+    /// Which merges this program holds, as the daemon learns it.
+    Served,
     /// Where the buttons of the owner's list stand.
     Buttons,
     /// Which pull requests conflict with their base, and who mends them.
@@ -81,6 +82,7 @@ struct Moves {
     staff: AtomicU64,
     prs: AtomicU64,
     looks: AtomicU64,
+    served: AtomicU64,
     buttons: AtomicU64,
     conflicts: AtomicU64,
     answers: AtomicU64,
@@ -99,6 +101,7 @@ impl Moves {
             Part::Staff => &self.staff,
             Part::Prs => &self.prs,
             Part::Looks => &self.looks,
+            Part::Served => &self.served,
             Part::Buttons => &self.buttons,
             Part::Conflicts => &self.conflicts,
             Part::Answers => &self.answers,

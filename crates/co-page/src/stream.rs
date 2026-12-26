@@ -18,7 +18,7 @@ use co_messages::messages::room::{Part, Room};
 use co_store::order::Subtask;
 use serde::{Deserialize, Serialize};
 
-use crate::follow::Waiting;
+use crate::follow::{DEAF, Waiting};
 use crate::table::{EpicFacts, RowFacts, Table, TableRoute, TableRow};
 use crate::tasks::Bases;
 
@@ -198,7 +198,7 @@ pub struct Streams<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Moved {
     mail: Seq,
-    parts: [u64; 5],
+    parts: [u64; 6],
 }
 
 /// What the page shows, worked out while somebody asks for it.
@@ -283,7 +283,14 @@ impl<T: Serves<Route = TableRoute, Error = Refusal>> Streams<T> {
     }
 
     fn moved(&self, mailroom: &Mailroom) -> Moved {
-        let parts = [Part::Store, Part::Prs, Part::Looks, Part::Unnamed, Part::Answers];
+        let parts = [
+            Part::Store,
+            Part::Prs,
+            Part::Looks,
+            Part::Served,
+            Part::Unnamed,
+            Part::Answers,
+        ];
         Moved {
             mail: mailroom.seq(),
             parts: parts.map(|part| self.room.moves(part)),
@@ -327,25 +334,17 @@ impl<T: Serves<Route = TableRoute, Error = Refusal>> Serves for Streams<T> {
     type Error = Refusal;
 
     /// What the caller lacks, at once or as soon as there is something, else nothing once the poll ends. Refused once
-    /// the changes are heard no more: a state that stands still would pass an old page off as the present one.
+    /// the changes are heard no more.
     #[expect(
         clippy::disallowed_methods,
         reason = "it sets the pace of the looks; it waits for nothing"
     )]
     fn serve(&self, Stream { known, poll }: Stream) -> Result<Changes, Refusal> {
-        let waiting = Waiting::of(&self.waiting, StreamRoute::WAITS).ok_or_else(|| {
-            Refusal::new(format!(
-                "{} asks wait for the page's changes already; ask again once one ended",
-                StreamRoute::WAITS
-            ))
-        })?;
+        let waiting = Waiting::of(&self.waiting, StreamRoute::WAITS)?;
         let deadline = Instant::now() + poll.min(StreamRoute::POLL);
         let changes = loop {
             if self.room.deaf() {
-                return Err(Refusal::new(
-                    "the daemon hears no change of the tasks and the sessions any more; its log says why, and a restart \
-                     mends it",
-                ));
+                return Err(Refusal::new(DEAF));
             }
             let left = match self.look(known)? {
                 Found::Changes(changes) => break changes,

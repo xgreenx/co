@@ -188,7 +188,14 @@ impl Serves for Kept {
 #[test]
 fn each_part_the_table_comes_from_ends_a_wait() {
     thread::scope(|scope| {
-        for part in [Part::Store, Part::Prs, Part::Looks, Part::Unnamed, Part::Answers] {
+        for part in [
+            Part::Store,
+            Part::Prs,
+            Part::Looks,
+            Part::Served,
+            Part::Unnamed,
+            Part::Answers,
+        ] {
             scope.spawn(move || {
                 let desk = Desk::open(BEGAN);
                 let table = desk.work_table(Err(UNTOLD)).serve(()).expect("a table");
