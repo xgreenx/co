@@ -3,6 +3,7 @@
 
 use std::{
     fs,
+    os::unix::fs::PermissionsExt as _,
     sync::{
         Arc,
         Mutex,
@@ -16,15 +17,23 @@ use co_core::{
     RunError,
     System,
 };
-use co_fixtures::store::GitStore;
+use co_fixtures::{
+    clock::Hands,
+    store::{
+        self,
+        GitStore,
+    },
+};
 use co_store::store::{
     Hand,
     Handed,
+    MARK,
     Store,
     StoreError,
     Way,
     Write,
 };
+use jiff::SignedDuration;
 
 use crate::handed::{
     Line,
@@ -47,11 +56,11 @@ impl Way for Kept {
     }
 }
 
-/// Runs git, notes which, and fails the first call of `fails`.
+/// Runs git, notes which, and fails the first call of each of `fails`.
 #[derive(Clone, Default)]
 struct Gits {
     ran: Arc<Mutex<Vec<String>>>,
-    fails: Arc<Mutex<Option<&'static str>>>,
+    fails: Arc<Mutex<Vec<&'static str>>>,
 }
 
 impl Gits {
@@ -70,8 +79,8 @@ impl CommandRunner for Gits {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let args = format!("{} ", command.argv().join(" "));
         let mut fails = self.fails.lock().expect("the call");
-        if fails.is_some_and(|call| args.contains(call)) {
-            *fails = None;
+        if let Some(at) = fails.iter().position(|call| args.contains(call)) {
+            fails.remove(at);
             return Err(RunError::Timeout {
                 program: "git".to_owned(),
                 deadline: std::time::Duration::from_secs(60),
@@ -172,7 +181,7 @@ fn where_the_one_commit_fails_each_write_lands_by_itself() -> Outcome {
     let store = git.store_with(gits.clone());
     let all = [git.line("one")?, git.line("two")?];
     let before = git.subjects().len();
-    *gits.fails.lock().expect("the call") = Some(" fast-import ");
+    gits.fails.lock().expect("the call").push(" fast-import ");
     let made = store.take_each(&all);
 
     assert!(
@@ -238,6 +247,110 @@ fn an_edit_of_a_log_that_nobody_looked_for_is_dropped_by_the_next_write_to_it() 
     let held = git.committed(LOG);
     assert_eq!(held.lines().count(), 4, "{held}");
     assert!(!held.contains("forged"), "{held}");
+    assert_eq!(git.status(), "");
+    Ok(())
+}
+
+/// No other program writes, and somebody edits a page by hand. Break: go by what the last write left for ever, and the edit
+/// is in no commit.
+#[test]
+fn an_edit_by_hand_is_committed_by_a_write_a_minute_after_the_last_look() -> Outcome {
+    let git = GitStore::open();
+    let gits = Gits::default();
+    let clock = Hands::at("2026-12-17T10:00:00Z".parse()?);
+    let store = git.store_with(gits.clone()).with_clock(clock.clone());
+    let store = store.applying();
+    store.take_each(&[git.line("one")?]);
+    assert!(gits.looked(), "its first write");
+    fs::write(git.root().join("wishes.md"), "By hand.\n")?;
+    for text in ["two", "three"] {
+        clock.pass(SignedDuration::from_secs(29));
+        store.take_each(&[git.line(text)?]);
+        assert!(!gits.looked(), "{text}");
+    }
+    clock.pass(SignedDuration::from_secs(2));
+    store.take_each(&[git.line("four")?]);
+    assert!(gits.looked(), "a minute after the first");
+    assert_eq!(git.committed("wishes.md"), "By hand.\n");
+    assert_eq!(git.status(), "");
+    Ok(())
+}
+
+/// A repair moves the branch and its mark without the store's lock. Break: go by the lock's number alone.
+#[test]
+fn a_branch_that_a_repair_moved_is_looked_at_again() -> Outcome {
+    let git = GitStore::open();
+    let gits = Gits::default();
+    let store = git.store_with(gits.clone()).applying();
+    store.take_each(&[git.line("one")?]);
+    store::git(
+        git.root(),
+        &["commit", "-q", "--allow-empty", "-m", "a repair"],
+    );
+    store::git(git.root(), &["update-ref", MARK, "HEAD"]);
+    gits.ran();
+    store.take_each(&[git.line("two")?]);
+    assert!(gits.looked());
+    assert_eq!(git.committed(LOG).lines().count(), 2);
+    assert_eq!(git.status(), "");
+    Ok(())
+}
+
+/// Break: let the lock go as after a whole write, and the next one takes what a failed one left for its own.
+#[test]
+fn a_write_that_did_not_get_onto_the_disk_leaves_the_store_to_settle() -> Outcome {
+    let git = GitStore::open();
+    let gits = Gits::default();
+    let store = git.store_with(gits.clone()).applying();
+    store.take_each(&[git.line("one")?]);
+    let (log, lost) = (git.root().join(LOG), git.line("lost")?);
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o444))?;
+    let made = store.take_each(&[lost]);
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o644))?;
+    assert!(
+        matches!(made.as_slice(), [Err(Wrong::Store(_))]),
+        "{made:?}"
+    );
+    let number: u64 = fs::read_to_string(git.root().join(".lock"))?
+        .trim()
+        .parse()?;
+    assert_eq!(number % 2, 1, "the store may not be whole");
+    gits.ran();
+    store.take_each(&[git.line("two")?]);
+    assert!(gits.looked());
+    assert_eq!(
+        git.committed(LOG),
+        "{\"text\": \"one\"}\n{\"text\": \"two\"}\n"
+    );
+    assert_eq!(git.status(), "");
+    Ok(())
+}
+
+/// git fails, and does not say either whether it committed. Break: answer that each write is kept, or write each again.
+#[test]
+fn where_nobody_knows_whether_the_commit_stands_each_write_says_so() -> Outcome {
+    let git = GitStore::open();
+    let gits = Gits::default();
+    let store = git.store_with(gits.clone());
+    let all = [git.line("one")?, git.line("no")?, git.line("two")?];
+    let calls = [" fast-import ", " ls-tree "];
+    gits.fails.lock().expect("the calls").extend(calls);
+    let made = store.take_all(&all, |at, _| match at {
+        1 => Err(Wrong::Refused),
+        _ => Ok(()),
+    });
+    assert!(
+        matches!(
+            made.as_slice(),
+            [
+                Err(Wrong::Store(StoreError::MayStand { .. })),
+                Err(Wrong::Refused),
+                Err(Wrong::Store(StoreError::MayStand { .. }))
+            ]
+        ),
+        "{made:?}"
+    );
+    store.take_each(&[git.line("three")?]);
     assert_eq!(git.status(), "");
     Ok(())
 }

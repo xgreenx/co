@@ -294,8 +294,8 @@ impl Store {
     }
 
     /// This store, for the one who applies the others' writes: a write looks for edits by hand where another program wrote
-    /// since this store's last write, or that one failed, and at no other time. A log edited meanwhile is found by the
-    /// first write that adds to it.
+    /// since this store's last write, where that one failed, and where the last look is a minute old. A log edited meanwhile
+    /// is found by the first write that adds to it.
     pub fn applying(self) -> Store {
         Store {
             left: Some(Mutex::default()),

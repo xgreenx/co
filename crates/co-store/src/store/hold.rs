@@ -6,6 +6,10 @@ use std::{
 };
 
 use co_core::Whole as _;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use super::{
     CURRENT,
@@ -22,6 +26,9 @@ use super::{
     writing::Writing,
 };
 
+/// How long a store goes by what its last write left before a write looks for edits by hand again.
+const LOOK: SignedDuration = SignedDuration::from_mins(1);
+
 /// How a write left the store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Left {
@@ -29,6 +36,8 @@ pub(crate) struct Left {
     turn: Turn,
     /// The branch's last commit.
     tip: String,
+    /// When a write last looked for edits by hand.
+    looked: Timestamp,
 }
 
 /// The store lock, and the commit that the store stands at.
@@ -38,6 +47,8 @@ pub(crate) struct Hold<'s> {
     tip: String,
     /// The store is as its last write left it, by what that one kept, and nothing looked for edits by hand.
     pub(crate) known: bool,
+    /// When this write, or the last one before it that did, looked for edits by hand.
+    looked: Timestamp,
     /// A write did not get onto the disk whole, so the next one settles the store.
     torn: Cell<bool>,
 }
@@ -45,7 +56,7 @@ pub(crate) struct Hold<'s> {
 impl<'s> Hold<'s> {
     /// Takes the lock of `store`, which is whole then. What is to settle is asked before the lock; where another write was
     /// at work meanwhile, git is asked under it for the files that write changed, and nothing more. A store as its last
-    /// write left it is not looked at.
+    /// write left it is looked at once in [`LOOK`].
     pub(crate) fn take(store: &'s Store) -> Result<Hold<'s>, StoreError> {
         let writing = Writing::enter(store)?;
         store.may_write()?;
@@ -57,7 +68,8 @@ impl<'s> Hold<'s> {
         }
         let path = store.root.join(LOCK);
         loop {
-            let left = store.left()?;
+            let now = store.now();
+            let left = store.left(now)?;
             let look = match (store.git, &left) {
                 (false, _) => None,
                 (true, Some(_)) => Some(Look::default()),
@@ -94,11 +106,13 @@ impl<'s> Hold<'s> {
                 }
                 None => String::new(),
             };
+            let looked = left.filter(|_| known).map_or(now, |left| left.looked);
             return Ok(Hold {
                 store,
                 writing,
                 tip,
                 known,
+                looked,
                 torn: Cell::new(false),
             });
         }
@@ -134,7 +148,11 @@ impl<'s> Hold<'s> {
             .ok()?
         });
         let turn = self.writing.release();
-        let left = turn.zip(tip).map(|(turn, tip)| Left { turn, tip });
+        let left = turn.zip(tip).map(|(turn, tip)| Left {
+            turn,
+            tip,
+            looked: self.looked,
+        });
         self.store.keep(left);
     }
 
@@ -195,14 +213,17 @@ impl<'s> Hold<'s> {
 }
 
 impl Store {
-    /// How this store's last write left it, where the lock's number says that nobody wrote since.
-    fn left(&self) -> Result<Option<Left>, StoreError> {
+    /// How this store's last write left it, where the lock's number says that nobody wrote since and the last look for
+    /// edits by hand is less than [`LOOK`] before `now`.
+    fn left(&self, now: Timestamp) -> Result<Option<Left>, StoreError> {
         let Some(kept) = &self.left else {
             return Ok(None);
         };
         let left = kept.lock().whole().clone();
-        let now = Turn::at(&self.root.join(LOCK)).map_err(|e| self.io(LOCK, e))?;
-        Ok(left.filter(|left| now == Some(left.turn)))
+        let turn = Turn::at(&self.root.join(LOCK)).map_err(|e| self.io(LOCK, e))?;
+        Ok(left.filter(|left| {
+            turn == Some(left.turn) && now.duration_since(left.looked) < LOOK
+        }))
     }
 
     /// Keeps `left` for the next write, where this store keeps that.
