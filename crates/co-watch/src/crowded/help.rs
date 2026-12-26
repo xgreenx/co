@@ -1,14 +1,12 @@
 //! What an open request needs to come to its merge, and the command by which another member helps it there.
 
 use std::{
-    collections::BTreeSet,
     fmt,
     slice,
 };
 
 use co_core::PullRequestRef;
 use co_github::{
-    NoCarry,
     OpenPull,
     github::{
         pull_request::Checks,
@@ -18,7 +16,10 @@ use co_github::{
 use co_store::task::Turn;
 
 use super::Look;
-use crate::standings::Standing;
+use crate::{
+    calls::Followed,
+    standings::Standing,
+};
 
 /// The files that a request changes and the change beside it too.
 pub(crate) struct Shared<'f>(pub(crate) Vec<&'f str>);
@@ -51,12 +52,14 @@ pub(crate) struct Help<'l> {
 enum Need<'l> {
     /// It conflicts with this branch.
     Base(&'l str),
-    /// What these reviewers ask to change at its head.
-    Changes(Vec<&'l str>),
+    /// What these reviewers ask to change.
+    Changes(Vec<String>),
     /// The end of a failed check.
     Mend,
     /// The word of its author, who finished it as a draft.
     Ready,
+    /// What nobody can say here: it is held, or its reviews are not read yet.
+    Unknown,
     /// A review that the reader may give, by its positions.
     Yours(String),
     /// Reviews that nobody has taken, by their positions, which the reader does not hold.
@@ -101,9 +104,11 @@ impl<'l> Need<'l> {
         if merge == Some(MergeStatus::Dirty) {
             return Need::Base(&one.base);
         }
-        let changes = Need::asked(look, one);
-        if !changes.is_empty() {
-            return Need::Changes(changes);
+        let followed = look.board.seats(&one.pr);
+        if let Some(followed) = &followed
+            && !followed.changes.is_empty()
+        {
+            return Need::Changes(followed.changes.clone());
         }
         // Checks of an earlier head say nothing of this one.
         let ci = standing.and_then(|standing| standing.ci.as_ref());
@@ -115,7 +120,9 @@ impl<'l> Need<'l> {
         if one.draft {
             return Need::Ready;
         }
-        let seats = look.board.seats(&one.pr).unwrap_or_default().seats;
+        let Some(Followed { seats, .. }) = followed else {
+            return Need::Unknown;
+        };
         if let Some(seat) = seats.iter().find(|seat| seat.free_for(member)) {
             return Need::Yours(Turn::positions(slice::from_ref(&seat.group)));
         }
@@ -131,23 +138,6 @@ impl<'l> Need<'l> {
             Some(Checks::Passing) => Need::Merge,
             _ => Need::Tests,
         }
-    }
-
-    /// Who asks for changes at the newest commit of `one`, by name.
-    fn asked(look: &Look<'l>, one: &OpenPull) -> Vec<&'l str> {
-        let Some(head) = one.commits.last() else {
-            return Vec::new();
-        };
-        let mut asked = BTreeSet::new();
-        for task in look.index.open() {
-            let Ok(objectors) =
-                task.turns(&mut NoCarry)
-                    .objectors(&one.pr, Some(head), None);
-            asked.extend(objectors.into_iter().map(|(member, _)| {
-                task.names.get(member).map_or(member, String::as_str)
-            }));
-        }
-        asked.into_iter().collect()
     }
 }
 
@@ -193,6 +183,10 @@ impl fmt::Display for Help<'_> {
             Need::Ready => {
                 f.write_str(" is a finished draft and needs its author's `gh pr ready`.")?
             }
+            Need::Unknown => write!(
+                f,
+                " is held, or its reviews are not read yet: `co pr state {pr}`."
+            )?,
             Need::Yours(positions) => write!(
                 f,
                 " needs a review by {positions}, which you can give: `co pr take {pr}`."

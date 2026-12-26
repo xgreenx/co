@@ -363,7 +363,9 @@ impl<'l> Look<'l> {
     fn through(&self, one: &OpenPull) -> Option<Through> {
         let tested = self.tested(one);
         let followed = self.board.seats(&one.pr);
-        let changes = followed.as_ref().is_some_and(|followed| followed.changes);
+        let changes = followed
+            .as_ref()
+            .is_some_and(|followed| !followed.changes.is_empty());
         if one.draft || tested.red || changes {
             return None;
         }

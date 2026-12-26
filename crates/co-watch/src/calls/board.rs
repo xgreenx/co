@@ -133,8 +133,8 @@ pub struct Followed {
     pub author: String,
     /// Its open seats; none once every review is in.
     pub seats: Vec<OpenSeat>,
-    /// Whether a reviewer's changes stand at its newest commit, so that its author has to push.
-    pub changes: bool,
+    /// The reviewers whose changes stand at its newest commit, by name: its author has to push where there is one.
+    pub changes: Vec<String>,
 }
 
 /// The requests whose reviewers the duty calls, as its last pass left them.
@@ -149,7 +149,7 @@ pub struct CallBoard {
 
 impl CallBoard {
     /// Shows `followed` and `drafts` in place of what the pass before left.
-    pub(crate) fn show(
+    pub fn show(
         &self,
         followed: BTreeMap<PullRequestRef, Followed>,
         drafts: BTreeMap<PullRequestRef, String>,

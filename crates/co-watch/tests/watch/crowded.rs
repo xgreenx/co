@@ -69,7 +69,10 @@ use co_messages::{
 };
 use co_store::task::KeptFiles;
 use co_watch::{
-    calls::CallBoard,
+    calls::{
+        CallBoard,
+        Followed,
+    },
     crowded::{
         Crowd,
         CrowdAsk,
@@ -1461,8 +1464,8 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
 }
 
 /// Breaks, one for each line: say of one that conflicts, whose reviewer asks for changes or whose check failed that it waits
-/// for its checks; go by a verdict on an earlier commit, or by one that another's review ended; ask for the checks of one that
-/// is ready at its author's word; or send a change into one whose checks passed.
+/// for its checks; ask for the checks of one that is ready at its author's word; send a change into one that has all its
+/// reviews; or say of one that no duty follows, as one that is held, that it merges next.
 #[test]
 fn each_open_request_says_what_it_needs() {
     let head: Sha = HEAD.parse().expect("a commit");
@@ -1481,6 +1484,7 @@ fn each_open_request_says_what_it_needs() {
             ..ready(12, "e.rs")
         },
         ready(13, "f.rs"),
+        ready(14, "g.rs"),
     ];
     let link = |n: u64| open(n, "").pr.to_string();
     let mut crowding = Crowding::new(requests.clone());
@@ -1491,6 +1495,7 @@ fn each_open_request_says_what_it_needs() {
         (5, RollupState::Failure),
         (6, RollupState::Success),
         (13, RollupState::Pending),
+        (14, RollupState::Success),
     ] {
         let ci = ci_at(HEAD, Some(state), &format!("change-{n}"), "main");
         github.ci.insert(link(n), ci);
@@ -1502,34 +1507,21 @@ fn each_open_request_says_what_it_needs() {
         github.merge_state.insert(link(n), merges(status));
     }
     crowding.github = Arc::new(github);
-    let judge = Judge::over(
-        &crowding.desk,
-        crowding.github.clone(),
-        CallBoard::default(),
-    );
-    crowding.judge = judge;
-    let old: Sha = "b".repeat(40).parse().expect("a commit");
-    let on = |n: u64, sha: &Sha, decision| Verdict {
-        subject: (&open(n, "").pr).into(),
-        sha: Some(sha.clone()),
-        ..verdict_of("developer", decision)
-    };
-    let given: At = "2026-12-17T09:00:00+00:00".parse().expect("a time");
-    let ended = Verdict {
-        lifts: [("local_peer".to_owned(), given)].into(),
-        ..on(13, &head, Decision::Approve)
-    };
-    for (by, verdict) in [
-        ("local_peer", on(4, &head, Decision::Changes)),
-        ("local_peer", on(6, &old, Decision::Changes)),
-        ("local_peer", on(13, &head, Decision::Changes)),
-        ("local_second", ended),
-    ] {
-        let tasks = &crowding.desk.tasks;
-        tasks
-            .append(TASK, &session(by), verdict.into(), None)
-            .expect("a verdict");
-    }
+    let board = CallBoard::default();
+    let followed = [
+        (4, vec!["dry-peer".to_owned()]),
+        (6, Vec::new()),
+        (13, Vec::new()),
+    ]
+    .map(|(n, changes)| {
+        let followed = Followed {
+            changes,
+            ..Followed::default()
+        };
+        (open(n, "").pr, followed)
+    });
+    board.show(followed.into(), BTreeMap::new());
+    crowding.judge = Judge::over(&crowding.desk, crowding.github.clone(), board);
     crowding.looks();
 
     let offer = "`co msg send dry-team-lead --body-file -`, and push it on the yes.";
@@ -1565,9 +1557,13 @@ fn each_open_request_says_what_it_needs() {
             ),
             one(
                 13,
+                &format!("waits for its checks: `co pr state {}`.", link(13))
+            ),
+            one(
+                14,
                 &format!(
-                    "waits for its checks: `co pr state {}`. {into} no file of yours.",
-                    link(13)
+                    "is held, or its reviews are not read yet: `co pr state {}`.",
+                    link(14)
                 )
             ),
         ]

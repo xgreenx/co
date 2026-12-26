@@ -1392,7 +1392,7 @@ fn a_request_whose_seats_are_all_filled_has_all_its_reviews() {
 }
 
 /// Breaks: go by the commit that the changes name: those at an older one may stand still, and those at the newest may be
-/// ended by another's review.
+/// ended by another's review; or name nobody who asked for them where a request says what it needs.
 #[test]
 fn the_changes_that_stand_say_whether_its_author_has_to_push() {
     let older = Verdict {
@@ -1429,6 +1429,9 @@ fn the_changes_that_stand_say_whether_its_author_has_to_push() {
         let open = board.seats(&pull(URL)).map(|followed| followed.seats.len());
         assert_eq!(open, Some(0), "lifted: {lifted}");
         assert_eq!(judge.through(9).is_some(), lifted);
+        let help = judge.open_ones(SECOND, &[PLAIN]).swap_remove(0);
+        let asked = format!("needs the changes that {} asked for", name(FIRST));
+        assert_eq!(help.contains(&asked), !lifted, "{help}");
     }
 }
 
