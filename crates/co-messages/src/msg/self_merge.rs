@@ -117,10 +117,10 @@ impl Sending {
             before,
         };
         let staged = |mailroom: &Mailroom| {
-            let stands = |last: &MergeLine| last.id == line.id && last.by_itself.is_some();
+            let stands = line.by_itself.is_some() && mailroom.line_stands(line);
             let against = match mailroom.self_merge() {
                 None => Some(NotStarted::Off),
-                Some(_) if !mailroom.last_merge_lines(&line.pr).any(stands) => Some(NotStarted::Moved),
+                Some(_) if !stands => Some(NotStarted::Moved),
                 Some(_) if !mailroom.pr_holds(&line.pr).is_empty() => Some(NotStarted::Held),
                 Some(_) if mailroom.was_self_merged(&line.pr, act.head()) => Some(NotStarted::Before),
                 Some(_) if mailroom.self_merges_in(act.repo()) => Some(NotStarted::Busy),
