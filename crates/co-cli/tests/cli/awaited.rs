@@ -3,6 +3,7 @@
 use crate::msg::Scripted;
 use clap::Parser;
 use co_cli::cmd::awaited::button::{Acts, ButtonArgs, Wanted};
+use co_cli::cmd::awaited::hint::Hint;
 use co_cli::cmd::awaited::{DetailsArgs, WaitAdd, WaitCommand, WaitDone, WaitList, WaitShow};
 use co_cli::cmd::question::AlikeArgs;
 use co_core::daemon::Unanswered;
@@ -270,18 +271,14 @@ fn an_item_is_shown_whole_as_its_options_gave_it() {
     assert!(refused.reason().contains("no item 4"), "{refused}");
 }
 
-/// Break: print the item alone; count a link of an earlier step for none, or one pull request linked twice for two.
+/// Break: print the item alone, and its writer doesn't learn that the owner may ask back.
 #[test]
 fn an_item_that_may_make_the_owner_ask_back_is_added_with_a_hint() {
-    let hints = |act: &[&str], why: &str| {
-        let given = act.iter().flat_map(|step| ["--act", *step]).chain(["--why", why]);
-        let kept = WHOLE
-            .chunks(2)
-            .filter(|option| !["--act", "--why"].contains(&option[0]));
-        let options = kept.flatten().copied().chain(given);
-        let typed = Typed::try_parse_from(["wait", "edit", "4"].into_iter().chain(options)).expect("an edit");
+    let whole = |act: &str| {
+        let options = WHOLE.map(|option| if option == "Open it." { act } else { option });
+        let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(&options)).expect("an edit");
         let WaitCommand::Edit(edit) = typed.command else {
-            panic!("no edit: {act:?}");
+            panic!("no edit: {act}");
         };
         let details = edit
             .details
@@ -292,27 +289,43 @@ fn an_item_that_may_make_the_owner_ask_back_is_added_with_a_hint() {
             ..item(4, None)
         };
         let typed = Typed::try_parse_from(["wait", "edit", "4"]).expect("an edit");
-        let printed = Scripted::new().then(&item).printed(typed.command).expect("an answer").1;
-        let hints = printed.lines().filter_map(|line| line.strip_prefix("hint: "));
-        hints.map(str::to_owned).collect::<Vec<_>>()
+        let printed = Scripted::new().then(&item).printed(typed.command);
+        printed.expect("an answer").1
+    };
+    let hinted = whole("Approve it.");
+    assert!(
+        hinted.contains("\nhint: step 1 says to read, open or approve"),
+        "{hinted}"
+    );
+    let plain = whole("Say yes.");
+    assert!(!plain.contains("hint:"), "{plain}");
+}
+
+/// Break: count a link of an earlier step for none, or one pull request linked twice for two.
+#[test]
+fn what_may_make_the_owner_ask_back_is_hinted() {
+    let hints = |act: &[&str], why: &str| {
+        Hint::of(&Details {
+            task: None,
+            step: "Drawn.".to_owned(),
+            why: why.to_owned(),
+            act: act.iter().map(|&step| step.to_owned()).collect(),
+            because: "It is cheaper.".to_owned(),
+            choices: Vec::new(),
+            takes: "one press".to_owned(),
+            by: None,
+            undo: "Until it prints.".to_owned(),
+            holds: Vec::new(),
+            his: None,
+        })
     };
     let menu = "Open https://github.com/ada/menu/pull/1";
     let card = "Merge https://github.com/ada/menu/pull/2";
-    let none: [&str; 0] = [];
-    assert_eq!(hints(&["Say yes."], "The printer waits."), none);
-    assert_eq!(hints(&[menu, "Approve", menu], "The printer waits."), none);
-    assert_eq!(
-        hints(&["Say yes.", "With a no: read the draft."], "The printer waits."),
-        ["step 2 says to read, open or approve something: give its link there"]
-    );
-    assert_eq!(
-        hints(&[menu, card], "The printer waits."),
-        ["the steps link 2 pull requests: one answer is for all of them, so give each its own item"]
-    );
-    assert_eq!(
-        hints(&["Say yes."], "The reason is in the chat."),
-        ["a text points to the chat: say it here in full"]
-    );
+    assert_eq!(hints(&[menu, "Approve", menu], "The printer waits."), []);
+    let read = hints(&["Say yes.", "With a no: read the draft."], "The printer waits.");
+    assert_eq!(read, [Hint::Unlinked(2)]);
+    assert_eq!(hints(&[menu, card], "The printer waits."), [Hint::Several(2)]);
+    assert_eq!(hints(&["Say yes."], "The reason is in the chat."), [Hint::Elsewhere]);
 }
 
 /// Break: count another item as somebody who waits, and its writer doesn't learn that no member gets the answer.

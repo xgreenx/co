@@ -6,8 +6,8 @@ use std::iter;
 use std::sync::Arc;
 use std::time::Instant;
 
-use co_core::details::{Belongs, Draft};
-use co_core::{At, MANAGER, OneLine as _, PullRequestRef, Refusal, TooLong};
+use co_core::details::{Belongs, Details, Draft, DraftError};
+use co_core::{At, DecisionId, MANAGER, OneLine as _, PullRequestRef, Refusal, TooLong};
 use co_store::called::called;
 
 use crate::answer::{Answer, Asking};
@@ -22,6 +22,25 @@ use crate::messages::presses::PressedAct;
 use crate::messages::record::{Awaited, AwaitedDone, AwaitedEdited, AwaitedRun, Ending, Record, RunEnding, Wake};
 use crate::msg::question::QuestionError;
 use crate::send::Sending;
+
+/// A draft of an item that is no question.
+trait NoQuestion {
+    /// Refused where one of its choices replaces a decision and none of `held` does: only the answer to a question is
+    /// recorded as a decision.
+    fn decides_nothing(&self, held: Option<&Details>) -> Result<(), DraftError>;
+}
+
+impl NoQuestion for Draft {
+    fn decides_nothing(&self, held: Option<&Details>) -> Result<(), DraftError> {
+        let known = held.into_iter().flat_map(|held| &held.choices);
+        let known: Vec<DecisionId> = known.filter_map(|choice| choice.replaces).collect();
+        let mut replaced = self.choices.iter().flatten().filter_map(|choice| choice.replaces);
+        match replaced.find(|id| !known.contains(id)) {
+            Some(id) => Err(DraftError::Replaces(id)),
+            None => Ok(()),
+        }
+    }
+}
 
 impl Sending {
     fn manages(&self, asking: &Asking) -> Result<bool, Refusal> {

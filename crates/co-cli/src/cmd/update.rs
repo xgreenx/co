@@ -620,8 +620,7 @@ impl Update<'_> {
 
 impl Ancestry for Update<'_> {
     fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
-        let argv = ["git"].iter().chain(args).map(|arg| (*arg).to_owned());
-        let command = Command::new(argv, GIT)
+        let command = Command::git(args, GIT)
             .cwd(&self.checkout)
             .env(self.env.clone().real().for_repo());
         System::default().run(&command)
