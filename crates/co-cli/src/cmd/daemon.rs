@@ -3,6 +3,7 @@
 pub mod calls;
 pub mod closedplaces;
 pub mod common;
+pub mod contentseats;
 pub mod copies;
 pub mod deciding;
 pub mod duties;
