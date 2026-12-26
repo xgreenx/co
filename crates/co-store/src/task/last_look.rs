@@ -6,6 +6,7 @@ use co_core::{
     At,
     Body,
     Event,
+    Found,
     LookOpened,
     PullRequestRef,
 };
@@ -48,7 +49,38 @@ pub struct Looker {
     pub at: At,
 }
 
+/// A look that showed that a row does not work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailedLook {
+    /// The session name of who looked; none for one that nobody took.
+    pub by: Option<String>,
+    /// When it said so.
+    pub at: At,
+    /// What it saw.
+    pub saw: String,
+}
+
 impl Task {
+    /// What the last look at `row` came to so far: who has it, or what it saw where the row does not work and nobody took
+    /// it since.
+    pub fn look_tells(&self, row: &str) -> Option<String> {
+        if let Some(look) = self.look_at(row) {
+            let waits = look.waits.as_ref();
+            let waits =
+                waits.map_or(String::new(), |on| format!(", and waits for: {on}"));
+            return Some(match &look.holder {
+                Some(holder) => format!(
+                    "{} looks since {} whether it works{waits}",
+                    holder.name, holder.at
+                ),
+                None => format!("its last look is free since {}{waits}", look.opened),
+            });
+        }
+        let FailedLook { by, at, saw } = self.failed_looks.get(row)?;
+        let by = by.as_deref().unwrap_or("somebody");
+        Some(format!("{by} saw at {at} that it does not work: {saw}"))
+    }
+
     /// The open look at `row`: its builder has nothing left to do there, so it counts among nobody's rows in work.
     pub fn look_at(&self, row: &str) -> Option<&LastLook> {
         self.last_looks.get(row)
@@ -109,9 +141,15 @@ impl Task {
             }
             Body::LookEnded(ended) => {
                 let row = Row::id_of(&ended.row);
-                if self.last_looks.remove(row).is_some() && ended.found.fails() {
+                let look = self.last_looks.remove(row);
+                if let (Some(look), Found::Fails(saw)) = (look, &ended.found) {
                     self.row_takes.shift_remove(row);
-                    self.failed_looks.insert(row.to_owned());
+                    let failed = FailedLook {
+                        by: look.holder.map(|holder| holder.name),
+                        at: event.at,
+                        saw: saw.clone(),
+                    };
+                    self.failed_looks.insert(row.to_owned(), failed);
                 }
             }
             // Somebody works on the row again, or it is over.

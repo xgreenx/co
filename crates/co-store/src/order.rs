@@ -611,7 +611,7 @@ impl Orders {
         let mut failed = HashSet::new();
         let rows = open.into_iter().filter_map(|(task, rows)| {
             let id: TaskId = task.id.parse().ok()?;
-            let broken = task.failed_looks.iter().map(|row| Subtask {
+            let broken = task.failed_looks.keys().map(|row| Subtask {
                 task: id.clone(),
                 row: row.clone(),
             });

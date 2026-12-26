@@ -108,6 +108,7 @@ pub use judge::{
 };
 pub(crate) use judged::Judged;
 pub use last_look::{
+    FailedLook,
     LastLook,
     Later,
     Looker,
@@ -384,7 +385,7 @@ pub struct Task {
     /// What the builder of a plan row said is still to come there after its merges, by row id.
     pub later: BTreeMap<String, Later>,
     /// The plan rows that a look found not to work and that nobody took since.
-    pub failed_looks: BTreeSet<String>,
+    pub failed_looks: BTreeMap<String, FailedLook>,
     /// The merged requests that the last look at each plan row was about, by row id.
     pub looked_at: BTreeMap<String, BTreeSet<PullRequestRef>>,
     /// How far its member came with each plan row it last let go, by row id.

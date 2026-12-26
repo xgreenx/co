@@ -1,6 +1,7 @@
 //! `stages.read`: how far each open row is, on a store whose requests a GitHub in memory tells.
 
 use std::{
+    collections::BTreeSet,
     fs,
     slice,
     sync::{
@@ -11,8 +12,14 @@ use std::{
 };
 
 use co_core::{
+    Body,
     Build,
     Decision,
+    Found,
+    LookEnded,
+    LookOpened,
+    LookTaken,
+    LookWaits,
     PrRow,
     PrSettled,
     PrState,
@@ -784,6 +791,61 @@ fn a_merge_of_another_repository_is_not_called_live() {
         .serve(Ask::default())
         .expect("the store reads");
     assert_eq!(stage(&stages, "Oven"), Some(Stage::Merged), "{stages:#?}");
+}
+
+/// Breaks: call a row its builder's while somebody looks at it, or because a step is open; leave out who has the look, or
+/// what it waits for; or keep what a failed one saw from whoever reads the order.
+#[test]
+fn a_merged_row_says_who_looks_and_what_a_failed_look_saw() {
+    let epic = Epic::open();
+    epic.merges(URL);
+    let reads = epic.reads(github());
+    let oven = |stage: Stage, short: &str, next: &str| {
+        let stages = reads.serve(Ask::default()).expect("the store reads");
+        let shown = |(key, _): (&Subtask, &_)| stages.shown(key);
+        let mut rows = stages.rows.iter().filter(|(key, _)| key.row == "Oven");
+        let row = rows.next().and_then(shown).expect("the row");
+        assert_eq!(
+            (row.standing.stage, row.stage().as_str()),
+            (stage, short),
+            "{stages:#?}"
+        );
+        let text = row.to_string();
+        assert!(text.contains(next), "{text}");
+    };
+    let says = |body: Body| {
+        epic.folder
+            .append(&epic.task, &session(AUTHOR), body, None)
+            .expect("a line");
+    };
+    let row = || "Oven".to_owned();
+    says(Body::from(LookOpened {
+        row: row(),
+        requests: BTreeSet::from([pull(URL)]),
+    }));
+    let free = "its last look is free since 2026-12-17T10:00:00";
+    oven(Stage::Merged, "merged, last look", free);
+    says(Body::from(LookTaken {
+        row: row(),
+        name: "rel-1".to_owned(),
+    }));
+    says(Body::from(LookWaits {
+        row: row(),
+        on: "a guest".to_owned(),
+    }));
+    let waits = "whether it works, and waits for: a guest";
+    oven(Stage::Merged, "merged, last look by rel-1", waits);
+    says(Body::from(LookEnded {
+        row: row(),
+        found: Found::Fails("it stays cold".to_owned()),
+    }));
+    let stages = reads.serve(Ask::default()).expect("the store reads");
+    let rows = stages.rows.values().map(ToString::to_string);
+    let cold = "that it does not work: it stays cold; ";
+    assert!(
+        rows.into_iter().any(|row| row.contains(cold)),
+        "{stages:#?}"
+    );
 }
 
 /// What merged so far serves, and a step before the last one is open: its member builds on. Breaks: pass over the steps;
