@@ -305,7 +305,7 @@ impl AnswerLog {
     }
 
     /// The reviewers that compared other sides, those that did so last first; whoever `is_author` tells is none of them.
-    fn compared_by<'l>(&'l self, is_author: impl Fn(&str) -> bool) -> IndexSet<&'l str> {
+    fn compared_by(&self, is_author: impl Fn(&str) -> bool) -> IndexSet<&str> {
         let rows = self.0.iter().rev();
         rows.filter(|row| matches!(row.body, RowBody::SidesAnswered { .. }))
             .map(|row| row.session.as_str())
