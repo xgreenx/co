@@ -201,12 +201,9 @@ impl<D: Drives> Train<D> {
 
 impl<D: Drives> Duty for Train<D> {
     const NAME: &'static str = "train";
+    const EVERY: Duration = PACE;
     type Told = TrainTold;
     type Error = TrainError;
-
-    fn every(&self, _now: Timestamp) -> Duration {
-        PACE
-    }
 
     fn follows(&self) -> Vec<PathBuf> {
         vec![self.last_call.clone()]
