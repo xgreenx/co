@@ -1,5 +1,5 @@
 //! Where a name is used that a change takes away or alters, by the name alone: in the scripts, the workflows and the texts
-//! of this repository and of those beside it, a field and a word in the settings too.
+//! of this repository and of those beside it, and in their settings.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
@@ -10,15 +10,13 @@ use co_core::{Command, CommandRunner, Env, Globs, Repo, RunError, Sha};
 use serde::{Deserialize, Serialize};
 
 use crate::Place;
-use crate::names::{Name, NameKind, Names, TooMany, parts};
+use crate::names::{Name, NameKind, Names, TooMany};
 use crate::texts::Files;
 
 /// How long one git may take.
 const GIT: Duration = Duration::from_secs(30);
 /// What is not searched: code, whose compiler finds a name that is gone, what programs write, and cargo's own settings.
 const PASSED_OVER: [&str; 5] = ["*.rs", "*.json", "*.jsonc", "*.lock", "*Cargo.toml"];
-/// The settings: they hold fields and words, and no command.
-const SETTINGS: &str = ".toml";
 /// The most bytes that the commands and options looked for take, and those that the fields and words do: one git gets them
 /// all in its arguments.
 const SOUGHT: usize = 256 * 1024;
@@ -202,8 +200,7 @@ impl Uses<'_> {
             }
         }
         let (commands, plain): (Vec<_>, Vec<_>) = altered.into_iter().partition(|(name, ..)| of_commands(name.kind));
-        // A word of one part, such as `base`, stands in every file.
-        let plain = plain.into_iter().filter(|(name, ..)| parts(&name.text).len() > 1);
+        let plain = plain.into_iter().filter(|(name, ..)| name.has_words());
         let plain = plain.map(|(name, gone, at)| Sought {
             name,
             gone,
@@ -289,7 +286,7 @@ impl Uses<'_> {
                 };
                 compared = left;
                 for (one, uses) in sought.iter().zip(&mut uses) {
-                    if one.stands_in(file, text, &above) {
+                    if one.stands_in(text, &above) {
                         let Some(left) = lines.checked_sub(1) else {
                             return Ok(None);
                         };
@@ -361,11 +358,9 @@ impl<'n> Sought<'n> {
         words.map(|word| ARGUMENT + word.len()).sum()
     }
 
-    /// Whether the line `text` of `file` uses it; `call` holds that line and those above that it goes on from.
-    fn stands_in(&self, file: &str, text: &str, call: &VecDeque<&str>) -> bool {
-        let of_commands = matches!(self.name.kind, NameKind::Command | NameKind::Option);
-        !(of_commands && file.ends_with(SETTINGS))
-            && self.writes.iter().any(|name| holds(text, name))
+    /// Whether the line `text` uses it; `call` holds that line and those above that it goes on from.
+    fn stands_in(&self, text: &str, call: &VecDeque<&str>) -> bool {
+        self.writes.iter().any(|name| holds(text, name))
             && (self.with.is_empty() || self.with.iter().any(|word| call.iter().any(|line| holds(line, word))))
     }
 }

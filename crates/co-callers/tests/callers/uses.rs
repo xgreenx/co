@@ -80,7 +80,7 @@ impl Shop {
             write(
                 folder.path(),
                 "shelf.toml",
-                "top-row = 1\nrow_below = 2\n# --parcel-size\n",
+                "top-row = 1\nrow_below = 2\nclose = \"shop close-day\"\n",
             );
             write(folder.path(), "past/1.md", SCRIPT);
         }
@@ -159,14 +159,14 @@ fn both(name: &str, line: u32) -> String {
     format!("{name}: run.sh:{line}, ada/scripts run.sh:{line}")
 }
 
-/// The same of a field, which line `set` of both settings files holds too.
+/// The same of a name that line `set` of both settings files uses too.
 fn both_set(name: &str, line: u32, set: u32) -> String {
     let uses = |repo: &str| format!("{repo}run.sh:{line}, {repo}shelf.toml:{set}");
     format!("{name}: {}, {}", uses(""), uses("ada/scripts "))
 }
 
-/// Breaks: look in this repository alone; take the text of a list of past changes for a use; pass over the settings, where
-/// a field stands; or look for an option there.
+/// Breaks: look in this repository alone; take the text of a list of past changes for a use; or pass over the settings,
+/// where a field stands.
 #[test]
 fn a_name_taken_away_tells_who_uses_it_in_both_repositories() {
     let shop = Shop::new();
@@ -193,13 +193,16 @@ fn a_name_goes_by_what_is_written_outside() {
     );
 }
 
-/// Breaks: tell an option of another command; or look for a command by its last word alone.
+/// Breaks: tell an option of another command; look for a command by its last word alone; or pass over one in the settings.
 #[test]
 fn an_option_that_two_commands_have_and_a_command_go_by_the_command_s_words() {
     let shop = Shop::new();
     let of_drop = ("        now: bool", "        soon: bool");
     assert_eq!(shop.told(&[of_drop]), [both("--now gone", 3)]);
-    assert_eq!(shop.told(&[("    CloseDay,\n", "")]), [both("close-day gone", 4)]);
+    assert_eq!(
+        shop.told(&[("    CloseDay,\n", "")]),
+        [both_set("close-day gone", 4, 3)]
+    );
     assert_eq!(
         shop.told(&[("    Drop {", "    Leave {")]),
         [both("drop gone", 3), both("--now gone", 3)]
@@ -250,7 +253,7 @@ fn a_macro_may_list_the_commands() {
     let used = shop.found(&commit(shop.own.path()));
     assert_eq!(
         used.iter().map(Shop::line).collect::<Vec<_>>(),
-        [both("close-day gone", 4)]
+        [both_set("close-day gone", 4, 3)]
     );
 }
 
@@ -495,4 +498,65 @@ fn an_option_is_found_by_each_word_of_its_command_and_on_a_line_that_goes_on() {
         Shop::told_of_more(old, &new, script),
         ["--dry-run gone: run.sh:1, run.sh:2, run.sh:6"]
     );
+}
+
+/// Breaks: end a word elsewhere than clap does, by a digit or by capitals in a row; or write one of its cases as another.
+#[test]
+fn a_command_is_written_in_each_case_of_clap() {
+    let cases = [
+        ("kebab-case", "http-send2-go"),
+        ("snake_case", "http_send2_go"),
+        ("SCREAMING_SNAKE_CASE", "HTTP_SEND2_GO"),
+        ("PascalCase", "HttpSend2Go"),
+        ("camelCase", "httpSend2Go"),
+        ("lower", "httpsend2go"),
+        ("UPPER", "HTTPSEND2GO"),
+        ("verbatim", "HTTPSend2Go"),
+    ];
+    let program = |(at, (case, _)): (usize, &(&str, &str))| {
+        format!(
+            "#[derive(Parser)]\n#[command(name = \"till\", rename_all = \"{case}\")]\nenum Cli{at} {{\n    \
+             HTTPSend2Go,\n}}\n"
+        )
+    };
+    let old: String = cases.iter().enumerate().map(program).collect();
+    let script: String = cases.iter().map(|(_, name)| format!("till {name}\n")).collect();
+    let mut told = Shop::told_of_more(&old, &old.replace("HTTPSend2Go", "Left"), &script);
+    told.sort();
+    let mut all: Vec<_> = (1..)
+        .zip(cases)
+        .map(|(line, (_, name))| format!("{name} gone: run.sh:{line}"))
+        .collect();
+    all.sort();
+    assert_eq!(told, all);
+}
+
+/// Breaks: write a variant as clap does, which leaves capitals in a row together; write a field as a variant; or write one
+/// of serde's cases as another.
+#[test]
+fn a_field_and_a_variant_are_written_in_each_case_of_serde() {
+    let cases = [
+        ("PascalCase", "HTTPSend2Go", "Send2goNow"),
+        ("camelCase", "hTTPSend2Go", "send2goNow"),
+        ("snake_case", "h_t_t_p_send2_go", "send_2go_now"),
+        ("SCREAMING_SNAKE_CASE", "H_T_T_P_SEND2_GO", "SEND_2GO_NOW"),
+        ("kebab-case", "h-t-t-p-send2-go", "send-2go-now"),
+        ("SCREAMING-KEBAB-CASE", "H-T-T-P-SEND2-GO", "SEND-2GO-NOW"),
+    ];
+    let types = |(at, (case, ..)): (usize, &(&str, &str, &str))| {
+        let head = format!("#[derive(Deserialize)]\n#[serde(rename_all = \"{case}\")]\n");
+        format!("{head}enum Way{at} {{\n    HTTPSend2Go,\n}}\n{head}struct Order{at} {{\n    send_2go_now: bool,\n}}\n")
+    };
+    let old: String = cases.iter().enumerate().map(types).collect();
+    let new = old.replace("HTTPSend2Go", "Left").replace("send_2go_now", "left");
+    let names = || cases.iter().flat_map(|(_, variant, field)| [variant, field]);
+    let script: String = names().map(|name| format!("till {name}\n")).collect();
+    let mut told = Shop::told_of_more(&old, &new, &script);
+    told.sort();
+    let mut all: Vec<_> = (1..)
+        .zip(names())
+        .map(|(line, name)| format!("{name} gone: run.sh:{line}"))
+        .collect();
+    all.sort();
+    assert_eq!(told, all);
 }

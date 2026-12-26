@@ -439,6 +439,7 @@ dependencies = [
  "co-fixtures",
  "co-sys",
  "flate2",
+ "heck",
  "proc-macro2",
  "quote",
  "serde",

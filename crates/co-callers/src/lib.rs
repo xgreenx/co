@@ -14,6 +14,7 @@
 mod added;
 mod arguments;
 mod build;
+mod cases;
 mod change;
 mod commands;
 mod compiled;
