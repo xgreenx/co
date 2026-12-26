@@ -220,6 +220,8 @@ pub enum Standing {
     Behind(Vec<(u64, Lane)>),
     /// It goes next, at this place of its lane.
     First(usize),
+    /// It goes at once and takes no place.
+    Aside,
 }
 
 impl Standing {
@@ -231,12 +233,15 @@ impl Standing {
         places: NonZeroUsize,
         unread: Vec<(u64, Lane)>,
     ) -> Standing {
+        if !mine.what.takes_place_there() {
+            return Standing::Aside;
+        }
         let there = others
             .iter()
             .filter(|seen| seen.alive)
             .map(|seen| &seen.entry);
         let there =
-            there.filter(|entry| entry.what.lane == Lane::Away && entry.shut.is_none());
+            there.filter(|entry| entry.what.takes_place_there() && entry.shut.is_none());
         let (going, mut waiting): (Vec<_>, Vec<_>) =
             there.partition(|entry| entry.started.is_some());
         waiting.push(mine);

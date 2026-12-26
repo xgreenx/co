@@ -2267,7 +2267,7 @@ fn a_developer_s_conversation_reads_a_rule_s_file_at_its_first_rust_call() {
     );
 }
 
-/// `co staff card --hook` appends `setopt nonomatch` once to the file Claude Code sources before each Bash command, for
+/// `co staff card --hook` has the daemon append `setopt nonomatch` once to the file Claude Code sources before each Bash command, for
 /// a standing member; a session off the staff, a manager and a card without `--hook` write nothing.
 /// Break: append for every card; the off-staff session's file is made.
 /// Break: append without `--hook`; the member's plain card makes the file.
@@ -2278,7 +2278,9 @@ fn a_standing_member_s_shell_passes_on_a_pattern_that_matches_no_file()
     let lab = Lab::installed()?;
     let serving = lab.serving_by_home();
     let card = |session: &str, args: &[&str]| -> PathBuf {
-        let file = lab.home.path().join(session);
+        let folder = Home::at(lab.home.path()).claude_session_env().join(session);
+        fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
+        let file = folder.join("sessionstart-hook-2.sh");
         let mut command = lab.co(session, "", args);
         let ran = Ran::of(command.env(EnvFile::VAR, &file));
         assert_eq!(ran.code, Some(0), "{}", ran.err);
