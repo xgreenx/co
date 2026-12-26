@@ -239,18 +239,22 @@ echo '{"data": {}}'
     assert!(states.expect("both answers").is_empty());
 }
 
-/// One query answers for the merge, the notes, the base's tip and the last commit with its parents; a PR with no commit
-/// shows nothing. Break: read the parents from the commits that tell of a push.
+/// One query answers for the merge, the notes, the base's tip and the last commit with its parents, of several PRs too; a
+/// PR with no commit shows nothing. Breaks: read the parents from the commits that tell of a push; or ask for each PR alone.
 #[test]
 fn a_look_reads_a_pr_from_one_answer() {
     let look = |newest: &str| {
-        let raw = format!(
-            r#"{{"data": {{"p0": {{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}, "author": {{"login": "ada", "__typename": "User"}}, "authorAssociation": "MEMBER", "commits": {{"nodes": [{{"commit": {{"committedDate": "2026-12-03T08:00:00Z", "url": "https://github.com/acme/tools/commit/1", "message": "one", "author": null, "parents": {{"totalCount": 1}}}}}}]}}, "comments": {{"nodes": []}}, "reviews": {{"nodes": []}}, "baseRefOid": "{OLD}", "newest": {{"nodes": [{newest}]}}}}}}}}}}"#
+        let one = format!(
+            r#"{{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}, "author": {{"login": "ada", "__typename": "User"}}, "authorAssociation": "MEMBER", "commits": {{"nodes": [{{"commit": {{"committedDate": "2026-12-03T08:00:00Z", "url": "https://github.com/acme/tools/commit/1", "message": "one", "author": null, "parents": {{"totalCount": 1}}}}}}]}}, "comments": {{"nodes": []}}, "reviews": {{"nodes": []}}, "baseRefOid": "{OLD}", "newest": {{"nodes": [{newest}]}}}}}}"#
         );
+        let raw = format!(r#"{{"data": {{"p0": {one}, "p1": {one}}}}}"#);
         let script = ScriptedGh::new(&[Answer::ok(raw)]);
-        let look = script.gh().look(&reference(READABLE)).expect("the answer");
+        let pr = reference(READABLE);
+        let other = reference(&format!("{READABLE}0"));
+        let mut looks = script.gh().looks(&[pr.clone(), other.clone()]).expect("the answer");
         assert_eq!(script.calls().len(), 1);
-        look
+        assert_eq!(looks.remove(&other), looks.get(&pr).cloned());
+        looks.remove(&pr)
     };
     let merged = format!(
         r#"{{"commit": {{"oid": "{HEAD}", "parents": {{"nodes": [{{"oid": "{OLD}"}}, {{"oid": "{HEAD}"}}]}}}}}}"#

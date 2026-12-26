@@ -1,6 +1,6 @@
 //! The index: each piece of code that runs, and who names it.
 
-use crate::{Kind, Place};
+use crate::{Kind, Place, Source};
 use co_core::Sha;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -23,6 +23,9 @@ pub struct Index {
     /// What is missing from it, a sentence each.
     #[serde(default)]
     pub(crate) gaps: Vec<String>,
+    /// Who made it, by the place where it was kept.
+    #[serde(skip)]
+    pub(crate) source: Source,
 }
 
 /// A function, a constant or a type.

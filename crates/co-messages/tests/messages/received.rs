@@ -44,6 +44,19 @@ fn a_received_message_carries_its_meeting_and_its_recipients_names() {
     assert_eq!(read, received);
 }
 
+/// The heading alone tells how an answer is sent that nothing waits on, and one that asks. Break: leave it to the card of
+/// a session's start, which names neither.
+#[test]
+fn the_heading_names_the_two_kinds_of_an_answer() {
+    let shown = Shown::default().to_string();
+    for word in [
+        "`--notice` where nothing waits on it",
+        "`--ask` where it asks something back",
+    ] {
+        assert!(shown.contains(word), "{word} in {shown}");
+    }
+}
+
 /// Break: put the line above the text, and a session that got the text is not seen to hold it.
 #[test]
 fn an_answer_that_asks_nothing_back_says_so_under_its_text() {

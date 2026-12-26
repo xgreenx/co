@@ -283,7 +283,8 @@ impl fmt::Display for Nearest<'_> {
 
 impl<G: GitHub> Crowd<G> {
     /// Why the change of `ask` gets no pull request of its own now, where as many others as may be are ready or
-    /// finished. None for one that says why it stands alone. One that is finished waits in line from then on.
+    /// finished. One that says why it stands alone is sent into no other, and waits for a place like the rest. One that
+    /// is finished waits in line from then on.
     fn refusal(&self, asking: &Asking, ask: &CrowdAsk) -> Result<Option<String>, PassError> {
         let now = self.clock.now();
         let few = Few::of(&MainRow::all(&self.build)?, ask.repo.as_str());
@@ -313,7 +314,7 @@ impl<G: GitHub> Crowd<G> {
             };
             let branch = ask.tip.as_ref().map(|tip| tip.branch.as_str());
             let taken = self.line.taken(&places, ask.own.as_ref(), branch);
-            if taken.leave_one(most) || change.alone() {
+            if taken.leave_one(most) {
                 return None;
             }
             let ahead = match taken.ahead {
@@ -321,7 +322,13 @@ impl<G: GitHub> Crowd<G> {
                 ahead => format!(", {ahead} in line before yours"),
             };
             let done = taken.done;
-            let to_do = match look.nearest(&change, others()) {
+            let nearest = look.nearest(&change, others()).filter(|_| !change.alone());
+            let to_do = match nearest {
+                None if change.alone() => {
+                    "Yours says why it stands alone, so it joins none of them, and it needs a place like any \
+                     other"
+                        .to_owned()
+                }
                 Some(nearest) => format!(
                     "Yours goes into another: nearest is {nearest}. `co pr join {}`, from the folder of your branch, puts \
                      your commits onto its branch and tells its author",
@@ -334,7 +341,8 @@ impl<G: GitHub> Crowd<G> {
             let text = format!(
                 "{repo} has {done} open requests that are ready or finished, and at most {most} may be{ahead}. {to_do}. What is not \
                  finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or a \
-                 file that the manager alone pushes stands alone: say why in a line of its text, `{ALONE} <why>`"
+                 file that the manager alone pushes joins no other: say why in a line of its text, `{ALONE} <why>`. It waits \
+                 for a place too"
             );
             let finished = |tip: &&Tip| ask.own.as_ref().is_none_or(|own| look.finished(own, tip));
             let row = match ask.own {
@@ -371,8 +379,8 @@ impl<G: GitHub> Crowd<G> {
                     told: None,
                 });
                 Some(format!(
-                    "{text}. Until it is joined it waits in line for a place, {before} before it: it counts as no work of \
-                     yours, so take another piece, and you hear once a place is free. A push to `{}` makes it work again",
+                    "{text}. Until it is joined or has a place it waits in line for a place, {before} before it: it counts as \
+                     no work of yours, so take another piece, and you hear once a place is free. A push to `{}` makes it work again",
                     tip.branch
                 ))
             }
@@ -434,7 +442,6 @@ impl Look<'_> {
     /// older one theirs goes into. Nothing while none takes another in.
     fn tells(&self, most: usize, told: &CrowdedTold) -> Vec<(PullRequestRef, Tell)> {
         let mut done = self.done.clone();
-        done.retain(|one| !one.change().alone());
         done.sort_by_key(|one| (Reverse(!one.draft), one.opened));
         let tell = |(at, one): (usize, &&OpenPull)| {
             let nearest = self.nearest(&one.change(), done.iter().take(at).copied())?;
@@ -450,7 +457,9 @@ impl Look<'_> {
         };
         let young = done.iter().enumerate().skip(most);
         young
-            .filter(|(_, one)| !told.0.contains(&one.pr) && !matches!(self.holds_up(one), HoldsUp::Readers(_)))
+            .filter(|(_, one)| {
+                !one.change().alone() && !told.0.contains(&one.pr) && !matches!(self.holds_up(one), HoldsUp::Readers(_))
+            })
             .filter_map(tell)
             .collect()
     }

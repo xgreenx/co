@@ -193,6 +193,7 @@ impl<'d> Common<'d> {
             board: board.clone(),
             line: Arc::new(PlaceLine::open(
                 daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
+                Arc::clone(&room),
             )?),
             clock: clock.clone(),
         };
