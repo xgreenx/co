@@ -34,6 +34,8 @@ pub(crate) const TOOLS: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 pub(crate) const CALL: Duration = Duration::from_secs(120);
 /// How long the daemon may take to serve, and the ringer to tick: on a busy machine a new program starts slowly.
 const START: Duration = Duration::from_secs(120);
+/// How the line of a daemon's log begins that says it serves.
+pub(crate) const SERVES: &str = "co daemon: serving on ";
 /// How long the daemon of each version runs for the records of its duties, which each opens at its first turn, at once.
 const TURNS: Duration = Duration::from_secs(20);
 /// How long either may take to end once told.
@@ -353,7 +355,7 @@ impl Place<'_> {
 
     fn daemon(&self) -> Result<Running<'_>, Refusal> {
         let mut daemon = self.starts(&DAEMON)?;
-        daemon.until(&["co daemon: serving on "])?;
+        daemon.until(&[SERVES])?;
         Ok(daemon)
     }
 

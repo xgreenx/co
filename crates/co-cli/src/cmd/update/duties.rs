@@ -29,7 +29,7 @@ use co_watch::state::StateError;
 use jiff::{Timestamp, Zoned};
 
 use super::BUILT;
-use super::trial::{CALL, Running, TOOLS, Told as _};
+use super::trial::{CALL, Running, SERVES, TOOLS, Told as _};
 use crate::cmd::daemon::untaken::NOBODY_TOOK;
 use crate::cmd::offer::FREE;
 use crate::cmd::settings::Setting;
@@ -514,11 +514,16 @@ impl Copy {
     }
 
     /// Lets the daemon of the laid program take the first turn of each duty, for `time`: the records that did not read,
-    /// each by the line of its log that says so.
+    /// each by the line of its log that says so. Some come before the daemon says that it serves, which it has to.
     fn turns(&self, time: Duration) -> Result<BTreeSet<String>, Refusal> {
-        let mut daemon = self.daemon()?;
-        daemon.until(&["co daemon: serving on "])?;
-        daemon.says(time, StateError::unread)
+        let said = self
+            .daemon()?
+            .says(time, |line| line.contains(SERVES) || StateError::unread(line))?;
+        let (serves, unread): (BTreeSet<String>, _) = said.into_iter().partition(|line| line.contains(SERVES));
+        match serves.is_empty() {
+            true => Err(Refusal::new(format!("the daemon did not serve within {time:?}"))),
+            false => Ok(unread),
+        }
     }
 
     /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong, and
@@ -574,7 +579,7 @@ impl Copy {
 
     /// Lets `daemon` serve for its time: the ask that nobody began, and what it took too much of at rest.
     fn serves(&self, daemon: &mut Running<'_>, pace: Pace) -> Result<(MessageId, Option<Fault>), Refusal> {
-        daemon.until(&["co daemon: serving on "])?;
+        daemon.until(&[SERVES])?;
         let asked = self.asked(daemon, pace.again)?;
         daemon.runs(pace.begins)?;
         let began = Worked::of(daemon)?;
