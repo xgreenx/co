@@ -89,6 +89,12 @@ pub struct Moved {
 }
 
 impl Store {
+    /// The folder in the main checkout `main` where a move prepares the store's own repository. Its git reads the settings
+    /// that stand there.
+    pub fn aside_folder(main: &Path) -> PathBuf {
+        main.join(".git").join(ASIDE)
+    }
+
     /// Gives the store a repository of its own, `.git` in its folder, and takes its branch out of the main checkout's.
     /// Answers the branch's commit.
     pub fn own_repository(&self) -> Result<Moved, StoreError> {

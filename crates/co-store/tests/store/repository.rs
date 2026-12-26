@@ -183,6 +183,22 @@ fn the_store_gets_a_repository_of_its_own_with_every_commit() {
     assert_eq!(root.git_run(&["status", "--porcelain"]), "");
 }
 
+/// Break: move the store without settling it first, and the text stands in no commit.
+#[test]
+fn a_text_edited_by_hand_goes_along_in_a_commit() {
+    let office = Office::open();
+    let (root, text) = (office.root(), "reminders/notes.md");
+    fs::write(root.join(text), "by hand\n").expect("the text");
+
+    office.store.own_repository().expect("the move");
+
+    assert_eq!(
+        root.git_run(&["show", &format!("{HEADS}:{text}")]),
+        "by hand"
+    );
+    assert_eq!(root.git_run(&["status", "--porcelain"]), "");
+}
+
 /// Breaks: go back to the branch as it stood at the move, and what was written since is gone; leave the note of the move,
 /// and a store that is gone never comes back from its branch.
 #[test]

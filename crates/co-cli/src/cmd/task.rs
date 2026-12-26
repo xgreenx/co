@@ -228,26 +228,31 @@ impl RepositoryArgs {
         ))
     }
 
-    /// Refuses where a lock leaves the place of the store's own repository open: decisions read their record there, and a
-    /// locked command could write it.
+    /// Refuses where a lock leaves open the place of the store's own repository, or the one where a move prepares it:
+    /// decisions read their record there, and git runs outside the lock by the settings it finds in either.
     fn kept(company: &Company<'_>) -> Result<(), Refusal> {
         let shell = ShellToml::of(company.build()).map_err(Refusal::of)?;
         let Some(lock) = shell.lock else {
             return Ok(());
         };
         let home = company.home()?.path();
-        let root = company.main_checkout()?.join(".tasks");
-        let own = root.join(".git");
+        let main = company.main_checkout()?;
         // A checkout is found by its real path, and the table may go through a link.
         let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
-        let really = real(&root).join(".git");
-        if lock.keeps(&own, home) || lock.keeps(&really, &real(home)) {
-            return Ok(());
+        let places = |main: &Path| {
+            let own = Store::company_folder(main).join(".git");
+            [own, Store::aside_folder(main)]
+        };
+        for (place, really) in places(&main).into_iter().zip(places(&real(&main))) {
+            if !lock.keeps(&place, home) && !lock.keeps(&really, &real(home)) {
+                return Err(Refusal::new(format!(
+                    "`[lock]` of {FILE} leaves {place} open, where the store's record would lie: add \"{place}\" to \
+                     `kept` first",
+                    place = place.display()
+                )));
+            }
         }
-        Err(Refusal::new(format!(
-            "`[lock]` of {FILE} leaves {own} open, where the store's record would lie: add \"{own}\" to `kept` first",
-            own = own.display()
-        )))
+        Ok(())
     }
 }
 

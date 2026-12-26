@@ -663,7 +663,7 @@ fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
 }
 
 /// The store gets a repository of its own only where no locked command writes to it: decisions read their record there.
-/// Breaks: move whatever the table says; or refuse a company without a lock.
+/// Breaks: move whatever the table says; ask for one of the two places alone; or refuse a company without a lock.
 #[test]
 fn the_stores_own_repository_is_refused_where_a_lock_leaves_it_open() {
     let lock = |kept: &str| {
@@ -675,8 +675,13 @@ fn the_stores_own_repository_is_refused_where_a_lock_leaves_it_open() {
     for (table, refused) in [
         (lock(""), true),
         (lock("\"~/main/.tasks/other\""), true),
-        (lock("\"~/main/.tasks/.git\""), false),
-        (lock("\"~/main/.tasks\""), false),
+        (lock("\"~/main/.tasks/.git\""), true),
+        (lock("\"~/main/.git/co-tasks\""), true),
+        (
+            lock("\"~/main/.tasks/.git\", \"~/main/.git/co-tasks\""),
+            false,
+        ),
+        (lock("\"~/main/.tasks\", \"~/main/.git\""), false),
         (String::new(), false),
     ] {
         let clones = Clones::open();
