@@ -7,7 +7,7 @@ use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{Body, PrRow, PrSettled, PrState, TakeSaid, Taken};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
-use co_fixtures::tasks::{URL, commit_id, linked, pull, session};
+use co_fixtures::tasks::{AT, URL, commit_id, linked, pull, session};
 use co_github::{Settlement, Title};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
@@ -334,7 +334,7 @@ impl Case {
 
     /// The row's steps are `list`, the first `done` of them marked.
     fn steps(&self, list: &[&str], done: usize) {
-        let at = NOW.parse().unwrap();
+        let at = AT.parse().unwrap();
         let steps: Vec<StepText> = list.iter().map(|step| step.parse().unwrap()).collect();
         let marks = steps
             .iter()
