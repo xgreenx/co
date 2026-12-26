@@ -16,7 +16,7 @@ use co_store::store::{ReadStore, Write};
 use co_store::task::{SinceSize, Task, TaskFile, Tasks};
 use thiserror::Error;
 
-use crate::answers::AnswerRow;
+use crate::answers::{AddAnswers, AnswerRow};
 use crate::back::Approver;
 use crate::change::{Checkout, SinceError, SinceRead, Step};
 use crate::company::{Company, CompanyError};
@@ -327,7 +327,7 @@ impl Company<'_> {
         self.carried(|company| {
             store.write(|write| {
                 let task = company.judge(write, asked, subject, decision)?;
-                write.add_task_rows(asked.task_id, asked.judged, "judged")?;
+                write.add_answers(asked.task_id, asked.judged, "judged")?;
                 let settled = subject
                     .pull_request()
                     .zip(asked.live)
