@@ -19,8 +19,10 @@ const MIB: u64 = 1024 * 1024;
 /// What a daemon costs, as the test sets it.
 struct Spent {
     started: Timestamp,
-    /// The processor time, in seconds.
-    used: u64,
+    /// The processor time.
+    used: Duration,
+    /// How much of a core it uses while the check waits.
+    core: f64,
     /// The memory at each of its next readings, in MB; none for one that does not read.
     memory: Vec<u64>,
     /// How long the check waited in all.
@@ -40,7 +42,7 @@ impl Costs for Daemon {
     }
 
     fn used(&self) -> io::Result<Duration> {
-        Ok(Duration::from_secs(self.with(|spent| spent.used)))
+        Ok(self.with(|spent| spent.used))
     }
 
     fn memory(&self) -> io::Result<u64> {
@@ -53,7 +55,10 @@ impl Costs for Daemon {
     }
 
     fn wait(&self, time: Duration) {
-        self.with(|spent| spent.waited += time);
+        self.with(|spent| {
+            spent.waited += time;
+            spent.used += time.mul_f64(spent.core);
+        });
     }
 }
 
@@ -69,7 +74,8 @@ impl Daemon {
         Daemon {
             spent: Arc::new(Mutex::new(Spent {
                 started: at(0),
-                used: 0,
+                used: Duration::ZERO,
+                core: 0.0,
                 memory: Vec::new(),
                 waited: Duration::ZERO,
             })),
@@ -87,10 +93,16 @@ impl Daemon {
     }
 
     /// A look at `now`, once it has used `used` seconds and its memory reads `memory`; the duty and its record are read
-    /// anew.
+    /// anew. It works hard while the check reads, so what it used since its start counts.
     fn look(&self, now: Timestamp, used: u64, memory: &[u64]) -> Look {
+        self.look_at(now, used, 1.0, memory)
+    }
+
+    /// The same of one that uses `core` of a core from now on.
+    fn look_at(&self, now: Timestamp, used: u64, core: f64, memory: &[u64]) -> Look {
         self.with(|spent| {
-            spent.used = used;
+            spent.used = Duration::from_secs(used);
+            spent.core = core;
             spent.memory = memory.to_vec();
         });
         let mut duty = duty(Box::new(self.clone()));
@@ -199,14 +211,15 @@ fn a_daemon_seen_before_is_judged_by_the_time_since() {
 /// Breaks: judge a daemon from its first minute; count a look that judged nothing, and its day is lost; or look again
 /// only a day later.
 #[test]
-fn a_fresh_daemon_is_judged_once_its_first_hour_is_over_and_then_once_a_day() {
+fn a_fresh_daemon_is_judged_after_ten_minutes_and_then_once_a_day() {
     let daemon = Daemon::new();
-    let early = daemon.look(at(0) + Duration::from_secs(2400), 30, &[700; 3]);
+    let early = daemon.look(at(0) + Duration::from_secs(400), 5, &[700; 3]);
     assert!(early.told.is_empty() && early.failed.is_none());
-    assert_eq!(early.next, Duration::from_secs(1200));
+    assert_eq!(early.next, Duration::from_secs(200));
     assert_eq!(daemon.with(|spent| spent.waited), Duration::ZERO, "no reading is taken");
 
-    let judged = daemon.look(at(1), 60, &[700; 3]);
+    let ten = Duration::from_secs(600);
+    let judged = daemon.look(at(0) + ten, 10, &[700; 3]);
     assert!(judged.told[0].contains("over its bar: 700 MB"), "{:?}", judged.told);
     assert_eq!(judged.next, Duration::from_secs(24 * HOUR));
 
@@ -214,8 +227,22 @@ fn a_fresh_daemon_is_judged_once_its_first_hour_is_over_and_then_once_a_day() {
         daemon.look(at(24), 90, &[100; 3]).told.is_empty(),
         "judged under a day ago"
     );
-    let held = daemon.look(at(25), 90, &[100; 3]).told;
+    let held = daemon.look(at(24) + ten, 90, &[100; 3]).told;
     assert!(held[0].contains("within its bar again: 100 MB"), "{held:?}");
+}
+
+/// Breaks: count the work of a start for the daemon's usual one; pass over a young daemon that goes on so; or name another
+/// time than the one its share is of.
+#[test]
+fn the_cost_of_a_start_breaks_no_bar_and_the_same_cost_after_it_does() {
+    let ten = at(0) + Duration::from_secs(600);
+    let calm = Daemon::new().look_at(ten, 120, 0.01, &[100; 3]);
+    assert_eq!(calm.told, [""; 0]);
+    let busy = Daemon::new().look_at(ten, 120, 0.05, &[100; 3]).told;
+    assert!(
+        busy[0].contains("over its bar: 5.0 % of a core over the last 0 h 1 min, the bar is 3."),
+        "{busy:?}"
+    );
 }
 
 /// Break: take a reading that fails for no memory at all, and the daemon always holds its bar.
