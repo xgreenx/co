@@ -21,7 +21,7 @@ use co_store::steps::StepRow;
 use co_store::task::{KeptFiles, TaskFile};
 use co_watch::placeline::{Finished, PlaceLine, Tip};
 use co_watch::program::Program;
-use co_watch::stages::StageReads;
+use co_watch::stages::{Learned, StageReads};
 use co_watch::standings::{OpenRequests, RequestSources};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
@@ -550,6 +550,28 @@ fn a_failed_read_waits_whatever_changes() {
     hands.pass(Duration::from_secs(5 * 60));
     reads.learn().expect_err("GitHub still does not tell");
     assert_eq!(reads.github.count(&of), 2);
+}
+
+/// A merge that was told of shows at once, also where the next one's read fails. Break: tell of what was learned at the end
+/// alone.
+#[test]
+fn what_was_learned_before_a_failure_is_told() {
+    let epic = Epic::open();
+    let mut github = github();
+    let [first, second] = [7, 8].map(|n| format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{n}"));
+    for program in [&first, &second] {
+        epic.links(program);
+        epic.merges(program);
+        merge(&mut github, program, true);
+    }
+    // GitHub tells nothing of this commit.
+    github.settled.get_mut(&second).expect("the merge").commit = Some(commit_id(HEAD));
+    let reads = epic.unread(github);
+    let before = reads.room.moves(Part::Served);
+    reads.learn().expect_err("GitHub does not tell of the second");
+    let held = reads.held.lock().expect("what was told").get(&pull(&first)).copied();
+    assert_eq!(held, Some(Learned::Holds(true)));
+    assert_eq!(reads.room.moves(Part::Served), before + 1);
 }
 
 /// Before the first look at GitHub the answer says so. A request that no look told of leaves its row out, and the answer
