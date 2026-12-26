@@ -281,6 +281,8 @@ Each file of the settings, those it leaves out too, is explained in its example,
    ```
    It gets both messages at its next prompt, and its card at each start. Its answer comes with your first session's next prompt, or with `bin/co msg inbox` there.
 
+   A persona is a few sentences on which angle a member takes first. `bin/co staff persona dev-1 --body-file -` gives it one, or another in its place, and its card shows it from the next start on.
+
    Without the desktop app, a member's id is its conversation's, and `/clear` begins another one, which `co` does not take for the member. Close the session instead and go on with `claude --resume <its session id>`.
 
    **A reviewer** is the third member. The sample's `routing.toml` asks a developer's review for each pull request, which its author cannot give, so `co` links no request of a company's only developer. A reviewer counts as a developer there, and once hired it may review a request of any task, with no `assign`. Start a third session the same way and hire it:
