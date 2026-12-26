@@ -17,6 +17,7 @@ use co_core::{
     LookWaits,
     MANAGER,
     PartEnd,
+    PullRequestRef,
     Refusal,
     TEAM_LEAD,
     TaskId,
@@ -42,7 +43,9 @@ use crate::{
     },
     finish::{
         Closed,
+        Requests,
         RowEnd,
+        open_first,
     },
 };
 
@@ -93,7 +96,7 @@ impl Company<'_> {
         look: &LastLook,
     ) -> Result<(), Refusal> {
         let (own, name) = self.looker(task, staff);
-        let built = task.take_of(row).is_some_and(|take| take.name == name);
+        let built = task.built_by(row, &own, &name);
         let holds = look.holder.as_ref().is_some_and(|one| one.member == own);
         let leads = !built && matches!(self.role(task, staff), Some(TEAM_LEAD | MANAGER));
         if holds || leads || own == WATCHER {
@@ -110,8 +113,8 @@ impl Company<'_> {
         }))
     }
 
-    /// Takes the look at the row that `named` gives, for this session's member: never for who built the row, nor from a
-    /// member of the staff that has it.
+    /// Takes the look at the row that `named` gives, for this session's member: never for one that ever took the row, nor
+    /// from a member of the staff that has it, nor where a person or the owner's hold stops the row.
     pub fn take_look(
         &mut self,
         task_id: &TaskId,
@@ -129,9 +132,19 @@ impl Company<'_> {
                 )
                 .into());
             }
-            if task.take_of(&row).is_some_and(|take| take.name == name) {
+            if task.built_by(&row, &own, &name) {
                 return Err(Refusal::new(format!(
-                    "you built row {} of {task_id}: somebody else looks whether it works.",
+                    "you built row {} of {task_id} or a part of it: somebody else looks whether it works.",
+                    row.id()
+                ))
+                .into());
+            }
+            if let Some(hold) = staff.hold.as_ref().filter(|hold| hold.stops(&task, &row)) {
+                return Err(Refusal::of(hold).into());
+            }
+            if let Some(state) = row.on_hold() {
+                return Err(Refusal::new(format!(
+                    "row {} of {task_id} is {state}: nobody looks at it meanwhile.",
                     row.id()
                 ))
                 .into());
@@ -256,8 +269,9 @@ impl Company<'_> {
         })
     }
 
-    /// Ends the look at the row that `named` gives by what was `found`, in one write with the row: one that works is over,
-    /// and one that does not is free for its role again, with the finding for whoever takes it.
+    /// Ends the look at the row that `named` gives by what was `found`, in one write with the row: one that works is over
+    /// once none of its requests is open, and one that does not is free for its role again, with the finding for whoever
+    /// takes it.
     pub fn settle_look(
         &mut self,
         task_id: &TaskId,
@@ -274,13 +288,26 @@ impl Company<'_> {
             let staff = self.staff()?;
             let (row, look) = self.looked(write, task_id, &task, named)?;
             self.may_say(&task, &staff, &row, look)?;
-            let results: Vec<String> =
-                look.requests.iter().map(ToString::to_string).collect();
+            // One may have merged since the look opened. While another is open, the row is not among the merged ones.
+            let results: Vec<String> = match task.merged_rows(None).get(row.id()) {
+                Some(merged) => merged.iter().map(|(pr, _)| pr.to_string()).collect(),
+                None => look.requests.iter().map(ToString::to_string).collect(),
+            };
             let ended = LookEnded {
                 row: row.id().to_owned(),
                 found: found.clone(),
             };
             if !found.fails() {
+                let requests = Requests {
+                    task: &task,
+                    row: &row,
+                    owner: "",
+                };
+                let open: Vec<PullRequestRef> = requests.open(false).cloned().collect();
+                if !open.is_empty() {
+                    let why = open_first(task_id.as_str(), row.id(), &open);
+                    return Err(Refusal::new(why).into());
+                }
                 let before =
                     Waits::of(&write.tasks()?.tasks, |id| write.plan(id), &questions)?;
                 self.append(write, task_id.as_str(), ended.into(), None)?;

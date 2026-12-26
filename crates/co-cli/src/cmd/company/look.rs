@@ -23,7 +23,7 @@ use crate::{
     cmd::msg::Print,
 };
 
-/// Look whether a row whose work is merged works live, for a member who did not build it. It works: the row is over. It does
+/// Look whether a row whose work is merged works live, for a member who never took it. It works: the row is over. It does
 /// not: anybody of its role may take it, before all others.
 #[derive(Debug, Args)]
 pub struct LookArgs {
@@ -36,7 +36,7 @@ pub struct LookArgs {
 enum What {
     /// Take the look at a row: it is yours until you say what you saw.
     Take(LookedRow),
-    /// It works: the row is over.
+    /// It works: the row is over. Refused while a request of it is open.
     Works(Saying),
     /// It does not work: the row is free again, with what you saw for whoever takes it.
     Fails(Saying),

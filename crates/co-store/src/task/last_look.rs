@@ -119,6 +119,17 @@ impl Task {
         }
     }
 
+    /// Whether `member`, called `name`, ever took `row`, so it does not look at it: by its id, or by its name where it was
+    /// hired anew since.
+    pub fn built_by(&self, row: &Row, member: &str, name: &str) -> bool {
+        let named = |holder: &String| self.names.get(holder).is_some_and(|is| is == name);
+        self.has_held(row, member)
+            || self
+                .row_holders
+                .get(row.id())
+                .is_some_and(|holders| holders.iter().any(named))
+    }
+
     /// The rows with an open look, by id.
     pub fn looked_rows(&self) -> impl Iterator<Item = &str> {
         let open =

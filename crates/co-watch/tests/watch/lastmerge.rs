@@ -101,6 +101,8 @@ struct Kept {
     at_rest: Arc<Mutex<Vec<Member>>>,
     /// How often it was asked who is at rest.
     asked: Arc<Mutex<usize>>,
+    /// Whether the log takes no look now.
+    full: Arc<Mutex<bool>>,
 }
 
 impl Kept {
@@ -120,6 +122,9 @@ impl Kept {
 
 impl Looks for Kept {
     fn open(&self, _: &TaskId, opened: LookOpened) -> Result<(), Refusal> {
+        if *self.full.lock().unwrap() {
+            return Err(Refusal::new("the disk is full"));
+        }
         self.append(opened);
         Ok(())
     }
@@ -155,6 +160,7 @@ impl Case {
             routing: desk.tasks.routing().clone(),
             at_rest: Arc::default(),
             asked: Arc::default(),
+            full: Arc::default(),
         };
         let duty = Case::duty(&desk, &kept, FakeGitHub::new(), None);
         let case = Case { desk, kept, duty };
@@ -508,6 +514,33 @@ fn a_builder_with_an_open_step_is_asked_once_and_ten_minutes_are_a_no() {
     );
     case.desk.at("2026-12-17T10:15:00Z");
     assert_eq!((case.told(), case.open(), case.looked()), (vec![], 0, true));
+}
+
+/// Break: forget that the builder was asked when the look can't be written, and each such pass asks again.
+#[test]
+fn a_look_that_was_not_written_opens_at_the_next_pass_without_a_second_question() {
+    let mut case = Case::merged();
+    case.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
+    assert_eq!(case.told().len(), 1);
+    *case.kept.full.lock().unwrap() = true;
+    case.desk.at("2026-12-17T10:15:00Z");
+    assert_eq!((case.told(), case.looked()), (vec![], false));
+    *case.kept.full.lock().unwrap() = false;
+    case.desk.at("2026-12-17T10:16:00Z");
+    assert_eq!((case.told(), case.open(), case.looked()), (vec![], 0, true));
+}
+
+/// Break: go by the row's last take alone, and who began the row hears that its look is free.
+#[test]
+fn a_look_is_offered_to_nobody_that_ever_took_the_row() {
+    let mut case = Case::new();
+    case.takes_row("Menu", "local_dev-3", "dev-3");
+    case.takes();
+    case.links(URL);
+    case.settles(URL, PrState::Merged);
+    case.rest(&[("dev-2", "developer"), ("dev-3", "developer")]);
+    case.told();
+    assert_eq!(case.hearers(), ["local_dev-2"]);
 }
 
 /// Breaks: open the look all the same; ask at each pass; or never ask again, and a row whose builder forgot it is lost.

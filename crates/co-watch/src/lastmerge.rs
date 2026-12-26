@@ -4,7 +4,7 @@
 //! nobody heard of has its look too. Where steps that build something are open, the builder is asked once whether more is
 //! to come; no answer in ten minutes is a no. A look is ripe while the program that serves holds each merge of co's code,
 //! and at once for any other code. The ripe ones that nobody has are offered together, one message for each member at rest,
-//! release operators and assistants first and no builder of its own, then each hour to the next one at rest; whoever has a
+//! release operators and assistants first and none that ever took the row, then each hour to the next one at rest; whoever has a
 //! look is reminded of it each hour. Nobody hears of a look that is not ripe, of a row that the owner's stop or a person holds, and before the day that a member set for a later look.
 
 use std::{
@@ -291,7 +291,7 @@ impl Round {
             .at_rest(looks)
             .iter()
             .filter(|one| helps(one) || one.role == DEVELOPER)
-            .filter(|one| free.iter().any(|look| look.builder() != one.name))
+            .filter(|one| free.iter().any(|look| !look.built_by(one)))
             .collect();
         takers.sort_by_key(|one| (offered.heard.get(&one.session).copied(), !helps(one)));
         let alone = to_developers || !takers.iter().any(|one| helps(one));
@@ -310,12 +310,10 @@ impl Round {
             FIRST
         };
         if !hearers.is_empty() {
-            let lines: Vec<(&str, String)> = free
-                .iter()
-                .map(|look| (look.builder(), look.offer()))
-                .collect();
+            let lines: Vec<(&Merged<'_>, String)> =
+                free.iter().map(|look| (look, look.offer())).collect();
             for one in hearers {
-                let its = lines.iter().filter(|(builder, _)| *builder != one.name);
+                let its = lines.iter().filter(|(look, _)| !look.built_by(&one));
                 let its: Vec<&str> = its.map(|(_, line)| line.as_str()).collect();
                 let text = format!(
                     "{LOOKS_ARE_FREE}{}.** What serves holds these merged rows. A row's command makes its look yours: see live, \
@@ -344,6 +342,11 @@ impl Merged<'_> {
         self.task
             .take_of(self.row)
             .map_or("", |take| take.name.as_str())
+    }
+
+    /// Whether `member` ever took the row.
+    fn built_by(&self, member: &Member) -> bool {
+        self.task.built_by(self.row, &member.session, &member.name)
     }
 
     /// What there is to see, as lines: its builder said it with a request, else the row's last step does.
@@ -423,13 +426,14 @@ impl Merged<'_> {
         let asked = before
             .and_then(|said| Some((said.asked?, said)))
             .filter(|(asked, _)| later.is_none_or(|later| *asked > later.at));
-        match asked {
+        let asked = match asked {
             Some((asked, said)) => {
                 let ends = Timestamp::from(asked) + ANSWER;
                 if ends > self.now {
                     round.wakes(ends);
                     return round.keeps(self, said);
                 }
+                Some(said)
             }
             None => {
                 if let (Some(step), Some(take)) =
@@ -444,10 +448,15 @@ impl Merged<'_> {
                     let its = round.questions.entry(take.name.clone()).or_default();
                     return its.push(question);
                 }
+                None
             }
-        }
+        };
         if let Err(error) = looks.open(&self.subtask.task, opened) {
             tracing::warn!(task = %self.subtask.task, row, %error, "co_watch::lastmerge: a look is opened at the next pass");
+            // The builder had its time to answer: the next pass does not ask again.
+            if let Some(said) = asked {
+                round.keeps(self, said);
+            }
         }
     }
 

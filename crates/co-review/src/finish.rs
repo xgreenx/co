@@ -330,11 +330,11 @@ impl Kept<'_> {
 }
 
 /// The pull requests of a task that may be a row's: those linked for it, and those its owner linked for no row.
-struct Requests<'t> {
-    task: &'t Task,
-    row: &'t Row,
+pub(crate) struct Requests<'t> {
+    pub(crate) task: &'t Task,
+    pub(crate) row: &'t Row,
     /// The owner's member id.
-    owner: &'t str,
+    pub(crate) owner: &'t str,
 }
 
 impl<'t> Requests<'t> {
@@ -348,7 +348,7 @@ impl<'t> Requests<'t> {
 
     /// Those the store has as open, less those that name no row where `rowless` is false. One that somebody outside the
     /// company opened holds a row only where it is linked for it: the owner linked it to review it.
-    fn open(&self, rowless: bool) -> impl Iterator<Item = &'t PullRequestRef> {
+    pub(crate) fn open(&self, rowless: bool) -> impl Iterator<Item = &'t PullRequestRef> {
         let open = self.task.unsettled_links().map(|(pr, _)| pr);
         open.filter(move |pr| {
             let rowless = rowless && self.task.self_reviewer(pr) == Some(self.owner);
@@ -505,10 +505,8 @@ impl Ending<'_> {
                 }
                 false => String::new(),
             };
-            return Err(Refusal::new(format!(
-                "row {row} of {id} has open pull requests. Each is merged or closed first:{}{or}",
-                listed(&open)
-            )));
+            let open = open_first(id, row, &open);
+            return Err(Refusal::new(format!("{open}{or}")));
         }
         let results: Vec<String> = match proofs.is_empty() {
             true => {
@@ -563,9 +561,12 @@ impl Ending<'_> {
     }
 }
 
-/// `prs`, one a line.
-fn listed(prs: &[PullRequestRef]) -> String {
-    prs.iter().map(|pr| format!("\n- {pr}")).collect()
+/// Why `row` of `task` does not end yet: its requests `open`, one a line.
+pub(crate) fn open_first(task: &str, row: &str, open: &[PullRequestRef]) -> String {
+    let open: String = open.iter().map(|pr| format!("\n- {pr}")).collect();
+    format!(
+        "row {row} of {task} has open pull requests. Each is merged or closed first:{open}"
+    )
 }
 
 impl Company<'_> {
