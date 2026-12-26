@@ -276,6 +276,31 @@ pub mod cli {
     }
 }
 
+pub fn starts() {
+    std::thread::spawn(minds);
+}
+
+fn minds() {
+    drop(240);
+}
+
+pub fn listens() {
+    axum::Router
+        .route(\"/cups\", axum::routing::get(lists))
+        .route(
+            \"/cups/{id}\",
+            axum::routing::post(fills),
+        );
+}
+
+fn lists() {
+    drop(250);
+}
+
+fn fills() {
+    drop(251);
+}
+
 pub mod brew {
     pub fn brew() -> u8 {
         110
@@ -342,6 +367,8 @@ const MAIN: &str = "fn main() {
     shop::in_closures(&[]);
     shop::plain_text();
     shop::locks(&std::sync::Mutex::new(1));
+    shop::starts();
+    shop::listens();
 }
 ";
 
@@ -357,10 +384,27 @@ fn a_plain_one_is_told() {
 }
 ";
 
-const FILES: [(&str, &str); 10] = [
+/// What each index of the program misses.
+const NOT_OURS: &str = "The code of `axum` was not read: it is no member of the workspace.";
+/// A crate of another repository, by the name and the functions of the real one.
+const AXUM: &str = "pub struct Router;
+
+impl Router {
+    pub fn route(self, _: &str, _: ()) -> Router {
+        self
+    }
+}
+
+pub mod routing {
+    pub fn get<H>(_: H) {}
+    pub fn post<H>(_: H) {}
+}
+";
+
+const FILES: [(&str, &str); 12] = [
     (
         "Cargo.toml",
-        "[workspace]\nmembers = [\"lend\", \"shop\"]\nresolver = \"3\"\n",
+        "[workspace]\nmembers = [\"lend\", \"shop\"]\nexclude = [\"axum\"]\nresolver = \"3\"\n",
     ),
     (
         "lend/Cargo.toml",
@@ -368,8 +412,13 @@ const FILES: [(&str, &str); 10] = [
     ),
     (
         "shop/Cargo.toml",
-        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlend = { path = \"../lend\" }\n",
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\naxum = { path = \"../axum\" }\nlend = { path = \"../lend\" }\n",
     ),
+    (
+        "axum/Cargo.toml",
+        "[package]\nname = \"axum\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    ),
+    ("axum/src/lib.rs", AXUM),
     ("lend/src/lib.rs", LEND),
     ("lend/src/inner.rs", INNER),
     ("shop/src/lib.rs", SHOP),
@@ -638,6 +687,28 @@ fn a_command_has_all_its_words() -> Outcome {
     Ok(())
 }
 
+/// Break: leave the start of a thread out with the rest of the standard library.
+#[test]
+fn what_a_thread_begins_with_is_an_entry_point() -> Outcome {
+    let (name, ways) = way("shop/src/lib.rs", "drop(240)", "drop(241)")?;
+    assert_eq!(name, "minds");
+    assert_eq!(ways, ["Task minds, untested: ", "Command shop: starts < main"]);
+    Ok(())
+}
+
+/// Break: ask for the column of a call, which the compiler's lists leave out.
+#[test]
+fn what_a_server_is_given_is_a_route_there_too() -> Outcome {
+    for (old, new, route) in [
+        ("drop(250)", "drop(252)", "Route GET /cups, untested: "),
+        ("drop(251)", "drop(252)", "Route POST /cups/{id}, untested: "),
+    ] {
+        let (_, ways) = way("shop/src/lib.rs", old, new)?;
+        assert_eq!(ways.first().map(String::as_str), Some(route));
+    }
+    Ok(())
+}
+
 /// Break: follow a `use` into itself.
 #[test]
 fn a_function_named_like_its_module_is_reached() -> Outcome {
@@ -713,7 +784,7 @@ fn a_variable_calls_no_function() -> Outcome {
 fn a_module_stands_beside_the_file_that_a_path_names() -> Outcome {
     let found = reaches("shop/src/other/below.rs", "    250\n", "    251\n")?;
     assert_eq!(callers(&found), ["asks"]);
-    assert_eq!(found.gaps, Vec::<String>::new());
+    assert_eq!(found.gaps, [NOT_OURS]);
     Ok(())
 }
 
@@ -727,7 +798,7 @@ fn a_second_call_stays_where_the_first_goes() -> Outcome {
     );
     let found = since(&[other], &[("shop/src/lib.rs", "one.min(130)", "one.min(131)")])?;
     assert_eq!(callers(&found), ["twice"]);
-    assert_eq!(found.gaps, Vec::<String>::new());
+    assert_eq!(found.gaps, [NOT_OURS]);
     Ok(())
 }
 
@@ -745,9 +816,9 @@ fn code_for_another_system_is_told_as_not_compiled() -> Outcome {
 
 /// Break: take another compiler. Read how it writes each kind of call, then name it in `lists::TRIED`.
 #[test]
-fn nothing_is_missing_from_the_index_of_a_program_that_compiles() -> Outcome {
+fn only_the_crate_of_others_is_missing_from_the_index_of_a_program_that_compiles() -> Outcome {
     let gaps = reaches("shop/src/lib.rs", "    80\n", "    81\n")?.gaps;
-    assert_eq!(gaps, Vec::<String>::new());
+    assert_eq!(gaps, [NOT_OURS]);
     Ok(())
 }
 
@@ -964,9 +1035,9 @@ fn sip_line() -> u32 {
 #[test]
 fn a_file_that_the_change_takes_away_is_no_gap() -> Outcome {
     let own = [SIP, ("shop/src/lib.rs", SHOP, "")];
-    assert_eq!(since(&[], &own)?.gaps, Vec::<String>::new());
+    assert_eq!(since(&[], &own)?.gaps, [NOT_OURS]);
     let other = ("lend/src/lib.rs", LEND, &*format!("// One.\n{LEND}"));
-    assert_eq!(since(&[other], &own)?.gaps, Vec::<String>::new());
+    assert_eq!(since(&[other], &own)?.gaps, [NOT_OURS]);
     Ok(())
 }
 
@@ -995,8 +1066,14 @@ fn a_call_that_goes_elsewhere_among_new_lines_is_found_there() -> Outcome {
 fn a_call_that_another_change_took_away_is_told_as_gone() -> Outcome {
     let without = ("shop/src/lib.rs", "cup.sip() + more", "cup.0 + more");
     let gone = "1 call is gone since the index was made, such as that of `inner::Cup::sip` in `over_lines`.";
-    assert_eq!(lines(&[without])?, (Vec::new(), vec![gone.to_owned()]));
+    assert_eq!(
+        lines(&[without])?,
+        (Vec::new(), vec![NOT_OURS.to_owned(), gone.to_owned()])
+    );
     let whole = ("shop/src/lib.rs", SHOP, "");
-    assert_eq!(lines(&[whole])?, (Vec::new(), vec![gone.to_owned()]));
+    assert_eq!(
+        lines(&[whole])?,
+        (Vec::new(), vec![NOT_OURS.to_owned(), gone.to_owned()])
+    );
     Ok(())
 }
