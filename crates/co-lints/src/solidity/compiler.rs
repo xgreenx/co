@@ -2,6 +2,7 @@
 
 use std::{
     collections::BTreeMap,
+    fs,
     io,
     path::{
         Path,
@@ -20,9 +21,14 @@ use serde::{
     Deserialize,
     Serialize,
 };
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use thiserror::Error;
 
 use super::tree::Unit;
+use crate::lints::LintRules;
 
 /// How long forge or solc may take.
 const DEADLINE: Duration = Duration::from_secs(60);
@@ -56,6 +62,18 @@ pub(crate) enum CompileError {
         /// Why.
         error: io::Error,
     },
+    /// Its file is not one that the settings of the lints name for the version.
+    #[error(
+        "lints.toml names no sum of solc {version} that {} has, so it is not started: its sha256 is {sum}", path.display()
+    )]
+    OtherCompiler {
+        /// Which.
+        version: String,
+        /// The file.
+        path: PathBuf,
+        /// What it has, in hex.
+        sum: String,
+    },
     /// The contracts are wrong, or a library is not there.
     #[error("solc refuses them: {0}")]
     Refused(String),
@@ -84,6 +102,8 @@ pub(crate) struct Project<'c> {
     pub(crate) home: &'c Path,
     /// What starts the programs.
     pub(crate) runner: &'c dyn CommandRunner,
+    /// Which compilers may start.
+    pub(crate) rules: &'c LintRules,
 }
 
 /// What solc is asked, in its own words.
@@ -190,7 +210,10 @@ impl Project<'_> {
                 error,
             })?;
         let words = [
-            settings.compiler(self.home)?.display().to_string(),
+            settings
+                .compiler(self.home, self.rules)?
+                .display()
+                .to_string(),
             "--standard-json".to_owned(),
             "--base-path".to_owned(),
             ".".to_owned(),
@@ -224,9 +247,9 @@ impl Project<'_> {
 }
 
 impl Settings {
-    /// The compiler that forge keeps for the version the project names. The settings of a change may name a program in its
-    /// own folder instead, which is never started.
-    fn compiler(&self, home: &Path) -> Result<PathBuf, CompileError> {
+    /// The compiler that forge keeps for the version the project names, where `rules` name its sum. The settings of a change
+    /// may name a program in its own folder instead, which is never started.
+    fn compiler(&self, home: &Path, rules: &LintRules) -> Result<PathBuf, CompileError> {
         let version = self.solc.as_deref().ok_or(CompileError::NoVersion)?;
         let numbers = version.split('.');
         let is_number = |part: &str| {
@@ -243,12 +266,24 @@ impl Settings {
         let at = |folder: &Path| folder.join(version).join(format!("solc-{version}"));
         let mut places = kept.iter().map(|folder| at(&home.join(folder)));
         let first = at(&home.join(".svm"));
-        match places.find(|place| place.is_file()) {
-            Some(place) => Ok(place),
-            None => Err(CompileError::NoCompiler {
+        let path = places.find(|place| place.is_file()).unwrap_or(first);
+        let file = match fs::read(&path) {
+            Ok(file) => file,
+            Err(error) => {
+                return Err(CompileError::NoCompiler {
+                    version: version.to_owned(),
+                    path,
+                    error,
+                });
+            }
+        };
+        let sum = hex::encode(Sha256::digest(file));
+        match rules.solc(version).contains(&sum) {
+            true => Ok(path),
+            false => Err(CompileError::OtherCompiler {
                 version: version.to_owned(),
-                path: first,
-                error: io::ErrorKind::NotFound.into(),
+                path,
+                sum,
             }),
         }
     }

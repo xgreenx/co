@@ -160,6 +160,8 @@ pub use event::{
     RunOver,
     Scope,
     SeenOnce,
+    ShapeAsked,
+    ShapeSettled,
     SplitWhy,
     Standing,
     StepTaken,

@@ -21,6 +21,7 @@ mod push;
 mod resolve;
 mod route;
 mod seat;
+mod shape;
 mod state;
 mod step;
 mod tag;
@@ -140,6 +141,7 @@ pub use push::{
 pub use resolve::ResolveArgs;
 pub use route::RouteArgs;
 pub use seat::SeatArgs;
+pub use shape::ShapeArgs;
 pub use state::StateArgs;
 pub use step::StepArgs;
 pub use tag::TagArgs;
@@ -208,6 +210,7 @@ handed! {
         Finish(FinishArgs),
         Leave(Box<LeaveArgs>),
         Look(LookArgs),
+        Shape(ShapeArgs),
         Unassign(UnassignArgs),
         Handover(HandoverArgs),
         Plan(PlanArgs),

@@ -52,6 +52,10 @@ use super::{
     Stop,
     Tree,
     Update,
+    duties::{
+        Handover,
+        Sandbox,
+    },
 };
 use crate::cmd::settings::{
     Read,
@@ -297,6 +301,12 @@ enum KickError {
     /// The job's marker was not read or written.
     #[error("its marker: {0}")]
     Marker(#[from] io::Error),
+    /// launchd has to load it from its plist, and refuses that to a program inside a sandbox.
+    #[error(
+        "it has to be loaded again, which no program under a lock can do, so it stays as it is: run `co update` from a \
+         session or a terminal outside the lock"
+    )]
+    Within,
 }
 
 impl Update<'_> {
@@ -378,7 +388,8 @@ impl Update<'_> {
     /// Restarts `job` if launchd has it loaded: whether it restarted. A job whose pinned code requirement is stale
     /// is loaded again from its plist, as a kickstart would spawn the new binary against the old requirement and
     /// launchd would refuse it with EX_CONFIG on every respawn. `marker` names that plist from before the job is
-    /// unloaded, so the next update loads a job that this one left unloaded.
+    /// unloaded, so the next update loads a job that this one left unloaded. Where it could not be loaded again, it is not
+    /// unloaded.
     fn kick(&self, job: Job, marker: &Path) -> Result<bool, KickError> {
         let launchctl = |args: &[&str]| {
             let argv = ["launchctl"]
@@ -387,6 +398,10 @@ impl Update<'_> {
                 .map(|arg| (*arg).to_owned());
             System::default().run(&Command::new(argv, START).env(self.env.clone()))
         };
+        let loads = || match Handover::sandbox()? {
+            Sandbox::Within => Err(KickError::Within),
+            Sandbox::Starts | Sandbox::Unknown => Ok(()),
+        };
         let target = job.target();
         let printed = launchctl(&["print", &target])?;
         if !printed.succeeded() {
@@ -394,6 +409,7 @@ impl Update<'_> {
             if plist.is_empty() {
                 return Ok(false);
             }
+            loads()?;
             launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
             return Ok(true);
         }
@@ -402,6 +418,7 @@ impl Update<'_> {
                 stale: true,
                 plist: Some(plist),
             } => {
+                loads()?;
                 fs::write(marker, &plist)?;
                 launchctl(&["bootout", &target])?.checked()?;
                 launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;

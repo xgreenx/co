@@ -329,20 +329,31 @@ pub struct Handover<'a> {
     pub turns: Duration,
 }
 
+/// Whether a sandbox starts here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sandbox {
+    /// It does.
+    Starts,
+    /// Not here, inside another one, such as the lock on a member's commands.
+    Within,
+    /// This system has none: only macOS does.
+    Unknown,
+}
+
 impl Handover<'_> {
-    /// Whether the sandbox that the daemons run in starts here: only macOS has it, and none starts inside another one.
-    /// Refused where it fails otherwise, which says nothing of either.
-    pub fn has_sandbox() -> Result<bool, RunError> {
+    /// Whether the sandbox that the daemons run in starts here. Refused where it fails otherwise, which says nothing of
+    /// either.
+    pub fn sandbox() -> Result<Sandbox, RunError> {
         if !Path::new(SANDBOX).exists() {
-            return Ok(false);
+            return Ok(Sandbox::Unknown);
         }
         let argv = [SANDBOX, "-p", "(version 1)(allow default)", "/usr/bin/true"]
             .map(str::to_owned);
         let done = System::default().run(&Command::new(argv, CALL))?;
         if done.code == Some(UNSTARTED) {
-            return Ok(false);
+            return Ok(Sandbox::Within);
         }
-        done.checked().map(|_| true)
+        done.checked().map(|_| Sandbox::Starts)
     }
 
     /// Has the daemon of `before` write its duties' records over a copy in `folder`, by the tables that it serves with: it
