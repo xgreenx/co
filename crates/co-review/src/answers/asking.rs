@@ -17,8 +17,9 @@ use serde::Serialize;
 use super::given::Says;
 use super::traces::Reached;
 use super::{
-    AddAnswers, AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, Callers, Followed, GivenAnswers,
-    GivenGrounds, Grounds, Half, Judged, Judgement, NoCallers, Question, RowBody, SetName, Standing, Waiting,
+    AddAnswers, AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, AskedUse, Callers, Followed,
+    GivenAnswers, GivenGrounds, Grounds, Half, Judged, Judgement, NoCallers, Question, RowBody, SetName, Standing,
+    Waiting,
 };
 use crate::company::{Company, CompanyError};
 use crate::findings::Line;
@@ -155,6 +156,13 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             let (points, followed) = Followed::of(reaches, questions.ways());
             asked.points.extend(points);
             asked.followed = Some(followed);
+        }
+        if let Some(uses) = questions.uses()
+            && let Some(used) = self.at.callers.uses(self.at.pr, self.at.sha, &uses.past)
+        {
+            let (points, past) = AskedUse::asked(&used, uses);
+            asked.points.extend(points);
+            asked.unasked_uses = past;
         }
         asked.scopes = Some(InScope::of(&touched));
         for AskedPoint { set, place, .. } in &mut asked.points {
@@ -737,6 +745,13 @@ impl fmt::Display for AskedOfAuthor<'_> {
         }
         if let Some(followed) = &self.head.followed {
             followed.fmt(f)?;
+        }
+        if self.head.unasked_uses > 0 {
+            writeln!(
+                f,
+                "{} more names of the change are used outside the code: `co callers uses` tells them.",
+                self.head.unasked_uses
+            )?;
         }
         if self.questions.traces().is_some() {
             Unmarked(self).fmt(f)?;

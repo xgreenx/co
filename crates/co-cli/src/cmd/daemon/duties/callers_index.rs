@@ -21,6 +21,8 @@ impl Starting<'_> {
             github: daemon.github(),
             state: daemon.home.state_dir(&daemon.id),
             mirrors: daemon.mirrors(CopyUse::Callers),
+            beside: daemon.mirrors(CopyUse::Names),
+            build: daemon.build.clone(),
             reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
             heard: indexes_heard.clone(),
             mains: BTreeMap::new(),

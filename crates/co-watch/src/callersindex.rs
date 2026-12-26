@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_callers::{Asked, Index, Shelf, ShelfError, TraceShelf};
-use co_core::{PullRequestRef, Repo, RunRef, Sha, System, Whole as _};
+use co_core::{Build, ConfigError, PullRequestRef, Repo, RunRef, Sha, System, Whole as _};
 use co_github::{Conclusion, GitHub, GitHubError, Mirror, Mirrors, WorkflowRun};
+use co_ledger::Projects;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -109,6 +110,10 @@ pub struct CallersIndex<G> {
     pub state: PathBuf,
     /// The copies that tell what a request changes. Nobody else fetches into them.
     pub mirrors: Mirrors,
+    /// The copies that a name is looked for in, of the newest commit alone. Nobody else fetches into them.
+    pub beside: Mirrors,
+    /// Tells which repositories make a project.
+    pub build: Build,
     /// Tells whose branches have one.
     pub reviewed: Arc<dyn Reviewed>,
     /// What tells of a run that ended.
@@ -137,6 +142,9 @@ pub enum CallersIndexError {
     /// GitHub did not tell the runs, give the file or let the commits be fetched.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+    /// The projects do not read.
+    #[error(transparent)]
+    Projects(#[from] ConfigError),
     /// The index was not kept.
     #[error(transparent)]
     Shelf(#[from] ShelfError),
@@ -171,7 +179,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         }
         let mut repos = mem::take(&mut *self.heard.of.lock().whole());
         told.0.retain(|repo| !repos.contains(repo));
-        if self.looked.is_none_or(|at| at + EVERY <= now) {
+        let all = self.looked.is_none_or(|at| at + EVERY <= now);
+        if all {
             let reviewed = self.reviewed.repositories();
             // None are known for some moments after a start.
             if !reviewed.is_empty() {
@@ -194,11 +203,27 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
             }
         }
         self.without = Some(told.clone());
+        if all {
+            kept = kept.and(self.fetch_beside());
+        }
         kept.map(|()| Vec::new())
     }
 }
 
 impl<G: GitHub> CallersIndex<G> {
+    /// Brings the newest commit of each repository that stands beside one under review. One that does not come keeps none
+    /// of the others back.
+    fn fetch_beside(&self) -> Result<(), CallersIndexError> {
+        let projects = Projects::of(&self.build)?;
+        let reviewed = self.reviewed.repositories();
+        let beside: BTreeSet<Repo> = reviewed.iter().flat_map(|repo| projects.beside(repo)).collect();
+        let mut fetched = Ok(());
+        for repo in beside {
+            fetched = fetched.and(self.beside.of(&repo).fetch_newest().map_err(CallersIndexError::from));
+        }
+        fetched
+    }
+
     /// Keeps what is due of `repo`; false where it has no such workflow.
     fn keep(&mut self, repo: &Repo) -> Result<bool, CallersIndexError> {
         let main = match self.mains.get(repo) {

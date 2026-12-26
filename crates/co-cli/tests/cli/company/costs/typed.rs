@@ -237,6 +237,11 @@ pub(super) const TYPED: &[Typed] = &[
         0,
         "git tells the commits that go out and their texts",
     )]),
+    typed("developer", "callers uses --since HEAD~1").may(&[grows(
+        What::Programs,
+        0,
+        "git tells what the change does and who uses its names",
+    )]),
     typed("developer", "commands"),
     typed("developer", "settings acts ."),
     typed("developer", "github"),

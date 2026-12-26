@@ -270,6 +270,9 @@ impl Ancestry for Mirror<'_> {
 }
 
 impl Mirror<'_> {
+    /// Where [`Mirror::fetch_newest`] keeps the commit.
+    pub const NEWEST: &'static str = "refs/heads/newest";
+
     /// Fetches `bases` and the newest head of each of `requests`, and lets every other one go. Answers those of `bases`
     /// that the repository has no longer, of which nothing stays either.
     pub fn fetch(&self, bases: &BTreeSet<String>, requests: &BTreeSet<u64>) -> Result<BTreeSet<String>> {
@@ -297,6 +300,22 @@ impl Mirror<'_> {
             self.weighed()?;
         }
         Ok(gone)
+    }
+
+    /// Fetches the newest commit of the repository's main branch alone, without what it stands on, as
+    /// [`Mirror::NEWEST`].
+    pub fn fetch_newest(&self) -> Result<()> {
+        self.open()?;
+        let call = [&FETCH[..], &["--depth", "1"]].concat();
+        self.asks(&call, &[format!("+HEAD:{}", Mirror::NEWEST)])?;
+        self.weighed()
+    }
+
+    /// Whether the copy in `git_dir` holds [`Mirror::NEWEST`].
+    pub fn has_newest(git_dir: &Path) -> bool {
+        // git moves a ref out of its own file when it tidies up.
+        let packed = fs::read_to_string(git_dir.join("packed-refs")).unwrap_or_default();
+        git_dir.join(Mirror::NEWEST).exists() || packed.lines().any(|line| line.ends_with(Mirror::NEWEST))
     }
 
     /// Keeps what it weighs after its first fetch.

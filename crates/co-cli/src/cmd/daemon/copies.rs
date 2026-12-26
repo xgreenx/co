@@ -20,6 +20,8 @@ pub enum CopyUse {
     Callers,
     /// Two commits of a request are compared.
     Compares,
+    /// The scripts and texts of a project's other repositories are searched for a name.
+    Names,
     /// A run's workflows are read before it starts again.
     Runs,
     /// A revert is tried, for a press and for a command that merges.
@@ -28,12 +30,13 @@ pub enum CopyUse {
 
 impl CopyUse {
     /// Every use.
-    pub const ALL: [CopyUse; 7] = [
+    pub const ALL: [CopyUse; 8] = [
         CopyUse::Conflicts,
         CopyUse::Programs,
         CopyUse::Presses,
         CopyUse::Callers,
         CopyUse::Compares,
+        CopyUse::Names,
         CopyUse::Runs,
         CopyUse::Reverts,
     ];
@@ -46,6 +49,7 @@ impl CopyUse {
             CopyUse::Presses => ("presses", "pressed-mirrors"),
             CopyUse::Callers => ("callers", "traced-mirrors"),
             CopyUse::Compares => ("compares", "compared"),
+            CopyUse::Names => ("names", "names"),
             CopyUse::Runs => ("runs", "run-heads"),
             CopyUse::Reverts => ("reverts", "reverts"),
         }

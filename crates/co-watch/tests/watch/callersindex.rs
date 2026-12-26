@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_callers::{Count, Index, Shelf, TraceShelf, Traces};
-use co_core::{At, PullRequestRef, Repo, Sha};
+use co_core::{At, Build, PullRequestRef, Repo, Sha};
 use co_fixtures::github::{FakeGitHub, Repo as _};
-use co_github::{Conclusion, FetchLogin, Mirrors, Source, WorkflowRun};
+use co_github::{Conclusion, FetchLogin, Mirror, Mirrors, Source, WorkflowRun};
 use co_watch::callersindex::{CallersIndex, CallersIndexError, IndexNews, Reviewed, UnderReview, Without};
 use co_watch::duty::Duty as _;
 use co_watch::event::GitHubEvent;
@@ -102,6 +102,14 @@ impl Desk {
         }
     }
 
+    fn origin(&self) -> Source {
+        Source {
+            address: format!("file://{}/", self.state.path().join("origin").display()),
+            protocol: "file",
+            login: FetchLogin::Nobody,
+        }
+    }
+
     /// A GitHub on which a run at commit `a` of the main branch of each of `repos` passed.
     fn passing(repos: &[&str]) -> FakeGitHub {
         let mut github = FakeGitHub::new();
@@ -128,17 +136,23 @@ impl Desk {
         });
         let (news, heard) = IndexNews::of();
         news.hear(&Desk::event("o/r", "callers.yml", false));
+        let build = self.state.path().join("build");
+        if !build.exists() {
+            fs::create_dir(&build).expect("a folder");
+            fs::write(build.join("projects.toml"), "").expect("written");
+        }
         CallersIndex {
             github: Arc::new(github),
             state: self.state.path().to_owned(),
             mirrors: Mirrors {
                 folder: self.state.path().join("copies"),
-                source: Source {
-                    address: format!("file://{}/", self.state.path().join("origin").display()),
-                    protocol: "file",
-                    login: FetchLogin::Nobody,
-                },
+                source: self.origin(),
             },
+            beside: Mirrors {
+                folder: self.state.path().join("beside"),
+                source: self.origin(),
+            },
+            build: Build::at(build),
             reviewed: Arc::new(Open(open.collect())),
             heard,
             mains: BTreeMap::new(),
@@ -310,6 +324,38 @@ fn the_traces_of_a_request_are_kept_once_its_head_has_an_index() {
     );
     let traces = desk.traces().newest().expect("a look").expect("they are kept");
     assert_eq!((&traces.head, traces.count("size")), (&head, Count::All(1)));
+}
+
+/// Breaks: bring none of the project's other repositories; keep the state of the first pass; or ask for them at each pass.
+#[test]
+fn the_newest_commit_of_each_repository_beside_one_under_review_is_brought() {
+    let desk = Desk::new();
+    let scripts = desk.state.path().join("origin/o/scripts.git");
+    fs::create_dir_all(&scripts).expect("a folder");
+    scripts.init("trunk");
+    let head = Desk::commit("a");
+    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let projects = desk.state.path().join("build/projects.toml");
+    fs::write(projects, "shop = [\"o/r\", \"o/scripts\", \"other/*\"]\n").expect("written");
+    let copy = desk.state.path().join("beside/o/scripts.git");
+    assert!(!Mirror::has_newest(&copy));
+    let every = CallersIndex::<FakeGitHub>::EVERY;
+    let early = every.checked_sub(Duration::from_secs(1)).expect("a while");
+    let mut told = Without::default();
+    for (text, after, there) in [
+        ("send 1\n", Duration::ZERO, "send 1"),
+        ("send 2\n", early, "send 1"),
+        ("send 3\n", every, "send 3"),
+    ] {
+        fs::write(scripts.join("run.sh"), text).expect("written");
+        scripts.commit_all("a script");
+        duty.pass(&mut told, Timestamp::UNIX_EPOCH + after).expect("a pass");
+        assert!(Mirror::has_newest(&copy));
+        assert_eq!(copy.run(&["show", &format!("{}:run.sh", Mirror::NEWEST)]), there);
+    }
+    copy.run(&["pack-refs", "--all"]);
+    assert!(Mirror::has_newest(&copy));
 }
 
 /// Break: take requests that are not read yet for none, as at each start of the daemon.
