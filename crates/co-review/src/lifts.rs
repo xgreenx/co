@@ -1,7 +1,8 @@
 //! A review that ends the `changes` of other members of its role: whoever of a role is free reads a mended request, so a
 //! request waits for nobody who asked for the mend and is busy since.
 //!
-//! The review names each such member in `lifts` and judges every finding of theirs, as `prior` judges the reviewer's own.
+//! The review names each such member in `lifts`, with when the `changes` it read was given, and judges every finding of
+//! theirs, as `prior` judges the reviewer's own. A newer `changes` that came while it read stands.
 //! It is given in the very role of the `changes`, reads the whole change, and is by nobody who has a part in the change.
 //! The manager's `changes` holds a merge and is no review, so its giver alone ends it.
 
@@ -112,6 +113,15 @@ impl<'a> Lifter<'a> {
             )));
         };
         let ended = others.swap_remove(at);
+        if ended.at != lift.given() {
+            return Err(Refusal::new(format!(
+                "the changes of {by} that stands was given at {}, and your review judges the one of {}: read what it \
+                 asks for now with `co pr diff {}`",
+                ended.at,
+                lift.given(),
+                self.pr
+            )));
+        }
         if ended.verdict.findings.is_empty() {
             return Err(Refusal::new(format!(
                 "the changes of {by} holds no typed finding that you could judge: {by} alone ends it"

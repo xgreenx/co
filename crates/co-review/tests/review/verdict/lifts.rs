@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use co_core::{Decision, PrRow};
+use co_core::{At, Decision, PrRow};
 use co_fixtures::tasks::HEAD;
 use co_review::verdict::Judgment;
 
@@ -10,6 +10,8 @@ use super::{Bench, CLAUDE, Clone, FOUND, Typed, URL, pr};
 use crate::findings::{Doc, FIXED, Found, Judged, KEPT};
 use crate::fixture::{Outcome, Refused as _, member};
 
+/// A moment after the first `changes`.
+const NEWER: &str = "2026-12-17T10:40:00+00:00";
 const TWICE: [Found; 2] = [
     KEPT,
     Found {
@@ -144,6 +146,24 @@ fn a_finding_that_the_review_does_not_judge_keeps_the_changes_standing() -> Outc
     Ok(())
 }
 
+/// Break: judge by number whatever stands when the review is written.
+#[test]
+fn a_changes_that_came_while_another_read_the_one_before_stands() -> Outcome {
+    let bench = Bench::asked()?;
+    let whole = [FIXED, SECOND_FIXED];
+    bench.folder.clock().set(NEWER.parse::<At>()?.into());
+    bench.gives("peer", &Doc::of("changes", &TWICE).after(&whole))?;
+    let refused = bench.refused("dev-8", &Doc::of("approve", &[]).lifting("dry-peer", &whole))?;
+    assert!(
+        refused.contains(&format!("that stands was given at {NEWER}")),
+        "{refused}"
+    );
+    assert_eq!(bench.stands("peer")?, Some(Decision::Changes));
+    bench.gives("dev-8", &Doc::of("approve", &[]).lifting_of(NEWER, "dry-peer", &whole))?;
+    assert_eq!(bench.stands("peer")?, None);
+    Ok(())
+}
+
 /// Breaks: ask the last link alone; ask no plan row; or let a review beside the seats or one of another role lift.
 #[test]
 fn who_has_a_part_in_the_change_or_another_role_lifts_nothing() -> Outcome {
@@ -186,7 +206,7 @@ fn whoever_reads_the_change_sees_the_findings_it_may_judge() -> Outcome {
     };
     clone.typed("peer", &clone.heads[4], asked)?;
     let listed = "dry-peer asks for changes as developer; a review that judges each of these ends that: \
-                  \"lifts\": [{\"by\": \"dry-peer\", \"prior\": […]}]\n1. a.txt:3: drops the row.\n";
+                  \"lifts\": [{\"by\": \"dry-peer\", \"given\": \"2026-12-17T10:00:00+00:00\", \"prior\": […]}]\n1. a.txt:3: drops the row.\n";
     let shown = clone.diff("dev-8", false, None)?;
     assert!(shown.contains(listed), "{shown}");
     for other in ["peer", "developer", "security-auditor"] {

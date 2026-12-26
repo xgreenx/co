@@ -1,6 +1,6 @@
 //! A review's typed findings: what one may name and hold, what each decision needs, and how the thread prints them.
 
-use co_fixtures::tasks::commit_id;
+use co_fixtures::tasks::{AT, commit_id};
 use std::fs;
 use std::path::PathBuf;
 
@@ -60,6 +60,7 @@ pub(crate) struct Doc<'a> {
 #[derive(Clone, Serialize)]
 pub(crate) struct Lifted<'a> {
     by: &'a str,
+    given: &'a str,
     prior: Vec<Judged>,
 }
 
@@ -106,10 +107,15 @@ impl<'a> Doc<'a> {
         }
     }
 
-    /// The document that judges the findings of `by` too.
-    pub(crate) fn lifting(mut self, by: &'a str, prior: &[Judged]) -> Doc<'a> {
+    /// The document that judges the findings of `by` too, from the `changes` given at [`AT`].
+    pub(crate) fn lifting(self, by: &'a str, prior: &[Judged]) -> Doc<'a> {
+        self.lifting_of(AT, by, prior)
+    }
+
+    /// The document that judges the findings of `by` too, from the `changes` of this moment.
+    pub(crate) fn lifting_of(mut self, given: &'a str, by: &'a str, prior: &[Judged]) -> Doc<'a> {
         let prior = prior.to_vec();
-        self.lifts.push(Lifted { by, prior });
+        self.lifts.push(Lifted { by, given, prior });
         self
     }
 

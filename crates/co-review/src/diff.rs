@@ -136,7 +136,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             lines.push(String::new());
             lines.push(format!(
                 "{by} asks for changes as {whom}; a review that judges each of these ends that: \
-                 \"lifts\": [{{\"by\": \"{by}\", \"prior\": […]}}]"
+                 \"lifts\": [{{\"by\": \"{by}\", \"given\": \"{}\", \"prior\": […]}}]",
+                one.at
             ));
             if *role == *SECURITY_AUDITOR {
                 lines.push(format!(
