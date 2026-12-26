@@ -986,6 +986,8 @@ pub struct OpenPull {
     pub fork: bool,
     /// The paths it changes, the first hundred.
     pub files: Vec<String>,
+    /// When its last commit was made, where every check of it passed.
+    pub passed: Option<At>,
 }
 
 /// An open or merged pull request in one line.

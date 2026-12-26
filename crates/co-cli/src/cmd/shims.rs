@@ -333,8 +333,8 @@ impl RealGh<'_> {
         })
     }
 
-    /// Why a member's call that opens a pull request with `text` to its reviewers does not run: its repository has as many
-    /// ready as it may have, and it goes into the nearest one. It runs where that does not read, which standard error says.
+    /// Why a member's call that opens a pull request with `text` does not run: its repository has as many ready or finished as
+    /// it may have, and it goes into the nearest one. It runs where that does not read, which standard error says.
     fn goes_into(&self, opening: &Opening, text: &str) -> Option<String> {
         self.crowded(opening, text).unwrap_or_else(|why| {
             // Standard error may be closed; gh still runs.
@@ -355,7 +355,7 @@ impl RealGh<'_> {
         let co = self.company.looking()?;
         let rows = MainRow::all(self.build)?;
         let watched = rows.iter().any(|row| row.repo.as_str().eq_ignore_ascii_case(repo));
-        if !watched && co.asked_in(Some(repo))?.is_none() {
+        if !watched && !co.works_in(repo)? {
             return Ok(None);
         }
         let few = Few::of(&rows, repo);
@@ -368,7 +368,7 @@ impl RealGh<'_> {
                 let pr = github.pull_request(named.as_deref(), repo.as_ref(), &cwd)?.reference;
                 open.iter().find(|one| one.pr == pr)
             }
-            OpeningKind::Created | OpeningKind::Api => None,
+            OpeningKind::Created | OpeningKind::Drafted | OpeningKind::Api => None,
         };
         let change = match own {
             Some(own) => Changed {
@@ -428,6 +428,7 @@ impl RealGh<'_> {
                  which ask its author the questions on it first"
                     .to_owned(),
             )),
+            OpeningKind::Drafted => Ok(None),
             OpeningKind::Ready(named) => {
                 let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
                 let github = self.company.github()?;

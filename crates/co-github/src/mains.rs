@@ -24,7 +24,7 @@ pub struct MainRow {
     /// Whether `co pr merge` merges nothing onto the branch while it is red, but what mends it.
     #[serde(default)]
     pub stops_merges: bool,
-    /// How many of its pull requests are open to reviewers at most: drafts do not count.
+    /// How many of its pull requests are ready or finished drafts at most, before no further one is opened.
     #[serde(default = "MainRow::most_ready")]
     pub most_ready: usize,
 }

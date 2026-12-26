@@ -4,7 +4,7 @@ use co_core::At;
 use co_fixtures::tasks::{REPO, URL, pull};
 use co_github::{MainRow, OpenPull};
 use co_review::crowd::{Change, Crowded, Few};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::fixture::{Desk, Outcome};
 
@@ -22,6 +22,7 @@ fn open(n: u64, files: &[&str]) -> OpenPull {
         branch: format!("change-{n}"),
         fork: false,
         files: files.iter().map(|&file| file.to_owned()).collect(),
+        passed: None,
     }
 }
 
@@ -37,25 +38,38 @@ fn told(others: &[OpenPull], files: &[&str], text: &str) -> Outcome<Option<Crowd
     Ok(desk.co("developer").crowded(&change, others, MOST)?)
 }
 
-/// Breaks: count a draft or a fork's; refuse at one more than the setting; or take an empty reason for one.
+/// Breaks: count a draft whose checks passed not, or just now, or a fork's; pass over one that is finished; refuse at one
+/// more than the setting; or take an empty reason for one.
 #[test]
-fn a_further_request_waits_while_as_many_as_may_be_are_ready() -> Outcome {
+fn a_further_request_waits_while_as_many_as_may_be_are_done() -> Outcome {
     let [first, second] = [open(1, &["a.rs"]), open(2, &["b.rs"])];
     let others = [first.clone(), second.clone()];
-    let crowded = told(&others, &["b.rs"], "")?.ok_or("two are ready")?;
-    assert_eq!((crowded.ready, crowded.nearest.pr.number), (2, 2));
+    let crowded = told(&others, &["b.rs"], "")?.ok_or("two are done")?;
+    assert_eq!((crowded.done, crowded.nearest.pr.number), (2, 2));
     assert_eq!(told(&others, &["b.rs"], "Mends it.\nAlone: main is red")?, None);
     assert!(told(&others, &["b.rs"], "Alone: ")?.is_some(), "no reason is given");
-    let (draft, fork) = (
-        OpenPull {
-            draft: true,
-            ..second.clone()
-        },
-        OpenPull { fork: true, ..second },
+    let fork = OpenPull {
+        fork: true,
+        ..second.clone()
+    };
+    let draft = OpenPull { draft: true, ..second };
+    let passed = |ago: SignedDuration| -> Outcome<OpenPull> {
+        let now = Desk::open()?.store().now();
+        Ok(OpenPull {
+            passed: Some(At::from(now - ago)),
+            ..draft.clone()
+        })
+    };
+    let (new, finished) = (
+        passed(SignedDuration::from_mins(9))?,
+        passed(SignedDuration::from_mins(11))?,
     );
-    for other in [draft, fork] {
-        assert_eq!(told(&[first.clone(), other], &["b.rs"], "")?, None);
-    }
+    let refused = |other: OpenPull| -> Outcome<bool> { Ok(told(&[first.clone(), other], &["b.rs"], "")?.is_some()) };
+    assert!(!refused(fork)? && !refused(draft.clone())? && !refused(new)?);
+    assert!(
+        refused(finished)?,
+        "nobody pushed for eleven minutes since its checks passed"
+    );
     Ok(())
 }
 
@@ -114,15 +128,15 @@ fn the_nearest_shares_files_then_folders_and_is_ready() -> Outcome {
 #[test]
 fn the_refusal_names_the_request_its_author_and_the_command() -> Outcome {
     let others = [open(9, &["a.rs", "b.rs"]), open(10, &["c.rs"])];
-    let crowded = told(&others, &["a.rs", "b.rs"], "")?.ok_or("two are ready")?;
+    let crowded = told(&others, &["a.rs", "b.rs"], "")?.ok_or("two are done")?;
     assert_eq!(
         crowded.to_string(),
         format!(
-            "{REPO} has 2 open requests that are ready, and at most 2 may be. Yours goes into another: nearest is {URL} \
-             (Change 9), dry-developer's, which changes a.rs and 1 more of your files. `co pr join {URL}`, from the \
-             folder of your branch, puts your commits onto its branch and tells its author. A draft may wait until one \
-             of them merged. One that mends a gap or a standstill, a version, or a file that the manager alone pushes \
-             stands alone: say why in a line of its text, `Alone: <why>`"
+            "{REPO} has 2 open requests that are ready or finished, and at most 2 may be. Yours goes into another: \
+             nearest is {URL} (Change 9), dry-developer's, which changes a.rs and 1 more of your files. `co pr join \
+             {URL}`, from the folder of your branch, puts your commits onto its branch and tells its author. What is not \
+             finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or a \
+             file that the manager alone pushes stands alone: say why in a line of its text, `Alone: <why>`"
         )
     );
     Ok(())

@@ -774,6 +774,24 @@ struct Listed<'a> {
     head_ref_name: &'a str,
     is_cross_repository: bool,
     files: Nodes<Changed<'a>>,
+    commits: Nodes<Tip<'a>>,
+}
+
+#[derive(Serialize)]
+struct Tip<'a> {
+    commit: Committed<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Committed<'a> {
+    committed_date: &'a str,
+    status_check_rollup: Option<Rollup<'a>>,
+}
+
+#[derive(Serialize)]
+struct Rollup<'a> {
+    state: &'a str,
 }
 
 #[derive(Serialize)]
@@ -799,6 +817,14 @@ impl<'a> Listed<'a> {
             is_cross_repository: false,
             files: Nodes {
                 nodes: vec![Changed { path }],
+            },
+            commits: Nodes {
+                nodes: vec![Tip {
+                    commit: Committed {
+                        committed_date: "2026-01-02T03:04:05Z",
+                        status_check_rollup: Some(Rollup { state: "SUCCESS" }),
+                    },
+                }],
             },
         }
     }
@@ -912,10 +938,10 @@ fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
     assert_eq!(trees.lines().count(), 1, "{trees}");
 }
 
-/// The stand-in for `gh` asks before it opens one. Breaks: hold a draft back; look at no text; or read the changed files
+/// The stand-in for `gh` asks before it opens one. Breaks: let a draft pass; look at no text; or read the changed files
 /// from another folder than the call's.
 #[test]
-fn a_further_request_goes_to_reviewers_only_with_a_reason() {
+fn a_further_request_is_opened_only_with_a_reason() {
     let listed: Vec<Listed<'_>> = [9, 10, 11, 12, 13]
         .into_iter()
         .map(|n| Listed::of(n, "other", if n == 11 { "c.txt" } else { "d.txt" }))
@@ -929,12 +955,12 @@ fn a_further_request_goes_to_reviewers_only_with_a_reason() {
     };
     // gh itself is not run: the stand-in's home has no key of an App, which is asked for once a call may pass.
     let passes = |ran: &Ran| ran.err.contains("no App token");
-    let ran = opens(&["Why it is.", "--draft"]);
-    assert!(passes(&ran), "{}", ran.err);
-    let ran = opens(&["Why it is."]);
     let nearest = format!("nearest is https://github.com/{REPO}/pull/11 ");
-    assert!(!passes(&ran) && ran.err.contains("has 5 open requests"), "{}", ran.err);
-    assert!(ran.err.contains(&nearest), "{}", ran.err);
+    for more in [&["Why it is."][..], &["Why it is.", "--draft"]] {
+        let ran = opens(more);
+        assert!(!passes(&ran) && ran.err.contains("has 5 open requests"), "{}", ran.err);
+        assert!(ran.err.contains(&nearest), "{}", ran.err);
+    }
     let ran = opens(&["Alone: main is red"]);
     assert!(passes(&ran), "{}", ran.err);
 }

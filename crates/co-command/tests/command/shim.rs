@@ -205,8 +205,8 @@ fn a_members_gh_write_runs_with_the_apps_token_alone() {
     assert_eq!(given.for_gh(None), owner, "the owner's login: no token at all");
 }
 
-/// Breaks: take a flag's value for `--draft`; leave a draft, a dry run or a pull request made a draft again out; or read
-/// no alias.
+/// Breaks: take a flag's value for `--draft`; take a draft for a ready one, or a dry run or a pull request made a draft
+/// again for an opening; or read no alias.
 #[test]
 fn a_call_opens_a_pull_request_to_its_reviewers() {
     let judge = Judge::new();
@@ -252,7 +252,12 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
         "pr create -d",
         "pr create -fd -t x",
         "pr create --draft=true",
+    ] {
+        assert_eq!(kind(line), Some(OpeningKind::Drafted), "{line}");
+    }
+    for line in [
         "pr create --dry-run",
+        "pr create --dry-run --draft",
         "pr create -w",
         "pr create --help",
         "pr ready 9 --undo",
