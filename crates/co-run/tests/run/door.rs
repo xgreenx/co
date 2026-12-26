@@ -2,8 +2,8 @@
 
 use std::error::Error;
 use std::fs;
-use std::io::Read as _;
-use std::os::unix::net::UnixListener;
+use std::io::{Read as _, Write as _};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
@@ -114,6 +114,27 @@ fn a_caller_that_is_gone_ends_the_call() -> Outcome {
     thread::spawn(move || ended.send(fs::read(lives)));
     let (run, _) = door.run(b"files", Duration::from_millis(300))?;
     assert!(matches!(run, Err(Stays::Shut(_))), "{run:?}");
+    end.recv_timeout(Duration::from_secs(20))??;
+    Ok(())
+}
+
+/// Break: wait for the call before it is ended, where what it says reaches nobody.
+#[test]
+fn a_call_that_talks_on_and_takes_no_files_ends_with_its_caller() -> Outcome {
+    // One page more than a pipe holds, so the door still hands it over when the caller goes.
+    const FILES: [u8; 0x1_1000] = [0; 0x1_1000];
+    let door = Door::of("exec 9> \"$(dirname \"$0\")/lives\"\nexec yes\n")?;
+    let lives = door.folder.path().join("lives");
+    mkfifo(&lives, Mode::S_IRWXU)?;
+    let (ended, end) = mpsc::channel();
+    // It reads to its end once the call, which holds it open, is gone.
+    thread::spawn(move || ended.send(fs::read(lives)));
+    let mut caller = UnixStream::connect(door.socket())?;
+    caller.write_all(JOB)?;
+    caller.write_all(&u32::try_from(FILES.len())?.to_be_bytes())?;
+    caller.write_all(&FILES)?;
+    caller.read_exact(&mut [0; 0x1_0000])?;
+    drop(caller);
     end.recv_timeout(Duration::from_secs(20))??;
     Ok(())
 }

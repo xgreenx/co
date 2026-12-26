@@ -5,7 +5,7 @@
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -125,7 +125,12 @@ pub(crate) fn relay(call: &mut Command, caller: &UnixStream) -> io::Result<()> {
     });
     let mut says = Pieces(caller);
     let told = io::copy(&mut output, &mut says);
-    let status = Child::wait(&mut child.lock().whole())?;
+    let mut child = child.lock().whole();
+    if told.is_err() {
+        // Nobody reads on, so the call stands before its full pipe; and the wait below keeps the lock from the thread above.
+        child.kill()?;
+    }
+    let status = child.wait()?;
     told?;
     says.end(status.code().unwrap_or(-1))?;
     caller.shutdown(Shutdown::Write)
