@@ -233,6 +233,7 @@ fn full() -> FakeGitHub {
         .expect("no panic")
         .insert(url(), vec![note()]);
     github.by_insiders.insert(PostId::Review(9), true);
+    github.guarded.insert("b/c".to_owned());
     github.files.insert(url(), vec!["src/a.rs".to_owned()]);
     github.compare_any = Some(Compare {
         files: vec![FileDiff {
@@ -319,6 +320,7 @@ fn each_read_comes_back_whole_and_starts_no_gh() {
     both.same(|github| github.by_insider(&pr, PostId::Review(9)));
     both.same(|github| github.pr_text(&pr));
     both.same(|github| github.repo_default_branch(&r));
+    both.same(|github| github.guarded(&r, "b/c"));
     both.same(|github| github.open_pr(&r, "b/c"));
     both.same(|github| github.open_pulls(&r));
     both.same(|github| github.annotations(&r, 3));

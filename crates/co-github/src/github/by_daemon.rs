@@ -205,6 +205,10 @@ pub enum Read {
     RepoDefaultBranch {
         repo: Repo,
     },
+    Guarded {
+        repo: Repo,
+        branch: RefName,
+    },
     OpenPr {
         repo: Repo,
         branch: RefName,
@@ -233,6 +237,7 @@ impl Read {
             Read::PullRequest { repo, .. }
             | Read::Compare { repo, .. }
             | Read::RepoDefaultBranch { repo }
+            | Read::Guarded { repo, .. }
             | Read::OpenPr { repo, .. }
             | Read::OpenPulls { repo }
             | Read::Annotations { repo, .. }
@@ -281,6 +286,7 @@ impl Read {
             Read::ByInsider { pr, posted } => Told::whole(&github.by_insider(pr, *posted)?),
             Read::PrText { pr } => Told::whole(&github.pr_text(pr)?),
             Read::RepoDefaultBranch { repo } => Told::whole(&github.repo_default_branch(repo)?),
+            Read::Guarded { repo, branch } => Told::whole(&github.guarded(repo, branch.as_str())?),
             Read::OpenPr { repo, branch } => Told::whole(&github.open_pr(repo, branch.as_str())?),
             Read::OpenPulls { repo } => Told::whole(&github.open_pulls(repo)?),
             Read::Annotations { repo, check_run } => Told::whole(&github.annotations(repo, *check_run)?),
@@ -623,6 +629,18 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.read(
             |github| github.repo_default_branch(repo),
             || Ok(Read::RepoDefaultBranch { repo: repo.clone() }),
+        )
+    }
+
+    fn guarded(&self, repo: &Repo, branch: &str) -> Result<bool> {
+        self.read(
+            |github| github.guarded(repo, branch),
+            || {
+                Ok(Read::Guarded {
+                    repo: repo.clone(),
+                    branch: branch.try_into()?,
+                })
+            },
         )
     }
 
