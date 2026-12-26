@@ -8,13 +8,15 @@ use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
 use std::{env, fs, io};
 
-use co_core::{Env, Refusal};
+use co_core::company::REPOSITORY;
+use co_core::{Env, Refusal, Repo};
 use co_github::{Gh, GitHub as _};
 use co_messages::envelope::MergeAsk;
 use co_messages::messages::record::ByItself;
 use co_messages::msg::notices::WatcherSends;
 use co_store::order::Subtask;
 use co_watch::followmain::MainNews;
+use co_watch::offers::OfferNews;
 use co_watch::train::{Drives, Opened, Train};
 
 use super::Daemon;
@@ -48,6 +50,10 @@ pub struct LiveDrives {
     pub log: PathBuf,
     /// What has the main checkout follow main, which each call holds back.
     pub follow: Arc<MainNews>,
+    /// The company's repository, whose main branch names the version.
+    pub company: Repo,
+    /// What has the lines judged again that merge by themselves.
+    pub merges: OfferNews,
 }
 
 impl Drives for LiveDrives {
@@ -107,6 +113,10 @@ impl Drives for LiveDrives {
         }
         .ready(pr)
     }
+
+    fn looked(&self) {
+        self.merges.base_moved(&self.company);
+    }
 }
 
 impl Daemon {
@@ -129,6 +139,8 @@ impl Daemon {
             main: self.main.clone(),
             log: Proofs::folder_in(&builds).join(LOG),
             follow: Arc::clone(&common.main),
+            company: REPOSITORY.parse()?,
+            merges: common.merges.clone(),
         };
         let last_call = Way::last_call(&builds);
         let unlaid = |e| Refusal::new(format!("{}: {e}", last_call.display()));

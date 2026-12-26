@@ -82,6 +82,8 @@ pub trait Drives: Send + 'static {
     /// Links `opened` in the watcher's name, opens it to its reviewers, and asks for its merge; done before, nothing
     /// changes.
     fn offer(&self, opened: &Opened) -> Result<(), Refusal>;
+    /// The look at the version that serves ended, well or not: the merge of the next one waited for it.
+    fn looked(&self);
 }
 
 /// Hears what may let the program go on: the end of the workflow that releases `co`, and a push to the main branch of the
@@ -235,6 +237,9 @@ impl<D: Drives> Duty for Train<D> {
                     }
                     End::Stopped(_) | End::Missed(_) | End::Waits => {}
                     End::Live | End::Newest => told.told = None,
+                }
+                if matches!(end, End::Live | End::Stopped(_)) {
+                    self.drives.looked();
                 }
                 told.missed = matches!(end, End::Missed(_));
                 matches!(end, End::Live)

@@ -4333,6 +4333,95 @@ fn the_daemon_goes_on_where_a_call_by_hand_ended() {
     assert_eq!(versions.told(), Some(End::Live));
 }
 
+/// A company whose 0.3.0 has its request and its approvals, and serves for `after` before its log is read; 0.4.0 is out.
+/// Each look runs `look` in the work folder first.
+fn watched(after: &str, look: &str) -> Versions {
+    let mut versions = Versions::open(&format!(
+        "look = [[\"/bin/sh\", \"-c\", \"cd .. && {look}\"]]\n\
+         log = {{ file = \"daemon.log\", after = \"{after}\", before = \"1h\" }}\n{BY_DAEMON}"
+    ));
+    let answers = [&[RELEASED; 3][..], &[WRONG; 4]].concat();
+    versions.server = Releases::open(answers.into_iter().map(Releases::holds).collect());
+    fs::write(versions.checkout._folder.path().join("daemon.log"), "").expect("the log");
+    versions.draft = "";
+    versions.approved = true;
+    versions.go("0.3.0").expect("a request");
+    versions
+}
+
+/// The next version has its request before the look at the one that serves ends, and merges only once that passed. Breaks:
+/// sleep until the log is read; merge beside a look that failed; go to the open request before the look.
+#[test]
+fn the_next_version_is_tried_during_the_look_and_merges_after_it() {
+    let versions = watched(
+        "2s",
+        "date -u '+%Y-%m-%dT%H:%M:%S.999Z ERROR a broken pipe' > daemon.log",
+    );
+
+    let failed = versions.go("0.3.0").expect_err("a new fault").to_string();
+
+    let next = Origin::link(2);
+    assert!(failed.contains("the step `look`"), "{failed}");
+    assert!(
+        matches!(versions.told(), Some(End::Opened(opened)) if opened.pr == next),
+        "{:?}",
+        versions.told()
+    );
+    let head = versions.origin.run(&["rev-parse", "co-0.4.0"]);
+    let early = versions.merges(&head).expect_err("the look failed").to_string();
+    let serves = own(&versions.commits[1]);
+    assert_eq!(early, format!("{serves}, which serves, has not passed its look"));
+
+    let again = versions.go("next").expect_err("the fault stands").to_string();
+    assert!(again.contains("the step `look`"), "{again}");
+    let live = versions.go_on("next", Some("a caller went away")).expect("live");
+    assert!(live.ends_with(&format!("live: {serves}\n")), "{live}");
+    versions.merges(&head).expect("the look passed");
+    assert_eq!(versions.requests.lock().whole().len(), 2);
+}
+
+/// A trial of the next version that fails is told by the call after the look. Break: end the look with it.
+#[test]
+fn a_look_passes_beside_a_next_version_that_fails_its_trial() {
+    let mut versions = watched("2s", "true");
+    versions.faulty = true;
+
+    let live = versions.go("0.3.0").expect("live");
+
+    assert!(live.contains("the next version waits: "), "{live}");
+    assert!(
+        live.ends_with(&format!("live: {}\n", own(&versions.commits[1]))),
+        "{live}"
+    );
+    assert_eq!(versions.told(), Some(End::Live));
+    let stopped = versions.go("next").expect_err("no answer yet").to_string();
+    assert!(stopped.contains("a take is not refused"), "{stopped}");
+}
+
+/// Break: look for the next version once alone, as the look begins.
+#[test]
+fn a_version_that_comes_out_during_the_look_is_tried_then() {
+    let mut versions = watched("6s", "true");
+    versions.by_itself = true;
+    versions.merged(1);
+    let folder = versions.checkout._folder.path().join("co-update/versions");
+    let known = folder.join("known.json");
+    // Until this goes, what is out does not read.
+    fs::write(&known, "no table").expect("a file");
+
+    thread::scope(|scope| {
+        let first = scope.spawn(|| versions.go("next").map_err(|e| e.to_string()));
+        // Nothing announces that it waits; one that waits later finds the version at its first look.
+        thread::sleep(Duration::from_secs(3));
+        fs::remove_file(&known).expect("the file");
+        versions.go("next").expect("it knocks");
+        first.join().expect("the first one").expect("live");
+    });
+
+    assert_eq!(versions.told(), Some(End::Live));
+    assert_eq!(versions.requests.lock().whole().len(), 2);
+}
+
 /// Break: hand the daemon a request that the call links itself.
 #[test]
 fn a_request_linked_by_hand_is_not_the_daemon_s() {

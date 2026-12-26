@@ -29,6 +29,10 @@ impl Drives for Did {
         self.0.lock().whole().push(opened.pr.to_string());
         Ok(())
     }
+
+    fn looked(&self) {
+        self.0.lock().whole().push("looked".to_owned());
+    }
 }
 
 fn repo(name: &str) -> Repo {
@@ -79,14 +83,16 @@ impl Line {
     }
 }
 
-/// Breaks: start again after each end; wait for news as the daemon starts.
+/// The merge of the next version waits for that look. Breaks: start again after each end; wait for news as the daemon
+/// starts; say nothing of a look that failed.
 #[test]
 fn a_daemon_that_starts_and_a_version_that_is_live_begin_the_next() {
     let mut line = Line::open();
 
     assert_eq!(line.pass().0, ["start"]);
-    assert_eq!(line.after(End::Live).0, ["start"]);
-    for end in [End::Newest, End::Waits, End::Stopped("the trial failed".to_owned())] {
+    assert_eq!(line.after(End::Live).0, ["looked", "start"]);
+    assert_eq!(line.after(End::Stopped("a new fault".to_owned())).0, ["looked"]);
+    for end in [End::Newest, End::Waits] {
         assert_eq!(line.after(end.clone()).0, [""; 0], "{end:?}");
     }
     // What rang, or the hour.

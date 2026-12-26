@@ -69,7 +69,7 @@ const NUMBER: &str = "CO_VERSION";
 #[derive(Debug, Args)]
 pub struct VersionArgs {
     /// The version to bring live, such as 0.3.0 or main-1a2b3c4d, `back` for the one before the version that main names, or
-    /// `next`: the open request of a version first, then a look that has not passed, else the newest version that is out.
+    /// `next`: a look that has not passed first, then the open request of a version, else the newest version that is out.
     pub to: To,
     /// You looked at the faults that the last look named, and they are no reason to go back: why. It is kept with them, and
     /// the look goes on.
@@ -441,7 +441,7 @@ impl Way<'_> {
     }
 
     /// Whether the settings have the daemon bring the versions.
-    fn by_daemon(&self) -> Result<bool, Refusal> {
+    pub(crate) fn by_daemon(&self) -> Result<bool, Refusal> {
         let trials = Trials::of(&Build::at(self.update.checkout.join(BUILT)))?;
         Ok(trials.next.is_some())
     }
@@ -809,7 +809,7 @@ impl Way<'_> {
             if left.is_positive() {
                 let shown = SignedDuration::from_secs(left.as_secs());
                 out.print(format_args!("serves; its log is read in {shown:#}\n"))?;
-                SystemClock.sleep(left.unsigned_abs());
+                self.waits(version, began + log.after, out).at(Stage::Look)?;
             }
             let mut named: Named = self.proofs().kept(version, FAULTS).at(Stage::Look)?.unwrap_or_default();
             let mut stops = Vec::new();
