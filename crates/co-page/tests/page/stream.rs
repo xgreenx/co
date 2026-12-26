@@ -906,6 +906,9 @@ fn a_message_that_is_no_question_leaves_the_table_as_it_is() {
     assert!(still.expect("an answer").whole, "another caller's topics");
     assert_eq!((company.table.asked(), company.open.asked()), (1, 1));
 
+    if let Ok(table) = &mut *company.table.answer.lock().expect("the table") {
+        table.hidden = 1;
+    }
     company.page.desk.said.asks(Awaited { n: 2, ..question() });
     company.page.since(Some(&first.held));
     assert_eq!((company.table.asked(), company.open.asked()), (2, 2));
