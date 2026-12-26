@@ -166,6 +166,7 @@ fn approve(url: &str) -> Body {
         beside: None,
         lifts: BTreeMap::new(),
         back: Vec::new(),
+        taken: None,
         findings: Vec::new(),
         read: None,
         since_base: None,

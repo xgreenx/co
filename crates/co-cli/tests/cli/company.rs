@@ -223,7 +223,10 @@ use co_watch::{
         AlsoChangedRoute,
         NamedFiles,
     },
-    calls::HearRoute,
+    calls::{
+        HearRoute,
+        ReadingRoute,
+    },
     duty::{
         Duty,
         Tell,
@@ -497,6 +500,8 @@ impl Drop for Session {
     }
 }
 
+/// Since when each caller has a review, as the daemon tells it.
+const READ_SINCE: &str = "2026-12-17T10:00:00+00:00";
 /// What `co finish` takes for the proof of a row.
 const LEFT: [&str; 6] = [
     "--result",
@@ -561,6 +566,7 @@ impl Case {
                     queue.begun = Some(begun);
                     Answer::of(&queue.also)
                 }
+                (ReadingRoute::NAME, ..) => Answer::of(&READ_SINCE),
                 (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),

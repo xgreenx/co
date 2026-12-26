@@ -87,6 +87,7 @@ pub use clock::{
     Clock,
     Ended,
     Goes,
+    Helped,
     Stretch,
 };
 pub use co_github::{
