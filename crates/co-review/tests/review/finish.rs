@@ -129,6 +129,11 @@ impl Desk {
     /// `key` links `url`, which then stands as `state`.
     fn settled(&self, key: &str, url: &str, state: PrState) -> Outcome {
         self.linked_by(key, url)?;
+        self.reported(url, state)
+    }
+
+    /// GitHub reports that `url` stands as `state`.
+    pub(crate) fn reported(&self, url: &str, state: PrState) -> Outcome {
         let url = pull(url);
         self.write_as(
             "manager",
@@ -243,14 +248,7 @@ fn a_design_neither_holds_a_row_s_end_nor_is_what_it_leaves() -> Outcome {
         )?;
         desk.write_as("manager", seat)?;
         if merged {
-            let state = PrState::Merged;
-            desk.write_as(
-                "manager",
-                PrSettled {
-                    url: pull(TWO).into(),
-                    state,
-                },
-            )?;
+            desk.reported(TWO, PrState::Merged)?;
         }
         desk.settled("dev-row", ONE, PrState::Merged)?;
         let closed = desk.ended("dev-row", "A", done(&[]))?;
@@ -290,14 +288,7 @@ fn a_row_waits_for_the_request_of_another_task_that_its_change_went_into() -> Ou
     assert_eq!(joins("A", ONE, PrState::Open)?, ["A"]);
     let refused = desk.ends("dev-row", "A", done(&[])).refused();
     assert!(refused.ends_with(&format!("first:\n- {ONE}")), "{refused}");
-    let (url, state) = (pull(ONE), PrState::Merged);
-    desk.write_as(
-        "manager",
-        PrSettled {
-            url: url.into(),
-            state,
-        },
-    )?;
+    desk.reported(ONE, PrState::Merged)?;
     assert_eq!(desk.ended("dev-row", "A", done(&[]))?.results, [ONE]);
 
     assert_eq!(joins("B", TWO, PrState::Merged)?, ["B"]);
@@ -462,14 +453,7 @@ fn a_request_linked_for_a_row_holds_and_ends_that_row_alone() -> Outcome {
     linked_for(TWO, "B")?;
     let refused = desk.ends("dev-row", "A", done(&[])).refused();
     assert!(refused.contains(ONE) && !refused.contains(TWO), "{refused}");
-    let (url, state) = (pull(ONE), PrState::Merged);
-    desk.write_as(
-        "manager",
-        PrSettled {
-            url: url.into(),
-            state,
-        },
-    )?;
+    desk.reported(ONE, PrState::Merged)?;
     assert_eq!(desk.ended("dev-row", "A", done(&[]))?.results, [ONE]);
     let named = [Proof::Request(pull(ONE))];
     let refused = desk.ends("dev-row", "B", done(&named)).refused();
@@ -504,14 +488,7 @@ fn a_merged_request_names_each_row_of_its_owner_that_owes_nothing_else() -> Outc
     };
     linked_for(ONE, "E", &["A", "B", "C", "D"])?;
     linked_for(TWO, "C", &[])?;
-    let (url, state) = (pull(ONE), PrState::Merged);
-    desk.write_as(
-        "manager",
-        PrSettled {
-            url: url.into(),
-            state,
-        },
-    )?;
+    desk.reported(ONE, PrState::Merged)?;
     let closed = desk.ended("dev-row", "A", done(&[]))?;
     assert_eq!(
         closed.beside.iter().map(|row| row.id()).collect::<Vec<_>>(),
@@ -865,14 +842,7 @@ fn hard() -> Outcome<Desk> {
             ..yes
         },
     )?;
-    let (url, state) = (pull(ONE), PrState::Merged);
-    desk.write_as(
-        "manager",
-        PrSettled {
-            url: url.into(),
-            state,
-        },
-    )?;
+    desk.reported(ONE, PrState::Merged)?;
     Ok(desk)
 }
 

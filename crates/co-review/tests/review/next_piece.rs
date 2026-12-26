@@ -17,7 +17,6 @@ use co_core::{
     Paused,
     PrLinked,
     PrRow,
-    PrSettled,
     PrState,
     RowMoved,
 };
@@ -563,14 +562,7 @@ fn a_row_that_is_merged_and_not_yet_live_is_no_work_and_no_next_piece() -> Outco
             beside,
         },
     )?;
-    let (url, state) = (pull(FIRST), PrState::Merged);
-    desk.write_as(
-        "manager",
-        PrSettled {
-            url: url.into(),
-            state,
-        },
-    )?;
+    desk.reported(FIRST, PrState::Merged)?;
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
     assert_eq!(desk.piece("dev-row", Ended)?, None);
     Ok(())
@@ -608,14 +600,7 @@ fn a_repair_by_another_member_holds_no_owner_at_the_merged_row() -> Outcome {
                 beside,
             },
         )?;
-        let (url, state) = (pull(FIRST), PrState::Merged);
-        desk.write_as(
-            "manager",
-            PrSettled {
-                url: url.into(),
-                state,
-            },
-        )?;
+        desk.reported(FIRST, PrState::Merged)?;
         let mended = desk.co(by).mended(desk.id(), &pull(FIRST))?;
         desk.co(by).mends(desk.id(), &pull(REPAIR), &mended)?;
 
