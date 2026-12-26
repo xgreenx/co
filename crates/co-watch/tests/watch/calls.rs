@@ -588,6 +588,37 @@ fn a_new_commit_from_outside_calls_the_reviewers_whenever_it_was_linked() {
     assert!(ask.contains("there is of an older commit"), "{ask}");
 }
 
+/// Breaks: take the member that linked a request from outside for its author, and nobody hears of its older verdict; it
+/// is never called again; or the call says that the request is that member's.
+#[test]
+fn the_member_that_linked_a_request_from_outside_reviews_it_like_any_other() {
+    for (state, told) in [(Presence::Working, FIRST), (Presence::Idle, AUTHOR)] {
+        let mut seats = Seats::of(READY);
+        let outside = PrOutside {
+            url: pull(URL),
+            author: "grace".to_owned(),
+        };
+        seats.write(WATCHER, outside);
+        seats.verdict(AUTHOR, "developer", Decision::Approve);
+        seats.verdict(LEAD, "team-lead", Decision::Approve);
+        assert_eq!(seats.called(), Vec::<String>::new(), "every review is in");
+
+        seats.is(AUTHOR, "developer", state);
+        seats.github(Told { sha: NEXT, ..READY });
+        let calls = seats.turn();
+        let (to, text) = &calls[0];
+        assert_eq!(to, told, "{state:?}: {calls:?}");
+        assert!(
+            text.contains("It is grace's, from outside the company,"),
+            "{text}"
+        );
+        let older = "The verdict of dry-developer there is of an older commit.";
+        let again = "waits for your review again, at a commit newer than your verdict";
+        let says = if told == AUTHOR { again } else { older };
+        assert!(text.contains(says), "{text}");
+    }
+}
+
 /// Breaks: keep the open seats whichever settings they were found by, and the architect hears of it with the next event
 /// alone; or take the seats that changed so for a push, and it is written down once more.
 #[test]
