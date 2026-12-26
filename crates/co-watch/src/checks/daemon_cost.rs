@@ -169,11 +169,15 @@ impl DaemonCost {
             memory = memory.min(costs.memory()?);
         }
         let mb = memory as f64 / MB;
-        let percent = |spent: Duration, span: Duration| 100.0 * spent.as_secs_f64() / span.as_secs_f64();
-        let mut core = percent(spent, span);
+        let mut core = Share { spent, span };
         if before.is_none() {
-            let now_used = costs.used()?.saturating_sub(used);
-            core = core.min(percent(now_used, READING));
+            let read = Share {
+                spent: costs.used()?.saturating_sub(used),
+                span: READING,
+            };
+            if read.percent() < core.percent() {
+                core = read;
+            }
         }
         let bars = [
             Bar {
@@ -182,13 +186,9 @@ impl DaemonCost {
                 text: format!("{mb:.0} MB of memory, the bar is {}", self.mb),
             },
             Bar {
-                over: core > self.percent,
+                over: core.percent() > self.percent,
                 was_over: last.is_some_and(|last| last.core_over),
-                text: format!(
-                    "{core:.1} % of a core over the last {}, the bar is {}",
-                    Lasted(span),
-                    self.percent
-                ),
+                text: format!("{core}, the bar is {}", self.percent),
             },
         ];
         let told = |over: bool| -> String {
@@ -221,6 +221,30 @@ impl DaemonCost {
                 core_over: core.over,
             },
         ))
+    }
+}
+
+/// How much of a core was used over a time. It reads as `5.0 % of a core over the last 10 h 0 min`.
+#[derive(Clone, Copy)]
+struct Share {
+    spent: Duration,
+    span: Duration,
+}
+
+impl Share {
+    fn percent(self) -> f64 {
+        100.0 * self.spent.as_secs_f64() / self.span.as_secs_f64()
+    }
+}
+
+impl fmt::Display for Share {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{:.1} % of a core over the last {}",
+            self.percent(),
+            Lasted(self.span)
+        )
     }
 }
 

@@ -93,10 +93,9 @@ impl Daemon {
     }
 
     /// A look at `now`, once it has used `used` seconds and its memory reads `memory`; the duty and its record are read
-    /// anew. It goes on as it did since its start.
+    /// anew. It works hard while the check reads, so what it used since its start counts.
     fn look(&self, now: Timestamp, used: u64, memory: &[u64]) -> Look {
-        let since = now.duration_since(self.with(|spent| spent.started));
-        self.look_at(now, used, used as f64 / since.as_secs_f64(), memory)
+        self.look_at(now, used, 1.0, memory)
     }
 
     /// The same of one that uses `core` of a core from now on.
@@ -232,15 +231,16 @@ fn a_fresh_daemon_is_judged_after_ten_minutes_and_then_once_a_day() {
     assert!(held[0].contains("within its bar again: 100 MB"), "{held:?}");
 }
 
-/// Breaks: count the work of a start for the daemon's usual one; or pass over a young daemon that goes on so.
+/// Breaks: count the work of a start for the daemon's usual one; pass over a young daemon that goes on so; or name another
+/// time than the one its share is of.
 #[test]
 fn the_cost_of_a_start_breaks_no_bar_and_the_same_cost_after_it_does() {
     let ten = at(0) + Duration::from_secs(600);
     let calm = Daemon::new().look_at(ten, 120, 0.01, &[100; 3]);
     assert_eq!(calm.told, [""; 0]);
-    let busy = Daemon::new().look_at(ten, 120, 0.2, &[100; 3]).told;
+    let busy = Daemon::new().look_at(ten, 120, 0.05, &[100; 3]).told;
     assert!(
-        busy[0].contains("over its bar: 20.0 % of a core over the last 0 h 10 min, the bar is 3."),
+        busy[0].contains("over its bar: 5.0 % of a core over the last 0 h 1 min, the bar is 3."),
         "{busy:?}"
     );
 }
