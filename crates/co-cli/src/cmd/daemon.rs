@@ -1,6 +1,7 @@
 //! `daemon`: the server that answers co's requests on the company store's socket, one handler per route.
 
 pub mod closedplaces;
+pub mod common;
 pub mod deciding;
 pub mod fresh;
 mod givesback;
@@ -50,13 +51,9 @@ use co_github::{Carry, Gh, KeptCarry, Known, Mirrors, SecondLook};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
-use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
-use co_messages::msg::question::Questioning;
 use co_messages::queue::QueueCheck;
-use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
-use co_messages::underway::Underway;
 use co_messages::word::Words;
 use co_reader::{DayReader, ReportReader};
 use co_review::company::Company;
@@ -74,17 +71,17 @@ use co_store::roster::Session;
 use co_store::store::{ReadStore, Store, Writers};
 use co_store::task::Task;
 use co_sys::ThisThread;
-use co_usage::{Places, Tally};
+use co_usage::Tally;
 use co_watch::alertwatch::{DailyLine, Kubectl, SiteAlerts};
 use co_watch::approved::Approved;
 use co_watch::authorless::Authorless;
-use co_watch::calls::{self, CallBoard, CallNews, Calls};
+use co_watch::calls::{self, Calls};
 use co_watch::checks::{Checks, OwnChecks, OwnCosts, TestsOf};
-use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
+use co_watch::conflicts::Conflicts;
 use co_watch::dayreader::ReadDays;
-use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
+use co_watch::deploys::Deploys;
 use co_watch::diskspace::{DiskOf, DiskSpace};
-use co_watch::dockerkeep::{self, DockerHeard, DockerKeep, Keeping};
+use co_watch::dockerkeep::{self, DockerKeep, Keeping};
 use co_watch::drillwatch::DrillWatch;
 use co_watch::duty::{Duties, Records, Running};
 use co_watch::gripes::TopGripes;
@@ -98,7 +95,7 @@ use co_watch::leadless::Leadless;
 use co_watch::leftrows::LeftRows;
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
-use co_watch::offers::{OfferNews, Offers};
+use co_watch::offers::Offers;
 use co_watch::overtime::Overtime;
 use co_watch::pace::{Budget, Pace};
 use co_watch::passedkeys::PassedKeys;
@@ -134,6 +131,7 @@ use super::slack::released::ReleasedTasks;
 use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
 use closedplaces::ClosedPlaces;
+use common::Common;
 use hearing::StoreHearing;
 use locked::LockedSessions;
 use needing::Needing;
@@ -142,7 +140,6 @@ use open_files::OpenFiles;
 use parts::Parts;
 use present::{AtLimits, Present};
 use pressing::Tended;
-use routes::{Followed, Routes};
 use serves::{Rehearsal, Serves};
 use spent::TallySpending;
 use staffed::{StoreStaffed, WakeGiven};
@@ -412,36 +409,6 @@ impl Started {
     }
 }
 
-/// What the duties hold together with the routes.
-struct Shared {
-    /// The store's one fold of the members and their plans.
-    kept: Arc<KeptStaff>,
-    /// The judge of the page's entries.
-    screens: Arc<StoreScreens>,
-    tally: Arc<Tally>,
-    /// Which asks their members have begun, as the routes mark them.
-    begun: Arc<Begun>,
-    /// The workflows whose runs deploy something, and what the routes heard of their runs.
-    deploys: Vec<DeployRow>,
-    runs: Heard,
-    /// Those that go on, for the page.
-    underway: Arc<Underway>,
-    /// What the routes heard of the requests and their bases.
-    conflicts: ConflictsHeard,
-    /// What the routes heard of the pull requests with a merge line, and what puts a merge on the owner's list.
-    offers: OfferNews,
-    /// The same for the lines that merge by themselves.
-    merges: OfferNews,
-    /// What the routes heard of the requests whose reviewers are called, and where their open seats are shown.
-    calls: CallNews,
-    board: CallBoard,
-    sending: Sending,
-    /// The questions of the tasks, for the one whether a task is still needed.
-    questions: Questioning,
-    /// What is heard of Docker; none without its keeper.
-    docker: Option<DockerHeard>,
-}
-
 /// A store and the folders its daemon keeps for it. Its state, its socket, and the session records and transcripts it
 /// knows its callers by, are all under the home [`StoreKind::home`] names for the store, where every client looks.
 pub struct Daemon {
@@ -556,61 +523,18 @@ impl Daemon {
         }
         let writer = Writer::hold(&self.folder()).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let room = Arc::new(Room::opening());
-        let tally = Arc::new(Tally::new(Places::of(
-            &self.home,
-            &self.main,
-            self.folder(),
-            &self.home.state_dir(&self.id),
-        )));
         let called = called::names().map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let kept = Arc::new(KeptStaff::of(Arc::clone(self.store.reading())).calling(called.clone()));
         let (arriving, arrived) = mpsc::sync_channel(1);
         let (missing, missed) = mpsc::sync_channel(1);
-        let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
-        let deploys = self.parts.deploys.clone();
-        let underway = Arc::new(Underway::of(Arc::clone(&room)));
-        let (news, runs) = RunNews::of(&deploys, Arc::clone(&underway));
-        let (conflicts, conflicts_heard) = ConflictNews::of();
-        let offers = OfferNews::of(Arc::clone(&room));
-        let merges = OfferNews::of(Arc::clone(&room));
-        let calls = CallNews::of(Arc::clone(&room));
-        let board = CallBoard::default();
         let docker = self.docker(&room, &kept)?;
-        let followed = Followed {
-            runs: Arc::new(news),
-            underway: Arc::clone(&underway),
-            conflicts: Arc::new(conflicts),
-            offers: offers.clone(),
-            merges: merges.clone(),
-            calls: calls.clone(),
-            board: board.clone(),
-            docker: docker.as_ref().map(DockerKeep::desk),
-        };
-        let staff = Arc::clone(&kept);
-        let routes = Routes::of(self, Arc::clone(&room), staff, Arc::clone(&screens), followed)?;
-        let chat = (self.serves == Serves::Company).then(|| self.chat(routes.now()));
+        let common = Common::of(self, Arc::clone(&room), kept, docker.as_ref())?;
+        let chat = (self.serves == Serves::Company).then(|| self.chat(common.now()));
         let members = chat.as_ref().map(|tasks| Members {
             tasks: Arc::clone(tasks),
         });
-        let (server, tended) = routes.server(Arc::clone(&tally), arriving, missing, members)?;
-        let shared = Shared {
-            kept,
-            screens,
-            tally: Arc::clone(&tally),
-            begun: routes.begun(),
-            deploys,
-            runs,
-            underway,
-            conflicts: conflicts_heard,
-            offers,
-            merges,
-            calls,
-            board,
-            sending: routes.sending(),
-            questions: routes.questioning(),
-            docker: docker.as_ref().map(DockerKeep::heard),
-        };
-        let duties = self.duties(&room, shared)?;
+        let (server, tended) = common.server(arriving, missing, members)?;
+        let duties = self.duties(&common)?;
         let moves = Moves::start(Arc::clone(&room), self.sources()?)
             .map_err(|e| Refusal::new(format!("co daemon: what follows the company's changes: {e}")))?;
         let listener = Listening {
@@ -620,14 +544,14 @@ impl Daemon {
         }
         .bind()?;
         let slack = chat
-            .map(|tasks| self.slack_door(routes.slack_sources(), routes.released(), tasks))
+            .map(|tasks| self.slack_door(common.slack_sources(), common.released(), tasks))
             .transpose()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
             server: Arc::new(server),
             slack,
             room,
-            words: routes.words(),
+            words: common.words,
             log: Log {
                 folder: self.folder(),
                 store: Arc::clone(&self.store),
@@ -638,9 +562,9 @@ impl Daemon {
             duties,
             docker,
             moves,
-            hearing: routes.hearing(),
+            hearing: common.hearing,
             reads: self.reads(),
-            tally,
+            tally: common.tally,
             missed: self.missed(Signals { arrived, missed }),
             tended,
         })
@@ -929,31 +853,32 @@ impl Daemon {
         }
     }
 
-    /// The watcher's timed duties over `room`, each on its thread, for the company's daemon and a rehearsal alone: a
-    /// test's copy of a store must reach no cluster. A message waits for the room's log to open. A duty whose settings
-    /// do not read does not start: the log says why, and a team lead hears of it. The safeguard stops, the rows that closed tasks left, the
-    /// weekly runs and the approved PRs read the members and their plans through what the routes hold too, `shared`.
-    fn duties(&self, room: &Arc<Room>, shared: Shared) -> Result<Option<Running>, Refusal> {
+    /// The watcher's timed duties, each on its thread, for the company's daemon and a rehearsal alone: a test's copy of a
+    /// store must reach no cluster. A message waits for the room's log to open. A duty whose settings do not read does
+    /// not start: the log says why, and a team lead hears of it. They read the members and their plans through what
+    /// they have in `common` with the routes.
+    fn duties(&self, common: &Common<'_>) -> Result<Option<Running>, Refusal> {
         if self.is_copy() {
             return Ok(None);
         }
-        let Shared {
-            kept,
+        let (sending, questions) = (common.sending(), common.questioning());
+        let Common {
+            room,
+            staff: kept,
             screens,
             tally,
             begun,
-            deploys,
-            runs,
+            runs_heard,
             underway,
-            conflicts,
+            conflicts_heard,
             offers,
             merges,
             calls,
             board,
-            sending,
-            questions,
-            docker,
-        } = shared;
+            docker_heard,
+            ..
+        } = common.clone();
+        let (room, deploys) = (&room, self.parts.deploys.clone());
         let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(System::default());
         let clock = Arc::new(SystemClock);
         let duties = Arc::new(Duties {
@@ -1007,7 +932,7 @@ impl Daemon {
                     github: self.github(),
                 },
             );
-            let checks = checks.hearing(docker);
+            let checks = checks.hearing(docker_heard);
             running.start(&duties, checks).map_err(started)?;
         }
         if let Budget {
@@ -1151,14 +1076,20 @@ impl Daemon {
                 staff: Arc::clone(&kept),
                 store: store.clone(),
                 routing: self.config.routing.clone(),
-                heard: runs,
+                heard: runs_heard,
                 underway,
                 tried: Vec::new(),
             };
             running.start(&duties, deploys).map_err(started)?;
         }
         let mirrors = self.mirrors(MIRRORS);
-        let conflicts = Conflicts::of(self.github(), Arc::clone(&kept), mirrors, conflicts, Arc::clone(room));
+        let conflicts = Conflicts::of(
+            self.github(),
+            Arc::clone(&kept),
+            mirrors,
+            conflicts_heard,
+            Arc::clone(room),
+        );
         running.start(&duties, conflicts).map_err(started)?;
         let merging = match self.serves {
             Serves::Rehearsal(_) => Err("a rehearsal merges nothing".to_owned()),
