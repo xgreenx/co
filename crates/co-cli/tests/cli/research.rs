@@ -79,13 +79,14 @@ impl Desk {
         self.0.path().join("ada/research/wallet")
     }
 
-    /// The manager's yes to the round `round` of the research, up to `dollars`.
-    fn agrees(&self, round: usize, dollars: u32) -> Outcome {
+    /// The manager's yes to the round `round` of the research, up to `dollars`, said once it had cost `spent`.
+    fn agrees(&self, round: usize, dollars: u32, spent: u32) -> Outcome {
         let agreed = Change::Agreed(Agreed {
             at: "2026-12-26T10:00:00+00:00".parse()?,
             research: "wallet".to_owned(),
             round,
             cents: dollars * 100,
+            spent: spent * 100,
             by: "local_manager".to_owned(),
         });
         let store = Store::folder(self.0.path().join("tasks"));
@@ -107,7 +108,7 @@ impl Desk {
 }
 
 /// Break: take a card from the working tree; start a round above the limit; leave the answers without their judges; or let a round that
-/// is refused use up the yes to it.
+/// is refused use up the yes to it; or let one yes pay for the judges of earlier answers and a whole round after them.
 #[test]
 fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome {
     let desk = Desk(tempfile::tempdir()?);
@@ -186,11 +187,11 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
         desk.wallet().join("agreed.json"),
         r#"{"round": 1, "dollars": 1000}"#,
     )?;
-    desk.agrees(2, 39)?;
+    desk.agrees(2, 39, 0)?;
     assert!(run()?.is_err());
     assert_eq!(started()?.len(), 0);
 
-    desk.agrees(1, 39)?;
+    desk.agrees(1, 39, 0)?;
     let questions = checkout.join("build/questions.toml");
     fs::write(&questions, QUESTIONS.replace("architect", "developer"))?;
     for refused in [show()??, run()?.err().ok_or("it ran")?.to_string()] {
@@ -225,6 +226,7 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
     assert!(shown.starts_with("| arm | runs |"), "{shown}");
     assert!(shown.ends_with(first), "{shown}");
     fs::remove_file(home.join("odd"))?;
+    desk.agrees(2, 20, 20)?;
     let told = run()??;
     assert!(
         told.starts_with("20 of the 20 answers without a score have one now: "),
@@ -241,6 +243,18 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
     let (again, left) = shown.split_at(table.len());
     assert_eq!(again, table);
     assert!(left.starts_with("\nNothing is left to ask: "), "{left}");
+
+    // The judges took ten of the twenty dollars, and the next round may need more than what is left.
+    let more = "\n[[arm]]\nname = \"third-way\"\nasks = [\"asks/new-way.md\"]\nrole = \"architect\"\nruns = 3\n";
+    fs::write(&file, fs::read_to_string(&file)? + more)?;
+    let refused = run()?.err().ok_or("it ran")?.to_string();
+    assert!(
+        refused.contains("What is left of the manager's yes"),
+        "{refused}"
+    );
+    desk.agrees(2, 20, 30)?;
+    run()??;
+    assert!(desk.wallet().join("round-2").exists());
     Ok(())
 }
 

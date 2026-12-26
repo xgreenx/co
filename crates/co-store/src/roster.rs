@@ -233,10 +233,20 @@ pub struct Agreed {
     pub research: String,
     /// The number of its round.
     pub round: usize,
-    /// The most the round may cost, in hundredths of a dollar at list price.
+    /// The most that is spent from then to the end of the round, in hundredths of a dollar at list price: judges of earlier
+    /// answers may come before it.
     pub cents: u32,
+    /// What the research had cost when it was said, the same way.
+    pub spent: u32,
     /// The session of the manager who said it.
     pub by: String,
+}
+
+impl Agreed {
+    /// What is left of the sum, in hundredths of a dollar, where the research cost `spent` so far.
+    pub fn left(&self, spent: u32) -> u32 {
+        self.cents.saturating_sub(spent.saturating_sub(self.spent))
+    }
 }
 
 /// The members a prompt of the owner's lifted the stops of, and when it was typed.

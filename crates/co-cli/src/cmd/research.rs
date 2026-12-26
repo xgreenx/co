@@ -145,7 +145,7 @@ impl Command for ResearchCommand {
             }
             ResearchCommand::Agree { name, dollars } => {
                 let research = Research::at(&researches, &name);
-                research.plan(&build.roles()?)?;
+                let plan = research.plan(&build.roles()?)?;
                 let store = ctx.company.store(&checked)?;
                 let session = ctx.company.session()?;
                 if !Directory::managed_by(store, session)? {
@@ -158,6 +158,7 @@ impl Command for ResearchCommand {
                     research: name.to_string(),
                     round: research.next_number()?,
                     cents: dollars.0.0,
+                    spent: Past::of(&research, &plan)?.cents().0,
                     by: session.id.clone(),
                 };
                 let round = agreed.round;
@@ -192,7 +193,7 @@ impl Command for ResearchCommand {
                 let agreed = roster
                     .agreed
                     .get(&(name.to_string(), research.next_number()?))
-                    .map(|agreed| Dollars(Cents(agreed.cents)));
+                    .map(|agreed| Dollars(Cents(agreed.left(past.cents().0))));
                 let yes = Yes::to(&price, &settings, &ahead);
                 let cap = match (&yes, agreed) {
                     (Some(_), None) => None,
@@ -200,7 +201,10 @@ impl Command for ResearchCommand {
                 };
                 let Some(cap) = cap else {
                     let yes = yes.map_or_else(
-                        || "The manager agreed to less than it may need.".to_owned(),
+                        || {
+                            "What is left of the manager's yes is less than it may need."
+                                .to_owned()
+                        },
                         |yes| yes.to_string(),
                     );
                     return Err(Refusal::new(format!(

@@ -80,6 +80,11 @@ impl Past {
         }
         Ok(past)
     }
+
+    /// What they cost.
+    pub fn cents(&self) -> Cents {
+        Cents((self.dollars * 100.0).round() as u32)
+    }
 }
 
 /// How many times its price a round may cost: an answer costs more than the mean about every second time.
