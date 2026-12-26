@@ -166,8 +166,6 @@ pub enum Stop {
     Changes,
     /// `co block` and `co ask`.
     Block,
-    /// Withdrawing a ready line.
-    WithdrawReady,
     /// A manager's switch of the ask gate, so a gate that holds too much can always be turned off.
     Gate,
 }
