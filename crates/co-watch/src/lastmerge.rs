@@ -665,19 +665,20 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
             if !task.designs.keys().any(|pr| task.merged(pr)) {
                 continue;
             }
-            match self.store.plan(&task.id) {
-                Ok(plan) => {
-                    let lead = task.lead(&fired);
-                    for row in plan.unfinished() {
-                        let held = hold.as_ref();
-                        if !held.is_some_and(|hold| hold.holds(&task.id, row.id())) {
-                            round.design(task, &row, lead, told);
-                        }
-                    }
-                }
+            let plan = match self.store.plan(&task.id) {
+                Ok(plan) => plan,
                 Err(error) => {
                     tracing::warn!(task = %task.id, %error, "co_watch::lastmerge: a plan did not read, so nobody hears of its designs");
+                    continue;
                 }
+            };
+            let held = |row: &Row| {
+                hold.as_ref()
+                    .is_some_and(|hold| hold.holds(&task.id, row.id()))
+            };
+            let lead = task.lead(&fired);
+            for row in plan.unfinished().iter().filter(|row| !held(row)) {
+                round.design(task, row, lead, told);
             }
         }
         for task in tasks.iter() {

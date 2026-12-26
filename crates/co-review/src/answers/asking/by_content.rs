@@ -250,36 +250,45 @@ impl Company<'_> {
                 continue;
             };
             let plan = Plan::from(text.as_str());
-            for (named, path) in plan
+            let named = plan
                 .every()
                 .iter()
-                .flat_map(|row| row.paths_in(&task.repos))
-            {
-                // A file whose repository its row leaves open may be in each of the task's.
-                let repos = task.repos.iter().filter(|repo| {
-                    let name = repo.rsplit('/').next().unwrap_or(repo);
-                    named
-                        .as_ref()
-                        .is_none_or(|named| name.eq_ignore_ascii_case(named))
-                });
-                for repo in repos {
-                    let rules = self.config.routing.paths.iter();
-                    for rule in rules.filter(|rule| rule.matches(repo, &path)) {
-                        let place = InScope {
-                            scope: scope.clone(),
-                            file: format!("{repo}: {path}"),
-                            line: None,
-                            lines: 1,
-                            texts: None,
-                        };
-                        let held = places.entry(rule.importance.clone()).or_default();
-                        if !held.contains(&place) {
-                            held.push(place);
-                        }
-                    }
+                .flat_map(|row| row.paths_in(&task.repos));
+            for (importance, file) in named.flat_map(|file| self.ruled(task, file)) {
+                let place = InScope {
+                    scope: scope.clone(),
+                    file,
+                    line: None,
+                    lines: 1,
+                    texts: None,
+                };
+                let held = places.entry(importance).or_default();
+                if !held.contains(&place) {
+                    held.push(place);
                 }
             }
         }
         Ok(places)
+    }
+
+    /// The importance that each path rule has for the file `path` of the repository `named`, with the file as a place
+    /// names it. One whose repository is left open may be in each of the repositories of `task`.
+    fn ruled(
+        &self,
+        task: &Task,
+        (named, path): (Option<String>, String),
+    ) -> Vec<(String, String)> {
+        let repos = task.repos.iter().filter(|repo| {
+            let name = repo.rsplit('/').next().unwrap_or(repo);
+            named
+                .as_ref()
+                .is_none_or(|named| name.eq_ignore_ascii_case(named))
+        });
+        let rules = &self.config.routing.paths;
+        let ruled = repos.flat_map(|repo| {
+            let own = rules.iter().filter(|rule| rule.matches(repo, &path));
+            own.map(|rule| (rule.importance.clone(), format!("{repo}: {path}")))
+        });
+        ruled.collect()
     }
 }
