@@ -40,6 +40,7 @@ use co_core::{
     CommandRunner as _,
     GitDir,
     Globs,
+    ORIGIN_HEAD,
     ORIGIN_MAIN,
     PullRequestRef,
     Refusal,
@@ -251,9 +252,12 @@ impl Here {
         Ok(Shelf::of(&ctx.company.members_dir()?.join(session), &self.repo).by_hand())
     }
 
-    /// Where the change that ends at `head` left origin's main.
+    /// Where the change that ends at `head` left origin's main branch: the one that the clone was told of, else `main`.
     fn base(&self, head: &Sha) -> Result<Sha, Refusal> {
-        self.commit(&["merge-base", ORIGIN_MAIN, head.as_str()])
+        let told = self.commit(&["rev-parse", "--verify", "--quiet", ORIGIN_HEAD]);
+        let main =
+            told.or_else(|_| self.commit(&["rev-parse", "--verify", ORIGIN_MAIN]))?;
+        self.commit(&["merge-base", main.as_str(), head.as_str()])
     }
 
     /// The first and the last commit of the change that ends at `head`: from `since`, else from where it left origin's
