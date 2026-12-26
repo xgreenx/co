@@ -84,6 +84,61 @@ pub(crate) struct Part {
     pub(crate) open: Option<Open>,
 }
 
+impl Part {
+    /// Keeps `answer`, about what was put as `number`, in `answers`; one that does not stand is told.
+    pub(crate) fn takes<A>(
+        &mut self,
+        answers: &mut IndexMap<usize, A>,
+        number: usize,
+        answer: Result<A, CompanyError>,
+    ) {
+        match answer {
+            Ok(answer) => drop(answers.insert(number, answer)),
+            Err(why) => self
+                .said
+                .push_str(&format!("your answer is not recorded: {why}\n")),
+        }
+    }
+}
+
+/// What an answer of a verdict names: one of those put to its reviewer by number, and the finding it led to.
+#[derive(Debug)]
+pub(crate) struct Numbered {
+    /// What was put.
+    pub(crate) what: &'static str,
+    /// Its number, from 1.
+    pub(crate) number: usize,
+    pub(crate) finding: Option<usize>,
+}
+
+impl Numbered {
+    /// The one of `put` it names; refused where there is none, or where the verdict `asked` has no such finding.
+    pub(crate) fn among<'p, P>(
+        &self,
+        put: &'p [P],
+        asked: &Judgment<'_>,
+    ) -> Result<&'p P, CompanyError> {
+        let one = self.number.checked_sub(1).and_then(|at| put.get(at));
+        let one = one.ok_or_else(|| {
+            Refusal::new(format!("{self}: none of that number was put to you"))
+        })?;
+        let findings = asked.typed.map_or(0, |typed| typed.tags().len());
+        match self.finding {
+            Some(finding) if !(1..=findings).contains(&finding) => Err(Refusal::new(
+                format!("{self}: this review has no finding {finding}"),
+            )
+            .into()),
+            _ => Ok(one),
+        }
+    }
+}
+
+impl fmt::Display for Numbered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.what, self.number)
+    }
+}
+
 /// What a verdict left without an answer.
 #[derive(Debug)]
 pub(crate) struct Open {

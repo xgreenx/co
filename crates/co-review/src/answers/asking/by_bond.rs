@@ -5,10 +5,7 @@ use std::{
     slice,
 };
 
-use co_core::{
-    Refusal,
-    RoleKey,
-};
+use co_core::RoleKey;
 use co_github::GitHub;
 use co_store::store::Store;
 use indexmap::IndexMap;
@@ -18,6 +15,7 @@ use super::{
     HeadTexts,
     reviewing::{
         Asker,
+        Numbered,
         Open,
         Part,
     },
@@ -159,36 +157,21 @@ impl Company<'_, Store> {
         let Some(settings) = questions.bonds().filter(|_| !points.is_empty()) else {
             return Ok(part);
         };
-        let findings = asked.typed.map_or(0, |typed| typed.tags().len());
         let mut answers: IndexMap<usize, SideAnswered> = IndexMap::new();
         for given in given {
             for number in &given.bonds {
-                let named = format!("bond {number}");
-                let point = number.checked_sub(1).and_then(|at| points.get(at));
-                let answer = match (point, given.finding) {
-                    (None, _) => Err(Refusal::new(format!(
-                        "{named}: none of that number was put to you"
-                    ))
-                    .into()),
-                    (_, Some(finding)) if !(1..=findings).contains(&finding) => {
-                        Err(Refusal::new(format!(
-                            "{named}: this review has no finding {finding}"
-                        ))
-                        .into())
-                    }
-                    (Some(point), finding) => texts
-                        .grounds(&named, &GivenGrounds::Cannot(given.compared.clone()))
-                        .and_then(|grounds| {
-                            self.clean(&grounds.to_string())?;
-                            Ok(point.compared(&settings.name, grounds, finding))
-                        }),
+                let named = Numbered {
+                    what: "bond",
+                    number: *number,
+                    finding: given.finding,
                 };
-                match answer {
-                    Ok(answer) => drop(answers.insert(*number, answer)),
-                    Err(why) => part
-                        .said
-                        .push_str(&format!("your answer is not recorded: {why}\n")),
-                }
+                let answer = named.among(&points, asked).and_then(|point| {
+                    let compared = GivenGrounds::Cannot(given.compared.clone());
+                    let grounds = texts.grounds(&named, &compared)?;
+                    self.clean(&grounds.to_string())?;
+                    Ok(point.compared(&settings.name, grounds, given.finding))
+                });
+                part.takes(&mut answers, *number, answer);
             }
         }
         let open = log.open_to(&self.session.id, points.clone());
