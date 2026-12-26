@@ -7,6 +7,7 @@ mod calls;
 mod checks;
 mod closed_places;
 mod conflicts;
+mod crowded;
 mod days;
 mod deploys;
 mod disk_space;
@@ -94,6 +95,7 @@ impl<'c> Starting<'c> {
         starting.alerts()?;
         starting.approved()?;
         starting.authorless()?;
+        starting.crowded()?;
         starting.calls()?;
         starting.checks()?;
         starting.closed_places()?;

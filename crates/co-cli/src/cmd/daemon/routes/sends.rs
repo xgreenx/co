@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use co_core::Refusal;
 use co_messages::answer::Served;
 use co_messages::awaited;
 use co_messages::envelope::SendRoute;
@@ -10,11 +9,12 @@ use co_messages::files::Files;
 use co_messages::members::KeptBlockers;
 use co_messages::msg::answer_files::{AnswerFiles, NoteFiles, NoteFilesRoute};
 use co_messages::msg::awaited::Following;
+use co_messages::msg::notices::WatcherSends;
 use co_messages::msg::press::judged::Judges;
 use co_messages::msg::resolve::Resolving;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::queue::{GateRoute, ResolveRoute};
-use co_watch::calls::CalledSends;
+use co_watch::calls::{CalledSends, HearRoute, SeatTakes, TakeRoute};
 
 use super::Handlers;
 use crate::cmd::daemon::Daemon;
@@ -24,7 +24,7 @@ use crate::cmd::daemon::managers::Managers;
 impl Common<'_> {
     /// The handlers of a message sent, taken or resolved, of the lists of what is waited for, and of the notice
     /// of a failed update.
-    pub fn sends(&self) -> Result<Handlers, Refusal> {
+    pub fn sends(&self) -> Handlers {
         let Daemon { home, .. } = self.daemon;
         let state = home.state_dir(&self.daemon.id);
         let identify = &self.identify;
@@ -55,11 +55,21 @@ impl Common<'_> {
             sending: sending.clone(),
             board: self.board.clone(),
         };
-        let managers = Managers::of(&sending, home, &state);
-        Ok(vec![
-            Arc::new(managers),
+        let takes = SeatTakes {
+            board: self.board.clone(),
+            sends: WatcherSends {
+                room: self.room.clone(),
+                staff: self.staff.clone(),
+                clock: self.clock.clone(),
+                limits: self.limits.clone(),
+            },
+        };
+        vec![
+            Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(self.board.clone()),
+            Arc::new(Served::<TakeRoute, _>::of(takes.clone(), identify.clone())),
+            Arc::new(Served::<HearRoute, _>::of(takes, identify.clone())),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
             Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
@@ -71,6 +81,6 @@ impl Common<'_> {
                 identify.clone(),
             )),
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
-        ])
+        ]
     }
 }

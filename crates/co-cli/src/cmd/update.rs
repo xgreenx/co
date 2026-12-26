@@ -96,11 +96,6 @@ pub struct UpdateArgs {
 /// What `co update` does without a change to what is installed.
 #[derive(Debug, Subcommand)]
 pub enum Only {
-    /// Print the name that a checkout's co gets in `bin`, by its files `build/co/Cargo.toml` and `build/company.toml`.
-    Name {
-        /// The checkout.
-        checkout: PathBuf,
-    },
     /// Fetch the program GitHub built of a version that no pin names yet, check its signed record, and print the lines
     /// that name it in `build/co/Cargo.toml`.
     Fetch {
@@ -198,7 +193,6 @@ impl Only {
     /// Does it, and answers what it prints.
     fn said(self, ctx: &Context<'_>) -> Result<String, Refusal> {
         match self {
-            Only::Name { checkout } => Tree::in_files(&checkout).map(|tree| tree.binary() + "\n"),
             Only::Fetch { version, commit, file } => {
                 let commit = Commit {
                     repo: PROGRAM_REPOSITORY.parse()?,

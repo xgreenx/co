@@ -343,6 +343,7 @@ impl Sending {
                 to,
                 unopened,
                 passed_over,
+                draft: None,
                 question: None,
                 line: sent.follows.filter(|_| notice),
             },

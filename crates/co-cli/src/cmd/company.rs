@@ -9,12 +9,14 @@ mod finish;
 mod halves;
 mod handover;
 mod hold;
+mod join;
 mod leave;
 mod link;
 mod merge;
 mod plan;
 mod resolve;
 mod route;
+mod seat;
 mod state;
 mod step;
 mod tag;
@@ -65,12 +67,14 @@ pub use finish::FinishArgs;
 pub use halves::HalvesArgs;
 pub use handover::HandoverArgs;
 pub use hold::HoldArgs;
+pub use join::JoinArgs;
 pub use leave::LeaveArgs;
 pub use link::LinkArgs;
 pub use merge::MergeArgs;
 pub use plan::PlanArgs;
 pub use resolve::ResolveArgs;
 pub use route::RouteArgs;
+pub use seat::SeatArgs;
 pub use state::StateArgs;
 pub use step::StepArgs;
 pub use tag::TagArgs;
@@ -144,7 +148,9 @@ handed! {
         Halves(HalvesArgs),
         Merge(MergeArgs),
         Link(LinkArgs),
+        Join(JoinArgs),
         Tag(TagArgs),
+        Take(SeatArgs),
         Hold(HoldArgs),
         Unhold(UnholdArgs),
     }

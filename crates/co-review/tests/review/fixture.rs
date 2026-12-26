@@ -1,7 +1,7 @@
 //! co-fixtures' staffed task, or a task on a `tasks` branch, the build's config, and the company each member acts
 //! through; and git in a folder of the test's.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
@@ -20,6 +20,7 @@ use co_ledger::stages::Stages;
 use co_messages::queue::HeldPr;
 use co_review::company::{Company, CompanyError};
 use co_review::holds::{Holds, TellsStages};
+use co_review::merge::{Files, HeadFiles, MergeRequest};
 use co_review::plan::{HandFile, Rewrite};
 use co_review::split::SplitAnswer;
 use co_review::wanted::Wanted;
@@ -672,5 +673,29 @@ impl Tree for Path {
     fn put(&self, name: &str, text: &str) -> Outcome {
         fs::write(self.join(name), text)?;
         Ok(())
+    }
+}
+
+/// A check of a merge's files that tells what it holds, and counts how often it was asked.
+pub(crate) struct Checks {
+    tells: Result<Files, String>,
+    /// How often it was asked.
+    pub(crate) asked: Cell<usize>,
+}
+
+impl Checks {
+    /// One that tells `tells`.
+    pub(crate) fn telling(tells: Result<Files, String>) -> Checks {
+        Checks {
+            tells,
+            asked: Cell::new(0),
+        }
+    }
+}
+
+impl HeadFiles for Checks {
+    fn lets(&self, _: &MergeRequest) -> Result<Files, Refusal> {
+        self.asked.set(self.asked.get() + 1);
+        self.tells.clone().map_err(Refusal::new)
     }
 }
