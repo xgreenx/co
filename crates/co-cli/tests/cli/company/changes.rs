@@ -245,3 +245,14 @@ fn a_changes_after_the_team_leads_approve_waits_for_the_last_seat() {
         [desk.fold("security-auditor (dry-security-auditor)")]
     );
 }
+
+/// Break: read no settle of the PR in `send_back`, and the developer is told to push to a merged one.
+#[test]
+fn a_changes_on_a_merged_pr_asks_for_no_push() {
+    let mut desk = Desk::new();
+    desk.approve(&["developer", "peer", "security-auditor", "team-lead", "architect"]);
+    desk.github.prs.get_mut(URL).expect("the PR").state = PrState::Merged;
+    let out = desk.judge("security-auditor", &["changes", "--note", "lock order"]);
+    assert!(out.contains("\nmerged: no one to wake\n"), "{out}");
+    assert_eq!(desk.inbox("developer"), Vec::<String>::new());
+}

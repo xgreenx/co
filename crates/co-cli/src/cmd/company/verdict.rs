@@ -600,10 +600,13 @@ impl Written<'_> {
     /// Once every seat has answered the head, the PR's developer and the prompt naming the PR, the head,
     /// each reviewer that asked for changes there and the thread, so no reviewer sends its findings itself: on
     /// another member's `changes` with no seat left to answer, or on the answer that left none while a `changes`
-    /// stands. None for the author's own verdict. The team lead's approve at the head rules on the `changes` given
-    /// before it: those bring no message, and a later one names none of them.
+    /// stands. None for the author's own verdict, and on a PR merged or closed. The team lead's approve at the head
+    /// rules on the `changes` given before it: those bring no message, and a later one names none of them.
     fn send_back(&self, carry: &mut dyn Carries<Error = CarryError>) -> Result<Option<(String, String)>, Refusal> {
         let (task, pr) = (self.task, self.pr);
+        if task.settled.contains_key(pr) {
+            return Ok(None);
+        }
         let Some(index) = task.events.iter().rposition(|e| matches!(e.body, Body::Verdict(_))) else {
             return Ok(None);
         };
