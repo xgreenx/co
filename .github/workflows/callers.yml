@@ -7,6 +7,8 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # Another repository's `callers.yml`, which `co settings project` lays, calls this one.
+  workflow_call:
 
 concurrency:
   # A newer push of a pull request stops the run before it. On main one run goes on and the newest push waits; GitHub drops
@@ -44,6 +46,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          repository: xgreenx/co
           ref: main
           path: main
 
@@ -68,7 +71,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ${{ runner.temp }}/kept
-          key: callers-${{ env.TODAY }}-${{ hashFiles('code/Cargo.lock', 'code/rust-toolchain.toml', 'main/crates/co-callers/src/lists.rs', 'main/crates/co-callers/src/compiled.rs') }}
+          key: callers-${{ env.TODAY }}-${{ hashFiles('code/**/Cargo.lock', 'code/**/rust-toolchain.toml', 'main/crates/co-callers/src/lists.rs', 'main/crates/co-callers/src/compiled.rs') }}
 
       - name: Make the index
         id: compiled
