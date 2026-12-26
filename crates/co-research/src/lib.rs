@@ -19,11 +19,14 @@ mod config;
 mod drawn;
 mod folder;
 mod hints;
+mod judges;
 mod lacks;
 mod plan;
 mod round;
 mod run;
+mod score;
 mod seal;
+mod table;
 
 pub use config::ResearchToml;
 pub use drawn::{
@@ -38,6 +41,7 @@ pub use folder::{
     ResearchError,
 };
 pub use hints::Hint;
+pub use judges::Judged;
 pub use lacks::{
     Lack,
     Lacks,
@@ -64,11 +68,26 @@ pub use round::{
     Round,
 };
 pub use run::{
+    ROUND,
     Ran,
     Start,
     WITHIN,
 };
+pub use score::{
+    AnswerMark,
+    JudgeAsk,
+    KeyMark,
+    NoMark,
+    Unscored,
+};
 pub use seal::{
     Broken,
     Seal,
+};
+pub use table::{
+    ArmLine,
+    ArmScore,
+    ArmStands,
+    MarkedRun,
+    RoundTable,
 };

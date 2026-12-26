@@ -53,10 +53,12 @@ use crate::{
     },
 };
 
-/// How long an agent has for all its steps: with the judges after it, a round takes ten minutes at most.
+/// How long a round takes at most, its judges included.
+pub const ROUND: Duration = Duration::from_secs(10 * 60);
+/// How long an agent has for all its steps.
 pub const WITHIN: Duration = Duration::from_secs(8 * 60);
 
-/// What the agents of a round start with, beside what the plan says.
+/// What the agents and the judges of a round start with, beside what the plan says.
 pub struct Start<'s> {
     /// Runs claude.
     pub runner: &'s (dyn CommandRunner + Sync),
@@ -68,9 +70,9 @@ pub struct Start<'s> {
     pub cards: &'s HashMap<String, String>,
     /// What the company asks its reviewers today; none where it asks nothing.
     pub questions: Option<&'s Questions>,
-    /// How long each agent has: [`WITHIN`].
+    /// How long each has.
     pub within: Duration,
-    /// The most that an agent may spend for each of its steps, one that costs less leaving more to the next.
+    /// The most that a judge may spend, and an agent for each of its steps, one that costs less leaving more to the next.
     pub each_step: Cents,
 }
 
@@ -189,9 +191,9 @@ impl Round<'_> {
         })
     }
 
-    /// What each step may cost for the whole round to cost no more than `settings` let one.
+    /// What each step and each judge may cost for the whole round to cost no more than `settings` let one.
     pub fn step_share(&self, settings: &ResearchToml) -> Cents {
-        let steps: usize = self.asks().map(|ask| ask.arm.asks.steps()).sum();
+        let steps: usize = self.asks().map(|ask| ask.arm.asks.steps() + 1).sum();
         Cents((settings.round_dollars * 100.0 / steps as f64) as u32)
     }
 

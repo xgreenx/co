@@ -4,3 +4,5 @@ mod drawn;
 mod plan;
 mod round;
 mod run;
+mod score;
+mod table;

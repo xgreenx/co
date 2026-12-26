@@ -1,0 +1,230 @@
+//! A round's table: each arm beside today's, by the plan's bar.
+
+use std::{
+    error::Error,
+    fs,
+    num::NonZeroUsize,
+    path::PathBuf,
+};
+
+use co_research::{
+    AnswerMark,
+    Arm,
+    ArmScore,
+    ArmStands,
+    Asks,
+    Bar,
+    Case,
+    Design,
+    Drawn,
+    Ended,
+    KeyMark,
+    MarkedRun,
+    Name,
+    Plan,
+    Research,
+    RoundTable,
+    Run,
+};
+
+type Outcome = Result<(), Box<dyn Error>>;
+
+fn name(text: &str) -> Name {
+    text.parse().expect("a name")
+}
+
+fn plan(arms: &[&str]) -> Result<Plan, Box<dyn Error>> {
+    let arm = |text: &str| Arm {
+        name: name(text),
+        asks: match text {
+            "today" => Asks::Today,
+            _ => Asks::Steps(vec!["Is there a simpler design?".to_owned()]),
+        },
+        role: "reviewer".to_owned(),
+        runs: NonZeroUsize::MIN,
+    };
+    let case = |text: &str, decides| Case {
+        name: name(text),
+        goals: "Each platform signs for itself.".to_owned(),
+        accepted: String::new(),
+        design: Design::Better("Hit: policies stored once.".to_owned()),
+        code: PathBuf::from("code"),
+        decides,
+    };
+    Ok(Plan {
+        question: "Which question finds the simpler design?".to_owned(),
+        beside: None,
+        bar: Bar {
+            hits_percent: 20.try_into()?,
+            false_alarms_percent: 10.try_into()?,
+        },
+        arms: arms.iter().copied().map(arm).collect(),
+        cases: vec![
+            case("wallet", false),
+            case("guard", false),
+            case("kept", true),
+        ],
+    })
+}
+
+fn judged(mark: KeyMark, alarms: usize) -> AnswerMark {
+    AnswerMark {
+        mark,
+        false_alarms: vec!["a rebuild, factory.sol:12".to_owned(); alarms],
+        quotes: Vec::new(),
+    }
+}
+
+/// An arm is better where its share of hits is the bar's points above today's and its share of false alarms no more
+/// than the bar's above; a half is no hit, and fewer than three runs or one case is no result. The kept case counts
+/// apart. Breaks: count a half as a hit; compare counts, not shares; let the kept case into the score; give a result
+/// to two runs.
+#[test]
+fn an_arm_is_better_only_where_it_clears_the_bar() -> Outcome {
+    let plan = plan(&["today", "two-steps", "halves", "few"])?;
+    let [today, two, halves, few, wallet, guard, kept] = [
+        "today",
+        "two-steps",
+        "halves",
+        "few",
+        "wallet",
+        "guard",
+        "kept",
+    ]
+    .map(name);
+    let hit = judged(KeyMark::Hit, 0);
+    let half = judged(KeyMark::Half, 0);
+    let none = judged(KeyMark::None, 0);
+    let alarm = judged(KeyMark::None, 2);
+    let run = |arm, case, judged| MarkedRun {
+        arm,
+        case,
+        judged,
+        seconds: 60,
+        cents: Some(10),
+    };
+    let scored = [
+        run(&today, &wallet, Some(&hit)),
+        run(&today, &wallet, Some(&alarm)),
+        run(&today, &guard, Some(&none)),
+        run(&today, &guard, None),
+        run(&two, &wallet, Some(&hit)),
+        run(&two, &wallet, Some(&hit)),
+        run(&two, &guard, Some(&alarm)),
+        run(&two, &guard, Some(&none)),
+        run(&two, &kept, Some(&hit)),
+        run(&halves, &wallet, Some(&hit)),
+        run(&halves, &wallet, Some(&half)),
+        run(&halves, &guard, Some(&half)),
+        run(&halves, &guard, Some(&half)),
+        run(&few, &wallet, Some(&hit)),
+        run(&few, &guard, Some(&hit)),
+    ];
+
+    let table = RoundTable::of(&plan, &scored);
+
+    let standings: Vec<ArmStands> =
+        table.lines.iter().map(|line| line.standing).collect();
+    assert_eq!(
+        standings,
+        [
+            ArmStands::Today,
+            ArmStands::Better,
+            ArmStands::NotBetter,
+            ArmStands::NoResultYet
+        ]
+    );
+    assert_eq!(
+        table.lines[1].score,
+        ArmScore {
+            runs: 4,
+            hits: 2,
+            halves: 0,
+            false_alarms: 1,
+            cases: 2,
+            seconds: 240,
+            cents: 40,
+        }
+    );
+    assert_eq!(table.lines[2].score.halves, 3);
+    assert_eq!(table.lines[1].kept.as_ref().map(|kept| kept.hits), Some(1));
+    assert_eq!(table.lines[0].kept, None);
+    assert_eq!(table.cents(), 150);
+    let shown = table.to_string();
+    for part in [
+        "| two-steps | 4 | 2 | 2 | 0 | 1 | 4 | 0.40 | better than today's |",
+        "| few | 2 | 2 | 2 | 0 | 0 | 2 | 0.20 | no result yet |",
+        "On the cases kept back",
+        "The round cost 1.50 USD.",
+        "`two-steps` cleared the bar",
+    ] {
+        assert!(shown.contains(part), "{part}:\n{shown}");
+    }
+    Ok(())
+}
+
+/// A judge scores each answer of a round once, and the table reads the words kept; a run without an answer has none to
+/// score and counts as a run with no hit. Breaks: list a judged answer again; ask a judge about a run that gave none;
+/// leave an unanswered run out of the table.
+#[test]
+fn each_answer_is_judged_once_and_the_table_reads_the_words_kept() -> Outcome {
+    let root = tempfile::tempdir()?;
+    let research = Research::at(root.path(), &name("guard"));
+    research.create()?;
+    let round = research.next_round()?;
+    let plan = plan(&["today"])?;
+    let run = |number, case: &str, ended| Run {
+        number,
+        arm: name("today"),
+        case: name(case),
+        run: number,
+        seconds: 90,
+        cents: Some(25),
+        ended,
+    };
+    let drawn = Drawn {
+        runs: vec![
+            run(7, "wallet", Ended::Answered),
+            run(3, "guard", Ended::Answered),
+            run(5, "guard", Ended::Late),
+        ],
+    };
+    fs::write(round.answer(7), "Store each policy once.")?;
+    fs::write(round.answer(3), "Leave it.")?;
+
+    let unscored = round.unscored(&plan, &drawn)?;
+    let numbers: Vec<usize> = unscored.iter().map(|answer| answer.number).collect();
+    assert_eq!(numbers, [7, 3]);
+    assert!(
+        unscored[0]
+            .judging()
+            .text()
+            .contains("Store each policy once.")
+    );
+    round.keep(7, &judged(KeyMark::Hit, 0))?;
+    let numbers: Vec<usize> = round
+        .unscored(&plan, &drawn)?
+        .iter()
+        .map(|answer| answer.number)
+        .collect();
+    assert_eq!(numbers, [3]);
+
+    let table = round.table(&plan, &drawn)?;
+
+    assert_eq!(
+        table.lines[0].score,
+        ArmScore {
+            runs: 3,
+            hits: 1,
+            halves: 0,
+            false_alarms: 0,
+            cases: 2,
+            seconds: 270,
+            cents: 75,
+        }
+    );
+    assert_eq!(round.judged(7)?, Some(judged(KeyMark::Hit, 0)));
+    assert_eq!(round.judged(3)?, None);
+    assert!(!table.to_string().contains("cleared the bar"));
+    Ok(())
+}

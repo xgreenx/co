@@ -8,6 +8,10 @@ use std::{
     fmt,
     fs,
     process::ExitCode,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use clap::Subcommand;
@@ -19,12 +23,14 @@ use co_core::{
 use co_messages::queue::QueueCheck;
 use co_research::{
     Ended,
+    Judged,
     Name,
     NoRound,
     Part,
     Past,
     Plan,
     Price,
+    ROUND,
     Ran,
     Research,
     ResearchToml,
@@ -60,7 +66,8 @@ pub enum ResearchCommand {
         /// Its name: lowercase letters, digits and dashes.
         name: Name,
     },
-    /// Starts all agents of the next round at once and ends within eight minutes, with the answers that are there.
+    /// Starts all agents of the next round at once, then a judge for each answer, and prints the table. It ends within ten
+    /// minutes, with what is there.
     Run {
         /// Its name.
         name: Name,
@@ -123,6 +130,7 @@ impl Command for ResearchCommand {
                 let questions = Questions::of(build)?;
                 let round = research.begin(&plan, &part, &past)?;
                 let folder = research.next_round()?;
+                let began = Instant::now();
                 let start = Start {
                     runner: &System::default(),
                     home,
@@ -133,7 +141,12 @@ impl Command for ResearchCommand {
                     each_step: round.step_share(&settings),
                 };
                 let ran = round.run(&folder, &start)?;
-                for spent in &ran.spent {
+                let judges = Start {
+                    within: ROUND.saturating_sub(began.elapsed()),
+                    ..start
+                };
+                let judged = folder.judge(&plan, &ran.drawn, &judges)?;
+                for spent in ran.spent.iter().chain(&judged.spent) {
                     if let Err(error) = ctx.company.add_job(&spent.job(ctx.company.now()))
                     {
                         tracing::warn!(%error, "co research: `co usage` does not count a step");
@@ -142,8 +155,11 @@ impl Command for ResearchCommand {
                 let told = Told {
                     folder: &folder,
                     ran: &ran,
+                    judged: &judged,
+                    took: began.elapsed(),
                 };
-                ctx.out.print(format_args!("{told}"))?;
+                let table = folder.table(&plan, &ran.drawn)?;
+                ctx.out.print(format_args!("{told}{table}"))?;
             }
             ResearchCommand::Show { name } => {
                 let research = Research::at(&researches, &name);
@@ -272,25 +288,37 @@ impl Cards {
     }
 }
 
-/// What `co research run` prints of a round that ended. It names no arm, so whoever scores the answers may read it.
+/// What `co research run` prints of a round above its table.
 struct Told<'r> {
     folder: &'r RoundFolder,
     ran: &'r Ran,
+    judged: &'r Judged,
+    took: Duration,
 }
 
 impl fmt::Display for Told<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Told { folder, ran } = self;
+        let Told {
+            folder,
+            ran,
+            judged,
+            took,
+        } = self;
         let runs = &ran.drawn.runs;
         let answered = runs
             .iter()
             .filter(|run| run.ended == Ended::Answered)
             .count();
-        let dollars: f64 = ran.spent.iter().map(|spent| spent.tokens.usd).sum();
-        let seconds = runs.iter().map(|run| run.seconds).max().unwrap_or_default();
+        let dollars: f64 = ran
+            .spent
+            .iter()
+            .chain(&judged.spent)
+            .map(|spent| spent.tokens.usd)
+            .sum();
+        let seconds = took.as_secs();
         writeln!(
             f,
-            "{answered} of {} agents answered in {seconds} s, for ${dollars:.2}: {}",
+            "{answered} of {} agents answered. The round took {seconds} s and ${dollars:.2}: {}",
             runs.len(),
             folder.path().display()
         )?;
@@ -305,6 +333,9 @@ impl fmt::Display for Told<'_> {
                     writeln!(f, "- {} was cut off: its money was spent", run.number)?
                 }
             }
+        }
+        for (number, why) in &judged.missed {
+            writeln!(f, "- {number} has no score: {why}")?;
         }
         Ok(())
     }

@@ -175,6 +175,23 @@ impl Desk {
         within: Duration,
         each_step: Cents,
     ) -> Result<Ran, RoundError> {
+        let plan = self.plan().expect("the plan");
+        let round = plan
+            .round(&Part::default(), &Past::default())
+            .expect("a round");
+        self.starts(questions, within, each_step, |start| {
+            round.run(folder, start)
+        })
+    }
+
+    /// Does `work` with what the agents and the judges start with.
+    fn starts<T>(
+        &self,
+        questions: Option<&Questions>,
+        within: Duration,
+        each_step: Cents,
+        work: impl FnOnce(&Start<'_>) -> T,
+    ) -> T {
         let path = format!("{}:/bin:/usr/bin", self.path("bin").display());
         let env = [
             ("HOME", self.path("home").into_os_string()),
@@ -192,11 +209,7 @@ impl Desk {
             within,
             each_step,
         };
-        self.plan()
-            .expect("the plan")
-            .round(&Part::default(), &Past::default())
-            .expect("a round")
-            .run(folder, &start)
+        work(&start)
     }
 
     /// What each start of claude was given.
@@ -388,5 +401,48 @@ fn a_round_whose_role_is_asked_nothing_today_starts_no_agent() -> Outcome {
 
     assert!(matches!(refused, Err(RoundError::Unasked(role)) if role == "developer"));
     assert!(desk.seen()?.is_empty());
+    Ok(())
+}
+
+/// Breaks: judge one after the other; drop the scores of the others with one that does not read; tell a judge the arm.
+#[test]
+fn every_answer_has_a_judge_who_hears_the_key_and_no_arm() -> Outcome {
+    let desk = Desk::new(&answers("a guard", 0.01))?;
+    let (folder, ran) = desk.round(MINUTE, Cents(100))?;
+    fs::remove_dir_all(desk.path("home/seen"))?;
+    let all = r#"while [ "$(ls "$HOME"/seen/*/whole | wc -l)" -lt 8 ]; do sleep 0.02; done
+"#;
+    let mark = answers(
+        r#"{\"mark\": \"hit\", \"false_alarms\": [], \"quotes\": []}"#,
+        0.02,
+    );
+    // The judge of the good case's answers says nothing that reads.
+    let odd = answers("no idea", 0.02);
+    let does = format!(
+        "{all}if grep -q 'right as it is' \"$seen/stdin\"; then {odd}; else {mark}; fi\n"
+    );
+    fs::write(desk.path("home/does"), does)?;
+    let plan = desk.plan()?;
+
+    let judged = desk.starts(None, MINUTE, Cents(100), |start| {
+        folder.judge(&plan, &ran.drawn, start)
+    })?;
+
+    assert_eq!(judged.spent.len(), 8);
+    assert_eq!(judged.missed.len(), 4);
+    for run in &ran.drawn.runs {
+        let scored = folder.judged(run.number)?.is_some();
+        assert_eq!(scored, run.case.to_string() == "wallet", "{run:?}");
+    }
+    let seen = desk.seen()?;
+    let keyed = seen
+        .iter()
+        .filter(|one| one.stdin.contains("names the guard"));
+    assert_eq!(keyed.count(), 4);
+    for Seen { stdin, argv, .. } in &seen {
+        for name in ["two-steps", "today", "Which is better?"] {
+            assert!(!stdin.contains(name) && !argv.contains(name), "{name}");
+        }
+    }
     Ok(())
 }

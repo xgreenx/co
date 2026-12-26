@@ -42,6 +42,14 @@ any = true
 question = [{ name = "owner", text = "Who owns the fact?", card = "cards/architect.md:1" }]
 "#;
 
+/// A claude that keeps its arguments, judges an answer that it is given as a hit, and answers anything else.
+const CLAUDE: &str = r#"#!/bin/sh
+printf '%s\n' "$@" >> "$HOME/argv"
+answer='a guard'
+grep -q '^You judge one answer' && answer='{\"mark\": \"hit\", \"false_alarms\": [], \"quotes\": [\"a guard\"]}'
+printf '{"type":"result","is_error":false,"result":"%s","modelUsage":{},"total_cost_usd":0.5}' "$answer"
+"#;
+
 /// A home without a research.
 struct Desk(TempDir);
 
@@ -75,10 +83,9 @@ impl Desk {
     }
 }
 
-/// Break: take a card from the working tree; tell an arm beside its number; start a round above the limit.
+/// Break: take a card from the working tree; start a round above the limit; leave the answers without their judges.
 #[test]
-fn a_round_gives_each_agent_its_role_s_card_and_ends_with_the_answers_by_number()
--> Outcome {
+fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome {
     let desk = Desk(tempfile::tempdir()?);
     let home = desk.0.path();
     fs::create_dir(home.join("tasks"))?;
@@ -97,10 +104,7 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_the_answers_by_number(
     checkout.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     fs::write(&card, "a card that nobody merged")?;
     fs::create_dir(home.join("bin"))?;
-    home.join("bin/claude").script(
-        "#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' \"$@\" >> \"$HOME/argv\"\nprintf '%s' \
-         '{\"type\":\"result\",\"is_error\":false,\"result\":\"a guard\",\"modelUsage\":{},\"total_cost_usd\":0.5}'\n",
-    )?;
+    home.join("bin/claude").script(CLAUDE)?;
     desk.co(&["new", "wallet"])?;
     desk.fills()?;
     let file = desk.wallet().join("research.toml");
@@ -135,9 +139,12 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_the_answers_by_number(
 
     fs::write(&file, plan.replace("runs = 3", "runs = 1"))?;
     let told = run()??;
-    assert!(told.starts_with("4 of 4 agents answered in "), "{told}");
-    assert!(told.contains(" s, for $2.00: "), "{told}");
-    assert!(!told.contains("new-way"), "{told}");
+    assert!(
+        told.starts_with("4 of 4 agents answered. The round took "),
+        "{told}"
+    );
+    assert!(told.contains(" s and $4.00: "), "{told}");
+    assert!(told.contains("| new-way | 2 | 2 | 2 | 0 | 0 |"), "{told}");
     for number in 1..=4 {
         let answer = desk.wallet().join(format!("round-1/answers/{number}.md"));
         assert_eq!(fs::read_to_string(answer)?, "a guard");
