@@ -353,9 +353,9 @@ pub struct Task {
     /// Where in `events` the links, messages and verdicts on each PR or other subject stand, in order.
     pub threads: HashMap<Subject, Vec<usize>>,
     /// The linked PRs that are for each plan row, by its id: `pr_rows` from the other side.
-    row_prs: HashMap<String, Vec<PullRequestRef>>,
+    pub row_prs: HashMap<String, Vec<PullRequestRef>>,
     /// Where in `events` the takes, the returns and the ends of each plan row stand, by its id, in order.
-    row_events: HashMap<String, Vec<usize>>,
+    pub row_events: HashMap<String, Vec<usize>>,
 }
 
 /// A note to the owner in a task's log.
