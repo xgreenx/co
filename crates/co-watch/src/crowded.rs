@@ -1080,17 +1080,20 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
             told.0
                 .retain(|pr| pr.repo != row.repo || open.iter().any(|one| one.pr == *pr));
             // Its author hears of a place, and goes on with other work until then.
-            // How far the tests are is asked only where somebody is to hear which one to join.
+            // How far the tests are and how large each is is asked only where somebody is to hear which one to join.
             let done = open.iter().filter(|one| !one.fork && one.done(now));
-            let tested = match done.count() > row.most_ready {
+            let is_full = done.count() > row.most_ready;
+            let tested = match is_full {
                 true => crowd.tested(&open, now),
                 false => BTreeMap::new(),
             };
             let in_line = crowd.line.drafts();
             let heard = crowd.staff.read(|index, roster| {
                 let mut look = Look::of((index, roster), &crowd.board, &open, now)
-                    .with_tested(tested)
-                    .with_sizes(&RowPlans { crowd, index }, row.most_points);
+                    .with_tested(tested);
+                if is_full {
+                    look = look.with_sizes(&RowPlans { crowd, index }, row.most_points);
+                }
                 look.done.retain(|one| !in_line.contains(&one.pr));
                 look.tells(row.most_ready, told)
             })?;
