@@ -8,12 +8,12 @@ use std::path::PathBuf;
 use std::process::{Command as Process, Stdio};
 
 use co_core::{Env, Home, ORIGIN_MAIN, Refusal, Sha};
+use co_github::FetchesMain as _;
 use co_sys::FileLock;
 use co_watch::followmain::{Comes, Followed, Follows};
 
 use super::head::HeadCheck;
 use crate::cmd::update::version::UNDER_WAY;
-use crate::main_head::FetchesMain as _;
 use crate::provenance::Provenance;
 
 /// How a line of a commit's message begins that keeps the checkout from it.

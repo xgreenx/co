@@ -5,8 +5,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner as _, Done, Env, GitDir, ORIGIN_MAIN, Refusal, Repo, Sha, System};
+use co_github::FetchesMain as _;
 
-use crate::main_head::{FetchesMain as _, MainHead};
+use crate::main_head::MainHead;
 
 /// How long one call of git may take.
 const CALL: Duration = Duration::from_secs(60);

@@ -6,11 +6,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner as _, Env, Home, ORIGIN_MAIN, Refusal, System};
-use co_github::Merging;
+use co_github::{FetchesMain as _, Merging};
 use co_review::merge::{Files, HeadFiles, MergeRequest};
 
 use super::check::Found;
-use crate::main_head::FetchesMain as _;
 use crate::provenance::Provenance;
 
 /// How long fetching and laying a tree may take, each step.
