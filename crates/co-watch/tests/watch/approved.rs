@@ -1,6 +1,7 @@
 //! The approved PRs still open: which one is told, when and to whom, what its line says it waits for, and what keeps a
 //! line back.
 
+use co_fixtures::github::APP_LOGIN;
 use std::sync::Arc;
 
 use co_core::{
@@ -12,10 +13,7 @@ use co_core::{
     PrState,
     StaffLimits,
     Verdict,
-    company::{
-        APP_LOGIN,
-        OWNER,
-    },
+    company::OWNER,
 };
 use co_fixtures::{
     github::{
@@ -83,7 +81,7 @@ fn open() -> Head {
         state: PrState::Open,
         draft: false,
         fork: false,
-        author: Login::from(&*APP_LOGIN),
+        author: Login::from(APP_LOGIN),
         member: false,
         base: "main".into(),
         deleted_base: None,

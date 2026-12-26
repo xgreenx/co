@@ -1,6 +1,7 @@
 //! `co pr link`, `hold` and `tag`: which checkout and member link a PR, the base where only the owner's
 //! account moves one, the review group only its author holds, a hold's order, and a tag's groups.
 
+use co_fixtures::github::APP_LOGIN;
 use std::{
     collections::BTreeSet,
     fs,
@@ -26,7 +27,6 @@ use co_core::{
     Verdict,
     WATCHER,
     company::{
-        APP_LOGIN,
         OWNER,
         OWNER_LOGIN,
     },
@@ -580,7 +580,7 @@ fn a_second_staffed_holder_of_the_position_lets_the_link_through() -> Outcome {
 #[test]
 fn where_only_the_owners_account_moves_a_base_a_stacked_pr_does_not_link() -> Outcome {
     let desk = Desk::open()?.with_second_repo()?;
-    let mut link = Pr::by(SECOND, &APP_LOGIN, "t1-base")?;
+    let mut link = Pr::by(SECOND, APP_LOGIN, "t1-base")?;
     link.pr.bot = true;
     let refusal = desk.co("developer").link(&desk.task, &link).refused();
     let asked = format!(

@@ -1,6 +1,7 @@
 //! `co pr link`, `merge`, `tag` and `diff` as `co` takes them on its command line: what each prints and
 //! writes.
 
+use co_fixtures::github::APP_LOGIN;
 use std::{
     collections::BTreeSet,
     fs::{
@@ -41,7 +42,6 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
-    company::APP_LOGIN,
     daemon::{
         Request,
         Route as _,
@@ -351,7 +351,7 @@ impl Case {
     /// 32, and fails on anything else; it writes each call's arguments to `gh.calls` in the tools folder.
     fn gh(&self, head: &str, base: &str) {
         let author = Author {
-            login: &APP_LOGIN,
+            login: APP_LOGIN,
             is_bot: false,
         };
         self.gh_by(head, base, &author);
@@ -914,7 +914,7 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
     });
     assert!(outside.contains(found), "{outside}");
     let ours = read(Author {
-        login: &APP_LOGIN,
+        login: APP_LOGIN,
         is_bot: true,
     });
     assert!(ours.contains("+fn next(row: &Row) {}"), "{ours}");
@@ -1518,7 +1518,7 @@ impl Joining {
             base_ref_name: "main",
             base_ref_oid: &head,
             author: Author {
-                login: &APP_LOGIN,
+                login: APP_LOGIN,
                 is_bot: true,
             },
             changed_files: 1,
