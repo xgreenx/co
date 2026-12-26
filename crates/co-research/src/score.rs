@@ -26,6 +26,7 @@ use crate::{
     RoundError,
     RoundFolder,
     RoundTable,
+    Today,
 };
 
 /// What an answer reached of its case's key.
@@ -231,9 +232,13 @@ fn marked((drawn, judged): &Marked) -> Vec<MarkedRun<'_>> {
 }
 
 impl Research {
-    /// The table of `plan` over the runs of each of its rounds, by the judges' words kept so far; none before the first
+    /// The table of `plan`, whose today's arm asks `today`, over the runs of each of its rounds, by the judges' words kept so far; none before the first
     /// round.
-    pub fn table(&self, plan: &Plan) -> Result<Option<RoundTable>, RoundError> {
+    pub fn table(
+        &self,
+        plan: &Plan,
+        today: &Today,
+    ) -> Result<Option<RoundTable>, RoundError> {
         let mut rounds = Vec::new();
         for round in self.rounds()? {
             rounds.extend(round.marked()?);
@@ -242,6 +247,6 @@ impl Research {
             return Ok(None);
         };
         let earlier: Vec<MarkedRun<'_>> = earlier.iter().flat_map(marked).collect();
-        Ok(Some(RoundTable::of(plan, &earlier, &marked(last))))
+        Ok(Some(RoundTable::of(plan, today, &earlier, &marked(last))))
     }
 }

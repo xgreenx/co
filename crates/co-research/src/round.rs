@@ -13,6 +13,7 @@ use thiserror::Error;
 use crate::{
     Research,
     ResearchToml,
+    Today,
     drawn::{
         Ended,
         RoundError,
@@ -60,9 +61,14 @@ pub struct Past {
 }
 
 impl Past {
-    /// The rounds of `research`, whose arms `plan` tells. A run or a judge that never ended counts as all it might
+    /// The rounds of `research`, whose arms `plan` tells and today's arm `today`: what that was asked in other words counts as
+    /// asked no more. A run or a judge that never ended counts as all it might
     /// spend.
-    pub fn of(research: &Research, plan: &Plan) -> Result<Past, RoundError> {
+    pub fn of(
+        research: &Research,
+        plan: &Plan,
+        today: &Today,
+    ) -> Result<Past, RoundError> {
         let mut past = Past::default();
         for round in research.rounds()? {
             for run in round.drawn()?.map(|drawn| drawn.runs).unwrap_or_default() {
@@ -74,7 +80,11 @@ impl Past {
                         past.steps.0 += arm.asks.steps();
                         past.steps.1 += dollars;
                     }
-                    past.asked.insert((run.arm, run.case));
+                    let case = plan.cases.iter().find(|case| case.name == run.case);
+                    let now = |(arm, case)| today.asks(arm, case, &run.asked);
+                    if arm.zip(case).is_none_or(now) {
+                        past.asked.insert((run.arm, run.case));
+                    }
                 }
             }
         }

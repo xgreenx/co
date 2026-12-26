@@ -27,6 +27,7 @@ mod run;
 mod score;
 mod seal;
 mod table;
+mod today;
 
 pub use config::ResearchToml;
 pub use drawn::{
@@ -98,3 +99,4 @@ pub use table::{
     MarkedRun,
     RoundTable,
 };
+pub use today::Today;

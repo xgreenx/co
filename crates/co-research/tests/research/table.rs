@@ -27,9 +27,17 @@ use co_research::{
     RoundFolder,
     RoundTable,
     Run,
+    Today,
 };
 
 type Outcome = Result<(), Box<dyn Error>>;
+
+/// Where the arm `today` asks `words` about each case.
+fn today_s(words: &str) -> Today {
+    let cases = ["wallet", "guard", "kept"];
+    let words = cases.map(|case| ((name("today"), name(case)), words.to_owned()));
+    Today(words.into())
+}
 
 fn name(text: &str) -> Name {
     text.parse().expect("a name")
@@ -98,8 +106,9 @@ fn an_arm_is_better_only_where_it_clears_the_bar() -> Outcome {
     let half = judged(KeyMark::Half, 0);
     let none = judged(KeyMark::None, 0);
     let alarm = judged(KeyMark::None, 2);
+    let hash = Arm::hash_of(["a"]);
     let run = |arm, case, judged: Option<_>| MarkedRun {
-        asked: "a",
+        asked: &hash,
         arm,
         case,
         ended: judged.map_or(&Ended::Late, |_| &Ended::Answered),
@@ -125,7 +134,7 @@ fn an_arm_is_better_only_where_it_clears_the_bar() -> Outcome {
         run(&few, &guard, Some(&hit)),
     ];
 
-    let table = RoundTable::of(&plan, &[], &scored);
+    let table = RoundTable::of(&plan, &today_s("a"), &[], &scored);
 
     let standings: Vec<ArmStands> =
         table.lines.iter().map(|line| line.standing).collect();
@@ -182,7 +191,7 @@ fn each_answer_is_judged_once_and_the_table_reads_the_words_kept() -> Outcome {
         number,
         arm: name("today"),
         case: name(case),
-        asked: "a".to_owned(),
+        asked: Arm::hash_of(["a"]),
         run: number,
         seconds: 90,
         cents: 25,
@@ -216,7 +225,7 @@ fn each_answer_is_judged_once_and_the_table_reads_the_words_kept() -> Outcome {
     assert_eq!(numbers, [3]);
 
     round.tell(&drawn)?;
-    let table = research.table(&plan)?.ok_or("no table")?;
+    let table = research.table(&plan, &today_s("a"))?.ok_or("no table")?;
 
     assert_eq!(
         table.lines[0].score,
@@ -251,7 +260,7 @@ fn runs(first: usize, arm: &str, cases: &[&str]) -> Vec<Run> {
             number: first + n,
             arm: name(arm),
             case: name(case),
-            asked: "a".to_owned(),
+            asked: Arm::hash_of(["a"]),
             run: n + 1,
             seconds: 60,
             cents: 10,
@@ -307,7 +316,7 @@ fn no_arm_stands_while_an_answer_has_no_score() -> Outcome {
     }
     round.tell(&drawn)?;
 
-    let table = research.table(&plan)?.ok_or("no table")?;
+    let table = research.table(&plan, &today_s("a"))?.ok_or("no table")?;
 
     assert_eq!(table.lines[1].standing, ArmStands::NoResultYet);
     assert_eq!(table.lines[0].score.unscored, 4);
@@ -339,7 +348,7 @@ fn an_arm_added_later_is_held_against_today_s_earlier_runs() -> Outcome {
     research.answered(&second, Some(KeyMark::Hit))?;
 
     let table = research
-        .table(&plan(&["today", "two-steps"])?)?
+        .table(&plan(&["today", "two-steps"])?, &today_s("a"))?
         .ok_or("no table")?;
 
     assert_eq!(table.lines[0].score.runs, 4);
@@ -372,7 +381,7 @@ fn a_run_that_tells_nothing_of_its_arm_is_in_no_score() -> Outcome {
         }
         research.next_round()?.tell(&before)?;
         let plan = plan(&["today", "two-steps"])?;
-        let table = research.table(&plan)?.ok_or("no table")?;
+        let table = research.table(&plan, &today_s("a"))?.ok_or("no table")?;
         assert_eq!(table.lines[1].standing, ArmStands::NoResultYet);
         assert_eq!(table.unscored(), 0);
 
@@ -381,7 +390,7 @@ fn a_run_that_tells_nothing_of_its_arm_is_in_no_score() -> Outcome {
         };
         research.answered(&after, Some(KeyMark::Hit))?;
 
-        let table = research.table(&plan)?.ok_or("no table")?;
+        let table = research.table(&plan, &today_s("a"))?.ok_or("no table")?;
         for ArmLine { arm, score, .. } in &table.lines {
             assert_eq!((score.runs, score.hits), (4, 4), "{ended:?}, {arm}");
         }
@@ -404,7 +413,7 @@ fn an_arm_below_the_bar_by_a_part_of_a_point_is_not_better() -> Outcome {
     let mut plan = plan(&["today", "two-steps"])?;
     for (bar, stands) in [(33, ArmStands::Better), (34, ArmStands::NotBetter)] {
         plan.bar.hits_percent = bar.try_into()?;
-        let table = research.table(&plan)?.ok_or("no table")?;
+        let table = research.table(&plan, &today_s("a"))?.ok_or("no table")?;
         assert_eq!(table.lines[1].standing, stands, "{bar}");
     }
     Ok(())
@@ -416,7 +425,7 @@ fn no_arm_is_better_than_a_today_that_never_answered() -> Outcome {
     let root = tempfile::tempdir()?;
     let research = Research::at(root.path(), &name("guard"));
     research.create()?;
-    assert!(research.table(&plan(&["today"])?)?.is_none());
+    assert!(research.table(&plan(&["today"])?, &today_s("a"))?.is_none());
     let cases = ["wallet", "guard", "wallet", "guard"];
     let mut drawn = Drawn {
         runs: runs(1, "two-steps", &cases),
@@ -429,7 +438,7 @@ fn no_arm_is_better_than_a_today_that_never_answered() -> Outcome {
     round.tell(&drawn)?;
 
     let table = research
-        .table(&plan(&["today", "two-steps"])?)?
+        .table(&plan(&["today", "two-steps"])?, &today_s("a"))?
         .ok_or("no table")?;
 
     assert_eq!(table.lines[1].score.hits, 4);
@@ -437,30 +446,36 @@ fn no_arm_is_better_than_a_today_that_never_answered() -> Outcome {
     Ok(())
 }
 
-/// Once the company asks something else, today's runs under the older words are none of today's. Break: add both up.
+/// Once the company asks something else, today's runs under the older words are none of today's, whether it was asked anew
+/// or not. Breaks: add both up; or hold an arm against words that nobody is asked any more.
 #[test]
 fn today_s_runs_under_older_words_are_left_out() -> Outcome {
     let root = tempfile::tempdir()?;
     let research = Research::at(root.path(), &name("guard"));
     research.create()?;
     let cases = ["wallet", "guard", "wallet", "guard"];
+    let plan = plan(&["today", "two-steps"])?;
     let older = Drawn {
-        runs: runs(1, "today", &cases),
+        runs: [runs(1, "today", &cases), runs(5, "two-steps", &cases)].concat(),
     };
-    research.answered(&older, Some(KeyMark::None))?;
+    research.answered(&older, Some(KeyMark::Hit))?;
+    let table = research.table(&plan, &today_s("b"))?.ok_or("no table")?;
+    assert_eq!(table.lines[0].score.runs, 0);
+    assert_eq!(table.lines[1].score.runs, 4);
+    assert_eq!(table.lines[1].standing, ArmStands::NoResultYet);
+
     let mut newer = Drawn {
         runs: runs(11, "today", &cases),
     };
     for run in &mut newer.runs {
-        run.asked = "b".to_owned();
+        run.asked = Arm::hash_of(["b"]);
     }
-    research.answered(&newer, Some(KeyMark::Hit))?;
+    research.answered(&newer, Some(KeyMark::None))?;
 
-    let table = research
-        .table(&plan(&["today", "two-steps"])?)?
-        .ok_or("no table")?;
+    let table = research.table(&plan, &today_s("b"))?.ok_or("no table")?;
 
     let today = &table.lines[0].score;
-    assert_eq!((today.runs, today.hits), (4, 4));
+    assert_eq!((today.runs, today.hits), (4, 0));
+    assert_eq!(table.lines[1].standing, ArmStands::Better);
     Ok(())
 }

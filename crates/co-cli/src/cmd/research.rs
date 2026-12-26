@@ -41,6 +41,7 @@ use co_research::{
     RoundError,
     Shares,
     Start,
+    Today,
     WITHIN,
 };
 use co_review::sets::Questions;
@@ -148,6 +149,7 @@ impl Command for ResearchCommand {
                 let plan = research.plan(&build.roles()?)?;
                 // While a round runs, its cost and the number of the next one are not known.
                 let _held = research.hold()?;
+                let today = plan.today(Questions::of(build)?.as_ref())?;
                 let store = ctx.company.store(&checked)?;
                 let session = ctx.company.session()?;
                 if !Directory::managed_by(store, session)? {
@@ -160,7 +162,7 @@ impl Command for ResearchCommand {
                     research: name.to_string(),
                     round: research.next_number()?,
                     cents: dollars.0.0,
-                    spent: Past::of(&research, &plan)?.cents().0,
+                    spent: Past::of(&research, &plan, &today)?.cents().0,
                     by: session.id.clone(),
                 };
                 let round = agreed.round;
@@ -175,7 +177,8 @@ impl Command for ResearchCommand {
                 let research = Research::at(&researches, &name);
                 let plan = research.plan(&build.roles()?)?;
                 let _held = research.hold()?;
-                let past = Past::of(&research, &plan)?;
+                let today = plan.today(Questions::of(build)?.as_ref())?;
+                let past = Past::of(&research, &plan, &today)?;
                 let part = Part { arms, cases };
                 let mut left = research.left(&plan)?;
                 let round = match plan.round(&part, &past) {
@@ -219,7 +222,7 @@ impl Command for ResearchCommand {
                 let mut ready = None;
                 if let Some(round) = round {
                     shares = round.shares(cap, answers);
-                    ready = Some(round.ready(Questions::of(build)?.as_ref())?);
+                    ready = Some(round.ready(&today)?);
                     research.begin(&plan, &part, &past)?;
                 }
                 let began = Instant::now();
@@ -268,27 +271,28 @@ impl Command for ResearchCommand {
                         tracing::warn!(%error, "co research: `co usage` does not count a step");
                     }
                 }
-                if let Some(table) = research.table(&plan)? {
+                if let Some(table) = research.table(&plan, &today)? {
                     ctx.out.print(table)?;
                 }
             }
             ResearchCommand::Show { name } => {
                 let research = Research::at(&researches, &name);
                 let plan = research.plan(&build.roles()?)?;
+                let today = plan.today(Questions::of(build)?.as_ref())?;
                 let questions = build.path().join(Setting::Questions.file());
                 let ordinary = fs::read_to_string(&questions).if_there();
                 let ordinary = ordinary
                     .map_err(|e| Refusal::new(format!("{}: {e}", questions.display())))?
                     .unwrap_or_default();
                 let next = Next {
-                    past: Past::of(&research, &plan)?,
+                    past: Past::of(&research, &plan, &today)?,
                     left: research.left(&plan)?.iter().map(|left| left.answers).sum(),
-                    questions: Questions::of(build)?,
+                    today: &today,
                     plan: &plan,
                     ahead: Budget::of(build)?.ahead(home, ctx.company.now()),
                     ordinary,
                 };
-                if let Some(table) = research.table(&plan)? {
+                if let Some(table) = research.table(&plan, &today)? {
                     ctx.out.print(format_args!("{table}\n"))?;
                 }
                 ctx.out.print(next.told(&settings)?)?;
@@ -304,8 +308,7 @@ struct Next<'p> {
     past: Past,
     /// The answers of the rounds before it that have no score yet.
     left: usize,
-    /// What the company asks its reviewers.
-    questions: Option<Questions>,
+    today: &'p Today,
     /// How far the accounts are ahead of their weeks.
     ahead: Result<Option<Ahead>, PaceError>,
     /// The questions that the company asks anyway.
@@ -318,7 +321,7 @@ impl Next<'_> {
             plan,
             past,
             left,
-            questions,
+            today,
             ahead,
             ordinary,
         } = self;
@@ -370,7 +373,7 @@ impl Next<'_> {
         if let Some(yes) = Yes::to(&price, settings, ahead) {
             told += &format!("{yes}\n");
         }
-        if let Err(refused) = round.ready(questions.as_ref()) {
+        if let Err(refused) = round.ready(today) {
             told += &format!("It can't start yet: {refused}\n");
         }
         Ok(told)

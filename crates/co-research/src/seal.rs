@@ -122,8 +122,8 @@ impl Arm {
         }
     }
 
-    /// Of `texts`, each with its length, so that no words move from one to the next unseen.
-    pub(crate) fn hash_of<'t>(texts: impl IntoIterator<Item = &'t str>) -> String {
+    /// The hash of `texts`, as a run keeps what it was asked: each with its length, so that no words move from one to the next unseen.
+    pub fn hash_of<'t>(texts: impl IntoIterator<Item = &'t str>) -> String {
         let mut hash = Sha256::new();
         for text in texts {
             hash.update((text.len() as u64).to_le_bytes());

@@ -27,6 +27,7 @@ use co_research::{
     Drawn,
     Ended,
     Left,
+    NoRound,
     Part,
     Past,
     Plan,
@@ -35,6 +36,7 @@ use co_research::{
     ResearchError,
     RoundError,
     Start,
+    Today,
 };
 use co_review::sets::Questions;
 use co_staff::agent::Cents;
@@ -177,7 +179,8 @@ impl Desk {
         let round = plan
             .round(&Part::default(), &Past::default())
             .expect("a round");
-        let ready = round.ready(questions)?;
+        let today = plan.today(questions)?;
+        let ready = round.ready(&today)?;
         let research = self.research().expect("the research");
         self.starts(within, each_step, |start| ready.run(&research, start))
     }
@@ -307,6 +310,29 @@ fn an_agent_sees_the_code_and_nothing_of_the_research() -> Outcome {
     Ok(())
 }
 
+/// Once the settings ask something else, today's arm was not asked: a plain round asks it again. Break: go by its name.
+#[test]
+fn today_s_arm_is_asked_again_once_co_asks_something_else() -> Outcome {
+    let desk = Desk::new(&answers("one contract", 0.01))?;
+    desk.round(MINUTE, Cents(100))?;
+    let (research, plan) = (desk.research()?, desk.plan()?);
+    let next = || -> Outcome<Result<BTreeSet<String>, NoRound>> {
+        let questions = Questions::of(&Build::at(desk.path("build")))?;
+        let past = Past::of(&research, &plan, &plan.today(questions.as_ref())?)?;
+        let round = plan.round(&Part::default(), &past);
+        Ok(round.map(|round| {
+            let arms = round.pairs().iter().map(|ask| ask.arm.name.to_string());
+            arms.collect()
+        }))
+    };
+    assert!(matches!(next()?, Err(NoRound::AllAsked)));
+
+    let other = QUESTIONS.replace("Who calls it?", "Who owns it?");
+    fs::write(desk.path("build/questions.toml"), other)?;
+    assert_eq!(next()??, BTreeSet::from(["today".to_owned()]));
+    Ok(())
+}
+
 /// Breaks: ask today's arm by a text of the research; leave out what a step before answered.
 #[test]
 fn today_s_arm_is_asked_what_co_asks_and_a_step_gets_the_answer_before_it() -> Outcome {
@@ -432,12 +458,12 @@ fn every_answer_has_a_judge_who_hears_the_key_and_no_arm() -> Outcome {
     fs::write(desk.path("home/does"), does)?;
     let plan = desk.plan()?;
 
-    let before = Past::of(&research, &plan)?;
+    let before = Past::of(&research, &plan, &Today::default())?;
     let judged = desk.starts(MINUTE, Cents(100), |start| {
         folder.judge(&plan, &mut ran.drawn, start)
     })?;
 
-    let past = Past::of(&research, &plan)?;
+    let past = Past::of(&research, &plan, &Today::default())?;
     // Four answers of one step and four of two, a cent each, and eight judges of two.
     let cents = [before, past].map(|past| {
         let cents = [past.steps.1, past.dollars].map(|dollars| (dollars * 100.0).round());

@@ -19,10 +19,8 @@ use co_core::{
     CommandRunner,
     Env,
     Home,
-    RoleKey,
     RunError,
 };
-use co_review::sets::Questions;
 use co_staff::agent::{
     AgentError,
     Answer,
@@ -47,8 +45,8 @@ use crate::{
     RoundError,
     RoundFolder,
     Run,
+    Today,
     code::{
-        Added,
         Code,
         Room,
     },
@@ -80,8 +78,7 @@ pub struct Start<'s> {
 pub struct Ready<'p> {
     round: Round<'p>,
     codes: HashMap<&'p Name, Code>,
-    /// What co asks today, by the role and the case.
-    today: HashMap<(&'p str, &'p Name), String>,
+    today: &'p Today,
     /// Holds the copies.
     _room: Room,
 }
@@ -117,9 +114,9 @@ struct End {
 }
 
 impl<'p> Round<'p> {
-    /// Gives each case's code its copy, and today's arm what the company asks by `questions`. What refuses the round here
+    /// Gives each case's code its copy, and today's arm its words in `today`. What refuses the round here
     /// has started no agent and left nothing in the research.
-    pub fn ready(self, questions: Option<&Questions>) -> Result<Ready<'p>, RoundError> {
+    pub fn ready(self, today: &'p Today) -> Result<Ready<'p>, RoundError> {
         let mut room = Room::open()?;
         let mut codes: HashMap<&Name, Code> = HashMap::new();
         for Ask { case, .. } in self.pairs() {
@@ -127,20 +124,9 @@ impl<'p> Round<'p> {
                 codes.insert(&case.name, room.code(&case.code)?);
             }
         }
-        let mut today: HashMap<(&str, &Name), String> = HashMap::new();
         for Ask { arm, case } in self.pairs() {
-            if arm.asks == Asks::Today {
-                let role = RoleKey::from(arm.role.as_str());
-                let mut asked = String::new();
-                if let (Some(all), Some(code)) = (questions, codes.get(&case.name)) {
-                    let texts = code.texts()?;
-                    let change: Vec<_> = texts.iter().map(Added::file).collect();
-                    asked = all.first_look(&role, &change);
-                }
-                if asked.is_empty() {
-                    return Err(RoundError::Unasked(arm.role.clone()));
-                }
-                today.insert((&arm.role, &case.name), asked);
+            if arm.asks == Asks::Today && today.words(arm, case).is_none() {
+                return Err(RoundError::Unasked(arm.role.clone()));
             }
         }
         Ok(Ready {
@@ -184,12 +170,7 @@ impl Ready<'_> {
                 return Err(RoundError::Cardless(arm.role.clone()));
             };
             let steps = match &arm.asks {
-                Asks::Today => self
-                    .today
-                    .get(&(arm.role.as_str(), &case.name))
-                    .map(String::as_str)
-                    .into_iter()
-                    .collect(),
+                Asks::Today => self.today.words(arm, case).into_iter().collect(),
                 Asks::Steps(steps) => steps.iter().map(String::as_str).collect(),
             };
             agents.push(Agent {

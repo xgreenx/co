@@ -4,6 +4,7 @@ use std::fs;
 
 use co_core::Build;
 use co_research::{
+    Arm,
     Broken,
     Dollars,
     Drawn,
@@ -18,6 +19,7 @@ use co_research::{
     ResearchError,
     ResearchToml,
     Run,
+    Today,
 };
 use co_staff::agent::Cents;
 
@@ -242,7 +244,7 @@ fn the_rounds_before_tell_what_was_answered_and_what_a_step_cost() {
         number: 1,
         arm: name(arm),
         case: name(SEEN[0]),
-        asked: "a".to_owned(),
+        asked: Arm::hash_of(["a"]),
         run: 1,
         seconds: 90,
         cents,
@@ -257,7 +259,9 @@ fn the_rounds_before_tell_what_was_answered_and_what_a_step_cost() {
     ];
     first.tell(&Drawn { runs }).unwrap();
     desk.research.next_round().unwrap();
-    let past = Past::of(&desk.research, &plan).unwrap();
+    let words = ((name("today"), name(SEEN[0])), "a".to_owned());
+    let today = Today([words].into());
+    let past = Past::of(&desk.research, &plan, &today).unwrap();
     assert_eq!(past.asked, self::past(&[("today", SEEN[0])]).asked);
     assert_eq!((past.steps, past.dollars), ((1, 1.2), 4.0));
 }

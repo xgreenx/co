@@ -66,9 +66,9 @@ impl Code {
         entries.map_err(ResearchError::unread(folder))
     }
 
-    /// Each file of it that is a text, by its path.
-    pub(crate) fn texts(&self) -> Result<Vec<Added>, ResearchError> {
-        let files = Code::files(&self.0)?.into_iter();
+    /// Each text among the files that a copy of the folder `from` gets, by its path there.
+    pub(crate) fn texts(from: &Path) -> Result<Vec<Added>, ResearchError> {
+        let files = Code::files(from)?.into_iter();
         Ok(files
             .filter_map(|(path, bytes)| {
                 Some(Added::whole(

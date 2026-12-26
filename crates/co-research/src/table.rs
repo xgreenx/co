@@ -3,10 +3,7 @@
 
 use std::{
     cmp::Ordering,
-    collections::{
-        BTreeSet,
-        HashMap,
-    },
+    collections::BTreeSet,
     fmt,
 };
 
@@ -18,6 +15,7 @@ use crate::{
     KeyMark,
     Name,
     Plan,
+    Today,
 };
 
 /// Fewer runs than this, or one case, and an arm has no result yet.
@@ -145,9 +143,11 @@ impl ArmScore {
 
 impl RoundTable {
     /// The table of `plan` over the runs of all its rounds, in their order: `earlier`, and `last`, the newest one, whose cost it
-    /// tells. A case that the plan has no more counts for nothing.
+    /// tells. A case that the plan has no more counts
+    /// for nothing, and so does what today's arm asked in other `words` than now.
     pub fn of(
         plan: &Plan,
+        words: &Today,
         earlier: &[MarkedRun<'_>],
         last: &[MarkedRun<'_>],
     ) -> RoundTable {
@@ -157,24 +157,16 @@ impl RoundTable {
             .filter(|case| case.decides)
             .map(|case| &case.name)
             .collect();
-        let today = plan.arms.iter().find(|arm| arm.asks == Asks::Today);
-        let all = || {
-            let runs = earlier.iter().chain(last);
-            runs.filter(|run| {
-                run.ended.tells() && plan.cases.iter().any(|case| &case.name == run.case)
-            })
-        };
-        // What co asked last about each case. A run of an older text is none of today's.
-        let newest: HashMap<&Name, &str> = all()
-            .filter(|run| today.is_some_and(|today| run.arm == &today.name))
-            .map(|run| (run.case, run.asked))
-            .collect();
+        // A run of today's arm under other words than those of now is none of today's.
         let runs = || {
-            all().filter(|run| {
-                today.is_none_or(|today| run.arm != &today.name)
-                    || newest.get(run.case) == Some(&run.asked)
+            earlier.iter().chain(last).filter(|run| {
+                let arm = plan.arms.iter().find(|arm| &arm.name == run.arm);
+                let case = plan.cases.iter().find(|case| &case.name == run.case);
+                let now = |(arm, case)| words.asks(arm, case, run.asked);
+                run.ended.tells() && arm.zip(case).is_some_and(now)
             })
         };
+        let today = plan.arms.iter().find(|arm| arm.asks == Asks::Today);
         let score = |arm: &Name, decides: bool| {
             ArmScore::of(
                 runs().filter(|run| run.arm == arm && kept.contains(run.case) == decides),
