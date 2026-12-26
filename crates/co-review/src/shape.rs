@@ -35,7 +35,6 @@ use co_store::{
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
-        ShapeTold,
         Take,
         Task,
         Tasks as _,
@@ -198,14 +197,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         {
             return Err(Refusal::new(format!("{pr} is not for row {}.", row.id())).into());
         }
-        let told = match looked {
-            Looked::Words(_) => task.shape_in_words(row.id()),
-            Looked::Code { .. } => task.shape_in_code(row.id()),
+        let (told, asked) = match looked {
+            Looked::Words(_) => (
+                task.shape_in_words(row.id()),
+                format!("row {} of {task_id}", row.id()),
+            ),
+            Looked::Code { pr, .. } => (task.shape_in_code(pr), pr.to_string()),
         };
         if let Some(told) = told {
             return Err(Refusal::new(format!(
-                "row {} of {task_id} had its question at {}: it is asked once.",
-                row.id(),
+                "{asked} had its question at {}: it is asked once.",
                 told.at
             ))
             .into());
@@ -410,8 +411,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }))
     }
 
-    /// What a reviewer in `role` reads before the code of `pr`, an architect alone: each answer about the
-    /// shape in words of its rows and about their code, on an earlier request too, and how to ask where a row has none. Empty for
+    /// What a reviewer in `role` reads before the code of `pr`, an architect alone: the answers about its rows' shapes in
+    /// words, those about their code on another request, named as such, and that about this code, else how to ask. Empty for
     /// anybody else.
     pub(crate) fn asks_code(
         &self,
@@ -424,14 +425,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let task_id: TaskId = task.id.parse().map_err(Refusal::of)?;
         let rows = task.rows_of(pr);
         let words = rows.iter().filter_map(|row| task.shape_in_words(row));
-        let mut answers: Vec<&ShapeTold> = words.collect();
-        for told in rows.iter().filter_map(|row| task.shape_in_code(row)) {
-            if !answers.contains(&told) {
-                answers.push(told);
-            }
-        }
+        let elsewhere = rows.iter().filter_map(|row| task.shape_elsewhere(row, pr));
+        let here = task.shape_in_code(pr);
         let mut text = String::new();
-        for told in answers {
+        for told in words.chain(elsewhere).chain(here) {
+            if let Some(other) = told.asked.pr.as_ref().filter(|other| *other != pr) {
+                let _ = writeln!(
+                    text,
+                    "The code of another request, {other}, had this answer:"
+                );
+            }
             let told = Told {
                 task: &task_id,
                 asked: &told.asked,
@@ -439,7 +442,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             };
             let _ = writeln!(text, "{told}");
         }
-        if let Some(row) = rows.iter().find(|row| task.shape_in_code(row).is_none()) {
+        if let Some(row) = rows.first().filter(|_| here.is_none()) {
             let _ = writeln!(
                 text,
                 "Ask one question about it first, in a clone at its head: `co shape ask {task_id} {row} --code {pr}`. An \

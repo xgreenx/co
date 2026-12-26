@@ -177,8 +177,8 @@ fn an_architect_reads_what_the_row_gives_and_what_is_decided_of_it() -> Outcome 
     Ok(())
 }
 
-/// Breaks: let anybody ask; keep the architects from it, who review the row; ask twice at one moment, as on the code of a
-/// second request; or never again where no answer came in time.
+/// Breaks: let anybody ask; keep the architects from it, who review the row; ask twice at one moment, or never on
+/// the code of a second request; or never again where no answer came in time.
 #[test]
 fn the_owner_of_a_row_asks_once_at_each_moment() -> Outcome {
     let desk = desk()?;
@@ -211,13 +211,14 @@ fn the_owner_of_a_row_asks_once_at_each_moment() -> Outcome {
         "the other moment"
     );
     desk.answered(Some(ONE), Some(ANOTHER))?;
+    assert!(refused("dev-9", "Oven", code)?.contains("it is asked once"));
     desk.links_oven(LATER)?;
     let later = pull(LATER);
     let code = Looked::Code {
         pr: &later,
         files: &[],
     };
-    assert!(refused("dev-9", "Oven", code)?.contains("it is asked once"));
+    assert!(desk.posed("dev-9", "Oven", code)?.is_ok(), "other code");
     Ok(())
 }
 

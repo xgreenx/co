@@ -558,8 +558,9 @@ fn a_research_is_held_by_one_run_until_it_ends() -> Outcome {
 /// Breaks: write down what a round costs only once an agent or a judge has ended, and one that is killed costs nothing.
 #[test]
 fn what_a_round_may_cost_is_written_down_before_anybody_starts() -> Outcome {
+    // The file is replaced meanwhile, and `cp` leaves out one that is replaced between its look and its opening.
     let desk = Desk::new(&format!(
-        "cp \"$HOME/../guard/round-1/drawn.json\" \"$seen/drawn\"\n{}",
+        "cat \"$HOME/../guard/round-1/drawn.json\" > \"$seen/drawn\"\n{}",
         answers("a guard", 0.01)
     ))?;
 
