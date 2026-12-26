@@ -1322,7 +1322,13 @@ fn a_request_stands_since_github_first_told_it_so() {
 
     desk.now = began + Duration::from_secs(310);
     let behind = github_aside(MergeStatus::Behind);
-    let moved = desk.look(&behind, &mut NoCarry, &same, &moved(Kind::Push));
+    let mut pushed = MovedRepos::default();
+    pushed.hear(&GitHubEvent {
+        branch: Some("main".to_owned()),
+        number: None,
+        ..event(Kind::Push)
+    });
+    let moved = desk.look(&behind, &mut NoCarry, &same, &pushed);
     assert_eq!(stood(&moved).since, desk.now);
 }
 
