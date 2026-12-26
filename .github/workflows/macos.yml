@@ -30,8 +30,9 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  # Main is not tested while a build of it waits for a machine: that build's end starts this workflow again. Nor is a commit
-  # tested twice: many runs of the build may end while one commit is the newest. Where GitHub does not say, the tests run.
+  # Main is not tested while a run of its build goes on, whose job for the machine may come only later: that run's end starts
+  # this workflow again. Where main had no test for six hours, it is tested all the same. A commit is tested once, however
+  # many runs of the build end while it is the newest. Where GitHub does not say, the tests run.
   due:
     name: Whether main is tested now
     if: github.event_name == 'workflow_run'
@@ -44,37 +45,43 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      ENDED: ${{ github.event.workflow_run.id }}
     steps:
-      - name: Look for a build that waits and for tests of this commit
+      - name: Look for tests of this commit and for a build that goes on
         id: due
         continue-on-error: true
         run: |
-          jobs() {
-            gh api "repos/$GH_REPO/actions/runs/$1/jobs" --jq "$2"
+          # Prints the job of the runs `$1` that tested something, where one did: a run that stood back passed too, but no
+          # job of it had a macOS machine.
+          tested() {
+            for run in $1; do
+              job=$(gh api "repos/$GH_REPO/actions/runs/$run/jobs" --jq '[.jobs[]
+                | select((.name | startswith("Lints and tests on macOS")) and .runner_id > 0 and .conclusion != "cancelled").html_url][0] // ""')
+              if [ -n "$job" ]; then
+                echo "$job"
+                return
+              fi
+            done
           }
-          runs=$(gh run list --workflow release.yml --branch main --limit 30 --json databaseId,status \
-            --jq '.[] | select(.status != "completed").databaseId')
-          for run in $runs; do
-            build=$(jobs "$run" '.jobs[]
-              | select((.name | startswith("Build")) and (.status | IN("queued", "pending", "waiting"))).html_url')
-            if [ -n "$build" ]; then
-              echo "::notice::a build waits for a machine: $build"
-              echo "tests=no" >> "$GITHUB_OUTPUT"
-              exit
-            fi
-          done
-          # A run that stood back passed too: only a job that had a macOS machine tested something.
+          stand_back() {
+            echo "::notice::$1"
+            echo "tests=no" >> "$GITHUB_OUTPUT"
+            exit
+          }
           runs=$(gh run list --workflow macos.yml --commit "$GITHUB_SHA" --limit 30 --json databaseId \
             --jq '.[] | select(.databaseId != (env.GITHUB_RUN_ID | tonumber)).databaseId')
-          for run in $runs; do
-            tested=$(jobs "$run" '.jobs[]
-              | select((.name | startswith("Lints and tests on macOS")) and .runner_id > 0 and .conclusion != "cancelled").html_url')
-            if [ -n "$tested" ]; then
-              echo "::notice::this commit is tested already: $tested"
-              echo "tests=no" >> "$GITHUB_OUTPUT"
-              exit
-            fi
-          done
+          job=$(tested "$runs")
+          [ -z "$job" ] || stand_back "this commit is tested already: $job"
+          build=$(gh run list --workflow release.yml --branch main --limit 30 --json databaseId,status,url \
+            --jq '[.[] | select(.status != "completed" and .databaseId != (env.ENDED | tonumber)).url][0] // ""')
+          [ -n "$build" ] || exit 0
+          # Only a run of more than two minutes, or one that goes on, can have tested main.
+          runs=$(gh run list --workflow macos.yml --branch main --limit 100 --json databaseId,status,startedAt,updatedAt \
+            --jq '.[] | select(.databaseId != (env.GITHUB_RUN_ID | tonumber) and (.startedAt | fromdate) > now - 6 * 3600
+              and (.status != "completed" or (.updatedAt | fromdate) - (.startedAt | fromdate) > 120)).databaseId')
+          job=$(tested "$runs")
+          [ -z "$job" ] || stand_back "a build goes on, and its end starts this again: $build"
+          echo "::notice::main had no test on macOS for six hours, so it is tested beside a build: $build"
 
   # GitHub gives a job up when no macOS machine takes it within 15 minutes. Its result is `abandoned`,
   # which GitHub's documentation does not list, or `cancelled`, and it hands on no output: the next one tries again. A job
