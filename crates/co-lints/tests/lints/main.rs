@@ -2,8 +2,10 @@
 
 mod apart;
 mod change;
+mod guards;
 mod layers;
 mod rules;
+mod solidity;
 mod standing;
 
 use co_lints::{

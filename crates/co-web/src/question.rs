@@ -24,10 +24,7 @@ use co_page::{
     day::DayRoute,
     decisions::DecisionsRoute,
     deploys::DeploysRoute,
-    disk::{
-        AskDisk,
-        DiskRoute,
-    },
+    disk::DiskRoute,
     follow::{
         FollowRoute,
         Marks,
@@ -176,12 +173,10 @@ pub(crate) const QUESTIONS: [Question; 24] = [
         Holds::Nothing,
         include_str!("../answers/page.switches.json"),
     ),
-    Question {
-        name: DiskRoute::NAME,
-        sample: include_str!("../answers/disk.look.json"),
-        holds: Holds::Secret,
-        read: |fields, daemon, _| answer::<DiskRoute>(&fields.disk()?, daemon),
-    },
+    Question::whole::<DiskRoute>(
+        Holds::Secret,
+        include_str!("../answers/disk.look.json"),
+    ),
     Question::of::<TalkRoute>(Holds::Nothing, include_str!("../answers/page.talk.json")),
     Question::whole::<MailRoute>(
         Holds::Nothing,
@@ -317,8 +312,8 @@ impl Question {
         }
     }
 
-    /// Whether the pages share one copy of its answer, by whose tag each asks for it again. A copy of the others would
-    /// begin no new look, and hold an old free space.
+    /// Whether the pages share one copy of its answer, by whose tag each asks for it again. A copy of the disk's
+    /// would hold an old free space.
     pub(crate) fn shares(self) -> bool {
         !self.waits() && self.name != DiskRoute::NAME
     }
@@ -457,12 +452,6 @@ impl Fields {
         topics
             .collect::<Result<_, _>>()
             .map_err(|_| NoAnswer::Unfit)
-    }
-
-    /// What a page asks of the disk: the last look, unless it asks for another.
-    fn disk(mut self) -> Result<AskDisk, NoAnswer> {
-        let again = !self.0.is_empty() && self.take("again")?;
-        self.none().map(|()| AskDisk { again })
     }
 
     /// Takes out the value of the field `name`, which has to be there.

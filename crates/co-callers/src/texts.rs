@@ -31,7 +31,7 @@ pub struct Files<'c> {
 
 impl Files<'_> {
     /// The path of each, one a line; a path with a line's end in it is in quotes.
-    pub(crate) fn paths(&self) -> Result<String, RunError> {
+    pub fn paths(&self) -> Result<String, RunError> {
         let command = Command::git(
             ["ls-tree", "-r", "--name-only", &self.commit.to_string()],
             GIT,
