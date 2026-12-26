@@ -39,7 +39,7 @@ use clap::Subcommand;
 use co_command::ghapp::handed::ByDaemon;
 use co_core::daemon::{Socket, ask};
 use co_core::{Build, Config, Decision, MANAGER, PullRequestRef, Refusal, TEAM_LEAD, TaskId, Verdict, WATCHER};
-use co_github::{Carry, Gh, Git, GitHub, Lent, MainRow};
+use co_github::{Carry, Gh, Git, Lent, MainRow};
 use co_ledger::ConsentError;
 use co_ledger::stages::{self, Stages, StagesRoute};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
