@@ -91,6 +91,15 @@ impl Program {
         }
     }
 
+    /// The starter's words that keep it to what the project holds: npx would otherwise fetch the registry's newest
+    /// Playwright, past any lockfile, and run it here.
+    fn installed_only(self) -> &'static [&'static str] {
+        match self {
+            Program::Cargo | Program::Forge => &[],
+            Program::Playwright => &["--yes=false"],
+        }
+    }
+
     /// Its commands that act on a registry in the owner's name: no member starts them. The refusal is a hint to the
     /// member; what stops a publish is that no member's settings or folders hold the owner's token.
     fn owners(self) -> &'static [&'static str] {
@@ -296,6 +305,7 @@ impl StartCommand {
         // `bin/co` set the variable for this call alone: a co the program runs from another checkout serves its own.
         let (first, before) = program.start();
         let started = process::Command::new(first)
+            .args(program.installed_only())
             .args(before)
             .args(words)
             .env_clear()
