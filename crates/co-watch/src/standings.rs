@@ -55,7 +55,7 @@ pub struct Told {
     folds: BTreeMap<String, Fold>,
 }
 
-/// What was read of an open task. It stands until the task, a request of it or its repository's commits move.
+/// What was read of an open task. It stands until the task, a request of it or the branch of its merge moves.
 #[derive(Clone, Debug)]
 struct Fold {
     read: Timestamp,
@@ -82,8 +82,8 @@ pub struct MovedRepos {
     heads: BTreeSet<(Repo, Sha)>,
     /// The branches that were pushed to.
     pushed: BTreeSet<(Repo, String)>,
-    /// Those where a branch or a pull request moved, on which hangs which earlier verdicts count.
-    commits: BTreeSet<Repo>,
+    /// The requests that an event of their own moved, on which hangs which earlier verdicts count.
+    changed: BTreeSet<PullRequestRef>,
     /// The requests somebody may have written on or pushed to.
     spoken: BTreeSet<PullRequestRef>,
 }
@@ -101,8 +101,8 @@ impl MovedRepos {
             .extend(event.branch.clone().map(|branch| (event.repo.clone(), branch)));
         self.named.extend(request.clone());
         self.heads.extend(head);
-        if matches!(event.kind, Kind::PullRequest | Kind::Push) {
-            self.commits.insert(event.repo.clone());
+        if event.kind == Kind::PullRequest {
+            self.changed.extend(request.clone());
         }
         if !matches!(event.kind, Kind::CheckRun | Kind::CheckSuite | Kind::WorkflowRun) {
             self.spoken.extend(request);
@@ -117,12 +117,15 @@ impl MovedRepos {
 
     /// Whether an event may have moved the merge state of `pr`, whose checks are `ci`.
     fn moves(&self, pr: &PullRequestRef, ci: Option<&Ci>) -> bool {
-        let by_commit = |ci: &Ci| {
-            let at = |named: &(Repo, Sha)| named.0 == pr.repo && named.1 == ci.head;
-            let into = |pushed: &(Repo, String)| pushed.0 == pr.repo && pushed.1 == ci.base;
-            self.heads.iter().any(at) || self.pushed.iter().any(into)
-        };
-        self.any.contains(&pr.repo) || self.named.contains(pr) || ci.is_some_and(by_commit)
+        let at = |ci: &Ci| self.heads.contains(&(pr.repo.clone(), ci.head.clone()));
+        self.any.contains(&pr.repo) || self.named.contains(pr) || self.shifts(pr, ci) || ci.is_some_and(at)
+    }
+
+    /// Whether `pr`, whose checks are `ci`, or the branch it merges into moved: any of its repository while `ci` is
+    /// untold.
+    fn shifts(&self, pr: &PullRequestRef, ci: Option<&Ci>) -> bool {
+        let under = |(repo, branch): &(Repo, String)| *repo == pr.repo && ci.is_none_or(|ci| ci.base == *branch);
+        self.changed.contains(pr) || self.pushed.iter().any(under)
     }
 
     fn add(&mut self, others: &MovedRepos) {
@@ -130,7 +133,7 @@ impl MovedRepos {
         self.named.extend(others.named.iter().cloned());
         self.heads.extend(others.heads.iter().cloned());
         self.pushed.extend(others.pushed.iter().cloned());
-        self.commits.extend(others.commits.iter().cloned());
+        self.changed.extend(others.changed.iter().cloned());
         self.spoken.extend(others.spoken.iter().cloned());
     }
 }
@@ -479,7 +482,7 @@ impl Look<'_> {
         self.outside.now.duration_since(fold.read).unsigned_abs() < PERIOD
             && task
                 .unsettled()
-                .all(|pr| !stale.contains(pr) && !self.moved.commits.contains(&pr.repo) && same(pr))
+                .all(|pr| !stale.contains(pr) && !self.moved.shifts(pr, checks.get(pr)) && same(pr))
     }
 
     /// Asks `recorder` all that tells whose move `task` is and what its requests lack: the reviews at the head its

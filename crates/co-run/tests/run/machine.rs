@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use co_fixtures::Program as _;
-use co_run::{Job, Machine, Parcel, Stays};
+use co_run::{Job, Machine, Parcel, Reach, Stays};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -50,7 +50,7 @@ impl Bench {
         let path = self.folder.path().join("call");
         path.script(&format!("#!/bin/sh\n{script}"))?;
         Ok(Machine {
-            call: vec![path.display().to_string()],
+            call: Reach::Program(vec![path.display().to_string()]),
             opens: Duration::from_secs(20),
             silent: Duration::from_secs(20),
             kept: self.kept,
@@ -199,6 +199,21 @@ fn a_machine_that_is_closed_or_silent_ran_nothing() -> Outcome {
     Ok(())
 }
 
+/// The answers are those of `server/host/job.py`, to a red run and to an order that it does not take. Breaks: read the end
+/// from another line; call a machine that refuses closed.
+#[test]
+fn the_server_s_own_words_are_read() -> Outcome {
+    let bench = Bench::cargo()?;
+    let red = "started 71011 4162e06460dee061873f94ced2ce9904\ntest result: FAILED. 3 passed; 1 failed\n\nended \
+               4162e06460dee061873f94ced2ce9904 101 0";
+    assert_eq!(bench.says(&[red], 101)?.0, Ok(101));
+    assert_eq!(
+        bench.says(&["refused: no such way of sending"], 1)?.0,
+        here("the other machine refuses the job: no such way of sending")
+    );
+    Ok(())
+}
+
 /// Break: give each line before the job's start the time of the first one.
 #[test]
 fn a_run_waits_for_its_place_longer_than_a_machine_has_to_open() -> Outcome {
@@ -336,7 +351,9 @@ fn the_call_goes_to_an_address_and_trusts_the_pinned_key_alone() -> Outcome {
         assert_eq!(Machine::of(folder.path()), Err(refused), "{no_address:?}");
     }
     fs::write(&address, "192.0.2.7\n")?;
-    let call = Machine::of(folder.path())?.call;
+    let Reach::Program(call) = Machine::of(folder.path())?.call else {
+        panic!("a program makes the call");
+    };
     let done = Command::new(&call[0]).arg("-G").args(&call[1..]).output()?;
     let said = String::from_utf8(done.stdout)?;
     let known = format!("userknownhostsfile {}/known_hosts", folder.path().display());

@@ -205,6 +205,7 @@ const VALUED: &[&str] = &[
     "--logfile",
     "--config",
     "-Z",
+    "-C",
     "-D",
 ];
 
@@ -258,14 +259,38 @@ struct Cargo<'c> {
     options: Vec<(&'c str, Option<&'c str>)>,
 }
 
+/// A program's command line, read as cargo or forge reads it.
+pub trait CommandLine {
+    /// Where the program's own command stands: the first word after its name that is neither an option nor the value of
+    /// one of cargo's options or of `valued`.
+    fn verb_at(&self, valued: &[&str]) -> Option<usize>;
+}
+
+impl CommandLine for [String] {
+    fn verb_at(&self, valued: &[&str]) -> Option<usize> {
+        let mut at = 1;
+        while let Some(word) = self.get(at) {
+            if !word.starts_with('-') {
+                return Some(at);
+            }
+            let takes = VALUED.contains(&word.as_str()) || valued.contains(&word.as_str());
+            at += if takes { 2 } else { 1 };
+        }
+        None
+    }
+}
+
 impl<'c> Cargo<'c> {
     fn of(command: &'c [String]) -> Option<Cargo<'c>> {
-        let mut words = command.iter().map(String::as_str);
-        if words.next() != Some("cargo") {
+        if command.first().map(String::as_str) != Some("cargo") {
             return None;
         }
+        let at = command.verb_at(&[])?;
+        let (before, after) = command.split_at(at);
+        let (verb, after) = after.split_first()?;
+        let mut words = before[1..].iter().chain(after).map(String::as_str);
         let mut cargo = Cargo {
-            verb: words.next()?,
+            verb,
             whole: false,
             crates: Vec::new(),
             names: Vec::new(),
@@ -423,6 +448,11 @@ impl Lanes {
         self.leaves.as_ref()
     }
 
+    /// The folder of the other machine, below the home folder.
+    pub fn machine(&self) -> Option<&Path> {
+        self.leaves.as_ref()?.machine.as_deref()
+    }
+
     /// The folder of the machine that takes the runs of `repo`, below the home folder, with what may leave; none where a
     /// script sends them, or nothing does.
     pub fn sends(&self, repo: &Repo) -> Option<(&Leaves, Option<&Path>)> {
@@ -469,13 +499,19 @@ impl Lanes {
         self.programs.iter().any(|program| program.starts(command))
     }
 
-    /// Whether a member starts `command` through the queue alone: the queue starts it, or the build in it, and the
-    /// settings don't leave it to be started by hand. One that asks for its help, its version or a list of its tests is free.
+    /// Whether a member starts `command` through the queue alone, where the settings name what is started by hand: as
+    /// [`Lanes::queues`] says.
     pub fn queued_only(&self, command: &[String]) -> bool {
+        self.by_hand.is_some() && self.queues(command)
+    }
+
+    /// Whether `command` goes into the queue: the queue starts it, or the build in it, and the settings don't leave it to
+    /// be started by hand. One that asks for its help, its version or a list of its tests is free.
+    pub fn queues(&self, command: &[String]) -> bool {
         let asks = |word: &String| ["--help", "-h", "--version", "-V", "--list"].contains(&word.as_str());
         let own = command.iter().take_while(|word| *word != "--");
         let builds = |run: ProgramRun| self.starts(&run.build);
-        let queued = self.by_hand.is_some() && (self.starts(command) || ProgramRun::of(command).is_some_and(builds));
+        let queued = self.starts(command) || ProgramRun::of(command).is_some_and(builds);
         queued && !self.free(command) && !own.into_iter().any(asks)
     }
 

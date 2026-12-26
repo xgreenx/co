@@ -13,8 +13,6 @@ use co_core::{
     At, Blocker, Body, Build, Command, CommandRunner, Config, Decision, Done, Joined, Limit, Moved, Never, Orbit,
     PrLinked, PrSettled, PrState, Refusal, Resolved, RouteName, Routing, RunError, StaffLimits, StoreJson, TaskId,
 };
-use co_fixtures::github::{Batch, FakeGitHub};
-use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::{commit_id, pull};
 use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, BoardError, Boards, Form, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
@@ -381,18 +379,21 @@ fn the_table_lists_each_task_and_its_open_prs() -> Outcome {
     };
     folder.append(&task, "manager", linked(URL), None)?;
     folder.append(&task, "manager", linked(FIRST), None)?;
+    let merged = PrSettled {
+        url: pull(URL),
+        state: PrState::Merged,
+    };
+    folder.append(&task, "manager", merged, None)?;
     let broken = folder.store.root().join("T-0099");
     fs::create_dir_all(&broken)?;
     fs::write(broken.join("events.jsonl"), "no event\n")?;
-    let mut github = FakeGitHub::new();
-    github.states.insert(URL.into(), PrState::Merged);
     let board = Board::of(&folder.store, &StaffLimits::default())?;
     let decisions = BTreeMap::from([(task.clone(), 2)]);
     let board = board.with_decisions(&decisions);
     assert_eq!(board.tasks[0].decisions, 2);
     let since = &board.tasks[0].prs[1].turn.since;
     let error = board.unreadable.get("T-0099").ok_or("T-0099 reads as unreadable")?;
-    let table = Table::of(&folder.store, &github, Path::new(LOG), &decisions)?;
+    let table = Table::of(&folder.store, Path::new(LOG), &decisions)?;
     assert_eq!(
         table.to_string(),
         format!(
@@ -587,7 +588,6 @@ fn the_board_lists_the_questions_that_hold_a_task() -> Outcome {
     let printed = |questions: Asked| -> Result<_, BoardError> {
         let boards = Boards {
             store: Arc::new(ReadStore::folder(folder.store.root().to_owned())),
-            github: Arc::new(FakeGitHub::new()),
             publish_log: LOG.into(),
             limits: StaffLimits::default(),
             decisions: Box::new(|_| BTreeMap::new()),
@@ -630,37 +630,9 @@ fn a_task_s_page_names_the_question_that_holds_it_or_says_it_is_not_known() -> O
     Ok(())
 }
 
-/// A table GitHub cannot answer for lists each PR by its turn, and logs why it holds no PR state.
+/// A PR prints as co's sync recorded it, and an open one its move. Break: print the move of a closed one.
 #[test]
-fn a_table_without_githubs_states_says_why() -> Outcome {
-    let folder = Folder::open()?;
-    let task = folder.create("Gate dry run")?;
-    let linked = PrLinked {
-        url: pull(URL),
-        author: String::new(),
-    };
-    folder.append(&task, "manager", linked, None)?;
-    let github = FakeGitHub {
-        failing: [Batch::PrStates].into(),
-        ..FakeGitHub::new()
-    };
-    let (table, said) = Warnings::during(|| Table::of(&folder.store, &github, Path::new(LOG), &BTreeMap::new()));
-    assert!(
-        table?
-            .to_string()
-            .contains(&format!("  {URL}  waiting on author since "))
-    );
-    assert!(
-        said.contains("without GitHub's state") && said.contains("HTTP 502"),
-        "{said}"
-    );
-    Ok(())
-}
-
-/// A PR co's sync recorded merged is final: the table prints it merged without asking GitHub, which it asks only for
-/// the rest, a closed PR among them since it can reopen. Break: ask GitHub for every PR, and the merged one is asked.
-#[test]
-fn the_table_asks_github_only_for_prs_the_store_does_not_hold_as_merged() -> Outcome {
+fn the_table_prints_each_pr_as_the_store_recorded_it() -> Outcome {
     let folder = Folder::open()?;
     let task = folder.create("Gate dry run")?;
     let open = "https://github.com/ada/company/pull/11";
@@ -675,10 +647,7 @@ fn the_table_asks_github_only_for_prs_the_store_does_not_hold_as_merged() -> Out
         let settled = PrSettled { url: pull(url), state };
         folder.append(&task, "manager", settled, None)?;
     }
-    let mut github = FakeGitHub::new();
-    github.states.insert(FIRST.into(), PrState::Closed);
-    let table = Table::of(&folder.store, &github, Path::new(LOG), &BTreeMap::new())?.to_string();
-    assert_eq!(github.batched(Batch::PrStates), [FIRST, open]);
+    let table = Table::of(&folder.store, Path::new(LOG), &BTreeMap::new())?.to_string();
     let lines: Vec<&str> = table.lines().skip(1).collect();
     assert_eq!(lines[..2], [format!("  {URL}  merged"), format!("  {FIRST}  closed")]);
     assert!(
@@ -688,7 +657,7 @@ fn the_table_asks_github_only_for_prs_the_store_does_not_hold_as_merged() -> Out
     Ok(())
 }
 
-/// A link the store spells in capitals is shown in its one spelling, with the state GitHub tells of its PR. Break: keep
+/// A link the store spells in capitals is shown in its one spelling, with the state recorded of its PR. Break: keep
 /// the capitals of a stored link.
 #[test]
 fn a_link_spelt_in_capitals_shows_its_pr_s_state() -> Outcome {
@@ -702,10 +671,12 @@ fn a_link_spelt_in_capitals_shows_its_pr_s_state() -> Outcome {
     folder.append(&task, "manager", linked, None)?;
     let log = folder.store.root().join(&task).join("events.jsonl");
     fs::write(&log, fs::read_to_string(&log)?.replace(URL, spelt))?;
-    let mut github = FakeGitHub::new();
-    github.states.insert(URL.into(), PrState::Closed);
-
-    let table = Table::of(&folder.store, &github, Path::new(LOG), &BTreeMap::new())?.to_string();
+    let closed = PrSettled {
+        url: pull(URL),
+        state: PrState::Closed,
+    };
+    folder.append(&task, "manager", closed, None)?;
+    let table = Table::of(&folder.store, Path::new(LOG), &BTreeMap::new())?.to_string();
 
     assert_eq!(table.lines().nth(1), Some(format!("  {URL}  closed").as_str()));
     Ok(())
@@ -756,7 +727,7 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
             (&ids[1], None, None)
         ]
     );
-    let table = Table::of(&folder.store, &FakeGitHub::new(), Path::new(LOG), &BTreeMap::new())?.to_string();
+    let table = Table::of(&folder.store, Path::new(LOG), &BTreeMap::new())?.to_string();
     let orbits: Vec<&str> = table.lines().take(3).map(|line| &line[..5]).collect();
     assert_eq!(orbits, ["now  ", "later", "-    "]);
 
@@ -771,7 +742,7 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
         keys: vec![ids[1].parse()?, ids[0].parse()?, ids[2].parse()?],
     };
     folder.store.write(|write| write.add_rows(&[order], "order"))?;
-    let table = Table::of(&folder.store, &FakeGitHub::new(), Path::new(LOG), &BTreeMap::new())?.to_string();
+    let table = Table::of(&folder.store, Path::new(LOG), &BTreeMap::new())?.to_string();
     let lines = table.lines().take(3).map(|line| line.split_whitespace().take(2));
     let places: Vec<String> = lines.map(|words| words.collect::<Vec<_>>().join(" ")).collect();
     assert_eq!(

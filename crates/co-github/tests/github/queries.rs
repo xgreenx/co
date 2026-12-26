@@ -178,23 +178,6 @@ fn the_states_of_many_prs_are_one_question_and_one_github_cannot_resolve_drops_a
     assert!(query.contains("fragment State on PullRequest"));
 }
 
-/// A link carries whether GitHub marks the PR a draft. Breaks: leave `is_draft` out of the link, and the draft reads as
-/// ready; give one PR the answer to another of its batch, and the ready one reads as the draft.
-#[test]
-fn a_link_reads_whether_github_marks_the_pr_a_draft() {
-    let prs = [1, 2].map(|n| reference(&format!("https://github.com/acme/site/pull/{n}")));
-    let field = |i: usize, draft: bool| {
-        format!(
-            r#""p{i}": {{"pullRequest": {{"state": "OPEN", "isDraft": {draft}, "author": {{"login": "x", "__typename": "User"}}}}}}"#
-        )
-    };
-    let reply = format!(r#"{{"data": {{{}, {}}}}}"#, field(0, true), field(1, false));
-    let script = ScriptedGh::new(&[unresolved(reply)]);
-    let links = script.gh().links(&prs).expect("the links");
-    let drafts: Vec<bool> = links.values().map(|link| link.draft).collect();
-    assert_eq!(drafts, [true, false]);
-}
-
 /// One query tells the stacks of all: a PR stands on the open PR its own repository's base branch heads, not on a fork's
 /// from a branch of that name; on none where it is based on `main`, though a fork's PR may head a `main` of its own; and
 /// on none whose branch is gone. Breaks: take the first PR listed; drop the default-branch test.
