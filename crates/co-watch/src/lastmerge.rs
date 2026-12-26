@@ -2,10 +2,11 @@
 //!
 //! Each pass compares the merged rows with the looks in the tasks' logs and opens each that is missing, so a merge that
 //! nobody heard of has its look too. Where steps that build something are open, the builder is asked once whether more is
-//! to come; no answer in ten minutes is a no. A look is ripe while the program that serves holds each merge of co's code,
-//! and at once for any other code. The ripe ones that nobody has are offered together, one message for each member at rest,
-//! release operators and assistants first and none that ever took the row, then each hour to the next one at rest; whoever has a
-//! look is reminded of it each hour. Nobody hears of a look that is not ripe, of a row that the owner's stop or a person holds, and before the day that a member set for a later look.
+//! to come, unless a member set a later look at the row; no answer in ten minutes is a no. A look is ripe while the program
+//! that serves holds each merge of co's code, and at once for any other code. The ripe ones that nobody has are offered
+//! together, one message for each member at rest, release operators and assistants first and none that ever took the row,
+//! then each hour to the next one at rest; whoever has a look is reminded of it each hour. Nobody hears of a look that is
+//! not ripe, of a row that the owner's stop or a person holds, and before the day that a member set for a later look.
 
 use std::{
     collections::{
@@ -411,7 +412,14 @@ impl Merged<'_> {
     }
 
     /// Opens the look, once the builder does not say that more is to come; `before` is what was said of the same merges.
-    fn opens(&self, before: Option<Said>, looks: &impl Looks, round: &mut Round) {
+    /// Where a member `set` a later look at the row, the builder is not asked.
+    fn opens(
+        &self,
+        before: Option<Said>,
+        set: bool,
+        looks: &impl Looks,
+        round: &mut Round,
+    ) {
         let row = self.row.id();
         let Some(opened) = self.task.opens_look(row, self.requests.clone()) else {
             return;
@@ -427,6 +435,7 @@ impl Merged<'_> {
             .and_then(|said| Some((said.asked?, said)))
             .filter(|(asked, _)| later.is_none_or(|later| *asked > later.at));
         let asked = match asked {
+            _ if set => None,
             Some((asked, said)) => {
                 let ends = Timestamp::from(asked) + ANSWER;
                 if ends > self.now {
@@ -556,13 +565,10 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
             .cloned()
             .collect();
         self.look_up(&unknown.into_iter().collect::<Vec<_>>())?;
-        let looked = rows
-            .iter()
-            .any(|(task, row, _)| task.open_look(row.id()).is_some());
-        let days = if looked {
-            self.later_days(now)?
-        } else {
+        let days = if rows.is_empty() {
             BTreeSet::new()
+        } else {
+            self.later_days(now)?
         };
         let steps = |task: &Arc<Task>| self.steps(task, &tasks);
         let mut free = Vec::new();
@@ -585,7 +591,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
                 now,
             };
             let Some(look) = task.open_look(row.id()) else {
-                merged.opens(before, &self.looks, &mut round);
+                merged.opens(before, days.contains(&subtask), &self.looks, &mut round);
                 continue;
             };
             let ripe = requests

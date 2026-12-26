@@ -386,11 +386,11 @@ impl Case {
         case
     }
 
-    /// The peer has itself reminded of a look at `row` on 19 December.
-    fn looks_later(&self, row: &str) {
+    /// `by` sets a later look at `row`, for 19 December.
+    fn looks_later(&self, by: &str, row: &str) {
         let look = Look {
             row: format!("{TASK}/{row}").parse().unwrap(),
-            by: "dry-peer".to_owned(),
+            by: by.to_owned(),
             role: "developer".to_owned(),
         };
         let day = "2026-12-19".parse().unwrap();
@@ -514,6 +514,17 @@ fn a_builder_with_an_open_step_is_asked_once_and_ten_minutes_are_a_no() {
     );
     case.desk.at("2026-12-17T10:15:00Z");
     assert_eq!((case.told(), case.open(), case.looked()), (vec![], 0, true));
+}
+
+/// Breaks: ask a builder all the same; or heed only a later look that the builder set itself.
+#[test]
+fn a_builder_is_not_asked_where_anybody_set_a_later_look() {
+    for by in ["dry-peer", "dev-2"] {
+        let mut case = Case::merged();
+        case.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
+        case.looks_later(by, "Menu");
+        assert_eq!((case.told(), case.looked()), (vec![], true), "{by}");
+    }
 }
 
 /// Break: forget that the builder was asked when the look can't be written, and each such pass asks again.
@@ -808,7 +819,7 @@ fn a_look_set_for_a_later_day_is_told_of_to_nobody_before() {
     let mut case = Case::live(TAKEN);
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    case.looks_later("Menu");
+    case.looks_later("dry-peer", "Menu");
     assert_eq!(case.told(), []);
     case.desk.at("2026-12-18T23:00:00Z");
     assert_eq!(case.told(), []);
@@ -817,7 +828,7 @@ fn a_look_set_for_a_later_day_is_told_of_to_nobody_before() {
     let mut case = Case::live(TAKEN);
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    case.looks_later("Fee");
+    case.looks_later("dry-peer", "Fee");
     assert_eq!(case.told().len(), 1, "a look at another row");
 }
 

@@ -69,8 +69,8 @@ fn desk(was: &str) -> Outcome<Desk> {
         format!("{PLAN}| A. the gate | {was} | | open | 1 |\n"),
     )?;
     desk.co("dev-9").take(desk.id(), alone("A"))?;
-    links(&desk, ONE)?;
-    merges(&desk, ONE)?;
+    desk.links_gate("dev-9", ONE)?;
+    desk.merges_gate(ONE)?;
     let opened = LookOpened {
         row: "A".into(),
         requests: BTreeSet::from([pull(ONE)]),
@@ -79,30 +79,29 @@ fn desk(was: &str) -> Outcome<Desk> {
     Ok(desk)
 }
 
-/// The builder links `url` for row A.
-fn links(desk: &Desk, url: &str) -> Outcome {
-    links_as(desk, "dev-9", url)
-}
+impl Desk {
+    /// `member` links `url` for row A.
+    fn links_gate(&self, member: &str, url: &str) -> Outcome {
+        let (url, author) = (pull(url), String::new());
+        let named = PrRow {
+            url: url.clone(),
+            row: "A".into(),
+            beside: Vec::new(),
+        };
+        self.write_as(member, PrLinked { url, author })?;
+        self.write_as(member, named)?;
+        Ok(())
+    }
 
-fn links_as(desk: &Desk, member: &str, url: &str) -> Outcome {
-    let (url, author) = (pull(url), String::new());
-    let named = PrRow {
-        url: url.clone(),
-        row: "A".into(),
-        beside: Vec::new(),
-    };
-    desk.write_as(member, PrLinked { url, author })?;
-    desk.write_as(member, named)?;
-    Ok(())
-}
-
-fn merges(desk: &Desk, url: &str) -> Outcome {
-    let merged = PrSettled {
-        url: pull(url),
-        state: PrState::Merged,
-    };
-    desk.write_as("manager", merged)?;
-    Ok(())
+    /// `url` merges.
+    fn merges_gate(&self, url: &str) -> Outcome {
+        let merged = PrSettled {
+            url: pull(url),
+            state: PrState::Merged,
+        };
+        self.write_as("manager", merged)?;
+        Ok(())
+    }
 }
 
 /// A take of `row` without another beside it.
@@ -317,7 +316,7 @@ fn its_builder_does_not_end_a_row_that_somebody_looks_at() -> Outcome {
 fn a_row_ends_once_each_request_is_in_and_names_them_all() -> Outcome {
     let desk = desk("free (developer)")?;
     desk.co("rel-1").take_look(desk.id(), "A")?;
-    links(&desk, NEXT)?;
+    desk.links_gate("dev-9", NEXT)?;
     let early = desk
         .co("rel-1")
         .settle_look(desk.id(), "A", works())
@@ -329,7 +328,7 @@ fn a_row_ends_once_each_request_is_in_and_names_them_all() -> Outcome {
     let task = desk.store().load(&desk.task)?;
     assert!(task.open_look("A").is_some(), "the look stays open");
 
-    merges(&desk, NEXT)?;
+    desk.merges_gate(NEXT)?;
     let Settled::Closed(closed) =
         desk.co("rel-1").settle_look(desk.id(), "A", works())?
     else {
@@ -345,9 +344,9 @@ fn a_row_that_does_not_work_is_let_go_of_with_each_merge() -> Outcome {
     for (merged, done) in [(false, ONE.to_owned()), (true, format!("{ONE}, {NEXT}"))] {
         let desk = desk("free (developer)")?;
         desk.co("rel-1").take_look(desk.id(), "A")?;
-        links(&desk, NEXT)?;
+        desk.links_gate("dev-9", NEXT)?;
         if merged {
-            merges(&desk, NEXT)?;
+            desk.merges_gate(NEXT)?;
         }
         let found = Found::Fails("the second row is missing".into());
         let Settled::Freed { task, .. } =
@@ -371,11 +370,11 @@ fn whoever_took_the_row_once_does_not_look_at_it() -> Outcome {
     let row = "| A. the gate | free (developer) | | open | 1 |\n";
     fs::write(desk.path("plan.md"), format!("{PLAN}{row}"))?;
     desk.co("dev-3").take(desk.id(), alone("A"))?;
-    links_as(&desk, "dev-3", ONE)?;
+    desk.links_gate("dev-3", ONE)?;
     let on = Leaving::back("somebody else goes on".into(), Some("dev-9".into()))?;
     desk.co("dev-3").leave(desk.id(), "A", on)?;
     desk.co("dev-9").take(desk.id(), alone("A"))?;
-    merges(&desk, ONE)?;
+    desk.merges_gate(ONE)?;
     let opened = LookOpened {
         row: "A".into(),
         requests: BTreeSet::from([pull(ONE)]),
