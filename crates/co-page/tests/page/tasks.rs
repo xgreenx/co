@@ -238,7 +238,7 @@ fn the_open_tasks_come_by_orbit() {
             .iter()
             .all(|task| task.more.filled.is_none() && task.more.goal.is_none())
     );
-    let last: Vec<_> = tasks.iter().map(|task| task.more.last).collect();
+    let last: Vec<_> = tasks.iter().map(|task| task.last).collect();
     assert_eq!(last, [at(1), at(0)]);
 }
 

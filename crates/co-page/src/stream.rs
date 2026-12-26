@@ -108,6 +108,8 @@ pub enum Entry {
     Epic(Box<StreamEpic>),
     /// An unfinished row.
     Row(Box<StreamRow>),
+    /// When an open task's log last grew: it does with each event, so the task's [`Entry::Epic`] stays out of it.
+    Last(TaskLast),
     /// The standing members, by role then name.
     Staff(Vec<MemberName>),
     /// A member now.
@@ -145,6 +147,8 @@ pub enum Key {
     Epic(TaskId),
     /// The [`Entry::Row`] that the orders name so.
     Row(Subtask),
+    /// The [`Entry::Last`] of this task.
+    Last(TaskId),
     /// [`Entry::Staff`].
     Staff,
     /// The [`Entry::Member`] of this name.
@@ -173,7 +177,7 @@ impl Key {
     /// What the entry is about.
     fn topic(&self) -> Topic {
         match self {
-            Key::Table | Key::Order | Key::Epic(_) | Key::Row(_) => Topic::Table,
+            Key::Table | Key::Order | Key::Epic(_) | Key::Row(_) | Key::Last(_) => Topic::Table,
             Key::Staff | Key::Member(_) => Topic::Staff,
             Key::Runs | Key::TestsRead | Key::Tested(_) | Key::Run(_) => Topic::Runs,
             Key::Merges | Key::Hold(..) | Key::Merged(..) => Topic::Merges,
@@ -205,10 +209,18 @@ pub struct StreamEpic {
     #[serde(flatten)]
     pub facts: EpicFacts,
     /// What else it is; none where the task came or went between the two reads, and the next look tells.
-    #[serde(flatten)]
     pub more: Option<TaskMore>,
     /// Its unfinished rows in their order. One the page never shows is none, so each stands at its place.
     pub rows: Vec<Option<Subtask>>,
+}
+
+/// When an open task's log last grew.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskLast {
+    /// The task.
+    pub task: TaskId,
+    /// When.
+    pub last: At,
 }
 
 /// An unfinished row.
@@ -218,7 +230,6 @@ pub struct StreamRow {
     #[serde(flatten)]
     pub facts: RowFacts,
     /// What else it is; none as for a [`StreamEpic`].
-    #[serde(flatten)]
     pub more: Option<RowMore>,
 }
 
@@ -266,6 +277,7 @@ impl Entry {
             Entry::Order(_) => Key::Order,
             Entry::Epic(epic) => Key::Epic(epic.facts.id.clone()),
             Entry::Row(row) => Key::Row(row.facts.key.clone()),
+            Entry::Last(last) => Key::Last(last.task.clone()),
             Entry::Staff(_) => Key::Staff,
             Entry::Member(member) => Key::Member(member.name.clone()),
             Entry::Runs(_) => Key::Runs,
@@ -290,7 +302,7 @@ impl Entry {
         let mut tasks = BTreeMap::new();
         let mut more_of = BTreeMap::new();
         for task in open.tasks {
-            tasks.insert(task.id, task.more);
+            tasks.insert(task.id, (task.last, task.more));
             more_of.extend(task.rows.into_iter().filter_map(|row| Some((row.key?, row.more))));
         }
         let head = Head {
@@ -305,8 +317,11 @@ impl Entry {
         let mut entries = vec![Entry::Table(head), Entry::Order(order)];
         for epic in table.epics {
             let rows = Entry::placed(epic.rows.iter().map(|row| (row.place, &row.facts.key)));
+            let (last, more) = tasks.remove(&epic.facts.id).unzip();
+            let task = epic.facts.id.clone();
+            entries.extend(last.map(|last| Entry::Last(TaskLast { task, last })));
             entries.push(Entry::Epic(Box::new(StreamEpic {
-                more: tasks.remove(&epic.facts.id),
+                more,
                 facts: epic.facts,
                 rows,
             })));

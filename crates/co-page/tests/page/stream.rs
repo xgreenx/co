@@ -99,7 +99,14 @@ fn a_change_of_one_row_sends_that_row_alone() {
     assert!(first.whole);
     assert_eq!(
         keys(&first),
-        [Key::Table, Key::Order, epic("T-0001"), row("Menu"), row("Oven")]
+        [
+            Key::Table,
+            Key::Order,
+            epic("T-0001"),
+            row("Menu"),
+            row("Oven"),
+            Key::Last(task("T-0001"))
+        ]
     );
 
     page.write(&[menu, "Oven | dev-1 | any | 8 | | | | open"]);
@@ -164,7 +171,7 @@ fn whoever_was_away_gets_all_it_missed_and_from_another_daemon_the_whole() {
         ..first.held
     };
     let whole = page.since(Some(&earlier));
-    assert_eq!((whole.whole, whole.set.len(), whole.gone), (true, 5, vec![]));
+    assert_eq!((whole.whole, whole.set.len(), whole.gone), (true, 6, vec![]));
 }
 
 /// Break: send a caller the changes though some of the entries that went are forgotten, and it shows them for ever.
@@ -184,7 +191,7 @@ fn whoever_holds_a_state_from_before_a_forgotten_entry_gets_the_whole() {
     let near = page.since(Some(&second.held));
     assert_eq!((near.whole, near.gone.len()), (false, 1000));
     let far = page.since(Some(&first.held));
-    assert_eq!((far.whole, far.set.len(), far.gone.len()), (true, 4, 0));
+    assert_eq!((far.whole, far.set.len(), far.gone.len()), (true, 5, 0));
 }
 
 /// An answer that the test changes, and how often it was asked for.
@@ -435,6 +442,7 @@ fn nothing_that_the_page_hides_is_in_the_stream() {
         Entry::Order(order),
         Entry::Epic(epic),
         Entry::Row(till),
+        Entry::Last(_),
     ] = &first.set[..]
     else {
         panic!("{:?}", first.set)
@@ -446,6 +454,25 @@ fn nothing_that_the_page_hides_is_in_the_stream() {
         (0, &None, &[][..])
     );
     assert_eq!((head.hidden, &epic.facts.cancelled[..]), (3, &[][..]));
+}
+
+/// Break: write the fields of the missing half flat beside the others, where a row reads back with an empty one.
+#[test]
+fn a_row_whose_other_half_is_not_read_yet_says_so_to_its_reader() {
+    let desk = Desk::open(BEGAN);
+    let rows = ["Menu | dev-1 | any | 3 | | | | open"];
+    desk.said.page.write("T-0001", "plan.md", &plan(&rows));
+    let company = Company::with(&[], desk);
+    let mut open = company.open.answer.lock().expect("the tasks");
+    open.as_mut().expect("the tasks").tasks.clear();
+    drop(open);
+    let told = company.page.since(None);
+    let [_, _, Entry::Epic(epic), Entry::Row(menu), ..] = &told.set[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!((&epic.more, &menu.more), (&None, &None));
+    let text = serde_json::to_string(&told).expect("JSON");
+    assert_eq!(serde_json::from_str::<Changes>(&text).expect("the changes"), told);
 }
 
 /// Break: read an ask with a field that no caller sends.
@@ -596,11 +623,11 @@ fn the_last_change_of_several_comes_once_the_topic_has_rested() {
 
 type Change<T> = fn(&mut T);
 
-/// Break: leave a fact out of the entries, or send a neighbour with it.
+/// Break: leave a fact out of the entries, or send a neighbour with it; or send a task whole at each event in it, which
+/// moves the time of its last one.
 #[test]
 fn each_fact_that_the_table_lacks_is_told_alone() {
-    let task_facts: [(&str, Change<TaskMore>); 4] = [
-        ("last", |task| task.last = at(500)),
+    let task_facts: [(&str, Change<TaskMore>); 3] = [
         ("merges", |task| task.merges_without_owner ^= true),
         ("filled", |task| task.filled = None),
         ("placed", |task| task.placed = Some(at(500))),
@@ -626,6 +653,11 @@ fn each_fact_that_the_table_lacks_is_told_alone() {
         });
         assert_eq!(keys(&news), [Key::Epic(task("T-0001"))], "{fact}");
     }
+    let grown = desk().news(Part::Store, |company| {
+        let mut open = company.open.answer.lock().expect("the tasks");
+        open.as_mut().expect("the tasks").tasks[0].last = at(500);
+    });
+    assert_eq!(keys(&grown), [Key::Last(task("T-0001"))]);
     for (fact, change) in row_facts {
         let news = desk().news(Part::Store, |company| {
             let mut open = company.open.answer.lock().expect("the tasks");

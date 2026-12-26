@@ -95,6 +95,8 @@ pub struct OpenTask {
     /// How much work its plan is, by the points of the rows that `filled` counts.
     #[serde(default)]
     pub points: Work,
+    /// When its log last grew.
+    pub last: At,
     /// What the table does not say of it.
     #[serde(flatten)]
     pub more: TaskMore,
@@ -122,8 +124,6 @@ pub struct TaskMore {
     pub decisions: Vec<Decided>,
     /// Its open blockers, in the order raised.
     pub blockers: Vec<OpenBlocker>,
-    /// When its log last grew.
-    pub last: At,
 }
 
 /// An open row of a plan.
@@ -364,8 +364,8 @@ impl OpenTasks {
                 decisions: decided.unwrap_or_default(),
                 prs: head.prs,
                 blockers: head.blockers,
-                last: head.last,
             },
+            last: head.last,
             id: head.id,
         };
         (task, whole)
