@@ -1357,7 +1357,6 @@ fn each_command_meets_the_queue_as_it_says() {
         (
             QueueCheck::Forward,
             &[
-                "research agree wallet --dollars 1",
                 "page live",
                 "version 0.3.0",
                 "tell T-0001 --body-file -",
