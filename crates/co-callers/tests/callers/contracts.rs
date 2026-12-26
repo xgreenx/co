@@ -11,7 +11,6 @@ use co_callers::{
     Files,
     Index,
     Reaches,
-    Reader as _,
 };
 use co_core::{
     Sha,
@@ -109,7 +108,7 @@ impl Clone {
             commit,
             runner: &System::default(),
         };
-        let index = contracts.index(&files);
+        let index = contracts.read(&files);
         index.map_err(|refusal| refusal.to_string())
     }
 

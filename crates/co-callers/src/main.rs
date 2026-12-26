@@ -12,7 +12,6 @@ use co_callers::{
     Contracts,
     Files,
     Index,
-    Reader as _,
     lists::{
         Compile,
         FOLDER,
@@ -121,7 +120,7 @@ fn contracts(folder: &str, commit: &str, index: &str) -> Result<(), Refusal> {
         commit: &commit,
         runner: &System::default(),
     };
-    reader.index(&files)?.write_to(index)
+    reader.read(&files).map_err(Refusal::of)?.write_to(index)
 }
 
 /// An index that goes into a file.

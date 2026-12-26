@@ -31,13 +31,11 @@ use crate::{
         How,
         Item,
     },
-    reader::Reader,
     texts::Texts,
 };
 use co_core::{
     Command,
     Env,
-    Refusal,
     Refuses,
     RunError,
 };
@@ -128,20 +126,6 @@ impl From<SolcError> for NoContracts {
             SolcError::Refused(_) => NoContracts::Refused,
             error => NoContracts::Solc(error),
         }
-    }
-}
-
-impl Reader for Contracts<'_> {
-    fn reads(&self, paths: &[String]) -> bool {
-        !Project::folders(paths).is_empty()
-    }
-
-    fn heads_whole(&self) -> bool {
-        true
-    }
-
-    fn index(&self, at: &Files<'_>) -> Result<Index, Refusal> {
-        self.read(at).map_err(Refusal::of)
     }
 }
 
