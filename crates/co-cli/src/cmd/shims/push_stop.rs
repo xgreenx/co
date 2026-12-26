@@ -11,7 +11,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use co_command::git::GitCall;
-use co_core::{GitDir, PullRequestRef, Refusal, Repo};
+use co_core::{PullRequestRef, Refusal, Repo};
 use co_github::{GitHub as _, GitHubError, GitReads as _};
 use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
@@ -212,20 +212,35 @@ impl Held {
         let Some(stopped) = Stopped::standing(store, &company.caller(store)?)? else {
             return Ok(None);
         };
-        let repo = match push.remote.as_deref() {
-            Some(url) if url.contains(':') || url.contains('/') => Repo::of_remote(url),
-            Some("origin") | None => GitDir::of(&push.folder).and_then(|git| git.origin()),
-            Some(_) => None,
-        };
-        let Some(repo) = repo else {
-            return Ok(Some(Held::Unplaced(
-                "its remote is no GitHub repository co knows".to_owned(),
-            )));
-        };
-        let Some(held) = InReach::of(store, &stopped, (&repo, &company.session()?.id))? else {
+        let addresses = company.git()?.push_addresses(&push.folder, push.remote.as_deref())?;
+        let repos: Vec<Repo> = addresses
+            .iter()
+            .filter_map(|address| Repo::of_remote(address))
+            .collect();
+        let known = repos.len() == addresses.len();
+        let unknown = || Held::Unplaced("its remote is no GitHub repository co knows".to_owned());
+        let (mut told, mut failed) = ((!known).then(unknown), None);
+        for repo in &repos {
+            match Held::to(company, store, &stopped, (repo, push)) {
+                Ok(Some(refused @ (Held::Refused(_) | Held::Unread(_)))) => return Ok(Some(refused)),
+                Ok(held) => told = told.or(held),
+                Err(why) => failed = failed.or(Some(why)),
+            }
+        }
+        failed.map_or(Ok(told), Err)
+    }
+
+    /// How `stopped` stands to `push` at `repo`, one of the repositories that it goes to: none where it goes on.
+    fn to(
+        company: &Company<'_>,
+        store: &ReadStore,
+        stopped: &Stopped,
+        (repo, push): (&Repo, &Push),
+    ) -> Result<Option<Held>, Refusal> {
+        let Some(held) = InReach::of(store, stopped, (repo, &company.session()?.id))? else {
             return Ok(None);
         };
-        match (Held::placed(company, store, &stopped, (&repo, push)), held.own) {
+        match (Held::placed(company, store, stopped, (repo, push)), held.own) {
             (Ok(held), _) => Ok(held),
             (Err(Unasked::Late(error)), _) => Err(error.into()),
             (Err(Unasked::Failed(why)), None) => Err(why),

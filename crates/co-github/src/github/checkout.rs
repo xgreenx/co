@@ -59,6 +59,40 @@ impl Git {
         self.git.command(args).cwd(cwd)
     }
 
+    /// Each address that a push from `cwd` goes to: those of the remote `named`, else of the one that git chooses for the
+    /// current branch. A text that names no remote is the address itself.
+    pub fn push_addresses(&self, cwd: &Path, named: Option<&str>) -> Result<Vec<String>> {
+        let remote = match named {
+            Some(remote) => remote.to_owned(),
+            None => self.push_remote(cwd)?,
+        };
+        let told = self
+            .command(cwd, &["remote", "get-url", "--push", "--all", "--", &remote])
+            .within(&self.git.process)?;
+        Ok(match told.ok() {
+            true => told.stdout.lines().map(str::to_owned).collect(),
+            // Git takes the text as the address itself.
+            false => vec![remote],
+        })
+    }
+
+    /// The remote that a push from `cwd` goes to where nobody names one: that of git's settings, else the only one there
+    /// is, else `origin`.
+    fn push_remote(&self, cwd: &Path) -> Result<String> {
+        let branch = format!("refs/heads/{}", self.current_branch(cwd)?);
+        let asks = ["for-each-ref", "--format=%(push:remotename)", &branch];
+        let told = self.command(cwd, &asks).answer(&self.git.process)?;
+        if let Some(set) = told.lines().next().filter(|remote| !remote.is_empty()) {
+            return Ok(set.to_owned());
+        }
+        let remotes = self.command(cwd, &["remote"]).answer(&self.git.process)?;
+        let mut remotes = remotes.lines();
+        Ok(match (remotes.next(), remotes.next()) {
+            (Some(only), None) => only.to_owned(),
+            _ => "origin".to_owned(),
+        })
+    }
+
     fn pin_once(&self, cwd: &Path, commit: &Sha) -> Result<PinState> {
         if self.commit(cwd, commit.as_str())?.as_ref() != Some(commit) {
             return Ok(PinState::Unknown);
