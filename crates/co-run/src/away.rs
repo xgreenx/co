@@ -34,6 +34,9 @@ const SUBMODULE: &str = "160000";
 const TEXT: [&str; 2] = ["100644", "100755"];
 const NO_FILE: &str = "000000";
 
+/// The most bytes of a file that goes though git does not know it yet: a source has fewer, a dump or a recording more.
+const NEW_BYTES: usize = 1024 * 1024;
+
 /// `[leaves]` of `lanes.toml`: what may run on another machine, and what never leaves this one.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,7 +70,10 @@ impl Leaves {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Goes {
     /// On the other machine.
-    There,
+    There {
+        /// The files that go with it though git does not know them yet, from the clone's top.
+        new: Vec<String>,
+    },
     /// On this machine, for this reason.
     Here(String),
     /// On neither before whoever adds it mended this.
@@ -103,6 +109,8 @@ pub struct Job {
     pub commit: Sha,
     /// The words of the command.
     pub command: Vec<String>,
+    /// The files of that commit that the clone's git does not know yet.
+    pub new: Vec<String>,
 }
 
 /// The search before a push, for what strangers may not read.
@@ -141,7 +149,7 @@ impl Away<'_> {
     /// is its adder's to mend.
     pub fn goes(&self, what: &What, since: At) -> Goes {
         match self.job(what, since) {
-            Ok(_) => Goes::There,
+            Ok(Job { new, .. }) => Goes::There { new },
             Err(Stays::Amiss(why)) => Goes::Not(why),
             Err(Stays::Here(why)) if what.server.is_some() => Goes::Not(why),
             Err(Stays::Here(why) | Stays::Shut(why)) => Goes::Here(why),
@@ -181,8 +189,8 @@ impl Away<'_> {
         };
         self.unseen(&files)?;
         let public = files.public()?;
-        let goes = match git.tree_of(&public)? == *tree {
-            true => public,
+        let (goes, new) = match git.tree_of(&public)? == *tree {
+            true => (public, Vec::new()),
             false if !self.leaves.unpushed.contains(repo) => {
                 return Err(Stays::Here(format!(
                     "what {repo} holds no pushed commit of stays on this machine: git push"
@@ -205,6 +213,7 @@ impl Away<'_> {
             repo: repo.clone(),
             commit: goes,
             command,
+            new,
         })
     }
 
@@ -341,8 +350,12 @@ impl Away<'_> {
     }
 
     /// A commit of the files on `base` that no branch holds, once each file it changes is known as text and the search passed
-    /// over it. Where the clone stands on another commit than the run's by now, the run's says too what git knows.
-    fn changes(&self, files: &Files<'_>, base: &Sha) -> Result<Sha, Stays> {
+    /// over it, and the files among them that git does not know. Where the clone stands on another commit than the run's by
+    /// now, the run's says too what git knows.
+    ///
+    /// A new file goes from below a folder that git knows, up to [`NEW_BYTES`]. At the clone's top, or in a folder of its
+    /// own there, it may be a note of somebody's.
+    fn changes(&self, files: &Files<'_>, base: &Sha) -> Result<(Sha, Vec<String>), Stays> {
         let Files { git, commit, tree, .. } = files;
         let mut known = git.names(&["ls-files", "-z"])?;
         if git.sha("HEAD")? != **commit {
@@ -356,7 +369,11 @@ impl Away<'_> {
         let tree = git.without(tree, &left)?;
         let mut changed = git.changed(base, &tree)?;
         changed.retain(|change| change.mode != NO_FILE);
-        if let Some(Change { path, .. }) = changed.iter().find(|change| !known.contains(&change.path)) {
+        let top = |path: &str| path.split_once('/').map(|(top, _)| top.to_owned());
+        let tops: BTreeSet<String> = known.iter().filter_map(|path| top(path)).collect();
+        let is_new = |change: &&Change| !known.contains(&change.path);
+        let apart = |change: &&Change| top(&change.path).is_none_or(|top| !tops.contains(&top));
+        if let Some(Change { path, .. }) = changed.iter().filter(is_new).find(apart) {
             return Err(Stays::Amiss(format!("git does not know {path}: git add")));
         }
         let unread = |change: &Change| {
@@ -373,9 +390,20 @@ impl Away<'_> {
         if let Some((change, _)) = changed.iter().zip(&held).find(|(_, held)| !is_text(held)) {
             return Err(unread(change));
         }
+        let large = |(change, held): &(&Change, &Vec<u8>)| is_new(change) && held.len() > NEW_BYTES;
+        if let Some((Change { path, .. }, _)) = changed.iter().zip(&held).find(large) {
+            return Err(Stays::Amiss(format!(
+                "git does not know {path}, which is larger than a source: git add"
+            )));
+        }
+        let new = changed
+            .iter()
+            .filter(is_new)
+            .map(|change| change.path.clone())
+            .collect();
         let made = git.commit(base, &tree)?;
         match self.search.finds(git.clone, base, &made) {
-            Ok(None) => Ok(made),
+            Ok(None) => Ok((made, new)),
             Ok(Some(found)) => {
                 let found: Vec<&str> = found.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
                 let found: String = found.join("; ").chars().take(300).collect();

@@ -290,7 +290,7 @@ fn a_run_of_a_commit_that_github_shows_goes_as_it_is() -> Outcome {
     let job = bench.job(&what)?;
     assert_eq!(Some(&job.commit), what.commit.as_ref());
     assert_eq!((job.repo.as_str(), &job.command), ("acme/tool", &what.command));
-    assert_eq!(bench.goes(&what)?, Goes::There);
+    assert_eq!(bench.goes(&what)?, Goes::There { new: Vec::new() });
     Ok(())
 }
 
@@ -798,6 +798,53 @@ fn a_file_goes_as_the_search_read_it() -> Outcome {
     bench.git(&["config", "filter.other.smudge", "tr a-z A-Z"])?;
     bench.put(".git/info/attributes", "kept.txt filter=other\n")?;
     bench.stays("writes kept.txt otherwise than it holds it", &bench.run(&TEST)?)?;
+    Ok(())
+}
+
+/// A new source goes with the run and is named, and the clone's git knows it no more than before. Breaks: keep each new
+/// file here; let one go from the clone's top, or a whole folder of somebody's; ask nothing of its size; pass over what
+/// the search finds in it; send what a link of it leads to; or name none that goes.
+#[test]
+fn a_new_file_below_a_folder_git_knows_goes_with_its_run() -> Outcome {
+    let bench = Bench::open()?;
+    bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
+    bench.push("main")?;
+    bench.fetched()?;
+    let of = |file: &str, text: &str| -> Outcome<What> { bench.of(bench.loose(file, text)?) };
+    let done = |file: &str| -> Outcome { Ok(fs::remove_file(bench.clone.join(file))?) };
+
+    let what = of("src/more/next.rs", "fn next() {}\n")?;
+    let new = vec!["src/more/next.rs".to_owned()];
+    assert_eq!(bench.goes(&what)?, Goes::There { new });
+    assert_eq!(bench.git(&["status", "--short"])?, "?? src/more/");
+    done("src/more/next.rs")?;
+
+    for (file, text, why) in [
+        ("notes.txt", "a word\n".to_owned(), "git does not know notes.txt"),
+        (
+            "mine/notes.txt",
+            "a word\n".to_owned(),
+            "git does not know mine/notes.txt",
+        ),
+        ("src/dump.rs", "a".repeat(1024 * 1024 + 1), "larger than a source"),
+        (
+            "src/key.rs",
+            "our-secret-name\n".to_owned(),
+            "the search before a push stops",
+        ),
+    ] {
+        bench.stays(why, &of(file, &text)?)?;
+        done(file)?;
+    }
+    bench.put("src/there.txt", "a word\n")?;
+    symlink("there.txt", bench.clone.join("src/link.rs"))?;
+    bench.git(&["add", "src/link.rs"])?;
+    let tree = bench.git(&["write-tree"])?.parse()?;
+    bench.git(&["reset", "-q"])?;
+    bench.stays(
+        "src/link.rs, which the search before a push does not read",
+        &bench.of(tree)?,
+    )?;
     Ok(())
 }
 

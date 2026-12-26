@@ -334,7 +334,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     /// Where `what` runs, by the settings of what may leave. Without them the script finds out at the run's turn.
     fn goes(&self, what: &What, lanes: &Lanes) -> Goes {
         let Some(leaves) = lanes.leaving().filter(|_| what.lane == Lane::Away) else {
-            return Goes::There;
+            return Goes::There { new: Vec::new() };
         };
         let away = Away {
             leaves,
@@ -495,7 +495,13 @@ impl AddArgs {
             }
         };
         let here = match queue.goes(&what, &lanes) {
-            Goes::There => String::new(),
+            Goes::There { new } => match new.is_empty() {
+                true => String::new(),
+                false => format!(
+                    "git does not know {}, which go with the run all the same\n",
+                    new.join(", ")
+                ),
+            },
             Goes::Here(why) if what.server.is_some() => format!("it waits for the other machine: {why}\n"),
             Goes::Here(why) => format!("it runs on this machine: {why}\n"),
             Goes::Not(why) => {

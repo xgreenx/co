@@ -1,0 +1,1 @@
+- **A run takes along a new file that git does not know yet,** where it stands below a folder that git knows, holds at most 1 MB of text and passes the search before a push. `co run add` names it. One at the clone's top, a link or a larger one stays to be added by hand, as before.
