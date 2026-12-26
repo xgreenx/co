@@ -840,6 +840,30 @@ fn a_look_that_nobody_settled_in_an_hour_goes_to_the_next_at_rest() {
     );
 }
 
+/// Dev-2 lets the look go, and dev-3 takes it before the next pass. Break: leave dev-2's ask open.
+#[test]
+fn a_look_that_changed_hands_between_two_passes_leaves_no_ask_behind() {
+    let mut case = Case::merged();
+    case.rest(&[("dev-2", "developer")]);
+    case.told();
+    assert_eq!(case.given().len(), 1);
+    let open = |case: &Case| {
+        let queue = |mailroom: &Mailroom| mailroom.inbox("local_dev-2").queue().count();
+        case.desk.room.read(queue)
+    };
+    assert_eq!(open(&case), 1);
+    case.log(LookWaits {
+        row: "Menu".to_owned(),
+        on: "a guest".to_owned(),
+        seen: Some(SeenOnce::Event("a guest comes".to_owned())),
+    });
+    let clock = case.desk.tasks.clock();
+    clock.set("2026-12-17T10:10:00Z".parse().unwrap());
+    case.desk.at("2026-12-17T10:10:00Z");
+    case.taken("dev-3");
+    assert_eq!((case.told(), open(&case)), (vec![], 0));
+}
+
 /// Breaks: give a look before it can be seen; forget it then; or go on for ever where only an event was named.
 #[test]
 fn a_look_that_waits_is_given_once_it_can_be_seen() {

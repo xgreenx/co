@@ -492,14 +492,16 @@ impl Company<'_> {
     }
 
     /// Gives `member` of `staff` the first of the `free` looks, which nobody had a moment ago, that is for it; whether there
-    /// was one. None for a member with a row to work on or a look.
+    /// was one. None for a member with a row to work on or a look, or whose next conversation begins empty.
     pub fn look_at_rest(
         &mut self,
         member: &Member,
         staff: &Roster,
         free: &[Subtask],
     ) -> Result<bool, CompanyError> {
-        if self.members_now(staff)?.busy.contains_key(&member.session) {
+        let fresh = self.awaiting_fresh(staff, Some(&member.session))?;
+        let busy = self.members_now(staff)?.busy;
+        if !fresh.is_empty() || busy.contains_key(&member.session) {
             return Ok(false);
         }
         // One that it built, or that somebody has by now, is refused.
