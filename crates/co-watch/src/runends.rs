@@ -67,14 +67,14 @@ pub struct RunEndsTold {
 struct Said {
     /// How many tests ended; none where no runner summed them up.
     ran: Option<u64>,
-    /// What failed, as the message says it.
+    /// What failed, or what it did last, as the message says it.
     failed: Option<String>,
 }
 
 impl RunEnds {
-    /// What the output of a run that passed or failed says; nothing of any other, or where it does not read.
+    /// What the output of a run that passed, failed or fell silent says; nothing of any other, or where it does not read.
     fn said(&self, seen: &Seen) -> Said {
-        let State::Ended(end @ (End::Passed | End::Failed(_))) = &seen.state else {
+        let State::Ended(end @ (End::Passed | End::Failed(_) | End::Silent(_))) = &seen.state else {
             return Said::default();
         };
         let id = seen.entry.id;
@@ -90,9 +90,21 @@ impl RunEnds {
             ran: log.tests_run(),
             failed: match end {
                 End::Failed(_) => RunEnds::failed(&seen.entry, &log),
+                End::Silent(_) => RunEnds::last(&seen.entry, &log),
                 _ => None,
             },
         }
+    }
+
+    /// The last line of a run that fell silent, under the same rule as [`RunEnds::failed`].
+    fn last(entry: &Entry, log: &JobLog<'_>) -> Option<String> {
+        let line = log.last_line().filter(|_| !RunEnds::private(entry))?;
+        Some(format!("its last line: {line}"))
+    }
+
+    /// Whether the output may hold what is private: the run has a reason to go ahead or to stay here.
+    fn private(entry: &Entry) -> bool {
+        entry.what.front.is_some() || entry.what.mac.is_some()
     }
 
     /// Whose run it is, and in which clone: a member goes on there once the last of them ended.
@@ -103,10 +115,9 @@ impl RunEnds {
     /// What failed in a run: its tests, else the compiler's first error. A run that has a reason to go ahead or to stay
     /// here may read what is private, so of its output only names are told.
     fn failed(entry: &Entry, log: &JobLog<'_>) -> Option<String> {
-        let private = entry.what.front.is_some() || entry.what.mac.is_some();
         let mut names: Vec<String> = log.failed_tests().into_iter().collect();
         if names.is_empty()
-            && !private
+            && !RunEnds::private(entry)
             && let Some(error) = log.first_error()
         {
             return Some(format!("its first error: {error}"));

@@ -14,6 +14,7 @@ use crate::copies::{Building, Copies};
 use crate::entry::What;
 use crate::quiet::{Quiet, Quietly};
 use crate::runs::Runs;
+use crate::silent::Silent;
 
 /// The file's name in the build folder.
 const FILE: &str = "lanes.toml";
@@ -47,6 +48,8 @@ pub struct Lanes {
     /// How a run goes while the machine is kept quiet.
     #[serde(default)]
     quiet: Quietly,
+    /// When a run without output is ended; never without it.
+    silent: Option<Silent>,
     #[serde(default)]
     repo: BTreeMap<Repo, RepoRun>,
 }
@@ -403,6 +406,11 @@ impl Lanes {
             main: self.main,
             away: self.away,
         }
+    }
+
+    /// How long a run of `command` may say nothing before it is ended; none for as long as it needs.
+    pub fn silence(&self, command: &[String]) -> Option<SignedDuration> {
+        self.silent.as_ref()?.of(command)
     }
 
     /// The GB that stay free on the disk before any program that a run built.
