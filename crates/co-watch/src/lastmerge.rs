@@ -167,7 +167,7 @@ struct Offered {
 struct Said {
     /// The merged requests it was about.
     merged: BTreeSet<PullRequestRef>,
-    /// The ask that stands open: to the builder, or to whoever has the look.
+    /// The ask that stands open to whoever has the look; to the builder, where an earlier version asked.
     #[serde(default)]
     text: String,
     /// When the builder was asked whether more is to come.
@@ -233,7 +233,8 @@ impl Round {
         task.insert(merged.row.id().to_owned(), said);
     }
 
-    /// Asks each builder about all its rows in one message.
+    /// Asks each builder about all its rows in one message: a notice, since no answer is one too, so nobody's turn waits
+    /// for it.
     fn asks(&mut self, now: Timestamp) {
         for (builder, questions) in mem::take(&mut self.questions) {
             let words: String = questions.iter().map(|one| one.words.as_str()).collect();
@@ -241,13 +242,11 @@ impl Round {
                 "{words}No answer for a row in ten minutes is a no: you are done with it, and somebody else looks whether it \
                  works."
             );
-            self.tells.push(Tell::owed(builder, &text, Wake::Now));
-            self.renewed.insert(text.clone());
+            self.tells.push(Tell::notice(builder, text, Wake::Now));
             self.wakes(now + ANSWER);
             for one in questions {
                 let said = Said {
                     merged: one.requests,
-                    text: text.clone(),
                     asked: Some(now.into()),
                     ..Said::default()
                 };
