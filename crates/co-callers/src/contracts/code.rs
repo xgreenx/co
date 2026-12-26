@@ -43,14 +43,6 @@ pub(crate) struct Code<'t> {
     own: &'t BTreeSet<String>,
 }
 
-/// What may be called or read: a function, a modifier, or a variable that is more than a function's own.
-fn is_item(node: &Node) -> bool {
-    matches!(
-        node.kind.as_str(),
-        "FunctionDefinition" | "ModifierDefinition" | "VariableDeclaration"
-    )
-}
-
 impl<'t> Code<'t> {
     /// Those of `trees`, by their paths, of which `own` are the project's.
     pub(crate) fn of(
@@ -64,10 +56,10 @@ impl<'t> Code<'t> {
         };
         for (file, tree) in trees {
             for node in tree.all(Role::Other) {
-                if is_item(node) {
+                if node.is_item() {
                     code.declare(node, None, file);
                 } else if node.is("ContractDefinition") {
-                    let items = node.all(Role::Other).filter(|node| is_item(node));
+                    let items = node.all(Role::Other).filter(|node| node.is_item());
                     let items: Vec<&Node> = items.collect();
                     for item in &items {
                         code.declare(item, Some(node.id), file);
@@ -206,6 +198,14 @@ impl Deployed<'_> {
 }
 
 impl Node {
+    /// Whether it may be called or read: a function, a modifier, or a variable that is more than a function's own.
+    fn is_item(&self) -> bool {
+        matches!(
+            self.kind.as_str(),
+            "FunctionDefinition" | "ModifierDefinition" | "VariableDeclaration"
+        )
+    }
+
     /// The types of what a function takes, as a person writes them and without where each lies.
     pub(crate) fn takes(&self) -> impl Iterator<Item = &str> {
         let parameters = self.at(Role::Parameters).into_iter();

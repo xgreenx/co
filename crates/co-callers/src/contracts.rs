@@ -161,10 +161,14 @@ impl Contracts<'_> {
         };
         let tests = paths.iter().filter(|path| is_test(path));
         let tests = files.texts(tests.map(String::as_str))?;
-        let tests = Tests::of(&tests);
+        let commit = Commit {
+            files,
+            paths: &paths,
+            tests: Tests::of(&tests),
+        };
         let mut refused = Vec::new();
         for folder in Project::folders(&paths) {
-            if let Err(why) = self.add(folder, files, &paths, &tests, &mut index) {
+            if let Err(why) = self.add(folder, &commit, &mut index) {
                 refused.push(why);
             }
         }
@@ -181,16 +185,14 @@ impl Contracts<'_> {
         Ok(index)
     }
 
-    /// Adds the project in `folder` of `files` to `index`.
+    /// Adds the project in `folder` of `commit` to `index`.
     fn add(
         &self,
         folder: &str,
-        files: &Files<'_>,
-        paths: &[String],
-        tests: &Tests<'_>,
+        commit: &Commit<'_>,
         index: &mut Index,
     ) -> Result<(), NoContracts> {
-        let project = Project::read(folder, files, paths)?;
+        let project = Project::read(folder, commit.files, commit.paths)?;
         if project.own.is_empty() {
             return Ok(());
         }
@@ -205,10 +207,10 @@ impl Contracts<'_> {
             folder: None,
         };
         let solc = project.compiler(self.home, self.sums)?;
-        let trees = solc.trees::<Node>(&sources, files.runner)?;
+        let trees = solc.trees::<Node>(&sources, commit.files.runner)?;
         let trees = trees.iter().map(|(path, one)| (path.as_str(), &one.unit));
         let code = Code::of(trees, &project.own);
-        Laid::of(&project, &code, tests).add_to(index);
+        Laid::of(&project, &code, &commit.tests).add_to(index);
         Ok(())
     }
 
@@ -231,6 +233,14 @@ impl Contracts<'_> {
             )
         }))
     }
+}
+
+/// A commit with what is read of it once for all its projects.
+struct Commit<'c> {
+    files: &'c Files<'c>,
+    /// The path of each of its files.
+    paths: &'c [String],
+    tests: Tests<'c>,
 }
 
 /// The words of each file of tests.
