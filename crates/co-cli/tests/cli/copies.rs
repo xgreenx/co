@@ -8,12 +8,14 @@ use co_cli::cmd::daemon::copies::{CopyUse, StateCopies, Unmoved};
 use tempfile::TempDir;
 
 /// The folders of version 0.8, by their use.
-const OLD: [(CopyUse, &str); 5] = [
+const OLD: [(CopyUse, &str); 7] = [
     (CopyUse::Conflicts, "mirrors"),
     (CopyUse::Programs, "program-mirrors"),
     (CopyUse::Presses, "pressed-mirrors"),
     (CopyUse::Callers, "traced-mirrors"),
     (CopyUse::Compares, "compared"),
+    (CopyUse::Runs, "run-heads"),
+    (CopyUse::Reverts, "reverts"),
 ];
 
 /// Breaks: leave out a use; give two uses one folder.

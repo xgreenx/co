@@ -20,16 +20,22 @@ pub enum CopyUse {
     Callers,
     /// Two commits of a request are compared.
     Compares,
+    /// A run's workflows are read before it starts again.
+    Runs,
+    /// A revert is tried, for a press and for a command that merges.
+    Reverts,
 }
 
 impl CopyUse {
     /// Every use.
-    pub const ALL: [CopyUse; 5] = [
+    pub const ALL: [CopyUse; 7] = [
         CopyUse::Conflicts,
         CopyUse::Programs,
         CopyUse::Presses,
         CopyUse::Callers,
         CopyUse::Compares,
+        CopyUse::Runs,
+        CopyUse::Reverts,
     ];
 
     /// Its folder in `copies`, and the folder of the state that versions up to 0.8 keep it in.
@@ -40,6 +46,8 @@ impl CopyUse {
             CopyUse::Presses => ("presses", "pressed-mirrors"),
             CopyUse::Callers => ("callers", "traced-mirrors"),
             CopyUse::Compares => ("compares", "compared"),
+            CopyUse::Runs => ("runs", "run-heads"),
+            CopyUse::Reverts => ("reverts", "reverts"),
         }
     }
 }
@@ -86,7 +94,8 @@ impl StateCopies {
     }
 
     /// Moves each folder of an older version to its place here, and says which stay. For the daemon that holds the
-    /// writer lock: no other one fetches into them then.
+    /// writer lock: no other one fetches into them then. A command that tries a revert meanwhile is refused by git, and
+    /// merges nothing.
     pub fn take_over(&self) -> Vec<Unmoved> {
         if let Err(unmoved) = StateCopies::stands(&self.folder()) {
             return vec![unmoved];
