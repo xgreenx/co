@@ -109,8 +109,8 @@ impl<'m> Card<'m> {
         }
     }
 
-    /// What the member reads after its card where a compaction shortened its conversation; empty where the checkout has
-    /// no such text.
+    /// What the member reads after its card where a compaction shortened its conversation; empty where the checkout's
+    /// file cannot be read, which `co settings check` tells.
     pub fn compacted(&self) -> String {
         self.line(Part::COMPACTED, &[])
     }
