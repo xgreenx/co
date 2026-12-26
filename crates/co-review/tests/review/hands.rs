@@ -6,6 +6,8 @@ use co_core::{
     At,
     Body,
     Event,
+    LookOpened,
+    LookTaken,
     PANEL,
     PushLetGo,
     PushRef,
@@ -21,6 +23,7 @@ use co_core::{
 use co_fixtures::tasks::{
     AT,
     assigned,
+    blocker,
     commit_id,
     verdict_of,
 };
@@ -32,6 +35,7 @@ use co_review::hands::{
 use co_store::{
     roster::Directory,
     store::Handed,
+    task::Tasks as _,
 };
 use serde_json::to_string;
 
@@ -164,77 +168,55 @@ fn a_kind_comes_from_the_roles_that_may_hand_it_in() -> Outcome {
 #[test]
 fn a_line_of_another_log_names_nobody_else() -> Outcome {
     let case = Case::open()?;
+    let moved = |by: &str| {
+        format!(
+            r#"{{"v":1,"kind":"moved","id":"N-0001","at":"{AT}","by":"{by}","to":{{"kind":"ended","why":"refused"}},"because":"It is over."}}"#
+        )
+    };
+    let again = |by: &str| {
+        format!(
+            r#"{{"v":1,"kind":"again","id":"G-0001","opens":false,"at":"{AT}","by":"{by}","text":"The queue is long."}}"#
+        )
+    };
+    let over = format!(
+        r#"{{"v":1,"kind":"ended","id":"G-0001","at":"{AT}","by":"manager","how":"no","reason":"It is over."}}"#
+    );
+    let confirmed = |by: &str| {
+        format!(r#"{{"v":1,"kind":"confirmed","id":"P-0001","by":"{by}","at":"{AT}"}}"#)
+    };
+    let corrected = format!(
+        r#"{{"v":1,"kind":"corrected","id":"P-0001","at":"{AT}","said":"2026-12-17T10:00Z"}}"#
+    );
+    let hired = format!(
+        r#"{{"v":1,"kind":"hired","at":"{AT}","session":"local_new","name":"x","role":"developer","harness":"claude"}}"#
+    );
+    let began = |key: &str| {
+        format!(
+            r#"{{"v":1,"kind":"began","at":"{AT}","session":"local_{key}","conversation":"0b2f4c1e-0000-4000-8000-000000000001","empty":true}}"#
+        )
+    };
     let lines = [
-        (
-            "developer",
-            "notes",
-            r#"{"kind":"added","by":"local_developer"}"#,
-            true,
-        ),
-        (
-            "developer",
-            "notes",
-            r#"{"kind":"added","by":"aud-9"}"#,
-            false,
-        ),
-        (
-            "developer",
-            "notes",
-            r#"{"kind":"moved","by":"reader"}"#,
-            true,
-        ),
-        (
-            "developer",
-            "gripes",
-            r#"{"kind":"again","by":"owner"}"#,
-            false,
-        ),
-        (
-            "developer",
-            "decisions",
-            r#"{"kind":"added","by":"manager"}"#,
-            false,
-        ),
-        ("developer", "decisions", r#"{"kind":"added"}"#, false),
-        ("team-lead", "decisions", r#"{"kind":"confirmed"}"#, true),
-        ("team-lead", "decisions", r#"{"kind":"added"}"#, false),
-        ("manager", "gripes", r#"{"kind":"ended"}"#, true),
-        ("developer", "gripes", r#"{"kind":"ended"}"#, false),
-        (
-            "manager",
-            "decisions",
-            r#"{"kind":"added","by":"manager"}"#,
-            true,
-        ),
-        (
-            "developer",
-            "staff",
-            r#"{"kind":"hired","session":"local_new","name":"x"}"#,
-            false,
-        ),
-        (
-            "manager",
-            "staff",
-            r#"{"kind":"hired","session":"local_new","name":"x"}"#,
-            true,
-        ),
-        (
-            "developer",
-            "staff",
-            r#"{"kind":"began","session":"local_developer"}"#,
-            true,
-        ),
-        (
-            "developer",
-            "staff",
-            r#"{"kind":"began","session":"local_manager"}"#,
-            false,
-        ),
-        ("manager", "messages", r#"{"kind":"sent"}"#, false),
-        ("developer", "notes", "no line", false),
+        ("developer", "notes", moved("local_developer"), true),
+        ("developer", "notes", moved("aud-9"), false),
+        ("developer", "notes", moved("reader"), true),
+        ("developer", "gripes", again("local_developer"), true),
+        ("developer", "gripes", again("owner"), false),
+        ("manager", "gripes", over.clone(), true),
+        ("developer", "gripes", over, false),
+        ("developer", "decisions", confirmed("manager"), false),
+        ("developer", "decisions", confirmed("developer"), false),
+        ("team-lead", "decisions", confirmed("team-lead"), true),
+        ("team-lead", "decisions", corrected.clone(), false),
+        ("manager", "decisions", corrected, true),
+        ("developer", "staff", hired.clone(), false),
+        ("manager", "staff", hired, true),
+        ("developer", "staff", began("developer"), true),
+        ("developer", "staff", began("manager"), false),
+        ("manager", "messages", again("manager"), false),
+        ("developer", "notes", "no line".to_owned(), false),
     ];
     for (key, folder, line, may) in lines {
-        let taken = case.adds(key, &format!("{folder}/events.jsonl"), line)?;
+        let taken = case.adds(key, &format!("{folder}/events.jsonl"), &line)?;
         assert_eq!(taken.is_ok(), may, "{key}, {folder}, {line}: {taken:?}");
     }
     let names: [&str; 6] = [
@@ -246,8 +228,7 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
         WATCHER,
     ];
     for by in names {
-        let line = format!(r#"{{"kind":"again","by":"{by}"}}"#);
-        let taken = case.adds("developer", "gripes/events.jsonl", &line)?;
+        let taken = case.adds("developer", "gripes/events.jsonl", &again(by))?;
         assert!(
             matches!(taken, Err(NotHanded::Another { .. })),
             "{by}: {taken:?}"
@@ -388,6 +369,103 @@ fn only_a_manager_has_the_company_merge_without_the_owner() -> Outcome {
             (taken.is_ok(), kind),
             (may, !may),
             "{key}, {more}: {taken:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Break: take a line by its kind and its writer alone; the log then reads for nobody any more.
+#[test]
+fn a_line_that_its_log_cannot_read_is_taken_from_nobody() -> Outcome {
+    let case = Case::open()?;
+    for (key, folder, line) in [
+        (
+            "developer",
+            "staff",
+            r#"{"kind":"began","session":"local_developer"}"#,
+        ),
+        ("manager", "staff", r#"{"v":1,"kind":"of-later"}"#),
+        ("manager", "order", r#"{"v":1,"kind":"of-later"}"#),
+        (
+            "developer",
+            "notes",
+            r#"{"v":1,"kind":"moved","by":"reader"}"#,
+        ),
+        (
+            "developer",
+            "gripes",
+            r#"{"v":1,"kind":"again","by":"developer"}"#,
+        ),
+        ("developer", "reminders", r#"{"v":1,"kind":"done"}"#),
+        ("team-lead", "decisions", r#"{"v":1,"kind":"confirmed"}"#),
+    ] {
+        let taken = case.adds(key, &format!("{folder}/events.jsonl"), line)?;
+        assert!(
+            matches!(taken, Err(NotHanded::Unread { .. })),
+            "{folder}, {line}: {taken:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: let a member end or let go another's row; end a blocker that is another role's; or refuse the row's own member.
+#[test]
+fn a_row_and_a_blocker_are_ended_by_whose_they_are() -> Outcome {
+    let case = Case::open()?;
+    fs::write(
+        case.desk.path("plan.md"),
+        "| row | owner | files | after | state |\n|---|---|---|---|---|\n\
+         | One: a row | local_developer | o/r | | open |\n",
+    )?;
+    case.desk.write_as("manager", blocker("B1", "a key"))?;
+    let to = case.desk.store().load(&case.desk.task)?;
+    let to = to.blockers["B1"].body.to.clone();
+    let finished = r#""kind":"finished","row":"One","results":[]"#;
+    let left = r#""kind":"left","name":"x","row":"One","waits":[],"done":"","left":"","tried":"","known":"","changes":"""#;
+    let resolved = r#""kind":"resolved","blocker":"B1","decision":"Go.""#;
+    let unknown = r#""kind":"resolved","blocker":"B9","decision":"Go.""#;
+    for (key, rest, may) in [
+        ("aud-9", finished, false),
+        ("team-lead", finished, true),
+        ("aud-9", left, false),
+        ("aud-9", resolved, to == "security-auditor"),
+        ("manager", resolved, true),
+        ("manager", unknown, false),
+    ] {
+        let line = format!(r#"{{"v":1,"at":"{AT}","session":"local_{key}",{rest}}}"#);
+        let handed = case.adds(key, &case.log(), &line)?;
+        assert_eq!(handed.is_ok(), may, "{key}, {rest}: {handed:?}");
+        assert!(
+            may || matches!(handed, Err(NotHanded::Theirs { .. })),
+            "{key}, {rest}: {handed:?}"
+        );
+    }
+    let look = LookOpened {
+        row: "One".to_owned(),
+        requests: ["https://github.com/o/r/pull/7".parse()?].into(),
+    };
+    case.desk.write_as("manager", look)?;
+    let look = LookTaken {
+        row: "One".to_owned(),
+        name: "aud-9".to_owned(),
+    };
+    case.desk.write_as("aud-9", look)?;
+    for rest in [finished, left] {
+        let line = format!(r#"{{"v":1,"at":"{AT}","session":"local_aud-9",{rest}}}"#);
+        assert_eq!(case.adds("aud-9", &case.log(), &line)?, Ok(()), "{rest}");
+    }
+    let owner = case.directory.name_of(&"local_developer".parse()?);
+    let plan = case
+        .desk
+        .file("plan.md")
+        .replace("local_developer", &owner.to_string());
+    fs::write(case.desk.path("plan.md"), plan)?;
+    for rest in [finished, left] {
+        let line = format!(r#"{{"v":1,"at":"{AT}","session":"local_developer",{rest}}}"#);
+        assert_eq!(
+            case.adds("developer", &case.log(), &line)?,
+            Ok(()),
+            "{rest}"
         );
     }
     Ok(())

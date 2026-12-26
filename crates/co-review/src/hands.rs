@@ -1,7 +1,7 @@
 //! Who may hand in what: the daemon applies the writes of the members' commands, and reads each line before it does.
 //!
 //! A line names the member who hands it in, and one table says which roles may hand in its kind. The rules that go by
-//! the state of a task, such as whose row it is, stand in the commands.
+//! the state of a task stand in the commands, but for whose row or blocker a line ends, which is asked here too.
 
 use std::{
     collections::BTreeSet,
@@ -18,9 +18,19 @@ use co_core::{
     TEAM_LEAD,
     daemon::Route,
 };
+use co_ledger::{
+    decisions,
+    gripes,
+    notes,
+    reminders,
+};
 use co_messages::answer::Asking;
 use co_store::{
+    Row,
+    log::LogRow as _,
+    order,
     roster::{
+        self,
         Directory,
         Session,
     },
@@ -41,6 +51,7 @@ use co_store::{
 use serde::{
     Deserialize,
     Serialize,
+    de::DeserializeOwned,
 };
 use thiserror::Error;
 
@@ -123,6 +134,16 @@ pub enum NotHanded {
         /// Who hands it in.
         member: String,
     },
+    /// A line that ends or lets go what is another member's.
+    #[error("{member} may not end {what} of {task}, which is not its own")]
+    Theirs {
+        /// The row or the blocker.
+        what: String,
+        /// Its task.
+        task: String,
+        /// Who hands it in.
+        member: String,
+    },
     /// A line that does not read.
     #[error("a line of {path} does not read: {why}")]
     Unread {
@@ -139,6 +160,11 @@ impl NotHanded {
             path: path.to_owned(),
             why: why.to_string(),
         }
+    }
+
+    /// `line` of `path` as a line of its log.
+    fn reads<L: DeserializeOwned>(path: &str, line: &str) -> Result<L, NotHanded> {
+        serde_json::from_str(line).map_err(|error| NotHanded::unread(path, error))
     }
 
     fn unknown(path: &str) -> NotHanded {
@@ -302,7 +328,7 @@ impl Giver<'_> {
             return self.may_said(folder, path, line);
         }
         if name == CURRENT {
-            return self.may_event(path, line);
+            return self.may_event(folder, path, line);
         }
         if name == TaskFile::Steps.name() {
             return self.may_step(handed, path, line);
@@ -320,7 +346,7 @@ impl Giver<'_> {
         }
     }
 
-    fn may_event(&self, path: &str, line: &str) -> Result<(), NotHanded> {
+    fn may_event(&self, task: &str, path: &str, line: &str) -> Result<(), NotHanded> {
         let event =
             Event::from_json(line).map_err(|error| NotHanded::unread(path, error))?;
         let event = event.ok_or_else(|| NotHanded::unknown(path))?;
@@ -349,6 +375,13 @@ impl Giver<'_> {
                     return Err(self.poses(&taken.role));
                 }
             }
+            Body::Finished(finished) => self.may_end(task, path, &finished.row)?,
+            Body::Left(left) => self.may_end(task, path, &left.row)?,
+            Body::LookEnded(look) => self.may_end(task, path, &look.row)?,
+            Body::LookWaits(look) => self.may_end(task, path, &look.row)?,
+            Body::Resolved(resolved) => {
+                self.may_resolve(task, path, &resolved.blocker)?;
+            }
             Body::PieceNamed(named) => self.is(path, &named.member)?,
             Body::NewsNamed(named) => self.is(path, &named.member)?,
             Body::LookTaken(look) => self.is(path, &look.name)?,
@@ -358,6 +391,47 @@ impl Giver<'_> {
             _ => {}
         }
         self.holds(Hands::of(&event.body), path, event.body.kind())
+    }
+
+    /// Refused where the row `named` of `task` is neither this member's nor its to look at, and it leads nobody.
+    fn may_end(&self, task: &str, path: &str, named: &str) -> Result<(), NotHanded> {
+        if self.has(TEAM_LEAD) || self.has(MANAGER) {
+            return Ok(());
+        }
+        let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
+        let row = Row::id_of(named);
+        let task = self.store.shared(task).map_err(|error| unread(&error))?;
+        let own = self.asking.member.as_str();
+        let looks = task.open_look(row).and_then(|look| look.holder.as_ref());
+        if looks.is_some_and(|holder| holder.member == own) {
+            return Ok(());
+        }
+        let plan = self.store.plan(&task.id).map_err(|error| unread(&error))?;
+        let names = [Some(&self.name()), task.names.get(own)];
+        let owns = |row: &Row| names.iter().flatten().any(|name| row.owned_by(name));
+        match plan.rows().iter().any(|one| one.id() == row && owns(one)) {
+            true => Ok(()),
+            false => Err(self.theirs(&task, format!("row {row}"))),
+        }
+    }
+
+    /// Refused where the blocker `id` of `task` is addressed to a role that this member does not have.
+    fn may_resolve(&self, task: &str, path: &str, id: &str) -> Result<(), NotHanded> {
+        let task = self.store.shared(task);
+        let task = task.map_err(|error| NotHanded::unread(path, error))?;
+        let to = task.blockers.get(id).map(|blocker| &blocker.body.to);
+        match to.is_some_and(|to| self.stands_as(to) || self.has(MANAGER)) {
+            true => Ok(()),
+            false => Err(self.theirs(&task, format!("blocker {id}"))),
+        }
+    }
+
+    fn theirs(&self, task: &Task, what: String) -> NotHanded {
+        NotHanded::Theirs {
+            what,
+            task: task.id.clone(),
+            member: self.name(),
+        }
     }
 
     /// A line of a task's steps. A row under a new name takes over the marks that others set, each as it stands.
@@ -388,8 +462,7 @@ impl Giver<'_> {
     /// A line of a pull request's questions and answers. The first one brings along those of `answers.jsonl`, whoever
     /// wrote them.
     fn may_answer(&self, task: &str, path: &str, line: &str) -> Result<(), NotHanded> {
-        let row: AnswerRow =
-            serde_json::from_str(line).map_err(|error| NotHanded::unread(path, error))?;
+        let row: AnswerRow = NotHanded::reads(path, line)?;
         if !row.is_known() {
             return Err(NotHanded::unknown(path));
         }
@@ -409,10 +482,34 @@ impl Giver<'_> {
         }
     }
 
-    /// A line of the log of `folder`, outside every task.
+    /// A line of the log of `folder`, outside every task. It reads as a line of that log: one that does not would keep
+    /// everybody from reading the others.
     fn may_said(&self, folder: &str, path: &str, line: &str) -> Result<(), NotHanded> {
-        let said: Said =
-            serde_json::from_str(line).map_err(|error| NotHanded::unread(path, error))?;
+        match folder {
+            roster::Change::FOLDER => {
+                if NotHanded::reads::<roster::Change>(path, line)?
+                    == roster::Change::Other
+                {
+                    return Err(NotHanded::unknown(path));
+                }
+            }
+            order::Change::FOLDER => {
+                if NotHanded::reads::<order::Change>(path, line)? == order::Change::Other
+                {
+                    return Err(NotHanded::unknown(path));
+                }
+            }
+            notes::Line::FOLDER => drop(NotHanded::reads::<notes::Line>(path, line)?),
+            gripes::Line::FOLDER => drop(NotHanded::reads::<gripes::Line>(path, line)?),
+            reminders::Line::FOLDER => {
+                drop(NotHanded::reads::<reminders::Line>(path, line)?);
+            }
+            decisions::Line::FOLDER => {
+                drop(NotHanded::reads::<decisions::Line>(path, line)?);
+            }
+            _ => return self.holds(Hands::Daemon, path, ""),
+        }
+        let said: Said = NotHanded::reads(path, line)?;
         if folder != "staff" || said.kind.as_deref() == Some("began") {
             said.session.iter().try_for_each(|by| self.is(path, by))?;
         }
