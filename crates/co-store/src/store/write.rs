@@ -20,7 +20,6 @@ use super::{
     MESSAGES,
     Store,
     StoreError,
-    files::OnDisk,
 };
 use crate::{
     index::Index,
@@ -452,12 +451,11 @@ impl<'s> Write<'s> {
             }
             let file = store.writable(path)?;
             let undone = match old {
-                None => OnDisk(&file).remove(&store.root),
-                Some(old) if now.starts_with(old) => fs::OpenOptions::new()
-                    .write(true)
-                    .open(&file)
-                    .and_then(|f| f.set_len(old.len() as u64)),
-                Some(old) => OnDisk(&file).replace(old),
+                None => store.on_disk(path).remove(),
+                Some(old) if now.starts_with(old) => {
+                    store.on_disk(path).cut(old.len() as u64)
+                }
+                Some(old) => store.on_disk(path).replace(old),
             };
             undone.map_err(|source| StoreError::Io { path: file, source })?;
         }

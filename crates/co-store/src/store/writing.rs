@@ -46,10 +46,7 @@ use super::{
     Way,
     Write,
     Writers,
-    files::{
-        Blob,
-        OnDisk,
-    },
+    files::Blob,
     logs::Number,
     turn::{
         LOCK,
@@ -643,14 +640,16 @@ impl Store {
 
     /// Appends to a file of the store.
     pub(crate) fn append_bytes(&self, path: &str, data: &[u8]) -> Result<(), StoreError> {
-        OnDisk(&self.writable(path)?)
+        self.writable(path)?;
+        self.on_disk(path)
             .append(data)
             .map_err(|e| self.io(path, e))
     }
 
     /// Writes a file of the store whole.
     pub(crate) fn replace(&self, path: &str, data: &[u8]) -> Result<(), StoreError> {
-        OnDisk(&self.writable(path)?)
+        self.writable(path)?;
+        self.on_disk(path)
             .replace(data)
             .map_err(|e| self.io(path, e))
     }

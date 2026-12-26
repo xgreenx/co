@@ -536,14 +536,22 @@ impl ReadStore {
         Ok(true)
     }
 
+    /// The file of the store at `path`.
+    pub(crate) fn on_disk<'p>(&'p self, path: &'p str) -> OnDisk<'p> {
+        OnDisk {
+            root: &self.root,
+            path: Path::new(path),
+        }
+    }
+
     /// A regular file's content: git lists no named pipe, so nothing drops one, and a link's target is not ours. No
     /// file is read as absent from a store that is gone.
     pub fn disk(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
         self.see(path)?;
-        let file = self.root.join(path);
-        let content = OnDisk(&file)
+        let content = self
+            .on_disk(path)
             .read()
-            .map_err(|source| StoreError::Io { path: file, source })?;
+            .map_err(|source| self.io(path, source))?;
         if content.is_none() && self.git && !self.present()? && self.stood()? {
             return Err(self.gone());
         }
@@ -619,18 +627,14 @@ impl ReadStore {
             if folder != MESSAGES {
                 return Ok(Some(current));
             }
-            let directory = self.root.join(folder);
             let Some(names) = self.older(folder)? else {
                 return Ok(None);
             };
             let mut older = Vec::new();
             for name in names {
-                let file = directory.join(&name);
-                older.push(
-                    OnDisk(&file)
-                        .read()
-                        .map_err(|source| StoreError::Io { path: file, source })?,
-                );
+                let file = format!("{folder}/{name}");
+                let read = self.on_disk(&file).read();
+                older.push(read.map_err(|source| self.io(&file, source))?);
             }
             if older.iter().any(Option::is_none)
                 || found.is_none() && read(&path)?.is_some()
