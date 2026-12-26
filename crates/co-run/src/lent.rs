@@ -136,15 +136,8 @@ impl<'a> LentRepo<'a> {
             env.0.insert(name.into(), value.into());
         }
         env.0.extend(more.iter().cloned());
-        let settings = [
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "protocol.allow=never",
-        ];
-        Command::git(settings.iter().chain(words), self.deadline)
+        let own = ["-c", "protocol.allow=never"];
+        Command::steady_git(&[&own, words].concat(), self.deadline)
             .cwd(folder)
             .env(env)
     }
