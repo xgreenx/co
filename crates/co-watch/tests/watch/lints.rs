@@ -161,6 +161,7 @@ impl Case {
                 },
             })),
             reader: Reader(Arc::new(Here)),
+            build: Build::compiled(),
         }
     }
 
@@ -186,7 +187,6 @@ impl Case {
         github.prs.get_mut(URL).expect("the request").base_sha = Some(self.base.clone());
         let mut duty = Lints {
             github: Arc::new(github),
-            build: Build::compiled(),
             linter: self.linter(),
             reviewed: Arc::clone(&self.open) as Arc<dyn Reviewed>,
             staff: Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading()))),
