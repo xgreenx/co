@@ -579,7 +579,13 @@ fn a_build_or_a_look_at_a_low_disk_fires() {
             "{command}"
         );
     }
-    for command in ["ls", "cargo fmt --check", "cargo clean", "echo cargo build"] {
+    for command in [
+        "ls",
+        "cargo fmt --check",
+        "cargo clean",
+        "echo cargo build",
+        "co run add --task T-1 -- cargo test",
+    ] {
         assert_eq!(
             low.take(CONVERSATION, &shell(command, "")),
             Vec::<String>::new(),

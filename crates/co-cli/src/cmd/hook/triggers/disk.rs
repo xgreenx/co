@@ -10,7 +10,7 @@ use crate::cmd::hook::triggers::called::Call;
 
 /// A command that fills the disk or shows its space, where a command stands.
 static MINDS: LazyLock<Regex> = pattern!(
-    r"(?mx)(?:^|[;&|(]|--)\s*(?:\w+=\S+\s+)*(?:
+    r"(?mx)(?:^|[;&|(])\s*(?:\w+=\S+\s+)*(?:
         cargo\s+(?:\+\S+\s+)?(?:build|b|test|t|clippy|check|c|run|r|bench|nextest)
       | forge\s+(?:build|test|coverage)
       | df
