@@ -1351,6 +1351,61 @@ fn a_push_goes_by_a_standing_decision_that_both_name_at_the_commit() -> Outcome 
     Ok(())
 }
 
+/// A push by a decision that does not name it needs both roles in the company. Break: leave out the look at the roles.
+#[test]
+fn a_company_without_both_roles_pushes_by_a_decision_that_names_the_push_alone() -> Outcome {
+    let mut bench = Bench::seated(&[])?;
+    let text = format!("push:{REPO}@t9");
+    let on = subject(&text);
+    let Subject::Push(push) = &on else { panic!("{on:?}") };
+    let covering = ["covers:P-0007".to_owned()];
+    for key in [
+        "developer",
+        "team-lead",
+        "manager",
+        "peer",
+        "architect",
+        "security-auditor",
+    ] {
+        bench.co(key).verdict(&Judgment {
+            subject: &on,
+            decision: Some(Decision::Approve),
+            sha: Some(&AT_HEAD),
+            checks: &covering,
+            note: "read",
+            ..bench.ask()
+        })?;
+    }
+    let company = || Reach::of(Level::Company, Ends::Replaced);
+    let named = format!("{text} may");
+    bench.folder.store().root().decide(
+        &bench.task,
+        &[
+            ("P-0007", "code owners change", Some(company()?)),
+            ("P-0008", &named, Some(company()?)),
+        ],
+    )?;
+    let owners = [".github/CODEOWNERS".to_owned()];
+    let all = [MANAGER, "team-lead", "developer", "architect", "security-auditor"];
+    for gone in [
+        &["architect"][..],
+        &["security-auditor"],
+        &["architect", "security-auditor"],
+    ] {
+        let left = all.into_iter().filter(|role| !gone.contains(role));
+        bench.config.roles = CompanyRoles::of(left.map(|role| (role, false)));
+        let missing = |id: &str| -> Outcome<String> {
+            let decision = Some(id.parse()?);
+            let standing = bench.co("manager").push_standing(push, &AT_HEAD, &owners, decision)?;
+            Ok(standing.missing.join("\n"))
+        };
+        let lacks = missing("P-0007")?;
+        assert!(lacks.starts_with("P-0007 does not name the push"), "{gone:?}: {lacks}");
+        assert_eq!(missing("P-0008")?, "", "{gone:?}");
+    }
+    Ok(())
+}
+
 // NoPass, LiveHead and VerdictWithMessage: a plain review, at the live head, with its message.
 
 #[test]
