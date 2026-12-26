@@ -1,0 +1,1 @@
+- **The author hears of a review that asks for changes after the team lead's approve,** once every seat has answered. The approve kept that message back too; it now holds back the changes given before it alone.
