@@ -33,6 +33,7 @@ use crate::{
     decided::Decided as _,
     fixture::{
         Desk,
+        HOLDS_TOKEN,
         Outcome,
         Refused as _,
         member,
@@ -220,38 +221,38 @@ fn the_owner_of_a_row_asks_once_at_each_moment() -> Outcome {
     Ok(())
 }
 
-/// Breaks: refuse an answer that was paid for since it quotes a credential, so that it is asked and paid for again; or keep
-/// a part of the credential, such as the lines of a key below its first.
+/// Breaks: refuse an answer that was paid for since it quotes a credential, so that it is asked and paid for again; or cut
+/// only the line that is known for one, and keep what stands below it, as a key's body does.
 #[test]
 fn an_answer_that_quotes_a_credential_is_kept_without_its_words() -> Outcome {
-    let body = "bWFkZSB1cA".repeat(6);
-    let key = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
-    for secret in [token(), format!("{key}\n{body}\n{body}")] {
-        let desk = desk()?;
-        let quotes = |answer: String| ShapeAsked {
-            row: "Oven".into(),
-            pr: None,
-            answer: Some(answer),
-            seconds: 90,
-        };
-        let mut co = desk.co("dev-9");
-        let asked = quotes(format!("The test holds this:\n{secret}\n{ANOTHER}"));
-        let refused = co.note_shape(desk.id(), asked.clone()).refused();
-        assert!(refused.contains("holds a credential"), "{refused}");
-        let kept = co.without_credentials(asked);
-        let words = kept.answer.as_deref().unwrap_or_default();
-        assert!(
-            words.starts_with("The answer held a credential") && !words.contains('\n'),
-            "{words}"
-        );
-        co.note_shape(desk.id(), kept)?;
-        let again = desk.posed("dev-9", "Oven", Looked::Words("A grate that turns."))?;
-        assert!(
-            again
-                .err()
-                .is_some_and(|why| why.contains("it is asked once"))
-        );
-    }
+    let desk = desk()?;
+    let quotes = |answer: String| ShapeAsked {
+        row: "Oven".into(),
+        pr: None,
+        answer: Some(answer),
+        seconds: 90,
+    };
+    let mut co = desk.co("dev-9");
+    let asked = quotes(format!("It holds\n{}\nits body\n{ANOTHER}", token()));
+    assert_eq!(
+        co.note_shape(desk.id(), asked.clone()).refused(),
+        HOLDS_TOKEN
+    );
+    let kept = co.without_credentials(asked);
+    assert_eq!(
+        kept,
+        quotes(
+            "The answer held a credential, so its words are left out, and so is another main object if it named one."
+                .into()
+        )
+    );
+    co.note_shape(desk.id(), kept)?;
+    let again = desk.posed("dev-9", "Oven", Looked::Words("A grate that turns."))?;
+    assert!(
+        again
+            .err()
+            .is_some_and(|why| why.contains("it is asked once"))
+    );
     Ok(())
 }
 
